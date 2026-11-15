@@ -49,7 +49,8 @@ const server = http.createServer((req, res) => {
       }
       res.write(chunk({ content: `word${n} ` }));
     }, 1000);
-    req.on('close', () => clearInterval(timer));
+    // `res`, not `req`: a request's 'close' fires as soon as its body is read.
+    res.on('close', () => clearInterval(timer));
   });
 });
 server.listen(port, '127.0.0.1', () => console.log(`fake llm on ${port}`));

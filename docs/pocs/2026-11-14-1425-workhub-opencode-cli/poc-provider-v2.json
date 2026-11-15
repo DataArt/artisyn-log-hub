@@ -1,0 +1,13 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "poc": {
+      "name": "PoC",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": { "baseURL": "http://127.0.0.1:4010/v1", "apiKey": "x" },
+      "models": { "m": { "name": "PoC model" } }
+    }
+  },
+  "model": "poc/m",
+  "instructions": ["/tmp/workhub-configure.md"]
+}

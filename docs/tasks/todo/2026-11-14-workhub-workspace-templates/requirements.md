@@ -190,3 +190,13 @@ _None._
 ## Notes
 
 <!-- Append timestamped notes here as work progresses -->
+
+- 2026-11-14 — PoC [`docs/pocs/2026-11-14-1426-workhub-hook-installer-noninteractive/`](../../../pocs/2026-11-14-1426-workhub-hook-installer-noninteractive/):
+  the installer run without a TTY silently installs nothing (exit 0) when the repo has no `.claude/`,
+  so the Claude Code template ships `.claude/settings.json`; an unreachable server is told apart by
+  `npm error code <E…>`, and npm's fetch retries (~70 s) and debug log (holds the key) are turned off
+  through `npm_config_*` env.
+- 2026-11-14 — PoC [`docs/pocs/2026-11-14-1425-workhub-opencode-cli/`](../../../pocs/2026-11-14-1425-workhub-opencode-cli/):
+  OpenCode 2.3.0 (`--standalone`) gives every adapter value, with the fixed session id as
+  `ses_<uuid without dashes>`; its login lives in a SQLite DB, so copying a login uses
+  `opencode auth export`/`import` instead of login files.
