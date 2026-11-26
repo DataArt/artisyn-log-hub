@@ -5,6 +5,7 @@
 pub mod autocrlf;
 pub mod broad_folder;
 pub mod claude_dir;
+pub mod customization;
 pub mod docker_endpoint;
 pub mod equipment;
 pub mod host_exposure;

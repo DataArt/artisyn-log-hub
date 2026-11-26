@@ -2,6 +2,7 @@
 //! override and reset, added variables, Hidden values (credential store), "Only for one laptop"
 //! sub-rows, and the warnings. Saving sends one `SetVariables` command.
 
+use agentbook_core::customization::{VarHelp, https_link};
 use agentbook_core::variables::{is_valid_name, starts_hidden};
 use agentbook_engine::{Command, Secret, Snapshot, VarEdit, VarInput, VarShown};
 use egui::{Align, Layout, RichText, Ui};
@@ -60,6 +61,8 @@ struct Row {
     val: Val,
     laptops: Vec<LaptopVal>,
     removed: bool,
+    /// The devcontainer's how-to line and link for this variable.
+    help: Option<VarHelp>,
 }
 
 /// The folder-wide edits and, per laptop, its "Only for one laptop" edits.
@@ -108,6 +111,7 @@ impl VarDraft {
                                 })
                                 .collect(),
                             removed: false,
+                            help: fv.customization.variables.get(&v.name).cloned(),
                         }
                     })
                     .collect()
@@ -206,6 +210,27 @@ fn value_cell(
     changed
 }
 
+/// The how-to line under a variable's name and its link: opened only when it is `https:`,
+/// else shown as text.
+fn help_lines(app: &App, ui: &mut Ui, help: &VarHelp) {
+    if let Some(text) = &help.help {
+        ui.label(theme::small(text));
+    }
+    let Some(url) = help.url.as_deref() else {
+        return;
+    };
+    match https_link(url) {
+        Some(link) => {
+            if theme::link(ui, "Open link ↗").on_hover_text(link).clicked() {
+                let _ = app.platform.open_url(link);
+            }
+        }
+        None => {
+            ui.label(theme::small(url));
+        }
+    }
+}
+
 pub fn show(app: &mut App, ctx: &egui::Context, snap: &Snapshot, d: &mut VarDraft) -> bool {
     let Some(fv) = snap.folder(&d.folder) else {
         return false;
@@ -284,7 +309,13 @@ pub fn show(app: &mut App, ctx: &egui::Context, snap: &Snapshot, d: &mut VarDraf
                                         row.val.hidden = starts_hidden(&row.name);
                                     }
                                 } else {
-                                    ui.label(RichText::new(&row.name).monospace().strong());
+                                    ui.vertical(|ui| {
+                                        ui.set_max_width(210.0);
+                                        ui.label(RichText::new(&row.name).monospace().strong());
+                                        if let Some(help) = &row.help {
+                                            help_lines(app, ui, help);
+                                        }
+                                    });
                                 }
                                 let needs = !row.set
                                     && row.project_default.as_deref().unwrap_or("").is_empty();
@@ -395,6 +426,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, snap: &Snapshot, d: &mut VarDraf
                         },
                         laptops: Vec::new(),
                         removed: false,
+                        help: None,
                     });
                 }
                 ui.label(theme::small(

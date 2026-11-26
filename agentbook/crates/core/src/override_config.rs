@@ -47,6 +47,8 @@ pub struct ToolRun {
     pub shared_host_path: String,
     /// Host folder of the selected devcontainer config; relative compose files resolve against it.
     pub config_dir: String,
+    /// The folder holding the config, relative to the shared folder (`""`: the shared folder).
+    pub subfolder: String,
     pub port: u16,
     /// The SSH user's home folder (the home volume's mount point).
     pub home: String,
@@ -171,6 +173,40 @@ fn tool_mounts(run: &ToolRun) -> Vec<(String, String, String, bool)> {
     m
 }
 
+/// The shared folder's mount target (`/work/<name>`) and the config's folder below it, with the
+/// mount written into `config`; the project's own workspace settings do not apply.
+fn subfolder_workspace(run: &ToolRun, config: &mut Map<String, Value>) -> (String, String) {
+    let target = shared_container_path(&run.shared_host_path, None);
+    config.insert(
+        "workspaceMount".into(),
+        json!(mount_string("bind", &run.shared_host_path, &target, false)),
+    );
+    let start = format!("{target}/{}", run.subfolder);
+    (target, start)
+}
+
+/// The workspace of a config at the shared folder's root (rules in the doc).
+fn project_workspace(merged: &Value, run: &ToolRun, config: &mut Map<String, Value>) -> String {
+    let project_wf = non_empty_str(merged, "workspaceFolder");
+    match non_empty_str(merged, "workspaceMount") {
+        Some(wm) => {
+            config.insert("workspaceMount".into(), json!(wm));
+            project_wf
+                .map(str::to_string)
+                .or_else(|| mount_target(wm))
+                .unwrap_or_else(|| shared_container_path(&run.shared_host_path, None))
+        }
+        None => {
+            let target = shared_container_path(&run.shared_host_path, project_wf);
+            config.insert(
+                "workspaceMount".into(),
+                json!(mount_string("bind", &run.shared_host_path, &target, false)),
+            );
+            target
+        }
+    }
+}
+
 /// Generates the override config from the merged devcontainer configuration.
 ///
 /// Image / Dockerfile configs: `name` (when set), `image` = the layered image, `workspaceMount` /
@@ -192,25 +228,13 @@ pub fn generate(merged: &Value, run: &ToolRun) -> Override {
     }
 
     config.insert("image".into(), json!(run.image));
-    let project_wf = non_empty_str(merged, "workspaceFolder");
-    let workspace_folder = match non_empty_str(merged, "workspaceMount") {
-        Some(wm) => {
-            config.insert("workspaceMount".into(), json!(wm));
-            project_wf
-                .map(str::to_string)
-                .or_else(|| mount_target(wm))
-                .unwrap_or_else(|| shared_container_path(&run.shared_host_path, None))
-        }
-        None => {
-            let target = shared_container_path(&run.shared_host_path, project_wf);
-            config.insert(
-                "workspaceMount".into(),
-                json!(mount_string("bind", &run.shared_host_path, &target, false)),
-            );
-            target
-        }
+    let (workspace_folder, start) = if run.subfolder.is_empty() {
+        let wf = project_workspace(merged, run, &mut config);
+        (wf.clone(), wf)
+    } else {
+        subfolder_workspace(run, &mut config)
     };
-    config.insert("workspaceFolder".into(), json!(workspace_folder));
+    config.insert("workspaceFolder".into(), json!(start));
 
     let mut run_args: Vec<Value> = match merged.get("runArgs") {
         Some(Value::Array(a)) => a.iter().filter(|v| v.is_string()).cloned().collect(),
@@ -275,17 +299,20 @@ fn generate_compose(merged: &Value, run: &ToolRun, mut config: Map<String, Value
             v
         })
         .collect();
-    // The project's compose file mounts its own workspace when it names a workspaceFolder;
-    // otherwise the tool mounts the shared folder at /work/<name>.
-    let workspace_folder = match non_empty_str(merged, "workspaceFolder") {
-        Some(wf) => wf.to_string(),
+    let project_wf = non_empty_str(merged, "workspaceFolder").filter(|_| run.subfolder.is_empty());
+    let (workspace_folder, start) = match project_wf {
+        Some(wf) => (wf.to_string(), wf.to_string()),
         None => {
             let target = shared_container_path(&run.shared_host_path, None);
             volumes.push(json!({"type": "bind", "source": run.shared_host_path, "target": target}));
-            target
+            let start = match run.subfolder.as_str() {
+                "" => target.clone(),
+                sub => format!("{target}/{sub}"),
+            };
+            (target, start)
         }
     };
-    config.insert("workspaceFolder".into(), json!(workspace_folder));
+    config.insert("workspaceFolder".into(), json!(start));
 
     let labels: Map<String, Value> = run
         .labels

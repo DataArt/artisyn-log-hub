@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use agentbook_core::customization::config_holder;
 use agentbook_core::equipment::{clears_ccd_cli, config_hash, sha256_hex};
 use agentbook_core::host_exposure::{self, Exposure};
 use agentbook_core::override_config::{self, GivenMount, ToolRun, home_volume};
@@ -30,6 +31,7 @@ use serde_json::{Map, Value, json};
 
 use crate::action::Action;
 use crate::assets::{layer, standard};
+use crate::customization;
 use crate::devcontainer::DevcontainerCli;
 use crate::docker::containers::{self, RunSpec};
 use crate::docker::{Docker, images, label_filter, volumes};
@@ -55,6 +57,10 @@ const EXEC_TIMEOUT: Duration = Duration::from_secs(60);
 pub(crate) struct Project {
     pub config_abs: PathBuf,
     pub config_dir: PathBuf,
+    /// The folder holding the config, relative to the shared folder (`""`: the shared folder).
+    pub subfolder: String,
+    /// The same folder on the host: the devcontainer CLI's workspace folder.
+    pub workspace: String,
     pub merged: Value,
 }
 
@@ -67,7 +73,6 @@ impl Project {
 /// A folder's Equipment as of now.
 #[derive(Debug, Clone)]
 pub(crate) struct Prepared {
-    pub folder: Folder,
     pub project: Option<Project>,
     pub hash: String,
     pub exposures: Vec<Exposure>,
@@ -96,6 +101,9 @@ pub(crate) struct GenMeta {
     pub compose: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_dir: Option<String>,
+    /// The config's folder below the shared folder; absent for a config at its root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subfolder: Option<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -195,7 +203,6 @@ pub(crate) async fn prepare(
 ) -> EngineResult<Prepared> {
     match &folder.equipment.kind {
         EquipmentKind::Standard => Ok(Prepared {
-            folder: folder.clone(),
             project: None,
             hash: config_hash(&[], &standard::version(), &layer::version()),
             exposures: Vec::new(),
@@ -219,13 +226,17 @@ pub(crate) async fn prepare(
                 .parent()
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| shared.clone());
+            let subfolder = config_holder(rel);
+            let workspace = customization::workspace_host(&folder.path, &subfolder);
             let cli = DevcontainerCli::locate(ctx).await?;
             let rc = cli
-                .read_configuration(&folder.path, &config_abs, action)
+                .read_configuration(&workspace, &config_abs, action)
                 .await?;
             let project = Project {
                 config_abs,
                 config_dir,
+                subfolder,
+                workspace,
                 merged: rc.merged.clone(),
             };
             let files = source_files(&shared, &project, &rc.configuration);
@@ -236,7 +247,6 @@ pub(crate) async fn prepare(
                 get("containerUser").as_deref(),
             );
             Ok(Prepared {
-                folder: folder.clone(),
                 exposures: host_exposure::detect(&rc.merged),
                 defaults: crate::vars::project_defaults(&rc.merged),
                 forward_ports: agentbook_core::ports::devcontainer_ports(&rc.merged),
@@ -345,7 +355,7 @@ async fn build(ctx: &Arc<Ctx>, prepared: &Prepared, action: &Action) -> EngineRe
                 let tmp = format!("agentbook-eq-build:{}", prepared.hash);
                 let result = cli
                     .build(
-                        &prepared.folder.path,
+                        &project.workspace,
                         &project.config_abs,
                         &tmp,
                         &ctx.base_labels(),
@@ -646,6 +656,7 @@ async fn launch(
         image: meta.image.clone(),
         shared_host_path: shared_host.clone(),
         config_dir: meta.config_dir.clone().unwrap_or_default(),
+        subfolder: meta.subfolder.clone().unwrap_or_default(),
         port: laptop.port,
         home: meta.home.clone(),
         key_dir: path_str(&key_dir),
@@ -671,7 +682,7 @@ async fn launch(
     let cli = DevcontainerCli::locate(ctx).await?;
     let up = cli
         .up(
-            &folder.path,
+            &customization::workspace_host(&folder.path, meta.subfolder.as_deref().unwrap_or("")),
             &override_file,
             &id_labels(ctx, laptop, meta.generation),
             generated.compose_project.as_deref(),
@@ -828,6 +839,11 @@ pub(crate) async fn rebuild(ctx: &Arc<Ctx>, laptop_id: &str, action: &Action) ->
             project: prepared.project.is_some(),
             compose: prepared.project.as_ref().is_some_and(Project::compose),
             config_dir: prepared.project.as_ref().map(|p| path_str(&p.config_dir)),
+            subfolder: prepared
+                .project
+                .as_ref()
+                .map(|p| p.subfolder.clone())
+                .filter(|s| !s.is_empty()),
             extra: Map::new(),
         },
         merged: prepared.project.as_ref().map(|p| p.merged.clone()),
@@ -975,6 +991,7 @@ pub(crate) fn workspace_folder(folder: &Folder, generation: Option<&Generation>)
         image: meta.image.clone(),
         shared_host_path: shared,
         config_dir: meta.config_dir.clone().unwrap_or_default(),
+        subfolder: meta.subfolder.clone().unwrap_or_default(),
         port: 0,
         home: meta.home.clone(),
         key_dir: String::new(),

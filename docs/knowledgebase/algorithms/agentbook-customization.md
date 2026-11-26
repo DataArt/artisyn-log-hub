@@ -1,0 +1,76 @@
+---
+type: "Algorithm"
+title: "AgentBook customizations.agentbook"
+description: "Reads the customizations.agentbook block of a devcontainer config (JSONC) and derives Claude's start folder per Equipment: the config's startFolder, else the stored .claude/ answer; also the host-config switch and the per-variable help and link."
+tags: [algorithm, agentbook]
+generated: { by: "claude-code", at: "2026-11-26T12:00:00+04:00" }
+reviewed: no
+reviewer: none
+---
+
+# AgentBook customizations.agentbook
+
+## Purpose
+
+A project's devcontainer can tell AgentBook where Claude starts, whether the host's Claude folders
+are copied, and what each variable is for, without AgentBook knowing the project. The block is read
+from the config file itself, so it is known when the folder is added, before Docker or the
+devcontainer CLI run. A config without the block behaves exactly as before.
+
+## Code
+
+- Implementation: `agentbook/crates/core/src/customization.rs` (`parse`, `strip_jsonc`, `https_link`,
+  `config_holder`, `derive_start`).
+- Twins: none.
+- Test: `agentbook/crates/core/tests/algo.rs` (`agentbook_customization`).
+
+## Input and output
+
+- `parse` — the config file's `text` → `{startFolder, hostClaudeConfig, variables}`; `variables` maps
+  a name to `{help, url, link}` (`link` is the url when it may be opened, else null).
+- `holder` — a `config` path (relative to the shared folder) → `{holder}`.
+- `start` — `config` (absent: standard Equipment), the config's `text` and the stored `claude`
+  answer → `{dir, source}` (`equipment` or `claude`), `dir` null while undecided.
+
+## Rules
+
+1. The text is JSON with `//` and `/* */` comments and trailing commas allowed. Unreadable text, no
+   `customizations.agentbook` object, or an unknown key gives the defaults for that key: no start
+   folder, host copy on, no variables.
+2. `startFolder` is a path relative to the holder folder: `\` becomes `/`, empty and `.` segments
+   are dropped (`"."` = the holder itself, `""`). An absolute path (leading `/` or `\`, a drive) or one
+   with a `..` segment is ignored.
+3. `hostClaudeConfig` is off only for the boolean `false`.
+4. `variables.<NAME>`: `help` and `url` are trimmed strings; empty or non-string values are dropped;
+   a variable with neither is not listed. Unknown keys are ignored.
+5. A url is a link only when it starts with `https://` (any case) and has a host and no whitespace;
+   anything else is shown as text.
+6. The holder of a config is the path before its first `.devcontainer` or `.devcontainer.json`
+   segment; a path with neither is held by its own folder. `""` is the shared folder itself.
+7. Start folder: when the chosen config has a `startFolder`, it wins: `<holder>/<startFolder>` (no
+   `.claude/` scan, no question).
+8. Otherwise the stored `.claude/` answer applies (normalized); with none the start is undecided.
+
+## Edge cases
+
+- Defaults: CU-01..03. JSONC and `.`: CU-04, CU-05. Rejected start folders: CU-06..10.
+- Host switch: CU-04, CU-11, CU-12. Unknown keys and variables: CU-13..15.
+- Holders: CU-16..23. Start folder: CU-24..30.
+
+## Examples
+
+Rows (30): [`docs/algorithm-examples/agentbook-customization.json`](../../algorithm-examples/agentbook-customization.json) — test data for the table test; the rules above are enough to understand the algorithm.
+
+## Mutations
+
+- Treating any non-true `hostClaudeConfig` as off -> CU-11.
+- Accepting `..` or an absolute `startFolder` -> CU-06..10.
+- Linking an `http:` or `javascript:` url -> CU-14.
+- Stored answer winning over the config -> CU-24.
+- Dropping the stored answer when the config has none -> CU-27.
+- Cutting at `//` inside a string -> CU-05.
+
+## Where the result is visible
+
+The folder header ("Agent starts in"), the `ssh_folder` of the `claude://` link, the host Claude
+folders in a laptop's `~/.claude`, and the help lines in the Variables dialog.

@@ -384,10 +384,12 @@ pub(crate) async fn push(
         }
         None => action.line("~/.claude/settings.json in the laptop is not valid JSON; left as is"),
     }
-    for dir in COPIED_DIRS {
-        let src = host_claude.join(dir);
-        if src.is_dir() {
-            add_dir(&mut builder, &src, dir, owner).map_err(io)?;
+    if crate::customization::of_folder(t.folder).host_claude_config {
+        for dir in COPIED_DIRS {
+            let src = host_claude.join(dir);
+            if src.is_dir() {
+                add_dir(&mut builder, &src, dir, owner).map_err(io)?;
+            }
         }
     }
     let skill = format!("skills/{}", tools::SKILL_DIR);

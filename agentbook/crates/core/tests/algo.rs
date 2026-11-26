@@ -13,8 +13,8 @@ use serde_json::{Map, Value, json};
 
 use agentbook_core::state::{Libc, VarOrigin, VarSetting, VarValue};
 use agentbook_core::{
-    autocrlf, broad_folder, claude_dir, docker_endpoint, equipment, host_exposure, openssh,
-    override_config, paths, ports, sessions, ssh_user, state, variables,
+    autocrlf, broad_folder, claude_dir, customization, docker_endpoint, equipment, host_exposure,
+    openssh, override_config, paths, ports, sessions, ssh_user, state, variables,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -480,6 +480,7 @@ fn tool_run(v: &Value) -> Result<override_config::ToolRun, String> {
         image: str_field(v, "image")?.into(),
         shared_host_path: str_field(v, "shared")?.into(),
         config_dir: str_field(v, "configDir")?.into(),
+        subfolder: opt_str(v, "subfolder").unwrap_or_default().into(),
         port: v
             .get("port")
             .and_then(Value::as_u64)
@@ -647,6 +648,54 @@ fn agentbook_forward_ports() {
             Ok(()) => json!({"ok": true}),
             Err(e) => json!({"ok": false, "error": e}),
         }),
+        other => Err(format!("unknown op {other:?}")),
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// agentbook-customization
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn agentbook_customization() {
+    run_table("agentbook-customization", |input| match op(input) {
+        "parse" => {
+            let c = customization::parse(str_field(input, "text")?);
+            let variables: Map<String, Value> = c
+                .variables
+                .iter()
+                .map(|(name, v)| {
+                    let link = v.url.as_deref().and_then(customization::https_link);
+                    (
+                        name.clone(),
+                        json!({"help": v.help, "url": v.url, "link": link}),
+                    )
+                })
+                .collect();
+            Ok(json!({
+                "startFolder": c.start_folder,
+                "hostClaudeConfig": c.host_claude_config,
+                "variables": variables,
+            }))
+        }
+        "holder" => {
+            Ok(json!({"holder": customization::config_holder(str_field(input, "config")?)}))
+        }
+        "start" => {
+            let c = customization::parse(str_field(input, "text")?);
+            let start =
+                customization::derive_start(opt_str(input, "config"), &c, opt_str(input, "claude"));
+            Ok(match start {
+                Some(s) => json!({
+                    "dir": s.dir,
+                    "source": match s.source {
+                        customization::StartSource::Equipment => "equipment",
+                        customization::StartSource::Claude => "claude",
+                    },
+                }),
+                None => json!({"dir": null}),
+            })
+        }
         other => Err(format!("unknown op {other:?}")),
     });
 }

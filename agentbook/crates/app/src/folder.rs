@@ -1,6 +1,7 @@
 //! The folder view: the shared folder (path, where the agent starts, Equipment, Variables), its
 //! laptop cards, and the "Good to know" notes on where the laptop metaphor misleads.
 
+use agentbook_core::customization::StartSource;
 use agentbook_engine::{Command, FolderView, Snapshot};
 use egui::{Align, Layout, RichText, Ui};
 
@@ -66,9 +67,13 @@ fn header(app: &mut App, ui: &mut Ui, fv: &FolderView) {
                 "{}  ·  you and the agent both see it, changes are instant",
                 fv.folder.path
             )));
-            let starts = match fv.folder.claude_dir.as_deref() {
-                Some(d) if !d.is_empty() => {
-                    format!("{name}/{} (has .claude/)", d.replace('\\', "/"))
+            let starts = match &fv.start {
+                Some(s) if !s.dir.is_empty() => {
+                    let why = match s.source {
+                        StartSource::Equipment => "set by the Equipment",
+                        StartSource::Claude => "has .claude/",
+                    };
+                    format!("{name}/{} ({why})", s.dir)
                 }
                 _ => name.clone(),
             };

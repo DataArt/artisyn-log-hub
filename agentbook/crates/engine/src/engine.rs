@@ -219,6 +219,13 @@ impl From<StateError> for EngineError {
 
 pub type EngineResult<T> = Result<T, EngineError>;
 
+/// A folder's file-system facts: missing, devcontainer configs, git repos, the config's block.
+type FsFacts = (
+    bool,
+    Vec<String>,
+    Vec<crate::repos::RepoView>,
+    agentbook_core::customization::Customization,
+);
 type CachedDocker = (Docker, DockerEndpoint, Option<Arc<docker::bridge::Bridge>>);
 
 /// The shared engine state every task works with.
@@ -298,12 +305,12 @@ impl Ctx {
     pub fn refresh_views(&self) {
         let state = self.state();
         // File-system facts first, outside the snapshot lock.
-        let fs_facts: HashMap<String, (bool, Vec<String>, Vec<crate::repos::RepoView>)> = state
+        let fs_facts: HashMap<String, FsFacts> = state
             .folders
             .iter()
             .map(|f| {
                 let root = Path::new(&f.path);
-                let configs = lifecycle::devcontainer_configs(root);
+                let configs = lifecycle::all_devcontainer_configs(root);
                 // A choice exists with several configs, or with one the folder does not use (a
                 // devcontainer added after the folder was, on the standard Equipment).
                 let configs =
@@ -314,7 +321,12 @@ impl Ctx {
                     };
                 (
                     f.id.clone(),
-                    (!root.is_dir(), configs, crate::repos::scan(root)),
+                    (
+                        !root.is_dir(),
+                        configs,
+                        crate::repos::scan(root),
+                        crate::customization::of_folder(f),
+                    ),
                 )
             })
             .collect();
@@ -351,9 +363,12 @@ impl Ctx {
                 .iter()
                 .map(|f| {
                     let equipment = old.get(&f.id).cloned().unwrap_or_default();
-                    let (gone, configs, repos) = fs_facts.get(&f.id).cloned().unwrap_or_default();
+                    let (gone, configs, repos, customization) =
+                        fs_facts.get(&f.id).cloned().unwrap_or_default();
                     FolderView {
                         variables: vars::folder_rows(&equipment.defaults, f, &state.laptops),
+                        start: crate::customization::start_of(f, &customization),
+                        customization,
                         folder: f.clone(),
                         equipment,
                         missing: gone,
