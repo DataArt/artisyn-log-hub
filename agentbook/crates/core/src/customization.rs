@@ -1,6 +1,5 @@
-//! The `customizations.agentbook` block of a devcontainer config (JSONC) and the start folder it
-//! implies: read from the config file itself, so it is known without Docker or the devcontainer
-//! CLI.
+//! The `customizations.agentbook` block of a devcontainer config (JSONC), read from the file itself
+//! (no Docker), and the start folder it implies.
 //!
 //! Algorithm doc: `docs/knowledgebase/algorithms/agentbook-customization.md`.
 
@@ -8,20 +7,16 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-/// A variable's how-to line and link.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct VarHelp {
     pub help: Option<String>,
-    /// As written; only [`https_link`] says whether it may be opened.
     pub url: Option<String>,
 }
 
-/// What a config asks of AgentBook. [`Customization::default`] is the config without the block.
+/// `Default` is a config without the block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Customization {
-    /// Where Claude starts, relative to the folder holding `.devcontainer` (`""` = that folder).
     pub start_folder: Option<String>,
-    /// `false`: the host's `~/.claude/{skills,agents,commands}` are not copied.
     pub host_claude_config: bool,
     pub variables: BTreeMap<String, VarHelp>,
 }
@@ -36,7 +31,6 @@ impl Default for Customization {
     }
 }
 
-/// Removes `//` and `/* */` comments, a leading BOM and trailing commas, leaving strings intact.
 pub fn strip_jsonc(text: &str) -> String {
     let chars: Vec<char> = text.trim_start_matches('\u{feff}').chars().collect();
     let mut out = String::with_capacity(text.len());
@@ -91,8 +85,7 @@ pub fn strip_jsonc(text: &str) -> String {
     out
 }
 
-/// A `startFolder` as a relative `/`-separated path; `None` for an absolute one or one that
-/// leaves the holder folder.
+/// `None` for an absolute path or one that leaves the holder folder.
 fn normalize_start(raw: &str) -> Option<String> {
     let raw = raw.trim();
     let b = raw.as_bytes();
@@ -114,8 +107,6 @@ fn non_empty(v: Option<&Value>) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Reads the block from a config file's text. Anything unreadable, missing or unknown gives the
-/// defaults for that key.
 pub fn parse(text: &str) -> Customization {
     let mut out = Customization::default();
     let Ok(root) = serde_json::from_str::<Value>(&strip_jsonc(text)) else {
@@ -146,7 +137,6 @@ pub fn parse(text: &str) -> Customization {
     out
 }
 
-/// The URL when it may be opened as a link: `https:` with a host and no whitespace.
 pub fn https_link(url: &str) -> Option<&str> {
     let url = url.trim();
     let scheme = url
@@ -159,9 +149,7 @@ pub fn https_link(url: &str) -> Option<&str> {
     ok.then_some(url)
 }
 
-/// The folder that holds the config's `.devcontainer` (relative to the shared folder,
-/// `/`-separated, `""` = the shared folder itself). A config path without a `.devcontainer`
-/// segment is held by its own folder.
+/// The folder holding the config's `.devcontainer`, relative to the shared folder (`""` = itself).
 pub fn config_holder(config: &str) -> String {
     let segments: Vec<&str> = config
         .split(['/', '\\'])
@@ -174,24 +162,19 @@ pub fn config_holder(config: &str) -> String {
     segments[..cut].join("/")
 }
 
-/// Where Claude's start folder came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartSource {
-    /// The config's `startFolder`.
     Equipment,
-    /// The `.claude/` answer stored for the folder.
     Claude,
 }
 
-/// The derived start folder, relative to the shared folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Start {
     pub dir: String,
     pub source: StartSource,
 }
 
-/// Claude's start folder for the chosen Equipment: the config's `startFolder` (below the folder
-/// holding the config) wins; else the stored `.claude/` answer; `None` while neither exists.
+/// The config's `startFolder` wins over the stored `.claude/` answer; `None` while neither exists.
 pub fn derive_start(
     config: Option<&str>,
     custom: &Customization,

@@ -278,6 +278,12 @@ apk) or a `/bin/sh` "no such file" error (scratch, distroless) is mapped by
     `.devcontainer/<name>/devcontainer.json`); several `.claude/` are asked once
     (`FolderView::claude_choices`, `ChooseClaudeDir`), several configs are listed in
     `config_choices` (`ChooseEquipment`). The same path again picks the existing folder.
+    Configs in subfolders (two levels, same skip list) are offered too, never chosen by
+    default; a config in a subfolder builds from its folder and mounts the whole shared folder at
+    `/work/<name>` (`ToolRun::subfolder`, `GenMeta::subfolder`). The start folder is derived per
+    Equipment (`customization::derive_start`): the config's `customizations.agentbook.startFolder`,
+    else the stored `.claude/` answer; the `.claude/` question waits while the folder offers a
+    config with a start folder, and is asked when the folder is switched to Equipment without one.
   - `GetLaptop` (with `copy_from` for "Another laptop like this": the source's per-laptop
     variables, Hidden ones copied in the credential store; `Engine::like_this` gives the dialog's
     pre-fill, `Engine::suggest_name` the "Laptop N") records the laptop with a random free port in
@@ -310,7 +316,8 @@ apk) or a `/bin/sh` "no such file" error (scratch, distroless) is mapped by
   stale laptop files removed) by write-then-rename, and the Open push: one root exec removes the
   entries to be replaced and reads the SSH user's uid/gid and `settings.json`; one tar through the
   archive endpoint brings `CLAUDE.md`, the merged `settings.json` (an invalid one is left alone),
-  host `~/.claude/{skills,agents,commands}` (never `.credentials.json`) and the `agentbook-ws`
+  host `~/.claude/{skills,agents,commands}` (never `.credentials.json`; not copied when the
+  Equipment's `customizations.agentbook.hostClaudeConfig` is `false`) and the `agentbook-ws`
   skill; a chown follows; git defaults are set as the SSH user with `git config --global`.
 - `vars.rs` (FR-12): project defaults from the merged config, `SetVariables` (Hidden values only
   in the credential store, `VarInput::Hidden(None)` keeps the stored value, removed Hidden

@@ -185,7 +185,6 @@ fn subfolder_workspace(run: &ToolRun, config: &mut Map<String, Value>) -> (Strin
     (target, start)
 }
 
-/// The workspace of a config at the shared folder's root (rules in the doc).
 fn project_workspace(merged: &Value, run: &ToolRun, config: &mut Map<String, Value>) -> String {
     let project_wf = non_empty_str(merged, "workspaceFolder");
     match non_empty_str(merged, "workspaceMount") {

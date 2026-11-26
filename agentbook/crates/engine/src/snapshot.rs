@@ -188,9 +188,7 @@ pub struct FolderView {
     pub config_choices: Vec<String>,
     /// The Variables dialog rows (editable variables only).
     pub variables: Vec<FolderVariable>,
-    /// The block of the chosen devcontainer config, read from the file.
     pub customization: Customization,
-    /// Where Claude starts for the chosen Equipment; `None` until decided.
     pub start: Option<Start>,
     /// The git repos in the folder (the folder itself and its direct subfolders).
     pub repos: Vec<crate::repos::RepoView>,

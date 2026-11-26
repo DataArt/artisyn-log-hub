@@ -13,6 +13,10 @@ Open **Variables…** on the folder view, or in a laptop's **⋯** menu.
 - **You**: you can change a default, reset it to the project default (**↺ project default**), add a
   variable the project does not declare, and remove one you added.
 
+A project can describe a variable: the row then shows a line of help under the name and, when the
+project gave one, **Open link ↗** (only `https:` links open; anything else is shown as text). This
+changes nothing about how values are stored or delivered.
+
 Values apply to every laptop of the shared folder. As an exception, a value can be set **Only for one
 laptop** — for example a different token for one laptop. That laptop then sees its own value; removing
 it falls back to the folder's value.

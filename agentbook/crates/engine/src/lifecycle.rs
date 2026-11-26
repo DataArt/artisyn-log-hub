@@ -35,7 +35,6 @@ pub const PORT_RANGE: std::ops::RangeInclusive<u16> = 20_000..=29_999;
 /// How deep the `.claude/` scan goes below the shared folder.
 const CLAUDE_SCAN_DEPTH: usize = 8;
 
-/// How many levels below the shared folder hold a devcontainer folder that is offered as Equipment.
 const CONFIG_SCAN_DEPTH: usize = 2;
 
 /// Recent folders kept in `state.json`.
@@ -193,9 +192,7 @@ fn check_sources(folder: &Folder, laptop: &Laptop) -> EngineResult<()> {
     }
 }
 
-/// The devcontainer configs of the folder `dir` (paths below `prefix`, `/`-separated), the default
-/// one first: `.devcontainer/devcontainer.json`, `.devcontainer.json`, then
-/// `.devcontainer/<name>/devcontainer.json`.
+/// The devcontainer configs of `dir` (paths below `prefix`), the default one first.
 fn configs_in(dir: &Path, prefix: &str) -> Vec<String> {
     let at = |rel: String| {
         if prefix.is_empty() {
@@ -231,13 +228,10 @@ fn configs_in(dir: &Path, prefix: &str) -> Vec<String> {
     out
 }
 
-/// The devcontainer configs at the root of a folder (relative, `/`-separated), the default first.
 pub fn devcontainer_configs(root: &Path) -> Vec<String> {
     configs_in(root, "")
 }
 
-/// The devcontainer configs in subfolders of `root`, by folder name: down to `CONFIG_SCAN_DEPTH` levels,
-/// skipping the same directories as the `.claude/` scan (and `.devcontainer` itself).
 pub fn subfolder_devcontainer_configs(root: &Path) -> Vec<String> {
     fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -267,7 +261,6 @@ pub fn subfolder_devcontainer_configs(root: &Path) -> Vec<String> {
     out
 }
 
-/// Every devcontainer config the folder offers: the root's first, then the subfolders'.
 pub fn all_devcontainer_configs(root: &Path) -> Vec<String> {
     let mut out = devcontainer_configs(root);
     out.extend(subfolder_devcontainer_configs(root));
@@ -400,17 +393,19 @@ pub(crate) async fn add_folder(
     }
     let root = PathBuf::from(&path);
     let scan_root = root.clone();
-    let configs = tokio::task::spawn_blocking(move || devcontainer_configs(&scan_root))
-        .await
-        .map_err(|e| EngineError(e.to_string()))?;
+    let (configs, defer_claude) = tokio::task::spawn_blocking(move || {
+        (
+            devcontainer_configs(&scan_root),
+            offers_start_folder(&scan_root),
+        )
+    })
+    .await
+    .map_err(|e| EngineError(e.to_string()))?;
     let equipment = match config.or_else(|| configs.first().cloned()) {
         Some(c) => EquipmentRef::project(c),
         None => EquipmentRef::standard(),
     };
-    let claude_dir = if customization::read(&root, equipment.config.as_deref())
-        .start_folder
-        .is_some()
-    {
+    let claude_dir = if defer_claude {
         None
     } else {
         let candidates = tokio::task::spawn_blocking(move || claude_candidates(&root))
@@ -435,7 +430,14 @@ pub(crate) async fn add_folder(
     Ok(())
 }
 
-/// The stored `.claude/` answer for a decision; the question is raised for several candidates.
+/// Whether a devcontainer the folder offers declares a start folder: choosing its Equipment is
+/// then the folder's first decision, and the `.claude/` question waits for it.
+fn offers_start_folder(root: &Path) -> bool {
+    all_devcontainer_configs(root)
+        .iter()
+        .any(|c| customization::read(root, Some(c)).start_folder.is_some())
+}
+
 fn claude_dir_of(ctx: &Ctx, folder_id: &str, start: ClaudeStart) -> Option<String> {
     match start {
         ClaudeStart::Root => Some(String::new()),
@@ -447,8 +449,7 @@ fn claude_dir_of(ctx: &Ctx, folder_id: &str, start: ClaudeStart) -> Option<Strin
     }
 }
 
-/// After the Equipment changed: the `.claude/` question belongs to an Equipment without a start
-/// folder only, and is asked once while no answer is stored.
+/// The `.claude/` question belongs to Equipment without a start folder only, and is asked once.
 async fn settle_claude_dir(ctx: &Arc<Ctx>, folder_id: &str) {
     let Some(folder) = ctx.state().folders.into_iter().find(|f| f.id == folder_id) else {
         return;
@@ -477,13 +478,19 @@ async fn settle_claude_dir(ctx: &Arc<Ctx>, folder_id: &str) {
 /// Looks for `.claude/` choices of folders that have none decided yet (at engine start).
 pub(crate) async fn scan_pending_claude_dirs(ctx: &Arc<Ctx>) {
     for folder in ctx.state().folders {
-        if folder.claude_dir.is_some() || customization::of_folder(&folder).start_folder.is_some() {
+        if folder.claude_dir.is_some() {
             continue;
         }
         let root = PathBuf::from(&folder.path);
-        let candidates = tokio::task::spawn_blocking(move || claude_candidates(&root))
-            .await
-            .unwrap_or_default();
+        let candidates = tokio::task::spawn_blocking(move || {
+            if offers_start_folder(&root) {
+                Vec::new()
+            } else {
+                claude_candidates(&root)
+            }
+        })
+        .await
+        .unwrap_or_default();
         if let ClaudeStart::Ask(list) = claude_dir::decide(&candidates, None) {
             ctx.set_claude_choices(&folder.id, list);
             ctx.refresh_views();

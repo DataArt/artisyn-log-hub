@@ -5,12 +5,31 @@ Equipment is the set of programs on a laptop.
 - **From the project**: when the shared folder has a `.devcontainer` setup
   (`.devcontainer/devcontainer.json` or `.devcontainer.json`), AgentBook builds the laptop from it,
   exactly as the project describes. If there are several, the folder view lets you pick one.
+- **From a subfolder**: a `.devcontainer` in a folder inside the shared folder (up to two levels
+  down) is offered in the same list, named with its folder, for example
+  `workspace/.devcontainer/devcontainer.json`. AgentBook never picks it for you. Choosing it builds
+  the laptop from that folder, but the laptop still gets the **whole** shared folder, so the agent
+  sees the sibling folders too. Claude starts in the subfolder.
 - **Standard**: otherwise, a recent Ubuntu LTS with git, curl and Node.js.
 
 AgentBook adds a small layer on top of either, so Claude Desktop can connect.
 
 Equipment from the project needs the `docker` command, which Docker Desktop and Rancher Desktop
 install. The standard Equipment does not.
+
+## What the project's setup can ask of AgentBook
+
+A project's `devcontainer.json` may carry a `customizations.agentbook` block. AgentBook reads it
+from the file itself, so it applies as soon as the Equipment is chosen:
+
+- `startFolder`: where Claude starts, relative to the folder that holds `.devcontainer`. When
+  set, AgentBook does not look for `.claude/` folders and does not ask.
+- `hostClaudeConfig`: `false` keeps the skills, agents and commands of your computer's
+  `~/.claude` out of the laptop. The laptop's own instructions, prompt hook and `ws` skill are
+  still there.
+- `variables`: a line of help and a link for each variable, shown in **Variables…**.
+
+Keys AgentBook does not know are ignored. A setup without the block works as before.
 
 ## The first build
 

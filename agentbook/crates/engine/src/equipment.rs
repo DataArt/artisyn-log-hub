@@ -57,9 +57,8 @@ const EXEC_TIMEOUT: Duration = Duration::from_secs(60);
 pub(crate) struct Project {
     pub config_abs: PathBuf,
     pub config_dir: PathBuf,
-    /// The folder holding the config, relative to the shared folder (`""`: the shared folder).
     pub subfolder: String,
-    /// The same folder on the host: the devcontainer CLI's workspace folder.
+    /// The CLI's workspace folder: the config's folder on the host.
     pub workspace: String,
     pub merged: Value,
 }
@@ -101,7 +100,6 @@ pub(crate) struct GenMeta {
     pub compose: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_dir: Option<String>,
-    /// The config's folder below the shared folder; absent for a config at its root.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subfolder: Option<String>,
     #[serde(flatten)]

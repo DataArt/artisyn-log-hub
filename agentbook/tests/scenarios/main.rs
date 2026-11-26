@@ -14,6 +14,7 @@ mod platform;
 mod server;
 mod stand;
 mod variables;
+mod workspace;
 
 use std::panic::AssertUnwindSafe;
 use std::time::Instant;
@@ -34,6 +35,7 @@ const STEPS: &[Step] = &[
     ("variables", variables::run),
     ("images", images::run),
     ("ac7a-scratch", images::run_scratch),
+    ("workspace", workspace::run),
 ];
 
 fn main() {
