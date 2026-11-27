@@ -444,10 +444,15 @@ pub(crate) async fn push(
     )
     .await?;
     if !out.success() {
-        return Err(EngineError(format!(
-            "setting the laptop's git defaults failed: {}",
-            out.stderr_str().trim()
-        )));
+        let err = out.stderr_str();
+        return Err(EngineError(if err.contains("Permission denied") {
+            format!(
+                "The laptop's home folder belongs to another user id than {user}, so its settings \
+                 cannot be written. Update laptop… repairs it."
+            )
+        } else {
+            format!("setting the laptop's git defaults failed: {}", err.trim())
+        }));
     }
     Ok(())
 }

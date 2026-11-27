@@ -68,6 +68,14 @@ for example to ask someone for help. Fix the `.devcontainer` in the shared folde
 If the base image cannot take AgentBook's layer (an image with no package manager, such as a
 "distroless" or "scratch" image), the card says so in plain words.
 
+## Changing Equipment keeps the laptop's home
+
+A laptop's home folder is kept when its Equipment changes, although the user id of the laptop's
+user can differ between Equipment. At every start the laptop hands a home that another user id
+owns back to its user (the links in it are not followed, other folders are never touched), so
+sessions can attach. If a laptop made before this shows "The laptop's home folder belongs to another
+user id", use **Update laptop…**: the new Equipment carries the repair.
+
 ## Equipment changed — Update laptop
 
 When the project's `.devcontainer` changes (or a new AgentBook ships new standard Equipment), the
