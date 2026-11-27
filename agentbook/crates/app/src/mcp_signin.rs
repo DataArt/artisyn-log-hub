@@ -192,6 +192,10 @@ fn paste_ui(
 ) -> Action {
     ui.label(RichText::new(reason).color(theme::AMBER_TEXT));
     ui.add_space(4.0);
+    if let Some((_, host)) = link {
+        ui.label("The sign-in page is at");
+        ui.add(egui::Label::new(theme::strong(host, 16.0)).wrap());
+    }
     if let Some((link, host)) = link
         && theme::link(ui, format!("Open {} ↗", elide_middle(host, HOST_SHOWN)))
             .on_hover_text(host)

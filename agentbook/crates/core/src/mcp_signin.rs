@@ -136,6 +136,18 @@ fn is_domain_name(host: &str) -> bool {
             .is_some_and(|last| last.starts_with(|c: char| c.is_ascii_alphabetic()))
 }
 
+/// Whether the host (letters, digits, dots, dashes; a DNS name for `https`) and the optional port
+/// (up to five digits) of an authority are well formed.
+fn authority_ok(scheme: &str, host: &str, port: Option<&str>) -> bool {
+    let host_ok = !host.is_empty()
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    let port_ok =
+        port.is_none_or(|p| !p.is_empty() && p.len() <= 5 && p.chars().all(|c| c.is_ascii_digit()));
+    host_ok && port_ok && (scheme != "https" || is_domain_name(host))
+}
+
 /// `text` cut to about `max` characters by leaving out its middle (`head…tail`), keeping most of the
 /// end, where a host's registrable name is.
 pub fn elide_middle(text: &str, max: usize) -> String {
@@ -172,15 +184,7 @@ pub fn check_auth_url(url: &str) -> Result<String, String> {
     }
     let (host, port) = authority.split_once(':').unzip();
     let host = host.unwrap_or(authority);
-    let host_ok = !host.is_empty()
-        && host
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
-    let port_ok = port.is_none_or(|p: &str| {
-        !p.is_empty() && p.len() <= 5 && p.chars().all(|c| c.is_ascii_digit())
-    });
-    let named = scheme != "https" || is_domain_name(host);
-    if !host_ok || !port_ok || !named {
+    if !authority_ok(scheme, host, port) {
         return Err("the sign-in address has no valid host".into());
     }
     if scheme == "https" || (scheme == "http" && is_loopback(host)) {
