@@ -45,7 +45,7 @@ overwritten by an older one, and a Hidden variable value must have no way into t
    `kind` is kept whole.
 3. Write: pretty JSON. Known lists (`folders`, `laptops`, `recent`, `vars`, `given`, `laptop_vars`)
    are always written, empty when they were missing; optional keys (`claude_dir`, `config`,
-   `equipment_hash`, `libc`) are written only when present.
+   `equipment_hash`, `libc`, `alias`) are written only when present.
 4. A read-only state is never written ("update AgentBook").
 5. A variable value is `{"kind":"plain","text":…}` (the text is required) or `{"kind":"hidden"}`.
    Hidden carries nothing: any other key next to `"hidden"` is dropped, so the next write cannot

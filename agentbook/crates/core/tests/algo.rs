@@ -15,8 +15,8 @@ use agentbook_core::help_text::{HelpLine, Span};
 use agentbook_core::state::{Libc, VarOrigin, VarSetting, VarValue};
 use agentbook_core::{
     autocrlf, broad_folder, claude_dir, customization, docker_endpoint, equipment, help_text,
-    host_exposure, mcp_signin, openssh, override_config, paths, ports, sessions, ssh_user, state,
-    variables,
+    host_exposure, mcp_signin, openssh, override_config, paths, ports, sessions, ssh_host,
+    ssh_user, state, variables,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -270,7 +270,7 @@ fn agentbook_container_paths() {
         }
         "alias" => Ok(json!({"alias": paths::ssh_alias(str_field(input, "id")?)})),
         "link" => Ok(json!({
-            "link": paths::claude_link(str_field(input, "id")?, str_field(input, "folder")?)
+            "link": paths::claude_link(&paths::ssh_alias(str_field(input, "id")?), str_field(input, "folder")?)
         })),
         "wsl" => Ok(json!({
             "path": paths::wsl_path(
@@ -822,6 +822,28 @@ fn agentbook_mcp_signin() {
             str_field(input, "text")?,
             input["count"].as_u64().ok_or("count")? as usize,
         )})),
+        other => Err(format!("unknown op {other:?}")),
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// agentbook-ssh-host
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn agentbook_ssh_host() {
+    run_table("agentbook-ssh-host", |input| match op(input) {
+        "slug" => Ok(json!({"slug": ssh_host::slug(
+            str_field(input, "text")?,
+            input["max"].as_u64().ok_or("max")? as usize,
+        )})),
+        "alias" => Ok(json!({"alias": ssh_host::friendly_alias(
+            str_field(input, "folder")?,
+            str_field(input, "laptop")?,
+            str_field(input, "id")?,
+            &str_list(input, "taken"),
+        )})),
+        "hosts" => Ok(json!({"hosts": ssh_host::config_hosts(str_field(input, "text")?)})),
         other => Err(format!("unknown op {other:?}")),
     });
 }

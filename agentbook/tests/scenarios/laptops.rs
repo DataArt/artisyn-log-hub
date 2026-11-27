@@ -95,6 +95,11 @@ pub fn get_laptop(
     laptop_of(&view)
 }
 
+/// The SSH host Claude Desktop is sent to for the laptop.
+pub fn host_of(engine: &Engine, id: &str) -> Result<String, String> {
+    Ok(laptop_view(engine, id)?.laptop.ssh_host())
+}
+
 /// The laptop's block in the tool-owned ssh config.
 pub fn alias_block(stand: &Stand, id: &str) -> String {
     let text = std::fs::read_to_string(stand.ssh_config()).unwrap_or_default();
@@ -271,7 +276,7 @@ pub fn run(stand: &Stand) -> StepResult {
     )?;
     ensure(
         stand.launcher.links().len() == links_before + 1
-            && last_link(stand) == claude_link(&id1, "/work/q3-work"),
+            && last_link(stand) == claude_link(&host_of(&engine, &id1)?, "/work/q3-work"),
         format!("Desktop link: {}", last_link(stand)),
     )?;
     let out = stand.ssh_ok(&a1, "ws whoami")?;

@@ -120,13 +120,15 @@ copy run straight from Downloads share it, so every format here is **additive-on
 Outside the data folder:
 
 - `~/.ssh/config` gets one line at the **top**, `Include ~/.ssh/agentbook/config`; the user's blocks
-  are never edited. `~/.ssh/agentbook/config` has one block per alias `sbx-<id>` (`<id>` is 8
-  lowercase base32 characters, stable forever, never derived from the laptop name) plus
+  are never edited. `~/.ssh/agentbook/config` has one block per laptop, `Host ab-<folder>-<laptop> sbx-<id>`: the
+  friendly name Claude Desktop shows (chosen once, kept in `state.json` as `alias`, `agentbook-ssh-host`)
+  and the internal alias `sbx-<id>` (`<id>` is 8 lowercase base32 characters, stable forever, never
+  derived from the laptop name) that keys the block markers, the host key, the tunnels and
   `~/.ssh/agentbook/known_hosts_sbx-<id>`.
 - Hidden variable values live in the OS credential store as `AgentBook/<folderId>/<NAME>` and
   `AgentBook/<folderId>/<laptopId>/<NAME>`, removed with their folder or laptop.
 - Claude Desktop is opened with
-  `claude://code/new?ssh_host=sbx-<id>&ssh_folder=<url-encoded container path>`.
+  `claude://code/new?ssh_host=<ab-<folder>-<laptop>>&ssh_folder=<url-encoded container path>`.
 
 ## Docker objects
 
@@ -293,7 +295,7 @@ apk) or a `/bin/sh` "no such file" error (scratch, distroless) is mapped by
   - `Open` / `WakeUp`: missing bind sources (shared or given) refuse with a message naming the
     folder; `check_all`; a stopped laptop whose port is taken moves to a new port (state, then
     `recreate_locked`) with a one-line `LaptopView::note`; then `after_start`; `Open` also opens
-    `claude://code/new?ssh_host=sbx-<id>&ssh_folder=<workspace folder>/<claude_dir>`.
+    `claude://code/new?ssh_host=<the laptop's host name>&ssh_folder=<workspace folder>/<claude_dir>`.
   - `after_start` (every start, recreate and Update): keys, the alias, tool files, the folder's
     state files, the context push and the env file.
   - `Sleep` stops the containers (compose sidecars too); `Rename` changes only the record and

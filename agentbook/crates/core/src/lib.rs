@@ -17,6 +17,7 @@ pub mod paths;
 pub mod pins;
 pub mod ports;
 pub mod sessions;
+pub mod ssh_host;
 pub mod ssh_user;
 pub mod state;
 pub mod variables;

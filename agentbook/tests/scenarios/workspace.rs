@@ -21,7 +21,7 @@ use agentbook_platform::Platform;
 
 use crate::ac6::{BUILD_TIMEOUT, ensure_dependencies};
 use crate::ac17;
-use crate::laptops::{T, add_folder, get_laptop};
+use crate::laptops::{T, add_folder, get_laptop, host_of};
 use crate::stand::{Stand, StepResult, ensure};
 
 const CONFIG: &str = "proj/.devcontainer/devcontainer.json";
@@ -110,7 +110,7 @@ pub fn run(stand: &Stand) -> StepResult {
     )?;
     ensure(
         stand.launcher.links().last().map(String::as_str)
-            == Some(claude_link(&early, "/work/ws-root").as_str()),
+            == Some(claude_link(&host_of(&engine, &early)?, "/work/ws-root").as_str()),
         format!("Desktop link {:?}", stand.launcher.links().last()),
     )?;
 
@@ -146,7 +146,7 @@ pub fn run(stand: &Stand) -> StepResult {
     let laptop = get_laptop(stand, &engine, &folder, "", Vec::new(), BUILD_TIMEOUT)?;
     ensure(
         stand.launcher.links().last().map(String::as_str)
-            == Some(claude_link(&laptop, "/work/ws-root/proj/app").as_str()),
+            == Some(claude_link(&host_of(&engine, &laptop)?, "/work/ws-root/proj/app").as_str()),
         format!("Desktop link {:?}", stand.launcher.links().last()),
     )?;
     let alias = ssh_alias(&laptop);
@@ -183,7 +183,7 @@ pub fn run(stand: &Stand) -> StepResult {
     let plain = get_laptop(stand, &engine, &folder, "", Vec::new(), BUILD_TIMEOUT)?;
     ensure(
         stand.launcher.links().last().map(String::as_str)
-            == Some(claude_link(&plain, "/work/ws-root").as_str()),
+            == Some(claude_link(&host_of(&engine, &plain)?, "/work/ws-root").as_str()),
         format!("Desktop link {:?}", stand.launcher.links().last()),
     )?;
     stand.act_ok(

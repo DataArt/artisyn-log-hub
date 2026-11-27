@@ -5,8 +5,9 @@
 //!   `authorized_keys`, mounted read-only into every container of the laptop, so the fingerprint
 //!   survives every recreate;
 //! - `laptops/<id>/client/id_ed25519`: the client key, restricted to the user;
-//! - `~/.ssh/agentbook/config`: one block per alias `sbx-<id>` between `# >>> sbx-<id>` and
-//!   `# <<< sbx-<id>` markers. A block is only added, replaced (port or user changed) or removed;
+//! - `~/.ssh/agentbook/config`: one block per laptop, `Host ab-<folder>-<laptop> sbx-<id>` (the
+//!   friendly name Claude Desktop shows, chosen once and kept in `state.json`, and the internal
+//!   alias), between `# >>> sbx-<id>` and `# <<< sbx-<id>` markers. A block is only added, replaced (port or user changed) or removed;
 //!   every other block stays byte-identical;
 //! - `~/.ssh/agentbook/known_hosts_sbx-<id>`: `sbx-<id> <host key>` (the block's `HostKeyAlias`);
 //! - `~/.ssh/config`: `Include ~/.ssh/agentbook/config`, added once at the top (an `Include` below
@@ -14,7 +15,8 @@
 
 use std::path::{Path, PathBuf};
 
-use agentbook_core::paths::ssh_alias;
+use agentbook_core::paths::{host_basename, ssh_alias};
+use agentbook_core::ssh_host::{config_hosts, friendly_alias};
 
 use crate::assets::host_key_comment;
 use crate::engine::{Ctx, EngineError, EngineResult};
@@ -105,11 +107,23 @@ pub fn upsert_block(text: &str, alias: &str, block: &str) -> String {
     out
 }
 
-/// One alias block (the PoC recipe).
-pub fn alias_block(alias: &str, port: u16, user: &str, key: &Path, known_hosts: &Path) -> String {
+/// One alias block (the PoC recipe): `host` is the friendly name, `alias` the internal one that
+/// keys the markers and the host key.
+pub fn alias_block(
+    host: &str,
+    alias: &str,
+    port: u16,
+    user: &str,
+    key: &Path,
+    known_hosts: &Path,
+) -> String {
     [
         begin_marker(alias),
-        format!("Host {alias}"),
+        if host == alias {
+            format!("Host {alias}")
+        } else {
+            format!("Host {host} {alias}")
+        },
         "  HostName 127.0.0.1".to_string(),
         format!("  Port {port}"),
         format!("  User {user}"),
@@ -200,10 +214,47 @@ pub(crate) fn ensure_keys(ctx: &Ctx, laptop_id: &str) -> EngineResult<bool> {
     Ok(generated)
 }
 
+/// The laptop's friendly host name; chosen on first use (against every other laptop's name and the
+/// hosts of the user's own ssh config) and then kept, so renaming a laptop never changes it.
+fn host_name(ctx: &Ctx, laptop_id: &str, ssh_dir: &Path) -> EngineResult<String> {
+    let own = std::fs::read_to_string(ssh_dir.join("config")).unwrap_or_default();
+    let own_hosts = config_hosts(&own);
+    let mut chosen = String::new();
+    ctx.modify_state(|state| {
+        let Some(index) = state.laptops.iter().position(|l| l.id == laptop_id) else {
+            return;
+        };
+        if let Some(alias) = &state.laptops[index].alias {
+            chosen.clone_from(alias);
+            return;
+        }
+        let laptop = &state.laptops[index];
+        let folder = state.folders.iter().find(|f| f.id == laptop.folder_id);
+        let mut taken = own_hosts.clone();
+        for other in state.laptops.iter().filter(|l| l.id != laptop_id) {
+            taken.push(other.ssh_host());
+            taken.push(ssh_alias(&other.id));
+        }
+        taken.push(ssh_alias(laptop_id));
+        chosen = friendly_alias(
+            &folder.map_or_else(String::new, |f| host_basename(&f.path)),
+            &laptop.name,
+            laptop_id,
+            &taken,
+        );
+        state.laptops[index].alias = Some(chosen.clone());
+    })?;
+    Ok(chosen)
+}
+
 /// Writes the laptop's alias block (only when it changed), its known_hosts and the include line.
 pub(crate) fn write_alias(ctx: &Ctx, laptop_id: &str, port: u16, user: &str) -> EngineResult<()> {
     let ssh_dir = ctx.platform.ssh_dir();
     let alias = ssh_alias(laptop_id);
+    let host = host_name(ctx, laptop_id, &ssh_dir)
+        .ok()
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| alias.clone());
     let known = known_hosts_file(&ssh_dir, laptop_id);
     let host_pub = std::fs::read_to_string(ctx.layout.host_key(laptop_id).with_extension("pub"))
         .map_err(|e| EngineError(format!("cannot read the laptop's host key: {e}")))?;
@@ -224,6 +275,7 @@ pub(crate) fn write_alias(ctx: &Ctx, laptop_id: &str, port: u16, user: &str) -> 
         current.clone()
     };
     let block = alias_block(
+        &host,
         &alias,
         port,
         user,

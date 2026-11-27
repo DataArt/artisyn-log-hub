@@ -715,6 +715,7 @@ pub(crate) async fn get_laptop(
         equipment_hash: None,
         libc: None,
         generation: 0,
+        alias: None,
         laptop_vars: Vec::new(),
         ports: None,
         extra: Map::new(),
@@ -800,11 +801,11 @@ pub(crate) fn start_in_container(ctx: &Ctx, folder: &Folder, laptop: &Laptop) ->
     start
 }
 
-/// Opens `claude://code/new?ssh_host=sbx-<id>&ssh_folder=<Claude's start folder>`.
+/// Opens `claude://code/new?ssh_host=<the laptop's host name>&ssh_folder=<Claude's start folder>`.
 async fn open_desktop(ctx: &Arc<Ctx>, laptop_id: &str) -> EngineResult<()> {
     let (folder, laptop) = equipment::find_laptop(ctx, laptop_id)?;
     let start = start_in_container(ctx, &folder, &laptop);
-    let url = claude_link(&laptop.id, &start);
+    let url = claude_link(&laptop.ssh_host(), &start);
     if let Some(launcher) = ctx.test.as_ref().and_then(|t| t.desktop_launcher.clone()) {
         launcher.open(&url);
         return Ok(());
