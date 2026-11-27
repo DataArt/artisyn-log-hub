@@ -47,6 +47,13 @@ pub fn credential_target(
     }
 }
 
+/// How this OS names the file manager and the store for hidden values, for the UI text.
+#[derive(Debug, Clone, Copy)]
+pub struct HostWords {
+    pub file_manager: &'static str,
+    pub credential_store: &'static str,
+}
+
 /// The OpenSSH client version found on PATH (`ssh -V`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpensshVersion {
@@ -265,6 +272,9 @@ pub trait Platform: Send + Sync {
 
     /// Shows a folder (or a file, selected in its folder) in the OS file manager.
     fn open_in_file_manager(&self, path: &Path) -> Result<(), PlatformError>;
+
+    /// The OS names shown in the UI.
+    fn host_words(&self) -> HostWords;
 
     /// The native folder picker; `None` when cancelled. Blocks until the dialog closes.
     fn pick_folder(&self) -> Option<PathBuf>;

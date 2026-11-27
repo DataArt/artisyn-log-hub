@@ -83,6 +83,9 @@ impl Platform for StandPlatform {
         }
         self.inner.open_url(url)
     }
+    fn host_words(&self) -> agentbook_platform::HostWords {
+        self.inner.host_words()
+    }
     fn open_in_file_manager(&self, path: &Path) -> Result<(), PlatformError> {
         self.inner.open_in_file_manager(path)
     }

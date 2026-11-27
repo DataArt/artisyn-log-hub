@@ -86,7 +86,12 @@ fn header(app: &mut App, ui: &mut Ui, fv: &FolderView) {
             )));
         });
         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-            if theme::secondary(ui, "Open in Explorer ↗").clicked() {
+            if theme::secondary(
+                ui,
+                format!("Open in {} ↗", app.platform.host_words().file_manager),
+            )
+            .clicked()
+            {
                 let _ = app
                     .platform
                     .open_in_file_manager(std::path::Path::new(&fv.folder.path));

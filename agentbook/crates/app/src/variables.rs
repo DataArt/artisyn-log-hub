@@ -177,6 +177,7 @@ fn value_cell(
     ui: &mut Ui,
     val: &mut Val,
     hint: &str,
+    store: &str,
     id: impl std::hash::Hash + std::fmt::Debug,
 ) -> bool {
     let mut changed = false;
@@ -201,7 +202,7 @@ fn value_cell(
     let mut hidden = val.hidden;
     if ui
         .checkbox(&mut hidden, "🔒 Hidden")
-        .on_hover_text("Masked here and kept in Windows Credential Manager, not in files.")
+        .on_hover_text(format!("Masked here and kept in {store}, not in files."))
         .changed()
     {
         val.hidden = hidden;
@@ -263,6 +264,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, snap: &Snapshot, d: &mut VarDraf
         let _ = id;
         return false;
     }
+    let store = app.platform.host_words().credential_store;
     let laptops = App::laptops_of(snap, &d.folder);
     let laptop_ids: Vec<String> = laptops.iter().map(|l| l.laptop.id.clone()).collect();
     let laptop_name = |id: &str| {
@@ -326,7 +328,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, snap: &Snapshot, d: &mut VarDraf
                                     && row.project_default.as_deref().unwrap_or("").is_empty();
                                 ui.horizontal(|ui| {
                                     let hint = if needs { "needs a value" } else { "" };
-                                    if value_cell(ui, &mut row.val, hint, ("row", i)) {
+                                    if value_cell(ui, &mut row.val, hint, store, ("row", i)) {
                                         row.set = true;
                                     }
                                 });
@@ -386,7 +388,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, snap: &Snapshot, d: &mut VarDraf
                                 for (j, lv) in row.laptops.iter_mut().enumerate() {
                                     ui.label(theme::small("   ↳ Only for one laptop"));
                                     ui.horizontal(|ui| {
-                                        value_cell(ui, &mut lv.val, "", ("laptop", i, j));
+                                        value_cell(ui, &mut lv.val, "", store, ("laptop", i, j));
                                     });
                                     egui::ComboBox::from_id_salt(("laptop-of", i, j))
                                         .selected_text(laptop_name(&lv.laptop))
@@ -452,9 +454,10 @@ pub fn show(app: &mut App, ctx: &egui::Context, snap: &Snapshot, d: &mut VarDraf
                     )
                     .color(theme::AMBER_TEXT),
                 );
-                ui.label(theme::small(
-                    "Hidden values are kept in Windows Credential Manager and are not shown again.",
-                ));
+                ui.label(theme::small(format!(
+                    "Hidden values are kept in {} and are not shown again.",
+                    app.platform.host_words().credential_store
+                )));
             });
             ui.add_space(4.0);
             ui.label(theme::small(if sessions == 0 {

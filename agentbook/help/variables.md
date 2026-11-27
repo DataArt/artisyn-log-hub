@@ -25,7 +25,7 @@ Names are letters, digits and `_`, not starting with a digit.
 
 ## Hidden values
 
-A **Hidden** value is masked and kept in Windows Credential Manager — never in AgentBook's own files,
+A **Hidden** value is masked and kept in Windows Credential Manager (on macOS, the login Keychain) — never in AgentBook's own files,
 logs or the instructions for the agent. Names with `TOKEN`, `PAT`, `SECRET`, `PASSWORD` or `KEY`
 start as Hidden. A Hidden value is not shown again; type a new one to replace it.
 

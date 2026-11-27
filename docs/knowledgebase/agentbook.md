@@ -78,7 +78,7 @@ One workspace in `agentbook/`, crates under `agentbook/crates/`:
   - data in `~/Library/Application Support/AgentBook`; Docker through core's non-Windows
     candidates (`~/.docker/run/docker.sock`, then `/var/run/docker.sock`; Docker Desktop's
     `desktop-linux` context comes through the context `meta.json`), probed with a socket connect;
-  - `find_program` searches PATH plus `~/.docker/bin`, `~/.orbstack/bin`, `/opt/homebrew/bin`,
+  - `find_program` searches PATH plus `~/.docker/bin`, `~/.rd/bin`, `~/.orbstack/bin`, `/opt/homebrew/bin`,
     `/usr/local/bin` and Docker.app's `bin` (an app started from the Finder only has
     `/usr/bin:/bin:/usr/sbin:/sbin`), and `prepare_command` puts that same list into the PATH of
     every program the engine starts. `host_git_autocrlf` counts git only when `git --version`
