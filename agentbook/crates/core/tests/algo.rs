@@ -833,6 +833,10 @@ fn agentbook_mcp_signin() {
                 &signed,
             )}))
         }
+        "elide" => Ok(json!({"text": mcp_signin::elide_middle(
+            str_field(input, "text")?,
+            input["max"].as_u64().ok_or("max")? as usize,
+        )})),
         "split-probe" => {
             let (before, file) = mcp_signin::split_probe(str_field(input, "output")?);
             Ok(json!({"before": before, "file": file}))

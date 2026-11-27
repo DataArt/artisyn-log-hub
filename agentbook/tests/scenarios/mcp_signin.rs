@@ -7,7 +7,8 @@
 //!   redirect URL: the sign-in ends Done;
 //! - an address with user information is not offered as a link;
 //! - Cancel and the timeout, while waiting for the browser, free the port again;
-//! - an env file reached through a symlink out of the folder gives no names;
+//! - an env file reached through a symlink out of the folder, a FIFO env file and a FIFO `.mcp.json`
+//!   give nothing and never block;
 //! - a redirect to another host skips the listener: the paste fallback offers the link, the pasted
 //!   address reaches the CLI;
 //! - Cancel ends the process and the state;
@@ -301,7 +302,14 @@ fn rejected_address(runtime: &tokio::runtime::Runtime) -> StepResult {
         matches!(s, SignInState::NeedPaste { .. } | SignInState::Failed(_))
     })?;
     ensure(
-        matches!(&state, SignInState::NeedPaste { link: None, .. }),
+        matches!(
+            &state,
+            SignInState::NeedPaste {
+                link: None,
+                host: None,
+                ..
+            }
+        ),
         format!("an address with user information must not be offered, got {state:?}"),
     )?;
     flow.handle.cancel();
@@ -356,7 +364,8 @@ fn env_file_symlink(stand: &Stand) -> StepResult {
     }
     std::fs::write(outside.join("other.env"), "OUTSIDE=1\n").map_err(|e| e.to_string())?;
     std::fs::write(shared.join("project.env"), "INSIDE=1\n").map_err(|e| e.to_string())?;
-    let names = agentbook_engine::env_names_within(&shared, &shared.join("project.env"));
+    let names =
+        agentbook_engine::test_hooks::env_names_within(&shared, &shared.join("project.env"));
     ensure(
         names == ["INSIDE"],
         format!("a file inside the folder should be read, got {names:?}"),
@@ -370,11 +379,43 @@ fn env_file_symlink(stand: &Stand) -> StepResult {
             .status()
             .map_err(|e| e.to_string())?;
         ensure(made.success(), "ln -s failed")?;
-        let linked = agentbook_engine::env_names_within(&shared, &shared.join("link.env"));
+        let linked =
+            agentbook_engine::test_hooks::env_names_within(&shared, &shared.join("link.env"));
         ensure(
             linked.is_empty(),
             format!("a symlink out of the folder must give no names, got {linked:?}"),
         )?;
     }
+    if std::path::Path::new("/").is_absolute() {
+        fifo_does_not_block(&base)?;
+    }
     Ok(())
+}
+
+/// A FIFO named like the env file or `.mcp.json` (made by a laptop process) must not hang a read.
+fn fifo_does_not_block(base: &std::path::Path) -> StepResult {
+    let shared = base.join("shared");
+    let project = base.join("fifo-project");
+    std::fs::create_dir_all(&project).map_err(|e| e.to_string())?;
+    for fifo in [shared.join("fifo.env"), project.join(".mcp.json")] {
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .map_err(|e| e.to_string())?;
+        ensure(made.success(), "mkfifo failed")?;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let names =
+            agentbook_engine::test_hooks::env_names_within(&shared, &shared.join("fifo.env"));
+        let servers = agentbook_engine::test_hooks::mcp_candidates_in(&project);
+        let _ = tx.send((names, servers));
+    });
+    let (names, servers) = rx
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|_| "reading a FIFO blocked")?;
+    ensure(
+        names.is_empty() && servers.is_empty(),
+        "a FIFO must give no names and no servers",
+    )
 }

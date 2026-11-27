@@ -23,7 +23,7 @@ token: the CLI in the laptop exchanges the code and keeps the credential in the 
 
 - Implementation: `agentbook/crates/core/src/mcp_signin.rs` (`mcp_candidates`, `newest_cli`,
   `extract_auth_url`, `redirect_of`, `match_callback`, `redirect_url`, `redact`, `last_lines`,
-  `valid_server_name`, `needing_sign_in`, `check_auth_url`, `split_probe`).
+  `valid_server_name`, `needing_sign_in`, `check_auth_url`, `split_probe`, `elide_middle`).
 - Flow: `agentbook/crates/engine/src/mcp_signin.rs` (`McpSignIn`, ports `LaptopShell` and the
   browser opener); dialog: `agentbook/crates/app/src/mcp_signin.rs`.
 - Twins: none.
@@ -50,7 +50,9 @@ request `line` → `result` `match` with `query` and `url`, or `notFound`); `nee
    or BEL follows it (the CLI wraps it in a hyperlink escape). It must be `https:` or `http:` to a
    loopback host. `check_auth_url` also refuses user information, a backslash, whitespace or control
    characters, a host other than letters, digits, dots and dashes, and more than 4096 bytes; the
-   loopback host must match exactly. A refused address is never opened or offered as a link (the
+   loopback host must match exactly. For `https` the host must be a DNS name: at most 253 bytes, no
+   empty label, and a last label starting with a letter (so `127.1`, `2130706433` and `0x7f.0.0.1`
+   are refused). A long host is shown with its middle elided on the button, whole in the dialog. A refused address is never opened or offered as a link (the
    dialog says so and only the paste field is left). The laptop is untrusted: any process of the SSH
    user can print any address, so the host is shown before anything opens.
    The listener is bound first; the browser opens only when the operator clicks "Open <host> ↗" in
@@ -92,7 +94,7 @@ Residual risk: `Include`d ssh config files of the user are not read for host-nam
 - Candidates: MS-01..MS-07. CLI choice: MS-08..MS-13.
 - URL in the output: MS-14..MS-18 (MS-14 is the real CLI output: hyperlink escape, colours, CRLF).
 - Needs sign-in (warning): MS-41..MS-57; the poller's probe split: MS-75..MS-78.
-- Address and redirect checks: MS-58..MS-71. Redaction through escapes and fragments: MS-72..MS-74.
+- Address and redirect checks: MS-58..MS-71; host forms MS-79..MS-90; elision MS-91..MS-93. Redaction through escapes and fragments: MS-72..MS-74.
 - Redirect: MS-19..MS-28. Callback matching: MS-29..MS-36. Redaction: MS-37..MS-40.
 - Real output of the CLI (2.1.330) under `ssh -tt`: `Starting authentication for "<name>"…`, `Visit
   this URL to authorize:`, the URL (an OSC 8 hyperlink: URL, BEL, coloured copy), `Waiting for
@@ -101,7 +103,7 @@ Residual risk: `Include`d ssh config files of the user are not read for host-nam
 
 ## Examples
 
-Rows (78): [`docs/algorithm-examples/agentbook-mcp-signin.json`](../../algorithm-examples/agentbook-mcp-signin.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (93): [`docs/algorithm-examples/agentbook-mcp-signin.json`](../../algorithm-examples/agentbook-mcp-signin.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 
@@ -115,6 +117,7 @@ Rows (78): [`docs/algorithm-examples/agentbook-mcp-signin.json`](../../algorithm
 - Guessing from `.mcp.json` without the cache entry -> MS-42, MS-47.
 - Treating an equal sign-in time as after -> MS-49.
 - Accepting `\\`, user information or a prefix of `localhost` in the address -> MS-58..MS-60, MS-67.
+- Accepting a numeric host for https -> MS-79..MS-82.
 - Letting a hostile cache file spoof the probe's other lines -> MS-76, MS-78.
 
 ## Where the result is visible

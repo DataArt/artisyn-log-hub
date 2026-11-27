@@ -2,7 +2,7 @@
 //! the operator's click, and the redirect is caught on a one-shot loopback listener.
 //! Algorithm doc: `docs/knowledgebase/algorithms/agentbook-mcp-signin.md`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -20,6 +20,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::engine::{Ctx, EngineError, EngineResult};
 use crate::equipment::find_laptop;
+use crate::files::read_regular_text;
 use crate::{customization, lifecycle};
 use agentbook_core::state::Folder;
 
@@ -27,6 +28,7 @@ const PAGE: &str = "<!doctype html><meta charset=utf-8><title>AgentBook</title>\
     <body style=\"font:16px sans-serif;margin:3em\">Signed in. You can close this tab and return \
     to AgentBook.</body>";
 const OUTPUT_CAP: usize = 64 * 1024;
+const MCP_JSON_MAX_BYTES: u64 = 1 << 20;
 /// How long a sign-in waits for the browser.
 pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
 const NO_CLI: &str = "Open this laptop in Claude Desktop once, then try again.";
@@ -47,6 +49,8 @@ pub enum SignInState {
     /// only for an address that passed the allow-list.
     NeedPaste {
         link: Option<String>,
+        /// The host of `link`, for the button.
+        host: Option<String>,
         reason: String,
     },
     Done(String),
@@ -328,15 +332,20 @@ impl Flow<'_> {
                 let reason = format!(
                     "This laptop asked for a sign-in address AgentBook does not accept ({e}), so it is not opened."
                 );
-                return set(self.state, SignInState::NeedPaste { link: None, reason });
+                let next = SignInState::NeedPaste {
+                    link: None,
+                    host: None,
+                    reason,
+                };
+                return set(self.state, next);
             }
         };
         let redirect = match redirect_of(&url) {
             Ok(r) => r,
-            Err(e) => return self.fall_back(url, &e),
+            Err(e) => return self.fall_back(url, host, &e),
         };
         if let Err(e) = listen(&redirect, &self.callbacks, &mut self.listeners).await {
-            return self.fall_back(url, &e);
+            return self.fall_back(url, host, &e);
         }
         self.redirect = Some(redirect);
         set(self.state, SignInState::Confirm { host: host.clone() });
@@ -344,9 +353,10 @@ impl Flow<'_> {
     }
 
     /// The address passed the allow-list but the round trip cannot run: paste instead.
-    fn fall_back(&self, url: String, reason: &str) {
+    fn fall_back(&self, url: String, host: String, reason: &str) {
         let next = SignInState::NeedPaste {
             link: Some(url),
+            host: Some(host),
             reason: reason.to_string(),
         };
         set(self.state, next);
@@ -372,6 +382,7 @@ impl Flow<'_> {
             Ok(()) => SignInState::WaitingBrowser { host },
             Err(_) => SignInState::NeedPaste {
                 link: Some(url),
+                host: Some(host),
                 reason: "The browser could not be opened.".into(),
             },
         };
@@ -529,7 +540,16 @@ impl SshShell {
         let mut cmd = std::process::Command::new(ssh);
         cmd.arg("-F")
             .arg(crate::ssh::config_file(&self.platform.ssh_dir()));
-        cmd.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]);
+        cmd.args([
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=15",
+            "-o",
+            "ServerAliveInterval=5",
+            "-o",
+            "ServerAliveCountMax=3",
+        ]);
         if tty {
             cmd.arg("-tt");
         }
@@ -671,10 +691,13 @@ pub(crate) fn servers_of(folder: &Folder) -> Vec<String> {
     let dir = customization::start_of(folder, &custom)
         .map(|s| s.dir)
         .unwrap_or_default();
-    let host = host_subfolder(&folder.path, &dir);
-    std::fs::read_to_string(std::path::Path::new(&host).join(".mcp.json"))
-        .map(|text| mcp_candidates(&text))
-        .unwrap_or_default()
+    mcp_candidates_in(Path::new(&host_subfolder(&folder.path, &dir)))
+}
+
+/// The sign-in candidates of the `.mcp.json` in `dir` (none when it is not a readable regular file).
+pub(crate) fn mcp_candidates_in(dir: &Path) -> Vec<String> {
+    read_regular_text(&dir.join(".mcp.json"), MCP_JSON_MAX_BYTES)
+        .map_or_else(Vec::new, |text| mcp_candidates(&text))
 }
 
 /// Starts a sign-in with the real SSH shell and the platform's browser.

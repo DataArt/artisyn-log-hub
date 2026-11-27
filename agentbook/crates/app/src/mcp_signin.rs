@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use agentbook_core::customization::link_host;
+use agentbook_core::mcp_signin::elide_middle;
 use agentbook_engine::mcp_signin::{McpSignIn, SignInState};
 use egui::{Align, Layout, RichText, Ui};
 
@@ -21,6 +21,9 @@ enum Stage {
     Run(McpSignIn),
     Failed(String),
 }
+
+/// The most characters of a host a button shows; the middle of a longer one is left out.
+const HOST_SHOWN: usize = 36;
 
 enum Action {
     None,
@@ -128,11 +131,18 @@ fn run_ui(app: &App, ui: &mut Ui, handle: &McpSignIn, paste: &mut String) -> Act
         SignInState::Confirm { host } => confirm_ui(ui, handle, &host),
         SignInState::WaitingBrowser { host } => {
             ui.label("Finish signing in in your browser:");
-            ui.label(theme::strong(host, 16.0));
+            ui.add(egui::Label::new(theme::strong(host, 16.0)).wrap());
             ui.label(theme::small("AgentBook takes it from there."));
             cancel_row(ui)
         }
-        SignInState::NeedPaste { link, reason } => paste_ui(app, ui, handle, paste, &link, &reason),
+        SignInState::NeedPaste { link, host, reason } => paste_ui(
+            app,
+            ui,
+            handle,
+            paste,
+            link.as_deref().zip(host.as_deref()),
+            &reason,
+        ),
         SignInState::Done(message) => {
             ui.label(RichText::new(message).color(theme::GREEN_TEXT));
             close_row(ui, "Close")
@@ -144,14 +154,14 @@ fn run_ui(app: &App, ui: &mut Ui, handle: &McpSignIn, paste: &mut String) -> Act
 /// The address comes from the laptop: its host is shown and the browser opens only on the click.
 fn confirm_ui(ui: &mut Ui, handle: &McpSignIn, host: &str) -> Action {
     ui.label("This laptop asks you to sign in at");
-    ui.label(theme::strong(host, 16.0));
+    ui.add(egui::Label::new(theme::strong(host, 16.0)).wrap());
     ui.label(theme::small(
         "Open it only if you expect this address. AgentBook never sees your password or token.",
     ));
     ui.add_space(8.0);
     let mut action = Action::None;
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        if theme::primary(ui, format!("Open {host} ↗")).clicked() {
+        if theme::primary(ui, format!("Open {} ↗", elide_middle(host, HOST_SHOWN))).clicked() {
             handle.open_browser();
         }
         if theme::secondary(ui, "Cancel").clicked() {
@@ -177,13 +187,15 @@ fn paste_ui(
     ui: &mut Ui,
     handle: &McpSignIn,
     paste: &mut String,
-    link: &Option<String>,
+    link: Option<(&str, &str)>,
     reason: &str,
 ) -> Action {
     ui.label(RichText::new(reason).color(theme::AMBER_TEXT));
     ui.add_space(4.0);
-    if let Some(link) = link
-        && theme::link(ui, format!("Open {} ↗", link_host(link))).clicked()
+    if let Some((link, host)) = link
+        && theme::link(ui, format!("Open {} ↗", elide_middle(host, HOST_SHOWN)))
+            .on_hover_text(host)
+            .clicked()
     {
         let _ = app.platform.open_url(link);
     }

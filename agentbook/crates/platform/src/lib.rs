@@ -8,6 +8,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 pub mod docker;
+mod regular_file;
+
+pub use regular_file::open_regular_file;
 
 #[cfg(windows)]
 mod windows;

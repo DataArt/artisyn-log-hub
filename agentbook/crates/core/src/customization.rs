@@ -269,9 +269,9 @@ fn env_value_filled<'a>(value: &str, rest: &mut impl Iterator<Item = &'a str>) -
     true
 }
 
-/// The host of an `https:` link, for "Open <host> ↗" (no userinfo, port, path, query or fragment).
+/// The host of an `http(s)` link, for "Open <host> ↗" (no userinfo, port, path, query or fragment).
 pub fn link_host(link: &str) -> &str {
-    let rest = link.trim().get(8..).unwrap_or_default();
+    let rest = link.trim().split_once("://").map_or("", |(_, rest)| rest);
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let host = authority.rsplit('@').next().unwrap_or_default();
     host.split(':').next().unwrap_or_default()

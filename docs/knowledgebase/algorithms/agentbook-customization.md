@@ -91,11 +91,11 @@ devcontainer CLI run. A config without the block behaves exactly as before.
 - Defaults: CU-01..03. JSONC and `.`: CU-04, CU-05. Rejected start folders: CU-06..10.
 - Host switch: CU-04, CU-11, CU-12. Unknown keys and variables: CU-13..15.
 - Holders: CU-16..23. Start folder: CU-24..30, CU-47, CU-48. Comments and strings: CU-31..33, CU-42..46.
-- Question: CU-34..38. Host path: CU-39..41. Declared order: CU-49, CU-50, CU-54. `envFile` path: CU-55..63; host path: CU-64, CU-65; names: CU-66..73. Help lines: CU-51, CU-52, CU-88..93. Inline styles: CU-74..87. Link host: CU-53.
+- Question: CU-34..38. Host path: CU-39..41. Declared order: CU-49, CU-50, CU-54. `envFile` path: CU-55..63; host path: CU-64, CU-65; names: CU-66..73. Help lines: CU-51, CU-52, CU-88..93. Inline styles: CU-74..87. Link host: CU-53, CU-94.
 
 ## Examples
 
-Rows (93): [`docs/algorithm-examples/agentbook-customization.json`](../../algorithm-examples/agentbook-customization.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (94): [`docs/algorithm-examples/agentbook-customization.json`](../../algorithm-examples/agentbook-customization.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 

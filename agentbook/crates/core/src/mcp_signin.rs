@@ -123,6 +123,32 @@ fn is_loopback(host: &str) -> bool {
 }
 
 const MAX_URL_BYTES: usize = 4096;
+const MAX_HOST_BYTES: usize = 253;
+
+/// A DNS name, not a numeric address in disguise (`127.1`, `2130706433`, `0x7f.0.0.1`): at most 253
+/// bytes, no empty label, and a last label that starts with a letter.
+fn is_domain_name(host: &str) -> bool {
+    host.len() <= MAX_HOST_BYTES
+        && host.split('.').all(|label| !label.is_empty())
+        && host
+            .rsplit('.')
+            .next()
+            .is_some_and(|last| last.starts_with(|c: char| c.is_ascii_alphabetic()))
+}
+
+/// `text` cut to about `max` characters by leaving out its middle (`head…tail`), keeping most of the
+/// end, where a host's registrable name is.
+pub fn elide_middle(text: &str, max: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max || max < 4 {
+        return text.to_string();
+    }
+    let tail = (max - 1) * 2 / 3;
+    let head = max - 1 - tail;
+    let start: String = chars[..head].iter().collect();
+    let end: String = chars[chars.len() - tail..].iter().collect();
+    format!("{start}…{end}")
+}
 
 /// Accepts a sign-in address only when it is `https:` (or `http:` to `localhost` / `127.0.0.1`),
 /// has a plain host and no user information, backslash, whitespace or control character, and is at
@@ -153,7 +179,8 @@ pub fn check_auth_url(url: &str) -> Result<String, String> {
     let port_ok = port.is_none_or(|p: &str| {
         !p.is_empty() && p.len() <= 5 && p.chars().all(|c| c.is_ascii_digit())
     });
-    if !host_ok || !port_ok {
+    let named = scheme != "https" || is_domain_name(host);
+    if !host_ok || !port_ok || !named {
         return Err("the sign-in address has no valid host".into());
     }
     if scheme == "https" || (scheme == "http" && is_loopback(host)) {

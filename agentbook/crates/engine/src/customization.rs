@@ -1,16 +1,16 @@
 //! The `customizations.agentbook` block of a folder's chosen devcontainer config, read from the file.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use agentbook_core::customization::{self, Customization, Start};
 use agentbook_core::state::{EquipmentKind, Folder};
 
+use crate::files::read_regular_text;
 use crate::snapshot::EnvFileView;
 
 pub(crate) fn read(shared: &Path, config: Option<&str>) -> Customization {
     config
-        .and_then(|c| std::fs::read_to_string(shared.join(c)).ok())
+        .and_then(|c| read_regular_text(&shared.join(c), CONFIG_MAX_BYTES))
         .map(|text| customization::parse(&text))
         .unwrap_or_default()
 }
@@ -24,23 +24,19 @@ pub(crate) fn of_folder(folder: &Folder) -> Customization {
 
 /// The most the env file is read for: it is a small dotenv file.
 const ENV_FILE_MAX_BYTES: u64 = 1 << 20;
+const CONFIG_MAX_BYTES: u64 = 1 << 20;
 
 /// The names the env file `file` gives a value, only when it really lies inside `shared` (a
 /// symlink pointing out gives none). The text is dropped right after the parse.
-pub fn env_names_within(shared: &Path, file: &Path) -> Vec<String> {
+pub(crate) fn env_names_within(shared: &Path, file: &Path) -> Vec<String> {
     let (Ok(root), Ok(path)) = (shared.canonicalize(), file.canonicalize()) else {
         return Vec::new();
     };
-    let mut text = String::new();
-    let read = path
-        .starts_with(&root)
-        .then(|| std::fs::File::open(&path).ok())
-        .flatten()
-        .map(|f| f.take(ENV_FILE_MAX_BYTES).read_to_string(&mut text));
-    match read {
-        Some(Ok(_)) => customization::env_file_names(&text),
-        _ => Vec::new(),
+    if !path.starts_with(&root) {
+        return Vec::new();
     }
+    read_regular_text(&path, ENV_FILE_MAX_BYTES)
+        .map_or_else(Vec::new, |text| customization::env_file_names(&text))
 }
 
 /// The env file the block declares, read for the names that have a value; a missing or unreadable
