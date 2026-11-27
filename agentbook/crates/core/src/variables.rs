@@ -24,9 +24,10 @@ pub fn starts_hidden(name: &str) -> bool {
             .any(|word| HIDDEN_WORDS.contains(&word))
 }
 
-/// Whether a variable still needs a value: no folder-wide setting and an empty (or no) default.
-pub fn needs_value(set: bool, project_default: Option<&str>) -> bool {
-    !set && project_default.unwrap_or("").is_empty()
+/// Whether a variable still needs a value: no folder-wide setting, an empty (or no) default, and
+/// no value in the project's env file.
+pub fn needs_value(set: bool, project_default: Option<&str>, in_env_file: bool) -> bool {
+    !set && project_default.unwrap_or("").is_empty() && !in_env_file
 }
 
 /// The line above the Variables list.
@@ -37,6 +38,17 @@ pub fn needed_summary(needed: usize, total: usize) -> String {
         (0, n) => format!("All {n} values are set."),
         (n, t) => format!("{n} of {t} values still needed"),
     }
+}
+
+/// The session env file text; with `omit_empty` (a project that declares an env file) variables
+/// whose value is empty are left out, so the project's tools fall back to that file.
+pub fn session_env(vars: &[(String, String)], omit_empty: bool) -> String {
+    let kept: Vec<(String, String)> = vars
+        .iter()
+        .filter(|(_, v)| !(omit_empty && v.is_empty()))
+        .cloned()
+        .collect();
+    render_env_file(&kept)
 }
 
 /// `[A-Za-z_][A-Za-z0-9_]*`: the names the env file can carry and the dialog accepts.

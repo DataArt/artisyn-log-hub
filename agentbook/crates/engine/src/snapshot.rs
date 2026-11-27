@@ -170,7 +170,7 @@ pub struct FolderVariable {
     pub folder: Option<VarShown>,
     /// "Only for one laptop" settings: (laptop id, value).
     pub laptops: Vec<(String, VarShown)>,
-    /// The effective folder-wide value is empty ("needs a value").
+    /// The effective folder-wide value is empty and the env file gives none ("needs a value").
     pub needs_value: bool,
 }
 
@@ -189,9 +189,25 @@ pub struct FolderView {
     /// The Variables dialog rows (editable variables only).
     pub variables: Vec<FolderVariable>,
     pub customization: Customization,
+    /// The project's env file, when the block declares one: its name and the variable names it
+    /// gives a value (never the values).
+    pub env_file: Option<EnvFileView>,
     pub start: Option<Start>,
     /// The git repos in the folder (the folder itself and its direct subfolders).
     pub repos: Vec<crate::repos::RepoView>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct EnvFileView {
+    /// The file's name, for "set in <name>".
+    pub file: String,
+    pub names: Vec<String>,
+}
+
+impl EnvFileView {
+    pub fn has(&self, name: &str) -> bool {
+        self.names.iter().any(|n| n == name)
+    }
 }
 
 /// Whether a laptop's container runs.

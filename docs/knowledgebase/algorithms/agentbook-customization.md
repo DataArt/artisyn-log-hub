@@ -19,15 +19,16 @@ devcontainer CLI run. A config without the block behaves exactly as before.
 
 ## Code
 
-- Implementation: `agentbook/crates/core/src/customization.rs` (`parse`, `strip_jsonc`, `https_link`, `help_lines`, `link_host`, `declared_first`,
+- Implementation: `agentbook/crates/core/src/customization.rs` (`parse`, `strip_jsonc`, `https_link`, `help_lines`, `link_host`, `declared_first`, `env_file_path`, `env_file_names`,
   `config_holder`, `config_start`, `derive_start`, `question_due`, `host_subfolder`).
 - Twins: none.
 - Test: `agentbook/crates/core/tests/algo.rs` (`agentbook_customization`).
 
 ## Input and output
 
-- `parse` — the config file's `text` → `{startFolder, hostClaudeConfig, variables, variableOrder}`; `variables` maps
+- `parse` — the config file's `text` → `{startFolder, hostClaudeConfig, variables, variableOrder, envFile}`; `variables` maps
   a name to `{help, url, link}` (`link` is the url when it may be opened, else null).
+- `env-names` — `text` → `{names}`; `env-path` — `shared`, `config`, `envFile` → `{path}`.
 - `help-lines` — `help` → `{lines}`; `link-host` — `link` → `{host}`; `order` — `names`, `declared` → `{order}` (indices).
 - `holder` — a `config` path (relative to the shared folder) → `{holder}`.
 - `question` — `inUse`, `undecided`, `needed` (booleans) → `{due}`: whether the `.claude/` question is asked.
@@ -65,6 +66,15 @@ devcontainer CLI run. A config without the block behaves exactly as before.
 12. `help` is shown line by line: each newline is a line, a line starting `N. ` or `- ` is a step with
     a hanging indent, a run of blank lines is one gap. No other markup.
 13. A link reads "Open <host> ↗", the host without userinfo, port, path, query or fragment.
+14. `envFile` (optional) is a path relative to the holder folder, with the `startFolder` path rules
+    (`\` becomes `/`, no `..`, not absolute, no drive or UNC; `.` and non-strings are ignored). Absent
+    key: behaviour as before.
+15. The env file's host path is the holder folder's host path plus `envFile` (`env_file_path`); it
+    stays inside the shared folder by rule 14.
+16. The names with a non-empty value are read from it (`env_file_names`): dotenv lines `KEY=value`,
+    optional `export `, blank lines and `#` comment lines skipped, CRLF and a BOM accepted, `KEY=`
+    and `KEY=""` empty, an unquoted `#` after a space starts a comment, a quote left open runs over
+    the next lines, the later line of a name wins, invalid names skipped. Values are never kept.
 10. The config's folder on the host is the shared path joined with the subfolder, using the
    separator of the shared path (no trailing separator).
 
@@ -73,11 +83,11 @@ devcontainer CLI run. A config without the block behaves exactly as before.
 - Defaults: CU-01..03. JSONC and `.`: CU-04, CU-05. Rejected start folders: CU-06..10.
 - Host switch: CU-04, CU-11, CU-12. Unknown keys and variables: CU-13..15.
 - Holders: CU-16..23. Start folder: CU-24..30, CU-47, CU-48. Comments and strings: CU-31..33, CU-42..46.
-- Question: CU-34..38. Host path: CU-39..41. Declared order: CU-49, CU-50, CU-54. Help lines: CU-51, CU-52. Link host: CU-53.
+- Question: CU-34..38. Host path: CU-39..41. Declared order: CU-49, CU-50, CU-54. `envFile` path: CU-55..63; host path: CU-64, CU-65; names: CU-66..73. Help lines: CU-51, CU-52. Link host: CU-53.
 
 ## Examples
 
-Rows (54): [`docs/algorithm-examples/agentbook-customization.json`](../../algorithm-examples/agentbook-customization.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (73): [`docs/algorithm-examples/agentbook-customization.json`](../../algorithm-examples/agentbook-customization.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 
@@ -92,6 +102,8 @@ Rows (54): [`docs/algorithm-examples/agentbook-customization.json`](../../algori
 - Ignoring the holder folder of a subfolder config without `startFolder` -> CU-47, CU-48.
 - Treating an escaped quote as the end of a string -> CU-42.
 - Sorting variables alphabetically -> CU-49.
+- Accepting an `envFile` that leaves the holder folder -> CU-57..60.
+- Counting `KEY=` or `KEY=""` as a value -> CU-66; ignoring a later empty line -> CU-71.
 - Treating `10.5` or `-x` as a step -> CU-52.
 - Trailing comma kept before a comment and brace -> CU-31, CU-32.
 

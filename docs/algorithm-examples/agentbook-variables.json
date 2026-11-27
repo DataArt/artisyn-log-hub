@@ -100,5 +100,10 @@
   {"id": "VR-45", "input": {"op": "summary", "needed": 3, "total": 5}, "expected": {"text": "3 of 5 values still needed"}, "note": "Rule 10: the line above the list counts the rows that need a value."},
   {"id": "VR-46", "input": {"op": "summary", "needed": 0, "total": 5}, "expected": {"text": "All 5 values are set."}, "note": "Rule 10: nothing needed."},
   {"id": "VR-47", "input": {"op": "summary", "needed": 0, "total": 1}, "expected": {"text": "The value is set."}, "note": "Rule 10: singular."},
-  {"id": "VR-48", "input": {"op": "summary", "needed": 0, "total": 0}, "expected": {"text": "No variables yet."}, "note": "Rule 10: empty list."}
+  {"id": "VR-48", "input": {"op": "summary", "needed": 0, "total": 0}, "expected": {"text": "No variables yet."}, "note": "Rule 10: empty list."},
+  {"id": "VR-49", "input": {"op": "needs-value", "set": false, "default": "", "inEnv": true}, "expected": {"needs": false}, "note": "Rule 10: a value in the project's env file satisfies it."},
+  {"id": "VR-50", "input": {"op": "needs-value", "set": false, "inEnv": false}, "expected": {"needs": true}, "note": "Rule 10: without the env file's value it still needs one."},
+  {"id": "VR-51", "input": {"op": "session-env", "vars": [["A", "1"], ["B", ""]], "omitEmpty": false}, "expected": {"text": "A='1'\nB=''\n"}, "note": "Rule 11: without an env file declared, empty values are delivered as before."},
+  {"id": "VR-52", "input": {"op": "session-env", "vars": [["A", "1"], ["B", ""], ["C", ""]], "omitEmpty": true}, "expected": {"text": "A='1'\n"}, "note": "Rule 11: with an env file declared, empty values are not delivered."},
+  {"id": "VR-53", "input": {"op": "session-env", "vars": [["B", ""]], "omitEmpty": true}, "expected": {"text": ""}, "note": "Rule 11: nothing but empties: an empty file."}
 ]

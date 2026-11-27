@@ -13,6 +13,12 @@ Open **Variables…** on the folder view, or in a laptop's **⋯** menu.
 - **You**: you can change a default, reset it to the project default (**↺ project default**), add a
   variable the project does not declare, and remove one you added.
 
+A project can also name an env file (`envFile` in its `customizations.agentbook` block). A variable
+with no value of its own whose name has a value in that file shows **set in <file name>** and needs
+nothing from you. AgentBook only reads the file's variable names when the dialog opens, never the
+values, and does not copy them; the project's tools read the file themselves, so such a variable is
+not passed to the laptops until you give it a value. A value you enter always wins.
+
 A project can describe a variable: the row then shows a line of help under the name and, when the
 project gave one, **Open link ↗** (only `https:` links open; anything else is shown as text). This
 changes nothing about how values are stored or delivered.

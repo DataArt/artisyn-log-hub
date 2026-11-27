@@ -28,6 +28,10 @@ from the file itself, so it applies as soon as the Equipment is chosen:
 - `hostClaudeConfig`: `false` keeps the skills, agents and commands of your computer's
   `~/.claude` out of the laptop. The laptop's own instructions, prompt hook and `ws` skill are
   still there.
+- `envFile`: the project's env file, relative to the folder that holds `.devcontainer`. Variables
+  it gives a value need nothing in **Variables…**; a variable with an empty value is then not
+  passed to the laptops, so the project's tools fall back to the file. AgentBook never copies its
+  values.
 - `variables`: help text and a link for each variable, shown in **Variables…**. The variables
   are listed in the order the file declares them, before the others. `help` stays one string:
   each `\n` is a new line, a line starting `1. `, `2. ` or `- ` is shown as a step or bullet, and a

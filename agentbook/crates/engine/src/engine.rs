@@ -219,12 +219,14 @@ impl From<StateError> for EngineError {
 
 pub type EngineResult<T> = Result<T, EngineError>;
 
-/// A folder's file-system facts: missing, devcontainer configs, git repos, the config's block.
+/// A folder's file-system facts: missing, devcontainer configs, git repos, the config's block,
+/// the env file's names.
 type FsFacts = (
     bool,
     Vec<String>,
     Vec<crate::repos::RepoView>,
     agentbook_core::customization::Customization,
+    Option<crate::snapshot::EnvFileView>,
 );
 type CachedDocker = (Docker, DockerEndpoint, Option<Arc<docker::bridge::Bridge>>);
 
@@ -325,15 +327,17 @@ impl Ctx {
                     } else {
                         Vec::new()
                     };
-                (
-                    f.id.clone(),
+                (f.id.clone(), {
+                    let custom = crate::customization::of_folder(f);
+                    let env_file = crate::customization::env_file_of(f, &custom);
                     (
                         !root.is_dir(),
                         configs,
                         crate::repos::scan(root),
-                        crate::customization::of_folder(f),
-                    ),
-                )
+                        custom,
+                        env_file,
+                    )
+                })
             })
             .collect();
         let missing: HashMap<String, Vec<String>> = state
@@ -369,10 +373,16 @@ impl Ctx {
                 .iter()
                 .map(|f| {
                     let equipment = old.get(&f.id).cloned().unwrap_or_default();
-                    let (gone, configs, repos, customization) =
+                    let (gone, configs, repos, customization, env_file) =
                         fs_facts.get(&f.id).cloned().unwrap_or_default();
                     FolderView {
-                        variables: vars::folder_rows(&equipment.defaults, f, &state.laptops),
+                        variables: vars::folder_rows(
+                            &equipment.defaults,
+                            f,
+                            &state.laptops,
+                            env_file.as_ref(),
+                        ),
+                        env_file,
                         start: crate::customization::start_of(f, &customization),
                         customization,
                         folder: f.clone(),
@@ -395,7 +405,11 @@ impl Ctx {
                         .map(|f| {
                             vars::effective(&f.equipment.defaults, &f.folder, Some(l))
                                 .into_iter()
-                                .filter(|v| v.editable && v.needs_value)
+                                .filter(|v| {
+                                    v.editable
+                                        && v.needs_value
+                                        && !f.env_file.as_ref().is_some_and(|e| e.has(&v.name))
+                                })
                                 .map(|v| v.name)
                                 .collect()
                         })
@@ -807,6 +821,11 @@ impl Engine {
     /// What "Another laptop like this" pre-fills for `laptop`.
     pub fn like_this(&self, laptop: &str) -> Option<LaptopDraft> {
         lifecycle::like_this(&self.ctx.state(), laptop)
+    }
+
+    /// Re-reads the folders' files (configs, env files) into the snapshot.
+    pub fn refresh_views(&self) {
+        self.ctx.refresh_views();
     }
 
     /// The latest snapshot.

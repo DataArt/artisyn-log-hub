@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::variables::is_valid_name;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -19,6 +20,8 @@ pub struct Customization {
     pub variables: BTreeMap<String, VarHelp>,
     /// The names of `variables` in the order the file declares them.
     pub variable_order: Vec<String>,
+    /// The project's env file, relative to the folder holding `.devcontainer` (`/`-separated).
+    pub env_file: Option<String>,
 }
 
 impl Default for Customization {
@@ -28,6 +31,7 @@ impl Default for Customization {
             host_claude_config: true,
             variables: BTreeMap::new(),
             variable_order: Vec::new(),
+            env_file: None,
         }
     }
 }
@@ -130,6 +134,11 @@ pub fn parse(text: &str) -> Customization {
         .get("startFolder")
         .and_then(Value::as_str)
         .and_then(normalize_start);
+    out.env_file = block
+        .get("envFile")
+        .and_then(Value::as_str)
+        .and_then(normalize_start)
+        .filter(|p| !p.is_empty());
     out.host_claude_config = block.get("hostClaudeConfig") != Some(&Value::Bool(false));
     if let Some(Value::Object(vars)) = block.get("variables") {
         for (name, v) in vars {
@@ -188,6 +197,76 @@ fn declared_order(text: &str) -> Vec<String> {
     }
     serde_json::from_str::<Doc>(&strip_jsonc(text))
         .map_or_else(|_| Vec::new(), |d| d.customizations.agentbook.variables.0)
+}
+
+/// The host path of the env file: the config's holder folder plus `env_file`, inside `shared`.
+pub fn env_file_path(shared: &str, config: &str, env_file: &str) -> String {
+    let holder = config_holder(config);
+    let relative = if holder.is_empty() {
+        env_file.to_string()
+    } else {
+        format!("{holder}/{env_file}")
+    };
+    host_subfolder(shared, &relative)
+}
+
+/// The names the env file gives a non-empty value (dotenv syntax: `KEY=value`, `export KEY=value`,
+/// quotes, `#` comments, quoted values over several lines). A later line of the same name wins.
+/// Values are never returned.
+pub fn env_file_names(text: &str) -> Vec<String> {
+    let mut seen: Vec<(String, bool)> = Vec::new();
+    let mut lines = text.trim_start_matches('\u{feff}').lines();
+    while let Some(raw) = lines.next() {
+        let line = raw.trim();
+        let line = match line.strip_prefix("export") {
+            Some(rest) if rest.starts_with([' ', '\t']) => rest.trim_start(),
+            _ => line,
+        };
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        if line.starts_with('#') || !is_valid_name(key) {
+            continue;
+        }
+        let filled = env_value_filled(value.trim_start(), &mut lines);
+        match seen.iter_mut().find(|(n, _)| n == key) {
+            Some(entry) => entry.1 = filled,
+            None => seen.push((key.to_string(), filled)),
+        }
+    }
+    seen.into_iter()
+        .filter_map(|(n, filled)| filled.then_some(n))
+        .collect()
+}
+
+/// Whether the value text after `=` is non-empty. A quote left open runs on over the next lines,
+/// which are consumed up to the closing quote.
+fn env_value_filled<'a>(value: &str, rest: &mut impl Iterator<Item = &'a str>) -> bool {
+    let Some(quote @ ('"' | '\'')) = value.chars().next() else {
+        let comment = value
+            .char_indices()
+            .find(|&(i, c)| c == '#' && (i == 0 || value[..i].ends_with(char::is_whitespace)));
+        return !value[..comment.map_or(value.len(), |(i, _)| i)]
+            .trim()
+            .is_empty();
+    };
+    let body = &value[1..];
+    let mut escaped = false;
+    for (i, c) in body.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quote == '"' => escaped = true,
+            c if c == quote => return i > 0,
+            _ => {}
+        }
+    }
+    for line in rest {
+        if line.contains(quote) {
+            break;
+        }
+    }
+    true
 }
 
 /// One display line of a variable's `help` text.

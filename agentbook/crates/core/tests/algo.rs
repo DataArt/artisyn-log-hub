@@ -373,6 +373,11 @@ fn agentbook_variables() {
         "needs-value" => Ok(json!({"needs": variables::needs_value(
             bool_field(input, "set"),
             opt_str(input, "default"),
+            bool_field(input, "inEnv"),
+        )})),
+        "session-env" => Ok(json!({"text": variables::session_env(
+            &pairs(input, "vars")?,
+            bool_field(input, "omitEmpty"),
         )})),
         "summary" => Ok(json!({"text": variables::needed_summary(
             input["needed"].as_u64().ok_or("needed")? as usize,
@@ -685,6 +690,7 @@ fn agentbook_customization() {
                 "hostClaudeConfig": c.host_claude_config,
                 "variables": variables,
                 "variableOrder": c.variable_order,
+                "envFile": c.env_file,
             }))
         }
         "help-lines" => {
@@ -701,6 +707,14 @@ fn agentbook_customization() {
             Ok(json!({"lines": lines}))
         }
         "link-host" => Ok(json!({"host": customization::link_host(str_field(input, "link")?)})),
+        "env-names" => {
+            Ok(json!({"names": customization::env_file_names(str_field(input, "text")?)}))
+        }
+        "env-path" => Ok(json!({"path": customization::env_file_path(
+            str_field(input, "shared")?,
+            str_field(input, "config")?,
+            str_field(input, "envFile")?,
+        )})),
         "order" => {
             let names: Vec<String> =
                 serde_json::from_value(input["names"].clone()).map_err(|e| e.to_string())?;

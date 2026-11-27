@@ -65,6 +65,8 @@ struct Row {
     removed: bool,
     /// The devcontainer's how-to line and link for this variable.
     help: Option<VarHelp>,
+    /// The project's env file (its name) when it gives this variable a value.
+    env_file: Option<String>,
 }
 
 fn declared_rows_first(rows: Vec<Row>, declared: &[String]) -> Vec<Row> {
@@ -123,6 +125,11 @@ impl VarDraft {
                                 .collect(),
                             removed: false,
                             help: fv.customization.variables.get(&v.name).cloned(),
+                            env_file: fv
+                                .env_file
+                                .as_ref()
+                                .filter(|e| e.has(&v.name))
+                                .map(|e| e.file.clone()),
                         }
                     })
                     .collect()
@@ -203,8 +210,20 @@ impl Env<'_> {
 }
 
 fn needs_value_row(row: &Row) -> bool {
-    needs_value(row.set, row.project_default.as_deref())
+    needs_value(
+        row.set,
+        row.project_default.as_deref(),
+        row.env_file.is_some(),
+    )
 }
+
+/// The env file's name while it alone supplies the value (nothing entered, no project default).
+fn from_env_file(row: &Row) -> Option<&str> {
+    let bare = !row.set && row.project_default.as_deref().unwrap_or("").is_empty();
+    row.env_file.as_deref().filter(|_| bare)
+}
+
+const NEEDS_HINT: &str = "needs a value";
 
 /// A text field (masked when Hidden) and the Hidden toggle.
 fn value_cell(
@@ -221,7 +240,7 @@ fn value_cell(
     } else {
         hint.to_string()
     };
-    let hint_color = if val.text.is_empty() {
+    let hint_color = if val.text.is_empty() && hint == NEEDS_HINT {
         theme::AMBER_TEXT
     } else {
         theme::FAINT
@@ -303,11 +322,9 @@ fn name_line(ui: &mut Ui, row: &mut Row, i: usize) {
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if needs {
-                ui.label(
-                    RichText::new("needs a value")
-                        .small()
-                        .color(theme::AMBER_TEXT),
-                );
+                ui.label(RichText::new(NEEDS_HINT).small().color(theme::AMBER_TEXT));
+            } else if let Some(file) = from_env_file(row) {
+                ui.label(theme::small(format!("set in {file}")));
             } else {
                 ui.label(theme::small("set"));
             }
@@ -318,12 +335,12 @@ fn name_line(ui: &mut Ui, row: &mut Row, i: usize) {
 /// The value field with its source, reset, remove and per-laptop controls.
 fn value_line(env: &Env, ui: &mut Ui, row: &mut Row, i: usize) {
     let hint = if needs_value_row(row) {
-        "needs a value"
+        NEEDS_HINT.to_string()
     } else {
-        ""
+        from_env_file(row).map_or_else(String::new, |f| format!("set in {f}"))
     };
     ui.horizontal_wrapped(|ui| {
-        if value_cell(ui, &mut row.val, hint, 300.0, env.store, ("row", i)) {
+        if value_cell(ui, &mut row.val, &hint, 300.0, env.store, ("row", i)) {
             row.set = true;
         }
         let from = match (row.set || row.new, &row.project_default) {
@@ -507,6 +524,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, snap: &Snapshot, d: &mut VarDraf
                         laptops: Vec::new(),
                         removed: false,
                         help: None,
+                        env_file: None,
                     });
                 }
                 ui.label(theme::small(

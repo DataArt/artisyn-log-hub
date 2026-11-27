@@ -154,6 +154,9 @@ impl Dialog {
     }
 
     pub fn variables(app: &App, folder: &str) -> Dialog {
+        if let Some(e) = app.engine() {
+            e.refresh_views();
+        }
         let snap = app.engine().map(|e| e.snapshot()).unwrap_or_default();
         Dialog::Variables(VarDraft::new(&snap, folder))
     }

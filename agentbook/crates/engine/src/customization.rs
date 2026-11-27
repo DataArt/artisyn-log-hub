@@ -1,9 +1,11 @@
 //! The `customizations.agentbook` block of a folder's chosen devcontainer config, read from the file.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use agentbook_core::customization::{self, Customization, Start};
 use agentbook_core::state::{EquipmentKind, Folder};
+
+use crate::snapshot::EnvFileView;
 
 pub(crate) fn read(shared: &Path, config: Option<&str>) -> Customization {
     config
@@ -17,6 +19,27 @@ pub(crate) fn of_folder(folder: &Folder) -> Customization {
         EquipmentKind::Project => read(Path::new(&folder.path), folder.equipment.config.as_deref()),
         _ => Customization::default(),
     }
+}
+
+/// The most the env file is read for: it is a small dotenv file.
+const ENV_FILE_MAX_BYTES: u64 = 1 << 20;
+
+/// The env file the block declares, read for the names that have a value; a missing or unreadable
+/// file gives no names. The text is dropped right after the parse.
+pub(crate) fn env_file_of(folder: &Folder, custom: &Customization) -> Option<EnvFileView> {
+    let config = folder.equipment.config.as_deref()?;
+    let relative = custom.env_file.as_deref()?;
+    let path = PathBuf::from(customization::env_file_path(&folder.path, config, relative));
+    let text = std::fs::metadata(&path)
+        .ok()
+        .filter(|m| m.is_file() && m.len() <= ENV_FILE_MAX_BYTES)
+        .and_then(|_| std::fs::read_to_string(&path).ok());
+    Some(EnvFileView {
+        file: path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+        names: text.map_or_else(Vec::new, |t| customization::env_file_names(&t)),
+    })
 }
 
 pub(crate) fn start_of(folder: &Folder, custom: &Customization) -> Option<Start> {
