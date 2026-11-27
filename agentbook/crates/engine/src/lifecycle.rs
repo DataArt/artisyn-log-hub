@@ -785,19 +785,25 @@ pub(crate) async fn open(
     Ok(())
 }
 
-/// Opens `claude://code/new?ssh_host=sbx-<id>&ssh_folder=<Claude's start folder>`.
-async fn open_desktop(ctx: &Arc<Ctx>, laptop_id: &str) -> EngineResult<()> {
-    let (folder, laptop) = equipment::find_laptop(ctx, laptop_id)?;
-    let generation = equipment::current_generation(ctx, &laptop);
-    let mut start = equipment::workspace_folder(&folder, generation.as_ref());
-    let custom = customization::of_folder(&folder);
-    if let Some(s) = customization::start_of(&folder, &custom).filter(|s| !s.dir.is_empty()) {
+/// Claude's start folder inside the laptop.
+pub(crate) fn start_in_container(ctx: &Ctx, folder: &Folder, laptop: &Laptop) -> String {
+    let generation = equipment::current_generation(ctx, laptop);
+    let mut start = equipment::workspace_folder(folder, generation.as_ref());
+    let custom = customization::of_folder(folder);
+    if let Some(s) = customization::start_of(folder, &custom).filter(|s| !s.dir.is_empty()) {
         start = format!(
             "{}/{}",
             start.trim_end_matches('/'),
             s.dir.trim_matches('/')
         );
     }
+    start
+}
+
+/// Opens `claude://code/new?ssh_host=sbx-<id>&ssh_folder=<Claude's start folder>`.
+async fn open_desktop(ctx: &Arc<Ctx>, laptop_id: &str) -> EngineResult<()> {
+    let (folder, laptop) = equipment::find_laptop(ctx, laptop_id)?;
+    let start = start_in_container(ctx, &folder, &laptop);
     let url = claude_link(&laptop.id, &start);
     if let Some(launcher) = ctx.test.as_ref().and_then(|t| t.desktop_launcher.clone()) {
         launcher.open(&url);

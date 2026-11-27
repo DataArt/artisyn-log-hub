@@ -10,6 +10,7 @@ pub mod docker_endpoint;
 pub mod equipment;
 pub mod help_text;
 pub mod host_exposure;
+pub mod mcp_signin;
 pub mod openssh;
 pub mod override_config;
 pub mod paths;

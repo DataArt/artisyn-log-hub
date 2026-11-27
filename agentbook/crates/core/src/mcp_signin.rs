@@ -1,0 +1,239 @@
+//! Browser sign-in for MCP servers that live in a laptop: which servers of a `.mcp.json` need it,
+//! which Claude CLI to run, and the parts of its output and of the browser's callback.
+//! Algorithm doc: `docs/knowledgebase/algorithms/agentbook-mcp-signin.md`.
+
+use serde_json::Value;
+
+/// `[A-Za-z0-9._-]+` not starting with `-`: the server names passed to the remote command.
+pub fn valid_server_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// The servers of a `.mcp.json` that sign in through a browser: type `http` or `sse` (or a `url`
+/// and no `command`) and no `Authorization` header. Unreadable text gives none.
+pub fn mcp_candidates(text: &str) -> Vec<String> {
+    let Ok(Value::Object(root)) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    let Some(Value::Object(servers)) = root.get("mcpServers") else {
+        return Vec::new();
+    };
+    servers
+        .iter()
+        .filter(|(name, server)| valid_server_name(name) && needs_sign_in(server))
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+fn needs_sign_in(server: &Value) -> bool {
+    let kind = server.get("type").and_then(Value::as_str).unwrap_or("");
+    let remote = kind.eq_ignore_ascii_case("http")
+        || kind.eq_ignore_ascii_case("sse")
+        || (kind.is_empty() && server.get("url").is_some() && server.get("command").is_none());
+    let authorized = server
+        .get("headers")
+        .and_then(Value::as_object)
+        .is_some_and(|h| h.keys().any(|k| k.eq_ignore_ascii_case("authorization")));
+    remote && !authorized
+}
+
+/// The newest entry of a `ccd-cli` listing: the highest leading version (`2.1.330-b7102d`), a
+/// longer version beating its prefix, ties by name. Entries not starting with a digit are skipped.
+pub fn newest_cli(entries: &[String]) -> Option<String> {
+    entries
+        .iter()
+        .map(|e| e.trim())
+        .filter(|e| e.starts_with(|c: char| c.is_ascii_digit()) && valid_server_name(e))
+        .max_by_key(|e| (version_of(e), e.to_string()))
+        .map(str::to_string)
+}
+
+fn version_of(entry: &str) -> Vec<u64> {
+    let head: String = entry
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    head.split('.').filter_map(|p| p.parse().ok()).collect()
+}
+
+/// The first `http(s)` URL in the CLI output, once it is complete (followed by whitespace, ESC or
+/// BEL). Terminal escapes around it are not part of it.
+pub fn extract_auth_url(output: &str) -> Option<String> {
+    let start = ["https://", "http://"]
+        .iter()
+        .filter_map(|p| output.find(p))
+        .min()?;
+    let rest = &output[start..];
+    let end = rest.find(|c: char| c.is_whitespace() || c == '\u{1b}' || c == '\u{7}')?;
+    Some(rest[..end].to_string())
+}
+
+/// Where the browser will be sent back to, from the authorization URL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Redirect {
+    pub host: String,
+    pub port: u16,
+    pub path: String,
+    pub state: String,
+}
+
+fn split_url(url: &str) -> Option<(&str, &str, &str)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let rest = rest.split('#').next().unwrap_or(rest);
+    let (before_query, query) = rest.split_once('?').unwrap_or((rest, ""));
+    Some((scheme, before_query, query))
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = bytes
+            .get(i + 1..i + 3)
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (bytes[i], hex) {
+            (b'%', Some(b)) => {
+                out.push(b);
+                i += 3;
+            }
+            (b, _) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn query_param(query: &str, key: &str) -> Option<String> {
+    query.split('&').find_map(|pair| {
+        let (k, v) = pair.split_once('=')?;
+        (k == key).then(|| percent_decode(v))
+    })
+}
+
+fn is_loopback(host: &str) -> bool {
+    matches!(host, "localhost" | "127.0.0.1")
+}
+
+/// Checks the authorization URL (`https:`, or `http:` to a loopback host) and reads its
+/// `redirect_uri` (`http://localhost|127.0.0.1:<port>/<path>`) and `state`.
+pub fn redirect_of(auth_url: &str) -> Result<Redirect, String> {
+    let (scheme, before_query, query) =
+        split_url(auth_url).ok_or("the sign-in address is not a URL")?;
+    let host = before_query.split('/').next().unwrap_or("");
+    let host = host.rsplit('@').next().unwrap_or("");
+    let host = host.split(':').next().unwrap_or("");
+    let allowed = scheme == "https" || (scheme == "http" && is_loopback(host));
+    if !allowed {
+        return Err("the sign-in address is not https".into());
+    }
+    let redirect = query_param(query, "redirect_uri").ok_or("the address has no redirect_uri")?;
+    let state = query_param(query, "state")
+        .filter(|s| !s.is_empty())
+        .ok_or("the address has no state")?;
+    let (r_scheme, r_rest, _) = split_url(&redirect).ok_or("redirect_uri is not a URL")?;
+    let (authority, path) = r_rest.split_at(r_rest.find('/').unwrap_or(r_rest.len()));
+    let (r_host, port) = authority
+        .split_once(':')
+        .ok_or("redirect_uri has no port")?;
+    let port: u16 = port.parse().map_err(|_| "redirect_uri has no valid port")?;
+    if r_scheme != "http" || !is_loopback(r_host) || port == 0 || path.is_empty() {
+        return Err("redirect_uri is not a local http address".into());
+    }
+    Ok(Redirect {
+        host: r_host.to_string(),
+        port,
+        path: path.to_string(),
+        state,
+    })
+}
+
+/// What the one-shot listener does with a request line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Callback {
+    /// The expected callback; the raw query string to send back to the CLI.
+    Match(String),
+    NotFound,
+}
+
+/// `GET <redirect path>?…state=<expected>…` is the callback; anything else is not found.
+pub fn match_callback(request_line: &str, redirect: &Redirect) -> Callback {
+    let mut parts = request_line.split_whitespace();
+    let (Some("GET"), Some(target)) = (parts.next(), parts.next()) else {
+        return Callback::NotFound;
+    };
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let state_ok = query_param(query, "state").as_deref() == Some(redirect.state.as_str());
+    if path == redirect.path && state_ok {
+        Callback::Match(query.to_string())
+    } else {
+        Callback::NotFound
+    }
+}
+
+/// The full redirect URL the CLI waits for.
+pub fn redirect_url(redirect: &Redirect, query: &str) -> String {
+    format!(
+        "http://{}:{}{}?{query}",
+        redirect.host, redirect.port, redirect.path
+    )
+}
+
+/// The text with every `?query…` cut to `?…` and terminal escapes and CRs removed.
+pub fn redact(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{1b}' => skip_escape(&mut chars),
+            '\r' => {}
+            '?' => {
+                out.push_str("?…");
+                while chars
+                    .next_if(|n| !n.is_whitespace() && *n != '\u{1b}' && *n != '\u{7}')
+                    .is_some()
+                {}
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Skips the rest of an escape sequence after ESC: `[`…final byte, or `]`… up to BEL or ESC.
+fn skip_escape(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+    match chars.next() {
+        Some('[') => {
+            for c in chars.by_ref() {
+                if ('@'..='~').contains(&c) {
+                    break;
+                }
+            }
+        }
+        Some(']') => {
+            while chars.next_if(|c| *c != '\u{7}' && *c != '\u{1b}').is_some() {}
+            if chars.peek() == Some(&'\u{7}') {
+                chars.next();
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The last `count` non-empty lines of the CLI output, redacted.
+pub fn last_lines(output: &str, count: usize) -> String {
+    let clean = redact(output);
+    let lines: Vec<&str> = clean
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    lines[lines.len().saturating_sub(count)..].join("\n")
+}

@@ -10,6 +10,7 @@ mod ac6;
 mod given;
 mod images;
 mod laptops;
+mod mcp_signin;
 mod platform;
 mod server;
 mod stand;
@@ -24,6 +25,7 @@ use stand::{Stand, StepResult};
 type Step = (&'static str, fn(&Stand) -> StepResult);
 
 const STEPS: &[Step] = &[
+    ("mcp-signin", mcp_signin::run),
     ("ac17", ac17::run),
     ("ac6", ac6::run),
     ("ac6-compose", ac6::run_compose),

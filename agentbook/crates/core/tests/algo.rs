@@ -15,7 +15,8 @@ use agentbook_core::help_text::{HelpLine, Span};
 use agentbook_core::state::{Libc, VarOrigin, VarSetting, VarValue};
 use agentbook_core::{
     autocrlf, broad_folder, claude_dir, customization, docker_endpoint, equipment, help_text,
-    host_exposure, openssh, override_config, paths, ports, sessions, ssh_user, state, variables,
+    host_exposure, mcp_signin, openssh, override_config, paths, ports, sessions, ssh_user, state,
+    variables,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -779,6 +780,48 @@ fn agentbook_customization() {
                 None => json!({"dir": null}),
             })
         }
+        other => Err(format!("unknown op {other:?}")),
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// agentbook-mcp-signin
+// ---------------------------------------------------------------------------------------------
+
+fn list_field(v: &Value, key: &str) -> Vec<String> {
+    str_list(v, key)
+}
+
+#[test]
+fn agentbook_mcp_signin() {
+    run_table("agentbook-mcp-signin", |input| match op(input) {
+        "candidates" => Ok(json!({"names": mcp_signin::mcp_candidates(str_field(input, "text")?)})),
+        "cli" => Ok(json!({"cli": mcp_signin::newest_cli(&list_field(input, "entries"))})),
+        "extract" => Ok(json!({"url": mcp_signin::extract_auth_url(str_field(input, "output")?)})),
+        "redirect" => Ok(match mcp_signin::redirect_of(str_field(input, "url")?) {
+            Ok(r) => json!({"redirect": {
+                "host": r.host, "port": r.port, "path": r.path, "state": r.state,
+            }}),
+            Err(e) => json!({"error": e}),
+        }),
+        "callback" => {
+            let redirect = mcp_signin::redirect_of(str_field(input, "auth")?)?;
+            Ok(
+                match mcp_signin::match_callback(str_field(input, "line")?, &redirect) {
+                    mcp_signin::Callback::Match(query) => json!({
+                        "result": "match",
+                        "query": query,
+                        "url": mcp_signin::redirect_url(&redirect, &query),
+                    }),
+                    mcp_signin::Callback::NotFound => json!({"result": "notFound"}),
+                },
+            )
+        }
+        "redact" => Ok(json!({"text": mcp_signin::redact(str_field(input, "text")?)})),
+        "last-lines" => Ok(json!({"text": mcp_signin::last_lines(
+            str_field(input, "text")?,
+            input["count"].as_u64().ok_or("count")? as usize,
+        )})),
         other => Err(format!("unknown op {other:?}")),
     });
 }

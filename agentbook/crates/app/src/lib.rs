@@ -12,6 +12,7 @@ mod help_text;
 mod home;
 mod icons;
 mod laptop;
+mod mcp_signin;
 mod setup;
 mod theme;
 mod variables;

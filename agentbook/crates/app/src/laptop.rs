@@ -72,6 +72,17 @@ fn menu(app: &mut App, ui: &mut Ui, lv: &LaptopView) {
         if ui.button("🔑 Variables…").clicked() {
             app.dialog = Some(Dialog::variables(app, &lv.laptop.folder_id));
         }
+        let signable = lv.run == RunState::Working
+            && app.engine().is_some_and(|e| !e.mcp_servers(id).is_empty());
+        if signable && ui.button("🔓 Sign in to MCP server…").clicked() {
+            if let Some(dialog) = crate::mcp_signin::SignInDialog::open(app, id) {
+                app.dialog = Some(Dialog::McpSignIn {
+                    laptop: id.clone(),
+                    dialog,
+                });
+            }
+            ui.close();
+        }
         if ui.button("🔌 Ports…").clicked() {
             app.dialog = Some(Dialog::ports(lv));
         }

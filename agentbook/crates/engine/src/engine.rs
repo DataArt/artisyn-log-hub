@@ -823,6 +823,20 @@ impl Engine {
         lifecycle::like_this(&self.ctx.state(), laptop)
     }
 
+    /// The MCP servers of the laptop's start folder that sign in through a browser.
+    pub fn mcp_servers(&self, laptop: &str) -> Vec<String> {
+        crate::mcp_signin::servers(&self.ctx, laptop)
+    }
+
+    /// Starts the browser sign-in of one of those servers.
+    pub fn mcp_sign_in(
+        &self,
+        laptop: &str,
+        server: &str,
+    ) -> EngineResult<crate::mcp_signin::McpSignIn> {
+        crate::mcp_signin::begin(&self.ctx, self.runtime.handle(), laptop, server)
+    }
+
     /// Re-reads the folders' files (configs, env files) into the snapshot.
     pub fn refresh_views(&self) {
         self.ctx.refresh_views();

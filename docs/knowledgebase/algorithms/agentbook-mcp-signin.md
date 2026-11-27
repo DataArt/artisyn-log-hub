@@ -1,0 +1,99 @@
+---
+type: "Algorithm"
+title: "AgentBook MCP sign-in"
+description: "Which MCP servers of a project's .mcp.json need a browser sign-in, which Claude CLI of a laptop runs it, how the authorization URL and its redirect are read from the CLI's terminal output, and how the one-shot loopback listener recognises the browser's callback."
+tags: [algorithm, agentbook]
+generated: { by: "claude-code", at: "2026-11-27T12:00:00+04:00" }
+reviewed: no
+reviewer: none
+---
+
+# AgentBook MCP sign-in
+
+## Purpose
+
+An HTTP MCP server with OAuth in a laptop's `.mcp.json` cannot sign in from Claude Desktop over SSH:
+the laptop's Claude CLI wants a terminal, and its redirect lands on a loopback port of the
+computer with the browser. AgentBook runs `mcp login <name> --no-browser` in a terminal over SSH,
+opens the authorization URL in the host browser, catches the redirect on a one-shot loopback
+listener and types the redirect URL into the CLI. AgentBook names no product and never handles a
+token: the CLI in the laptop exchanges the code and keeps the credential in the laptop's home.
+
+## Code
+
+- Implementation: `agentbook/crates/core/src/mcp_signin.rs` (`mcp_candidates`, `newest_cli`,
+  `extract_auth_url`, `redirect_of`, `match_callback`, `redirect_url`, `redact`, `last_lines`,
+  `valid_server_name`).
+- Flow: `agentbook/crates/engine/src/mcp_signin.rs` (`McpSignIn`, ports `LaptopShell` and the
+  browser opener); dialog: `agentbook/crates/app/src/mcp_signin.rs`.
+- Twins: none.
+- Test: `agentbook/crates/core/tests/algo.rs` (`agentbook_mcp_signin`); the flow with a fake CLI,
+  fake browser and the real loopback listener: scenario step `mcp-signin`.
+
+## Input and output
+
+`input.op`: `candidates` (`text` → `names`); `cli` (`entries` → `cli`); `extract` (`output` → `url`);
+`redirect` (`url` → `redirect {host, port, path, state}` or `error`); `callback` (`auth` URL,
+request `line` → `result` `match` with `query` and `url`, or `notFound`); `redact` (`text` →
+`text`); `last-lines` (`text`, `count` → `text`).
+
+## Rules
+
+1. Candidates: servers of `mcpServers` with `type` `http` or `sse` (any case), or with a `url`, no
+   `type` and no `command`, and no `Authorization` header (any case); names must be valid (rule 9).
+   Unreadable text or no `mcpServers` gives none; unknown fields are ignored. With no candidate
+   the laptop's menu has no sign-in entry.
+2. The CLI is the entry of `~/.claude/remote/ccd-cli/` with the highest leading version (numeric,
+   a longer version beats its prefix, ties by name); entries not starting with a digit are skipped.
+   With none, `claude` on PATH; with neither: "Open this laptop in Claude Desktop once, then try again."
+3. The authorization URL is the first `http(s)` URL in the terminal output, once a whitespace, ESC
+   or BEL follows it (the CLI wraps it in a hyperlink escape). It must be `https:` or `http:` to a
+   loopback host.
+4. `redirect_uri` must be `http://localhost:<port>/<path>` or `http://127.0.0.1:<port>/<path>`
+   (port 1..65535) and `state` must be present; both are percent-decoded. Otherwise the manual
+   paste fallback is offered.
+5. The listener binds `127.0.0.1:<port>` (and `[::1]` for `localhost`) for one sign-in. A request is
+   the callback when it is `GET`, its path equals the redirect path and its `state` equals the
+   expected one; anything else is answered 404 and the wait goes on. The callback gets a small
+   static page and the full redirect URL (`http://<host>:<port><path>?<query as received>`) plus a
+   newline goes to the CLI's terminal; the listener closes.
+6. The CLI exits 0: "Signed in to <name>. Start a new Desktop session on this laptop to use it."
+   Otherwise its last four lines, redacted.
+7. Fallback (port in use, redirect not understood, browser not opened): the dialog offers the
+   authorization link (opened, never printed) and a masked field for the address the browser ended
+   on, which is typed into the terminal the same way. 5 minutes or Cancel end the sign-in and the
+   remote process (the SSH session closes its terminal).
+8. Nothing of a query string (`code`, `state`, `code_challenge`, `client_id`) is logged, stored or
+   shown: `redact` cuts every `?query` (and fragment) to `?…` and removes terminal escapes and
+   CRs; nothing of a sign-in goes to `state.json`.
+9. A server name is `[A-Za-z0-9._-]+`, not starting with `-`, and goes to the remote command as one
+   shell-quoted argument.
+
+## Edge cases
+
+- Candidates: MS-01..MS-07. CLI choice: MS-08..MS-13.
+- URL in the output: MS-14..MS-18 (MS-14 is the real CLI output: hyperlink escape, colours, CRLF).
+- Redirect: MS-19..MS-28. Callback matching: MS-29..MS-36. Redaction: MS-37..MS-40.
+- Real output of the CLI (2.1.330) under `ssh -tt`: `Starting authentication for "<name>"…`, `Visit
+  this URL to authorize:`, the URL (an OSC 8 hyperlink: URL, BEL, coloured copy), `Waiting for
+  authorization… (^C to cancel)`, then `Or paste the redirect URL here: `. Observed: it prints nothing when
+  run behind `timeout` without `--foreground` (it is stopped reading the terminal).
+
+## Examples
+
+Rows (40): [`docs/algorithm-examples/agentbook-mcp-signin.json`](../../algorithm-examples/agentbook-mcp-signin.json) — test data for the table test; the rules above are enough to understand the algorithm.
+
+## Mutations
+
+- Treating `Authorization` in any case as absent -> MS-03.
+- Comparing versions as text -> MS-09.
+- Accepting a redirect to another host or an https redirect -> MS-21, MS-22.
+- Accepting a callback with another or no `state` -> MS-31, MS-32.
+- Accepting a path prefix of the redirect path -> MS-36.
+- Keeping a query string in an error line -> MS-37..MS-40.
+- Returning a URL still being printed -> MS-16.
+
+## Where the result is visible
+
+The laptop's "⋯" menu ("Sign in to MCP server…") and its progress dialog; afterwards a new Claude
+Desktop session on the laptop finds the server signed in.

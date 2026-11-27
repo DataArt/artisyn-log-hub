@@ -75,6 +75,7 @@ format where the two differ).
 | [agentbook-container-paths](agentbook-container-paths.md) | `agentbook/crates/core/src/paths.rs` (`host_basename`, `shared_container_path`, `given_container_paths`, `ssh_alias`, `claude_link`) | `cargo test` (`agentbook/crates/core/tests/algo.rs`) |
 | [agentbook-broad-folder](agentbook-broad-folder.md) | `agentbook/crates/core/src/broad_folder.rs` (`classify`) | `cargo test` (`agentbook/crates/core/tests/algo.rs`) |
 | [agentbook-variables](agentbook-variables.md) | `agentbook/crates/core/src/variables.rs` (`starts_hidden`, `is_valid_name`, `credential_target`, `resolve_container_env_refs`, `resolve`, `render_env_file`) | `cargo test` (`agentbook/crates/core/tests/algo.rs`) |
+| [agentbook-mcp-signin](agentbook-mcp-signin.md) | `agentbook/crates/core/src/mcp_signin.rs` (`mcp_candidates`, `newest_cli`, `extract_auth_url`, `redirect_of`, `match_callback`, `redact`) | `cargo test` (`agentbook/crates/core/tests/algo.rs`) |
 | [agentbook-ssh-user](agentbook-ssh-user.md) | `agentbook/crates/core/src/ssh_user.rs` (`resolve`) | `cargo test` (`agentbook/crates/core/tests/algo.rs`) |
 | [agentbook-equipment](agentbook-equipment.md) | `agentbook/crates/core/src/equipment.rs` (`config_hash`, `equipment_state`, `clears_ccd_cli`) | `cargo test` (`agentbook/crates/core/tests/algo.rs`) |
 | [agentbook-host-exposure](agentbook-host-exposure.md) | `agentbook/crates/core/src/host_exposure.rs` (`detect`) | `cargo test` (`agentbook/crates/core/tests/algo.rs`) |

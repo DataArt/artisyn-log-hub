@@ -15,6 +15,7 @@ mod files;
 pub mod layout;
 pub mod lifecycle;
 pub mod lock;
+pub mod mcp_signin;
 mod poller;
 pub mod repos;
 pub mod snapshot;
