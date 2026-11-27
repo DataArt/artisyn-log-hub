@@ -390,11 +390,10 @@ pub(crate) async fn add_folder(
     }
     let root = PathBuf::from(&path);
     let scan_root = root.clone();
-    let (configs, subs) = tokio::task::spawn_blocking(move || {
-        (
-            devcontainer_configs(&scan_root),
-            subfolder_devcontainer_configs(&scan_root),
-        )
+    let (configs, subs, offers_start) = tokio::task::spawn_blocking(move || {
+        let subs = subfolder_devcontainer_configs(&scan_root);
+        let offers = customization::any_declares_start(&scan_root, &subs);
+        (devcontainer_configs(&scan_root), subs, offers)
     })
     .await
     .map_err(|e| EngineError(e.to_string()))?;
@@ -404,7 +403,8 @@ pub(crate) async fn add_folder(
         None => EquipmentRef::standard(),
     };
     let in_use = customization::sets_start(&root, equipment.config.as_deref());
-    let claude_dir = if !question_due(in_use, awaits_choice(&equipment, &subs), false) {
+    let standard = equipment.kind == EquipmentKind::Standard;
+    let claude_dir = if !question_due(in_use, standard, offers_start) {
         None
     } else {
         let candidates = tokio::task::spawn_blocking(move || claude_candidates(&root))
@@ -429,12 +429,6 @@ pub(crate) async fn add_folder(
     Ok(())
 }
 
-/// Whether the folder still has to choose among the subfolder configs it offers, each of which
-/// sets a start folder; the `.claude/` question waits for that choice.
-fn awaits_choice(equipment: &EquipmentRef, subs: &[String]) -> bool {
-    equipment.kind == EquipmentKind::Standard && !subs.is_empty()
-}
-
 fn claude_dir_of(ctx: &Ctx, folder_id: &str, start: ClaudeStart) -> Option<String> {
     match start {
         ClaudeStart::Root => Some(String::new()),
@@ -451,7 +445,7 @@ async fn settle_claude_dir(ctx: &Arc<Ctx>, folder_id: &str) {
     let Some(folder) = ctx.state().folders.into_iter().find(|f| f.id == folder_id) else {
         return;
     };
-    if !question_due(customization::folder_sets_start(&folder), false, true) {
+    if customization::folder_sets_start(&folder) {
         ctx.set_claude_choices(folder_id, Vec::new());
         return;
     }
@@ -478,10 +472,11 @@ pub(crate) async fn scan_at_start(ctx: &Arc<Ctx>) {
         let root = PathBuf::from(&folder.path);
         let pending = folder.claude_dir.is_none();
         let in_use = customization::folder_sets_start(&folder);
-        let equipment = folder.equipment.clone();
+        let standard = folder.equipment.kind == EquipmentKind::Standard;
         let (subs, candidates) = tokio::task::spawn_blocking(move || {
             let subs = subfolder_devcontainer_configs(&root);
-            let due = pending && question_due(in_use, awaits_choice(&equipment, &subs), false);
+            let offers = customization::any_declares_start(&root, &subs);
+            let due = pending && question_due(in_use, standard, offers);
             let candidates = if due {
                 claude_candidates(&root)
             } else {
@@ -518,6 +513,12 @@ pub(crate) async fn choose_equipment(
     folder_id: &str,
     config: Option<String>,
 ) -> EngineResult<()> {
+    let was_start = ctx
+        .state()
+        .folders
+        .iter()
+        .find(|f| f.id == folder_id)
+        .is_some_and(customization::folder_sets_start);
     ctx.modify_state(|s| {
         if let Some(f) = s.folders.iter_mut().find(|f| f.id == folder_id) {
             f.equipment = match &config {
@@ -526,7 +527,15 @@ pub(crate) async fn choose_equipment(
             };
         }
     })?;
-    settle_claude_dir(ctx, folder_id).await;
+    let now_start = ctx
+        .state()
+        .folders
+        .iter()
+        .find(|f| f.id == folder_id)
+        .is_some_and(customization::folder_sets_start);
+    if was_start || now_start {
+        settle_claude_dir(ctx, folder_id).await;
+    }
     ctx.refresh_views();
     equipment::check_all(ctx, Some(folder_id)).await;
     Ok(())
@@ -711,6 +720,7 @@ pub(crate) async fn get_laptop(
         extra: Map::new(),
     };
     check_sources(&folder, &laptop)?;
+    settle_claude_dir(ctx, folder_id).await;
     if let Some(source) = copy_from.and_then(|c| state.laptops.iter().find(|l| l.id == c)) {
         let ctx2 = ctx.clone();
         let (fid, src, to) = (folder_id.to_string(), source.clone(), id.to_string());

@@ -9,7 +9,9 @@
 //! - switching to the standard Equipment asks the `.claude/` question once; left unanswered, Get a
 //!   laptop still succeeds and opens at the folder root; the answer applies again after switching
 //!   back and forth;
-//! - a subfolder config without `startFolder` starts Claude in its own folder and asks nothing.
+//! - a subfolder config without `startFolder` starts Claude in its own folder and asks nothing;
+//! - Get a laptop on the standard Equipment opens the question that was deferred, without waiting;
+//! - a folder that does not use the block asks at Add, as before.
 //!
 //! Skipped on a Docker engine inside WSL (project devcontainers are refused there).
 
@@ -41,6 +43,9 @@ const DEVCONTAINER: &str = r#"{
   },
 }
 "#;
+
+const SUB_WITH_START: &str =
+    "{\"name\": \"s\", \"customizations\": {\"agentbook\": {\"startFolder\": \"app\"}}}\n";
 
 const DOCKERFILE: &str = "FROM debian:bookworm-slim\nCOPY marker.txt /opt/marker.txt\n";
 
@@ -93,6 +98,20 @@ pub fn run(stand: &Stand) -> StepResult {
     ensure(
         f.claude_choices.is_empty() && f.folder.claude_dir.is_none(),
         format!("the .claude/ question was asked: {:?}", f.claude_choices),
+    )?;
+
+    println!("  workspace: Get a laptop on the standard Equipment opens the deferred question");
+    let early = get_laptop(stand, &engine, &folder, "", Vec::new(), BUILD_TIMEOUT)?;
+    let snap = engine.snapshot();
+    let f = snap.folder(&folder).ok_or("folder missing")?;
+    ensure(
+        f.claude_choices == ["other-a", "other-b"],
+        format!("question {:?}", f.claude_choices),
+    )?;
+    ensure(
+        stand.launcher.links().last().map(String::as_str)
+            == Some(claude_link(&early, "/work/ws-root").as_str()),
+        format!("Desktop link {:?}", stand.launcher.links().last()),
     )?;
 
     println!("  workspace: choosing it derives the start folder and shows the help");
@@ -219,5 +238,50 @@ pub fn run(stand: &Stand) -> StepResult {
     )?;
 
     stand.act_ok(&engine, Command::RemoveFolder { folder }, T)?;
+    asked_at_add(stand, &engine)
+}
+
+fn asked_at_add(stand: &Stand, engine: &agentbook_engine::Engine) -> StepResult {
+    println!("  workspace: a root config without startFolder and a subfolder config asks at Add");
+    let with_root = stand.root.join("ws-root-config");
+    stand.write_files(
+        &with_root,
+        &[
+            (".devcontainer/devcontainer.json", "{\"name\": \"root\"}\n"),
+            ("sub/.devcontainer/devcontainer.json", SUB_WITH_START),
+            ("repo-a/.claude/settings.json", "{}\n"),
+            ("repo-b/.claude/settings.json", "{}\n"),
+        ],
+    )?;
+    let id = add_folder(stand, engine, &with_root)?;
+    let snap = engine.snapshot();
+    let f = snap.folder(&id).ok_or("folder missing")?;
+    ensure(
+        f.claude_choices == ["repo-a", "repo-b"],
+        format!("question {:?}", f.claude_choices),
+    )?;
+    stand.act_ok(engine, Command::RemoveFolder { folder: id }, T)?;
+
+    println!("  workspace: a folder that does not use the block asks at Add, as before");
+    let plain = stand.root.join("ws-no-block");
+    stand.write_files(
+        &plain,
+        &[
+            ("repo-a/.claude/settings.json", "{}\n"),
+            ("repo-b/.claude/settings.json", "{}\n"),
+            (
+                "repo-a/.devcontainer/devcontainer.json",
+                "{\"name\": \"a\"}\n",
+            ),
+        ],
+    )?;
+    let id = add_folder(stand, engine, &plain)?;
+    let snap = engine.snapshot();
+    let f = snap.folder(&id).ok_or("folder missing")?;
+    ensure(
+        f.claude_choices == ["repo-a", "repo-b"],
+        format!("question {:?}", f.claude_choices),
+    )?;
+    stand.act_ok(engine, Command::RemoveFolder { folder: id }, T)?;
     Ok(())
 }

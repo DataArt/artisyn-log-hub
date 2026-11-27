@@ -55,9 +55,10 @@ devcontainer CLI run. A config without the block behaves exactly as before.
 8. Otherwise (a root config without `startFolder`, or the standard Equipment) the stored `.claude/`
    answer applies (normalized); with none the start is undecided.
 9. The `.claude/` question is due when the Equipment in use sets no start folder. At add and at
-   engine start it also waits while the Equipment is undecided: the standard Equipment with
-   subfolder configs on offer. When Equipment is chosen it does not wait. Get a laptop and Open never
-   ask: with no answer Claude starts at the folder root.
+   engine start it waits only on the standard Equipment while an offered subfolder config declares
+   a `startFolder`; with none declaring one it is asked as always. Choosing Equipment never waits.
+   Get a laptop opens a waiting question without blocking; with no answer Claude starts at the
+   folder root. Open never asks.
 10. The config's folder on the host is the shared path joined with the subfolder, using the
    separator of the shared path (no trailing separator).
 
@@ -80,7 +81,8 @@ Rows (48): [`docs/algorithm-examples/agentbook-customization.json`](../../algori
 - Stored answer winning over the config -> CU-24.
 - Dropping the stored answer when the config has none -> CU-27.
 - Cutting at `//` inside a string -> CU-05, CU-33.
-- Waiting for an undecided Equipment when Equipment is chosen -> CU-36.
+- Waiting although no offered config declares a start -> CU-34.
+- Waiting on project Equipment that sets no start -> CU-36.
 - Ignoring the holder folder of a subfolder config without `startFolder` -> CU-47, CU-48.
 - Treating an escaped quote as the end of a string -> CU-42.
 - Trailing comma kept before a comment and brace -> CU-31, CU-32.

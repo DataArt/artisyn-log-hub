@@ -16,9 +16,9 @@ contains it. If there are several, AgentBook asks once and remembers the answer.
 If the Equipment you chose sets a start folder (`startFolder` in its `devcontainer.json`, or a
 `.devcontainer` in a subfolder, which starts Claude in that subfolder), that folder wins and
 nothing is asked. Your remembered answer is kept and applies again when you switch to Equipment
-without one. A folder that has not chosen Equipment yet, and offers subfolder Equipment, is asked
-only when you choose Equipment that sets none. If you close the question, Claude starts in the
-folder itself.
+without one. If the folder offers subfolder Equipment whose `devcontainer.json` sets a start
+folder and you keep the standard Equipment, the question comes when you get a laptop. If you close
+the question, Claude starts in the folder itself.
 
 ### A folder that moved
 

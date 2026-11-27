@@ -209,11 +209,10 @@ pub fn derive_start(
     })
 }
 
-/// Whether the `.claude/` question is due: never when the Equipment in use sets a start folder;
-/// at add and start it also waits while the Equipment is still to be chosen
-/// from the offered subfolder configs.
-pub fn question_due(in_use_sets_start: bool, awaits_choice: bool, needed_now: bool) -> bool {
-    !in_use_sets_start && (needed_now || !awaits_choice)
+/// Whether the `.claude/` question is due at add and start: never when the Equipment in use sets a
+/// start; not yet on the standard Equipment while an offered subfolder config declares a start.
+pub fn question_due(in_use_sets_start: bool, standard: bool, offered_declares_start: bool) -> bool {
+    !(in_use_sets_start || standard && offered_declares_start)
 }
 
 pub fn host_subfolder(shared: &str, subfolder: &str) -> String {

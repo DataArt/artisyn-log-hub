@@ -35,3 +35,10 @@ pub(crate) fn folder_sets_start(folder: &Folder) -> bool {
     folder.equipment.kind == EquipmentKind::Project
         && sets_start(Path::new(&folder.path), folder.equipment.config.as_deref())
 }
+
+/// Whether any of the subfolder configs declares a `startFolder` itself.
+pub(crate) fn any_declares_start(shared: &Path, configs: &[String]) -> bool {
+    configs
+        .iter()
+        .any(|c| read(shared, Some(c)).start_folder.is_some())
+}

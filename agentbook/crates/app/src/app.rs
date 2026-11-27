@@ -306,7 +306,11 @@ impl App {
         {
             self.screen = Screen::Home;
         }
-        // The one-time `.claude/` question.
+        // The one-time `.claude/` question; one the engine reopened after it was closed shows again.
+        self.claude_asked.retain(|id| {
+            snap.folder(id)
+                .is_some_and(|f| !f.claude_choices.is_empty())
+        });
         if self.dialog.is_none()
             && let Some(f) = snap
                 .folders
