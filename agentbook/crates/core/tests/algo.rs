@@ -837,6 +837,9 @@ fn agentbook_mcp_signin() {
             str_field(input, "text")?,
             input["max"].as_u64().ok_or("max")? as usize,
         )})),
+        "approval" => {
+            Ok(json!({"awaiting": mcp_signin::awaiting_approval(str_field(input, "output")?)}))
+        }
         "split-probe" => {
             let (before, file) = mcp_signin::split_probe(str_field(input, "output")?);
             Ok(json!({"before": before, "file": file}))

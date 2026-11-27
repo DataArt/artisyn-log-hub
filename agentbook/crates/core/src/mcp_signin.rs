@@ -294,13 +294,22 @@ fn skip_escape(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
     }
 }
 
-/// The last `count` non-empty lines of the CLI output, redacted.
+/// Whether the CLI refused because the project has not approved its `.mcp.json` servers
+/// ("<name> is from .mcp.json and awaiting approval. …").
+pub fn awaiting_approval(output: &str) -> bool {
+    redact(output)
+        .lines()
+        .any(|l| l.contains("from .mcp.json") && l.contains("awaiting approval"))
+}
+
+/// The last `count` non-empty lines of the CLI output, redacted, without ssh's own
+/// "Connection to … closed." line.
 pub fn last_lines(output: &str, count: usize) -> String {
     let clean = redact(output);
     let lines: Vec<&str> = clean
         .lines()
         .map(str::trim)
-        .filter(|l| !l.is_empty())
+        .filter(|l| !(l.is_empty() || l.starts_with("Connection to ") && l.ends_with(" closed.")))
         .collect();
     lines[lines.len().saturating_sub(count)..].join("\n")
 }

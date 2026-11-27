@@ -23,7 +23,7 @@ token: the CLI in the laptop exchanges the code and keeps the credential in the 
 
 - Implementation: `agentbook/crates/core/src/mcp_signin.rs` (`mcp_candidates`, `newest_cli`,
   `extract_auth_url`, `redirect_of`, `match_callback`, `redirect_url`, `redact`, `last_lines`,
-  `valid_server_name`, `needing_sign_in`, `check_auth_url`, `split_probe`, `elide_middle`).
+  `valid_server_name`, `needing_sign_in`, `check_auth_url`, `split_probe`, `elide_middle`, `awaiting_approval`).
 - Flow: `agentbook/crates/engine/src/mcp_signin.rs` (`McpSignIn`, ports `LaptopShell` and the
   browser opener); dialog: `agentbook/crates/app/src/mcp_signin.rs`.
 - Twins: none.
@@ -89,11 +89,16 @@ request `line` → `result` `match` with `query` and `url`, or `notFound`); `nee
 Residual risk: `Include`d ssh config files of the user are not read for host-name collisions
 (`agentbook-ssh-host`); the `ab-` prefix is the guard for those.
 
+11. A CLI that answers "<name> is from .mcp.json and awaiting approval…" means the project has not
+    approved the server (`enabledMcpjsonServers` in its `.claude/settings.json`). The failure says
+    so; AgentBook never approves a server or writes a settings file itself. ssh's "Connection to …
+    closed." line is left out of failure texts.
+
 ## Edge cases
 
 - Candidates: MS-01..MS-07. CLI choice: MS-08..MS-13.
 - URL in the output: MS-14..MS-18 (MS-14 is the real CLI output: hyperlink escape, colours, CRLF).
-- Needs sign-in (warning): MS-41..MS-57; the poller's probe split: MS-75..MS-78.
+- Awaiting approval: MS-94..MS-98. Needs sign-in (warning): MS-41..MS-57; the poller's probe split: MS-75..MS-78.
 - Address and redirect checks: MS-58..MS-71; host forms MS-79..MS-90; elision MS-91..MS-93. Redaction through escapes and fragments: MS-72..MS-74.
 - Redirect: MS-19..MS-28. Callback matching: MS-29..MS-36. Redaction: MS-37..MS-40.
 - Real output of the CLI (2.1.330) under `ssh -tt`: `Starting authentication for "<name>"…`, `Visit
@@ -103,7 +108,7 @@ Residual risk: `Include`d ssh config files of the user are not read for host-nam
 
 ## Examples
 
-Rows (93): [`docs/algorithm-examples/agentbook-mcp-signin.json`](../../algorithm-examples/agentbook-mcp-signin.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (98): [`docs/algorithm-examples/agentbook-mcp-signin.json`](../../algorithm-examples/agentbook-mcp-signin.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 

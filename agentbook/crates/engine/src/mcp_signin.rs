@@ -9,8 +9,9 @@ use std::time::Duration;
 
 use agentbook_core::customization::host_subfolder;
 use agentbook_core::mcp_signin::{
-    Callback, Redirect, check_auth_url, extract_auth_url, last_lines, match_callback,
-    mcp_candidates, needing_sign_in, newest_cli, redirect_of, redirect_url, valid_server_name,
+    Callback, Redirect, awaiting_approval, check_auth_url, extract_auth_url, last_lines,
+    match_callback, mcp_candidates, needing_sign_in, newest_cli, redirect_of, redirect_url,
+    valid_server_name,
 };
 use agentbook_core::paths::ssh_alias;
 use agentbook_platform::Platform;
@@ -427,6 +428,13 @@ fn finished(ok: bool, server: &str, output: &str) -> SignInState {
     if ok {
         return SignInState::Done(format!(
             "Signed in to {server}. Start a new Desktop session on this laptop to use it."
+        ));
+    }
+    if awaiting_approval(output) {
+        return SignInState::Failed(format!(
+            "This project has not approved the MCP server {server} yet. Add it to \
+             `enabledMcpjsonServers` in the project's `.claude/settings.json` (on your computer, in \
+             the shared folder), then try again."
         ));
     }
     let tail = last_lines(output, 4);
