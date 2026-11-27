@@ -5,7 +5,7 @@
 mod action;
 pub mod assets;
 pub mod context;
-pub mod customization;
+mod customization;
 pub mod deps;
 mod devcontainer;
 pub mod docker;

@@ -1,6 +1,4 @@
-//! The `customizations.agentbook` block of a devcontainer config (JSONC), read from the file itself
-//! (no Docker), and the start folder it implies.
-//!
+//! The `customizations.agentbook` block of a devcontainer config (JSONC) and its start folder.
 //! Algorithm doc: `docs/knowledgebase/algorithms/agentbook-customization.md`.
 
 use std::collections::BTreeMap;
@@ -13,7 +11,6 @@ pub struct VarHelp {
     pub url: Option<String>,
 }
 
-/// `Default` is a config without the block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Customization {
     pub start_folder: Option<String>,
@@ -31,61 +28,68 @@ impl Default for Customization {
     }
 }
 
-pub fn strip_jsonc(text: &str) -> String {
+fn strip_jsonc(text: &str) -> String {
     let chars: Vec<char> = text.trim_start_matches('\u{feff}').chars().collect();
-    let mut out = String::with_capacity(text.len());
+    let no_comments = copy_outside(&chars, |chars, i, out| match (chars[i], chars.get(i + 1)) {
+        ('/', Some('/')) => chars[i..]
+            .iter()
+            .position(|&c| c == '\n')
+            .map_or(chars.len(), |n| i + n),
+        ('/', Some('*')) => {
+            let end = (i + 2..chars.len().saturating_sub(1))
+                .find(|&j| chars[j] == '*' && chars[j + 1] == '/');
+            end.map_or(chars.len(), |j| j + 2)
+        }
+        _ => {
+            out.push(chars[i]);
+            i + 1
+        }
+    });
+    let chars: Vec<char> = no_comments.chars().collect();
+    copy_outside(&chars, |chars, i, out| {
+        let closes = chars[i + 1..]
+            .iter()
+            .find(|c| !c.is_whitespace())
+            .is_some_and(|c| matches!(c, '}' | ']'));
+        if chars[i] != ',' || !closes {
+            out.push(chars[i]);
+        }
+        i + 1
+    })
+}
+
+/// Copies `chars` to a string, strings verbatim; `step` handles each other position and returns the next one.
+fn copy_outside(chars: &[char], step: impl Fn(&[char], usize, &mut String) -> usize) -> String {
+    let mut out = String::with_capacity(chars.len());
     let mut i = 0;
     while i < chars.len() {
-        let c = chars[i];
-        let next = chars.get(i + 1).copied();
-        match (c, next) {
-            ('"', _) => {
-                out.push(c);
-                i += 1;
-                while i < chars.len() {
-                    out.push(chars[i]);
-                    let escaped = chars[i] == '\\';
-                    i += 1;
-                    if escaped && i < chars.len() {
-                        out.push(chars[i]);
-                        i += 1;
-                    } else if chars[i - 1] == '"' {
-                        break;
-                    }
-                }
-            }
-            ('/', Some('/')) => {
-                while i < chars.len() && chars[i] != '\n' {
-                    i += 1;
-                }
-            }
-            ('/', Some('*')) => {
-                i += 2;
-                while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
-                    i += 1;
-                }
-                i += 2;
-            }
-            (',', _) => {
-                let closes = chars[i + 1..]
-                    .iter()
-                    .find(|ch| !ch.is_whitespace())
-                    .is_some_and(|ch| matches!(ch, '}' | ']'));
-                if !closes {
-                    out.push(c);
-                }
-                i += 1;
-            }
-            _ => {
-                out.push(c);
-                i += 1;
-            }
+        if chars[i] == '"' {
+            i = copy_string(chars, i, &mut out);
+        } else {
+            i = step(chars, i, &mut out);
         }
     }
     out
 }
 
-/// `None` for an absolute path or one that leaves the holder folder.
+fn copy_string(chars: &[char], start: usize, out: &mut String) -> usize {
+    out.push('"');
+    let mut i = start + 1;
+    while i < chars.len() {
+        out.push(chars[i]);
+        i += 1;
+        match chars[i - 1] {
+            '"' => break,
+            '\\' if i < chars.len() => {
+                out.push(chars[i]);
+                i += 1;
+            }
+            _ => {}
+        }
+    }
+    i
+}
+
 fn normalize_start(raw: &str) -> Option<String> {
     let raw = raw.trim();
     let b = raw.as_bytes();
@@ -149,7 +153,7 @@ pub fn https_link(url: &str) -> Option<&str> {
     ok.then_some(url)
 }
 
-/// The folder holding the config's `.devcontainer`, relative to the shared folder (`""` = itself).
+/// The folder holding the config's .devcontainer, relative to the shared folder.
 pub fn config_holder(config: &str) -> String {
     let segments: Vec<&str> = config
         .split(['/', '\\'])
@@ -174,7 +178,7 @@ pub struct Start {
     pub source: StartSource,
 }
 
-/// The config's `startFolder` wins over the stored `.claude/` answer; `None` while neither exists.
+/// The config's start folder wins over the stored .claude/ answer.
 pub fn derive_start(
     config: Option<&str>,
     custom: &Customization,
@@ -196,4 +200,24 @@ pub fn derive_start(
         dir: d.trim_matches(['/', '\\']).replace('\\', "/"),
         source: StartSource::Claude,
     })
+}
+
+/// Whether the `.claude/` question is due: never when the Equipment in use sets a start folder;
+/// at add and start it also waits while another offered config sets one.
+pub fn question_due(in_use_sets_start: bool, offered_sets_start: bool, needed_now: bool) -> bool {
+    !in_use_sets_start && (needed_now || !offered_sets_start)
+}
+
+pub fn host_subfolder(shared: &str, subfolder: &str) -> String {
+    let sep = if shared.contains('\\') { '\\' } else { '/' };
+    let mut out = shared.trim_end_matches(['/', '\\']).to_string();
+    for part in subfolder.split(['/', '\\']).filter(|p| !p.is_empty()) {
+        out.push(sep);
+        out.push_str(part);
+    }
+    if out.is_empty() {
+        shared.to_string()
+    } else {
+        out
+    }
 }

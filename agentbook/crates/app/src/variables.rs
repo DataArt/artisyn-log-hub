@@ -231,6 +231,29 @@ fn help_lines(app: &App, ui: &mut Ui, help: &VarHelp) {
     }
 }
 
+/// The NAME cell: an editable name for an added variable, else the name with its help.
+fn name_cell(app: &App, ui: &mut Ui, row: &mut Row, i: usize) {
+    if row.new {
+        let r = ui.add_sized(
+            [160.0, 24.0],
+            egui::TextEdit::singleline(&mut row.name)
+                .id_salt(("name", i))
+                .hint_text("NAME"),
+        );
+        if r.changed() && !row.val.stored {
+            row.val.hidden = starts_hidden(&row.name);
+        }
+        return;
+    }
+    ui.vertical(|ui| {
+        ui.set_max_width(210.0);
+        ui.label(RichText::new(&row.name).monospace().strong());
+        if let Some(help) = &row.help {
+            help_lines(app, ui, help);
+        }
+    });
+}
+
 pub fn show(app: &mut App, ctx: &egui::Context, snap: &Snapshot, d: &mut VarDraft) -> bool {
     let Some(fv) = snap.folder(&d.folder) else {
         return false;
@@ -298,25 +321,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, snap: &Snapshot, d: &mut VarDraf
                                 if row.removed {
                                     continue;
                                 }
-                                if row.new {
-                                    let r = ui.add_sized(
-                                        [160.0, 24.0],
-                                        egui::TextEdit::singleline(&mut row.name)
-                                            .id_salt(("name", i))
-                                            .hint_text("NAME"),
-                                    );
-                                    if r.changed() && !row.val.stored {
-                                        row.val.hidden = starts_hidden(&row.name);
-                                    }
-                                } else {
-                                    ui.vertical(|ui| {
-                                        ui.set_max_width(210.0);
-                                        ui.label(RichText::new(&row.name).monospace().strong());
-                                        if let Some(help) = &row.help {
-                                            help_lines(app, ui, help);
-                                        }
-                                    });
-                                }
+                                name_cell(app, ui, row, i);
                                 let needs = !row.set
                                     && row.project_default.as_deref().unwrap_or("").is_empty();
                                 ui.horizontal(|ui| {

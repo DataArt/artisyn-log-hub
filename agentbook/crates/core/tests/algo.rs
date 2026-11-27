@@ -681,6 +681,15 @@ fn agentbook_customization() {
         "holder" => {
             Ok(json!({"holder": customization::config_holder(str_field(input, "config")?)}))
         }
+        "question" => Ok(json!({"due": customization::question_due(
+            bool_field(input, "inUse"),
+            bool_field(input, "offered"),
+            bool_field(input, "needed"),
+        )})),
+        "host" => Ok(json!({"path": customization::host_subfolder(
+            str_field(input, "shared")?,
+            str_field(input, "subfolder")?,
+        )})),
         "start" => {
             let c = customization::parse(str_field(input, "text")?);
             let start =

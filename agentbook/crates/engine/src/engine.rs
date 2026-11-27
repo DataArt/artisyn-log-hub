@@ -243,6 +243,7 @@ pub(crate) struct Ctx {
     next_action: AtomicU64,
     /// Folders whose `.claude/` question is open, with the choices.
     claude_choices: Mutex<HashMap<String, Vec<String>>>,
+    sub_configs: Mutex<HashMap<String, Vec<String>>>,
     /// The SSH tunnels of the forwarded ports.
     pub(crate) tunnels: crate::tunnels::Tunnels,
 }
@@ -305,12 +306,17 @@ impl Ctx {
     pub fn refresh_views(&self) {
         let state = self.state();
         // File-system facts first, outside the snapshot lock.
+        let subs = match self.sub_configs.lock() {
+            Ok(m) => m.clone(),
+            Err(p) => p.into_inner().clone(),
+        };
         let fs_facts: HashMap<String, FsFacts> = state
             .folders
             .iter()
             .map(|f| {
                 let root = Path::new(&f.path);
-                let configs = lifecycle::all_devcontainer_configs(root);
+                let mut configs = lifecycle::devcontainer_configs(root);
+                configs.extend(subs.get(&f.id).cloned().unwrap_or_default());
                 // A choice exists with several configs, or with one the folder does not use (a
                 // devcontainer added after the folder was, on the standard Equipment).
                 let configs =
@@ -482,6 +488,15 @@ impl Ctx {
         });
     }
 
+    /// The devcontainer configs found in a folder's subfolders (scanned at add, locate and start).
+    pub(crate) fn set_sub_configs(&self, folder: &str, configs: Vec<String>) {
+        let mut map = match self.sub_configs.lock() {
+            Ok(m) => m,
+            Err(p) => p.into_inner(),
+        };
+        map.insert(folder.to_string(), configs);
+    }
+
     /// Opens (non-empty) or closes (empty) a folder's `.claude/` question.
     pub fn set_claude_choices(&self, folder: &str, choices: Vec<String>) {
         let mut map = match self.claude_choices.lock() {
@@ -624,6 +639,7 @@ impl Engine {
             laptop_locks: Mutex::new(HashMap::new()),
             next_action: AtomicU64::new(1),
             claude_choices: Mutex::new(HashMap::new()),
+            sub_configs: Mutex::new(HashMap::new()),
             tunnels: crate::tunnels::Tunnels::default(),
         });
         ctx.refresh_views();
@@ -638,7 +654,7 @@ impl Engine {
             prerequisites(&ctx).await;
             tokio::spawn(poller::run(ctx.clone()));
             deps::refresh_status(&ctx).await;
-            lifecycle::scan_pending_claude_dirs(&ctx).await;
+            lifecycle::scan_at_start(&ctx).await;
             equipment::check_all(&ctx, None).await;
         });
         Ok(engine)
