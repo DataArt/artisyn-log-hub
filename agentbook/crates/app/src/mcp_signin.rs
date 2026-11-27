@@ -46,6 +46,16 @@ impl SignInDialog {
     }
 }
 
+impl SignInDialog {
+    /// The dialog already signing in to `server` (from the card's warning).
+    pub fn open_server(app: &App, laptop: &str, server: &str) -> Self {
+        Self {
+            stage: start(app, laptop, server),
+            paste: String::new(),
+        }
+    }
+}
+
 fn start(app: &App, laptop: &str, server: &str) -> Stage {
     match app.engine().map(|e| e.mcp_sign_in(laptop, server)) {
         Some(Ok(handle)) => Stage::Run(handle),

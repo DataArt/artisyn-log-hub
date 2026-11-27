@@ -156,6 +156,7 @@ fn start(
             }
             Ok(())
         }),
+        signed_in: Arc::new(|_| {}),
         timeout: Duration::from_secs(60),
     };
     let request = SignInRequest {

@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use agentbook_core::customization::host_subfolder;
 use agentbook_core::mcp_signin::{
-    Callback, Redirect, extract_auth_url, last_lines, match_callback, mcp_candidates, newest_cli,
-    redirect_of, redirect_url, valid_server_name,
+    Callback, Redirect, extract_auth_url, last_lines, match_callback, mcp_candidates,
+    needing_sign_in, newest_cli, redirect_of, redirect_url, valid_server_name,
 };
 use agentbook_core::paths::ssh_alias;
 use agentbook_platform::Platform;
@@ -23,6 +23,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::engine::{Ctx, EngineError, EngineResult};
 use crate::equipment::find_laptop;
 use crate::{customization, lifecycle};
+use agentbook_core::state::Folder;
 
 const PAGE: &str = "<!doctype html><meta charset=utf-8><title>AgentBook</title>\
     <body style=\"font:16px sans-serif;margin:3em\">Signed in. You can close this tab and return \
@@ -77,6 +78,8 @@ pub trait LaptopShell: Send + Sync {
 pub struct SignInDeps {
     pub shell: Arc<dyn LaptopShell>,
     pub open_url: Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>,
+    /// Called once a sign-in finished successfully.
+    pub signed_in: Arc<dyn Fn(&SignInRequest) + Send + Sync>,
     pub timeout: Duration,
 }
 
@@ -104,6 +107,9 @@ impl McpSignIn {
         let shared = state.clone();
         runtime.spawn(async move {
             let last = run(&deps, &request, rx, &shared).await;
+            if matches!(last, SignInState::Done(_)) {
+                (deps.signed_in)(&request);
+            }
             set(&shared, last);
         });
         Self { state, control }
@@ -484,13 +490,75 @@ async fn pump<R: tokio::io::AsyncRead + Unpin>(mut reader: R, tx: mpsc::Unbounde
     }
 }
 
-/// The servers of the laptop's start folder (read on this computer) that need a browser sign-in.
-pub(crate) fn servers(ctx: &Ctx, laptop_id: &str) -> Vec<String> {
-    let Ok((folder, _)) = find_laptop(ctx, laptop_id) else {
+/// What is known about MCP sign-ins per laptop: the last `mcp-needs-auth-cache.json` the poller
+/// read, and when AgentBook last signed a server in. Names, times and that file only; in memory.
+#[derive(Default)]
+pub(crate) struct McpAuth {
+    cache: Mutex<std::collections::HashMap<String, String>>,
+    signed: Mutex<Vec<(String, String, u64)>>,
+}
+
+impl McpAuth {
+    /// Sets or clears (laptop stopped, file missing) the laptop's cache file text.
+    pub fn set_cache(&self, laptop: &str, text: Option<String>) {
+        let Ok(mut cache) = self.cache.lock() else {
+            return;
+        };
+        match text {
+            Some(t) => cache.insert(laptop.to_string(), t),
+            None => cache.remove(laptop),
+        };
+    }
+
+    fn cache_of(&self, laptop: &str) -> Option<String> {
+        self.cache.lock().ok()?.get(laptop).cloned()
+    }
+
+    fn record_signed(&self, laptop: &str, server: &str) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        if let Ok(mut signed) = self.signed.lock() {
+            signed.retain(|(l, s, _)| !(l == laptop && s == server));
+            signed.push((laptop.to_string(), server.to_string(), now));
+        }
+    }
+
+    fn signed_of(&self, laptop: &str) -> Vec<(String, u64)> {
+        let Ok(signed) = self.signed.lock() else {
+            return Vec::new();
+        };
+        signed
+            .iter()
+            .filter(|(l, _, _)| l == laptop)
+            .map(|(_, s, at)| (s.clone(), *at))
+            .collect()
+    }
+}
+
+/// The servers of the laptop's folder that Claude Code reported as needing a sign-in.
+pub(crate) fn needing(ctx: &Ctx, folder: &Folder, laptop_id: &str) -> Vec<String> {
+    let Some(cache) = ctx.mcp_auth.cache_of(laptop_id) else {
         return Vec::new();
     };
-    let custom = customization::of_folder(&folder);
-    let dir = customization::start_of(&folder, &custom)
+    needing_sign_in(
+        &servers_of(folder),
+        Some(&cache),
+        &ctx.mcp_auth.signed_of(laptop_id),
+    )
+}
+
+/// The servers of the laptop's start folder (read on this computer) that need a browser sign-in.
+pub(crate) fn servers(ctx: &Ctx, laptop_id: &str) -> Vec<String> {
+    match find_laptop(ctx, laptop_id) {
+        Ok((folder, _)) => servers_of(&folder),
+        Err(_) => Vec::new(),
+    }
+}
+
+fn servers_of(folder: &Folder) -> Vec<String> {
+    let custom = customization::of_folder(folder);
+    let dir = customization::start_of(folder, &custom)
         .map(|s| s.dir)
         .unwrap_or_default();
     let host = host_subfolder(&folder.path, &dir);
@@ -517,6 +585,13 @@ pub(crate) fn begin(
     let deps = SignInDeps {
         shell: Arc::new(SshShell { platform }),
         open_url: Arc::new(move |url| opener.open_url(url).map_err(|e| e.to_string())),
+        signed_in: {
+            let ctx = ctx.clone();
+            Arc::new(move |req| {
+                ctx.mcp_auth.record_signed(&req.laptop, &req.server);
+                ctx.refresh_views();
+            })
+        },
         timeout: SIGN_IN_TIMEOUT,
     };
     if !valid_server_name(server) {

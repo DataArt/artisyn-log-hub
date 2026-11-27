@@ -23,7 +23,7 @@ token: the CLI in the laptop exchanges the code and keeps the credential in the 
 
 - Implementation: `agentbook/crates/core/src/mcp_signin.rs` (`mcp_candidates`, `newest_cli`,
   `extract_auth_url`, `redirect_of`, `match_callback`, `redirect_url`, `redact`, `last_lines`,
-  `valid_server_name`).
+  `valid_server_name`, `needing_sign_in`).
 - Flow: `agentbook/crates/engine/src/mcp_signin.rs` (`McpSignIn`, ports `LaptopShell` and the
   browser opener); dialog: `agentbook/crates/app/src/mcp_signin.rs`.
 - Twins: none.
@@ -34,7 +34,7 @@ token: the CLI in the laptop exchanges the code and keeps the credential in the 
 
 `input.op`: `candidates` (`text` → `names`); `cli` (`entries` → `cli`); `extract` (`output` → `url`);
 `redirect` (`url` → `redirect {host, port, path, state}` or `error`); `callback` (`auth` URL,
-request `line` → `result` `match` with `query` and `url`, or `notFound`); `redact` (`text` →
+request `line` → `result` `match` with `query` and `url`, or `notFound`); `needing` (`candidates`, optional `cache` text, `signed` as [server, ms] pairs → `names`); `redact` (`text` →
 `text`); `last-lines` (`text`, `count` → `text`).
 
 ## Rules
@@ -69,10 +69,20 @@ request `line` → `result` `match` with `query` and `url`, or `notFound`); `red
 9. A server name is `[A-Za-z0-9._-]+`, not starting with `-`, and goes to the remote command as one
    shell-quoted argument.
 
+10. Warning on the laptop cards: Claude Code in the laptop keeps `~/.claude/mcp-needs-auth-cache.json`
+    (`{"<server>": {"timestamp": <epoch ms>}}`, no secret; an internal file, so only a hint). A
+    candidate server needs sign-in when it is named there and AgentBook has not signed it in on that
+    laptop after its timestamp (`needing_sign_in`, in candidate order). A missing, unreadable or
+    differently shaped file names nobody (no guessing from `.mcp.json`); a missing or non-numeric
+    timestamp counts as 0. The poller reads the file of the SSH user in the same probe it already
+    runs for a working laptop (a stopped laptop shows nothing). A successful AgentBook sign-in
+    is remembered (server and time, in memory) and clears the warning at once.
+
 ## Edge cases
 
 - Candidates: MS-01..MS-07. CLI choice: MS-08..MS-13.
 - URL in the output: MS-14..MS-18 (MS-14 is the real CLI output: hyperlink escape, colours, CRLF).
+- Needs sign-in (warning): MS-41..MS-57.
 - Redirect: MS-19..MS-28. Callback matching: MS-29..MS-36. Redaction: MS-37..MS-40.
 - Real output of the CLI (2.1.330) under `ssh -tt`: `Starting authentication for "<name>"…`, `Visit
   this URL to authorize:`, the URL (an OSC 8 hyperlink: URL, BEL, coloured copy), `Waiting for
@@ -81,7 +91,7 @@ request `line` → `result` `match` with `query` and `url`, or `notFound`); `red
 
 ## Examples
 
-Rows (40): [`docs/algorithm-examples/agentbook-mcp-signin.json`](../../algorithm-examples/agentbook-mcp-signin.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (57): [`docs/algorithm-examples/agentbook-mcp-signin.json`](../../algorithm-examples/agentbook-mcp-signin.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 
@@ -92,6 +102,8 @@ Rows (40): [`docs/algorithm-examples/agentbook-mcp-signin.json`](../../algorithm
 - Accepting a path prefix of the redirect path -> MS-36.
 - Keeping a query string in an error line -> MS-37..MS-40.
 - Returning a URL still being printed -> MS-16.
+- Guessing from `.mcp.json` without the cache entry -> MS-42, MS-47.
+- Treating an equal sign-in time as after -> MS-49.
 
 ## Where the result is visible
 

@@ -237,3 +237,33 @@ pub fn last_lines(output: &str, count: usize) -> String {
         .collect();
     lines[lines.len().saturating_sub(count)..].join("\n")
 }
+
+/// The servers (from `candidates`, in that order) that Claude Code in the laptop reported as
+/// needing a sign-in and that AgentBook has not signed in since. `cache` is the text of
+/// `~/.claude/mcp-needs-auth-cache.json` (`{"<server>": {"timestamp": <epoch ms>}}`); it is only a
+/// hint, so a missing, unreadable or differently shaped file names nobody. A missing or
+/// non-numeric timestamp counts as 0. `signed` is (server, epoch ms) of AgentBook's own sign-ins.
+pub fn needing_sign_in(
+    candidates: &[String],
+    cache: Option<&str>,
+    signed: &[(String, u64)],
+) -> Vec<String> {
+    let Some(Value::Object(entries)) = cache.and_then(|c| serde_json::from_str::<Value>(c).ok())
+    else {
+        return Vec::new();
+    };
+    candidates
+        .iter()
+        .filter(|name| {
+            let Some(entry) = entries.get(name.as_str()) else {
+                return false;
+            };
+            let stamp = entry
+                .get("timestamp")
+                .and_then(|t| t.as_u64().or_else(|| t.as_f64().map(|f| f.max(0.0) as u64)))
+                .unwrap_or(0);
+            !signed.iter().any(|(n, at)| n == *name && *at > stamp)
+        })
+        .cloned()
+        .collect()
+}

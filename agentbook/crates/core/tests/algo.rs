@@ -817,6 +817,22 @@ fn agentbook_mcp_signin() {
                 },
             )
         }
+        "needing" => {
+            let signed: Vec<(String, u64)> = input
+                .get("signed")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|p| Some((p[0].as_str()?.to_string(), p[1].as_u64()?)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            Ok(json!({"names": mcp_signin::needing_sign_in(
+                &list_field(input, "candidates"),
+                opt_str(input, "cache"),
+                &signed,
+            )}))
+        }
         "redact" => Ok(json!({"text": mcp_signin::redact(str_field(input, "text")?)})),
         "last-lines" => Ok(json!({"text": mcp_signin::last_lines(
             str_field(input, "text")?,

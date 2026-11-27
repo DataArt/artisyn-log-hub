@@ -66,6 +66,11 @@ browser, takes you back when you are done and finishes the sign-in in the laptop
 Desktop session on the laptop afterwards. The laptop keeps the sign-in in its home folder; AgentBook
 sees no token.
 
+When Claude Code in a working laptop reports that one of these servers needs a sign-in, the laptop
+shows **⚠ Sign in needed: <server>** (on its card and in the folder list); click the name to sign in.
+It disappears when the sign-in succeeds. It relies on a file Claude Code keeps in the laptop, so it
+can be missing before the first Desktop session; the **⋯** menu entry is always there.
+
 If the browser cannot be sent back to AgentBook (its port is busy), the dialog shows the sign-in
 link and a field: sign in there and paste the address your browser ended on. If the menu entry is
 missing, the laptop must be working and Claude Desktop must have opened it once.

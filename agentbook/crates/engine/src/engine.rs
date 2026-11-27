@@ -248,6 +248,7 @@ pub(crate) struct Ctx {
     sub_configs: Mutex<HashMap<String, Vec<String>>>,
     /// The SSH tunnels of the forwarded ports.
     pub(crate) tunnels: crate::tunnels::Tunnels,
+    pub(crate) mcp_auth: crate::mcp_signin::McpAuth,
 }
 
 impl Ctx {
@@ -348,6 +349,15 @@ impl Ctx {
                 Some((l.id.clone(), lifecycle::missing_sources(f, l)))
             })
             .collect();
+        let sign_in: HashMap<String, Vec<String>> = state
+            .laptops
+            .iter()
+            .filter_map(|l| {
+                let folder = state.folders.iter().find(|f| f.id == l.folder_id)?;
+                let names = crate::mcp_signin::needing(self, folder, &l.id);
+                (!names.is_empty()).then(|| (l.id.clone(), names))
+            })
+            .collect();
         let choices = match self.claude_choices.lock() {
             Ok(m) => m.clone(),
             Err(p) => p.into_inner().clone(),
@@ -422,6 +432,7 @@ impl Ctx {
                     let (run, sessions, note, claude_setup_kb) =
                         old_laptops.get(&l.id).cloned().unwrap_or_default();
                     LaptopView {
+                        sign_in_needed: sign_in.get(&l.id).cloned().unwrap_or_default(),
                         laptop: l.clone(),
                         equipment: hash.map(|h| {
                             agentbook_core::equipment::equipment_state(
@@ -655,6 +666,7 @@ impl Engine {
             claude_choices: Mutex::new(HashMap::new()),
             sub_configs: Mutex::new(HashMap::new()),
             tunnels: crate::tunnels::Tunnels::default(),
+            mcp_auth: crate::mcp_signin::McpAuth::default(),
         });
         ctx.refresh_views();
         let engine = Engine {

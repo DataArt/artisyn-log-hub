@@ -49,6 +49,41 @@ fn step_words(a: &ActionView) -> String {
     }
 }
 
+/// "Sign in needed: <server>, …": each server opens its sign-in dialog.
+fn sign_in_note(app: &mut App, ui: &mut Ui, lv: &LaptopView) {
+    if lv.sign_in_needed.is_empty() {
+        return;
+    }
+    theme::warning_box().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new("⚠ Sign in needed:")
+                    .size(12.5)
+                    .color(theme::AMBER_TEXT),
+            );
+            for (i, name) in lv.sign_in_needed.iter().enumerate() {
+                if i > 0 {
+                    ui.label(RichText::new(",").size(12.5).color(theme::AMBER_TEXT));
+                }
+                if theme::link(ui, name)
+                    .on_hover_text("Sign in to this MCP server")
+                    .clicked()
+                {
+                    app.dialog = Some(Dialog::McpSignIn {
+                        laptop: lv.laptop.id.clone(),
+                        dialog: crate::mcp_signin::SignInDialog::open_server(
+                            app,
+                            &lv.laptop.id,
+                            name,
+                        ),
+                    });
+                }
+            }
+        });
+    });
+}
+
 /// The "⋯" menu of a laptop.
 fn menu(app: &mut App, ui: &mut Ui, lv: &LaptopView) {
     ui.menu_button("⋯", |ui| {
@@ -412,6 +447,7 @@ fn notes(app: &mut App, ui: &mut Ui, fv: &FolderView, lv: &LaptopView, full: boo
             });
         });
     }
+    sign_in_note(app, ui, lv);
     for missing in &lv.missing_sources {
         let shared = agentbook_core::paths::strip_verbatim(missing)
             .eq_ignore_ascii_case(&agentbook_core::paths::strip_verbatim(&fv.folder.path));
