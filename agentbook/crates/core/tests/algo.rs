@@ -382,6 +382,11 @@ fn agentbook_variables() {
         "summary" => Ok(json!({"text": variables::needed_summary(
             input["needed"].as_u64().ok_or("needed")? as usize,
             input["total"].as_u64().ok_or("total")? as usize,
+            input["fromFile"].as_u64().unwrap_or(0) as usize,
+            opt_str(input, "file").unwrap_or("project.env"),
+        )})),
+        "changes-note" => Ok(json!({"text": variables::changes_note(
+            input["sessions"].as_u64().ok_or("sessions")? as usize,
         )})),
         other => Err(format!("unknown op {other:?}")),
     });

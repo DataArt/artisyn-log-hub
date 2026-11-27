@@ -105,5 +105,11 @@
   {"id": "VR-50", "input": {"op": "needs-value", "set": false, "inEnv": false}, "expected": {"needs": true}, "note": "Rule 10: without the env file's value it still needs one."},
   {"id": "VR-51", "input": {"op": "session-env", "vars": [["A", "1"], ["B", ""]], "omitEmpty": false}, "expected": {"text": "A='1'\nB=''\n"}, "note": "Rule 11: without an env file declared, empty values are delivered as before."},
   {"id": "VR-52", "input": {"op": "session-env", "vars": [["A", "1"], ["B", ""], ["C", ""]], "omitEmpty": true}, "expected": {"text": "A='1'\n"}, "note": "Rule 11: with an env file declared, empty values are not delivered."},
-  {"id": "VR-53", "input": {"op": "session-env", "vars": [["B", ""]], "omitEmpty": true}, "expected": {"text": ""}, "note": "Rule 11: nothing but empties: an empty file."}
+  {"id": "VR-53", "input": {"op": "session-env", "vars": [["B", ""]], "omitEmpty": true}, "expected": {"text": ""}, "note": "Rule 11: nothing but empties: an empty file."},
+  {"id": "VR-54", "input": {"op": "summary", "needed": 0, "total": 5, "fromFile": 5, "file": "project.env"}, "expected": {"text": "All 5 values are set (5 from project.env)."}, "note": "Rule 10: values from the env file are named in the summary."},
+  {"id": "VR-55", "input": {"op": "summary", "needed": 2, "total": 5, "fromFile": 1, "file": "project.env"}, "expected": {"text": "2 of 5 values still needed (1 from project.env)"}, "note": "Rule 10: the still-needed count and the file's share."},
+  {"id": "VR-56", "input": {"op": "summary", "needed": 0, "total": 1, "fromFile": 1, "file": "project.env"}, "expected": {"text": "The value is set (1 from project.env)."}, "note": "Rule 10: singular with the file's share."},
+  {"id": "VR-57", "input": {"op": "changes-note", "sessions": 0}, "expected": {"text": "Changes apply to new Desktop sessions. No restart."}, "note": "Rule 12: no open session."},
+  {"id": "VR-58", "input": {"op": "changes-note", "sessions": 1}, "expected": {"text": "Changes apply to new Desktop sessions. 1 open session keeps the old values. No restart."}, "note": "Rule 12: one session: 'keeps'."},
+  {"id": "VR-59", "input": {"op": "changes-note", "sessions": 2}, "expected": {"text": "Changes apply to new Desktop sessions. 2 open sessions keep the old values. No restart."}, "note": "Rule 12: several sessions: 'keep'."}
 ]

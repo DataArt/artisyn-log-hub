@@ -30,13 +30,28 @@ pub fn needs_value(set: bool, project_default: Option<&str>, in_env_file: bool) 
     !set && project_default.unwrap_or("").is_empty() && !in_env_file
 }
 
-/// The line above the Variables list.
-pub fn needed_summary(needed: usize, total: usize) -> String {
+/// The line above the Variables list; `from_file` of the values come from the env file `file`.
+pub fn needed_summary(needed: usize, total: usize, from_file: usize, file: &str) -> String {
+    let source = if from_file > 0 {
+        format!(" ({from_file} from {file})")
+    } else {
+        String::new()
+    };
     match (needed, total) {
         (_, 0) => "No variables yet.".to_string(),
-        (0, 1) => "The value is set.".to_string(),
-        (0, n) => format!("All {n} values are set."),
-        (n, t) => format!("{n} of {t} values still needed"),
+        (0, 1) => format!("The value is set{source}."),
+        (0, n) => format!("All {n} values are set{source}."),
+        (n, t) => format!("{n} of {t} values still needed{source}"),
+    }
+}
+
+/// The footer line about when a change applies; `sessions` open Desktop sessions keep old values.
+pub fn changes_note(sessions: usize) -> String {
+    let base = "Changes apply to new Desktop sessions.";
+    match sessions {
+        0 => format!("{base} No restart."),
+        1 => format!("{base} 1 open session keeps the old values. No restart."),
+        n => format!("{base} {n} open sessions keep the old values. No restart."),
     }
 }
 

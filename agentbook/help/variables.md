@@ -14,8 +14,9 @@ Open **Variables…** on the folder view, or in a laptop's **⋯** menu.
   variable the project does not declare, and remove one you added.
 
 A project can also name an env file (`envFile` in its `customizations.agentbook` block). A variable
-with no value of its own whose name has a value in that file shows **set in <file name>** and needs
-nothing from you. AgentBook only reads the file's variable names when the dialog opens, never the
+with no value of its own whose name has a value in that file reads **using the value from <file name>**
+and needs nothing from you; type a value in the field to replace it, clear the field to use the
+file again. The line above the list counts them ("All 5 values are set (5 from <file name>)."). AgentBook only reads the file's variable names when the dialog opens, never the
 values, and does not copy them; the project's tools read the file themselves, so such a variable is
 not passed to the laptops until you give it a value. A value you enter always wins.
 

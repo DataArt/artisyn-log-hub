@@ -5,11 +5,13 @@
 use agentbook_core::customization::{
     HelpLine, VarHelp, declared_first, help_lines, https_link, link_host,
 };
-use agentbook_core::variables::{is_valid_name, needed_summary, needs_value, starts_hidden};
+use agentbook_core::variables::{
+    changes_note, is_valid_name, needed_summary, needs_value, starts_hidden,
+};
 use agentbook_engine::{Command, Secret, Snapshot, VarEdit, VarInput, VarShown};
 use egui::{Align, Layout, RichText, Ui};
 
-use crate::app::{App, folder_name, plural};
+use crate::app::{App, folder_name};
 use crate::theme;
 
 #[derive(Debug, Clone)]
@@ -324,7 +326,11 @@ fn name_line(ui: &mut Ui, row: &mut Row, i: usize) {
             if needs {
                 ui.label(RichText::new(NEEDS_HINT).small().color(theme::AMBER_TEXT));
             } else if let Some(file) = from_env_file(row) {
-                ui.label(theme::small(format!("set in {file}")));
+                ui.label(
+                    RichText::new(format!("using the value from {file}"))
+                        .small()
+                        .color(theme::GREEN_TEXT),
+                );
             } else {
                 ui.label(theme::small("set"));
             }
@@ -337,7 +343,9 @@ fn value_line(env: &Env, ui: &mut Ui, row: &mut Row, i: usize) {
     let hint = if needs_value_row(row) {
         NEEDS_HINT.to_string()
     } else {
-        from_env_file(row).map_or_else(String::new, |f| format!("set in {f}"))
+        from_env_file(row).map_or_else(String::new, |f| {
+            format!("from {f} — type here to replace it")
+        })
     };
     ui.horizontal_wrapped(|ui| {
         if value_cell(ui, &mut row.val, &hint, 300.0, env.store, ("row", i)) {
@@ -349,6 +357,7 @@ fn value_line(env: &Env, ui: &mut Ui, row: &mut Row, i: usize) {
             (false, Some(dv)) if dv.is_empty() => "project (empty)",
             _ => "project default",
         };
+        let from = from_env_file(row).map_or_else(|| from.to_string(), |f| format!("from {f}"));
         ui.label(theme::small(from));
         if row.set
             && let Some(dv) = &row.project_default
@@ -490,7 +499,9 @@ pub fn show(app: &mut App, ctx: &egui::Context, snap: &Snapshot, d: &mut VarDraf
                 .filter(|r| !r.removed && needs_value_row(r))
                 .count();
             let total = d.rows.iter().filter(|r| !r.removed).count();
-            let summary = needed_summary(needed, total);
+            let from_file = d.rows.iter().filter(|r| !r.removed && from_env_file(r).is_some());
+            let file = from_file.clone().find_map(from_env_file).unwrap_or_default();
+            let summary = needed_summary(needed, total, from_file.count(), file);
             ui.label(if needed > 0 {
                 RichText::new(summary).strong().color(theme::AMBER_TEXT)
             } else {
@@ -498,6 +509,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, snap: &Snapshot, d: &mut VarDraf
             });
             ui.add_space(4.0);
             let list_height = (ctx.content_rect().height() - LIST_RESERVED).max(160.0);
+            ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
             egui::ScrollArea::vertical()
                 .max_height(list_height)
                 .auto_shrink([false, true])
@@ -554,14 +566,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, snap: &Snapshot, d: &mut VarDraf
                 )));
             });
             ui.add_space(4.0);
-            ui.label(theme::small(if sessions == 0 {
-                "Changes apply to new Desktop sessions. No restart.".to_string()
-            } else {
-                format!(
-                    "Changes apply to new Desktop sessions. {} keep the old values. No restart.",
-                    plural(sessions as usize, "open session", "open sessions")
-                )
-            }));
+            ui.label(theme::small(changes_note(sessions as usize)));
             if let Some(e) = &d.error {
                 ui.label(RichText::new(e).color(theme::RED));
             }
