@@ -14,7 +14,7 @@ use egui::ViewportId;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 /// What the window shows: called once per frame with the root `Ui`.
@@ -50,7 +50,6 @@ struct Runner<F: Frame> {
     proxy: EventLoopProxy<UserEvent>,
     running: Option<Running>,
     repaint_at: Option<Instant>,
-    modifiers: ModifiersState,
     error: Option<String>,
     set_up: bool,
     /// The app asked to close the window.
@@ -159,20 +158,22 @@ impl<F: Frame> Runner<F> {
         }
     }
 
-    /// Ctrl+V / Shift+Insert: egui-winit has no clipboard here, so the text is injected.
+    /// Cmd+V (macOS) / Ctrl+V / Shift+Insert: egui-winit has no OS clipboard here, so the text is
+    /// injected; its own Paste for the same key finds an empty clipboard and adds nothing.
     fn paste_shortcut(&mut self, event: &winit::event::KeyEvent) {
         if event.state != ElementState::Pressed {
             return;
         }
-        let m = self.modifiers;
-        let paste = (event.physical_key == PhysicalKey::Code(KeyCode::KeyV)
-            && m.control_key()
-            && !m.alt_key())
-            || (event.physical_key == PhysicalKey::Code(KeyCode::Insert) && m.shift_key());
+        let Some(r) = self.running.as_mut() else {
+            return;
+        };
+        let m = r.state.egui_input().modifiers;
+        let paste = (event.physical_key == PhysicalKey::Code(KeyCode::KeyV) && m.command && !m.alt)
+            || (event.physical_key == PhysicalKey::Code(KeyCode::Insert) && m.shift);
         if !paste {
             return;
         }
-        if let (Some(r), Some(text)) = (self.running.as_mut(), self.platform.clipboard_get()) {
+        if let Some(text) = self.platform.clipboard_get() {
             let text = text.replace("\r\n", "\n");
             if !text.is_empty() {
                 r.state
@@ -224,7 +225,6 @@ impl<F: Frame> ApplicationHandler<UserEvent> for Runner<F> {
                     r.painter.on_window_resized(ViewportId::ROOT, w, h);
                 }
             }
-            WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
             _ => {}
         }
         let Some(r) = self.running.as_mut() else {
@@ -293,7 +293,6 @@ pub fn run(
         proxy: event_loop.create_proxy(),
         running: None,
         repaint_at: None,
-        modifiers: ModifiersState::empty(),
         error: None,
         set_up: false,
         close: false,
