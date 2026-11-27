@@ -19,15 +19,16 @@ devcontainer CLI run. A config without the block behaves exactly as before.
 
 ## Code
 
-- Implementation: `agentbook/crates/core/src/customization.rs` (`parse`, `strip_jsonc`, `https_link`,
+- Implementation: `agentbook/crates/core/src/customization.rs` (`parse`, `strip_jsonc`, `https_link`, `help_lines`, `link_host`, `declared_first`,
   `config_holder`, `config_start`, `derive_start`, `question_due`, `host_subfolder`).
 - Twins: none.
 - Test: `agentbook/crates/core/tests/algo.rs` (`agentbook_customization`).
 
 ## Input and output
 
-- `parse` — the config file's `text` → `{startFolder, hostClaudeConfig, variables}`; `variables` maps
+- `parse` — the config file's `text` → `{startFolder, hostClaudeConfig, variables, variableOrder}`; `variables` maps
   a name to `{help, url, link}` (`link` is the url when it may be opened, else null).
+- `help-lines` — `help` → `{lines}`; `link-host` — `link` → `{host}`; `order` — `names`, `declared` → `{order}` (indices).
 - `holder` — a `config` path (relative to the shared folder) → `{holder}`.
 - `question` — `inUse`, `undecided`, `needed` (booleans) → `{due}`: whether the `.claude/` question is asked.
 - `host` — `shared` host path and `subfolder` → `{path}`: the config's folder on the host.
@@ -59,6 +60,11 @@ devcontainer CLI run. A config without the block behaves exactly as before.
    a `startFolder`; with none declaring one it is asked as always. Choosing Equipment never waits.
    Get a laptop opens a waiting question without blocking; with no answer Claude starts at the
    folder root. Open never asks.
+11. Variables are shown in the order the file declares them (`variableOrder`, only those listed by
+    rule 4); the dialog puts these first (`declared_first`), then the other variables as before.
+12. `help` is shown line by line: each newline is a line, a line starting `N. ` or `- ` is a step with
+    a hanging indent, a run of blank lines is one gap. No other markup.
+13. A link reads "Open <host> ↗", the host without userinfo, port, path, query or fragment.
 10. The config's folder on the host is the shared path joined with the subfolder, using the
    separator of the shared path (no trailing separator).
 
@@ -67,11 +73,11 @@ devcontainer CLI run. A config without the block behaves exactly as before.
 - Defaults: CU-01..03. JSONC and `.`: CU-04, CU-05. Rejected start folders: CU-06..10.
 - Host switch: CU-04, CU-11, CU-12. Unknown keys and variables: CU-13..15.
 - Holders: CU-16..23. Start folder: CU-24..30, CU-47, CU-48. Comments and strings: CU-31..33, CU-42..46.
-- Question: CU-34..38. Host path: CU-39..41.
+- Question: CU-34..38. Host path: CU-39..41. Declared order: CU-49, CU-50, CU-54. Help lines: CU-51, CU-52. Link host: CU-53.
 
 ## Examples
 
-Rows (48): [`docs/algorithm-examples/agentbook-customization.json`](../../algorithm-examples/agentbook-customization.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (54): [`docs/algorithm-examples/agentbook-customization.json`](../../algorithm-examples/agentbook-customization.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 
@@ -85,6 +91,8 @@ Rows (48): [`docs/algorithm-examples/agentbook-customization.json`](../../algori
 - Waiting on project Equipment that sets no start -> CU-36.
 - Ignoring the holder folder of a subfolder config without `startFolder` -> CU-47, CU-48.
 - Treating an escaped quote as the end of a string -> CU-42.
+- Sorting variables alphabetically -> CU-49.
+- Treating `10.5` or `-x` as a step -> CU-52.
 - Trailing comma kept before a comment and brace -> CU-31, CU-32.
 
 ## Where the result is visible

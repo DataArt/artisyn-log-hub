@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use serde::Deserialize;
 use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -16,6 +17,8 @@ pub struct Customization {
     pub start_folder: Option<String>,
     pub host_claude_config: bool,
     pub variables: BTreeMap<String, VarHelp>,
+    /// The names of `variables` in the order the file declares them.
+    pub variable_order: Vec<String>,
 }
 
 impl Default for Customization {
@@ -24,6 +27,7 @@ impl Default for Customization {
             start_folder: None,
             host_claude_config: true,
             variables: BTreeMap::new(),
+            variable_order: Vec::new(),
         }
     }
 }
@@ -137,7 +141,123 @@ pub fn parse(text: &str) -> Customization {
                 out.variables.insert(name.clone(), help);
             }
         }
+        out.variable_order = declared_order(text)
+            .into_iter()
+            .filter(|n| out.variables.contains_key(n))
+            .collect();
     }
+    out
+}
+
+/// The keys of `customizations.agentbook.variables` in file order (`serde_json::Value` sorts them).
+fn declared_order(text: &str) -> Vec<String> {
+    struct Keys(Vec<String>);
+    impl<'de> Deserialize<'de> for Keys {
+        fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            struct V;
+            impl<'de> serde::de::Visitor<'de> for V {
+                type Value = Keys;
+                fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                    f.write_str("a JSON object")
+                }
+                fn visit_map<A: serde::de::MapAccess<'de>>(
+                    self,
+                    mut m: A,
+                ) -> Result<Keys, A::Error> {
+                    let mut keys = Vec::new();
+                    while let Some((k, _)) = m.next_entry::<String, serde::de::IgnoredAny>()? {
+                        keys.push(k);
+                    }
+                    Ok(Keys(keys))
+                }
+            }
+            d.deserialize_map(V)
+        }
+    }
+    #[derive(Deserialize)]
+    struct Block {
+        variables: Keys,
+    }
+    #[derive(Deserialize)]
+    struct Custom {
+        agentbook: Block,
+    }
+    #[derive(Deserialize)]
+    struct Doc {
+        customizations: Custom,
+    }
+    serde_json::from_str::<Doc>(&strip_jsonc(text))
+        .map_or_else(|_| Vec::new(), |d| d.customizations.agentbook.variables.0)
+}
+
+/// One display line of a variable's `help` text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HelpLine {
+    Text(String),
+    /// A numbered step (`1. `) or bullet (`- `); the marker is `1.` or `•`.
+    Step {
+        marker: String,
+        text: String,
+    },
+    /// A blank line in the help text.
+    Gap,
+}
+
+/// Splits `help` at newlines; a line starting `N. ` or `- ` is a step, a blank one a gap
+/// (consecutive and edge gaps are dropped).
+pub fn help_lines(help: &str) -> Vec<HelpLine> {
+    let mut out: Vec<HelpLine> = Vec::new();
+    for raw in help.lines() {
+        let line = raw.trim();
+        if line.is_empty() {
+            if !out.is_empty() && out.last() != Some(&HelpLine::Gap) {
+                out.push(HelpLine::Gap);
+            }
+            continue;
+        }
+        out.push(step(line).unwrap_or_else(|| HelpLine::Text(line.to_string())));
+    }
+    if out.last() == Some(&HelpLine::Gap) {
+        out.pop();
+    }
+    out
+}
+
+fn step(line: &str) -> Option<HelpLine> {
+    let digits = line.chars().take_while(char::is_ascii_digit).count();
+    let (marker, rest) = if digits > 0 {
+        let rest = line[digits..].strip_prefix(". ")?;
+        (format!("{}.", &line[..digits]), rest)
+    } else {
+        ("•".to_string(), line.strip_prefix("- ")?)
+    };
+    Some(HelpLine::Step {
+        marker,
+        text: rest.trim().to_string(),
+    })
+}
+
+/// The host of an `https:` link, for "Open <host> ↗" (no userinfo, port, path, query or fragment).
+pub fn link_host(link: &str) -> &str {
+    let rest = link.trim().get(8..).unwrap_or_default();
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    host.split(':').next().unwrap_or_default()
+}
+
+/// Indices of `names` with the declared ones first, in `declared` order, then the rest as given.
+pub fn declared_first(names: &[&str], declared: &[String]) -> Vec<usize> {
+    let mut out: Vec<usize> = Vec::new();
+    for i in declared
+        .iter()
+        .filter_map(|d| names.iter().position(|n| n == d))
+    {
+        if !out.contains(&i) {
+            out.push(i);
+        }
+    }
+    let rest: Vec<usize> = (0..names.len()).filter(|i| !out.contains(i)).collect();
+    out.extend(rest);
     out
 }
 

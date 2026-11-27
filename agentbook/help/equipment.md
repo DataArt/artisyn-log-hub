@@ -28,7 +28,19 @@ from the file itself, so it applies as soon as the Equipment is chosen:
 - `hostClaudeConfig`: `false` keeps the skills, agents and commands of your computer's
   `~/.claude` out of the laptop. The laptop's own instructions, prompt hook and `ws` skill are
   still there.
-- `variables`: a line of help and a link for each variable, shown in **Variables…**.
+- `variables`: help text and a link for each variable, shown in **Variables…**. The variables
+  are listed in the order the file declares them, before the others. `help` stays one string:
+  each `\n` is a new line, a line starting `1. `, `2. ` or `- ` is shown as a step or bullet, and a
+  link is shown as "Open <host> ↗" (only `https:` links open). `url` is unchanged.
+
+  ```json
+  "variables": {
+    "GITLAB_TOKEN": {
+      "help": "Create a personal access token.\n1. Open your GitLab profile\n2. Choose Access tokens\n3. Tick read_api and paste the token here",
+      "url": "https://gitlab.example.com/-/user_settings/personal_access_tokens"
+    }
+  }
+  ```
 
 Keys AgentBook does not know are ignored. A setup without the block works as before.
 

@@ -2,8 +2,10 @@
 //! override and reset, added variables, Hidden values (credential store), "Only for one laptop"
 //! sub-rows, and the warnings. Saving sends one `SetVariables` command.
 
-use agentbook_core::customization::{VarHelp, https_link};
-use agentbook_core::variables::{is_valid_name, starts_hidden};
+use agentbook_core::customization::{
+    HelpLine, VarHelp, declared_first, help_lines, https_link, link_host,
+};
+use agentbook_core::variables::{is_valid_name, needed_summary, needs_value, starts_hidden};
 use agentbook_engine::{Command, Secret, Snapshot, VarEdit, VarInput, VarShown};
 use egui::{Align, Layout, RichText, Ui};
 
@@ -65,6 +67,12 @@ struct Row {
     help: Option<VarHelp>,
 }
 
+fn declared_rows_first(rows: Vec<Row>, declared: &[String]) -> Vec<Row> {
+    let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+    let order = declared_first(&names, declared);
+    order.into_iter().map(|i| rows[i].clone()).collect()
+}
+
 /// The folder-wide edits and, per laptop, its "Only for one laptop" edits.
 type Edits = (Vec<VarEdit>, Vec<(String, Vec<VarEdit>)>);
 
@@ -79,7 +87,10 @@ pub struct VarDraft {
 
 impl VarDraft {
     pub fn new(snap: &Snapshot, folder: &str) -> Self {
-        let rows = snap
+        let order: &[String] = snap
+            .folder(folder)
+            .map_or(&[], |fv| &fv.customization.variable_order);
+        let rows: Vec<Row> = snap
             .folder(folder)
             .map(|fv| {
                 fv.variables
@@ -119,7 +130,7 @@ impl VarDraft {
             .unwrap_or_default();
         Self {
             folder: folder.to_string(),
-            rows,
+            rows: declared_rows_first(rows, order),
             error: None,
             saving: None,
         }
@@ -172,11 +183,35 @@ impl VarDraft {
     }
 }
 
-/// One VALUE cell: a text field (masked when Hidden) and the Hidden toggle.
+/// Height kept for everything in the dialog except the list.
+const LIST_RESERVED: f32 = 430.0;
+
+/// What the row blocks need besides their own row.
+struct Env<'a> {
+    store: &'a str,
+    /// Laptop id and name.
+    laptops: Vec<(String, String)>,
+}
+
+impl Env<'_> {
+    fn name_of(&self, id: &str) -> String {
+        self.laptops
+            .iter()
+            .find(|(l, _)| l == id)
+            .map_or_else(|| id.to_string(), |(_, n)| n.clone())
+    }
+}
+
+fn needs_value_row(row: &Row) -> bool {
+    needs_value(row.set, row.project_default.as_deref())
+}
+
+/// A text field (masked when Hidden) and the Hidden toggle.
 fn value_cell(
     ui: &mut Ui,
     val: &mut Val,
     hint: &str,
+    width: f32,
     store: &str,
     id: impl std::hash::Hash + std::fmt::Debug,
 ) -> bool {
@@ -196,7 +231,7 @@ fn value_cell(
             .id_salt(("value", &id))
             .password(val.hidden)
             .hint_text(RichText::new(hint).color(hint_color))
-            .desired_width(230.0),
+            .desired_width(width),
     );
     changed |= r.changed();
     let mut hidden = val.hidden;
@@ -211,18 +246,35 @@ fn value_cell(
     changed
 }
 
-/// The how-to line under a variable's name and its link: opened only when it is `https:`,
+/// The how-to text across the dialog width, then its link: opened only when it is `https:`,
 /// else shown as text.
-fn help_lines(app: &App, ui: &mut Ui, help: &VarHelp) {
+fn help_block(app: &App, ui: &mut Ui, help: &VarHelp) {
     if let Some(text) = &help.help {
-        ui.label(theme::small(text));
+        for line in help_lines(text) {
+            match line {
+                HelpLine::Text(t) => {
+                    ui.label(RichText::new(t).color(theme::TEXT));
+                }
+                HelpLine::Step { marker, text } => {
+                    ui.horizontal_top(|ui| {
+                        ui.add_space(10.0);
+                        ui.label(RichText::new(marker).color(theme::TEXT_2));
+                        ui.label(RichText::new(text).color(theme::TEXT));
+                    });
+                }
+                HelpLine::Gap => ui.add_space(4.0),
+            }
+        }
     }
     let Some(url) = help.url.as_deref() else {
         return;
     };
     match https_link(url) {
         Some(link) => {
-            if theme::link(ui, "Open link ↗").on_hover_text(link).clicked() {
+            if theme::link(ui, format!("Open {} ↗", link_host(link)))
+                .on_hover_text(link)
+                .clicked()
+            {
                 let _ = app.platform.open_url(link);
             }
         }
@@ -232,27 +284,136 @@ fn help_lines(app: &App, ui: &mut Ui, help: &VarHelp) {
     }
 }
 
-/// The NAME cell: an editable name for an added variable, else the name with its help.
-fn name_cell(app: &App, ui: &mut Ui, row: &mut Row, i: usize) {
-    if row.new {
-        let r = ui.add_sized(
-            [160.0, 24.0],
-            egui::TextEdit::singleline(&mut row.name)
-                .id_salt(("name", i))
-                .hint_text("NAME"),
-        );
-        if r.changed() && !row.val.stored {
-            row.val.hidden = starts_hidden(&row.name);
+/// Line 1: the name (editable for an added variable) and, on the right, its status.
+fn name_line(ui: &mut Ui, row: &mut Row, i: usize) {
+    let needs = needs_value_row(row);
+    ui.horizontal(|ui| {
+        if row.new {
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut row.name)
+                    .id_salt(("name", i))
+                    .desired_width(260.0)
+                    .hint_text("NAME"),
+            );
+            if r.changed() && !row.val.stored {
+                row.val.hidden = starts_hidden(&row.name);
+            }
+        } else {
+            ui.add(egui::Label::new(RichText::new(&row.name).monospace().strong()).extend());
         }
-        return;
-    }
-    ui.vertical(|ui| {
-        ui.set_max_width(210.0);
-        ui.label(RichText::new(&row.name).monospace().strong());
-        if let Some(help) = &row.help {
-            help_lines(app, ui, help);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if needs {
+                ui.label(
+                    RichText::new("needs a value")
+                        .small()
+                        .color(theme::AMBER_TEXT),
+                );
+            } else {
+                ui.label(theme::small("set"));
+            }
+        });
+    });
+}
+
+/// The value field with its source, reset, remove and per-laptop controls.
+fn value_line(env: &Env, ui: &mut Ui, row: &mut Row, i: usize) {
+    let hint = if needs_value_row(row) {
+        "needs a value"
+    } else {
+        ""
+    };
+    ui.horizontal_wrapped(|ui| {
+        if value_cell(ui, &mut row.val, hint, 300.0, env.store, ("row", i)) {
+            row.set = true;
+        }
+        let from = match (row.set || row.new, &row.project_default) {
+            (true, Some(_)) => "you",
+            (true, None) => "added by you",
+            (false, Some(dv)) if dv.is_empty() => "project (empty)",
+            _ => "project default",
+        };
+        ui.label(theme::small(from));
+        if row.set
+            && let Some(dv) = &row.project_default
+            && theme::link(ui, "↺ project default")
+                .on_hover_text("Use the project's value again")
+                .clicked()
+        {
+            row.set = false;
+            row.val = Val {
+                text: dv.clone(),
+                hidden: starts_hidden(&row.name),
+                stored: false,
+            };
+        }
+        if row.project_default.is_none()
+            && ui
+                .small_button("✕")
+                .on_hover_text("Remove this variable")
+                .clicked()
+        {
+            row.removed = true;
+        }
+        let free = env
+            .laptops
+            .iter()
+            .find(|(id, _)| !row.laptops.iter().any(|x| &x.laptop == id));
+        if let Some((free, _)) = free
+            && theme::link(ui, "+ one laptop")
+                .on_hover_text("Give one laptop its own value (an exception)")
+                .clicked()
+        {
+            row.laptops.push(LaptopVal {
+                laptop: free.clone(),
+                val: Val {
+                    text: String::new(),
+                    hidden: row.val.hidden,
+                    stored: false,
+                },
+            });
         }
     });
+}
+
+/// The "Only for one laptop" exceptions of a row.
+fn laptop_lines(env: &Env, ui: &mut Ui, row: &mut Row, i: usize) {
+    let mut drop = None;
+    for (j, lv) in row.laptops.iter_mut().enumerate() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(theme::small("↳ Only for one laptop"));
+            value_cell(ui, &mut lv.val, "", 240.0, env.store, ("laptop", i, j));
+            egui::ComboBox::from_id_salt(("laptop-of", i, j))
+                .selected_text(env.name_of(&lv.laptop))
+                .show_ui(ui, |ui| {
+                    for (id, name) in &env.laptops {
+                        ui.selectable_value(&mut lv.laptop, id.clone(), name);
+                    }
+                });
+            if ui
+                .small_button("✕")
+                .on_hover_text("Remove; the laptop uses the folder's value again")
+                .clicked()
+            {
+                drop = Some(j);
+            }
+        });
+    }
+    if let Some(j) = drop {
+        row.laptops.remove(j);
+    }
+}
+
+/// One variable: name and status, help, link, value controls, a divider after it.
+fn row_block(app: &App, env: &Env, ui: &mut Ui, row: &mut Row, i: usize) {
+    name_line(ui, row, i);
+    if let Some(help) = &row.help {
+        help_block(app, ui, help);
+    }
+    ui.add_space(4.0);
+    value_line(env, ui, row, i);
+    laptop_lines(env, ui, row, i);
+    ui.add_space(4.0);
+    ui.separator();
 }
 
 pub fn show(app: &mut App, ctx: &egui::Context, snap: &Snapshot, d: &mut VarDraft) -> bool {
@@ -267,12 +428,12 @@ pub fn show(app: &mut App, ctx: &egui::Context, snap: &Snapshot, d: &mut VarDraf
     let store = app.platform.host_words().credential_store;
     let laptops = App::laptops_of(snap, &d.folder);
     let laptop_ids: Vec<String> = laptops.iter().map(|l| l.laptop.id.clone()).collect();
-    let laptop_name = |id: &str| {
-        laptops
+    let env = Env {
+        store,
+        laptops: laptops
             .iter()
-            .find(|l| l.laptop.id == id)
-            .map(|l| l.laptop.name.clone())
-            .unwrap_or_else(|| id.to_string())
+            .map(|l| (l.laptop.id.clone(), l.laptop.name.clone()))
+            .collect(),
     };
     let sessions: u32 = laptops.iter().map(|l| l.sessions).sum();
     let mut save = false;
@@ -305,118 +466,30 @@ pub fn show(app: &mut App, ctx: &egui::Context, snap: &Snapshot, d: &mut VarDraf
             ui.label(theme::muted(
                 "Defaults come from the project (.devcontainer → containerEnv / remoteEnv).",
             ));
-            ui.add_space(8.0);
+            ui.add_space(6.0);
+            let needed = d
+                .rows
+                .iter()
+                .filter(|r| !r.removed && needs_value_row(r))
+                .count();
+            let total = d.rows.iter().filter(|r| !r.removed).count();
+            let summary = needed_summary(needed, total);
+            ui.label(if needed > 0 {
+                RichText::new(summary).strong().color(theme::AMBER_TEXT)
+            } else {
+                theme::muted(summary)
+            });
+            ui.add_space(4.0);
+            let list_height = (ctx.content_rect().height() - LIST_RESERVED).max(160.0);
             egui::ScrollArea::vertical()
-                .max_height(ctx.content_rect().height() * 0.5)
+                .max_height(list_height)
+                .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    egui::Grid::new("vars")
-                        .num_columns(4)
-                        .min_col_width(60.0)
-                        .spacing([12.0, 8.0])
-                        .show(ui, |ui| {
-                            ui.label(theme::caption("Name"));
-                            ui.label(theme::caption("Value"));
-                            ui.label(theme::caption("From"));
-                            ui.label("");
-                            ui.end_row();
-                            for (i, row) in d.rows.iter_mut().enumerate() {
-                                if row.removed {
-                                    continue;
-                                }
-                                name_cell(app, ui, row, i);
-                                let needs = !row.set
-                                    && row.project_default.as_deref().unwrap_or("").is_empty();
-                                ui.horizontal(|ui| {
-                                    let hint = if needs { "needs a value" } else { "" };
-                                    if value_cell(ui, &mut row.val, hint, store, ("row", i)) {
-                                        row.set = true;
-                                    }
-                                });
-                                ui.horizontal(|ui| {
-                                    let from = match (row.set || row.new, &row.project_default) {
-                                        (true, Some(_)) => "you",
-                                        (true, None) => "added by you",
-                                        (false, Some(dv)) if dv.is_empty() => "project (empty)",
-                                        _ => "project default",
-                                    };
-                                    ui.label(theme::small(from));
-                                    if row.set
-                                        && let Some(dv) = &row.project_default
-                                        && theme::link(ui, "↺ project default")
-                                            .on_hover_text("Use the project's value again")
-                                            .clicked()
-                                    {
-                                        row.set = false;
-                                        row.val = Val {
-                                            text: dv.clone(),
-                                            hidden: starts_hidden(&row.name),
-                                            stored: false,
-                                        };
-                                    }
-                                });
-                                ui.horizontal(|ui| {
-                                    if row.project_default.is_none()
-                                        && ui
-                                            .small_button("✕")
-                                            .on_hover_text("Remove this variable")
-                                            .clicked()
-                                    {
-                                        row.removed = true;
-                                    }
-                                    let free = laptop_ids
-                                        .iter()
-                                        .find(|l| !row.laptops.iter().any(|x| &x.laptop == *l));
-                                    if let Some(free) = free
-                                        && theme::link(ui, "+ one laptop")
-                                            .on_hover_text(
-                                                "Give one laptop its own value (an exception)",
-                                            )
-                                            .clicked()
-                                    {
-                                        row.laptops.push(LaptopVal {
-                                            laptop: free.clone(),
-                                            val: Val {
-                                                text: String::new(),
-                                                hidden: row.val.hidden,
-                                                stored: false,
-                                            },
-                                        });
-                                    }
-                                });
-                                ui.end_row();
-                                let mut drop = None;
-                                for (j, lv) in row.laptops.iter_mut().enumerate() {
-                                    ui.label(theme::small("   ↳ Only for one laptop"));
-                                    ui.horizontal(|ui| {
-                                        value_cell(ui, &mut lv.val, "", store, ("laptop", i, j));
-                                    });
-                                    egui::ComboBox::from_id_salt(("laptop-of", i, j))
-                                        .selected_text(laptop_name(&lv.laptop))
-                                        .show_ui(ui, |ui| {
-                                            for id in &laptop_ids {
-                                                ui.selectable_value(
-                                                    &mut lv.laptop,
-                                                    id.clone(),
-                                                    laptop_name(id),
-                                                );
-                                            }
-                                        });
-                                    if ui
-                                        .small_button("✕")
-                                        .on_hover_text(
-                                            "Remove; the laptop uses the folder's value again",
-                                        )
-                                        .clicked()
-                                    {
-                                        drop = Some(j);
-                                    }
-                                    ui.end_row();
-                                }
-                                if let Some(j) = drop {
-                                    row.laptops.remove(j);
-                                }
-                            }
-                        });
+                    for (i, row) in d.rows.iter_mut().enumerate() {
+                        if !row.removed {
+                            row_block(app, &env, ui, row, i);
+                        }
+                    }
                 });
             ui.add_space(6.0);
             ui.horizontal(|ui| {

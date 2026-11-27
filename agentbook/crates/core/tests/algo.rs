@@ -370,6 +370,14 @@ fn agentbook_variables() {
             Ok(json!({"vars": vars}))
         }
         "env-file" => Ok(json!({"text": variables::render_env_file(&pairs(input, "vars")?)})),
+        "needs-value" => Ok(json!({"needs": variables::needs_value(
+            bool_field(input, "set"),
+            opt_str(input, "default"),
+        )})),
+        "summary" => Ok(json!({"text": variables::needed_summary(
+            input["needed"].as_u64().ok_or("needed")? as usize,
+            input["total"].as_u64().ok_or("total")? as usize,
+        )})),
         other => Err(format!("unknown op {other:?}")),
     });
 }
@@ -676,7 +684,30 @@ fn agentbook_customization() {
                 "startFolder": c.start_folder,
                 "hostClaudeConfig": c.host_claude_config,
                 "variables": variables,
+                "variableOrder": c.variable_order,
             }))
+        }
+        "help-lines" => {
+            let lines: Vec<Value> = customization::help_lines(str_field(input, "help")?)
+                .into_iter()
+                .map(|l| match l {
+                    customization::HelpLine::Text(t) => json!({"text": t}),
+                    customization::HelpLine::Step { marker, text } => {
+                        json!({"step": marker, "text": text})
+                    }
+                    customization::HelpLine::Gap => json!("gap"),
+                })
+                .collect();
+            Ok(json!({"lines": lines}))
+        }
+        "link-host" => Ok(json!({"host": customization::link_host(str_field(input, "link")?)})),
+        "order" => {
+            let names: Vec<String> =
+                serde_json::from_value(input["names"].clone()).map_err(|e| e.to_string())?;
+            let declared: Vec<String> =
+                serde_json::from_value(input["declared"].clone()).map_err(|e| e.to_string())?;
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            Ok(json!({"order": customization::declared_first(&refs, &declared)}))
         }
         "holder" => {
             Ok(json!({"holder": customization::config_holder(str_field(input, "config")?)}))

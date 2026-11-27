@@ -19,7 +19,7 @@ same values (FR-12, AC-16).
 ## Code
 
 - Implementation: `agentbook/crates/core/src/variables.rs` (`starts_hidden`, `is_valid_name`,
-  `credential_target`, `resolve_container_env_refs`, `resolve`, `render_env_file`; constants
+  `credential_target`, `resolve_container_env_refs`, `resolve`, `render_env_file`, `needs_value`, `needed_summary`; constants
   `HIDDEN_SUBSTRINGS`, `HIDDEN_WORDS`, `CREDENTIAL_PREFIX`). The stored settings are
   `state::VarSetting` (`agentbook-state-file`).
 - Twins: the layer's `session.sh` sources the env file (format fixed, External surface).
@@ -30,7 +30,7 @@ same values (FR-12, AC-16).
 `input.op`: `hidden` / `valid` (`name`); `credential` (`prefix`, `folder`, optional `laptop`, `name` →
 `target`); `container-refs` (`value`, `containerEnv` → `value`); `resolve` (`defaults` and
 `containerEnv` as `[name, value]` pairs, `folder` and `laptop` settings `{name, value}` or
-`{name, hidden: true}` → `vars`); `env-file` (`vars` as pairs → `text`). In `vars`, a Hidden value is
+`{name, hidden: true}` → `vars`); `env-file` (`vars` as pairs → `text`); `needs-value` (`set`, optional `default` → `needs`); `summary` (`needed`, `total` → `text`). In `vars`, a Hidden value is
 `{"hidden": true}`.
 
 ## Rules
@@ -53,12 +53,16 @@ same values (FR-12, AC-16).
 9. Env file: for each `(name, value)` with a valid name (rule 2), in order, one line
    `NAME='value'` + newline, with every `'` in the value written as `'\''`. Nothing else is escaped:
    newlines, `$`, backticks and backslashes are literal inside single quotes. Invalid names are left out.
+10. A variable needs a value when it has no folder-wide setting and its project default is empty or
+    missing (`needs-value`). The dialog's summary line (`summary`) reads "N of M values still
+    needed", or "All M values are set." / "The value is set." / "No variables yet.".
 
 ## Edge cases
 
 - Hidden-by-name: TOKEN VR-01, PAT VR-02, SECRET VR-03, PASSWORD VR-04, KEY VR-05; plain VR-06;
   `PAT` only as a word VR-07, VR-08, VR-11, VR-12; case VR-09; substring VR-10, VR-13.
 - Names: VR-14..VR-19.
+- Needs a value and the summary line: VR-41..VR-48.
 - Credential names: VR-20..VR-22.
 - `${containerEnv:…}`: VR-23..VR-27.
 - Resolution: defaults only VR-28; Hidden folder value VR-29; laptop wins VR-30; added names VR-31;
@@ -67,7 +71,7 @@ same values (FR-12, AC-16).
 
 ## Examples
 
-Rows (40): [`docs/algorithm-examples/agentbook-variables.json`](../../algorithm-examples/agentbook-variables.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (48): [`docs/algorithm-examples/agentbook-variables.json`](../../algorithm-examples/agentbook-variables.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 

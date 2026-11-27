@@ -92,5 +92,13 @@
   {"id": "VR-37", "input": {"op": "env-file", "vars": [["B", "l1\nl2 $HOME `x` \\n"]]}, "expected": {"text": "B='l1\nl2 $HOME `x` \\n'\n"}, "note": "Rule 9: newline kept inside the quotes; $, backticks and backslash are literal in single quotes, so nothing is escaped."},
   {"id": "VR-38", "input": {"op": "env-file", "vars": [["BAD-NAME", "x"], ["OK", ""]]}, "expected": {"text": "OK=''\n"}, "note": "Rule 9: an invalid name (rule 2) is left out; an empty value is written as ''."},
   {"id": "VR-39", "input": {"op": "env-file", "vars": []}, "expected": {"text": ""}, "note": "Rule 9: no variables: an empty file."},
-  {"id": "VR-40", "input": {"op": "env-file", "vars": [["X", "1"], ["Y", "2"]]}, "expected": {"text": "X='1'\nY='2'\n"}, "note": "Rule 9: one line per variable, in order, each ending in a newline."}
+  {"id": "VR-40", "input": {"op": "env-file", "vars": [["X", "1"], ["Y", "2"]]}, "expected": {"text": "X='1'\nY='2'\n"}, "note": "Rule 9: one line per variable, in order, each ending in a newline."},
+  {"id": "VR-41", "input": {"op": "needs-value", "set": false, "default": ""}, "expected": {"needs": true}, "note": "Rule 10: no setting and an empty default needs a value."},
+  {"id": "VR-42", "input": {"op": "needs-value", "set": false}, "expected": {"needs": true}, "note": "Rule 10: no setting and no default needs a value."},
+  {"id": "VR-43", "input": {"op": "needs-value", "set": true, "default": ""}, "expected": {"needs": false}, "note": "Rule 10: a folder-wide setting satisfies it."},
+  {"id": "VR-44", "input": {"op": "needs-value", "set": false, "default": "x"}, "expected": {"needs": false}, "note": "Rule 10: a non-empty default satisfies it."},
+  {"id": "VR-45", "input": {"op": "summary", "needed": 3, "total": 5}, "expected": {"text": "3 of 5 values still needed"}, "note": "Rule 10: the line above the list counts the rows that need a value."},
+  {"id": "VR-46", "input": {"op": "summary", "needed": 0, "total": 5}, "expected": {"text": "All 5 values are set."}, "note": "Rule 10: nothing needed."},
+  {"id": "VR-47", "input": {"op": "summary", "needed": 0, "total": 1}, "expected": {"text": "The value is set."}, "note": "Rule 10: singular."},
+  {"id": "VR-48", "input": {"op": "summary", "needed": 0, "total": 0}, "expected": {"text": "No variables yet."}, "note": "Rule 10: empty list."}
 ]

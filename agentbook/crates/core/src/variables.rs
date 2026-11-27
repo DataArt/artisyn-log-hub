@@ -24,6 +24,21 @@ pub fn starts_hidden(name: &str) -> bool {
             .any(|word| HIDDEN_WORDS.contains(&word))
 }
 
+/// Whether a variable still needs a value: no folder-wide setting and an empty (or no) default.
+pub fn needs_value(set: bool, project_default: Option<&str>) -> bool {
+    !set && project_default.unwrap_or("").is_empty()
+}
+
+/// The line above the Variables list.
+pub fn needed_summary(needed: usize, total: usize) -> String {
+    match (needed, total) {
+        (_, 0) => "No variables yet.".to_string(),
+        (0, 1) => "The value is set.".to_string(),
+        (0, n) => format!("All {n} values are set."),
+        (n, t) => format!("{n} of {t} values still needed"),
+    }
+}
+
 /// `[A-Za-z_][A-Za-z0-9_]*`: the names the env file can carry and the dialog accepts.
 pub fn is_valid_name(name: &str) -> bool {
     let mut chars = name.chars();
