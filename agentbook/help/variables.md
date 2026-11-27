@@ -36,7 +36,8 @@ logs or the instructions for the agent. Names with `TOKEN`, `PAT`, `SECRET`, `PA
 start as Hidden. A Hidden value is not shown again; type a new one to replace it.
 
 **The agent and every program on these laptops can read all values, hidden ones too.** Hidden only
-keeps a value off your screen and out of files.
+keeps a value off your screen and out of files. Give each token the fewest permissions and the
+shortest expiry that still work.
 
 ## When changes apply
 

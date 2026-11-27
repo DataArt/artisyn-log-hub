@@ -278,7 +278,7 @@ fn help_block(app: &App, ui: &mut Ui, help: &VarHelp) {
                     ui.horizontal_top(|ui| {
                         ui.add_space(10.0);
                         ui.label(RichText::new(marker).color(theme::TEXT_2));
-                        ui.label(RichText::new(text).color(theme::TEXT));
+                        ui.add(egui::Label::new(RichText::new(text).color(theme::TEXT)).wrap());
                     });
                 }
                 HelpLine::Gap => ui.add_space(4.0),
@@ -545,6 +545,9 @@ pub fn show(app: &mut App, ctx: &egui::Context, snap: &Snapshot, d: &mut VarDraf
                     )
                     .color(theme::AMBER_TEXT),
                 );
+                ui.label(theme::small(
+                    "Give each token the fewest permissions and the shortest expiry that still work.",
+                ));
                 ui.label(theme::small(format!(
                     "Hidden values are kept in {} and are not shown again.",
                     app.platform.host_words().credential_store
