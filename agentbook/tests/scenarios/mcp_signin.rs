@@ -2,8 +2,12 @@
 //! shell runs a shell script that prints an authorization URL and waits for the redirect URL, and
 //! a fake browser calls the one-shot loopback listener.
 //!
-//! - the listener answers 404 to other paths and to a wrong `state`, then the callback with a page
-//!   and the CLI gets the full redirect URL: the sign-in ends Done;
+//! - the browser opens only on the click, after the host is shown; the listener answers 404 to
+//!   other paths and to a wrong `state`, then the callback with a page and the CLI gets the full
+//!   redirect URL: the sign-in ends Done;
+//! - an address with user information is not offered as a link;
+//! - Cancel and the timeout, while waiting for the browser, free the port again;
+//! - an env file reached through a symlink out of the folder gives no names;
 //! - a redirect to another host skips the listener: the paste fallback offers the link, the pasted
 //!   address reaches the CLI;
 //! - Cancel ends the process and the state;
@@ -139,6 +143,16 @@ fn start(
     server: &str,
     fake_browser: Option<u16>,
 ) -> Flow {
+    start_for(runtime, cli, server, fake_browser, Duration::from_secs(60))
+}
+
+fn start_for(
+    runtime: &tokio::runtime::Runtime,
+    cli: String,
+    server: &str,
+    fake_browser: Option<u16>,
+    timeout: Duration,
+) -> Flow {
     let sent = Arc::new(Mutex::new(Vec::new()));
     let opened = Arc::new(Mutex::new(Vec::new()));
     let log = opened.clone();
@@ -157,7 +171,7 @@ fn start(
             Ok(())
         }),
         signed_in: Arc::new(|_| {}),
-        timeout: Duration::from_secs(60),
+        timeout,
     };
     let request = SignInRequest {
         laptop: "l1".into(),
@@ -171,11 +185,15 @@ fn start(
     }
 }
 
-pub fn run(_stand: &Stand) -> StepResult {
+pub fn run(stand: &Stand) -> StepResult {
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     browser_round_trip(&runtime)?;
     paste_fallback(&runtime)?;
+    rejected_address(&runtime)?;
     cancel(&runtime)?;
+    port_freed(&runtime, false)?;
+    port_freed(&runtime, true)?;
+    env_file_symlink(stand)?;
     quoting(&runtime)
 }
 
@@ -184,6 +202,19 @@ fn browser_round_trip(runtime: &tokio::runtime::Runtime) -> StepResult {
     let url = authorization_url(&format!("http%3A%2F%2Flocalhost%3A{port}%2Fcallback"));
     let expected = format!("http://localhost:{port}/callback?code=CODE1&state=SCEN1");
     let flow = start(runtime, fake_cli(&url, &expected), SERVER, Some(port));
+    let held = wait_for(&flow.handle, |s| {
+        matches!(s, SignInState::Confirm { .. } | SignInState::Failed(_))
+    })?;
+    ensure(
+        matches!(&held, SignInState::Confirm { host } if host == "portal.example.test"),
+        format!("the host should be shown before anything opens, got {held:?}"),
+    )?;
+    std::thread::sleep(Duration::from_millis(300));
+    ensure(
+        flow.opened.lock().map_err(|e| e.to_string())?.is_empty(),
+        "the browser must not open before the click",
+    )?;
+    flow.handle.open_browser();
     let end = wait_for(&flow.handle, |s| {
         matches!(s, SignInState::Done(_) | SignInState::Failed(_))
     })?;
@@ -261,4 +292,89 @@ fn quoting(runtime: &tokio::runtime::Runtime) -> StepResult {
         bad.sent.lock().map_err(|e| e.to_string())?.is_empty(),
         "an unsafe server name must not reach the laptop",
     )
+}
+
+fn rejected_address(runtime: &tokio::runtime::Runtime) -> StepResult {
+    let url = "https://evil.example@portal.example.test/a?redirect_uri=http%3A%2F%2Flocalhost%3A64898%2Fcb&state=S";
+    let flow = start(runtime, fake_cli(url, "x"), SERVER, None);
+    let state = wait_for(&flow.handle, |s| {
+        matches!(s, SignInState::NeedPaste { .. } | SignInState::Failed(_))
+    })?;
+    ensure(
+        matches!(&state, SignInState::NeedPaste { link: None, .. }),
+        format!("an address with user information must not be offered, got {state:?}"),
+    )?;
+    flow.handle.cancel();
+    Ok(())
+}
+
+fn port_is_free(port: u16) -> bool {
+    std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+}
+
+/// Cancel (or the timeout) while waiting for the browser frees the listener's port.
+fn port_freed(runtime: &tokio::runtime::Runtime, by_timeout: bool) -> StepResult {
+    let port = free_port()?;
+    let url = authorization_url(&format!("http%3A%2F%2Flocalhost%3A{port}%2Fcallback"));
+    let timeout = Duration::from_millis(if by_timeout { 1500 } else { 60_000 });
+    let flow = start_for(runtime, fake_cli(&url, "x"), SERVER, None, timeout);
+    wait_for(&flow.handle, |s| {
+        matches!(s, SignInState::Confirm { .. } | SignInState::Failed(_))
+    })?;
+    ensure(
+        !port_is_free(port),
+        "the listener should hold the port while waiting",
+    )?;
+    if !by_timeout {
+        flow.handle.cancel();
+    }
+    let end = wait_for(&flow.handle, |s| {
+        matches!(s, SignInState::Done(_) | SignInState::Failed(_))
+    })?;
+    ensure(
+        matches!(end, SignInState::Failed(_)),
+        "the sign-in should have ended",
+    )?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !port_is_free(port) {
+        ensure(
+            Instant::now() < deadline,
+            "the port should be free after the sign-in ended",
+        )?;
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
+
+/// An env file that is a symlink out of the shared folder gives no names; a real one does.
+fn env_file_symlink(stand: &Stand) -> StepResult {
+    let base = stand.root.join("env-symlink");
+    let shared = base.join("shared");
+    let outside = base.join("outside");
+    for dir in [&shared, &outside] {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(outside.join("other.env"), "OUTSIDE=1\n").map_err(|e| e.to_string())?;
+    std::fs::write(shared.join("project.env"), "INSIDE=1\n").map_err(|e| e.to_string())?;
+    let names = agentbook_engine::env_names_within(&shared, &shared.join("project.env"));
+    ensure(
+        names == ["INSIDE"],
+        format!("a file inside the folder should be read, got {names:?}"),
+    )?;
+    // Symlinks need no privilege here only where paths start with '/'.
+    if std::path::Path::new("/").is_absolute() {
+        let made = std::process::Command::new("ln")
+            .arg("-s")
+            .arg(outside.join("other.env"))
+            .arg(shared.join("link.env"))
+            .status()
+            .map_err(|e| e.to_string())?;
+        ensure(made.success(), "ln -s failed")?;
+        let linked = agentbook_engine::env_names_within(&shared, &shared.join("link.env"));
+        ensure(
+            linked.is_empty(),
+            format!("a symlink out of the folder must give no names, got {linked:?}"),
+        )?;
+    }
+    Ok(())
 }

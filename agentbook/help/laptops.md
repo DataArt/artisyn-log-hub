@@ -61,8 +61,10 @@ The agent sees the same list with `ws ports` and gives you the right address.
 
 A project's `.mcp.json` can list an MCP server that needs a browser sign-in. Claude Desktop cannot
 open the browser for a laptop, so the laptop's **⋯** menu has **Sign in to MCP server…** (shown when
-the laptop works and its start folder has such a server). AgentBook opens the sign-in page in your
-browser, takes you back when you are done and finishes the sign-in in the laptop. Start a new
+the laptop works and its start folder has such a server). AgentBook shows the host the laptop asked
+you to sign in at and opens it in your browser when you click **Open <host>**; check that it is the
+host you expect, because the laptop chooses it. AgentBook takes you back when you are done and
+finishes the sign-in in the laptop. Start a new
 Desktop session on the laptop afterwards. The laptop keeps the sign-in in its home folder; AgentBook
 sees no token.
 

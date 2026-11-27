@@ -1,7 +1,5 @@
-//! Browser sign-in for an MCP server that lives in a laptop. The laptop's Claude CLI prints an
-//! authorization URL and waits for the redirect URL; this module opens the URL in the host
-//! browser, catches the redirect on a one-shot loopback listener and types it into the CLI's
-//! terminal. No token passes through AgentBook, and no query string is shown or kept.
+//! Browser sign-in for an MCP server in a laptop: the CLI's authorization address is opened only on
+//! the operator's click, and the redirect is caught on a one-shot loopback listener.
 //! Algorithm doc: `docs/knowledgebase/algorithms/agentbook-mcp-signin.md`.
 
 use std::path::PathBuf;
@@ -11,8 +9,8 @@ use std::time::Duration;
 
 use agentbook_core::customization::host_subfolder;
 use agentbook_core::mcp_signin::{
-    Callback, Redirect, extract_auth_url, last_lines, match_callback, mcp_candidates,
-    needing_sign_in, newest_cli, redirect_of, redirect_url, valid_server_name,
+    Callback, Redirect, check_auth_url, extract_auth_url, last_lines, match_callback,
+    mcp_candidates, needing_sign_in, newest_cli, redirect_of, redirect_url, valid_server_name,
 };
 use agentbook_core::paths::ssh_alias;
 use agentbook_platform::Platform;
@@ -33,12 +31,20 @@ const OUTPUT_CAP: usize = 64 * 1024;
 pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
 const NO_CLI: &str = "Open this laptop in Claude Desktop once, then try again.";
 
-/// Where a sign-in is. The link of `NeedPaste` carries a query string: it is only ever opened,
-/// never printed.
+/// Where a sign-in is. The link of `NeedPaste` carries a query string: it is only ever opened
+/// (after a click, with its host shown), never printed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignInState {
     Starting,
-    WaitingBrowser,
+    /// The listener is bound; the browser opens when the operator clicks "Open <host>".
+    Confirm {
+        host: String,
+    },
+    WaitingBrowser {
+        host: String,
+    },
+    /// The browser round trip cannot run: sign in elsewhere and paste the address. `link` is set
+    /// only for an address that passed the allow-list.
     NeedPaste {
         link: Option<String>,
         reason: String,
@@ -85,10 +91,11 @@ pub struct SignInDeps {
 
 enum Control {
     Paste(String),
+    OpenBrowser,
     Cancel,
 }
 
-/// A sign-in in progress: the UI reads its state and sends the pasted address or a cancel.
+/// A sign-in in progress: the UI reads its state and sends the click, the pasted address or a cancel.
 #[derive(Clone)]
 pub struct McpSignIn {
     state: Arc<Mutex<SignInState>>,
@@ -120,6 +127,11 @@ impl McpSignIn {
             Ok(s) => s.clone(),
             Err(p) => p.into_inner().clone(),
         }
+    }
+
+    /// The operator's click on "Open <host>": the browser opens the held address.
+    pub fn open_browser(&self) {
+        let _ = self.control.send(Control::OpenBrowser);
     }
 
     /// The address the browser ended on, typed in by the operator.
@@ -186,68 +198,199 @@ fn login_script(start: &str, cli: &str, server: &str) -> String {
     )
 }
 
+/// Checks the server name, finds the CLI and starts it with a terminal.
+async fn launch(deps: &SignInDeps, req: &SignInRequest) -> Result<CliProcess, SignInState> {
+    if !valid_server_name(&req.server) {
+        return Err(SignInState::Failed(
+            "The server name has characters that cannot be used.".into(),
+        ));
+    }
+    let cli = locate_cli(&deps.shell, &req.laptop)
+        .await
+        .map_err(SignInState::Failed)?;
+    deps.shell
+        .spawn_pty(&req.laptop, &login_script(&req.start, &cli, &req.server))
+        .map_err(|e| SignInState::Failed(format!("Could not reach the laptop: {e}")))
+}
+
+fn canceled() -> SignInState {
+    SignInState::Failed("Canceled.".into())
+}
+
+fn timed_out() -> SignInState {
+    SignInState::Failed("Timed out after 5 minutes.".into())
+}
+
+/// Resolves when the operator cancels (or the handle is gone).
+async fn cancel_requested(control: &mut mpsc::UnboundedReceiver<Control>) {
+    while !matches!(control.recv().await, Some(Control::Cancel) | None) {}
+}
+
 async fn run(
     deps: &SignInDeps,
     req: &SignInRequest,
     mut control: mpsc::UnboundedReceiver<Control>,
-    state: &Arc<Mutex<SignInState>>,
+    state: &Mutex<SignInState>,
 ) -> SignInState {
-    if !valid_server_name(&req.server) {
-        return SignInState::Failed("The server name has characters that cannot be used.".into());
-    }
-    let cli = match locate_cli(&deps.shell, &req.laptop).await {
-        Ok(c) => c,
-        Err(e) => return SignInState::Failed(e),
+    let mut deadline = std::pin::pin!(tokio::time::sleep(deps.timeout));
+    let proc = tokio::select! {
+        launched = launch(deps, req) => match launched {
+            Ok(proc) => proc,
+            Err(failed) => return failed,
+        },
+        () = &mut deadline => return timed_out(),
+        () = cancel_requested(&mut control) => return canceled(),
     };
-    let script = login_script(&req.start, &cli, &req.server);
-    let mut proc = match deps.shell.spawn_pty(&req.laptop, &script) {
-        Ok(p) => p,
-        Err(e) => return SignInState::Failed(format!("Could not reach the laptop: {e}")),
+    let (callbacks, mut callback_rx) = mpsc::unbounded_channel::<String>();
+    let mut flow = Flow {
+        deps,
+        server: &req.server,
+        state,
+        proc,
+        buf: String::new(),
+        held: None,
+        redirect: None,
+        listeners: Listeners::default(),
+        callbacks,
+        output_open: true,
+        url_seen: false,
     };
-    let (callback_tx, mut callback_rx) = mpsc::unbounded_channel::<String>();
-    let mut servers: Vec<tokio::task::JoinHandle<()>> = Vec::new();
-    let mut redirect: Option<Redirect> = None;
-    let mut seen_link = false;
-    let mut buf = String::new();
-    let mut output_open = true;
-    let deadline = tokio::time::sleep(deps.timeout);
-    tokio::pin!(deadline);
-    let outcome = loop {
-        tokio::select! {
-            chunk = proc.output.recv(), if output_open => match chunk {
-                Some(bytes) => {
-                    push_output(&mut buf, &bytes);
-                    if !seen_link && let Some(url) = extract_auth_url(&buf) {
-                        seen_link = true;
-                        redirect = open_browser(deps, &url, &callback_tx, &mut servers, state).await;
-                    }
-                }
-                None => output_open = false,
-            },
-            Some(query) = callback_rx.recv() => {
-                if let Some(r) = &redirect {
-                    let line = format!("{}\n", redirect_url(r, &query));
-                    let _ = proc.input.send(line.into_bytes());
-                }
-                stop(&mut servers);
-            },
-            msg = control.recv() => match msg {
-                Some(Control::Paste(text)) if !text.is_empty() => {
-                    let _ = proc.input.send(format!("{text}\n").into_bytes());
-                }
-                Some(Control::Cancel) | None => break SignInState::Failed("Canceled.".into()),
-                Some(Control::Paste(_)) => {}
-            },
-            ok = &mut proc.exit => {
-                drain(&mut proc.output, &mut buf).await;
-                break finished(ok.unwrap_or(false), &req.server, &buf);
-            },
-            () = &mut deadline => break SignInState::Failed("Timed out after 5 minutes.".into()),
-        }
-    };
-    stop(&mut servers);
-    (proc.kill)();
+    let outcome = flow
+        .drive(&mut control, &mut callback_rx, &mut deadline)
+        .await;
+    flow.finish();
     outcome
+}
+
+/// The authorization address held until the operator clicks, and its host.
+struct Held {
+    url: String,
+    host: String,
+}
+
+/// The running part of a sign-in: the CLI's terminal, what it printed, the listeners.
+struct Flow<'a> {
+    deps: &'a SignInDeps,
+    server: &'a str,
+    state: &'a Mutex<SignInState>,
+    proc: CliProcess,
+    buf: String,
+    held: Option<Held>,
+    redirect: Option<Redirect>,
+    listeners: Listeners,
+    callbacks: mpsc::UnboundedSender<String>,
+    output_open: bool,
+    url_seen: bool,
+}
+
+impl Flow<'_> {
+    async fn drive(
+        &mut self,
+        control: &mut mpsc::UnboundedReceiver<Control>,
+        callbacks: &mut mpsc::UnboundedReceiver<String>,
+        deadline: &mut std::pin::Pin<&mut tokio::time::Sleep>,
+    ) -> SignInState {
+        loop {
+            tokio::select! {
+                chunk = self.proc.output.recv(), if self.output_open => match chunk {
+                    Some(bytes) => self.on_output(&bytes).await,
+                    None => self.output_open = false,
+                },
+                Some(query) = callbacks.recv() => self.on_callback(&query),
+                msg = control.recv() => if let Some(done) = self.on_control(msg) {
+                    return done;
+                },
+                ok = &mut self.proc.exit => {
+                    drain(&mut self.proc.output, &mut self.buf).await;
+                    return finished(ok.unwrap_or(false), self.server, &self.buf);
+                },
+                () = &mut *deadline => return timed_out(),
+            }
+        }
+    }
+
+    async fn on_output(&mut self, bytes: &[u8]) {
+        push_output(&mut self.buf, bytes);
+        if !self.url_seen
+            && let Some(url) = extract_auth_url(&self.buf)
+        {
+            self.url_seen = true;
+            self.offer(url).await;
+        }
+    }
+
+    /// Checks the address the CLI printed and binds the listener; the browser opens only when the
+    /// operator clicks, with the host shown.
+    async fn offer(&mut self, url: String) {
+        let host = match check_auth_url(&url) {
+            Ok(host) => host,
+            Err(e) => {
+                let reason = format!(
+                    "This laptop asked for a sign-in address AgentBook does not accept ({e}), so it is not opened."
+                );
+                return set(self.state, SignInState::NeedPaste { link: None, reason });
+            }
+        };
+        let redirect = match redirect_of(&url) {
+            Ok(r) => r,
+            Err(e) => return self.fall_back(url, &e),
+        };
+        if let Err(e) = listen(&redirect, &self.callbacks, &mut self.listeners).await {
+            return self.fall_back(url, &e);
+        }
+        self.redirect = Some(redirect);
+        set(self.state, SignInState::Confirm { host: host.clone() });
+        self.held = Some(Held { url, host });
+    }
+
+    /// The address passed the allow-list but the round trip cannot run: paste instead.
+    fn fall_back(&self, url: String, reason: &str) {
+        let next = SignInState::NeedPaste {
+            link: Some(url),
+            reason: reason.to_string(),
+        };
+        set(self.state, next);
+    }
+
+    fn on_control(&mut self, msg: Option<Control>) -> Option<SignInState> {
+        match msg {
+            Some(Control::Paste(text)) if !text.is_empty() => {
+                let _ = self.proc.input.send(format!("{text}\n").into_bytes());
+            }
+            Some(Control::OpenBrowser) => self.open_held(),
+            Some(Control::Cancel) | None => return Some(canceled()),
+            Some(Control::Paste(_)) => {}
+        }
+        None
+    }
+
+    fn open_held(&mut self) {
+        let Some(Held { url, host }) = self.held.take() else {
+            return;
+        };
+        let next = match (self.deps.open_url)(&url) {
+            Ok(()) => SignInState::WaitingBrowser { host },
+            Err(_) => SignInState::NeedPaste {
+                link: Some(url),
+                reason: "The browser could not be opened.".into(),
+            },
+        };
+        set(self.state, next);
+    }
+
+    fn on_callback(&mut self, query: &str) {
+        if let Some(r) = &self.redirect {
+            let line = format!("{}\n", redirect_url(r, query));
+            let _ = self.proc.input.send(line.into_bytes());
+        }
+        self.listeners.stop();
+    }
+
+    /// Closes the listeners and ends the remote process.
+    fn finish(mut self) {
+        self.listeners.stop();
+        (self.proc.kill)();
+    }
 }
 
 fn push_output(buf: &mut String, bytes: &[u8]) {
@@ -283,64 +426,42 @@ fn finished(ok: bool, server: &str, output: &str) -> SignInState {
     })
 }
 
-fn stop(servers: &mut Vec<tokio::task::JoinHandle<()>>) {
-    for s in servers.drain(..) {
-        s.abort();
+/// The listener tasks of a sign-in; they end when it does, whichever way it ends.
+#[derive(Default)]
+struct Listeners(Vec<tokio::task::JoinHandle<()>>);
+
+impl Listeners {
+    fn stop(&mut self) {
+        for task in self.0.drain(..) {
+            task.abort();
+        }
     }
 }
 
-/// Starts the browser round trip for `url`; falls back to pasting when it cannot.
-async fn open_browser(
-    deps: &SignInDeps,
-    url: &str,
-    callbacks: &mpsc::UnboundedSender<String>,
-    servers: &mut Vec<tokio::task::JoinHandle<()>>,
-    state: &Mutex<SignInState>,
-) -> Option<Redirect> {
-    let fallback = |reason: &str| SignInState::NeedPaste {
-        link: Some(url.to_string()),
-        reason: reason.to_string(),
-    };
-    let redirect = match redirect_of(url) {
-        Ok(r) => r,
-        Err(e) => {
-            set(state, fallback(&e));
-            return None;
-        }
-    };
-    match listen(&redirect, callbacks, servers).await {
-        Ok(()) => {}
-        Err(e) => {
-            set(state, fallback(&e));
-            return None;
-        }
+impl Drop for Listeners {
+    fn drop(&mut self) {
+        self.stop();
     }
-    if let Err(e) = (deps.open_url)(url) {
-        stop(servers);
-        set(
-            state,
-            fallback(&format!("The browser could not be opened: {e}")),
-        );
-        return None;
-    }
-    set(state, SignInState::WaitingBrowser);
-    Some(redirect)
 }
 
 /// Binds the loopback listeners of the redirect (IPv6 too when it says `localhost`).
 async fn listen(
     redirect: &Redirect,
     callbacks: &mpsc::UnboundedSender<String>,
-    servers: &mut Vec<tokio::task::JoinHandle<()>>,
+    listeners: &mut Listeners,
 ) -> Result<(), String> {
     let v4 = TcpListener::bind(("127.0.0.1", redirect.port))
         .await
         .map_err(|_| format!("Port {} on this computer is in use.", redirect.port))?;
-    servers.push(tokio::spawn(serve(v4, redirect.clone(), callbacks.clone())));
+    listeners
+        .0
+        .push(tokio::spawn(serve(v4, redirect.clone(), callbacks.clone())));
     if redirect.host == "localhost"
         && let Ok(v6) = TcpListener::bind(("::1", redirect.port)).await
     {
-        servers.push(tokio::spawn(serve(v6, redirect.clone(), callbacks.clone())));
+        listeners
+            .0
+            .push(tokio::spawn(serve(v6, redirect.clone(), callbacks.clone())));
     }
     Ok(())
 }
@@ -536,27 +657,16 @@ impl McpAuth {
     }
 }
 
-/// The servers of the laptop's folder that Claude Code reported as needing a sign-in.
-pub(crate) fn needing(ctx: &Ctx, folder: &Folder, laptop_id: &str) -> Vec<String> {
+/// The `servers` Claude Code reported as needing a sign-in on the laptop (and not signed in since).
+pub(crate) fn needing(ctx: &Ctx, servers: &[String], laptop_id: &str) -> Vec<String> {
     let Some(cache) = ctx.mcp_auth.cache_of(laptop_id) else {
         return Vec::new();
     };
-    needing_sign_in(
-        &servers_of(folder),
-        Some(&cache),
-        &ctx.mcp_auth.signed_of(laptop_id),
-    )
+    needing_sign_in(servers, Some(&cache), &ctx.mcp_auth.signed_of(laptop_id))
 }
 
-/// The servers of the laptop's start folder (read on this computer) that need a browser sign-in.
-pub(crate) fn servers(ctx: &Ctx, laptop_id: &str) -> Vec<String> {
-    match find_laptop(ctx, laptop_id) {
-        Ok((folder, _)) => servers_of(&folder),
-        Err(_) => Vec::new(),
-    }
-}
-
-fn servers_of(folder: &Folder) -> Vec<String> {
+/// The servers of the folder's start folder (read on this computer) that need a browser sign-in.
+pub(crate) fn servers_of(folder: &Folder) -> Vec<String> {
     let custom = customization::of_folder(folder);
     let dir = customization::start_of(folder, &custom)
         .map(|s| s.dir)

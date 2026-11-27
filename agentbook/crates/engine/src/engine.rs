@@ -304,16 +304,13 @@ impl Ctx {
         Ok(())
     }
 
-    /// Re-derives the folder and laptop views from the state, keeping the known Equipment
-    /// results and the poller's run states, session counts and notes.
-    pub fn refresh_views(&self) {
-        let state = self.state();
-        // File-system facts first, outside the snapshot lock.
+    /// Each folder's file-system facts: missing, configs, repos, the block and its env file.
+    fn fs_facts(&self, state: &State) -> HashMap<String, FsFacts> {
         let subs = match self.sub_configs.lock() {
             Ok(m) => m.clone(),
             Err(p) => p.into_inner().clone(),
         };
-        let fs_facts: HashMap<String, FsFacts> = state
+        state
             .folders
             .iter()
             .map(|f| {
@@ -340,7 +337,44 @@ impl Ctx {
                     )
                 })
             })
-            .collect();
+            .collect()
+    }
+
+    /// Per laptop: the start folder's MCP servers that sign in through a browser, and those among
+    /// them Claude Code reports as needing a sign-in.
+    fn mcp_facts(&self, state: &State) -> HashMap<String, (Vec<String>, Vec<String>)> {
+        state
+            .laptops
+            .iter()
+            .filter_map(|l| {
+                let folder = state.folders.iter().find(|f| f.id == l.folder_id)?;
+                let servers = crate::mcp_signin::servers_of(folder);
+                let needing = crate::mcp_signin::needing(self, &servers, &l.id);
+                Some((l.id.clone(), (servers, needing)))
+            })
+            .collect()
+    }
+
+    /// Re-reads one folder's env file names; nothing else is scanned.
+    pub fn refresh_folder_env(&self, folder_id: &str) {
+        let state = self.state();
+        let Some(f) = state.folders.iter().find(|f| f.id == folder_id) else {
+            return;
+        };
+        let env_file = crate::customization::env_file_of(f, &crate::customization::of_folder(f));
+        self.update_snapshot(|s| {
+            if let Some(fv) = s.folders.iter_mut().find(|fv| fv.folder.id == folder_id) {
+                fv.env_file = env_file;
+            }
+        });
+    }
+
+    /// Re-derives the folder and laptop views from the state, keeping the known Equipment
+    /// results and the poller's run states, session counts and notes.
+    pub fn refresh_views(&self) {
+        let state = self.state();
+        // File-system facts first, outside the snapshot lock.
+        let fs_facts = self.fs_facts(&state);
         let missing: HashMap<String, Vec<String>> = state
             .laptops
             .iter()
@@ -349,15 +383,7 @@ impl Ctx {
                 Some((l.id.clone(), lifecycle::missing_sources(f, l)))
             })
             .collect();
-        let sign_in: HashMap<String, Vec<String>> = state
-            .laptops
-            .iter()
-            .filter_map(|l| {
-                let folder = state.folders.iter().find(|f| f.id == l.folder_id)?;
-                let names = crate::mcp_signin::needing(self, folder, &l.id);
-                (!names.is_empty()).then(|| (l.id.clone(), names))
-            })
-            .collect();
+        let mcp = self.mcp_facts(&state);
         let choices = match self.claude_choices.lock() {
             Ok(m) => m.clone(),
             Err(p) => p.into_inner().clone(),
@@ -432,7 +458,8 @@ impl Ctx {
                     let (run, sessions, note, claude_setup_kb) =
                         old_laptops.get(&l.id).cloned().unwrap_or_default();
                     LaptopView {
-                        sign_in_needed: sign_in.get(&l.id).cloned().unwrap_or_default(),
+                        mcp_servers: mcp.get(&l.id).map(|m| m.0.clone()).unwrap_or_default(),
+                        sign_in_needed: mcp.get(&l.id).map(|m| m.1.clone()).unwrap_or_default(),
                         laptop: l.clone(),
                         equipment: hash.map(|h| {
                             agentbook_core::equipment::equipment_state(
@@ -835,11 +862,6 @@ impl Engine {
         lifecycle::like_this(&self.ctx.state(), laptop)
     }
 
-    /// The MCP servers of the laptop's start folder that sign in through a browser.
-    pub fn mcp_servers(&self, laptop: &str) -> Vec<String> {
-        crate::mcp_signin::servers(&self.ctx, laptop)
-    }
-
     /// Starts the browser sign-in of one of those servers.
     pub fn mcp_sign_in(
         &self,
@@ -849,9 +871,9 @@ impl Engine {
         crate::mcp_signin::begin(&self.ctx, self.runtime.handle(), laptop, server)
     }
 
-    /// Re-reads the folders' files (configs, env files) into the snapshot.
-    pub fn refresh_views(&self) {
-        self.ctx.refresh_views();
+    /// Re-reads one folder's env file names into the snapshot (the Variables dialog opening).
+    pub fn refresh_folder_env(&self, folder: &str) {
+        self.ctx.refresh_folder_env(folder);
     }
 
     /// The latest snapshot.

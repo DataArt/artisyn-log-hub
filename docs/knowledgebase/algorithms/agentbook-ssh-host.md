@@ -46,7 +46,7 @@ old host keep working.
    removed laptop frees its name.
 5. The user's `Host` lines are read from `~/.ssh/config` only (patterns with `*`, `?`, `!` are
    skipped; names are lowercased); `Include`d files are not followed, the `ab-` prefix is the guard
-   for those.
+   for those (accepted residual risk).
 6. The block is `Host <friendly> sbx-<id>`; its markers, `HostKeyAlias` and known_hosts file stay on
    the internal alias. A laptop made before this existed gets its name at its next start and then
    answers to both names; its old sessions keep resolving. Tunnels and the MCP sign-in keep using

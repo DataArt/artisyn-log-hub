@@ -256,8 +256,9 @@ pub struct LaptopView {
     pub claude_setup_kb: Option<u64>,
     /// The forwarded ports (the user's list, else the devcontainer's) and how each one is.
     pub ports: Vec<PortView>,
-    /// MCP servers of the start folder that Claude Code in the laptop reported as needing a
-    /// sign-in (a hint, and only while the laptop works).
+    /// The start folder's MCP servers that sign in through a browser (from `.mcp.json`).
+    pub mcp_servers: Vec<String>,
+    /// Those Claude Code in the laptop reported as needing a sign-in (a hint, while it works).
     pub sign_in_needed: Vec<String>,
 }
 

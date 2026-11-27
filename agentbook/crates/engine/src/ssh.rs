@@ -5,10 +5,8 @@
 //!   `authorized_keys`, mounted read-only into every container of the laptop, so the fingerprint
 //!   survives every recreate;
 //! - `laptops/<id>/client/id_ed25519`: the client key, restricted to the user;
-//! - `~/.ssh/agentbook/config`: one block per laptop, `Host ab-<folder>-<laptop> sbx-<id>` (the
-//!   friendly name Claude Desktop shows, chosen once and kept in `state.json`, and the internal
-//!   alias), between `# >>> sbx-<id>` and `# <<< sbx-<id>` markers. A block is only added, replaced (port or user changed) or removed;
-//!   every other block stays byte-identical;
+//! - `~/.ssh/agentbook/config`: one block per laptop, `Host <friendly name> sbx-<id>`, between
+//!   `# >>> sbx-<id>` and `# <<< sbx-<id>` markers; every other block stays byte-identical;
 //! - `~/.ssh/agentbook/known_hosts_sbx-<id>`: `sbx-<id> <host key>` (the block's `HostKeyAlias`);
 //! - `~/.ssh/config`: `Include ~/.ssh/agentbook/config`, added once at the top (an `Include` below
 //!   a `Host` block would only apply inside it). The user's own lines are never changed.

@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use agentbook_core::customization::link_host;
 use agentbook_engine::mcp_signin::{McpSignIn, SignInState};
 use egui::{Align, Layout, RichText, Ui};
 
@@ -29,15 +30,16 @@ enum Action {
 }
 
 impl SignInDialog {
-    /// The dialog for `laptop`: straight into the sign-in with one candidate server, else a
-    /// choice. `None` when there is no candidate.
-    pub fn open(app: &App, laptop: &str) -> Option<Self> {
-        let engine = app.engine()?;
-        let servers = engine.mcp_servers(laptop);
-        let stage = match servers.as_slice() {
+    /// The dialog for `laptop` over its candidate `servers`: straight into the sign-in with one,
+    /// else a choice. `None` when there is none.
+    pub fn open(app: &App, laptop: &str, servers: &[String]) -> Option<Self> {
+        let stage = match servers {
             [] => return None,
             [one] => start(app, laptop, one),
-            _ => Stage::Pick { servers, choice: 0 },
+            _ => Stage::Pick {
+                servers: servers.to_vec(),
+                choice: 0,
+            },
         };
         Some(Self {
             stage,
@@ -123,8 +125,11 @@ fn run_ui(app: &App, ui: &mut Ui, handle: &McpSignIn, paste: &mut String) -> Act
             ui.label("Connecting to the laptop…");
             cancel_row(ui)
         }
-        SignInState::WaitingBrowser => {
-            ui.label("Finish signing in in your browser. AgentBook takes it from there.");
+        SignInState::Confirm { host } => confirm_ui(ui, handle, &host),
+        SignInState::WaitingBrowser { host } => {
+            ui.label("Finish signing in in your browser:");
+            ui.label(theme::strong(host, 16.0));
+            ui.label(theme::small("AgentBook takes it from there."));
             cancel_row(ui)
         }
         SignInState::NeedPaste { link, reason } => paste_ui(app, ui, handle, paste, &link, &reason),
@@ -134,6 +139,26 @@ fn run_ui(app: &App, ui: &mut Ui, handle: &McpSignIn, paste: &mut String) -> Act
         }
         SignInState::Failed(message) => failed_ui(ui, &message),
     }
+}
+
+/// The address comes from the laptop: its host is shown and the browser opens only on the click.
+fn confirm_ui(ui: &mut Ui, handle: &McpSignIn, host: &str) -> Action {
+    ui.label("This laptop asks you to sign in at");
+    ui.label(theme::strong(host, 16.0));
+    ui.label(theme::small(
+        "Open it only if you expect this address. AgentBook never sees your password or token.",
+    ));
+    ui.add_space(8.0);
+    let mut action = Action::None;
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        if theme::primary(ui, format!("Open {host} ↗")).clicked() {
+            handle.open_browser();
+        }
+        if theme::secondary(ui, "Cancel").clicked() {
+            action = Action::Cancel;
+        }
+    });
+    action
 }
 
 fn cancel_row(ui: &mut Ui) -> Action {
@@ -158,7 +183,7 @@ fn paste_ui(
     ui.label(RichText::new(reason).color(theme::AMBER_TEXT));
     ui.add_space(4.0);
     if let Some(link) = link
-        && theme::link(ui, "Open the sign-in page ↗").clicked()
+        && theme::link(ui, format!("Open {} ↗", link_host(link))).clicked()
     {
         let _ = app.platform.open_url(link);
     }
