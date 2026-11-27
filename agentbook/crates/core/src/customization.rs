@@ -269,53 +269,6 @@ fn env_value_filled<'a>(value: &str, rest: &mut impl Iterator<Item = &'a str>) -
     true
 }
 
-/// One display line of a variable's `help` text.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HelpLine {
-    Text(String),
-    /// A numbered step (`1. `) or bullet (`- `); the marker is `1.` or `•`.
-    Step {
-        marker: String,
-        text: String,
-    },
-    /// A blank line in the help text.
-    Gap,
-}
-
-/// Splits `help` at newlines; a line starting `N. ` or `- ` is a step, a blank one a gap
-/// (consecutive and edge gaps are dropped).
-pub fn help_lines(help: &str) -> Vec<HelpLine> {
-    let mut out: Vec<HelpLine> = Vec::new();
-    for raw in help.lines() {
-        let line = raw.trim();
-        if line.is_empty() {
-            if !out.is_empty() && out.last() != Some(&HelpLine::Gap) {
-                out.push(HelpLine::Gap);
-            }
-            continue;
-        }
-        out.push(step(line).unwrap_or_else(|| HelpLine::Text(line.to_string())));
-    }
-    if out.last() == Some(&HelpLine::Gap) {
-        out.pop();
-    }
-    out
-}
-
-fn step(line: &str) -> Option<HelpLine> {
-    let digits = line.chars().take_while(char::is_ascii_digit).count();
-    let (marker, rest) = if digits > 0 {
-        let rest = line[digits..].strip_prefix(". ")?;
-        (format!("{}.", &line[..digits]), rest)
-    } else {
-        ("•".to_string(), line.strip_prefix("- ")?)
-    };
-    Some(HelpLine::Step {
-        marker,
-        text: rest.trim().to_string(),
-    })
-}
-
 /// The host of an `https:` link, for "Open <host> ↗" (no userinfo, port, path, query or fragment).
 pub fn link_host(link: &str) -> &str {
     let rest = link.trim().get(8..).unwrap_or_default();

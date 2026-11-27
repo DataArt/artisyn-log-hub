@@ -2,9 +2,7 @@
 //! override and reset, added variables, Hidden values (credential store), "Only for one laptop"
 //! sub-rows, and the warnings. Saving sends one `SetVariables` command.
 
-use agentbook_core::customization::{
-    HelpLine, VarHelp, declared_first, help_lines, https_link, link_host,
-};
+use agentbook_core::customization::{VarHelp, declared_first, https_link, link_host};
 use agentbook_core::variables::{
     changes_note, is_valid_name, needed_summary, needs_value, starts_hidden,
 };
@@ -12,7 +10,7 @@ use agentbook_engine::{Command, Secret, Snapshot, VarEdit, VarInput, VarShown};
 use egui::{Align, Layout, RichText, Ui};
 
 use crate::app::{App, folder_name};
-use crate::theme;
+use crate::{help_text, theme};
 
 #[derive(Debug, Clone)]
 struct Val {
@@ -271,21 +269,7 @@ fn value_cell(
 /// else shown as text.
 fn help_block(app: &App, ui: &mut Ui, help: &VarHelp) {
     if let Some(text) = &help.help {
-        for line in help_lines(text) {
-            match line {
-                HelpLine::Text(t) => {
-                    ui.label(RichText::new(t).color(theme::TEXT));
-                }
-                HelpLine::Step { marker, text } => {
-                    ui.horizontal_top(|ui| {
-                        ui.add_space(10.0);
-                        ui.label(RichText::new(marker).color(theme::TEXT_2));
-                        ui.add(egui::Label::new(RichText::new(text).color(theme::TEXT)).wrap());
-                    });
-                }
-                HelpLine::Gap => ui.add_space(4.0),
-            }
-        }
+        help_text::show(ui, text);
     }
     let Some(url) = help.url.as_deref() else {
         return;

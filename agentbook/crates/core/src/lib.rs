@@ -8,6 +8,7 @@ pub mod claude_dir;
 pub mod customization;
 pub mod docker_endpoint;
 pub mod equipment;
+pub mod help_text;
 pub mod host_exposure;
 pub mod openssh;
 pub mod override_config;

@@ -11,10 +11,11 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value, json};
 
+use agentbook_core::help_text::{HelpLine, Span};
 use agentbook_core::state::{Libc, VarOrigin, VarSetting, VarValue};
 use agentbook_core::{
-    autocrlf, broad_folder, claude_dir, customization, docker_endpoint, equipment, host_exposure,
-    openssh, override_config, paths, ports, sessions, ssh_user, state, variables,
+    autocrlf, broad_folder, claude_dir, customization, docker_endpoint, equipment, help_text,
+    host_exposure, openssh, override_config, paths, ports, sessions, ssh_user, state, variables,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -674,6 +675,16 @@ fn agentbook_forward_ports() {
 // agentbook-customization
 // ---------------------------------------------------------------------------------------------
 
+/// The text of spans with the markers removed.
+fn plain(spans: &[Span]) -> String {
+    spans
+        .iter()
+        .map(|s| match s {
+            Span::Plain(t) | Span::Strong(t) | Span::Code(t) => t.as_str(),
+        })
+        .collect()
+}
+
 #[test]
 fn agentbook_customization() {
     run_table("agentbook-customization", |input| match op(input) {
@@ -699,17 +710,30 @@ fn agentbook_customization() {
             }))
         }
         "help-lines" => {
-            let lines: Vec<Value> = customization::help_lines(str_field(input, "help")?)
+            let lines: Vec<Value> = help_text::help_lines(str_field(input, "help")?)
                 .into_iter()
                 .map(|l| match l {
-                    customization::HelpLine::Text(t) => json!({"text": t}),
-                    customization::HelpLine::Step { marker, text } => {
-                        json!({"step": marker, "text": text})
+                    HelpLine::Text(s) => json!({"text": plain(&s)}),
+                    HelpLine::Step { marker, spans } => {
+                        json!({"step": marker, "text": plain(&spans)})
                     }
-                    customization::HelpLine::Gap => json!("gap"),
+                    HelpLine::Sub(s) => json!({"sub": plain(&s)}),
+                    HelpLine::Caution(s) => json!({"caution": plain(&s)}),
+                    HelpLine::Gap => json!("gap"),
                 })
                 .collect();
             Ok(json!({"lines": lines}))
+        }
+        "inline" => {
+            let spans: Vec<Value> = help_text::inline_spans(str_field(input, "text")?)
+                .into_iter()
+                .map(|s| match s {
+                    Span::Plain(t) => json!(["plain", t]),
+                    Span::Strong(t) => json!(["strong", t]),
+                    Span::Code(t) => json!(["code", t]),
+                })
+                .collect();
+            Ok(json!({"spans": spans}))
         }
         "link-host" => Ok(json!({"host": customization::link_host(str_field(input, "link")?)})),
         "env-names" => {

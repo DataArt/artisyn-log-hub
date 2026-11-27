@@ -37,10 +37,15 @@ from the file itself, so it applies as soon as the Equipment is chosen:
   each `\n` is a new line, a line starting `1. `, `2. ` or `- ` is shown as a step or bullet, and a
   link is shown as "Open <host> ↗" (only `https:` links open). `url` is unchanged.
 
+  Inside a line, `**text**` is bold (an action or a label to click) and `` `text` `` is shown as
+  code (an exact value to type or select). A line starting `! ` is a caution, and a `- ` bullet
+  right after a numbered step is nested under it. An unmatched marker is shown as typed. Nothing
+  else is formatted.
+
   ```json
   "variables": {
     "GITLAB_TOKEN": {
-      "help": "Create a personal access token.\n1. Open your GitLab profile\n2. Choose Access tokens\n3. Tick read_api and paste the token here",
+      "help": "Create a personal access token.\n1. Open **Preferences**, then **Access tokens**\n2. Click **Add new token** and name it `agentbook`\n3. Tick the scopes:\n- `read_api`\n- `read_repository`\n! Never give it write scopes.\n4. Paste the token here",
       "url": "https://gitlab.example.com/-/user_settings/personal_access_tokens"
     }
   }

@@ -19,8 +19,10 @@ devcontainer CLI run. A config without the block behaves exactly as before.
 
 ## Code
 
-- Implementation: `agentbook/crates/core/src/customization.rs` (`parse`, `strip_jsonc`, `https_link`, `help_lines`, `link_host`, `declared_first`, `env_file_path`, `env_file_names`,
+- Implementation: `agentbook/crates/core/src/customization.rs` (`parse`, `strip_jsonc`, `https_link`, `link_host`, `declared_first`, `env_file_path`, `env_file_names`,
   `config_holder`, `config_start`, `derive_start`, `question_due`, `host_subfolder`).
+- Help text: `agentbook/crates/core/src/help_text.rs` (`help_lines`, `inline_spans`); drawn by
+  `agentbook/crates/app/src/help_text.rs`.
 - Twins: none.
 - Test: `agentbook/crates/core/tests/algo.rs` (`agentbook_customization`).
 
@@ -29,7 +31,7 @@ devcontainer CLI run. A config without the block behaves exactly as before.
 - `parse` — the config file's `text` → `{startFolder, hostClaudeConfig, variables, variableOrder, envFile}`; `variables` maps
   a name to `{help, url, link}` (`link` is the url when it may be opened, else null).
 - `env-names` — `text` → `{names}`; `env-path` — `shared`, `config`, `envFile` → `{path}`.
-- `help-lines` — `help` → `{lines}`; `link-host` — `link` → `{host}`; `order` — `names`, `declared` → `{order}` (indices).
+- `help-lines` — `help` → `{lines}` (text without markers); `inline` — `text` → `{spans}` as `[kind, text]`; `link-host` — `link` → `{host}`; `order` — `names`, `declared` → `{order}` (indices).
 - `holder` — a `config` path (relative to the shared folder) → `{holder}`.
 - `question` — `inUse`, `undecided`, `needed` (booleans) → `{due}`: whether the `.claude/` question is asked.
 - `host` — `shared` host path and `subfolder` → `{path}`: the config's folder on the host.
@@ -63,8 +65,14 @@ devcontainer CLI run. A config without the block behaves exactly as before.
    folder root. Open never asks.
 11. Variables are shown in the order the file declares them (`variableOrder`, only those listed by
     rule 4); the dialog puts these first (`declared_first`), then the other variables as before.
-12. `help` is shown line by line: each newline is a line, a line starting `N. ` or `- ` is a step with
-    a hanging indent, a run of blank lines is one gap. No other markup.
+12. `help` is shown line by line (`help_lines`): each newline is a line; a line starting `N. ` is a
+    step and `- ` a bullet, both with a hanging indent; a `- ` bullet directly after a numbered step
+    or another nested bullet is nested under that step; a line starting `! ` is a caution; a run of
+    blank lines is one gap. The first line, when plain, is the summary and is drawn a little larger.
+17. Inline styles in a line (`inline_spans`): `**text**` is strong (an action or label), a backtick
+    pair is code (an exact value). A pair needs text between its markers and works inside a word;
+    an unmatched or empty pair is shown literally. Styles do not nest: inside one span the other
+    marker is literal. No other markup. A line without markers is one plain span.
 13. A link reads "Open <host> ↗", the host without userinfo, port, path, query or fragment.
 14. `envFile` (optional) is a path relative to the holder folder, with the `startFolder` path rules
     (`\` becomes `/`, no `..`, not absolute, no drive or UNC; `.` and non-strings are ignored). Absent
@@ -83,11 +91,11 @@ devcontainer CLI run. A config without the block behaves exactly as before.
 - Defaults: CU-01..03. JSONC and `.`: CU-04, CU-05. Rejected start folders: CU-06..10.
 - Host switch: CU-04, CU-11, CU-12. Unknown keys and variables: CU-13..15.
 - Holders: CU-16..23. Start folder: CU-24..30, CU-47, CU-48. Comments and strings: CU-31..33, CU-42..46.
-- Question: CU-34..38. Host path: CU-39..41. Declared order: CU-49, CU-50, CU-54. `envFile` path: CU-55..63; host path: CU-64, CU-65; names: CU-66..73. Help lines: CU-51, CU-52. Link host: CU-53.
+- Question: CU-34..38. Host path: CU-39..41. Declared order: CU-49, CU-50, CU-54. `envFile` path: CU-55..63; host path: CU-64, CU-65; names: CU-66..73. Help lines: CU-51, CU-52, CU-88..93. Inline styles: CU-74..87. Link host: CU-53.
 
 ## Examples
 
-Rows (73): [`docs/algorithm-examples/agentbook-customization.json`](../../algorithm-examples/agentbook-customization.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (93): [`docs/algorithm-examples/agentbook-customization.json`](../../algorithm-examples/agentbook-customization.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 
@@ -105,6 +113,8 @@ Rows (73): [`docs/algorithm-examples/agentbook-customization.json`](../../algori
 - Accepting an `envFile` that leaves the holder folder -> CU-57..60.
 - Counting `KEY=` or `KEY=""` as a value -> CU-66; ignoring a later empty line -> CU-71.
 - Treating `10.5` or `-x` as a step -> CU-52.
+- Nesting inline styles or reading a marker inside code -> CU-82, CU-83.
+- Hiding a literal unmatched marker -> CU-76, CU-80.
 - Trailing comma kept before a comment and brace -> CU-31, CU-32.
 
 ## Where the result is visible

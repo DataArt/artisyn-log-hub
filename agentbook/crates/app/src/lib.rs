@@ -8,6 +8,7 @@ mod dialogs;
 mod folder;
 mod fonts;
 mod help;
+mod help_text;
 mod home;
 mod icons;
 mod laptop;
