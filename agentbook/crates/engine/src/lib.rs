@@ -23,6 +23,7 @@ pub mod ssh;
 mod tunnels;
 pub mod vars;
 
+pub use customization::env_names_within;
 pub use engine::{
     Command, DesktopLauncher, Engine, EngineError, EngineStartError, EngineTestConfig,
     INSTANCE_LABEL, NEEDS_DOCKER_CLI_MESSAGE,

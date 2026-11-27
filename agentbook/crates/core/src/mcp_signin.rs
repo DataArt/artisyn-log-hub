@@ -122,18 +122,52 @@ fn is_loopback(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1")
 }
 
-/// Checks the authorization URL (`https:`, or `http:` to a loopback host) and reads its
-/// `redirect_uri` (`http://localhost|127.0.0.1:<port>/<path>`) and `state`.
-pub fn redirect_of(auth_url: &str) -> Result<Redirect, String> {
-    let (scheme, before_query, query) =
-        split_url(auth_url).ok_or("the sign-in address is not a URL")?;
-    let host = before_query.split('/').next().unwrap_or("");
-    let host = host.rsplit('@').next().unwrap_or("");
-    let host = host.split(':').next().unwrap_or("");
-    let allowed = scheme == "https" || (scheme == "http" && is_loopback(host));
-    if !allowed {
-        return Err("the sign-in address is not https".into());
+const MAX_URL_BYTES: usize = 4096;
+
+/// Accepts a sign-in address only when it is `https:` (or `http:` to `localhost` / `127.0.0.1`),
+/// has a plain host and no user information, backslash, whitespace or control character, and is at
+/// most 4096 bytes. Returns the host.
+pub fn check_auth_url(url: &str) -> Result<String, String> {
+    if url.len() > MAX_URL_BYTES {
+        return Err("the sign-in address is too long".into());
     }
+    if url
+        .chars()
+        .any(|c| c == '\\' || c.is_whitespace() || c.is_control())
+    {
+        return Err("the sign-in address has characters that cannot be used".into());
+    }
+    let (scheme, rest) = url
+        .split_once("://")
+        .ok_or("the sign-in address is not a URL")?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.contains('@') {
+        return Err("the sign-in address has user information".into());
+    }
+    let (host, port) = authority.split_once(':').unzip();
+    let host = host.unwrap_or(authority);
+    let host_ok = !host.is_empty()
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    let port_ok = port.is_none_or(|p: &str| {
+        !p.is_empty() && p.len() <= 5 && p.chars().all(|c| c.is_ascii_digit())
+    });
+    if !host_ok || !port_ok {
+        return Err("the sign-in address has no valid host".into());
+    }
+    if scheme == "https" || (scheme == "http" && is_loopback(host)) {
+        Ok(host.to_string())
+    } else {
+        Err("the sign-in address is not https".into())
+    }
+}
+
+/// Reads the `redirect_uri` (`http://localhost|127.0.0.1:<port>/<path>`, port 1024..=65535) and
+/// `state` of an authorization URL that passed [`check_auth_url`].
+pub fn redirect_of(auth_url: &str) -> Result<Redirect, String> {
+    check_auth_url(auth_url)?;
+    let (_, _, query) = split_url(auth_url).ok_or("the sign-in address is not a URL")?;
     let redirect = query_param(query, "redirect_uri").ok_or("the address has no redirect_uri")?;
     let state = query_param(query, "state")
         .filter(|s| !s.is_empty())
@@ -144,8 +178,11 @@ pub fn redirect_of(auth_url: &str) -> Result<Redirect, String> {
         .split_once(':')
         .ok_or("redirect_uri has no port")?;
     let port: u16 = port.parse().map_err(|_| "redirect_uri has no valid port")?;
-    if r_scheme != "http" || !is_loopback(r_host) || port == 0 || path.is_empty() {
+    if r_scheme != "http" || !is_loopback(r_host) || path.is_empty() {
         return Err("redirect_uri is not a local http address".into());
+    }
+    if port < 1024 {
+        return Err("redirect_uri port is below 1024".into());
     }
     Ok(Redirect {
         host: r_host.to_string(),
@@ -186,7 +223,8 @@ pub fn redirect_url(redirect: &Redirect, query: &str) -> String {
     )
 }
 
-/// The text with every `?query…` cut to `?…` and terminal escapes and CRs removed.
+/// The text with every `?query` and `#fragment` cut to `?…` / `#…` (through any escape inside it,
+/// up to whitespace), and terminal escapes and CRs removed.
 pub fn redact(text: &str) -> String {
     let mut out = String::new();
     let mut chars = text.chars().peekable();
@@ -194,12 +232,10 @@ pub fn redact(text: &str) -> String {
         match c {
             '\u{1b}' => skip_escape(&mut chars),
             '\r' => {}
-            '?' => {
-                out.push_str("?…");
-                while chars
-                    .next_if(|n| !n.is_whitespace() && *n != '\u{1b}' && *n != '\u{7}')
-                    .is_some()
-                {}
+            '?' | '#' => {
+                out.push(c);
+                out.push('…');
+                while chars.next_if(|n| !n.is_whitespace()).is_some() {}
             }
             c => out.push(c),
         }
@@ -238,11 +274,8 @@ pub fn last_lines(output: &str, count: usize) -> String {
     lines[lines.len().saturating_sub(count)..].join("\n")
 }
 
-/// The servers (from `candidates`, in that order) that Claude Code in the laptop reported as
-/// needing a sign-in and that AgentBook has not signed in since. `cache` is the text of
-/// `~/.claude/mcp-needs-auth-cache.json` (`{"<server>": {"timestamp": <epoch ms>}}`); it is only a
-/// hint, so a missing, unreadable or differently shaped file names nobody. A missing or
-/// non-numeric timestamp counts as 0. `signed` is (server, epoch ms) of AgentBook's own sign-ins.
+/// The `candidates` that the laptop's auth cache names and AgentBook has not signed in since
+/// (`signed`: server and epoch ms). The cache is only a hint: a bad file names nobody.
 pub fn needing_sign_in(
     candidates: &[String],
     cache: Option<&str>,
@@ -266,4 +299,19 @@ pub fn needing_sign_in(
         })
         .cloned()
         .collect()
+}
+
+/// Printed around the auth cache file in the poller's probe.
+pub const PROBE_BEGIN: &str = "AGENTBOOK-MCP-AUTH-BEGIN";
+pub const PROBE_END: &str = "AGENTBOOK-MCP-AUTH-END";
+
+/// Splits the probe output at the first begin marker: the text before it (the only part to trust)
+/// and the file text between the markers, when there is one.
+pub fn split_probe(output: &str) -> (&str, Option<String>) {
+    let Some(at) = output.find(PROBE_BEGIN) else {
+        return (output, None);
+    };
+    let body = &output[at + PROBE_BEGIN.len()..];
+    let file = body.find(PROBE_END).map(|e| body[..e].trim().to_string());
+    (&output[..at], file)
 }

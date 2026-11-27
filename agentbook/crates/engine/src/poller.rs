@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+use agentbook_core::mcp_signin::{PROBE_BEGIN, PROBE_END, split_probe};
 use agentbook_core::sessions::{SSHD_PORT, count_established};
 use agentbook_core::ssh_user::TOOL_USER;
 
@@ -42,25 +43,14 @@ const CLAUDE_SETUP_PROBE: &str = "sftp=$(grep -l '^sftp-server$' /proc/[0-9]*/co
          awk '{ s += $1 } END { print \"AGENTBOOK-CLAUDE-SETUP-KB\", s + 0 }'; \
      fi";
 
-/// Printed around the contents of the SSH user's `~/.claude/mcp-needs-auth-cache.json`.
-const MCP_AUTH_BEGIN: &str = "AGENTBOOK-MCP-AUTH-BEGIN";
-const MCP_AUTH_END: &str = "AGENTBOOK-MCP-AUTH-END";
-
-/// The probe line that prints the SSH user's cache file of MCP servers that need a sign-in.
+/// The probe line that prints (at most 64 KiB of) the SSH user's auth cache file, last.
 fn mcp_auth_probe(user: &str) -> String {
     format!(
         "h=$(getent passwd '{}' | cut -d: -f6); f=\"$h/.claude/mcp-needs-auth-cache.json\"; \
-         if [ -n \"$h\" ] && [ -f \"$f\" ]; then echo {MCP_AUTH_BEGIN}; cat \"$f\"; echo; \
-         echo {MCP_AUTH_END}; fi",
+         if [ -n \"$h\" ] && [ -f \"$f\" ]; then echo {PROBE_BEGIN}; head -c 65536 \"$f\"; \
+         echo; echo {PROBE_END}; fi",
         user.replace('\'', "")
     )
-}
-
-/// The text between the cache file markers, when the probe printed them.
-fn mcp_auth_text(text: &str) -> Option<String> {
-    let begin = text.find(MCP_AUTH_BEGIN)? + MCP_AUTH_BEGIN.len();
-    let end = text[begin..].find(MCP_AUTH_END)? + begin;
-    Some(text[begin..end].trim().to_string())
 }
 
 /// The KB from the probe's setup line, when Claude Desktop is setting up Claude.
@@ -152,10 +142,11 @@ pub(crate) async fn tick(ctx: &Arc<Ctx>) {
             )
             .await
             {
-                let text = out.stdout_str();
-                sessions = count_established(&text, SSHD_PORT);
-                mcp_auth = mcp_auth_text(&text);
-                setup = claude_setup_kb(&text).filter(|_| sessions > 0);
+                let output = out.stdout_str();
+                let (text, file) = split_probe(&output);
+                sessions = count_established(text, SSHD_PORT);
+                setup = claude_setup_kb(text).filter(|_| sessions > 0);
+                mcp_auth = file;
                 if text.contains(NO_ENV_MARKER) {
                     redeliver(ctx, &laptop.id, &c.id).await;
                 }

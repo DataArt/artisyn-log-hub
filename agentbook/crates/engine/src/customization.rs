@@ -1,5 +1,6 @@
 //! The `customizations.agentbook` block of a folder's chosen devcontainer config, read from the file.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use agentbook_core::customization::{self, Customization, Start};
@@ -24,21 +25,35 @@ pub(crate) fn of_folder(folder: &Folder) -> Customization {
 /// The most the env file is read for: it is a small dotenv file.
 const ENV_FILE_MAX_BYTES: u64 = 1 << 20;
 
+/// The names the env file `file` gives a value, only when it really lies inside `shared` (a
+/// symlink pointing out gives none). The text is dropped right after the parse.
+pub fn env_names_within(shared: &Path, file: &Path) -> Vec<String> {
+    let (Ok(root), Ok(path)) = (shared.canonicalize(), file.canonicalize()) else {
+        return Vec::new();
+    };
+    let mut text = String::new();
+    let read = path
+        .starts_with(&root)
+        .then(|| std::fs::File::open(&path).ok())
+        .flatten()
+        .map(|f| f.take(ENV_FILE_MAX_BYTES).read_to_string(&mut text));
+    match read {
+        Some(Ok(_)) => customization::env_file_names(&text),
+        _ => Vec::new(),
+    }
+}
+
 /// The env file the block declares, read for the names that have a value; a missing or unreadable
-/// file gives no names. The text is dropped right after the parse.
+/// file gives no names.
 pub(crate) fn env_file_of(folder: &Folder, custom: &Customization) -> Option<EnvFileView> {
     let config = folder.equipment.config.as_deref()?;
     let relative = custom.env_file.as_deref()?;
     let path = PathBuf::from(customization::env_file_path(&folder.path, config, relative));
-    let text = std::fs::metadata(&path)
-        .ok()
-        .filter(|m| m.is_file() && m.len() <= ENV_FILE_MAX_BYTES)
-        .and_then(|_| std::fs::read_to_string(&path).ok());
     Some(EnvFileView {
         file: path
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-        names: text.map_or_else(Vec::new, |t| customization::env_file_names(&t)),
+        names: env_names_within(Path::new(&folder.path), &path),
     })
 }
 

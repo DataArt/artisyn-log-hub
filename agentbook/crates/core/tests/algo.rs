@@ -833,6 +833,10 @@ fn agentbook_mcp_signin() {
                 &signed,
             )}))
         }
+        "split-probe" => {
+            let (before, file) = mcp_signin::split_probe(str_field(input, "output")?);
+            Ok(json!({"before": before, "file": file}))
+        }
         "redact" => Ok(json!({"text": mcp_signin::redact(str_field(input, "text")?)})),
         "last-lines" => Ok(json!({"text": mcp_signin::last_lines(
             str_field(input, "text")?,
