@@ -10,6 +10,7 @@ Equipment is the set of programs on a laptop.
   `workspace/.devcontainer/devcontainer.json`. AgentBook never picks it for you. Choosing it builds
   the laptop from that folder, but the laptop still gets the **whole** shared folder, so the agent
   sees the sibling folders too. Claude starts in the subfolder.
+  A subfolder added after you added the shared folder is offered after AgentBook restarts.
 - **Standard**: otherwise, a recent Ubuntu LTS with git, curl and Node.js.
 
 AgentBook adds a small layer on top of either, so Claude Desktop can connect.

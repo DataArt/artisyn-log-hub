@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use agentbook_core::customization::config_holder;
+use agentbook_core::customization::{config_holder, host_subfolder};
 use agentbook_core::equipment::{clears_ccd_cli, config_hash, sha256_hex};
 use agentbook_core::host_exposure::{self, Exposure};
 use agentbook_core::override_config::{self, GivenMount, ToolRun, home_volume};
@@ -31,7 +31,6 @@ use serde_json::{Map, Value, json};
 
 use crate::action::Action;
 use crate::assets::{layer, standard};
-use crate::customization;
 use crate::devcontainer::DevcontainerCli;
 use crate::docker::containers::{self, RunSpec};
 use crate::docker::{Docker, images, label_filter, volumes};
@@ -225,7 +224,7 @@ pub(crate) async fn prepare(
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| shared.clone());
             let subfolder = config_holder(rel);
-            let workspace = customization::workspace_host(&folder.path, &subfolder);
+            let workspace = host_subfolder(&folder.path, &subfolder);
             let cli = DevcontainerCli::locate(ctx).await?;
             let rc = cli
                 .read_configuration(&workspace, &config_abs, action)
@@ -680,7 +679,7 @@ async fn launch(
     let cli = DevcontainerCli::locate(ctx).await?;
     let up = cli
         .up(
-            &customization::workspace_host(&folder.path, meta.subfolder.as_deref().unwrap_or("")),
+            &host_subfolder(&folder.path, meta.subfolder.as_deref().unwrap_or("")),
             &override_file,
             &id_labels(ctx, laptop, meta.generation),
             generated.compose_project.as_deref(),

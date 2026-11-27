@@ -17,7 +17,9 @@ use agentbook_core::claude_dir::{self, CLAUDE_DIR, ClaudeStart};
 use agentbook_core::customization::question_due;
 use agentbook_core::override_config::home_volume;
 use agentbook_core::paths::{claude_link, strip_verbatim};
-use agentbook_core::state::{EquipmentRef, Folder, Given, Laptop, State, id_from_bytes};
+use agentbook_core::state::{
+    EquipmentKind, EquipmentRef, Folder, Given, Laptop, State, id_from_bytes,
+};
 use serde_json::{Map, Value};
 
 use crate::action::Action;
@@ -401,11 +403,8 @@ pub(crate) async fn add_folder(
         Some(c) => EquipmentRef::project(c),
         None => EquipmentRef::standard(),
     };
-    let in_use = customization::read(&root, equipment.config.as_deref())
-        .start_folder
-        .is_some();
-    let offered = offers_start_folder(&root, configs.iter().chain(&subs));
-    let claude_dir = if !question_due(in_use, offered, false) {
+    let in_use = customization::sets_start(&root, equipment.config.as_deref());
+    let claude_dir = if !question_due(in_use, awaits_choice(&equipment, &subs), false) {
         None
     } else {
         let candidates = tokio::task::spawn_blocking(move || claude_candidates(&root))
@@ -430,11 +429,10 @@ pub(crate) async fn add_folder(
     Ok(())
 }
 
-/// Whether a devcontainer the folder offers declares a start folder: choosing its Equipment is
-/// then the folder's first decision, and the `.claude/` question waits for it.
-fn offers_start_folder<'a>(root: &Path, configs: impl Iterator<Item = &'a String>) -> bool {
-    let mut configs = configs;
-    configs.any(|c| customization::read(root, Some(c)).start_folder.is_some())
+/// Whether the folder still has to choose among the subfolder configs it offers, each of which
+/// sets a start folder; the `.claude/` question waits for that choice.
+fn awaits_choice(equipment: &EquipmentRef, subs: &[String]) -> bool {
+    equipment.kind == EquipmentKind::Standard && !subs.is_empty()
 }
 
 fn claude_dir_of(ctx: &Ctx, folder_id: &str, start: ClaudeStart) -> Option<String> {
@@ -448,42 +446,29 @@ fn claude_dir_of(ctx: &Ctx, folder_id: &str, start: ClaudeStart) -> Option<Strin
     }
 }
 
-/// Settles the `.claude/` question for the Equipment in use; true while an answer is awaited.
-async fn settle_claude_dir(ctx: &Arc<Ctx>, folder_id: &str) -> bool {
+/// Settles the `.claude/` question for the Equipment in use.
+async fn settle_claude_dir(ctx: &Arc<Ctx>, folder_id: &str) {
     let Some(folder) = ctx.state().folders.into_iter().find(|f| f.id == folder_id) else {
-        return false;
+        return;
     };
-    let in_use = customization::of_folder(&folder).start_folder.is_some();
-    if !question_due(in_use, false, true) {
+    if !question_due(customization::folder_sets_start(&folder), false, true) {
         ctx.set_claude_choices(folder_id, Vec::new());
-        return false;
+        return;
     }
     if folder.claude_dir.is_some() {
-        return false;
+        return;
     }
     let root = PathBuf::from(&folder.path);
     let candidates = tokio::task::spawn_blocking(move || claude_candidates(&root))
         .await
         .unwrap_or_default();
-    let found = claude_dir_of(ctx, folder_id, claude_dir::decide(&candidates, None));
-    if found.is_some() {
+    if let Some(dir) = claude_dir_of(ctx, folder_id, claude_dir::decide(&candidates, None)) {
         let _ = ctx.modify_state(|s| {
             if let Some(f) = s.folders.iter_mut().find(|f| f.id == folder_id) {
-                f.claude_dir = found.clone();
+                f.claude_dir = Some(dir);
             }
         });
     }
-    found.is_none()
-}
-
-/// Gets the question out of the way before a laptop is built or opened.
-async fn require_claude_dir(ctx: &Arc<Ctx>, folder_id: &str) -> EngineResult<()> {
-    if settle_claude_dir(ctx, folder_id).await {
-        return Err(EngineError(
-            "Choose where Claude starts for this folder first, then try again.".into(),
-        ));
-    }
-    Ok(())
 }
 
 /// At engine start: scans each folder's subfolder configs once and looks for `.claude/` choices
@@ -492,12 +477,11 @@ pub(crate) async fn scan_at_start(ctx: &Arc<Ctx>) {
     for folder in ctx.state().folders {
         let root = PathBuf::from(&folder.path);
         let pending = folder.claude_dir.is_none();
-        let in_use = customization::of_folder(&folder).start_folder.is_some();
+        let in_use = customization::folder_sets_start(&folder);
+        let equipment = folder.equipment.clone();
         let (subs, candidates) = tokio::task::spawn_blocking(move || {
             let subs = subfolder_devcontainer_configs(&root);
-            let roots = devcontainer_configs(&root);
-            let offered = offers_start_folder(&root, roots.iter().chain(&subs));
-            let due = pending && question_due(in_use, offered, false);
+            let due = pending && question_due(in_use, awaits_choice(&equipment, &subs), false);
             let candidates = if due {
                 claude_candidates(&root)
             } else {
@@ -694,7 +678,6 @@ pub(crate) async fn get_laptop(
         .find(|f| f.id == folder_id)
         .cloned()
         .ok_or_else(|| EngineError(format!("There is no folder {folder_id}.")))?;
-    require_claude_dir(ctx, folder_id).await?;
     let windows = ctx.platform.is_windows();
     let mut given_list: Vec<Given> = Vec::new();
     for g in given {
@@ -758,7 +741,6 @@ pub(crate) async fn open(
     let _guard = lock.lock().await;
     let (folder, laptop) = equipment::find_laptop(ctx, laptop_id)?;
     check_sources(&folder, &laptop)?;
-    require_claude_dir(ctx, &folder.id).await?;
     equipment::check_all(ctx, Some(&folder.id)).await;
     let docker = ctx.docker().await?;
     let main = equipment::main_container(&docker, &laptop).await?;

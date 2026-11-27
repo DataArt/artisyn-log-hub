@@ -173,6 +173,13 @@ fn tool_mounts(run: &ToolRun) -> Vec<(String, String, String, bool)> {
     m
 }
 
+fn start_path(target: &str, subfolder: &str) -> String {
+    match subfolder {
+        "" => target.to_string(),
+        sub => format!("{target}/{sub}"),
+    }
+}
+
 /// The shared folder's mount target (`/work/<name>`) and the config's folder below it, with the
 /// mount written into `config`; the project's own workspace settings do not apply.
 fn subfolder_workspace(run: &ToolRun, config: &mut Map<String, Value>) -> (String, String) {
@@ -181,7 +188,7 @@ fn subfolder_workspace(run: &ToolRun, config: &mut Map<String, Value>) -> (Strin
         "workspaceMount".into(),
         json!(mount_string("bind", &run.shared_host_path, &target, false)),
     );
-    let start = format!("{target}/{}", run.subfolder);
+    let start = start_path(&target, &run.subfolder);
     (target, start)
 }
 
@@ -304,10 +311,7 @@ fn generate_compose(merged: &Value, run: &ToolRun, mut config: Map<String, Value
         None => {
             let target = shared_container_path(&run.shared_host_path, None);
             volumes.push(json!({"type": "bind", "source": run.shared_host_path, "target": target}));
-            let start = match run.subfolder.as_str() {
-                "" => target.clone(),
-                sub => format!("{target}/{sub}"),
-            };
+            let start = start_path(&target, &run.subfolder);
             (target, start)
         }
     };

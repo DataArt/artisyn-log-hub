@@ -58,7 +58,7 @@ fn strip_jsonc(text: &str) -> String {
     })
 }
 
-/// Copies `chars` to a string, strings verbatim; `step` handles each other position and returns the next one.
+/// Copies `chars`, strings verbatim; `step` handles any other position and returns the next one.
 fn copy_outside(chars: &[char], step: impl Fn(&[char], usize, &mut String) -> usize) -> String {
     let mut out = String::with_capacity(chars.len());
     let mut i = 0;
@@ -178,19 +178,26 @@ pub struct Start {
     pub source: StartSource,
 }
 
+/// The start folder a config sets: its `startFolder` below the holder, else the holder itself
+/// when the config sits in a subfolder.
+pub fn config_start(config: &str, custom: &Customization) -> Option<String> {
+    let holder = config_holder(config);
+    let start = custom.start_folder.as_deref().unwrap_or("");
+    let dir = [holder.as_str(), start]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("/");
+    (custom.start_folder.is_some() || !holder.is_empty()).then_some(dir)
+}
+
 /// The config's start folder wins over the stored .claude/ answer.
 pub fn derive_start(
     config: Option<&str>,
     custom: &Customization,
     stored_claude: Option<&str>,
 ) -> Option<Start> {
-    if let (Some(config), Some(start)) = (config, &custom.start_folder) {
-        let holder = config_holder(config);
-        let dir = [holder.as_str(), start.as_str()]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join("/");
+    if let Some(dir) = config.and_then(|c| config_start(c, custom)) {
         return Some(Start {
             dir,
             source: StartSource::Equipment,
@@ -203,9 +210,10 @@ pub fn derive_start(
 }
 
 /// Whether the `.claude/` question is due: never when the Equipment in use sets a start folder;
-/// at add and start it also waits while another offered config sets one.
-pub fn question_due(in_use_sets_start: bool, offered_sets_start: bool, needed_now: bool) -> bool {
-    !in_use_sets_start && (needed_now || !offered_sets_start)
+/// at add and start it also waits while the Equipment is still to be chosen
+/// from the offered subfolder configs.
+pub fn question_due(in_use_sets_start: bool, awaits_choice: bool, needed_now: bool) -> bool {
+    !in_use_sets_start && (needed_now || !awaits_choice)
 }
 
 pub fn host_subfolder(shared: &str, subfolder: &str) -> String {

@@ -683,7 +683,7 @@ fn agentbook_customization() {
         }
         "question" => Ok(json!({"due": customization::question_due(
             bool_field(input, "inUse"),
-            bool_field(input, "offered"),
+            bool_field(input, "undecided"),
             bool_field(input, "needed"),
         )})),
         "host" => Ok(json!({"path": customization::host_subfolder(

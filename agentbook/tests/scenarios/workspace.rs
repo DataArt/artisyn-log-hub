@@ -6,8 +6,10 @@
 //! - the image builds from the config's folder, the whole shared folder is mounted at
 //!   `/work/<name>` and the Desktop link opens in `/work/<name>/<subfolder>/<startFolder>`;
 //! - `hostClaudeConfig: false` leaves the host's skills and agents out of the laptop;
-//! - switching to the standard Equipment asks the `.claude/` question once and the answer applies
-//!   again after switching back and forth.
+//! - switching to the standard Equipment asks the `.claude/` question once; left unanswered, Get a
+//!   laptop still succeeds and opens at the folder root; the answer applies again after switching
+//!   back and forth;
+//! - a subfolder config without `startFolder` starts Claude in its own folder and asks nothing.
 //!
 //! Skipped on a Docker engine inside WSL (project devcontainers are refused there).
 
@@ -158,6 +160,13 @@ pub fn run(stand: &Stand) -> StepResult {
         f.claude_choices == ["other-a", "other-b"],
         format!("question {:?}", f.claude_choices),
     )?;
+    println!("  workspace: the question left unanswered does not stop Get a laptop");
+    let plain = get_laptop(stand, &engine, &folder, "", Vec::new(), BUILD_TIMEOUT)?;
+    ensure(
+        stand.launcher.links().last().map(String::as_str)
+            == Some(claude_link(&plain, "/work/ws-root").as_str()),
+        format!("Desktop link {:?}", stand.launcher.links().last()),
+    )?;
     stand.act_ok(
         &engine,
         Command::ChooseClaudeDir {
@@ -185,6 +194,29 @@ pub fn run(stand: &Stand) -> StepResult {
             ),
         )?;
     }
+
+    println!("  workspace: a subfolder config without startFolder starts in its own folder");
+    stand.write_files(
+        &shared,
+        &[(
+            "plain/.devcontainer/devcontainer.json",
+            "{\"name\": \"plain\", \"image\": \"debian:bookworm-slim\"}\n",
+        )],
+    )?;
+    stand.act_ok(
+        &engine,
+        Command::ChooseEquipment {
+            folder: folder.clone(),
+            config: Some("plain/.devcontainer/devcontainer.json".into()),
+        },
+        T,
+    )?;
+    let snap = engine.snapshot();
+    let f = snap.folder(&folder).ok_or("folder missing")?;
+    ensure(
+        f.claude_choices.is_empty() && f.start.as_ref().map(|s| s.dir.as_str()) == Some("plain"),
+        format!("start {:?}, question {:?}", f.start, f.claude_choices),
+    )?;
 
     stand.act_ok(&engine, Command::RemoveFolder { folder }, T)?;
     Ok(())

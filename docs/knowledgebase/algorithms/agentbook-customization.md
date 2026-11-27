@@ -1,7 +1,7 @@
 ---
 type: "Algorithm"
 title: "AgentBook customizations.agentbook"
-description: "Reads the customizations.agentbook block of a devcontainer config (JSONC) and derives Claude's start folder per Equipment: the config's startFolder, else the stored .claude/ answer; also the host-config switch and the per-variable help and link."
+description: "Reads the customizations.agentbook block of a devcontainer config (JSONC) and derives Claude's start folder per Equipment: the config's startFolder, else its own subfolder, else the stored .claude/ answer; also the host-config switch and the per-variable help and link."
 tags: [algorithm, agentbook]
 generated: { by: "claude-code", at: "2026-11-26T12:00:00+04:00" }
 reviewed: no
@@ -20,7 +20,7 @@ devcontainer CLI run. A config without the block behaves exactly as before.
 ## Code
 
 - Implementation: `agentbook/crates/core/src/customization.rs` (`parse`, `strip_jsonc`, `https_link`,
-  `config_holder`, `derive_start`, `question_due`, `host_subfolder`).
+  `config_holder`, `config_start`, `derive_start`, `question_due`, `host_subfolder`).
 - Twins: none.
 - Test: `agentbook/crates/core/tests/algo.rs` (`agentbook_customization`).
 
@@ -29,7 +29,7 @@ devcontainer CLI run. A config without the block behaves exactly as before.
 - `parse` — the config file's `text` → `{startFolder, hostClaudeConfig, variables}`; `variables` maps
   a name to `{help, url, link}` (`link` is the url when it may be opened, else null).
 - `holder` — a `config` path (relative to the shared folder) → `{holder}`.
-- `question` — `inUse`, `offered`, `needed` (booleans) → `{due}`: whether the `.claude/` question is asked.
+- `question` — `inUse`, `undecided`, `needed` (booleans) → `{due}`: whether the `.claude/` question is asked.
 - `host` — `shared` host path and `subfolder` → `{path}`: the config's folder on the host.
 - `start` — `config` (absent: standard Equipment), the config's `text` and the stored `claude`
   answer → `{dir, source}` (`equipment` or `claude`), `dir` null while undecided.
@@ -50,11 +50,14 @@ devcontainer CLI run. A config without the block behaves exactly as before.
 6. The holder of a config is the path before its first `.devcontainer` or `.devcontainer.json`
    segment; a path with neither is held by its own folder. `""` is the shared folder itself.
 7. Start folder: when the chosen config has a `startFolder`, it wins: `<holder>/<startFolder>` (no
-   `.claude/` scan, no question).
-8. Otherwise the stored `.claude/` answer applies (normalized); with none the start is undecided.
+   `.claude/` scan, no question). A config in a subfolder without `startFolder` starts in its
+   holder folder, the same way.
+8. Otherwise (a root config without `startFolder`, or the standard Equipment) the stored `.claude/`
+   answer applies (normalized); with none the start is undecided.
 9. The `.claude/` question is due when the Equipment in use sets no start folder. At add and at
-   engine start it also waits while an offered config sets one; at Get a laptop, Open and when
-   Equipment is chosen it does not wait.
+   engine start it also waits while the Equipment is undecided: the standard Equipment with
+   subfolder configs on offer. When Equipment is chosen it does not wait. Get a laptop and Open never
+   ask: with no answer Claude starts at the folder root.
 10. The config's folder on the host is the shared path joined with the subfolder, using the
    separator of the shared path (no trailing separator).
 
@@ -62,12 +65,12 @@ devcontainer CLI run. A config without the block behaves exactly as before.
 
 - Defaults: CU-01..03. JSONC and `.`: CU-04, CU-05. Rejected start folders: CU-06..10.
 - Host switch: CU-04, CU-11, CU-12. Unknown keys and variables: CU-13..15.
-- Holders: CU-16..23. Start folder: CU-24..30. Comments around trailing commas: CU-31..33.
+- Holders: CU-16..23. Start folder: CU-24..30, CU-47, CU-48. Comments and strings: CU-31..33, CU-42..46.
 - Question: CU-34..38. Host path: CU-39..41.
 
 ## Examples
 
-Rows (41): [`docs/algorithm-examples/agentbook-customization.json`](../../algorithm-examples/agentbook-customization.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (48): [`docs/algorithm-examples/agentbook-customization.json`](../../algorithm-examples/agentbook-customization.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 
@@ -77,7 +80,9 @@ Rows (41): [`docs/algorithm-examples/agentbook-customization.json`](../../algori
 - Stored answer winning over the config -> CU-24.
 - Dropping the stored answer when the config has none -> CU-27.
 - Cutting at `//` inside a string -> CU-05, CU-33.
-- Waiting for an offered config at Get a laptop or Open -> CU-36.
+- Waiting for an undecided Equipment when Equipment is chosen -> CU-36.
+- Ignoring the holder folder of a subfolder config without `startFolder` -> CU-47, CU-48.
+- Treating an escaped quote as the end of a string -> CU-42.
 - Trailing comma kept before a comment and brace -> CU-31, CU-32.
 
 ## Where the result is visible

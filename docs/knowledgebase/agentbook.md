@@ -282,8 +282,9 @@ apk) or a `/bin/sh` "no such file" error (scratch, distroless) is mapped by
     default; a config in a subfolder builds from its folder and mounts the whole shared folder at
     `/work/<name>` (`ToolRun::subfolder`, `GenMeta::subfolder`). The start folder is derived per
     Equipment (`customization::derive_start`): the config's `customizations.agentbook.startFolder`,
-    else the stored `.claude/` answer; the `.claude/` question waits while the folder offers a
-    config with a start folder, and is asked when the folder is switched to Equipment without one.
+    else the config's own subfolder, else the stored `.claude/` answer. The `.claude/` question
+    waits only while the folder has not chosen Equipment and offers subfolder configs, and is asked
+    when it is switched to Equipment without a start folder; Get a laptop and Open never ask.
   - `GetLaptop` (with `copy_from` for "Another laptop like this": the source's per-laptop
     variables, Hidden ones copied in the credential store; `Engine::like_this` gives the dialog's
     pre-fill, `Engine::suggest_name` the "Laptop N") records the laptop with a random free port in

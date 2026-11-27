@@ -2,5 +2,6 @@
 
 AgentBook offers devcontainers found in subfolders of the shared folder as Equipment (building from
 that folder, mounting the whole shared folder) and honours the `customizations.agentbook` block of
-the chosen config: `startFolder` (no `.claude/` question), `hostClaudeConfig: false` (host skills,
+the chosen config: `startFolder` (no `.claude/` question; a subfolder config without it starts Claude in its own folder), `hostClaudeConfig: false` (host skills,
 agents and commands are not copied) and per-variable help with an `https:` link in Variables.
+A folder that does not use the block behaves as before: the `.claude/` question never blocks Get a laptop or Open.

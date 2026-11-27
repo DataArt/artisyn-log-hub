@@ -26,7 +26,12 @@ pub(crate) fn start_of(folder: &Folder, custom: &Customization) -> Option<Start>
     customization::derive_start(config, custom, folder.claude_dir.as_deref())
 }
 
-/// The host path of the folder holding the config (`subfolder` relative, `/`-separated).
-pub(crate) fn workspace_host(shared: &str, subfolder: &str) -> String {
-    customization::host_subfolder(shared, subfolder)
+/// Whether the config sets a start folder (its own, or its holder subfolder).
+pub(crate) fn sets_start(shared: &Path, config: Option<&str>) -> bool {
+    config.is_some_and(|c| customization::config_start(c, &read(shared, Some(c))).is_some())
+}
+
+pub(crate) fn folder_sets_start(folder: &Folder) -> bool {
+    folder.equipment.kind == EquipmentKind::Project
+        && sets_start(Path::new(&folder.path), folder.equipment.config.as_deref())
 }
