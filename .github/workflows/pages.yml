@@ -33,18 +33,18 @@ concurrency:
   group: pages
   cancel-in-progress: false
 
+# Build and deploy are separate jobs on purpose: with upload-pages-artifact and deploy-pages in one
+# job, deploy-pages' artifact lookup can run before the just-finalized artifact is listed and fail
+# with 'No artifacts named "github-pages" were found' (actions/deploy-pages#451). A job boundary
+# gives the artifact time to appear; it is also the shape of GitHub's own Pages starter workflows.
 jobs:
-  deploy:
-    name: deploy
+  build:
+    name: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      pages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,5 +67,17 @@ jobs:
         with:
           path: tmp/site
 
+  deploy:
+    name: deploy
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -7,7 +7,7 @@ tags:
   - client
   - build
   - site
-generated: { by: "human:denistsyplakov", at: "2026-11-19T00:00:00+04:00" }
+generated: { by: "human:denistsyplakov", at: "2026-12-01T17:57:22+04:00" }
 ---
 
 # User Docs and Site
@@ -445,10 +445,13 @@ script), hand-written `<head>`, built by the same standalone loop in `build-site
 Runs on a push to `main` that touches a site input (`site/**`, `user-docs/**`, the two hook docs,
 `scripts/user-docs/**`, `scripts/site/**`, `package.json`, `package-lock.json`, the workflow) and
 on `workflow_dispatch`. `README.md` and `client/**` are not inputs. Top-level permissions
-`contents: read`; the `deploy` job alone gets `pages: write` and `id-token: write`, environment
-`github-pages`, `concurrency: pages` without cancelling. Steps (actions pinned by SHA): checkout
-(`persist-credentials: false`) → setup-node 24 → `npm ci --ignore-scripts` → `npm run build:site`
-→ configure-pages → upload-pages-artifact (`tmp/site`) → deploy-pages.
+`contents: read`, `concurrency: pages` without cancelling. Two jobs (actions pinned by SHA):
+`build` (`contents: read`, `pages: read`) — checkout (`persist-credentials: false`) → setup-node 26
+→ `npm ci --ignore-scripts` → `npm run build:site` → configure-pages → upload-pages-artifact
+(`tmp/site`); then `deploy` (`needs: build`; alone gets `pages: write` and `id-token: write`,
+environment `github-pages`) — deploy-pages. They are split on purpose: in one job deploy-pages can
+look the artifact up before it is listed and fail with `No artifacts named "github-pages" were
+found` (actions/deploy-pages#451).
 
 **Owner step, once per repository:** GitHub → repository **Settings → Pages → Build and
 deployment → Source: GitHub Actions**. Until that is set the deploy job fails; nothing in the
