@@ -27,10 +27,9 @@ skill for the unified workflow. `adlc-lh` is this repo's local copy of the share
 `.artisyn/marketplace/plugins/adlc-lh/` (enabled as `adlc-lh@artisyn` in `.claude/settings.json`).
 
 Every task's `requirements.md` starts with OKF front matter — `type: "Task"`, `title`, `description`
-(the one-line summary; template `.claude/repo_config/requirements-template.md`). The todo index
-`docs/tasks/todo/index.md` is generated from it: run `npm run tasks:index` after `adlc-lh:scratch`
-and after `adlc-lh:archive` (also via `adlc-lh:tracker` create / close), and fix the front matter,
-not the index line, when a summary is wrong. The done index stays append-only (written by archive).
+(the one-line summary; template `.claude/repo_config/requirements-template.md`). There is no task
+index: `docs/tasks/todo/` and `docs/tasks/done/` hold one folder per task and nothing else, so two
+branches creating or archiving tasks never touch the same file. Never create an `index.md` there.
 
 # Hook API
 
