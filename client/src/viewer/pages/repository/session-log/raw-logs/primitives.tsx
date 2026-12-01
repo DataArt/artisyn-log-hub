@@ -1,6 +1,7 @@
 import type * as React from 'react';
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, Copy, Check } from 'lucide-react';
+import { copyText } from '../../../../lib/copyText';
 
 export function LogField({
   label,
@@ -29,7 +30,7 @@ export function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
 
   function handleCopy() {
-    void navigator.clipboard.writeText(text).then(() => {
+    void copyText(text).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     });
