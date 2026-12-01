@@ -57,5 +57,8 @@
     "remark-rehype": "^11.1.2",
     "typescript": "^6.0.3",
     "unified": "^11.0.5"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.2"
   }
 }
