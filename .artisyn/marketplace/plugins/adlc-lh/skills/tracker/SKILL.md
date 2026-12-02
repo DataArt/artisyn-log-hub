@@ -15,7 +15,8 @@ of executing them.
 
 ## Structure
 
-- a **todo** directory — open tasks, one folder per task, plus an `index.md` listing them all
+- a **todo** directory — open tasks, one folder per task. There is no index file: the folders are
+  the list, and each task's `requirements.md` carries its title, status and tracker key
 - a **done** directory — completed tasks; read only when explicitly asked
 - each task folder is named `<task-id>-<slug>` and holds `requirements.md` (and later
   `impl-plan.md`), where `<task-id>` is a tracker key (`PROJ-123`), a date (`2026-08-11`), or a
@@ -23,20 +24,21 @@ of executing them.
 - Task template: `.claude/repo_config/requirements-template.md` (owned by `adlc-lh:scratch`)
 
 Never spell these paths out from memory. Below are the project's open tasks, each with the whole
-absolute path of the files it owns, plus both index paths — the only thing that knows where a
-given project keeps its task docs.
+absolute path of the files it owns — the only thing that knows where a given project keeps its
+task docs.
 
 ```!
 node "${CLAUDE_PLUGIN_ROOT}/scripts/adlc-task.js" --list --project "${CLAUDE_PROJECT_DIR}"
 ```
 
 A `TASK:` entry matches a task id when its folder name equals the id or starts with it followed by
-`-`; compare case-insensitively and prefer an exact match. Use its `TASK_DIR`, `REQUIREMENTS` and
-`IMPL_PLAN` exactly as printed — they are absolute, so they hold whichever directory this session
-started in. `TODO_INDEX` and `DONE_INDEX` are there too, and a name on the `ARCHIVED:` line means
-that task is already in the done directory.
+`-`; compare case-insensitively and prefer an exact match. Its `TITLE` is the task's title heading.
+Use its `TASK_DIR`, `REQUIREMENTS` and `IMPL_PLAN` exactly as printed — they are absolute, so they
+hold whichever directory this session started in. A name on the `ARCHIVED:` line means that task
+is already in the done directory.
 
-When nothing matches — a folder can be named without carrying the id, and the block says
+When nothing matches — a folder can be named without carrying the id (its `**Tracker:**` line
+links them, and the resolver below checks it), and the block says
 `TRUNCATED:` when it listed only part of a large project — resolve the single id via Bash before
 concluding anything:
 
@@ -57,15 +59,15 @@ anything else in it, do not run the command — ask them what they meant.
 
 ### create task / create bug
 
-1. **Duplicate check:** the block in Structure already lists every open task and names both
-   indexes. Scan those task names, and the summaries in `TODO_INDEX` and `DONE_INDEX` (if it
-   exists), for tasks with similar names or descriptions. If a near-duplicate is found, show it to
+1. **Duplicate check:** the block in Structure already lists every open task with its `TITLE`, and
+   every archived task's folder name on the `ARCHIVED:` line. Scan those for tasks with similar
+   names or titles; when a candidate looks close, read its `requirements.md` to compare. If a near-duplicate is found, show it to
    the user and ask whether to proceed or update the existing task instead.
 2. **Knowledgebase enrichment:** if `.claude/repo_config/project-env.json` defines `kbIndexPath`,
    read that knowledgebase index, identify articles relevant to the task's module(s) or domain, and
    read them. If the file or key is missing, skip this step.
 3. Invoke the `adlc-lh:scratch` skill — it derives the task id, creates the folder and
-   `requirements.md` from the shared template, and updates the index. Pass along what the user gave
+   `requirements.md` from the shared template. Pass along what the user gave
    you: a tracker key (`PROJ-123`, optionally followed by their own notes) if the task already lives
    in the project's tracker, otherwise their description as the raw idea. `adlc-lh:scratch` decides
    which mode applies and, in tracker mode, fetches the details itself.
@@ -82,8 +84,8 @@ anything else in it, do not run the command — ask them what they meant.
 
 ### close / done <task-id>
 
-Invoke the `adlc-lh:archive` skill with the task id — it moves the folder to the done directory,
-creates the summary, and updates both indexes.
+Invoke the `adlc-lh:archive` skill with the task id — it marks the task done in its
+`requirements.md` and moves the folder to the done directory.
 
 ### update <task-id>
 

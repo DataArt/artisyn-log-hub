@@ -85,16 +85,13 @@ so here:
 }
 ```
 
-That one key is enough: the todo directory, the done directory and both `index.md` files are
-derived from it. Override any of them individually when the derived value is wrong:
+That one key is enough: the todo and done directories are derived from it. Override any of them individually when the derived value is wrong:
 
 | Key | Default |
 |---|---|
 | `tasksRoot` | `docs/tasks` |
 | `todoDir` | `<tasksRoot>/todo` |
 | `doneDir` | `<tasksRoot>/done` |
-| `todoIndex` | `<todoDir>/index.md` |
-| `doneIndex` | `<doneDir>/index.md` |
 | `requirementsFile` | `requirements.md` (name inside a task folder) |
 | `implPlanFile` | `impl-plan.md` (name inside a task folder) |
 
@@ -122,9 +119,10 @@ directory above the starting point holding `.claude/repo_config`, or the git roo
 ## Conventions that are NOT configurable
 
 The *shape* of the task docs is the skills' own contract and is the same in every project: one
-folder per task named `<task-id>-<slug>`, holding `requirements.md` and `impl-plan.md`; an
-`index.md` listing the open tasks; archived tasks in the done directory. Only the location of that
-tree is configurable, through `paths` above.
+folder per task named `<task-id>-<slug>`, holding `requirements.md` and `impl-plan.md`; archived
+tasks in the done directory; and no `index.md` — the folders are the list. Only the location of
+that tree is configurable, through `paths` above. (The former `todoIndex` / `doneIndex` keys are
+retired; a config that still sets them gets a warning saying they are safe to delete.)
 
 `<task-id>` is the tracker key (`PROJ-123`) when the task came from a tracker, and today's date
 (`2026-08-11`) when it came from a raw idea. Which of the two you get is decided by the argument you

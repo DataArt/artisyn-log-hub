@@ -27,12 +27,12 @@ in `.artisyn/marketplace/plugins/adlc-lh/` and is enabled as `adlc-lh@artisyn` i
 
 | Step | What it does |
 |---|---|
-| `scratch` | Creates the task folder `docs/tasks/todo/<YYYY-MM-DD>-<slug>/` with `requirements.md` and adds it to `docs/tasks/todo/index.md` |
+| `scratch` | Creates the task folder `docs/tasks/todo/<YYYY-MM-DD>-<slug>/` with `requirements.md` |
 | `review` / `review-deep` | Reviews `requirements.md` and suggests improvements; it does not apply them. Re-run after edits as often as needed |
 | `plan` / `plan-deep` | Writes `impl-plan.md`, including the `## Implementation Chunks` section that `implement-deep` executes |
 | `implement` / `implement-deep` | Implements the plan; the deep variant runs it chunk by chunk with a health-check pre-flight and a final verification |
 | `post-impl-check` | Runs the discovered post-implementation checks (below) one by one |
-| `archive` | Moves the folder from `docs/tasks/todo/` to `docs/tasks/done/` and updates both indexes |
+| `archive` | Moves the folder from `docs/tasks/todo/` to `docs/tasks/done/`, marking it done in its `requirements.md` |
 
 The plain variants (`review`, `plan`, `implement`) are single-session and meant for small,
 low-risk changes. Use the `-deep` variants for anything non-trivial. Every code change follows the
