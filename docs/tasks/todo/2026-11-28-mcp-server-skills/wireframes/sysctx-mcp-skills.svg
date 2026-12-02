@@ -1,0 +1,207 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="760" viewBox="0 0 1120 760" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="13">
+  <!-- Wireframe: System context anatomy tab, Skills listing + MCP servers drill-downs with MCP-served skills (FR-3, FR-4) -->
+  <rect width="1120" height="760" fill="#ffffff"/>
+
+  <!-- session tab bar -->
+  <rect x="0" y="0" width="1120" height="44" fill="#ffffff" stroke="#e5e7eb"/>
+  <rect x="16" y="11" width="22" height="22" rx="4" fill="none" stroke="#d1d5db"/>
+  <rect x="46" y="11" width="22" height="22" rx="4" fill="none" stroke="#d1d5db"/>
+  <rect x="80" y="10" width="130" height="24" rx="4" fill="#ffffff" stroke="#d1d5db"/>
+  <text x="90" y="27" fill="#111827">Harness &amp; context ▾</text>
+  <text x="232" y="27" fill="#111827" font-weight="600">System context anatomy</text>
+  <rect x="226" y="41" width="168" height="3" fill="#111827"/>
+  <text x="416" y="27" fill="#6b7280">Context Usage</text>
+  <text x="526" y="27" fill="#6b7280">Harness usage</text>
+  <text x="636" y="27" fill="#6b7280">More ▾</text>
+
+  <!-- header -->
+  <text x="16" y="74" font-size="16" font-weight="600" fill="#111827">System context anatomy</text>
+  <text x="16" y="96" fill="#111827">Total 31,907 tokens · exact (input + cache write + cache read)</text>
+  <text x="16" y="114" font-size="11" fill="#6b7280">≈ bytes / 2.7 — only the total is exact</text>
+  <rect x="720" y="60" width="170" height="32" rx="4" fill="#ffffff" stroke="#111827"/>
+  <text x="742" y="81" fill="#111827">View system prompt</text>
+  <rect x="902" y="60" width="200" height="32" rx="4" fill="#ffffff" stroke="#111827"/>
+  <text x="926" y="81" fill="#111827">Recommendations</text>
+  <circle cx="1078" cy="76" r="11" fill="#1d4ed8"/>
+  <text x="1078" y="80" font-size="11" fill="#ffffff" text-anchor="middle">11</text>
+
+  <!-- FR-3 fallback note (shown only when the hook could not capture MCP skills) -->
+  <rect x="16" y="128" width="1088" height="44" rx="4" fill="#fffbeb" stroke="#f59e0b"/>
+  <text x="30" y="147" font-weight="600" fill="#92400e">⚠ MCP skills not captured in the harness snapshot</text>
+  <text x="30" y="164" font-size="12" fill="#92400e">2 skills used as <tspan font-family="Consolas, monospace">fixture-mcp:greet</tspan>, <tspan font-family="Consolas, monospace">fixture-mcp:summarize</tspan> come from MCP server fixture-mcp; they have no files on disk, so sizes below are from the listing only. Fix: update the hook to ≥ x.y.z.</text>
+
+  <!-- partition bar -->
+  <rect x="16" y="184" width="50" height="26" fill="#6366f1"/>
+  <rect x="66" y="184" width="16" height="26" fill="#a855f7"/>
+  <rect x="82" y="184" width="360" height="26" fill="#84cc16"/>
+  <text x="90" y="201" font-size="11" fill="#ffffff">Tool definitions</text>
+  <rect x="442" y="184" width="12" height="26" fill="#94a3b8"/>
+  <rect x="454" y="184" width="10" height="26" fill="#14b8a6"/>
+  <rect x="464" y="184" width="70" height="26" fill="#0ea5e9"/>
+  <rect x="534" y="184" width="30" height="26" fill="#f97316"/>
+  <rect x="564" y="184" width="150" height="26" fill="#22c55e"/>
+  <text x="572" y="201" font-size="11" fill="#ffffff">Skills listing</text>
+  <rect x="714" y="184" width="10" height="26" fill="#f59e0b"/>
+  <rect x="724" y="184" width="12" height="26" fill="#f43f5e"/>
+  <rect x="736" y="184" width="368" height="26" fill="#e2e8f0"/>
+  <text x="900" y="201" font-size="11" fill="#64748b" text-anchor="middle">Formatting &amp; unlogged text</text>
+
+  <!-- table header -->
+  <g font-size="11" fill="#6b7280" font-weight="600">
+    <text x="24" y="238">PARTITION</text>
+    <text x="400" y="238">KIND</text>
+    <text x="560" y="238">SOURCE</text>
+    <text x="840" y="238" text-anchor="end">BYTES</text>
+    <text x="940" y="238" text-anchor="end">≈ TOKENS</text>
+    <text x="1096" y="238" text-anchor="end">SHARE</text>
+  </g>
+  <line x1="16" y1="246" x2="1104" y2="246" stroke="#e5e7eb"/>
+
+  <!-- MCP servers row (expanded) -->
+  <text x="24" y="268" fill="#6b7280">⌄</text>
+  <rect x="40" y="258" width="10" height="10" fill="#0ea5e9"/>
+  <text x="58" y="268" fill="#111827">MCP servers</text>
+  <text x="400" y="268" font-family="Consolas, monospace" font-size="12" fill="#6b7280">mcp-server</text>
+  <text x="560" y="268" fill="#6b7280">MCP server</text>
+  <text x="840" y="268" text-anchor="end" fill="#111827">7,410</text>
+  <text x="940" y="268" text-anchor="end" fill="#111827">2,744</text>
+  <text x="1096" y="268" text-anchor="end" fill="#111827">8.6 %</text>
+  <line x1="16" y1="280" x2="1104" y2="280" stroke="#e5e7eb"/>
+  <!-- MCP drill-down -->
+  <rect x="40" y="282" width="1064" height="76" fill="#f9fafb"/>
+  <g font-size="10" fill="#6b7280" font-weight="600">
+    <text x="56" y="298">SERVER</text>
+    <text x="260" y="298">STATUS</text>
+    <text x="380" y="298">TOOLS</text>
+    <text x="470" y="298">SKILLS</text>
+    <text x="700" y="298" text-anchor="end">NAMES B</text>
+    <text x="820" y="298" text-anchor="end">INSTR. B</text>
+    <text x="1096" y="298" text-anchor="end">LOADED ON DEMAND</text>
+  </g>
+  <text x="56" y="318" font-family="Consolas, monospace" font-size="12" fill="#111827">fixture-mcp</text>
+  <text x="260" y="318" font-size="12" fill="#15803d">connected</text>
+  <text x="380" y="318" font-size="12" fill="#111827">1 (add)</text>
+  <rect x="470" y="306" width="62" height="18" rx="9" fill="#e0f2fe" stroke="#0ea5e9"/>
+  <text x="501" y="319" font-size="11" fill="#0369a1" text-anchor="middle">2 skills</text>
+  <text x="700" y="318" font-size="12" text-anchor="end" fill="#111827">60</text>
+  <text x="820" y="318" font-size="12" text-anchor="end" fill="#111827">0</text>
+  <text x="1096" y="318" font-size="12" text-anchor="end" fill="#6b7280">no</text>
+  <text x="56" y="344" font-family="Consolas, monospace" font-size="12" fill="#111827">claude.ai Claude Docs</text>
+  <text x="260" y="344" font-size="12" fill="#15803d">connected</text>
+  <text x="380" y="344" font-size="12" fill="#111827">9</text>
+  <text x="470" y="344" font-size="12" fill="#9ca3af">—</text>
+  <text x="700" y="344" font-size="12" text-anchor="end" fill="#111827">412</text>
+  <text x="820" y="344" font-size="12" text-anchor="end" fill="#111827">1,860</text>
+  <text x="1096" y="344" font-size="12" text-anchor="end" fill="#6b7280">yes</text>
+  <line x1="16" y1="360" x2="1104" y2="360" stroke="#e5e7eb"/>
+
+  <!-- Skills listing row (expanded) -->
+  <text x="24" y="382" fill="#6b7280">⌄</text>
+  <rect x="40" y="372" width="10" height="10" fill="#22c55e"/>
+  <text x="58" y="382" fill="#111827">Skills listing</text>
+  <text x="400" y="382" font-family="Consolas, monospace" font-size="12" fill="#6b7280">skills</text>
+  <text x="560" y="382" fill="#6b7280">per row</text>
+  <text x="840" y="382" text-anchor="end" fill="#111827">17,948</text>
+  <text x="940" y="382" text-anchor="end" fill="#111827">6,647</text>
+  <text x="1096" y="382" text-anchor="end" fill="#111827">20.8 %</text>
+  <line x1="16" y1="394" x2="1104" y2="394" stroke="#e5e7eb"/>
+
+  <!-- skills drill-down -->
+  <rect x="40" y="396" width="1064" height="244" fill="#f9fafb"/>
+  <g font-size="10" fill="#6b7280" font-weight="600">
+    <text x="56" y="414">SKILL</text>
+    <text x="290" y="414">SOURCE</text>
+    <text x="470" y="414">FILE</text>
+    <text x="760" y="414" text-anchor="end">FILE SIZE</text>
+    <text x="790" y="414">GIT</text>
+    <text x="940" y="414" text-anchor="end">LISTING B</text>
+    <text x="1020" y="414" text-anchor="end">≈ TOKENS</text>
+    <text x="1096" y="414" text-anchor="end">SHARE</text>
+  </g>
+  <line x1="48" y1="422" x2="1100" y2="422" stroke="#e5e7eb"/>
+
+  <!-- plugin skill -->
+  <text x="56" y="442" font-family="Consolas, monospace" font-size="12" fill="#111827">adlc-lh:tracker</text>
+  <text x="290" y="442" font-size="12" fill="#111827">plugin <tspan fill="#6b7280">· adlc-lh</tspan></text>
+  <text x="470" y="442" font-size="12" fill="#6b7280">.artisyn/…/adlc-lh/…/tracker/SKILL.md</text>
+  <text x="760" y="442" font-size="12" text-anchor="end" fill="#111827">4,210</text>
+  <rect x="790" y="430" width="52" height="16" rx="8" fill="#dcfce7"/>
+  <text x="816" y="442" font-size="10" fill="#15803d" text-anchor="middle">tracked</text>
+  <text x="940" y="442" font-size="12" text-anchor="end" fill="#111827">1,320</text>
+  <text x="1020" y="442" font-size="12" text-anchor="end" fill="#111827">489</text>
+  <text x="1096" y="442" font-size="12" text-anchor="end" fill="#111827">1.5 %</text>
+
+  <!-- MCP skill 1 (highlighted as new) -->
+  <rect x="44" y="452" width="1058" height="26" fill="#eff6ff" stroke="#93c5fd" stroke-dasharray="4 3"/>
+  <text x="56" y="470" font-family="Consolas, monospace" font-size="12" fill="#111827">fixture-mcp:greet</text>
+  <rect x="290" y="458" width="38" height="16" rx="8" fill="#e0f2fe" stroke="#0ea5e9"/>
+  <text x="309" y="470" font-size="10" fill="#0369a1" text-anchor="middle">MCP</text>
+  <text x="334" y="470" font-size="12" fill="#6b7280">· fixture-mcp</text>
+  <text x="470" y="470" font-size="12" fill="#6b7280">served by MCP server (no file)</text>
+  <text x="760" y="470" font-size="12" text-anchor="end" fill="#9ca3af">—</text>
+  <text x="790" y="470" font-size="12" fill="#9ca3af">—</text>
+  <text x="940" y="470" font-size="12" text-anchor="end" fill="#111827">164</text>
+  <text x="1020" y="470" font-size="12" text-anchor="end" fill="#111827">61</text>
+  <text x="1096" y="470" font-size="12" text-anchor="end" fill="#111827">0.2 %</text>
+
+  <!-- MCP skill 2 -->
+  <rect x="44" y="480" width="1058" height="26" fill="#eff6ff" stroke="#93c5fd" stroke-dasharray="4 3"/>
+  <text x="56" y="498" font-family="Consolas, monospace" font-size="12" fill="#111827">fixture-mcp:summarize</text>
+  <rect x="290" y="486" width="38" height="16" rx="8" fill="#e0f2fe" stroke="#0ea5e9"/>
+  <text x="309" y="498" font-size="10" fill="#0369a1" text-anchor="middle">MCP</text>
+  <text x="334" y="498" font-size="12" fill="#6b7280">· fixture-mcp</text>
+  <text x="470" y="498" font-size="12" fill="#6b7280">served by MCP server (no file)</text>
+  <text x="760" y="498" font-size="12" text-anchor="end" fill="#9ca3af">—</text>
+  <text x="790" y="498" font-size="12" fill="#9ca3af">—</text>
+  <text x="940" y="498" font-size="12" text-anchor="end" fill="#111827">149</text>
+  <text x="1020" y="498" font-size="12" text-anchor="end" fill="#111827">55</text>
+  <text x="1096" y="498" font-size="12" text-anchor="end" fill="#111827">0.2 %</text>
+
+  <!-- built-in & org-synced rows for context -->
+  <text x="56" y="526" font-family="Consolas, monospace" font-size="12" fill="#111827">dataviz</text>
+  <text x="290" y="526" font-size="12" fill="#111827">built-in</text>
+  <text x="470" y="526" font-size="12" fill="#9ca3af">—</text>
+  <text x="760" y="526" font-size="12" text-anchor="end" fill="#9ca3af">—</text>
+  <text x="790" y="526" font-size="12" fill="#9ca3af">—</text>
+  <text x="940" y="526" font-size="12" text-anchor="end" fill="#111827">1,460</text>
+  <text x="1020" y="526" font-size="12" text-anchor="end" fill="#111827">541</text>
+  <text x="1096" y="526" font-size="12" text-anchor="end" fill="#111827">1.7 %</text>
+
+  <text x="56" y="552" font-family="Consolas, monospace" font-size="12" fill="#111827">anthropic-skills:docs</text>
+  <text x="290" y="552" font-size="12" fill="#111827">org-synced</text>
+  <text x="470" y="552" font-size="12" fill="#6b7280">~/.claude/skills/synced/&lt;org&gt;/docs/SKILL.md</text>
+  <text x="760" y="552" font-size="12" text-anchor="end" fill="#111827">1,249</text>
+  <rect x="790" y="540" width="70" height="16" rx="8" fill="#e0f2fe"/>
+  <text x="825" y="552" font-size="10" fill="#0369a1" text-anchor="middle">outside repo</text>
+  <text x="940" y="552" font-size="12" text-anchor="end" fill="#111827">1,034</text>
+  <text x="1020" y="552" font-size="12" text-anchor="end" fill="#111827">383</text>
+  <text x="1096" y="552" font-size="12" text-anchor="end" fill="#111827">1.2 %</text>
+
+  <!-- MCP skill seen in usage but missing from listing / snapshot -->
+  <text x="56" y="580" font-family="Consolas, monospace" font-size="12" fill="#111827">other-mcp:deploy</text>
+  <rect x="290" y="568" width="38" height="16" rx="8" fill="#e0f2fe" stroke="#0ea5e9"/>
+  <text x="309" y="580" font-size="10" fill="#0369a1" text-anchor="middle">MCP</text>
+  <text x="334" y="580" font-size="12" fill="#6b7280">· other-mcp</text>
+  <text x="470" y="580" font-size="12" fill="#b45309">⚠ used, not in the startup listing (server disconnected?)</text>
+  <text x="940" y="580" font-size="12" text-anchor="end" fill="#9ca3af">—</text>
+  <text x="1020" y="580" font-size="12" text-anchor="end" fill="#9ca3af">—</text>
+  <text x="1096" y="580" font-size="12" text-anchor="end" fill="#9ca3af">—</text>
+
+  <text x="56" y="616" font-size="12" fill="#2563eb">Show all 38 skills</text>
+
+  <line x1="16" y1="642" x2="1104" y2="642" stroke="#e5e7eb"/>
+  <text x="24" y="664" fill="#6b7280">›</text>
+  <rect x="40" y="654" width="10" height="10" fill="#f59e0b"/>
+  <text x="58" y="664" fill="#111827">Instruction files</text>
+  <text x="400" y="664" font-family="Consolas, monospace" font-size="12" fill="#6b7280">instruction-file</text>
+  <text x="560" y="664" fill="#6b7280">per row</text>
+  <text x="840" y="664" text-anchor="end" fill="#111827">141</text>
+  <text x="940" y="664" text-anchor="end" fill="#111827">52</text>
+  <text x="1096" y="664" text-anchor="end" fill="#111827">0.2 %</text>
+  <line x1="16" y1="676" x2="1104" y2="676" stroke="#e5e7eb"/>
+
+  <!-- legend -->
+  <rect x="16" y="700" width="1088" height="44" rx="4" fill="#ffffff" stroke="#d1d5db" stroke-dasharray="3 3"/>
+  <text x="30" y="718" font-size="11" fill="#6b7280">Wireframe notes: MCP-served skills get source badge <tspan fill="#0369a1">MCP</tspan> + server name (never "plugin · fixture-mcp"); FILE / GIT are "—" because there is no file on disk.</text>
+  <text x="30" y="734" font-size="11" fill="#6b7280">The MCP servers drill-down gains a SKILLS column. The amber note appears only for the FR-3 fallback (hook cannot see MCP skills) — not on every older-hook session.</text>
+</svg>
