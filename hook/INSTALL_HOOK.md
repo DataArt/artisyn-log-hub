@@ -38,6 +38,12 @@ Where `<server-origin>` is the base URL of your artisyn-log-hub instance (e.g. `
 install, `http://localhost:3000` for a development server). The **My API Keys** page (**Install** tab) shows this
 command pre-filled with the correct origin — copy it from there.
 
+**Windows PowerShell:** if `npx` fails with `npx.ps1 cannot be loaded because running scripts is disabled on this
+system`, the PowerShell execution policy blocks the `npx.ps1` wrapper. Run the same command with `npx.cmd` instead
+of `npx` (it skips the `.ps1` wrapper and needs no policy change). This applies to every `npx` command on this
+page (`install`, `upgrade`, `uninstall`). Changing the policy (`Set-ExecutionPolicy -Scope CurrentUser
+RemoteSigned`) also works, but is often blocked by group policy on managed machines.
+
 After installing, the installer starts every hook once with your `node`, in this project, the way Claude Code
 will (`--self-check`), and checks the OTEL receiver. If something cannot start — for example no `node` on
 `PATH` — it prints `⚠ Hooks installed …, but they are not working in this project yet` with the reason and a

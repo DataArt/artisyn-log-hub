@@ -68,6 +68,10 @@ An orange dot with "N issues" in the sidebar means something on this page needs 
 
 ## Troubleshooting
 
+- **PowerShell: `npx.ps1 cannot be loaded because running scripts is disabled on this system`** —
+  the PowerShell execution policy blocks the `npx.ps1` wrapper. Run the same command with
+  `npx.cmd` instead of `npx`; no policy change is needed. The same applies to the `upgrade` and
+  `uninstall` commands.
 - **Repository doesn't appear in the sidebar** — it only appears after the first successful
   upload. Finish at least one full turn, then check `.artisyn/ai_work_dir/hook.log` in your
   project for upload results or errors.
