@@ -31,7 +31,7 @@ const LOCATE_SCHEMA = {
     },
     reqFile: { type: 'string', description: 'Full path to requirements.md. Required when status is "found".' },
     taskSlug: { type: 'string', description: 'The task folder name, e.g. "PROJ-123-some-slug". Required when status is "found".' },
-    todoIndex: { type: 'string', description: 'The TODO_INDEX path the resolver printed, so a halted run can point the user at the task index.' },
+    todoDir: { type: 'string', description: 'The TODO_DIR path the resolver printed, so a halted run can point the user at the open tasks.' },
     granularReview: {
       type: 'boolean',
       description: 'The `granularReview` value from `.claude/repo_config/project-env.json` (false if the file or key is missing).',
@@ -91,7 +91,7 @@ function buildLocatePrompt(taskLabel, resolverCommand) {
    ${resolverCommand}
    \`\`\`
 
-   Use the paths it prints verbatim. Return its \`TODO_INDEX\` value as \`todoIndex\`.
+   Use the paths it prints verbatim. Return its \`TODO_DIR\` value as \`todoDir\`.
 3. Map its \`STATUS\` to what you return:
    - \`found-in-todo\` with \`REQUIREMENTS\` NOT marked \`(MISSING)\` → status "found", with
      \`REQUIREMENTS\` as \`reqFile\` and \`TASK_FOLDER_NAME\` as \`taskSlug\`.
@@ -242,7 +242,7 @@ if (!located || located.status !== 'found') {
   return {
     halted: { reason, candidates: located?.candidates ?? null },
     reqFile: located?.reqFile ?? null,
-    todoIndex: located?.todoIndex ?? null,
+    todoDir: located?.todoDir ?? null,
   }
 }
 

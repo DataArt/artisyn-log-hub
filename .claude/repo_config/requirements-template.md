@@ -1,7 +1,7 @@
 ---
 type: "Task"
 title: "<Title>"
-description: "<one-line summary — the same text as the task's line in the todo index>"
+description: "<one-line summary>"
 ---
 
 # T-<num>: <Title>

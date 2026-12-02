@@ -88,7 +88,7 @@ Then:
   names and ask the user which one they mean; never pick for them.
 - **The name is on the `ARCHIVED:` line** — stop and tell the user the task is archived.
 - **No match** — do not conclude the task does not exist. A task folder can carry a name that does
-  not contain the id (the index links them), and the block says `TRUNCATED:` when the project has
+  not contain the id (its `**Tracker:**` line links them), and the block says `TRUNCATED:` when the project has
   more open tasks than it listed. Resolve that one id directly, via Bash — the only branch here
   that needs a tool call:
 
@@ -101,7 +101,7 @@ Then:
   a task id: do not run the command, ask the user what they meant. Act on the `STATUS` it prints —
   `found-in-todo` continue with its paths; `ambiguous` show its `CANDIDATE:` lines and ask;
   `found-in-done` the task is archived; `not-found` stop with "No task found for $ARGUMENTS. Check
-  the task index at `TODO_INDEX`."; `error` show its `ERROR` line and stop.
+  the open tasks in `TODO_DIR`."; `error` show its `ERROR` line and stop.
 
 - **`STATUS: error` in the block above** — usually a bad `paths` block in
   `.claude/repo_config/project-env.json`. Show the `ERROR` line and stop.
