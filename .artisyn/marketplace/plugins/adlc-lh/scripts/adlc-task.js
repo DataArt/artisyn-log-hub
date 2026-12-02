@@ -80,31 +80,69 @@ function findIn(projectRoot, relDir, taskId) {
   return (exact.length ? exact : all).sort();
 }
 
-// Last resort before reporting nothing: the index can name a task whose folder
-// does not carry the id at all -- an idea scratched as `2026-08-11-export-csv`
-// and later linked to `PROJ-123` is the usual way that happens. So take every
-// index line that mentions the id, and report the folders those lines point at
-// that actually exist. Scanning for folders whose NAME matches the id would add
-// nothing here: the directory listing above already did exactly that.
-function findViaIndex(projectRoot, paths, taskId) {
-  const indexPath = path.join(projectRoot, paths.todoIndex);
-  if (!fs.existsSync(indexPath)) return [];
-  let text;
+// The head of a task's requirements doc -- the title heading and the metadata
+// lines under it. Only the first lines are read: the doc can be long, and this
+// runs once per open task on every --list.
+const HEAD_LINES = 40;
+
+function readHead(projectRoot, relFile) {
   try {
-    text = fs.readFileSync(indexPath, 'utf8');
+    const text = fs.readFileSync(path.join(projectRoot, relFile), 'utf8');
+    return text.split(/\r?\n/).slice(0, HEAD_LINES);
   } catch {
     return [];
   }
-  const folders = new Set(listTaskFolders(projectRoot, paths.todoDir));
-  const id = taskId.toLowerCase();
-  const hits = new Set();
-  for (const line of text.split(/\r?\n/)) {
-    if (!line.toLowerCase().includes(id)) continue;
-    for (const token of line.split(/[^A-Za-z0-9._-]+/)) {
-      if (token.length > 1 && folders.has(token)) hits.add(token);
+}
+
+// A `title:` in a leading `---` front-matter block wins (a project can keep
+// OKF-style front matter on its task docs); otherwise the first heading, with
+// `# PROJ-123: Export to CSV` -> `Export to CSV`. A heading without the
+// `<id>: ` prefix is returned whole rather than dropped.
+function readFrontMatterTitle(head) {
+  if (head[0] !== '---') return null;
+  for (const line of head.slice(1)) {
+    if (line === '---') return null;
+    const match = /^title:\s*(.+)$/.exec(line);
+    if (!match) continue;
+    const raw = match[1].trim();
+    if (raw.startsWith('"')) {
+      try { return JSON.parse(raw) || null; } catch { return raw.slice(1, -1) || null; }
     }
+    return raw.replace(/^'(.*)'$/, '$1') || null;
   }
-  return [...hits].sort();
+  return null;
+}
+
+function readTitle(projectRoot, relFile) {
+  const head = readHead(projectRoot, relFile);
+  const fromFrontMatter = readFrontMatterTitle(head);
+  if (fromFrontMatter) return fromFrontMatter;
+  const heading = head.find((line) => /^#\s+\S/.test(line));
+  if (!heading) return null;
+  const text = heading.replace(/^#\s+/, '').trim();
+  const colon = text.indexOf(': ');
+  return colon > 0 && !/\s/.test(text.slice(0, colon)) ? text.slice(colon + 2).trim() : text;
+}
+
+// Last resort before reporting nothing: a task folder can be named without the
+// id at all -- an idea scratched as `2026-08-11-export-csv` and later linked to
+// `PROJ-123` is the usual way that happens. The link lives in that task's own
+// requirements doc, on its `**Tracker:** PROJ-123 <url>` line, so look there.
+// It used to live in a shared index.md, which every scratch and archive edited
+// and so conflicted on every pair of parallel branches; a task's own file is
+// only ever edited by work on that task. Scanning for folders whose NAME
+// matches the id would add nothing here: the directory listing already did it.
+function findViaTrackerLine(projectRoot, paths, taskId) {
+  const id = taskId.toLowerCase();
+  const hits = [];
+  for (const name of listTaskFolders(projectRoot, paths.todoDir)) {
+    const head = readHead(projectRoot, `${paths.todoDir}/${name}/${paths.requirementsFile}`);
+    const tracker = head.find((line) => /^\*\*Tracker:\*\*/i.test(line.trim()));
+    if (!tracker) continue;
+    const tokens = tracker.trim().replace(/^\*\*Tracker:\*\*/i, '').split(/[^A-Za-z0-9._-]+/);
+    if (tokens.some((token) => token.toLowerCase() === id)) hits.push(name);
+  }
+  return hits.sort();
 }
 
 function taskFilePaths(paths, dir, folderName) {
@@ -177,9 +215,9 @@ function resolve(config, paths, taskId) {
   if (inTodo.length === 1) return { status: 'found-in-todo', matchedVia: 'folder-name', folders: inTodo };
   if (inTodo.length > 1) return { status: 'ambiguous', matchedVia: 'folder-name', folders: inTodo, dir: paths.todoDir };
 
-  const viaIndex = findViaIndex(root, paths, taskId);
-  if (viaIndex.length === 1) return { status: 'found-in-todo', matchedVia: 'index', folders: viaIndex };
-  if (viaIndex.length > 1) return { status: 'ambiguous', matchedVia: 'index', folders: viaIndex, dir: paths.todoDir };
+  const viaTracker = findViaTrackerLine(root, paths, taskId);
+  if (viaTracker.length === 1) return { status: 'found-in-todo', matchedVia: 'tracker-line', folders: viaTracker };
+  if (viaTracker.length > 1) return { status: 'ambiguous', matchedVia: 'tracker-line', folders: viaTracker, dir: paths.todoDir };
 
   const inDone = findIn(root, paths.doneDir, taskId);
   if (inDone.length >= 1) return { status: 'found-in-done', matchedVia: 'folder-name', folders: inDone, dir: paths.doneDir };
@@ -202,6 +240,7 @@ function listResult(config, paths, mode, limit) {
       const task = taskFilePaths(paths, paths.todoDir, name);
       return {
         ...task,
+        title: readTitle(config.projectRoot, task.requirements),
         requirementsExists: config.exists(task.requirements),
         implPlanExists: config.exists(task.implPlan),
       };
@@ -231,10 +270,6 @@ function baseResult(config, paths, mode) {
     projectRootVia: `${config.projectRootVia} (from ${config.projectRootSource})`,
     todoDir: paths.todoDir,
     doneDir: paths.doneDir,
-    todoIndex: paths.todoIndex,
-    todoIndexExists: config.exists(paths.todoIndex),
-    doneIndex: paths.doneIndex,
-    doneIndexExists: config.exists(paths.doneIndex),
     warnings: config.warnings,
     candidates: [],
     related: [],
@@ -294,7 +329,7 @@ function buildResult(config, paths, taskId, mode, slug, followup) {
 // resolve a relative path against that directory, silently reading and writing
 // under `apps/web/docs/tasks/`. The move commands are assembled here for the
 // same reason -- they must be correct whatever the shell's cwd is.
-const PATH_FIELDS = ['taskDir', 'requirements', 'implPlan', 'archiveDest', 'todoDir', 'doneDir', 'todoIndex', 'doneIndex'];
+const PATH_FIELDS = ['taskDir', 'requirements', 'implPlan', 'archiveDest', 'todoDir', 'doneDir'];
 
 function finalize(config, result) {
   for (const field of PATH_FIELDS) {
@@ -336,8 +371,6 @@ function render(result) {
   put('REQUIREMENTS', result.requirements, result.requirementsExists === false);
   put('IMPL_PLAN', result.implPlan, result.implPlanExists === false);
   put('ARCHIVE_DEST', result.archiveDest);
-  put('TODO_INDEX', result.todoIndex, !result.todoIndexExists);
-  put('DONE_INDEX', result.doneIndex, !result.doneIndexExists);
   put('TODO_DIR', result.todoDir);
   put('DONE_DIR', result.doneDir);
   put('MOVE_COMMAND_BASH', result.moveCommandBash);
@@ -352,6 +385,7 @@ function render(result) {
     put('OPEN_TASKS', String(result.openTaskCount));
     for (const task of result.tasks) {
       lines.push(`TASK: ${task.taskFolderName}`);
+      if (task.title) lines.push(`  TITLE: ${task.title}`);
       lines.push(`  TASK_DIR: ${task.taskDir}`);
       lines.push(`  REQUIREMENTS: ${task.requirements}${task.requirementsExists ? '' : '   (MISSING)'}`);
       lines.push(`  IMPL_PLAN: ${task.implPlan}${task.implPlanExists ? '' : '   (MISSING)'}`);

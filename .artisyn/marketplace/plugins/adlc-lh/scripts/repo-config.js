@@ -42,13 +42,24 @@ const SCHEMA = {
   'paths.tasksRoot': { type: 'relpath', default: 'docs/tasks', internal: true },
   'paths.todoDir': { type: 'relpath', default: null, internal: true },
   'paths.doneDir': { type: 'relpath', default: null, internal: true },
-  'paths.todoIndex': { type: 'relpath', default: null, internal: true },
-  'paths.doneIndex': { type: 'relpath', default: null, internal: true },
   'paths.requirementsFile': { type: 'relpath', default: 'requirements.md', internal: true },
   'paths.implPlanFile': { type: 'relpath', default: 'impl-plan.md', internal: true },
 };
 
-const INDEX_FILE = 'index.md';
+// Keys the plugin once read and no longer does. A project that still sets one
+// gets a warning naming it as safe to delete, rather than the "check the
+// spelling" warning an unknown key gets -- the spelling is fine, the key is gone.
+//
+// paths.todoIndex / paths.doneIndex: the todo and done `index.md` files. Every
+// scratch appended to one and every archive edited both, so two developers
+// creating or archiving tasks on parallel branches always hit a merge conflict
+// git could not resolve -- and everything those files held is already in the
+// task folders themselves (the title in requirements.md, the tracker key on its
+// `**Tracker:**` line, the archive date in its `**Archived:**` line).
+const RETIRED_KEYS = {
+  'paths.todoIndex': 'the task index files are retired',
+  'paths.doneIndex': 'the task index files are retired',
+};
 
 // An unsubstituted "${...}" placeholder reaching us as a literal must not be
 // treated as a real value -- it would silently resolve to nothing.
@@ -103,7 +114,7 @@ function coerce(value, dottedName, spec, warn) {
 // Keys the file sets that SCHEMA has never heard of. Reported so a typo surfaces
 // as a warning the user can act on instead of as a value that is silently absent.
 function findUnknownKeys(raw) {
-  const known = new Set(Object.keys(SCHEMA));
+  const known = new Set([...Object.keys(SCHEMA), ...Object.keys(RETIRED_KEYS)]);
   const containers = new Set(
     Object.keys(SCHEMA).filter((k) => k.includes('.')).map((k) => k.split('.')[0]),
   );
@@ -172,6 +183,11 @@ function load(projectRootArg) {
     for (const key of findUnknownKeys(raw)) {
       warn(`unknown key "${key}" in ${CONFIG_RELATIVE_PATH.join('/')} -- no skill reads it; check the spelling`);
     }
+    for (const [key, why] of Object.entries(RETIRED_KEYS)) {
+      if (readAt(raw, key) !== undefined) {
+        warn(`"${key}" in ${CONFIG_RELATIVE_PATH.join('/')} is no longer used (${why}) -- safe to delete`);
+      }
+    }
   }
 
   function resolve(dottedName) {
@@ -199,8 +215,6 @@ function load(projectRootArg) {
     return {
       todoDir,
       doneDir,
-      todoIndex: resolve('paths.todoIndex') || `${todoDir}/${INDEX_FILE}`,
-      doneIndex: resolve('paths.doneIndex') || `${doneDir}/${INDEX_FILE}`,
       requirementsFile: resolve('paths.requirementsFile'),
       implPlanFile: resolve('paths.implPlanFile'),
     };

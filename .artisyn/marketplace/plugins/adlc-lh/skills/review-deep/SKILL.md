@@ -108,8 +108,8 @@ The workflow returns:
 
 If `halted` is non-null, stop here and tell the user:
 - `"done"` → "Task is done, move it into todo."
-- `"not-found"` → "No task found for $ARGUMENTS." Point the user at the task index, whose path the
-  workflow reports as `todoIndex`.
+- `"not-found"` → "No task found for $ARGUMENTS." Point the user at the open tasks in the todo
+  directory, whose path the workflow reports as `todoDir`.
 - `"no-requirements"` → "No requirements.md found for $ARGUMENTS."
 - `"ambiguous"` → the task id matches several task folders (a bare date covers more than one task).
   List `halted.candidates` and ask the user to re-invoke with the full folder name.

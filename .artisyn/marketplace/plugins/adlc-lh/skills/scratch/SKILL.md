@@ -30,7 +30,6 @@ This skill's steps:
 - `Derive task id, slug and title` — steps 4–6
 - `Claim the task folder` — step 7
 - `Write the requirements doc` — step 8
-- `Update the task index` — step 9
 
 The final report is the turn's closing message, not a task.
 
@@ -139,8 +138,7 @@ id from step 4 and the slug from step 5:
 node "${CLAUDE_PLUGIN_ROOT}/scripts/adlc-task.js" --new "<task-id>" --slug "<slug>" --project "${CLAUDE_PROJECT_DIR}"
 ```
 
-It prints the whole paths to use for the rest of this skill — `TASK_DIR`, `REQUIREMENTS`,
-`TODO_INDEX`. **Use those strings verbatim**, absolute as printed; never build a task path
+It prints the whole paths to use for the rest of this skill — `TASK_DIR` and `REQUIREMENTS`. **Use those strings verbatim**, absolute as printed; never build a task path
 yourself out of a directory and a folder name, never rewrite one as a relative path, and never
 assume the docs live under `docs/tasks/` — a project can move them.
 
@@ -227,15 +225,11 @@ Create the file at `REQUIREMENTS` from it:
   `Follow-up to <folder-name>.` Keep the `**Tracker:**` line — a follow-up under a key belongs to
   the same tracker task.
 
-### 9 — Update the index
+There is no task index to update: the folder and its `requirements.md` are the whole record. Do
+not create or edit any `index.md` — a file every scratch appends to conflicts on every pair of
+branches that scratch a task at the same time.
 
-Append a one-line entry to `TODO_INDEX`:
-`- [<task-id>-<slug>] <Title> — <one-line summary>`
-For a follow-up, end the summary with `(follow-up to <folder-name>)` so the index shows which task
-it came out of — two entries sharing a task id are otherwise indistinguishable here.
-If the `TODO_INDEX` file does not exist, create it with a `# Tasks` heading first.
-
-### 10 — Report
+### 9 — Report
 
 Report back: the task id, `TASK_DIR` as the folder path, and — in tracker mode — that the details
 came from the tracker via `<taskDetailsSkill>`. For a follow-up, say so and name the task it
