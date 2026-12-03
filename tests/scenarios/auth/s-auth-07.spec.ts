@@ -1,13 +1,14 @@
 // S-AUTH-07. The mode matrix: what exists in this auth mode and what answers 404
-// (docs/qaa-overview/scenarios/01-auth-access-admin.md §S-AUTH-07; every mode: A, B, C, D).
+// (docs/qaa-overview/scenarios/01-auth-access-admin.md §S-AUTH-07; every mode: A, B, C, D, E).
 //
 // «Exists» means the route got past AuthModeGuard: any status but 404 (an empty body then
 // answers 400/401, which is enough — no account is created or logged into). A route the mode does
 // not know answers 404 (never 403), with or without a session.
 //
 // Secrets: the stand's environment is set by the runner, and the only secret value a scenario can
-// know is the database URL (`DATABASE_URL`, shared with the `db` fixture); SMTP_PASSWORD and
-// AZURE_CLIENT_SECRET are checked too when the runner's environment sets them. The bodies of
+// know is the database URL (`DATABASE_URL`, shared with the `db` fixture); SMTP_PASSWORD,
+// AZURE_CLIENT_SECRET and COGNITO_CLIENT_SECRET are checked too when the runner's environment sets
+// them, and in mode E the mock OIDC provider's client secret the stand runs with (STAND_OIDC_CLIENT_SECRET). The bodies of
 // `/auth/config` and `/admin/auth` must contain none of those values (checked by value, not by
 // key name).
 //
@@ -36,9 +37,11 @@ const MODE_ROUTES: Record<string, Call> = {
   'change-password': { method: 'POST', path: '/api/v1/auth/change-password' },
   azure: { method: 'GET', path: '/api/v1/auth/azure' },
   'azure-callback': { method: 'GET', path: '/api/auth/callback' },
+  cognito: { method: 'GET', path: '/api/v1/auth/cognito' },
+  'cognito-callback': { method: 'GET', path: '/api/v1/auth/cognito/callback' },
 };
 
-/** Routes that exist in each mode (`@AllowedAuthModes` in auth.controller.ts / azure-callback.controller.ts). */
+/** Routes that exist in each mode (`@AllowedAuthModes` in auth.controller.ts / azure-callback.controller.ts / cognito.controller.ts). */
 const EXISTS: Record<AuthMode, readonly string[]> = {
   none: ['identify', 'local-check'],
   password: ['signup', 'login', 'forgot-password', 'reset-password', 'change-password'],
@@ -52,6 +55,9 @@ const EXISTS: Record<AuthMode, readonly string[]> = {
     'change-password',
   ],
   'strict-managed': ['login', 'forgot-password', 'reset-password', 'change-password'],
+  // Stand mode E: only its own sign-in pair. Without a queued login the start route still answers
+  // 302 (to the mock's authorize) and the bare callback 302 to /#/login?oauthError=state.
+  'cognito-oauth': ['cognito', 'cognito-callback'],
 };
 
 /** Routes without `@AllowedAuthModes`: alive in every mode. */
@@ -66,17 +72,19 @@ function call(ctx: APIRequestContext, { method, path }: Call) {
 }
 
 /** Secret values the stand really runs with and the scenario can know. */
-function knownSecrets(): string[] {
+function knownSecrets(oidcClientSecret: string | undefined): string[] {
   const values: string[] = [];
   const dbUrl = process.env.DATABASE_URL || DEFAULT_DATABASE_URL;
   values.push(dbUrl);
   const dbPassword = decodeURIComponent(new URL(dbUrl).password);
   // A two-letter dev password such as the default `pw` would match unrelated text.
   if (dbPassword.length >= 4) values.push(dbPassword);
-  for (const name of ['SMTP_PASSWORD', 'AZURE_CLIENT_SECRET']) {
+  for (const name of ['SMTP_PASSWORD', 'AZURE_CLIENT_SECRET', 'COGNITO_CLIENT_SECRET']) {
     const value = process.env[name];
     if (value && value.length >= 4) values.push(value);
   }
+  // Mode E: the stand's COGNITO_CLIENT_SECRET is the per-run secret of its mock OIDC provider.
+  if (oidcClientSecret && oidcClientSecret.length >= 4) values.push(oidcClientSecret);
   return values;
 }
 
@@ -86,7 +94,7 @@ const PROVISIONING_ROUTES = (anyUserId: number): Array<{ name: string; path: str
   { name: 'admin password link', path: `/api/v1/admin/users/${anyUserId}/password-link` },
 ];
 
-test('@S-AUTH-07 mode matrix: what exists in this mode and what answers 404 @mode-a @mode-b @mode-c @mode-d', async ({
+test('@S-AUTH-07 mode matrix: what exists in this mode and what answers 404 @mode-a @mode-b @mode-c @mode-d @mode-e', async ({
   stand,
   api,
   db,
@@ -94,7 +102,8 @@ test('@S-AUTH-07 mode matrix: what exists in this mode and what answers 404 @mod
 }) => {
   const admin = await users.user('admin');
   const member = await users.user('user');
-  const secrets = knownSecrets();
+  const secrets = knownSecrets(stand.oidc?.clientSecret);
+  if (stand.authMode === 'cognito-oauth') expect(secrets).toContain(stand.oidc?.clientSecret);
   const expectNoSecrets = (text: string, what: string) => {
     for (const secret of secrets) expect(text.includes(secret), `${what} leaks a secret value`).toBe(false);
   };
@@ -106,10 +115,20 @@ test('@S-AUTH-07 mode matrix: what exists in this mode and what answers 404 @mod
     const body = JSON.parse(text) as Record<string, unknown>;
     expect(body.mode).toBe(stand.authMode);
     expect(body).not.toHaveProperty('azure');
+    // cognito only in cognito-oauth (mode E), with exactly the three non-secret fields.
+    if (stand.authMode === 'cognito-oauth') {
+      expect(Object.keys((body.cognito ?? {}) as Record<string, unknown>).sort()).toEqual([
+        'logoutUrl',
+        'providerLabel',
+        'signInUrl',
+      ]);
+    } else {
+      expect(body).not.toHaveProperty('cognito');
+    }
     // adminContactEmail belongs to the password modes only, and is present when configured:
     // the runner sets ADMIN_CONTACT_EMAIL in mode B (required there), not in C; mode D uses the
     // per-run bootstrap admin address.
-    if (stand.authMode === 'none') {
+    if (stand.authMode === 'none' || stand.authMode === 'cognito-oauth') {
       expect(body).not.toHaveProperty('adminContactEmail');
     } else if (stand.authMode === 'password-confirm') {
       expect(body.adminContactEmail).toBe(DEFAULT_ADMIN_CONTACT_EMAIL);
@@ -118,7 +137,7 @@ test('@S-AUTH-07 mode matrix: what exists in this mode and what answers 404 @mod
     }
     // passwordResetAvailable belongs to the password modes only: B and D run with Mailpit as
     // their relay (true), C runs without SMTP_HOST (false, reset unavailable).
-    if (stand.authMode === 'none') {
+    if (stand.authMode === 'none' || stand.authMode === 'cognito-oauth') {
       expect(body).not.toHaveProperty('passwordResetAvailable');
     } else {
       expect(body.passwordResetAvailable).toBe(
@@ -210,10 +229,29 @@ test('@S-AUTH-07 mode matrix: what exists in this mode and what answers 404 @mod
     const res = await admin.api.get('/api/v1/admin/auth');
     expect(res.status()).toBe(200);
     const text = await res.text();
-    const body = JSON.parse(text) as { mode?: string; smtp?: Record<string, unknown>; azure?: unknown };
+    const body = JSON.parse(text) as {
+      mode?: string;
+      smtp?: Record<string, unknown>;
+      azure?: unknown;
+      cognito?: Record<string, unknown>;
+    };
     expect(body.mode).toBe(stand.authMode);
     expect(body.azure).toBeUndefined();
-    // No SMTP card without a relay: mode A never uses SMTP, mode C runs without SMTP_HOST.
+    if (stand.authMode === 'cognito-oauth') {
+      expect(Object.keys(body.cognito ?? {}).sort()).toEqual([
+        'clientId',
+        'domain',
+        'emailClaim',
+        'identityProvider',
+        'issuer',
+        'logoutUri',
+        'redirectUri',
+        'scopes',
+      ]);
+    } else {
+      expect(body.cognito).toBeUndefined();
+    }
+    // No SMTP card without a relay: modes A and E never use SMTP, mode C runs without SMTP_HOST.
     if (stand.authMode !== 'password-confirm' && stand.authMode !== 'strict-managed') {
       expect(body.smtp).toBeUndefined();
     } else {

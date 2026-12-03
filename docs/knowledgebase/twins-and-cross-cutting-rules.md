@@ -6,7 +6,7 @@ tags:
   - twins
   - invariants
   - backward-compatibility
-generated: { by: "claude-code", at: "2026-11-22T00:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-03T00:00:00+04:00" }
 ---
 
 # Twins Registry and Cross-Cutting Rules
@@ -93,7 +93,7 @@ in Rust that must pass the Log Hub doc's rows unchanged. The rows' `NODE_ENV` is
 |---|---|---|
 | Password policy | `server/src/auth/utils/password-policy.ts`; `work-hub/server/src/auth/password_policy.rs` | Doc [password-policy](algorithms/password-policy.md); jest and `cargo test --test algo` (`npm run test:algo` from `work-hub/`) |
 | Login backoff | `server/src/auth/login-backoff.service.ts`; `work-hub/server/src/auth/backoff.rs` | Doc [login-backoff](algorithms/login-backoff.md); both |
-| Auth startup validation | `server/src/auth/config/auth-startup-validation.ts`; `work-hub/server/src/auth/startup.rs` | Doc [auth-startup-config](algorithms/auth-startup-config.md); both |
+| Auth startup validation (incl. the `strict-managed` and `cognito-oauth` rules, which Work Hub checks and then refuses the mode with "not supported by Work Hub yet") | `server/src/auth/config/auth-startup-validation.ts`; `work-hub/server/src/auth/startup.rs` | Doc [auth-startup-config](algorithms/auth-startup-config.md); both |
 | Local-request detection, container gateway | `server/src/auth/utils/localhost.util.ts`, `container-gateway.util.ts`; `work-hub/server/src/auth/local_request.rs` | Doc [local-request-detection](algorithms/local-request-detection.md); both |
 
 ## Cross-cutting rules

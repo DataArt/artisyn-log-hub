@@ -27,9 +27,9 @@
 
 /**
  * Stand mode, as in `tests/scenarios/modes.ts` (repeated here to keep the module import-free).
- * No row lists `d` (strict-managed): the tours do not run on the mode-D stand.
+ * No row lists `d` (strict-managed) or `e` (cognito-oauth): the tours do not run on those stands.
  */
-export type RegistryMode = 'a' | 'b' | 'c' | 'd';
+export type RegistryMode = 'a' | 'b' | 'c' | 'd' | 'e';
 
 /** Who looks at the screen (06 §2.5). */
 export type TourRole =
@@ -1086,6 +1086,7 @@ const HELP_ARTICLES: Array<[string, string]> = [
   ['install-server', 'Install the server'],
   ['small-team-setup', 'Quick setup for a small team'],
   ['admin-managed-setup', 'Setup where only the admin creates accounts'],
+  ['cognito-setup', 'Setup with AWS Cognito sign-in'],
   ['install-hook', 'Install Telemetry Hook'],
   ['getting-started', 'Your first session'],
   ['authentication-modes', 'Authentication modes'],

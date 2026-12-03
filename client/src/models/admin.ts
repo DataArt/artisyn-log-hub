@@ -47,6 +47,8 @@ export interface AdminUser {
   imported: boolean;
   /** When the latest still-working admin-issued set-password link was created (resend cooldown), or null. */
   passwordLinkSentAt: string | null;
+  /** Display name from the identity provider (`cognito-oauth`), else null. Absent from older servers. */
+  display_name?: string | null;
 }
 
 /** `POST /api/v1/admin/users` (strict-managed only). */
@@ -72,6 +74,17 @@ export interface AdminAuthConfig {
     clientId: string;
     redirectUri: string;
     authority: string;
+  };
+  /** `cognito-oauth` only; the client secret is never returned. */
+  cognito?: {
+    issuer: string;
+    domain: string;
+    clientId: string;
+    redirectUri: string;
+    logoutUri: string;
+    scopes: string;
+    identityProvider: string | null;
+    emailClaim: string;
   };
 }
 

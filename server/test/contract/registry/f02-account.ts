@@ -150,7 +150,7 @@ export const f02Account: ContractFamily = {
       body: { email: '@author.email', password: 'contract-world-v1-password' },
       expect: { status: 200 },
       read: {
-        sql: `SELECT id, email, role::text AS role, created_at
+        sql: `SELECT id, email, role::text AS role, created_at, display_name
                 FROM users WHERE id = $1`,
         args: ['@author.id'],
         shape: 'object',
@@ -159,6 +159,7 @@ export const f02Account: ContractFamily = {
           email: 'email',
           role: 'role',
           created_at: { col: 'created_at', as: 'iso' },
+          display_name: 'display_name',
         },
         strict: true,
         ignore: ['env_name'],
@@ -186,7 +187,7 @@ export const f02Account: ContractFamily = {
       actor: 'owner',
       expect: { status: 200 },
       read: {
-        sql: `SELECT id, email, role::text AS role, created_at
+        sql: `SELECT id, email, role::text AS role, created_at, display_name
                 FROM users WHERE id = $1`,
         args: ['@owner.id'],
         shape: 'object',
@@ -195,6 +196,7 @@ export const f02Account: ContractFamily = {
           email: 'email',
           role: 'role',
           created_at: { col: 'created_at', as: 'iso' },
+          display_name: 'display_name',
         },
         strict: true,
         ignore: ['env_name'],

@@ -20,6 +20,8 @@ import {
   CardTitle,
 } from '../../ui/card';
 import { AzureSignInButton } from './AzureSignInButton';
+import { CognitoSignInButton } from './CognitoSignInButton';
+import { OAuthErrorBanner } from './OAuthErrorBanner';
 import {
   forgotPasswordLinkState,
   SMTP_NOT_CONFIGURED_HINT,
@@ -317,28 +319,11 @@ export function LoginPage() {
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-background">
-      {oauthError === 'tenant' && (
-        <div
-          className="text-sm text-destructive max-w-sm w-full text-center"
-          role="alert"
-        >
-          <p className="font-semibold">
-            Your organization is not allowed on this server
-          </p>
-          <p>
-            This Microsoft account belongs to a different organization than this
-            server. Contact your administrator.
-          </p>
-        </div>
-      )}
-      {oauthError != null && oauthError !== 'tenant' && (
-        <p
-          className="text-sm text-destructive max-w-sm w-full text-center"
-          role="alert"
-        >
-          Sign in with Microsoft failed. Please try again.
-        </p>
-      )}
+      <OAuthErrorBanner
+        oauthError={oauthError}
+        config={config}
+        configLoading={isLoading}
+      />
       {isLoading && <Loader2 className="animate-spin size-6" />}
       {isError && <TemporaryIssueMessage />}
       {!isLoading && !isError && config?.mode === 'none' && <IdentifyForm />}
@@ -362,6 +347,19 @@ export function LoginPage() {
           </CardHeader>
           <CardContent>
             <AzureSignInButton />
+          </CardContent>
+        </Card>
+      )}
+      {!isLoading && !isError && config?.mode === 'cognito-oauth' && (
+        <Card className="w-full max-w-sm">
+          <CardHeader>
+            <CardTitle>Log in</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <CognitoSignInButton
+              signInUrl={config.cognito?.signInUrl ?? '/api/v1/auth/cognito'}
+              providerLabel={config.cognito?.providerLabel ?? 'AWS Cognito'}
+            />
           </CardContent>
         </Card>
       )}

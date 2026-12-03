@@ -27,7 +27,7 @@ Use this list before exposing an installation to anyone other than the local use
 
 | # | Item | Setting |
 |---|---|---|
-| 1 | Choose an authentication mode other than `none` | `AUTH_MODE=password`, `password-confirm`, `azure-oauth` or `strict-managed` |
+| 1 | Choose an authentication mode other than `none` | `AUTH_MODE=password`, `password-confirm`, `azure-oauth`, `strict-managed` or `cognito-oauth` |
 | 2 | Use strong, unique secrets | `POSTGRES_PASSWORD`; `SESSION_SECRET` is generated and stored in the database when unset (§3.5) — if you set it, use ≥ 32 random bytes |
 | 3 | Put a TLS-terminating reverse proxy in front of the app | `TRUST_PROXY=1` (or the proxy's IP) |
 | 4 | Set the public URL used in emailed links (Modes 2/3, `strict-managed`) | `PUBLIC_BASE_URL=https://<your-host>` — required in production (`strict-managed`: always) |
@@ -38,7 +38,7 @@ Use this list before exposing an installation to anyone other than the local use
 | 9 | Enforce a password policy (Modes 2/3, `strict-managed`) | `PASSWORD_POLICY=long` (default) |
 | 10 | Set data retention to your policy | `SESSION_RETENTION_DAYS` |
 | 11 | Restrict filesystem access to `$LOG_HUB_DATA_DIR` | Host permissions; include in backups |
-| 12 | Review admin accounts — the first registered user becomes admin (in `strict-managed`: the `ADMIN_CONTACT_EMAIL` account) | Admin panel → Users |
+| 12 | Review admin accounts — the first registered user becomes admin (in `strict-managed` and `cognito-oauth`: the `ADMIN_CONTACT_EMAIL` account) | Admin panel → Users |
 | 13 | Keep the image up to date | Re-run `install.sh` / `install.ps1` to pull the new release image; migrations run on startup |
 | 14 | Read the accepted risks | §11 Known limitations and accepted risks |
 
@@ -46,10 +46,11 @@ Use this list before exposing an installation to anyone other than the local use
 
 ### 3.1 Authentication modes (`AUTH_MODE`)
 
-The five modes (`none`, `password`, `password-confirm`, `azure-oauth`, `strict-managed`), what
-each is for, the default when `AUTH_MODE` is unset and why Mode 1 must stay on a loopback-only
-port are described in [Authentication modes](authentication-modes.md). The settings each mode needs are in §3.2–§3.4
-below.
+The six modes (`none`, `password`, `password-confirm`, `azure-oauth`, `strict-managed`,
+`cognito-oauth`), what each is for, the default when `AUTH_MODE` is unset and why Mode 1 must stay
+on a loopback-only port are described in [Authentication modes](authentication-modes.md). The
+settings each mode needs are in §3.2–§3.4 below; AWS Cognito is in §3.2a and, step by step, in
+[Authentication modes — AWS Cognito](authentication-modes.md#aws-cognito-cognito-oauth).
 
 ### 3.2 Azure Entra ID (Mode 4)
 
@@ -68,6 +69,29 @@ Required settings: `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`,
 - Store `AZURE_CLIENT_SECRET` in `.env` (or your secret store) only; rotate it before expiry.
 - Access control (who may sign in) is managed in Entra ID — e.g. by requiring user assignment for
   the enterprise application.
+
+### 3.2a AWS Cognito (`cognito-oauth`)
+
+Required settings: `COGNITO_ISSUER`, `COGNITO_DOMAIN`, `COGNITO_CLIENT_ID`,
+`COGNITO_CLIENT_SECRET`, `COGNITO_REDIRECT_URI`, `COGNITO_LOGOUT_URI` and `ADMIN_CONTACT_EMAIL`;
+optionally `COGNITO_SCOPES`, `COGNITO_IDENTITY_PROVIDER`, `COGNITO_EMAIL_CLAIM` and
+`ALLOWED_EMAIL_DOMAINS`.
+
+- Sign-in is the OIDC authorization code flow with PKCE, `state` and `nonce`. The ID token is
+  checked against the pool's published keys (RS256), its issuer (`COGNITO_ISSUER`), audience
+  (`COGNITO_CLIENT_ID`), expiry, `token_use = id` and the `nonce`; anything else is refused.
+  Cognito's tokens are discarded once the Log Hub session exists.
+- The URL settings must be `https` (`http` only for `localhost` / `127.0.0.1`); the server does
+  not start otherwise.
+- The callback URL registered on the app client is `https://<your-host>/api/v1/auth/cognito/callback`
+  and must match `COGNITO_REDIRECT_URI` exactly; the sign-out URL is `https://<your-host>/`.
+- Store `COGNITO_CLIENT_SECRET` in `.env` (or your secret store) only. It is never returned by any
+  API, including the admin pages.
+- Who may sign in is decided in Cognito (and the identity provider it federates). Set
+  `ALLOWED_EMAIL_DOMAINS` as a second gate: a sign-in from another domain is refused before any
+  account is created or used.
+- The admin is the `ADMIN_CONTACT_EMAIL` account, set on every start; the first user to sign in
+  is not made admin. Cognito accounts are matched by email — see §11.1.
 
 ### 3.3 Passwords (Modes 2 and 3, `strict-managed`)
 
@@ -129,7 +153,7 @@ Required settings: `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`,
 Settings: `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SECURE`,
 `ADMIN_CONTACT_EMAIL`. The rule depends on the auth mode:
 
-- **Modes 1 and 4** (`none`, `azure-oauth`) never use SMTP.
+- **Modes 1 and 4** (`none`, `azure-oauth`) and `cognito-oauth` never use SMTP.
 - **Mode 2** (`password`): SMTP is optional.
   - When `SMTP_HOST` is set, `SMTP_PORT` and `SMTP_FROM` are required (the server does not start
     without them). A relay that cannot be reached at startup only logs a warning; sending is retried
@@ -297,6 +321,7 @@ The web client loads no external resources (fonts, CDNs, analytics).
 | Destination | When | How to control |
 |---|---|---|
 | Azure Entra ID | `AUTH_MODE=azure-oauth` | Mode setting |
+| AWS Cognito user pool (`COGNITO_ISSUER` keys and discovery, `COGNITO_DOMAIN` token endpoint) | `AUTH_MODE=cognito-oauth`, on sign-in only (never at startup) | Mode setting |
 | SMTP relay | Mode 3 and `strict-managed` always (checked at startup); Mode 2 only when `SMTP_HOST` is set | SMTP settings (§3.4) |
 | `registry.npmjs.org` (HTTPS) | Periodic AI tool version check | `AI_TOOL_VERSION_CHECK_ENABLED=false` disables it |
 | `platform.claude.com` (HTTPS) | Daily model pricing fetch: reads Anthropic's public pricing page, at most once per 24 h cluster-wide | `MODEL_PRICING_FETCH_ENABLED=false` disables it |
@@ -394,7 +419,7 @@ A value that is not a positive integer falls back to the default.
 ## 7. Host, container and database
 
 - Restrict access to the installation directory: `.env` holds `POSTGRES_PASSWORD`,
-  `SESSION_SECRET` and, for Mode 4, `AZURE_CLIENT_SECRET`. Recommended: `chmod 600 .env`.
+  `SESSION_SECRET` and, for Mode 4 / `cognito-oauth`, `AZURE_CLIENT_SECRET` / `COGNITO_CLIENT_SECRET`. Recommended: `chmod 600 .env`.
 - Restrict `$LOG_HUB_DATA_DIR` (database files, upload queue, logs) to the Docker/service
   account.
 - Use a dedicated host or VM; keep Docker Engine and the host OS patched.
@@ -434,7 +459,7 @@ Protect backups with the same controls as the live data (§6.1) and apply the sa
 | `AUTH_MODE` | `password` (install kit ships `none`) | Authentication mode (§3.1). |
 | `SESSION_SECRET` | generated per install; when unset, generated and stored in the database | Signs session cookies (§3.5). Optional. |
 | `PUBLIC_BASE_URL` | unset (`http://localhost:5173` outside production) | Base of emailed links. Required in production for Modes 2/3, always for `strict-managed` (§3.4). |
-| `ALLOWED_EMAIL_DOMAINS` | unset (no restriction) | Mode 3 sign-up domain allow-list; in `strict-managed`, the domains an admin can create accounts for (§3.3). |
+| `ALLOWED_EMAIL_DOMAINS` | unset (no restriction) | Mode 3 sign-up domain allow-list; in `strict-managed`, the domains an admin can create accounts for (§3.3); in `cognito-oauth`, the domains whose sign-in is accepted (§3.2a). |
 | `AUTH_RATE_LIMIT_POINTS` | `5` (`0` disables) | Requests per window on sign-up, forgot, resend and reset (§3.3). |
 | `AUTH_RATE_LIMIT_WINDOW_SEC` | `900` | Rate-limit window (§3.3). |
 | `NODE_ENV` | `production` in the image and install kit | Enables the production startup checks. |
@@ -444,7 +469,8 @@ Protect backups with the same controls as the live data (§6.1) and apply the sa
 | `TRUST_PROXY` | `false` | Reverse-proxy trust (§4.1). |
 | `PASSWORD_POLICY` | `long` | Password strength (§3.3). |
 | `AZURE_*` | — | Mode 4 settings (§3.2). |
-| `SMTP_*`, `ADMIN_CONTACT_EMAIL` | — | Email settings (§3.4): required in Mode 3 and `strict-managed` (where `ADMIN_CONTACT_EMAIL` is also the first admin), optional in Mode 2 (no password reset without `SMTP_HOST`), unused in Modes 1/4. |
+| `COGNITO_*` | — | `cognito-oauth` settings (§3.2a). `COGNITO_CLIENT_SECRET` is a secret. |
+| `SMTP_*`, `ADMIN_CONTACT_EMAIL` | — | Email settings (§3.4): required in Mode 3 and `strict-managed` (where `ADMIN_CONTACT_EMAIL` is also the first admin), optional in Mode 2 (no password reset without `SMTP_HOST`), unused in Modes 1/4. `cognito-oauth` uses no SMTP but requires `ADMIN_CONTACT_EMAIL` as its admin account. |
 | `SESSION_RETENTION_DAYS` | `30` | Data retention (§6.2). |
 | `LOGS_MAX_BODY_MB` | `2500` | Maximum log upload request size (`POST /api/v2/logs`). |
 | `IMPORT_MAX_UPLOAD_BYTES`, `IMPORT_MAX_ENTRIES`, `IMPORT_MAX_UNCOMPRESSED_BYTES`, `IMPORT_MAX_ENTRY_BYTES` | 5 GiB, 20,000, 20 GiB, 400 MiB | Repository import limits (§6.4). |
@@ -465,7 +491,8 @@ what an administrator can do about it.
 | Risk | When it applies | What an admin can do |
 |---|---|---|
 | **Azure accounts are matched by email.** A user is identified by the token's `email` / `preferred_username` within your tenant. An Entra admin who sets another user's `mail` attribute, a guest account with an unverified email, or a re-used UPN can sign in as an existing Log Hub user. | Mode 4 | Restrict who may sign in (user assignment on the enterprise application); do not re-use UPNs; review guest accounts; restrict who can edit user attributes in Entra ID. |
-| **The first registered user becomes admin.** | Modes 2 and 3 on a fresh database (and the first identify in Mode 1); not `strict-managed`, where the admin is `ADMIN_CONTACT_EMAIL` | Register your own admin account before exposing the server; review **Admin panel → Users** afterwards. |
+| **Cognito accounts are matched by email.** A user is identified only by the email claim of the Cognito ID token (`COGNITO_EMAIL_CLAIM`, else `email`), not by the Cognito subject. Anyone who can make the user pool, or the identity provider it federates, issue a token with another person's email — a pool admin editing an attribute, a self-service sign-up with an unverified or writable email attribute, a re-used address — signs in as that Log Hub user, including the `ADMIN_CONTACT_EMAIL` admin. | `cognito-oauth` | Disable self sign-up on the pool, or make the email attribute verified and not writable by the app client; restrict who can edit user attributes in the pool and the federated provider; set `ALLOWED_EMAIL_DOMAINS`; review **Admin panel → Users**. |
+| **The first registered user becomes admin.** | Modes 2 and 3 on a fresh database (and the first identify in Mode 1); not `strict-managed` or `cognito-oauth`, where the admin is `ADMIN_CONTACT_EMAIL` | Register your own admin account before exposing the server; review **Admin panel → Users** afterwards. |
 | **CSRF protection is `SameSite=Lax` only** (§3.7). A sibling subdomain, or a browser without `SameSite` support, can make cross-site requests that carry the session cookie. | All modes with a browser session | Host Log Hub where every sibling subdomain is trusted (or on its own domain); require current browsers. |
 | **No rate limits on log ingestion and the hook API-key routes**; the auth rate limits (§3.3) and the login delay are counted per worker process (the `strict-managed` email limits are not: they are counted in the database), so the effective limit is about N × the setting with N workers. | All modes; multi-worker servers | Rate-limit at the reverse proxy; revoke abused API keys; lower `AUTH_RATE_LIMIT_POINTS` to compensate for the worker count. |
 | **Known insecure secrets only produce a warning.** The server starts with a well-known `SESSION_SECRET` or database password and logs `security: known insecure … in use`. | Modes 2, 3 and 4 | Check the startup log; set unique values (or leave `SESSION_SECRET` unset so one is generated). |

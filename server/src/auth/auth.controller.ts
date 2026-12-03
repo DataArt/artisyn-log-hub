@@ -22,6 +22,10 @@ import {
 import { AuthService } from './auth.service';
 import { resolveAzureAuthority } from './azure/azure-authority';
 import { AzureAuthService } from './azure/azure-auth.service';
+import {
+  COGNITO_SIGN_IN_PATH,
+  resolveCognitoSettings,
+} from './cognito/cognito-config';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { ConfirmEmailDto } from './dto/confirm-email.dto';
 import { DeleteAccountDto } from './dto/delete-account.dto';
@@ -59,6 +63,8 @@ export class AuthController {
     const response: {
       mode: string | undefined;
       azure?: { authority: string; clientId: string; redirectUri: string };
+      /** `cognito-oauth`: where the button and logout go; never the secret. */
+      cognito?: { signInUrl: string; logoutUrl: string; providerLabel: string };
       adminContactEmail?: string;
       passwordResetAvailable?: boolean;
       /** Password modes: the policy rule ("must be …"), shown before submit. */
@@ -78,6 +84,14 @@ export class AuthController {
         authority: resolveAzureAuthority(this.configService),
         clientId: this.configService.get<string>('AZURE_CLIENT_ID', ''),
         redirectUri: this.configService.get<string>('AZURE_REDIRECT_URI', ''),
+      };
+    }
+    if (mode === 'cognito-oauth') {
+      const cognito = resolveCognitoSettings(this.configService);
+      response.cognito = {
+        signInUrl: COGNITO_SIGN_IN_PATH,
+        logoutUrl: cognito.logoutUrl,
+        providerLabel: cognito.providerLabel,
       };
     }
     if (mode === 'strict-managed') {
@@ -181,6 +195,7 @@ export class AuthController {
       email: string;
       role: 'admin' | 'user';
       createdAt: Date;
+      displayName: string | null;
     };
     await new Promise<void>((resolve, reject) =>
       req.logIn(user, (err) => (err ? reject(err as Error) : resolve())),
@@ -324,6 +339,7 @@ export class AuthController {
       email: string;
       role: 'admin' | 'user';
       createdAt: Date;
+      displayName: string | null;
     };
     return this.authService.generatePublicProfile(user);
   }

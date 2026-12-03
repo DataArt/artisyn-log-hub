@@ -1,10 +1,10 @@
 ---
 type: "Overview"
 title: "Authorization and Authentication"
-description: "The five configurable auth modes (incl. strict-managed admin-provisioned accounts), their env vars, per-mode route gating, the auth security hardening (TRUST_PROXY, brute-force login delay, self-service password change and account deletion), how Mode 1's localhost gate works inside a container, and the per-team access modes that decide whose sessions and prompts a caller may read."
+description: "The six configurable auth modes (incl. strict-managed admin-provisioned accounts and cognito-oauth AWS Cognito OIDC sign-in), their env vars, per-mode route gating, the auth security hardening (TRUST_PROXY, brute-force login delay, self-service password change and account deletion), how Mode 1's localhost gate works inside a container, and the per-team access modes that decide whose sessions and prompts a caller may read."
 tags:
   - auth
-generated: { by: "human:denistsyplakov", at: "2026-11-19T00:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-03T00:00:00+04:00" }
 ---
 
 # Authorization and Authentication
@@ -17,10 +17,10 @@ generated: { by: "human:denistsyplakov", at: "2026-11-19T00:00:00+04:00" }
   (2c2b2d2; [The admin role grants no data access](#the-admin-role-grants-no-data-access)).
 
 Authentication is server-side session-based (`express-session` + `connect-pg-simple`, `auth_sessions`
-table), unchanged across all five modes — `SessionAuthGuard`/`SessionSerializer` don't vary by mode. What varies is
+table), unchanged across all six modes — `SessionAuthGuard`/`SessionSerializer` don't vary by mode. What varies is
 **how a session gets established in the first place**, controlled by a single env var:
 
-## `AUTH_MODE` — one of five mutually exclusive modes
+## `AUTH_MODE` — one of six mutually exclusive modes
 
 | Value              | Mode                                     | How a session is established                                                                               |
 |--------------------|------------------------------------------|------------------------------------------------------------------------------------------------------------|
@@ -29,11 +29,13 @@ table), unchanged across all five modes — `SessionAuthGuard`/`SessionSerialize
 | `password-confirm` | Mode 3 — email + password + confirmation | Like Mode 2, but the account is unusable until the emailed confirmation link is clicked                    |
 | `azure-oauth`      | Mode 4 — Azure Entra ID (OAuth/OIDC)     | `GET /api/v1/auth/azure` → Microsoft → `GET /api/auth/callback`, via `@azure/msal-node`                    |
 | `strict-managed`   | Strict managed (admin-provisioned users) | Email + password login, **no self sign-up**: only an admin creates accounts, each gets an emailed set-password link; the first admin is bootstrapped from `ADMIN_CONTACT_EMAIL` (see [Strict-managed mode](#strict-managed-mode-admin-provisioned-accounts)) |
+| `cognito-oauth`    | AWS Cognito (OIDC)                       | `GET /api/v1/auth/cognito` → Cognito hosted UI (optionally straight to a federated IdP) → `GET /api/v1/auth/cognito/callback`, code + PKCE, ID token verified with `jose`; the admin is bootstrapped from `ADMIN_CONTACT_EMAIL` (see [Cognito mode](#cognito-mode-aws-cognito-oidc)) |
 
-The admin Auth tab labels `strict-managed` "Strict managed — admin-created accounts only (Mode 5)".
+The admin Auth tab labels `strict-managed` "Strict managed — admin-created accounts only (Mode 5)" and
+`cognito-oauth` "AWS Cognito (OIDC)".
 
 Validated fail-fast at startup (`server/src/auth/config/auth-startup-validation.ts`, called from
-`app.module.ts`) — the server refuses to start with an unrecognized `AUTH_MODE` (the error lists all five values), or
+`app.module.ts`) — the server refuses to start with an unrecognized `AUTH_MODE` (the error lists all six values), or
 with the active mode's own required config missing (e.g. `AZURE_CLIENT_SECRET` for Mode 4,
 `ADMIN_CONTACT_EMAIL`/`SMTP_HOST`/`SMTP_PORT`/`SMTP_FROM` for Mode 3 and strict-managed). Further startup rules:
 
@@ -41,12 +43,16 @@ with the active mode's own required config missing (e.g. `AZURE_CLIENT_SECRET` f
   required and an absolute `http(s)` URL **regardless of `NODE_ENV`** — every way in is an emailed link — then
   `ALLOWED_EMAIL_DOMAINS` parsed, `ADMIN_CONTACT_EMAIL` required and a valid email, then `validateSmtpBlock()`. Same order
   as Mode 3. See [auth-startup-config](algorithms/auth-startup-config.md).
+- **cognito-oauth** (`validateModeCognito()`, exported for its bootstrap too): the six `COGNITO_*` URLs/ids and
+  `ADMIN_CONTACT_EMAIL` required; URL vars absolute `https` (`http` only for `localhost`/`127.0.0.1`);
+  `COGNITO_SCOPES` / `COGNITO_EMAIL_CLAIM` refused when set but blank; scopes must contain `openid`; with
+  `ALLOWED_EMAIL_DOMAINS` set the admin's domain must be in it. No SMTP. See [Cognito mode](#cognito-mode-aws-cognito-oidc).
 - **Modes 2 and 3 in production** (`isProduction()` = `NODE_ENV === 'production'`, `server/src/common/runtime-env.ts`;
   set by the Dockerfile runtime stage and the release bundle `.env`, never by dev/e2e) require `PUBLIC_BASE_URL` to be
   an absolute `http(s)` URL (`validateMode2` / `validateMode3`). Outside production it is optional.
 - **Mode 3** also validates `ALLOWED_EMAIL_DOMAINS` (see the allow-list section below).
 - **Mode 4** requires `AZURE_TENANT_ID` to be a tenant GUID (see the Azure tenant section below). **Mode 1 requires no config at all** — no
-fixed/env-configured identity exists in this mode; Modes 1 and 4 never use SMTP (no transporter, no connection).
+fixed/env-configured identity exists in this mode; Modes 1 and 4 and `cognito-oauth` never use SMTP (no transporter, no connection).
 
 **SMTP per mode.** The `SMTP_*` block (`SMTP_HOST`/`SMTP_PORT`/`SMTP_FROM`, port an integer 1–65535) is checked by one
 shared `validateSmtpBlock()` in `auth-startup-validation.ts`:
@@ -169,6 +175,61 @@ whenever the response carries `email_delivery`. Covered by the mode-B auth scena
   unknown email returns the existing 404 `user_not_registered` instead of auto-provisioning an account — only admins
   create accounts. Both `TeamMembersTab.tsx` and `TeamInvitationsTab.tsx` show a refusal instead of the "add them
   anyway" offer (`useNoAccountInvite()`, worded for an admin or a plain member).
+
+## Cognito mode (AWS Cognito OIDC)
+
+`AUTH_MODE=cognito-oauth` signs people in through an AWS Cognito user pool (OIDC authorization code + PKCE), a sibling
+of Mode 4 rather than a generic OIDC layer over it (Mode 4 uses MSAL). Code: `server/src/auth/cognito/`. Covered end
+to end by scenario `S-AUTH-10` on stand mode E (`tests/scenarios/auth/s-auth-10.spec.ts`), against the in-process mock
+OIDC provider `tests/scenarios/helpers/mock-oidc.ts`. User setup: `user-docs/authentication-modes.md` § AWS Cognito.
+
+- **Env.** Required: `COGNITO_ISSUER` (`https://cognito-idp.<region>.amazonaws.com/<pool-id>`), `COGNITO_DOMAIN`
+  (hosted UI), `COGNITO_CLIENT_ID`, `COGNITO_CLIENT_SECRET`, `COGNITO_REDIRECT_URI`, `COGNITO_LOGOUT_URI`,
+  `ADMIN_CONTACT_EMAIL`. Optional: `COGNITO_SCOPES` (default `openid email profile`), `COGNITO_IDENTITY_PROVIDER`
+  (sent as `identity_provider`, skips the Cognito chooser; also the button label, else `AWS Cognito`),
+  `COGNITO_EMAIL_CLAIM` (default `custom:user.mail`), `ALLOWED_EMAIL_DOMAINS`. `resolveCognitoSettings()`
+  (`cognito-config.ts`) is the single source of every derived URL (authorize, token, discovery, logout) — the Cognito
+  twin of `resolveAzureAuthority()`.
+- **Routes.** `GET /api/v1/auth/cognito` and `GET /api/v1/auth/cognito/callback` (`cognito.controller.ts`), public,
+  `@AllowedAuthModes('cognito-oauth')` (404 elsewhere). The start route stores `cognitoState`, `cognitoNonce` and the
+  PKCE verifier in the session, **saves the session before redirecting** (a provider that answers at once would
+  otherwise beat the store write) and 302s to `<COGNITO_DOMAIN>/oauth2/authorize`. The callback deletes the three
+  values (single use), exchanges the code with `client_secret_basic` + verifier, verifies the ID token and sets up the
+  session; it never calls userInfo and keeps no Cognito token. Failures 302 to `/#/login?oauthError=<code>` with
+  `state | token | email | domain | provider`; only `email` and `domain` have their own text on the login page
+  (`OAuthErrorBanner.tsx`), the detail is logged with the email masked.
+- **Token checks** (`CognitoAuthService`, `jose@6`): `RS256`, `issuer = COGNITO_ISSUER`, `audience =
+  COGNITO_CLIENT_ID`, `clockTolerance: 60`, then `token_use === 'id'` and `nonce` equal to the session value. Discovery
+  and the remote JWKS are fetched lazily on the first sign-in and cached per process (`AuthModule` builds every
+  service in every mode, and startup must never call Cognito); `jose` refetches the JWKS on an unknown `kid`. `jose@6`
+  is ESM-only: the server's base jest config has `transformIgnorePatterns: ["/node_modules/(?!jose/)"]`.
+- **Identity** (`cognito-claims.ts`). Email = the `COGNITO_EMAIL_CLAIM` claim, else `email`, trimmed + lower-cased,
+  must look like an email, else `oauthError=email`; `cognito:username` is never used. Then the domain allow-list is
+  checked with the non-throwing `isEmailDomainAllowed()` **before** `findOrCreateAutoProvisioned`, for new and existing
+  users alike (`oauthError=domain`, no row created). `findOrCreateAutoProvisioned` never assigns `admin` in this mode
+  (the first-user rule stays for Modes 1/4). Then `acceptGrantedInvitations`, as in Mode 4.
+- **Display name.** `custom:user.givenname` + `' '` + `custom:user.surname` (empty parts dropped), else `name`;
+  written to `users.display_name` by `UsersService.updateDisplayName()` when non-empty and different — an empty
+  result never clears a stored name. Only this mode writes the column (see [Cross-mode account identity](#cross-mode-account-identity)).
+- **First admin — bootstrap at startup.** `initializeDatabase({ bootstrapAdmin: true })` runs
+  `bootstrapCognitoAdmin()` (`server/src/database/bootstrap-cognito-admin.ts`) under the migration advisory lock when
+  `AUTH_MODE === 'cognito-oauth'`, after calling `validateModeCognito()` itself. It runs the account core shared with
+  strict-managed, `ensureContactAdmin()` (`server/src/database/ensure-contact-admin.ts`, inside the caller's
+  transaction): admin → `kept`; non-admin → `promoted` (role admin, password and confirmation cleared, outstanding
+  password links voided, sessions and API keys deleted, warning logged); none → `inserted` password-less admin. No
+  token, no email, no SMTP — the owner just signs in through Cognito. It runs on **every** start.
+- **Config responses.** `GET /api/v1/auth/config` adds `cognito: { signInUrl, logoutUrl, providerLabel }` (`logoutUrl`
+  = `<COGNITO_DOMAIN>/logout?client_id=…&logout_uri=…`); the client posts `logout` and then navigates there
+  (`client/src/viewer/lib/sso-logout.ts`). The admin Auth tab gets `cognito: { issuer, domain, clientId,
+  redirectUri, logoutUri, scopes, identityProvider, emailClaim }`. `COGNITO_CLIENT_SECRET` is never returned
+  (S-AUTH-07 lists it in `knownSecrets()`).
+- **Off in this mode.** Sign-up, confirm/resend, login, forgot/reset/change password, the admin pending-registration
+  routes and `reset-password-link` (404, following the strict-managed precedent rather than Azure parity). Team
+  force-invite behaves as in Mode 4.
+- **Work Hub** accepts the same `COGNITO_*` startup rules (shared rows in `auth-startup-config.json`) and then refuses
+  the mode: `AUTH_MODE=cognito-oauth is not supported by Work Hub yet; use one of …`
+  (`work-hub/server/src/auth/startup.rs`), as for strict-managed.
+- **Accepted risk.** Accounts are matched by email (`security-hardening.md` §11.1), as in Mode 4.
 
 ## `TRUST_PROXY` — running behind a reverse proxy
 
@@ -451,9 +512,11 @@ sharing the same cooldown as the user-facing resend endpoint.
 
 ## Cross-mode account identity
 
-`users.email` (unique) is the stable identity key across all five modes — switching `AUTH_MODE` never requires a data
-migration. `users.password_hash` is nullable (`NULL` = no local credentials, used by Mode 1/4 auto-provisioned
-accounts); `AuthService.validateUser()` short-circuits on a null hash rather than crashing. An account created under
+`users.email` (unique) is the stable identity key across all six modes — switching `AUTH_MODE` never requires a data
+migration. `users.password_hash` is nullable (`NULL` = no local credentials, used by Mode 1/4 and `cognito-oauth`
+auto-provisioned accounts); `users.display_name` (nullable `text`, migration 0100) is written only by Cognito sign-in
+and returned as `display_name` by `generatePublicProfile` (`/auth/me` etc.) and the admin users list — the client
+shows `display_name ?? email`, so every other mode looks unchanged; `AuthService.validateUser()` short-circuits on a null hash rather than crashing. An account created under
 Mode 2/3 logs in via Mode 4 OAuth by matching email (case-insensitive); switching back from Mode 4 to Mode 2/3, the
 account can regain password access via
 `forgot-password`/`reset-password` (not gated on `password_hash` being non-null).

@@ -1010,6 +1010,16 @@
         "7f641aa329281dc59623bbf89a4e7eacc1a5c9275c3d2b819aa92c827b5c6884",
         "81d6002ea879944c18b89c528d3f343b608dfe0a4c11b2f7df86dc45eb4cb015"
       ]
+    },
+    {
+      "idx": 100,
+      "tag": "0100_users_display_name",
+      "when": 1792627560000,
+      "sha256": "36a8868c5dae4ed42c9692adc8d8a40b5bf9b2a13fc52a1ab890ce5038d5ba53",
+      "acceptedHashes": [
+        "31e176e418159826bd8259fc50dc6eaaf47b3cf3aed2eebf3e8756d8b671ed7f",
+        "36a8868c5dae4ed42c9692adc8d8a40b5bf9b2a13fc52a1ab890ce5038d5ba53"
+      ]
     }
   ]
 }
