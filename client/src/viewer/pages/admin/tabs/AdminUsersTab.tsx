@@ -179,6 +179,12 @@ export function AdminUsersTab() {
     },
   });
 
+  // Names come only from an identity provider (cognito-oauth). Other modes keep today's columns,
+  // unless rows still carry a name from an earlier cognito-oauth period.
+  const showNameColumn =
+    authConfig?.mode === 'cognito-oauth' ||
+    (users ?? []).some((u) => u.display_name != null && u.display_name !== '');
+
   const columns: ColumnDef<AdminUser, unknown>[] = [
     {
       id: 'email',
@@ -186,6 +192,16 @@ export function AdminUsersTab() {
       header: 'Email',
       enableGlobalFilter: true,
     },
+    ...(showNameColumn
+      ? [
+          {
+            id: 'displayName',
+            header: 'Name',
+            accessorFn: (r) => r.display_name ?? '',
+            enableGlobalFilter: true,
+          } satisfies ColumnDef<AdminUser, unknown>,
+        ]
+      : []),
     {
       id: 'role',
       accessorKey: 'role',

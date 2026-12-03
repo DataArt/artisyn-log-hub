@@ -234,8 +234,9 @@ pub async fn config(State(st): State<AppState>) -> Json<Value> {
             // false in `password` without SMTP_HOST: the client disables "Forgot password?".
             body["passwordResetAvailable"] = json!(st.mailer.is_configured());
         }
-        // StrictManaged never reaches a running server: AuthSettings::from_env refuses it.
-        AuthMode::None | AuthMode::StrictManaged => {}
+        // StrictManaged and CognitoOauth never reach a running server: AuthSettings::from_env
+        // refuses them.
+        AuthMode::None | AuthMode::StrictManaged | AuthMode::CognitoOauth => {}
     }
     Json(body)
 }

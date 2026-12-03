@@ -1,0 +1,9 @@
+# secrets and AWS resource ids written by provision.js
+.env
+state.json
+# run artefacts (stand log, failure screenshots)
+out/
+# runtime garbage
+*.log
+.cache/
+node_modules/

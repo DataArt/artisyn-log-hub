@@ -1,5 +1,8 @@
 import { isEmail } from 'class-validator';
-import { isAbsoluteHttpUrl } from '../../common/public-base-url';
+import {
+  isAbsoluteHttpUrl,
+  isHttpsOrLoopbackHttpUrl,
+} from '../../common/public-base-url';
 import { isProduction } from '../../common/runtime-env';
 import { parseAllowedEmailDomains } from './allowed-email-domains';
 
@@ -17,6 +20,7 @@ const VALID_AUTH_MODES = [
   'password-confirm',
   'azure-oauth',
   'strict-managed',
+  'cognito-oauth',
 ] as const;
 type AuthMode = (typeof VALID_AUTH_MODES)[number];
 
@@ -207,6 +211,91 @@ export function validateModeStrictManaged(): void {
   validateSmtpBlock();
 }
 
+/** Cognito variables that must be set, in the order they are checked. */
+const COGNITO_REQUIRED = [
+  'COGNITO_ISSUER',
+  'COGNITO_DOMAIN',
+  'COGNITO_CLIENT_ID',
+  'COGNITO_CLIENT_SECRET',
+  'COGNITO_REDIRECT_URI',
+  'COGNITO_LOGOUT_URI',
+] as const;
+
+/** Cognito URL variables, in the order they are checked. */
+const COGNITO_URLS = [
+  'COGNITO_ISSUER',
+  'COGNITO_DOMAIN',
+  'COGNITO_REDIRECT_URI',
+  'COGNITO_LOGOUT_URI',
+] as const;
+
+/** Refuses an optional variable that is set but empty or whitespace-only (unset = default). */
+function refuseSetButBlank(name: string): void {
+  const value = process.env[name];
+  if (value !== undefined && value.trim() === '') {
+    throw new Error(
+      `${name} environment variable must not be set to an empty or blank value (unset it to use the default)`,
+    );
+  }
+}
+
+/**
+ * Sign-in via AWS Cognito (OIDC). No SMTP and no PUBLIC_BASE_URL: nothing is
+ * emailed. ADMIN_CONTACT_EMAIL names the first admin, created at startup, so it
+ * is required and, when ALLOWED_EMAIL_DOMAINS is set, must be in that list (the
+ * list is enforced at every Cognito sign-in in this mode). Exported for the
+ * Cognito admin bootstrap, which runs in `initializeDatabase()` before the
+ * app's own validation.
+ */
+export function validateModeCognito(): void {
+  for (const name of COGNITO_REQUIRED) {
+    requireNonEmpty(name, process.env[name]);
+  }
+
+  const adminEmail = process.env.ADMIN_CONTACT_EMAIL;
+  if (!adminEmail || adminEmail.trim() === '') {
+    throw new Error(
+      'ADMIN_CONTACT_EMAIL environment variable is required for AUTH_MODE=cognito-oauth',
+    );
+  }
+  if (!isEmail(adminEmail)) {
+    throw new Error(
+      `ADMIN_CONTACT_EMAIL environment variable must be a valid email address, got: ${adminEmail}`,
+    );
+  }
+
+  for (const name of COGNITO_URLS) {
+    const value = (process.env[name] ?? '').trim();
+    if (!isHttpsOrLoopbackHttpUrl(value)) {
+      throw new Error(
+        `${name} environment variable must be an absolute https URL (http only for localhost or 127.0.0.1), got: ${value}`,
+      );
+    }
+  }
+
+  refuseSetButBlank('COGNITO_SCOPES');
+  refuseSetButBlank('COGNITO_EMAIL_CLAIM');
+  const scopes = process.env.COGNITO_SCOPES;
+  if (scopes !== undefined && !scopes.trim().split(/\s+/).includes('openid')) {
+    throw new Error(
+      `COGNITO_SCOPES environment variable must include openid, got: ${scopes}`,
+    );
+  }
+
+  // Throws on a malformed list; the parsed value is re-read at every sign-in.
+  const allowed = parseAllowedEmailDomains(process.env.ALLOWED_EMAIL_DOMAINS);
+  if (allowed.length > 0) {
+    const domain = adminEmail
+      .slice(adminEmail.lastIndexOf('@') + 1)
+      .toLowerCase();
+    if (!allowed.includes(domain)) {
+      throw new Error(
+        `ADMIN_CONTACT_EMAIL domain must be in ALLOWED_EMAIL_DOMAINS for AUTH_MODE=cognito-oauth (the first admin could not sign in), got: ${domain}`,
+      );
+    }
+  }
+}
+
 function validatePasswordPolicy(): void {
   const policy = process.env.PASSWORD_POLICY;
   if (!policy || policy.trim() === '') {
@@ -258,6 +347,9 @@ export function validateAuthStartupConfig(): void {
       break;
     case 'strict-managed':
       validateModeStrictManaged();
+      break;
+    case 'cognito-oauth':
+      validateModeCognito();
       break;
   }
 

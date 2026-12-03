@@ -25,6 +25,7 @@ import type { EmailDelivery } from '../mail/mail.service';
 import { getEmailLinkBaseUrl } from '../common/public-base-url';
 import { maskEmail } from '../common/mask-email';
 import { AuthService } from '../auth/auth.service';
+import { resolveCognitoSettings } from '../auth/cognito/cognito-config';
 import { EmailConfirmationTokensService } from '../auth/email-confirmation-tokens.service';
 import { EmailSendRateLimitService } from '../auth/email-send-rate-limit.service';
 import { TooManyRequestsException } from '../auth/exceptions/too-many-requests.exception';
@@ -64,6 +65,17 @@ export interface AdminAuthConfig {
     clientId: string;
     redirectUri: string;
     authority: string;
+  };
+  /** `cognito-oauth` only; `COGNITO_CLIENT_SECRET` is never returned. */
+  cognito?: {
+    issuer: string;
+    domain: string;
+    clientId: string;
+    redirectUri: string;
+    logoutUri: string;
+    scopes: string;
+    identityProvider: string | null;
+    emailClaim: string;
   };
 }
 
@@ -123,6 +135,8 @@ export interface UserRow {
   imported: boolean;
   /** When the latest still-working admin-issued set-password link was created (resend cooldown), or null. */
   passwordLinkSentAt: Date | null;
+  /** Display name from the identity provider (cognito-oauth), or null. */
+  display_name: string | null;
 }
 
 /** `POST /api/v1/admin/users` response (auth mode `strict-managed`). */
@@ -444,6 +458,19 @@ export class AdminService {
           'AZURE_AUTHORITY',
           `https://login.microsoftonline.com/${tenantId}/v2.0`,
         ),
+      };
+    }
+    if (mode === 'cognito-oauth') {
+      const cognito = resolveCognitoSettings(this.configService);
+      response.cognito = {
+        issuer: cognito.issuer,
+        domain: cognito.domain,
+        clientId: cognito.clientId,
+        redirectUri: cognito.redirectUri,
+        logoutUri: cognito.logoutUri,
+        scopes: cognito.scopes,
+        identityProvider: cognito.identityProvider,
+        emailClaim: cognito.emailClaim,
       };
     }
     return response;
@@ -794,6 +821,7 @@ export class AdminService {
         email: users.email,
         role: users.role,
         createdAt: users.createdAt,
+        displayName: users.displayName,
         teamCount: countDistinct(teamMembers.teamId),
         lastActivity: max(logs.endTime),
         passwordSet: sql<boolean>`(${users.passwordHash} IS NOT NULL AND ${users.passwordHash} <> ${PLACEHOLDER_IMPORT_USER_PASSWORD_HASH})`,
@@ -820,6 +848,7 @@ export class AdminService {
       passwordSet: r.passwordSet === true,
       imported: r.imported === true,
       passwordLinkSentAt: r.passwordLinkSentAt,
+      display_name: r.displayName,
     }));
   }
 }

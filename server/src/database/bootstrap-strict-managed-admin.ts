@@ -11,6 +11,7 @@ import { maskEmail } from '../common/mask-email';
 import { getPublicBaseUrl } from '../common/public-base-url';
 import { bootstrapAdminEmail } from '../mail/password-link-emails';
 import { createSmtpTransport } from '../mail/smtp-transport';
+import { ensureContactAdmin } from './ensure-contact-admin';
 
 const CONTEXT = 'StrictManagedBootstrap';
 
@@ -47,60 +48,25 @@ export async function bootstrapStrictManagedAdmin(
   // 2. Look the address up inside the transaction.
   await client.query('BEGIN');
   try {
-    const found = await client.query<{ id: number; role: string }>(
-      'SELECT id, role FROM users WHERE lower(email) = $1',
-      [email],
-    );
-
     // 3. Existing admin: nothing to do, no email.
-    const existing = found.rows[0];
-    if (existing?.role === 'admin') {
-      await client.query('COMMIT');
-      return;
-    }
-
     // 4. Existing non-admin account (left over from an earlier auth mode,
     //    where anyone could have signed up with this address): it becomes
     //    the admin only through the mailbox. Its password, confirmation,
-    //    outstanding links and sessions are cleared, then it gets the same
-    //    set-password email as a new admin.
+    //    outstanding links, sessions and API keys are cleared, then it gets
+    //    the same set-password email as a new admin.
     //    No account: password-less admin. Either way a 24 h set token follows.
-    let userId: number;
+    //    The account part is shared with cognito-oauth: ensure-contact-admin.ts.
+    const { outcome, userId } = await ensureContactAdmin(client, email);
+    if (outcome === 'kept') {
+      await client.query('COMMIT');
+      return;
+    }
+    const existing = outcome === 'promoted';
     if (existing) {
-      userId = existing.id;
-      await client.query(
-        "UPDATE users SET role = 'admin', password_hash = NULL, email_confirmed_at = NULL WHERE id = $1",
-        [userId],
-      );
-      await client.query(
-        'UPDATE password_reset_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL',
-        [userId],
-      );
-      // auth_sessions is created by connect-pg-simple on first use, so it
-      // can be missing; sess->passport->user holds the id as text.
-      const store = await client.query<{ exists: boolean }>(
-        "SELECT to_regclass('auth_sessions') IS NOT NULL AS exists",
-      );
-      if (store.rows[0]?.exists) {
-        await client.query(
-          "DELETE FROM auth_sessions WHERE (sess -> 'passport' ->> 'user') = $1",
-          [String(userId)],
-        );
-      }
-      // Its API keys too: whoever made them is not known to own the mailbox,
-      // and a key acts as the account (now an admin) on the hook routes.
-      // Runs before the app starts, so no worker holds a cached key yet.
-      await client.query('DELETE FROM api_keys WHERE user_id = $1', [userId]);
       logger.warn(
         `Strict-managed bootstrap: the existing account ${masked} becomes the admin; its password, sessions and API keys were cleared and a set-password link is emailed`,
         CONTEXT,
       );
-    } else {
-      const inserted = await client.query<{ id: number }>(
-        "INSERT INTO users (email, password_hash, role) VALUES ($1, NULL, 'admin') RETURNING id",
-        [email],
-      );
-      userId = inserted.rows[0].id;
     }
     const token = generateResetToken();
     await client.query(

@@ -14,7 +14,12 @@ The main settings are below. The full list, with the security relevance of each 
 | `PASSWORD_POLICY` | `long` | Password strength in Modes 2/3 and `strict-managed`: `any`, `mid` or `long`. |
 | `SESSION_SECRET` | generated | Optional. Generated and stored in the database when unset. |
 | `PUBLIC_BASE_URL` | — | Externally reachable URL, used for the links in emails. Required in production for Modes 2/3, and always for `strict-managed`. |
-| `ALLOWED_EMAIL_DOMAINS` | any | Mode 3 sign-up allow-list, comma-separated domains. In `strict-managed`, the domains an admin can create accounts for. |
+| `ALLOWED_EMAIL_DOMAINS` | any | Mode 3 sign-up allow-list, comma-separated domains. In `strict-managed`, the domains an admin can create accounts for. In `cognito-oauth`, the domains whose sign-in is accepted. |
+| `ADMIN_CONTACT_EMAIL` | — | Required for Mode 3, `strict-managed` and `cognito-oauth`. In the last two it is the admin account. |
+| `COGNITO_ISSUER`, `COGNITO_DOMAIN`, `COGNITO_CLIENT_ID`, `COGNITO_CLIENT_SECRET`, `COGNITO_REDIRECT_URI`, `COGNITO_LOGOUT_URI` | — | **Required for `cognito-oauth`.** The Cognito user pool, its domain and app client, and the callback (`<base>/api/v1/auth/cognito/callback`) and sign-out (`<base>/`) URLs registered on it. |
+| `COGNITO_SCOPES` | `openid email profile` | `cognito-oauth` only. Must include `openid`. |
+| `COGNITO_IDENTITY_PROVIDER` | none | `cognito-oauth` only. Federated provider sent as `identity_provider`; also the login button label. |
+| `COGNITO_EMAIL_CLAIM` | `custom:user.mail` | `cognito-oauth` only. Token claim holding the email; `email` is the fallback. |
 | `COOKIE_SECURE` | `true` | Set `false` when served over plain HTTP. |
 | `TRUST_PROXY` | `false` | Set when running behind a reverse proxy. When enabled it overrides `COOKIE_SECURE`. |
 | `SESSION_RETENTION_DAYS` | `30` | Sessions older than this are deleted. |
@@ -35,7 +40,9 @@ The main settings are below. The full list, with the security relevance of each 
 Mode-specific settings (SMTP for Modes 2/3 and `strict-managed`, `AZURE_*` for Mode 4) are
 described in [Security Hardening & Configuration](security-hardening.md) §3.2–§3.4. What
 `strict-managed` needs (`ADMIN_CONTACT_EMAIL` is also its first admin) is in
-[Authentication modes](authentication-modes.md#strict-managed-admin-provisioned-users).
+[Authentication modes](authentication-modes.md#strict-managed-admin-provisioned-users); the
+`cognito-oauth` setup, step by step, in
+[Authentication modes — AWS Cognito](authentication-modes.md#aws-cognito-cognito-oauth).
 
 ## Budget threshold job
 
@@ -49,7 +56,7 @@ Notices always appear in the app (the bell and the banner). **Emails** are sent 
 mail service is configured — the same SMTP settings that Modes 2/3 use for sign-up and password
 reset (`SMTP_HOST` and the rest, see the link above); there is no separate mail setup for
 budgets. The mail service is used only in Modes 2/3 and `strict-managed` (`AUTH_MODE`
-`password`, `password-confirm` or `strict-managed`) with `SMTP_HOST` set. In Mode 1 (`none`), Mode 4 (Entra ID) and Mode 2
+`password`, `password-confirm` or `strict-managed`) with `SMTP_HOST` set. In Mode 1 (`none`), Mode 4 (Entra ID), `cognito-oauth` and Mode 2
 without SMTP, notices are in-app only and the budget event log records *Email skipped*. The link in the email is built from
 `PUBLIC_BASE_URL`; without it the email is sent without a link.
 

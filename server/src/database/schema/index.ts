@@ -68,6 +68,8 @@ export const users = pgTable('users', {
     .notNull()
     .defaultNow(),
   emailConfirmedAt: timestamp('email_confirmed_at', { withTimezone: true }),
+  /** Display name from the identity provider (cognito-oauth sign-in); NULL = none known. */
+  displayName: text('display_name'),
 });
 
 export const userSettings = pgTable(

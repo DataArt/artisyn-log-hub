@@ -1,6 +1,6 @@
 # Authentication modes
 
-`AUTH_MODE` selects how people sign in to the web app. There are five modes:
+`AUTH_MODE` selects how people sign in to the web app. There are six modes:
 
 | Value | Mode | Use it for |
 |---|---|---|
@@ -9,10 +9,11 @@
 | `password-confirm` | Mode 3, email, password and emailed confirmation | Anything reachable from the internet. An account is usable only after an emailed confirmation link. Needs SMTP: the app refuses to start without a reachable relay. |
 | `azure-oauth` | Mode 4, Microsoft Entra ID sign-in | Organizations on Microsoft Entra ID, single tenant. No local passwords. Recommended for organizations that use Entra ID. |
 | `strict-managed` | Strict managed, admin-provisioned users | A team where only the admin decides who has an account. Email and password, **no self sign-up**: the admin creates each account and the person gets an emailed set-password link. Needs SMTP: the app refuses to start without a reachable relay. See [Strict managed](#strict-managed-admin-provisioned-users). |
+| `cognito-oauth` | AWS Cognito sign-in (OIDC) | Organizations that sign in through an AWS Cognito user pool, including a pool federated to another identity provider. No local passwords, no SMTP. See [AWS Cognito](#aws-cognito-cognito-oauth). |
 
 - In Modes 1–4 the first user to sign in becomes the admin — see
   [Check that you are the admin](install-server.md#check-that-you-are-the-admin). In
-  `strict-managed` the admin is the `ADMIN_CONTACT_EMAIL` account (below).
+  `strict-managed` and `cognito-oauth` the admin is the `ADMIN_CONTACT_EMAIL` account (below).
 - An unset `AUTH_MODE` means `password`. The release install sets `none`.
 - An unrecognized value, or a mode whose required settings are missing, stops the server at
   startup.
@@ -28,7 +29,88 @@
 The settings each mode needs are in
 [Security Hardening & Configuration](security-hardening.md): Azure Entra ID (§3.2), passwords
 and the sign-up domain allow-list (§3.3) and email (§3.4). The variables are listed in
-[Server settings](server-configuration.md).
+[Server settings](server-configuration.md). AWS Cognito is set up as described in
+[AWS Cognito](#aws-cognito-cognito-oauth) below.
+
+## AWS Cognito (`cognito-oauth`)
+
+`AUTH_MODE=cognito-oauth` signs people in through an AWS Cognito user pool with OpenID Connect
+(authorization code flow with PKCE). The login page shows one button, "Sign in with
+(provider)"; there is no password, no sign-up page and no "Forgot password?". The admin page
+shows the mode as "AWS Cognito (OIDC)".
+
+**In the AWS console** — on the user pool:
+
+1. Give the pool a domain (the Cognito domain or a custom one) — this is `COGNITO_DOMAIN`.
+2. Create an app client **with a client secret**, the *Authorization code grant* flow and the
+   scopes `openid`, `email` and `profile`.
+3. Register on the app client, with `<base>` being the address people open (for example
+   `https://loghub.example.com`, or `http://localhost:5003` for a local release install):
+
+   | Cognito setting | Value |
+   |---|---|
+   | Allowed callback URL | `<base>/api/v1/auth/cognito/callback` |
+   | Allowed sign-out URL | `<base>/` |
+
+4. If the pool federates another identity provider (for example a SAML or OIDC provider for your
+   company's directory), enable it on the app client and note its provider name.
+
+**Required settings** — the server does not start without them:
+
+| Variable | Value |
+|---|---|
+| `COGNITO_ISSUER` | `https://cognito-idp.<region>.amazonaws.com/<user-pool-id>`. The server reads the pool's keys from it to check every sign-in token. |
+| `COGNITO_DOMAIN` | The pool's domain, for example `https://<prefix>.auth.<region>.amazoncognito.com`. |
+| `COGNITO_CLIENT_ID`, `COGNITO_CLIENT_SECRET` | The app client. The secret is never shown in the app or sent to the browser. |
+| `COGNITO_REDIRECT_URI` | The callback URL registered above, exactly. |
+| `COGNITO_LOGOUT_URI` | The sign-out URL registered above, exactly. |
+| `ADMIN_CONTACT_EMAIL` | The email address of the admin (below). |
+
+The URL settings must be `https`; `http` is accepted only for `localhost` and `127.0.0.1`.
+
+**Optional settings** — leave them out rather than empty (an empty value stops the server):
+
+| Variable | Default | What it does |
+|---|---|---|
+| `COGNITO_IDENTITY_PROVIDER` | none | The federated provider name. It is sent to Cognito as `identity_provider`, so people go straight to that provider instead of the Cognito chooser page, and it labels the login button ("Sign in with (name)"). Without it the button says "Sign in with AWS Cognito" and Cognito shows its own page. |
+| `COGNITO_EMAIL_CLAIM` | `custom:user.mail` | The sign-in token claim that holds the person's email. When that claim is missing the standard `email` claim is used. |
+| `COGNITO_SCOPES` | `openid email profile` | Space-separated scopes; must include `openid`. |
+| `ALLOWED_EMAIL_DOMAINS` | any | Comma-separated domains. A sign-in with an email outside them is refused, for new and existing accounts alike; the `ADMIN_CONTACT_EMAIL` domain must be in the list. |
+
+SMTP is not needed: this mode sends no email.
+
+**Who is who.** The email from the token (trimmed, lower-cased) is the account: a person whose
+email already has an account signs in to it, anyone else gets a new account with the `user` role
+on the first sign-in. The Cognito user name is never used. The name shown in the user menu and
+in **Admin Panel → Users** comes from the token (`custom:user.givenname` and `custom:user.surname`,
+otherwise `name`) and is refreshed on each sign-in; without one the email is shown.
+
+**The admin.** On every start the app makes the `ADMIN_CONTACT_EMAIL` account the admin. If it
+is already an admin, nothing happens. If there is no such account, an admin account without a
+password is created; its owner just signs in through Cognito with that email. If it is a
+non-admin account (for example from an earlier mode), it becomes the admin and its password,
+sessions and API keys are cleared. No email is sent. Everyone else who signs in is a regular
+user; the first user to sign in does **not** become the admin in this mode.
+
+**Sign-in errors** on the login page:
+
+| Message | Cause |
+|---|---|
+| "Your email domain is not allowed on this server — ask your administrator." | The email is outside `ALLOWED_EMAIL_DOMAINS`. No account is created. |
+| "Your identity provider did not send an email address." | The token has neither the `COGNITO_EMAIL_CLAIM` claim nor `email`. Map the email attribute in the pool or set `COGNITO_EMAIL_CLAIM`. |
+| "Sign in with (provider) failed. Please try again." | Anything else — an expired attempt, a refused token, Cognito unreachable. The reason is in the server log. |
+
+**Signing out** ends the Log Hub session and then opens the Cognito sign-out page, which returns
+to `COGNITO_LOGOUT_URI`.
+
+**What is off in this mode:** sign-up, email confirmation, "Forgot password?", password change,
+the admin's "Reset Password" link and pending registrations. API keys for the hook work as in
+every mode.
+
+**Switching.** The email is the identity, so you can switch to and from `cognito-oauth` without a
+data migration: an existing account is reused by whoever signs in through Cognito with its email.
+Accounts created by Cognito have no password; after a switch to a password mode they set one
+through "Forgot password?".
 
 ## Strict managed (admin-provisioned users)
 

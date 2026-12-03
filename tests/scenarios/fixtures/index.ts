@@ -8,7 +8,8 @@
  *  - `api`    (test)   — an anonymous APIRequestContext on the stand.
  *  - `users`  (test)   — `users.user(role)` creates a fresh user the way the mode allows:
  *                        A identify, B signup + Mailpit confirmation + login, C signup + login,
- *                        D password-less insert + seeded set-password token + reset + login.
+ *                        D password-less insert + seeded set-password token + reset + login,
+ *                        E sign-in through the stand's mock OIDC provider (helpers/cognito-login.ts).
  *                        Users are `<role>-<runId>@arrakis.test`; the data-collection notice is
  *                        accepted for them unless `acceptNotice: false`.
  */
@@ -26,6 +27,7 @@ import { timeoutScale } from '../../timeout-scale';
 import { standMode } from '../helpers/auth-mode';
 import { extractTokenFromEmailBody, findLatestMessageTo } from '../helpers/mailpit';
 import { seedResetToken } from '../helpers/reset-tokens';
+import { signInThroughMock } from '../helpers/cognito-login';
 import { DATA_COLLECTION_NOTICE_SETTING, consentSettingValue } from '../helpers/notice-hash';
 
 export interface Stand {
@@ -40,9 +42,22 @@ export interface Stand {
   runDir: string;
   /**
    * Mode D: the strict-managed bootstrap admin the stand created and emailed on its first start
-   * (STAND_ADMIN_EMAIL = the stand's ADMIN_CONTACT_EMAIL). Empty in the other modes.
+   * (STAND_ADMIN_EMAIL = the stand's ADMIN_CONTACT_EMAIL). Mode E: the cognito-oauth bootstrap
+   * admin (demoted and re-promoted across the stand's two starts). Empty in the other modes.
    */
   adminEmail: string;
+  /** Mode E: the stand's mock OIDC provider (STAND_OIDC_*); null in the other modes. */
+  oidc: StandOidc | null;
+}
+
+export interface StandOidc {
+  /** The mock's base URL = COGNITO_DOMAIN; its control endpoints live under `/__mock/`. */
+  url: string;
+  /** COGNITO_ISSUER. */
+  issuer: string;
+  clientId: string;
+  /** COGNITO_CLIENT_SECRET — must never appear in a response (S-AUTH-07). */
+  clientSecret: string;
 }
 
 export type UserRole = 'admin' | 'user';
@@ -50,7 +65,7 @@ export type UserRole = 'admin' | 'user';
 export interface ScenarioUser {
   id: number;
   email: string;
-  /** Empty in mode A, which has no passwords. */
+  /** Empty in modes A and E, which have no passwords. */
   password: string;
   role: UserRole;
   /** A request context holding this user's session cookie. */
@@ -87,7 +102,19 @@ interface TestFixtures {
   scaleTimeouts: void;
 }
 
-const SCHEMA_RE = /^scn_[abcd]_[0-9a-f]{8}$/;
+const SCHEMA_RE = /^scn_[abcde]_[0-9a-f]{8}$/;
+
+function readStandOidc(mode: StandMode): StandOidc | null {
+  if (!MODES[mode].needsMockOidc) return null;
+  const url = process.env.STAND_OIDC_URL ?? '';
+  const issuer = process.env.STAND_OIDC_ISSUER ?? '';
+  const clientId = process.env.STAND_OIDC_CLIENT_ID ?? '';
+  const clientSecret = process.env.STAND_OIDC_CLIENT_SECRET ?? '';
+  if (!url || !issuer || !clientId || !clientSecret) {
+    throw new Error(`Mode ${mode} needs STAND_OIDC_URL / _ISSUER / _CLIENT_ID / _CLIENT_SECRET — run through npm run test:scenarios.`);
+  }
+  return { url: url.replace(/\/+$/, ''), issuer, clientId, clientSecret };
+}
 
 function readStand(): Stand {
   const url = process.env.STAND_URL;
@@ -106,6 +133,7 @@ function readStand(): Stand {
     schema,
     runDir: process.env.STAND_RUN_DIR ?? '',
     adminEmail: process.env.STAND_ADMIN_EMAIL ?? '',
+    oidc: readStandOidc(mode),
   };
 }
 
@@ -146,6 +174,16 @@ async function provisionStrictManagedUser(db: Pool, ctx: APIRequestContext, emai
 async function openSession(stand: Stand, db: Pool, ctx: APIRequestContext, email: string, password: string) {
   if (stand.authMode === 'none') {
     await expectOk(await ctx.post('/api/v1/auth/identify', { data: { email } }), `identify ${email}`);
+    return;
+  }
+
+  if (stand.authMode === 'cognito-oauth') {
+    // Mode E: no passwords; the mock OIDC provider vouches for the email (default claim
+    // COGNITO_EMAIL_CLAIM = custom:user.mail) and the stand auto-provisions the account.
+    if (!stand.oidc) throw new Error('Mode e stand has no mock OIDC provider (STAND_OIDC_URL)');
+    await signInThroughMock(ctx, stand.url, stand.oidc.url, {
+      claims: { 'custom:user.mail': email, email, 'cognito:username': `scn_${email.split('@')[0]}` },
+    });
     return;
   }
 
@@ -246,7 +284,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
         seq += 1;
         const email =
           fixedEmail ?? `${label ?? role}-${runId}${seq > 1 ? `-${seq}` : ''}@${SCENARIO_EMAIL_DOMAIN}`;
-        const password = stand.authMode === 'none' ? '' : scenarioPassword();
+        const password = stand.authMode === 'none' || stand.authMode === 'cognito-oauth' ? '' : scenarioPassword();
         const ctx = await pwRequest.newContext({ baseURL: stand.url });
         contexts.push(ctx);
 

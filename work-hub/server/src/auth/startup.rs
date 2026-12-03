@@ -12,15 +12,16 @@ use crate::auth::AuthMode;
 use crate::auth::js;
 use crate::config::{AuthEnv, RunEnv};
 
-pub const VALID_AUTH_MODES: [&str; 5] = [
+pub const VALID_AUTH_MODES: [&str; 6] = [
     "none",
     "password",
     "password-confirm",
     "azure-oauth",
     "strict-managed",
+    "cognito-oauth",
 ];
-/// The modes Work Hub runs in: `VALID_AUTH_MODES` minus strict-managed, which the shared rule
-/// accepts but `AuthSettings::from_env` refuses.
+/// The modes Work Hub runs in: `VALID_AUTH_MODES` minus strict-managed and cognito-oauth, which
+/// the shared rule accepts but `AuthSettings::from_env` refuses.
 pub const SERVED_AUTH_MODES: [&str; 4] = ["none", "password", "password-confirm", "azure-oauth"];
 pub const VALID_PASSWORD_POLICIES: [&str; 3] = ["any", "mid", "long"];
 
@@ -185,6 +186,100 @@ fn validate_mode_strict_managed(env: EnvLookup) -> Result<(), String> {
     validate_smtp_block(env)
 }
 
+/// Hosts for which a plain `http:` URL is accepted by [`is_https_or_loopback_http_url`].
+const LOOPBACK_HOSTS: [&str; 2] = ["localhost", "127.0.0.1"];
+
+/// Log Hub's `isHttpsOrLoopbackHttpUrl`: an absolute `https:` URL, or an `http:` URL whose host
+/// is exactly `localhost` or `127.0.0.1`.
+pub fn is_https_or_loopback_http_url(value: &str) -> bool {
+    url::Url::parse(value).is_ok_and(|u| match u.scheme() {
+        "https" => true,
+        "http" => u.host_str().is_some_and(|h| LOOPBACK_HOSTS.contains(&h)),
+        _ => false,
+    })
+}
+
+/// Cognito variables that must be set, in the order they are checked.
+const COGNITO_REQUIRED: [&str; 6] = [
+    "COGNITO_ISSUER",
+    "COGNITO_DOMAIN",
+    "COGNITO_CLIENT_ID",
+    "COGNITO_CLIENT_SECRET",
+    "COGNITO_REDIRECT_URI",
+    "COGNITO_LOGOUT_URI",
+];
+
+/// Cognito URL variables, in the order they are checked.
+const COGNITO_URLS: [&str; 4] = [
+    "COGNITO_ISSUER",
+    "COGNITO_DOMAIN",
+    "COGNITO_REDIRECT_URI",
+    "COGNITO_LOGOUT_URI",
+];
+
+/// Refuses an optional variable that is set but empty or whitespace-only (unset = default).
+fn refuse_set_but_blank(env: EnvLookup, name: &str) -> Result<(), String> {
+    match env(name) {
+        Some(v) if js::trim(&v).is_empty() => Err(format!(
+            "{name} environment variable must not be set to an empty or blank value (unset it to use the default)"
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Mode `cognito-oauth` (Log Hub's `validateModeCognito`): the six `COGNITO_*` values, the
+/// admin e-mail, https-or-loopback-http URLs, non-blank optional scopes / e-mail claim, `openid`
+/// in the scopes, and the admin e-mail's domain inside `ALLOWED_EMAIL_DOMAINS` when that is set.
+fn validate_mode_cognito(env: EnvLookup) -> Result<(), String> {
+    for name in COGNITO_REQUIRED {
+        require_non_empty(name, env(name))?;
+    }
+    let admin = match env("ADMIN_CONTACT_EMAIL") {
+        Some(a) if !js::trim(&a).is_empty() => a,
+        _ => {
+            return Err(
+                "ADMIN_CONTACT_EMAIL environment variable is required for AUTH_MODE=cognito-oauth"
+                    .into(),
+            );
+        }
+    };
+    if !is_email(&admin) {
+        return Err(format!(
+            "ADMIN_CONTACT_EMAIL environment variable must be a valid email address, got: {admin}"
+        ));
+    }
+    for name in COGNITO_URLS {
+        let raw = env(name).unwrap_or_default();
+        let value = js::trim(&raw);
+        if !is_https_or_loopback_http_url(value) {
+            return Err(format!(
+                "{name} environment variable must be an absolute https URL (http only for localhost or 127.0.0.1), got: {value}"
+            ));
+        }
+    }
+    refuse_set_but_blank(env, "COGNITO_SCOPES")?;
+    refuse_set_but_blank(env, "COGNITO_EMAIL_CLAIM")?;
+    if let Some(scopes) = env("COGNITO_SCOPES")
+        && !js::trim(&scopes)
+            .split(js::is_js_whitespace)
+            .any(|s| s == "openid")
+    {
+        return Err(format!(
+            "COGNITO_SCOPES environment variable must include openid, got: {scopes}"
+        ));
+    }
+    let allowed = parse_allowed_email_domains(env("ALLOWED_EMAIL_DOMAINS").as_deref())?;
+    if !allowed.is_empty() {
+        let domain = admin[admin.rfind('@').map_or(0, |i| i + 1)..].to_lowercase();
+        if !allowed.contains(&domain) {
+            return Err(format!(
+                "ADMIN_CONTACT_EMAIL domain must be in ALLOWED_EMAIL_DOMAINS for AUTH_MODE=cognito-oauth (the first admin could not sign in), got: {domain}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Runs the rules; returns the effective mode and policy or the first failure's message.
 pub fn validate_auth_startup_config(
     env: EnvLookup,
@@ -208,6 +303,7 @@ pub fn validate_auth_startup_config(
         AuthMode::AzureOauth => validate_mode4(env)?,
         AuthMode::PasswordConfirm => validate_mode3(env, is_production)?,
         AuthMode::StrictManaged => validate_mode_strict_managed(env)?,
+        AuthMode::CognitoOauth => validate_mode_cognito(env)?,
     }
     let policy_raw = env("PASSWORD_POLICY");
     let password_policy = if js::is_blank(policy_raw.as_deref()) {
@@ -480,8 +576,9 @@ impl AuthSettings {
     /// under `NODE_ENV=test`; the mode must still be a known one) and builds the settings.
     pub fn from_env(auth_env: &AuthEnv, run_env: RunEnv) -> Result<Self, String> {
         let lookup = |name: &str| auth_env.get(name).map(str::to_string);
-        // Checked before the shared rules: their message lists strict-managed, which Work Hub
-        // does not serve yet, so an unknown or unserved mode gets Work Hub's own message.
+        // Checked before the shared rules: their message lists strict-managed and cognito-oauth,
+        // which Work Hub does not serve yet, so an unknown or unserved mode gets Work Hub's own
+        // message.
         if let Some(m) = lookup("AUTH_MODE").filter(|m| !js::is_blank(Some(m))) {
             match AuthMode::parse(&m) {
                 None => {
@@ -490,9 +587,10 @@ impl AuthSettings {
                         SERVED_AUTH_MODES.join(", ")
                     ));
                 }
-                Some(AuthMode::StrictManaged) => {
+                Some(unserved @ (AuthMode::StrictManaged | AuthMode::CognitoOauth)) => {
                     return Err(format!(
-                        "AUTH_MODE=strict-managed is not supported by Work Hub yet; use one of {}",
+                        "AUTH_MODE={} is not supported by Work Hub yet; use one of {}",
+                        unserved.as_str(),
                         SERVED_AUTH_MODES.join(", ")
                     ));
                 }

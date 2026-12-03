@@ -27,9 +27,9 @@
 
 /**
  * Stand mode, as in `tests/scenarios/modes.ts` (repeated here to keep the module import-free).
- * No row lists `d` (strict-managed): the tours do not run on the mode-D stand.
+ * No row lists `d` (strict-managed) or `e` (cognito-oauth): the tours do not run on those stands.
  */
-export type RegistryMode = 'a' | 'b' | 'c' | 'd';
+export type RegistryMode = 'a' | 'b' | 'c' | 'd' | 'e';
 
 /** Who looks at the screen (06 §2.5). */
 export type TourRole =

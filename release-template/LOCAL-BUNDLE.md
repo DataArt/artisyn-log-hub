@@ -122,6 +122,15 @@ setup token, so do this straight away:
 
 Do the same check whenever you switch `AUTH_MODE` on a fresh database.
 
+`AUTH_MODE` takes one of six values: `none` (the default), `password`, `password-confirm`,
+`azure-oauth` (Azure Entra ID), `strict-managed` (admin-created accounts only) and
+`cognito-oauth` (sign-in through an AWS Cognito user pool). `.env.example` lists the settings each
+one needs. In `strict-managed` and `cognito-oauth` the admin is the `ADMIN_CONTACT_EMAIL` account
+rather than the first user who signs in; in `cognito-oauth` sign in through Cognito with that
+address. Register `<the URL users open>/api/v1/auth/cognito/callback` (with the default port
+mapping `http://localhost:5003/api/v1/auth/cognito/callback`) as the app client's callback URL and
+`<the URL users open>/` as its sign-out URL.
+
 ## Settings
 
 The bundle's `.env` sets `NODE_ENV=production`, which turns on the production checks below. Each
@@ -133,9 +142,10 @@ apply it.
 | `SESSION_SECRET` | Optional. The bundle's `.env` carries a random one. If you leave it empty, the app generates a secret on first start and keeps it in the database. |
 | `PUBLIC_BASE_URL` | **Required for `AUTH_MODE=password` and `password-confirm`.** The externally reachable URL of the app, e.g. `https://log-hub.example.com`. Confirmation and password-reset links are built only from it. In production the app refuses to start in those modes without it. |
 | `ALLOWED_EMAIL_DOMAINS` | Recommended when `password-confirm` is reachable from the internet: comma-separated domains allowed to sign up, e.g. `example.com,example.org`. A malformed value stops the app at startup. |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` | Outgoing mail for confirmation and password-reset emails. **Required for `AUTH_MODE=password-confirm`:** the relay must also be reachable at startup, otherwise the app does not start. **Optional for `AUTH_MODE=password`:** when `SMTP_HOST` is set, `SMTP_PORT` and `SMTP_FROM` are required too and an unreachable relay only logs a warning; when it is unset, password reset is unavailable and "Forgot password?" is disabled. Not used by `none` and `azure-oauth`. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` | Outgoing mail for confirmation and password-reset emails. **Required for `AUTH_MODE=password-confirm`:** the relay must also be reachable at startup, otherwise the app does not start. **Optional for `AUTH_MODE=password`:** when `SMTP_HOST` is set, `SMTP_PORT` and `SMTP_FROM` are required too and an unreachable relay only logs a warning; when it is unset, password reset is unavailable and "Forgot password?" is disabled. Not used by `none`, `azure-oauth` and `cognito-oauth`. |
 | `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SECURE` | Optional relay credentials and TLS flag (`SMTP_SECURE` unset = `false`). Only read when `SMTP_HOST` is set. |
-| `ADMIN_CONTACT_EMAIL` | **Required for `AUTH_MODE=password-confirm`**, optional for `password`. Shown to users in the "email could not be sent" messages. |
+| `ADMIN_CONTACT_EMAIL` | **Required for `AUTH_MODE=password-confirm`**, optional for `password`. Shown to users in the "email could not be sent" messages. **Required for `cognito-oauth`**, where it is the admin account (made admin on start, no email sent). |
+| `COGNITO_ISSUER`, `COGNITO_DOMAIN`, `COGNITO_CLIENT_ID`, `COGNITO_CLIENT_SECRET`, `COGNITO_REDIRECT_URI`, `COGNITO_LOGOUT_URI` | **Required for `AUTH_MODE=cognito-oauth`**, from the Cognito user pool and its app client; `https` URLs (`http` only for `localhost`). Optional: `COGNITO_SCOPES` (default `openid email profile`), `COGNITO_IDENTITY_PROVIDER` (federated provider, skips the Cognito chooser), `COGNITO_EMAIL_CLAIM` (default `custom:user.mail`, falling back to `email`) — leave them out rather than empty. `ALLOWED_EMAIL_DOMAINS` refuses sign-ins from other domains in this mode. |
 | `AUTH_RATE_LIMIT_POINTS`, `AUTH_RATE_LIMIT_WINDOW_SEC` | Rate limit on sign-up, forgot password, resend confirmation and reset password, per client IP and per email. Defaults: 5 requests per 900 seconds; `0` points turns it off. |
 | `IMPORT_MAX_UPLOAD_BYTES`, `IMPORT_MAX_ENTRIES`, `IMPORT_MAX_UNCOMPRESSED_BYTES`, `IMPORT_MAX_ENTRY_BYTES` | Limits for repository zip imports. Defaults: 5 GiB upload, 20000 entries, 20 GiB uncompressed, 400 MiB per entry. An import over a limit is rejected with a message naming the setting to raise. |
 
