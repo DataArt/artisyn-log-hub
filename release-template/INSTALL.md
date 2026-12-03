@@ -242,8 +242,8 @@ grant, scopes `openid email profile`) register the callback URL
 signs in becomes a regular user. `ALLOWED_EMAIL_DOMAINS`, when set, refuses sign-ins from other
 domains. Optional: `COGNITO_IDENTITY_PROVIDER` (the federated provider name — skips the Cognito
 chooser and labels the sign-in button), `COGNITO_EMAIL_CLAIM` (default `custom:user.mail`, falling
-back to `email`), `COGNITO_SCOPES` (default `openid email profile`). The full setup is in the in-app
-help, "Authentication modes".
+back to `email`), `COGNITO_SCOPES` (default `openid email profile`). The step-by-step setup is in the in-app
+help, "Setup with AWS Cognito sign-in"; every setting is in "Authentication modes".
 
 **`strict-managed` in short.** On the first start the app creates the admin account for
 `ADMIN_CONTACT_EMAIL` and emails it a set-password link (valid 24 hours, works once). If that

@@ -1,0 +1,13 @@
+sequenceDiagram
+  participant B as Browser
+  participant L as Log Hub
+  participant C as Cognito
+  B->>L: "Sign in with …"
+  L-->>B: new state, nonce, PKCE — redirect to <domain>/oauth2/authorize
+  B->>C: sign-in page (or your provider)
+  C-->>B: redirect to the callback URL with a code
+  B->>L: callback
+  L->>C: exchange the code (client secret) at /oauth2/token
+  C-->>L: ID token
+  L->>L: check signature, issuer, audience, nonce; email from the claim; ALLOWED_EMAIL_DOMAINS; find or create the account
+  L-->>B: Log Hub session, open the app

@@ -18,6 +18,11 @@
         "description": "Install Log Hub in strict-managed mode: no sign-up, the admin creates every account and each person sets a password from an emailed one-time link."
       },
       {
+        "slug": "cognito-setup",
+        "title": "Setup with AWS Cognito sign-in",
+        "description": "Set up Log Hub with AWS Cognito sign-in: the app client, the .env, the first start, the first admin and switching an existing server to it."
+      },
+      {
         "slug": "install-hook",
         "title": "Install the hook",
         "downloadable": true,
@@ -43,7 +48,7 @@
       {
         "slug": "authentication-modes",
         "title": "Authentication modes",
-        "description": "Choose how people sign in to Log Hub: no password for one local user, email and password, emailed confirmation, or Microsoft Entra ID single sign-on."
+        "description": "Choose how people sign in to Log Hub: no password, email and password, emailed confirmation, or single sign-on via Microsoft Entra ID or AWS Cognito."
       },
       {
         "slug": "server-configuration",

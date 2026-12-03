@@ -37,7 +37,8 @@ and the sign-up domain allow-list (§3.3) and email (§3.4). The variables are l
 `AUTH_MODE=cognito-oauth` signs people in through an AWS Cognito user pool with OpenID Connect
 (authorization code flow with PKCE). The login page shows one button, "Sign in with
 (provider)"; there is no password, no sign-up page and no "Forgot password?". The admin page
-shows the mode as "AWS Cognito (OIDC)".
+shows the mode as "AWS Cognito (OIDC)". To set up a server in this mode step by step, see
+[Setup with AWS Cognito sign-in](cognito-setup.md).
 
 **In the AWS console** — on the user pool:
 
