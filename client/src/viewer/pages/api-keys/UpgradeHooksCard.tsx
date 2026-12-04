@@ -1,5 +1,6 @@
 import { useCopyToClipboard } from '../../hooks/useCopyToClipboard';
 import { CopyButton } from './CopyButton';
+import { PowerShellNpxHint } from './PowerShellNpxHint';
 
 export function UpgradeHooksCard({ upgradeCmd }: { upgradeCmd: string }) {
   const { copied: copiedUpgrade, copy: copyUpgrade } =
@@ -21,6 +22,7 @@ export function UpgradeHooksCard({ upgradeCmd }: { upgradeCmd: string }) {
           {upgradeCmd}
         </code>
       </div>
+      <PowerShellNpxHint />
     </div>
   );
 }

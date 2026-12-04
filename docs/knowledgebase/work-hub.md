@@ -7,7 +7,7 @@ tags:
   - docker
   - rust
   - architecture
-generated: { by: "claude-code", at: "2026-11-23T00:40:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-03T00:00:00+04:00" }
 ---
 
 # Artisyn AI Work Hub
@@ -74,7 +74,7 @@ Task and design: `docs/tasks/*/2026-11-13-ai-work-hub-alpha/` (`requirements.md`
 | `work-hub/Cargo.toml`, `rust-toolchain.toml` | Cargo workspace (`members = ["server"]`), Rust 1.92 pinned, edition 2024 |
 | `work-hub/server/src/config.rs`, `db.rs`, `state.rs`, `error.rs`, `locks.rs`, `timing.rs` | config (D2), pool + schema + migrations, `AppState`, `ApiError` (D4), per-container locks, timing constants |
 | `work-hub/server/migrations/` | sqlx migrations (schema `WORK_HUB_DB_SCHEMA`) |
-| `server/src/auth/` | auth port of Log Hub's modes (`none`, `password`, `password-confirm`, `azure-oauth`), sessions (`tower-sessions`, cookie `workhub.sid`) |
+| `server/src/auth/` | auth port of Log Hub's modes (`none`, `password`, `password-confirm`, `azure-oauth`; `strict-managed` and `cognito-oauth` are validated with Log Hub's rules, then refused with "not supported by Work Hub yet"), sessions (`tower-sessions`, cookie `workhub.sid`) |
 | `server/src/docker/` | Engine API layer over bollard: names and labels, containers, exec, archive, volumes, images, networks |
 | `server/src/connections/`, `server/src/gitproxy/` | connections (provider descriptors, URL and field rules, service, SQL) and the git proxy sidecar (lifecycle, `wh-git-ctl` wrapper, state push, container hook) — see [workhub-git-proxy.md](workhub-git-proxy.md) |
 | `work-hub/sidecar/` | git proxy sidecar image (`Dockerfile`, `lighttpd.conf`, `wh-git-cgi`, `pre-receive`, `wh-git-ctl`), embedded in the server |

@@ -15,6 +15,7 @@ import { DatePickerPopover } from '../../ui/date-picker-popover';
 import { API_KEYS_TABS, tabsOf, type ApiKeysTab } from '../../tab-ids';
 import { PageTabs, PageTabsContent } from '../../ui/page-tabs';
 import { InstallTab } from './InstallTab';
+import { copyText } from '../../lib/copyText';
 
 const TABS = tabsOf('apikeys').map((r) => ({
   value: r.id,
@@ -90,7 +91,7 @@ export function ApiKeysPage() {
   });
 
   async function copyKey(text: string) {
-    await navigator.clipboard.writeText(text);
+    await copyText(text);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   }

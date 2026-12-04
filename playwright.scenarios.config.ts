@@ -3,7 +3,7 @@
 // and passes STAND_URL / STAND_MODE / STAND_SCHEMA. There is no webServer: the stand is the
 // runner's job, and the dev server is never touched.
 //
-// Modes are declared by tags in the test title (`@mode-a`, `@mode-b`, `@mode-c`, `@mode-d`); each
+// Modes are declared by tags in the test title (`@mode-a` … `@mode-e`); each
 // `mode-*` project greps its tag. The `corpus` project always runs on the mode-A stand.
 import { defineConfig, devices } from '@playwright/test';
 import * as path from 'path';
@@ -13,7 +13,7 @@ import { scaled } from './tests/timeout-scale';
 const ROOT = __dirname;
 const SCENARIOS_TMP = path.join(ROOT, 'tmp', 'scenarios');
 
-/** run.mjs names each pass (`a`, `b-main`, `b-backoff`, `c`) so passes do not overwrite each other's report. */
+/** run.mjs names each pass (`a`, `b-main`, `b-backoff`, `c`, `d`, `e`) so passes do not overwrite each other's report. */
 const reportLabel = process.env.STAND_REPORT_LABEL || 'local';
 
 const modeProject = (mode: StandMode) => ({
@@ -48,6 +48,7 @@ export default defineConfig({
     modeProject('b'),
     modeProject('c'),
     modeProject('d'),
+    modeProject('e'),
     { name: 'corpus', testDir: path.join(ROOT, 'tests', 'scenarios', 'corpus') },
   ],
 });

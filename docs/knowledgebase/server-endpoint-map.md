@@ -6,7 +6,7 @@ tags:
   - server
   - api
   - auth
-generated: { by: "ai:claude", at: "2026-11-25T12:00:00+04:00" }
+generated: { by: "ai:claude", at: "2026-12-03T00:00:00+04:00" }
 ---
 
 # Server HTTP API map
@@ -199,7 +199,7 @@ Compatibility matrix and per-feature history: [hook-api-versioning.md](hook-api-
 
 ### Auth flows (summary)
 
-`AUTH_MODE` = `none` | `password` | `password-confirm` | `azure-oauth` | `strict-managed`
+`AUTH_MODE` = `none` | `password` | `password-confirm` | `azure-oauth` | `strict-managed` | `cognito-oauth`
 ([authorization-and-authentificaiton.md](authorization-and-authentificaiton.md),
 [deployment-auth-mode.md](deployment-auth-mode.md), [user-account-flows.md](user-account-flows.md)).
 The client reads `GET /api/v1/auth/config` first and renders the matching login UI.
@@ -219,6 +219,11 @@ The client reads `GET /api/v1/auth/config` first and renders the matching login 
 - `azure-oauth`: `GET /api/v1/auth/azure` → Microsoft → `GET /api/auth/callback` (outside
   `/api/v1` on purpose: it is the redirect URI registered in Azure). Failures redirect to
   `/#/login?oauthError=1`.
+- `cognito-oauth`: `GET /api/v1/auth/cognito` → Cognito hosted UI → `GET
+  /api/v1/auth/cognito/callback` (code + PKCE; the registered callback URL). Failures redirect to
+  `/#/login?oauthError=<state|token|email|domain|provider>`. No password routes; the admin is the
+  startup-bootstrapped `ADMIN_CONTACT_EMAIL` account. `GET config` adds `cognito: { signInUrl,
+  logoutUrl, providerLabel }`; the client navigates to `logoutUrl` after `logout`.
 - All modes: `logout`, `me`, `delete-account`; the client pings `GET /api/v1/ping` every 60 s to
   renew the session.
 
@@ -236,6 +241,7 @@ controller itself. Several controllers share the `api/v1/repositories` prefix �
 | `auth/ping.controller.ts` | `/api/v1/ping` | Session keep-alive (204) | — · `f02` |
 | `auth/auth.controller.ts` | `/api/v1/auth` | Login, signup, identify, password flows, `me`, `config` | `auth/dto/`, client `models/auth.ts` · `f02`, `f03` |
 | `auth/azure/azure-callback.controller.ts` | `/api/auth` | Azure OIDC callback | — · `f03` |
+| `auth/cognito/cognito.controller.ts` | `/api/v1/auth/cognito` | `mode:cognito-oauth`: Cognito sign-in start + callback | `auth/cognito/cognito-config.ts` · `f03` |
 | `api-keys/api-keys.controller.ts` | `/api/v1/api-keys` | Own API keys CRUD | `api-keys/dto/` · `f04` |
 | `user-settings/user-settings.controller.ts` | `/api/v1/user-settings` | Per-user key/value store | `user-settings/dto/`, client `models/user-settings.ts` · `f05` |
 | `logs/model-pricing.controller.ts` | `/api/v1/model-pricing` | Public price table (hook-facing) | `PublicModelPricingEntry` in the controller · `f22` |
@@ -315,6 +321,11 @@ grep the controller.
 
 - `GET /api/auth/callback` sits outside `/api/v1` on purpose: it is the redirect URI registered
   in Azure. Failures redirect to `/#/login?oauthError=1`.
+- `GET /api/v1/auth/cognito` saves the session (state, nonce, PKCE verifier) **before** its 302, so
+  a provider that answers at once cannot bring the callback back ahead of the store write. The
+  callback checks the email domain allow-list before any account is created or used.
+- `GET /api/v1/auth/me` (and every `generatePublicProfile` response) and the admin users list carry
+  `display_name: string | null` (additive; set only by Cognito sign-in).
 - `POST /api/v1/auth/delete-account` requires `{confirm:'delete'}` and 400s for the last admin.
 
 **Repositories and sessions** (all `session`; access per the rules above)
@@ -436,10 +447,10 @@ grep the controller.
   the account); only the per-IP limits still answer 429.
 - `POST /api/v1/users/:userId/reset-password-link` (legacy admin-generated link) has method-level
   `@AllowedAuthModes('none', 'password', 'password-confirm', 'azure-oauth')` +
-  `@UseGuards(AuthModeGuard)`. Class guards run first, so in `strict-managed` an admin gets 404
-  while a non-admin still gets 401/403. The admin pending-registration routes
+  `@UseGuards(AuthModeGuard)`. Class guards run first, so in `strict-managed` and `cognito-oauth`
+  an admin gets 404 while a non-admin still gets 401/403. The admin pending-registration routes
   (`GET admin/auth/pending-registrations`, `POST …/:id/resend`, `DELETE …/:id`) are gated the same
-  way (404 in `strict-managed`).
+  way (404 in `strict-managed` and `cognito-oauth`).
 - `GET /api/v1/admin/retention` is `admin-or-team-owner`, not `admin`.
 - `GET /api/v1/admin/system` carries `partCache` (additive; `PartCacheView` in
   `logs/part-cache/part-cache.types.ts`): config, the last sweep's figures read from the cache's

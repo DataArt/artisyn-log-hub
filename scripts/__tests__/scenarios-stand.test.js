@@ -29,6 +29,12 @@ function tmpDir() {
 }
 
 const SECRET = 'ab'.repeat(48);
+const COGNITO = {
+  issuer: 'http://127.0.0.1:5999/eu-scn-1_MockPool',
+  domain: 'http://127.0.0.1:5999',
+  clientId: 'scn-client-1',
+  clientSecret: 'scn-secret-1',
+};
 
 function envFor(mode, extra = {}) {
   return modes.standEnv({
@@ -38,14 +44,15 @@ function envFor(mode, extra = {}) {
     schema: `scn_${mode}_0123abcd`,
     runDir: path.join('R', mode),
     joinPath: path.join,
-    sessionSecret: mode === 'b' || mode === 'd' ? SECRET : undefined,
+    sessionSecret: mode === 'b' || mode === 'd' || mode === 'e' ? SECRET : undefined,
+    cognito: mode === 'e' ? COGNITO : undefined,
     ...extra,
   });
 }
 
 describe('schema name', () => {
   test('is scn_<mode>_<8 hex>', () => {
-    for (const mode of ['a', 'b', 'c', 'd']) {
+    for (const mode of ['a', 'b', 'c', 'd', 'e']) {
       assert.match(stand.schemaName(mode), new RegExp(`^scn_${mode}_[0-9a-f]{8}$`));
     }
   });
@@ -56,7 +63,7 @@ describe('schema name', () => {
   });
 
   test('rejects an unknown mode and a non-hex suffix', () => {
-    assert.throws(() => stand.schemaName('e'), /Unknown stand mode/);
+    assert.throws(() => stand.schemaName('f'), /Unknown stand mode/);
     assert.throws(() => stand.schemaName('a', () => 'XYZ; DROP'), /unexpected schema name/);
     assert.throws(() => stand.assertSchemaName('public'), /unexpected schema name/);
   });
@@ -71,13 +78,15 @@ describe('mode env', () => {
         ['b', 'password-confirm', 'production', true, false],
         ['c', 'password', 'test', false, false],
         ['d', 'strict-managed', 'production', true, true],
+        ['e', 'cognito-oauth', 'production', false, true],
       ],
     );
-    assert.deepEqual([...modes.STAND_MODES], ['a', 'b', 'c', 'd']);
+    assert.deepEqual([...modes.STAND_MODES], ['a', 'b', 'c', 'd', 'e']);
+    assert.deepEqual(Object.values(modes.MODES).filter((m) => m.needsMockOidc).map((m) => m.mode), ['e']);
   });
 
   test('every mode gets the fast tick, port, DB, schema, base URL, body limit and run-dir paths', () => {
-    for (const mode of ['a', 'b', 'c', 'd']) {
+    for (const mode of ['a', 'b', 'c', 'd', 'e']) {
       const env = envFor(mode);
       for (const [k, v] of Object.entries(modes.FAST_TICK_ENV)) assert.equal(env[k], v, `${mode} ${k}`);
       assert.equal(env.PORT, '41234');
@@ -141,7 +150,47 @@ describe('mode env', () => {
   test('parseModes normalises order and rejects unknown modes', () => {
     assert.deepEqual(modes.parseModes('c, a,a'), ['a', 'c']);
     assert.deepEqual(modes.parseModes('d,b'), ['b', 'd']);
-    assert.throws(() => modes.parseModes('a,x'), /Unknown stand mode "x" \(expected a, b, c or d\)/);
+    assert.deepEqual(modes.parseModes('e,a'), ['a', 'e']);
+    assert.throws(() => modes.parseModes('a,x'), /Unknown stand mode "x" \(expected a, b, c, d or e\)/);
+  });
+
+  test('mode e: cognito-oauth in production, no SMTP, COGNITO_* at the mock and back at the stand', () => {
+    const adminEmail = stand.modeAdminEmail('e', '20261203120000-ab12');
+    assert.equal(adminEmail, 'admin-e-20261203120000-ab12@arrakis.test');
+    const env = envFor('e', { adminContactEmail: adminEmail });
+    assert.equal(env.AUTH_MODE, 'cognito-oauth');
+    assert.equal(env.NODE_ENV, 'production');
+    assert.equal(env.SESSION_SECRET, SECRET);
+    assert.equal(env.COOKIE_SECURE, 'false');
+    assert.equal(env.ADMIN_CONTACT_EMAIL, adminEmail);
+    assert.equal(env.ALLOWED_EMAIL_DOMAINS, 'arrakis.test');
+    assert.equal(env.COGNITO_ISSUER, COGNITO.issuer);
+    assert.equal(env.COGNITO_DOMAIN, COGNITO.domain);
+    assert.equal(env.COGNITO_CLIENT_ID, COGNITO.clientId);
+    assert.equal(env.COGNITO_CLIENT_SECRET, COGNITO.clientSecret);
+    assert.equal(env.COGNITO_REDIRECT_URI, 'http://127.0.0.1:41234/api/v1/auth/cognito/callback');
+    assert.equal(env.COGNITO_LOGOUT_URI, 'http://127.0.0.1:41234/');
+    assert.equal(env.COGNITO_IDENTITY_PROVIDER, 'DataArt');
+    for (const k of ['SMTP_HOST', 'SMTP_PORT', 'PASSWORD_POLICY', 'COGNITO_SCOPES', 'COGNITO_EMAIL_CLAIM']) {
+      assert.equal(env[k], undefined, `e ${k}`);
+    }
+    assert.equal(stand.modeAdminEmail('a', 'x'), null);
+    assert.equal(stand.modeDAdminEmail('X1'), 'admin-d-x1@arrakis.test');
+  });
+
+  test('mode e refuses a missing session secret or mock provider', () => {
+    assert.throws(() => envFor('e', { sessionSecret: undefined }), /sessionSecret/);
+    assert.throws(() => envFor('e', { cognito: undefined }), /mock OIDC provider/);
+    assert.throws(() => envFor('e', { cognito: { ...COGNITO, clientSecret: '' } }), /mock OIDC provider/);
+  });
+
+  test('mode e seed SQL demotes the bootstrap admin and gives it a key, on a scenario schema only', () => {
+    const sql = stand.modeEPromotionSeedSql('scn_e_0123abcd');
+    assert.equal(sql.demote, `UPDATE "scn_e_0123abcd".users SET role = 'user' WHERE lower(email) = $1 RETURNING id`);
+    assert.ok(sql.key.startsWith(`INSERT INTO "scn_e_0123abcd".api_keys (user_id, name, slug, key_hash) VALUES ($1, 'scn-bootstrap-seed'`));
+    assert.throws(() => stand.modeEPromotionSeedSql('public'), /unexpected schema name/);
+    const client = stand.modeECognitoClient((n) => 'f'.repeat(n * 2));
+    assert.deepEqual(client, { clientId: 'scn-client-ffffffffffff', clientSecret: `scn-secret-${'f'.repeat(48)}` });
   });
 
   test('passthroughEnv keeps only OS essentials', () => {
@@ -273,8 +322,8 @@ describe('build-hooks-installer --static-dir', () => {
 });
 
 describe('stand env shared by every mode', () => {
-  test('plain-http cookies and raised auth rate limits in a, b, c and d', () => {
-    for (const mode of ['a', 'b', 'c', 'd']) {
+  test('plain-http cookies and raised auth rate limits in a, b, c, d and e', () => {
+    for (const mode of ['a', 'b', 'c', 'd', 'e']) {
       const env = envFor(mode);
       assert.equal(env.COOKIE_SECURE, 'false', `${mode} COOKIE_SECURE`);
       assert.equal(env.AUTH_RATE_LIMIT_POINTS, '1000', `${mode} AUTH_RATE_LIMIT_POINTS`);

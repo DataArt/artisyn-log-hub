@@ -5,6 +5,8 @@ export interface UserProfile {
   created_at: string;
   env_name: string;
   email_delivery?: 'sent' | 'failed';
+  /** Display name from the identity provider (`cognito-oauth`), else null. Absent from older servers. */
+  display_name?: string | null;
 }
 
 /**
@@ -24,11 +26,20 @@ export type AuthMode =
   | 'password'
   | 'password-confirm'
   | 'azure-oauth'
-  | 'strict-managed';
+  | 'strict-managed'
+  | 'cognito-oauth';
+
+/** `cognito-oauth` only: where the sign-in button and logout go. Never a secret. */
+export interface CognitoClientConfig {
+  signInUrl: string;
+  logoutUrl: string;
+  providerLabel: string;
+}
 
 export interface AuthConfig {
   mode: AuthMode;
   azure?: { authority: string; clientId: string; redirectUri: string };
+  cognito?: CognitoClientConfig;
   adminContactEmail?: string;
   /**
    * Present only in `password` / `password-confirm` / `strict-managed`: whether the server can

@@ -1,0 +1,35 @@
+{
+  "name": "poc-jose-cjs-jest",
+  "private": true,
+  "description": "Does ESM-only jose@6 load from Log Hub's CommonJS server setup (ts-jest, ncc)?",
+  "scripts": {
+    "test": "jest",
+    "test:transform-jose": "jest --transformIgnorePatterns \"/node_modules/(?!jose/)\"",
+    "build": "ncc build src/main.ts -o dist",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "aws-jwt-verify": "5.2.1",
+    "jose": "6.2.19"
+  },
+  "devDependencies": {
+    "@types/jest": "^30.0.0",
+    "@types/node": "^24.0.0",
+    "@vercel/ncc": "0.38.4",
+    "jest": "30.4.2",
+    "ts-jest": "29.4.11",
+    "typescript": "5.9.3"
+  },
+  "jest": {
+    "moduleFileExtensions": [
+      "js",
+      "json",
+      "ts"
+    ],
+    "testRegex": ".*\\.spec\\.ts$",
+    "transform": {
+      "^.+\\.(t|j)s$": "ts-jest"
+    },
+    "testEnvironment": "node"
+  }
+}

@@ -20,8 +20,8 @@
   {
     "id": "AS-04",
     "input": {"env": {"AUTH_MODE": "sso", "PASSWORD_POLICY": "strict"}},
-    "expected": {"ok": false, "error": "AUTH_MODE environment variable has an unrecognized value \"sso\"; must be one of none, password, password-confirm, azure-oauth, strict-managed"},
-    "note": "Order: rule 1 fails before rule 3 is reached, so the mode is reported, not the policy. The message lists every valid mode, strict-managed included."
+    "expected": {"ok": false, "error": "AUTH_MODE environment variable has an unrecognized value \"sso\"; must be one of none, password, password-confirm, azure-oauth, strict-managed, cognito-oauth"},
+    "note": "Order: rule 1 fails before rule 3 is reached, so the mode is reported, not the policy. The message lists every valid mode, strict-managed and cognito-oauth included."
   },
   {
     "id": "AS-05",
@@ -700,5 +700,179 @@
     "input": {"env":{"AUTH_MODE":"strict-managed","PUBLIC_BASE_URL":"https://hub.arrakis.test","ALLOWED_EMAIL_DOMAINS":"arrakis.test, Caladan.Test","ADMIN_CONTACT_EMAIL":"admin@giedi.test","SMTP_HOST":"smtp.arrakis.test","SMTP_PORT":"587","SMTP_FROM":"hub@arrakis.test"}},
     "expected": {"ok":true,"AUTH_MODE":"strict-managed","PASSWORD_POLICY":"long"},
     "note": "Mode strict-managed: a valid domain list passes and does not apply to ADMIN_CONTACT_EMAIL."
+  },
+  {
+    "id": "AS-118",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"admin@arrakis.test"}},
+    "expected": {"ok":true,"AUTH_MODE":"cognito-oauth","PASSWORD_POLICY":"long"},
+    "note": "Mode cognito-oauth: the six required COGNITO_* values and ADMIN_CONTACT_EMAIL are enough; SMTP and PUBLIC_BASE_URL are not needed, the optional values take their defaults."
+  },
+  {
+    "id": "AS-119",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"Admin@ARRAKIS.test","COGNITO_SCOPES":"openid email profile","COGNITO_EMAIL_CLAIM":"custom:user.mail","ALLOWED_EMAIL_DOMAINS":"Arrakis.test, caladan.test"}},
+    "expected": {"ok":true,"AUTH_MODE":"cognito-oauth","PASSWORD_POLICY":"long"},
+    "note": "Mode cognito-oauth: full valid config; the admin e-mail domain is matched against the list ignoring case."
+  },
+  {
+    "id": "AS-120",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"admin@arrakis.test"}},
+    "expected": {"ok":false,"error":"COGNITO_ISSUER environment variable is required when AUTH_MODE requires it"},
+    "note": "Mode cognito-oauth: a missing COGNITO_ISSUER is reported."
+  },
+  {
+    "id": "AS-121",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"   ","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"admin@arrakis.test"}},
+    "expected": {"ok":false,"error":"COGNITO_DOMAIN environment variable is required when AUTH_MODE requires it"},
+    "note": "Mode cognito-oauth: a spaces-only COGNITO_DOMAIN counts as missing."
+  },
+  {
+    "id": "AS-122",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"admin@arrakis.test"}},
+    "expected": {"ok":false,"error":"COGNITO_CLIENT_ID environment variable is required when AUTH_MODE requires it"},
+    "note": "Mode cognito-oauth: a missing COGNITO_CLIENT_ID is reported."
+  },
+  {
+    "id": "AS-123",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"admin@arrakis.test"}},
+    "expected": {"ok":false,"error":"COGNITO_CLIENT_SECRET environment variable is required when AUTH_MODE requires it"},
+    "note": "Mode cognito-oauth: a missing COGNITO_CLIENT_SECRET is reported."
+  },
+  {
+    "id": "AS-124",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"admin@arrakis.test"}},
+    "expected": {"ok":false,"error":"COGNITO_REDIRECT_URI environment variable is required when AUTH_MODE requires it"},
+    "note": "Mode cognito-oauth: a missing COGNITO_REDIRECT_URI is reported."
+  },
+  {
+    "id": "AS-125",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","ADMIN_CONTACT_EMAIL":"admin@arrakis.test"}},
+    "expected": {"ok":false,"error":"COGNITO_LOGOUT_URI environment variable is required when AUTH_MODE requires it"},
+    "note": "Mode cognito-oauth: a missing COGNITO_LOGOUT_URI is reported."
+  },
+  {
+    "id": "AS-126",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/"}},
+    "expected": {"ok":false,"error":"ADMIN_CONTACT_EMAIL environment variable is required for AUTH_MODE=cognito-oauth"},
+    "note": "Mode cognito-oauth: ADMIN_CONTACT_EMAIL names the first admin and is required."
+  },
+  {
+    "id": "AS-127",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"admin@arrakis"}},
+    "expected": {"ok":false,"error":"ADMIN_CONTACT_EMAIL environment variable must be a valid email address, got: admin@arrakis"},
+    "note": "Mode cognito-oauth: the admin e-mail must be a valid address (top-level domain required)."
+  },
+  {
+    "id": "AS-128",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"cognito-idp/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"admin@arrakis.test"}},
+    "expected": {"ok":false,"error":"COGNITO_ISSUER environment variable must be an absolute https URL (http only for localhost or 127.0.0.1), got: cognito-idp/eu-west-1_Arrakis1"},
+    "note": "Mode cognito-oauth: a relative issuer is not an absolute URL."
+  },
+  {
+    "id": "AS-129",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"http://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"admin@arrakis.test"}},
+    "expected": {"ok":false,"error":"COGNITO_DOMAIN environment variable must be an absolute https URL (http only for localhost or 127.0.0.1), got: http://arrakis.auth.eu-west-1.amazoncognito.com"},
+    "note": "Mode cognito-oauth: plain http to a remote host is refused."
+  },
+  {
+    "id": "AS-130",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"http://127.0.0.1:4555/eu-west-1_Mock","COGNITO_DOMAIN":"http://localhost:4555","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"http://localhost:3000/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"http://127.0.0.1:3000/","ADMIN_CONTACT_EMAIL":"admin@arrakis.test"}},
+    "expected": {"ok":true,"AUTH_MODE":"cognito-oauth","PASSWORD_POLICY":"long"},
+    "note": "Mode cognito-oauth: http is accepted for localhost and 127.0.0.1 (dev and test stands)."
+  },
+  {
+    "id": "AS-131",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"http://localhost.arrakis.test/","ADMIN_CONTACT_EMAIL":"admin@arrakis.test"}},
+    "expected": {"ok":false,"error":"COGNITO_LOGOUT_URI environment variable must be an absolute https URL (http only for localhost or 127.0.0.1), got: http://localhost.arrakis.test/"},
+    "note": "Mode cognito-oauth: the loopback host is matched exactly, not as a prefix."
+  },
+  {
+    "id": "AS-132",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"ftp://hub.arrakis.test/cb","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"admin@arrakis.test"}},
+    "expected": {"ok":false,"error":"COGNITO_REDIRECT_URI environment variable must be an absolute https URL (http only for localhost or 127.0.0.1), got: ftp://hub.arrakis.test/cb"},
+    "note": "Mode cognito-oauth: a non-http(s) scheme is refused."
+  },
+  {
+    "id": "AS-133",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"admin@arrakis.test","COGNITO_SCOPES":""}},
+    "expected": {"ok":false,"error":"COGNITO_SCOPES environment variable must not be set to an empty or blank value"},
+    "note": "Mode cognito-oauth: COGNITO_SCOPES set to an empty string is refused (unset uses the default)."
+  },
+  {
+    "id": "AS-134",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"admin@arrakis.test","COGNITO_SCOPES":"   "}},
+    "expected": {"ok":false,"error":"COGNITO_SCOPES environment variable must not be set to an empty or blank value"},
+    "note": "Mode cognito-oauth: a spaces-only COGNITO_SCOPES is refused too (unlike AZURE_SCOPES)."
+  },
+  {
+    "id": "AS-135",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"admin@arrakis.test","COGNITO_EMAIL_CLAIM":" "}},
+    "expected": {"ok":false,"error":"COGNITO_EMAIL_CLAIM environment variable must not be set to an empty or blank value"},
+    "note": "Mode cognito-oauth: a blank COGNITO_EMAIL_CLAIM is refused (unset uses custom:user.mail)."
+  },
+  {
+    "id": "AS-136",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"admin@arrakis.test","COGNITO_SCOPES":"email profile"}},
+    "expected": {"ok":false,"error":"COGNITO_SCOPES environment variable must include openid, got: email profile"},
+    "note": "Mode cognito-oauth: the scopes must contain openid."
+  },
+  {
+    "id": "AS-137",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"admin@arrakis.test","COGNITO_SCOPES":"OpenID email"}},
+    "expected": {"ok":false,"error":"COGNITO_SCOPES environment variable must include openid, got: OpenID email"},
+    "note": "Mode cognito-oauth: openid is matched as an exact, case-sensitive scope token."
+  },
+  {
+    "id": "AS-138",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"admin@arrakis.test","COGNITO_SCOPES":"  email\topenid  profile "}},
+    "expected": {"ok":true,"AUTH_MODE":"cognito-oauth","PASSWORD_POLICY":"long"},
+    "note": "Mode cognito-oauth: scopes are split on any whitespace; surrounding spaces are fine."
+  },
+  {
+    "id": "AS-139",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"admin@arrakis.test","ALLOWED_EMAIL_DOMAINS":"caladan.test"}},
+    "expected": {"ok":false,"error":"ADMIN_CONTACT_EMAIL domain must be in ALLOWED_EMAIL_DOMAINS for AUTH_MODE=cognito-oauth (the first admin could not sign in), got: arrakis.test"},
+    "note": "Mode cognito-oauth: the domain list applies to every sign-in, so an admin outside it is refused (unlike strict-managed)."
+  },
+  {
+    "id": "AS-140",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"admin@arrakis.test","ALLOWED_EMAIL_DOMAINS":"arrakis.test,@caladan.test"}},
+    "expected": {"ok":false,"error":"ALLOWED_EMAIL_DOMAINS entries must be domains without \"@\", got: @caladan.test"},
+    "note": "Mode cognito-oauth: a malformed domain list is refused."
+  },
+  {
+    "id": "AS-141",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"http://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/"}},
+    "expected": {"ok":false,"error":"ADMIN_CONTACT_EMAIL environment variable is required for AUTH_MODE=cognito-oauth"},
+    "note": "Mode cognito-oauth order: the admin e-mail is checked before the URLs."
+  },
+  {
+    "id": "AS-142",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback"}},
+    "expected": {"ok":false,"error":"COGNITO_LOGOUT_URI environment variable is required when AUTH_MODE requires it"},
+    "note": "Mode cognito-oauth order: every COGNITO_* value is required before the admin e-mail is checked."
+  },
+  {
+    "id": "AS-143",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"hub.arrakis.test/cb","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"admin@arrakis.test","COGNITO_SCOPES":""}},
+    "expected": {"ok":false,"error":"COGNITO_REDIRECT_URI environment variable must be an absolute https URL (http only for localhost or 127.0.0.1), got: hub.arrakis.test/cb"},
+    "note": "Mode cognito-oauth order: the URLs are checked before the scopes."
+  },
+  {
+    "id": "AS-144",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"admin@arrakis.test","COGNITO_SCOPES":"email","ALLOWED_EMAIL_DOMAINS":"caladan.test"}},
+    "expected": {"ok":false,"error":"COGNITO_SCOPES environment variable must include openid"},
+    "note": "Mode cognito-oauth order: the scopes are checked before the domain list."
+  },
+  {
+    "id": "AS-145",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"admin@arrakis.test","NODE_ENV":"production"}},
+    "expected": {"ok":true,"AUTH_MODE":"cognito-oauth","PASSWORD_POLICY":"long"},
+    "note": "Mode cognito-oauth: PUBLIC_BASE_URL is not required, even in production."
+  },
+  {
+    "id": "AS-146",
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":" admin@arrakis.test"}},
+    "expected": {"ok":false,"error":"ADMIN_CONTACT_EMAIL environment variable must be a valid email address, got:  admin@arrakis.test"},
+    "note": "Mode cognito-oauth: the admin e-mail is checked untrimmed."
   }
 ]

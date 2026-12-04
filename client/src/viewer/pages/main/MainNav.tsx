@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useAuthConfig } from '../../hooks/useAuthConfig';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { routes } from '../../hooks/useHashRoute';
+import { leaveForSsoLogout } from '../../lib/sso-logout';
 import { NotificationBell } from '../../components/top-nav/NotificationBell';
 import { AppLogo } from '../../components/top-nav/AppLogo';
 import { LiveNavItem } from '../../components/top-nav/LiveNavItem';
@@ -43,7 +44,7 @@ export function MainNav() {
       await logout();
     } finally {
       setUser(null);
-      navigate(routes.login);
+      if (!leaveForSsoLogout(authConfig)) navigate(routes.login);
     }
   }
 

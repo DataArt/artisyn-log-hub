@@ -6,6 +6,7 @@ import { useCopyToClipboard } from '../../hooks/useCopyToClipboard';
 import { useIsNewUser } from '../../hooks/useNewUserNudge';
 import { Button } from '../../ui/button';
 import { CopyButton } from './CopyButton';
+import { PowerShellNpxHint } from './PowerShellNpxHint';
 import { UpgradeHooksCard } from './UpgradeHooksCard';
 
 export function InstallTab() {
@@ -133,6 +134,7 @@ export function InstallTab() {
               The API key is visible in this command. Anyone with access to your
               shell history or process list can see it.
             </p>
+            <PowerShellNpxHint />
           </>
         )}
       </div>
@@ -155,6 +157,7 @@ export function InstallTab() {
                 {npxCmd}
               </code>
             </div>
+            <PowerShellNpxHint />
           </div>
         </div>
 

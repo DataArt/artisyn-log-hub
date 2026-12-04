@@ -19,7 +19,7 @@ before(async () => {
 describe('parseArgs', () => {
   test('defaults: every mode, scenarios, corpus and contract steps, build on', () => {
     assert.deepEqual(run.parseArgs([]), {
-      modes: ['a', 'b', 'c', 'd'],
+      modes: ['a', 'b', 'c', 'd', 'e'],
       grep: null,
       skipBuild: false,
       dev: false,
@@ -55,7 +55,8 @@ describe('parseArgs', () => {
 
   test('rejects unknown modes, flags and missing values', () => {
     assert.deepEqual(run.parseArgs(['--mode', 'd']).modes, ['d']);
-    assert.throws(() => run.parseArgs(['--mode', 'e']), /Unknown stand mode/);
+    assert.deepEqual(run.parseArgs(['--mode', 'e']).modes, ['e']);
+    assert.throws(() => run.parseArgs(['--mode', 'f']), /Unknown stand mode/);
     assert.throws(() => run.parseArgs(['--verbose']), /Unknown argument/);
     assert.throws(() => run.parseArgs(['--grep']), /requires a value/);
   });

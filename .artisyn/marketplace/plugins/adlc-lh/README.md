@@ -61,7 +61,7 @@ sure the change is small (move a button, add a CRUD page):
 | `/adlc-lh:plan <task-id>` | Minimal `impl-plan.md`, usually one chunk |
 | `/adlc-lh:implement <task-id>` | Implement inline, health checks scoped to what you touched |
 | `/adlc-lh:post-impl-check <task-id>` | Run the auto-discovered post-implementation checks |
-| `/adlc-lh:archive <task-id>` | Move to `done/`, write the summary, update both indexes |
+| `/adlc-lh:archive <task-id>` | Mark the task done in its `requirements.md` and move it to `done/` |
 
 **Deep track** — same conventions, but Workflow-backed with subagents (research, parallel dimension
 analysis, chunk-by-chunk implementation with verification). Use it for anything non-trivial:
@@ -175,9 +175,14 @@ already carrying a previous task's reasoning reliably produces a worse document.
 
 The **shape** of the task docs is the plugin's own contract and is identical in every project: a
 todo directory holding one `<task-id>-<slug>/` folder per task with `requirements.md` and
-`impl-plan.md` inside, an `index.md` beside those folders, and a done directory holding archived
-tasks. `impl-plan.md` always ends with an `## Implementation Chunks` section — the only place
-checkboxes appear, and the thing both implement skills consume as-is without re-deriving.
+`impl-plan.md` inside, and a done directory holding archived tasks. There is deliberately no
+`index.md`: a shared file that every scratch and archive edits conflicts whenever two people create
+or archive tasks on parallel branches, and everything it held already lives in the task folders —
+the title in `requirements.md`'s heading, the tracker key on its `**Tracker:**` line, and the status
+and archive date on its `**Status:**` / `**Archived:**` lines. A project upgrading from an older
+version can delete its old `index.md` files; nothing reads them. `impl-plan.md` always ends with an
+`## Implementation Chunks` section — the only place checkboxes appear, and the thing both implement
+skills consume as-is without re-deriving.
 
 The **location** is configurable, through the `paths` block in
 `.claude/repo_config/project-env.json`. It defaults to `docs/tasks`, so a project that never sets
@@ -194,10 +199,10 @@ node "<plugin-root>/scripts/adlc-task.js" --task PROJ-123 --project "<repo-root>
 
 That is also what makes the lookup reliable: one piece of code owns matching an id against folder
 names (`PROJ-123`, `2026-08-11-<slug>`, a legacy `T-7`, or a full folder name), spotting an id that
-matches two tasks, noticing the task is already archived, and falling back to the index when a
-folder was renamed. Run it with `--list` for every open task at once, `--paths` for just the
-directory and index paths, or `--new <id> --slug <slug>` to check that an id is still free before
-creating its folder.
+matches two tasks, noticing the task is already archived, and falling back to each open task's
+`**Tracker:**` line when a folder's name does not carry the id. Run it with `--list` for every open
+task at once, `--paths` for just the todo and done directory paths, or `--new <id> --slug <slug>` to
+check that an id is still free before creating its folder.
 
 Its paths are absolute, and it finds the project root by walking up from wherever it starts — the
 nearest directory holding `.claude/repo_config`, else the git root. Both matter because Claude Code

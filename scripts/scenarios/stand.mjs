@@ -11,7 +11,12 @@
 //   6. for a `restartOnce` mode (D, impl-plan 2026-11-05 DD 22): stops the process and spawns it
 //      again on the same schema and port, then waits for /health again — so the scenarios see a
 //      stand that has already started twice (the second strict-managed start must send no email).
-// Mode D also gets a per-run bootstrap admin address, returned as `adminEmail`.
+//      Mode E (cognito-oauth) restarts too: between the starts the stand demotes the bootstrap
+//      admin to `user` and gives it an API key (seedModeEPromotion), so the second start runs the
+//      promotion path of the first-admin bootstrap (impl-plan 2026-12-03-cognito-sso-auth, AC12).
+// Modes D and E also get a per-run bootstrap admin address, returned as `adminEmail`.
+// Mode E runs the mock OIDC provider (tests/scenarios/helpers/mock-oidc.ts) in this process, started
+// before the stand and stopped with it; returned as `oidc` ({ url, issuer, clientId, clientSecret }).
 // stopStand(stand): killTree, then DROP SCHEMA ... CASCADE and the label is removed.
 //
 // coverage (SCENARIOS_COVERAGE=1, DD L1): the stand runs with NODE_V8_COVERAGE=
@@ -34,6 +39,7 @@ import {
   standEnv,
   standUrl,
 } from '../../tests/scenarios/modes.ts';
+import { startMockOidc } from '../../tests/scenarios/helpers/mock-oidc.ts';
 import { ROOT, SCENARIOS_TMP, STAND_DIR } from './build-stand.mjs';
 
 export const SCHEMA_LABELS_FILE = path.join(SCENARIOS_TMP, 'schemas.json');
@@ -43,7 +49,7 @@ export const COVERAGE_ROOT = path.join(ROOT, 'tmp', 'coverage');
 export const COVERAGE_FLUSH_TIMEOUT_MS = 15_000;
 const COVERAGE_PRELOAD = path.join(path.dirname(fileURLToPath(import.meta.url)), 'coverage-flush.cjs');
 
-const SCHEMA_NAME_RE = /^scn_[abcd]_[0-9a-f]{8}$/;
+const SCHEMA_NAME_RE = /^scn_[abcde]_[0-9a-f]{8}$/;
 
 /** OS variables the stand process inherits; everything app-related comes from standEnv(). */
 const PASSTHROUGH_ENV = [
@@ -180,7 +186,54 @@ async function waitForHealth(url, child, logFile, timeoutMs) {
 
 /** The per-run strict-managed bootstrap admin of a mode-D stand (ADMIN_CONTACT_EMAIL). */
 export function modeDAdminEmail(runId) {
-  return `admin-d-${String(runId).toLowerCase()}@${SCENARIO_EMAIL_DOMAIN}`;
+  return modeAdminEmail('d', runId);
+}
+
+/**
+ * The per-run bootstrap admin (ADMIN_CONTACT_EMAIL) of a mode-D (strict-managed) or mode-E
+ * (cognito-oauth) stand; null in the other modes.
+ */
+export function modeAdminEmail(mode, runId) {
+  if (mode !== 'd' && mode !== 'e') return null;
+  return `admin-${mode}-${String(runId).toLowerCase()}@${SCENARIO_EMAIL_DOMAIN}`;
+}
+
+/** Name of the API key seedModeEPromotion gives the demoted bootstrap admin. */
+export const MODE_E_SEED_KEY_NAME = 'scn-bootstrap-seed';
+
+/** The per-run OAuth client of a mode-E stand's mock OIDC provider. */
+export function modeECognitoClient(randomHex = (n) => crypto.randomBytes(n).toString('hex')) {
+  return { clientId: `scn-client-${randomHex(6)}`, clientSecret: `scn-secret-${randomHex(24)}` };
+}
+
+/**
+ * SQL that seedModeEPromotion runs on the stand's schema between the two starts of mode E: the
+ * account the first start inserted as admin becomes a plain `user` holding one API key, so the
+ * second start must promote it and delete the key (AC12). `$1` is the bootstrap email.
+ */
+export function modeEPromotionSeedSql(schema) {
+  assertSchemaName(schema);
+  return {
+    demote: `UPDATE "${schema}".users SET role = 'user' WHERE lower(email) = $1 RETURNING id`,
+    key:
+      `INSERT INTO "${schema}".api_keys (user_id, name, slug, key_hash) ` +
+      `VALUES ($1, '${MODE_E_SEED_KEY_NAME}', 'scnsed', 'scn-seed-not-a-real-hash')`,
+  };
+}
+
+/** Mode E between the starts: demote the bootstrap admin and give it an API key (direct SQL). */
+async function seedModeEPromotion(databaseUrl, schema, adminEmail) {
+  const sql = modeEPromotionSeedSql(schema);
+  const pool = new pg.Pool({ connectionString: databaseUrl, max: 1 });
+  try {
+    const demoted = await pool.query(sql.demote, [adminEmail.toLowerCase()]);
+    if (demoted.rowCount !== 1) {
+      throw new Error(`mode e: the first start did not create the bootstrap admin ${adminEmail} in ${schema}`);
+    }
+    await pool.query(sql.key, [demoted.rows[0].id]);
+  } finally {
+    await pool.end();
+  }
 }
 
 /** Spawns the stand entry with its log appended to `logFile` (`flags` 'w' for the first start). */
@@ -207,7 +260,8 @@ async function spawnStand(nodeArgs, { runDir, env, logFile, flags }) {
 
 /**
  * Starts a stand for `mode`. Returns { mode, url, port, schema, runId, runDir, logFile, pid, child,
- * adminEmail } (`adminEmail` is null outside mode D).
+ * adminEmail, oidc, mockOidc } (`adminEmail` is null outside modes D and E; `oidc` / `mockOidc` are
+ * null outside mode E).
  * On any failure after CREATE SCHEMA the process is killed and the schema dropped before rethrowing.
  */
 export async function startStand({
@@ -237,12 +291,19 @@ export async function startStand({
   });
 
   let child = null;
+  let mockOidc = null;
   try {
     const port = await freePort();
     const url = standUrl(port);
     const runDir = path.join(SCENARIOS_TMP, `run-${runId}`, mode);
     fs.mkdirSync(runDir, { recursive: true });
-    const adminEmail = mode === 'd' ? modeDAdminEmail(runId) : null;
+    const adminEmail = modeAdminEmail(mode, runId);
+    let oidc = null;
+    if (MODES[mode].needsMockOidc) {
+      const client = modeECognitoClient();
+      mockOidc = await startMockOidc(client);
+      oidc = { url: mockOidc.url, issuer: mockOidc.issuer, clientId: client.clientId, clientSecret: client.clientSecret };
+    }
     const env = {
       ...passthroughEnv(),
       ...standEnv({
@@ -252,9 +313,12 @@ export async function startStand({
         schema,
         runDir,
         joinPath: path.join,
-        sessionSecret: mode === 'b' || mode === 'd' ? crypto.randomBytes(48).toString('hex') : undefined,
+        sessionSecret: mode === 'b' || mode === 'd' || mode === 'e' ? crypto.randomBytes(48).toString('hex') : undefined,
         mailpitSmtp,
         adminContactEmail: adminEmail ?? undefined,
+        cognito: oidc
+          ? { issuer: oidc.issuer, domain: oidc.url, clientId: oidc.clientId, clientSecret: oidc.clientSecret }
+          : undefined,
       }),
     };
     let coverageDir = null;
@@ -277,18 +341,42 @@ export async function startStand({
         fs.rmSync(path.join(coverageDir, 'flush'), { force: true });
         fs.rmSync(path.join(coverageDir, 'flush.done'), { force: true });
       }
+      // Seed while the first process still holds the port: a DB connection opened after it is freed
+      // can be handed that very port as its ephemeral local port by Windows, and its TIME_WAIT then
+      // fails the second start with EADDRINUSE. The first process only reads the admin at startup.
+      if (mode === 'e') {
+        await seedModeEPromotion(databaseUrl, schema, adminEmail);
+        fs.appendFileSync(logFile, `\n[stand] restartOnce: demoted ${adminEmail} to user with API key ${MODE_E_SEED_KEY_NAME}\n`, 'utf8');
+      }
       await stopProcess(child);
+      await waitPortFree(port);
       fs.appendFileSync(logFile, `\n[stand] restartOnce: restarting mode ${mode} on schema ${schema}\n`, 'utf8');
       child = await spawnStand(nodeArgs, { runDir, env, logFile, flags: 'a' });
       await waitForHealth(url, child, logFile, healthTimeoutMs);
     }
     return {
       mode, url, port, schema, runId, runDir, logFile, pid: child.pid, child, databaseUrl, labelsFile, coverageDir, adminEmail,
+      oidc, mockOidc,
     };
   } catch (err) {
     if (child) await stopProcess(child);
+    if (mockOidc) await mockOidc.stop().catch(() => {});
     await dropSchema(databaseUrl, schema, labelsFile).catch(() => {});
     throw err;
+  }
+}
+
+/** Waits (up to `timeoutMs`) until `port` can be listened on again, as the stand listens (all interfaces). */
+async function waitPortFree(port, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const free = await new Promise((resolve) => {
+      const srv = net.createServer();
+      srv.once('error', () => resolve(false));
+      srv.listen(port, () => srv.close(() => resolve(true)));
+    });
+    if (free || Date.now() >= deadline) return;
+    await delay(100);
   }
 }
 
@@ -371,5 +459,10 @@ export async function stopStand(stand) {
   if (stand.coverageDir) await flushStandCoverage(stand);
   if (stand.child) await stopProcess(stand.child);
   else killTree(stand.pid);
+  if (stand.mockOidc) {
+    const mock = stand.mockOidc;
+    stand.mockOidc = null;
+    await mock.stop().catch(() => {});
+  }
   await dropSchema(stand.databaseUrl, stand.schema, stand.labelsFile);
 }

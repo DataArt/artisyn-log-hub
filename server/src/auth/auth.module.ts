@@ -8,6 +8,8 @@ import { AuthRateLimitService } from './auth-rate-limit.service';
 import { AuthSessionsService } from './auth-sessions.service';
 import { AzureAuthService } from './azure/azure-auth.service';
 import { AzureCallbackController } from './azure/azure-callback.controller';
+import { CognitoAuthService } from './cognito/cognito-auth.service';
+import { CognitoController } from './cognito/cognito.controller';
 import { EmailConfirmationTokensService } from './email-confirmation-tokens.service';
 import { EmailSendRateLimitService } from './email-send-rate-limit.service';
 import { AuthModeGuard } from './guards/auth-mode.guard';
@@ -26,7 +28,12 @@ import { SessionSerializer } from './session.serializer';
     MailModule,
     PassportModule.register({ session: true }),
   ],
-  controllers: [AuthController, AzureCallbackController, PingController],
+  controllers: [
+    AuthController,
+    AzureCallbackController,
+    CognitoController,
+    PingController,
+  ],
   providers: [
     AuthService,
     AuthRateLimitService,
@@ -37,6 +44,7 @@ import { SessionSerializer } from './session.serializer';
     AuthModeGuard,
     AutoIdentifyGuard,
     AzureAuthService,
+    CognitoAuthService,
     LoginBackoffService,
     LocalStrategy,
     SessionSerializer,

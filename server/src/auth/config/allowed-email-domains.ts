@@ -37,3 +37,21 @@ export function parseAllowedEmailDomains(raw: string | undefined): string[] {
     return domain;
   });
 }
+
+/**
+ * Non-throwing allow-list check: true when `allowed` is empty (no restriction)
+ * or holds the email's domain — the part after the last `@`, trimmed and
+ * lower-cased. Used by sign-in flows that redirect with an error code instead
+ * of answering 400 (`cognito-oauth` callback).
+ */
+export function isEmailDomainAllowed(
+  email: string,
+  allowed: readonly string[],
+): boolean {
+  if (allowed.length === 0) return true;
+  const domain = email
+    .slice(email.lastIndexOf('@') + 1)
+    .trim()
+    .toLowerCase();
+  return allowed.includes(domain);
+}

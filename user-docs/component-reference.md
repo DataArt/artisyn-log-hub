@@ -45,7 +45,7 @@ into PostgreSQL, and users read the result through the web client.
 
 ## 3. Log Hub server
 
-A NestJS application on Node.js 26 (the image uses `node:26.13.1-alpine3.24`). It is the only process that talks to the database.
+A NestJS application on Node.js 26 (the image uses `node:26.14.0-alpine3.24`). It is the only process that talks to the database.
 
 ### 3.1 Process model
 
@@ -60,7 +60,7 @@ A NestJS application on Node.js 26 (the image uses `node:26.13.1-alpine3.24`). I
 
 | Module | Responsibility |
 |---|---|
-| **Auth** | Establishes user sessions in one of five modes (`AUTH_MODE`): none, password, password with email confirmation, Azure Entra ID (OAuth/OIDC), strict managed (admin-provisioned accounts with emailed set-password links, see [Authentication modes](authentication-modes.md)). Login back-off, password change, account deletion. |
+| **Auth** | Establishes user sessions in one of six modes (`AUTH_MODE`): none, password, password with email confirmation, Azure Entra ID (OAuth/OIDC), strict managed (admin-provisioned accounts with emailed set-password links), AWS Cognito (OIDC sign-in through a user pool, see [Authentication modes](authentication-modes.md)). Login back-off, password change, account deletion. |
 | **Users / Admin** | User management, roles (`admin`, `user`), admin panel APIs. In `strict-managed`: creating accounts and resending set-password links. |
 | **API keys** | Per-user keys used by the hook. Keys are shown once and stored only as an Argon2id hash. |
 | **Logs ingestion** | `POST /api/v2/logs` accepts uploads from the hook, with chunked and gzip-compressed transfer and deduplication. It is the only upload route for logs: the legacy `POST /api/v1/logs` was removed and returns `404`, so hooks older than 1.7.0 must be upgraded. Hooks 2.29.0 and newer also post OTEL records to `POST /api/v2/otel-realtime` while a session runs (best effort; the regular upload stays the durable copy). |

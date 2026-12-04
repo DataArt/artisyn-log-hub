@@ -1,0 +1,9 @@
+{
+  "name": "poc-mcp-served-skills",
+  "private": true,
+  "type": "module",
+  "description": "PoC: how Claude Code 2.1.332 fetches skills from MCP servers and how they show up in transcript / OTEL",
+  "devDependencies": {
+    "@anthropic-ai/claude-code": "2.1.332"
+  }
+}

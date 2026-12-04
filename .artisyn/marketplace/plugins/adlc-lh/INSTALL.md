@@ -19,7 +19,8 @@ lives) and never plain `adlc` (it would collide with the upstream plugin).
 4. Copy `templates/repo_config/` to `.claude/repo_config/`, without overwriting existing files, and
    fit it to the project, following `templates/repo_config/README.md`. `repo-health-checks.json`
    must hold only the project's real build/lint/test commands, never invented ones. Remove example
-   values that do not apply. Add `tmpDir` to `.gitignore`. Create `<tasksRoot>/todo/index.md` and `<tasksRoot>/done/index.md`.
+   values that do not apply. Add `tmpDir` to `.gitignore`. Do not create any `index.md` in the task directories — the task
+   folders are the list.
 5. `node .claude/marketplace/plugins/<name>/scripts/adlc-task.js --paths --project .` must print no
    `WARNING`. Do not commit. Tell the user the plugin name, the checks you configured and where each
    came from. Then tell them to restart Claude Code here, accept the trust prompt and try

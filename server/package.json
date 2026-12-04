@@ -47,6 +47,7 @@
     "drizzle-orm": "^0.45.2",
     "express-session": "^1.19.0",
     "helmet": "^8.2.0",
+    "jose": "^6.2.19",
     "multer": "^2.5.0",
     "nodemailer": "^10.5.0",
     "passport": "^0.7.0",
@@ -102,7 +103,8 @@
     "drizzle-kit": {
       "esbuild": "^0.28.1"
     },
-    "qs": "~6.16.2"
+    "qs": "~6.16.2",
+    "cross-spawn": "^7.1.2"
   },
   "jest": {
     "moduleFileExtensions": [
@@ -123,6 +125,9 @@
       "[\\\\/]packages[\\\\/][^\\\\/]+[\\\\/]src[\\\\/].+\\.ts$": "<rootDir>/jest-ts-cjs-transform.cjs",
       "^.+\\.(t|j)s$": "ts-jest"
     },
+    "transformIgnorePatterns": [
+      "/node_modules/(?!jose/)"
+    ],
     "collectCoverageFrom": [
       "src/**/*.(t|j)s"
     ],

@@ -1,0 +1,107 @@
+import type { ConfigService } from '@nestjs/config';
+
+/** `COGNITO_SCOPES` when unset. */
+export const COGNITO_DEFAULT_SCOPES = 'openid email profile';
+/** `COGNITO_EMAIL_CLAIM` when unset (the DataArt pool's mapped Entra `mail`). */
+export const COGNITO_DEFAULT_EMAIL_CLAIM = 'custom:user.mail';
+/** Sign-in button label when `COGNITO_IDENTITY_PROVIDER` is not set. */
+export const COGNITO_DEFAULT_PROVIDER_LABEL = 'AWS Cognito';
+/** The start route the login page's button points at. */
+export const COGNITO_SIGN_IN_PATH = '/api/v1/auth/cognito';
+
+/**
+ * Every non-secret `cognito-oauth` setting and every URL derived from them.
+ * `clientSecret` is deliberately absent — only the token exchange reads it.
+ */
+export interface CognitoSettings {
+  issuer: string;
+  /** `COGNITO_DOMAIN` with any trailing `/` stripped. */
+  domain: string;
+  clientId: string;
+  redirectUri: string;
+  logoutUri: string;
+  scopes: string;
+  identityProvider: string | null;
+  emailClaim: string;
+  providerLabel: string;
+  authorizeEndpoint: string;
+  tokenEndpoint: string;
+  discoveryUrl: string;
+  /** Hosted-UI sign-out, with `client_id` and `logout_uri`. */
+  logoutUrl: string;
+}
+
+function readOptional(config: ConfigService, name: string): string | null {
+  const value = config.get<string>(name)?.trim();
+  return value ? value : null;
+}
+
+/**
+ * The single source of the `cognito-oauth` URLs, shared by the start route,
+ * the token exchange and both config responses so they cannot drift (the
+ * Cognito twin of `resolveAzureAuthority`). Pure: reads the config only.
+ * Startup validation (`validateModeCognito`) guarantees the required values
+ * are present when the mode is active.
+ */
+export function resolveCognitoSettings(config: ConfigService): CognitoSettings {
+  const issuer = (config.get<string>('COGNITO_ISSUER') ?? '').trim();
+  const domain = (config.get<string>('COGNITO_DOMAIN') ?? '')
+    .trim()
+    .replace(/\/+$/, '');
+  const clientId = (config.get<string>('COGNITO_CLIENT_ID') ?? '').trim();
+  const redirectUri = (config.get<string>('COGNITO_REDIRECT_URI') ?? '').trim();
+  const logoutUri = (config.get<string>('COGNITO_LOGOUT_URI') ?? '').trim();
+  const scopes =
+    readOptional(config, 'COGNITO_SCOPES') ?? COGNITO_DEFAULT_SCOPES;
+  const identityProvider = readOptional(config, 'COGNITO_IDENTITY_PROVIDER');
+  const emailClaim =
+    readOptional(config, 'COGNITO_EMAIL_CLAIM') ?? COGNITO_DEFAULT_EMAIL_CLAIM;
+
+  const logoutQuery = new URLSearchParams({
+    client_id: clientId,
+    logout_uri: logoutUri,
+  });
+  return {
+    issuer,
+    domain,
+    clientId,
+    redirectUri,
+    logoutUri,
+    scopes,
+    identityProvider,
+    emailClaim,
+    providerLabel: identityProvider ?? COGNITO_DEFAULT_PROVIDER_LABEL,
+    authorizeEndpoint: `${domain}/oauth2/authorize`,
+    tokenEndpoint: `${domain}/oauth2/token`,
+    discoveryUrl: `${issuer.replace(/\/+$/, '')}/.well-known/openid-configuration`,
+    logoutUrl: `${domain}/logout?${logoutQuery.toString()}`,
+  };
+}
+
+/** The values one sign-in attempt keeps in the session until its callback. */
+export interface CognitoAuthRequest {
+  state: string;
+  nonce: string;
+  codeChallenge: string;
+}
+
+/** `/oauth2/authorize` URL: code flow, PKCE S256, `identity_provider` only when configured. */
+export function buildCognitoAuthorizeUrl(
+  settings: CognitoSettings,
+  request: CognitoAuthRequest,
+): string {
+  const query = new URLSearchParams({
+    response_type: 'code',
+    client_id: settings.clientId,
+    redirect_uri: settings.redirectUri,
+    scope: settings.scopes,
+    state: request.state,
+    nonce: request.nonce,
+    code_challenge: request.codeChallenge,
+    code_challenge_method: 'S256',
+  });
+  if (settings.identityProvider) {
+    query.set('identity_provider', settings.identityProvider);
+  }
+  return `${settings.authorizeEndpoint}?${query.toString()}`;
+}
