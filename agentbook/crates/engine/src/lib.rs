@@ -45,6 +45,17 @@ pub mod test_hooks {
         crate::mcp_signin::mcp_candidates_in(dir)
     }
 
+    pub fn server_host_in(dir: &Path, server: &str) -> Option<String> {
+        crate::mcp_signin::server_host_in(dir, server)
+    }
+
+    pub fn allow_in_laptop(
+        shell: &dyn crate::mcp_signin::LaptopShell,
+        req: &crate::mcp_signin::SignInRequest,
+    ) -> Result<(), String> {
+        crate::mcp_signin::allow_in_laptop(shell, req)
+    }
+
     pub fn merge_settings(existing: Option<&str>) -> Option<String> {
         crate::context::merge_settings(existing)
     }

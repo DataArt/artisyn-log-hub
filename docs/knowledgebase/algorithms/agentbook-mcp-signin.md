@@ -98,16 +98,23 @@ Residual risk: `Include`d ssh config files of the user are not read for host-nam
 12. That refusal is asked about in the dialog, never by a terminal or a file edit: it names the
     request's server and its host (`server_host`: the host of that server's `url` in the
     `.mcp.json` of the start folder, display only, empty unless it passes the rules of
-    `check_auth_url`), and offers "Allow and continue" and "Cancel". Only the click writes:
-    `allow_project_server` adds the request's server once to `enabledMcpjsonServers` in the
-    laptop user's `~/.claude/settings.json`, keeping every other key (the file is created when
-    missing; left alone when it is not a JSON object or the key is not an array of strings, which
-    fails plainly). The write goes through the laptop's SSH session as the file's owner, to a
-    temporary file in the same folder and a rename; the content is one quoted literal. Then the
-    login runs again, straight into rule 3, with no second "Sign in". At most one approval per
-    sign-in: a second refusal ends "This laptop still does not allow <server>…". Cancel and the
-    5-minute limit apply while asking and write nothing. `context::push` keeps every key of that
-    file when it merges the prompt hook, so the approval survives each Open.
+    `check_auth_url`), and offers "Allow and continue" and "Cancel". Only the click writes.
+    - `allow_project_server` adds the request's server once to `enabledMcpjsonServers` in the
+      laptop user's `~/.claude/settings.json`, keeping every other key; a missing file is created.
+    - A file that is not a JSON object, or a key that is not an array of strings, is left alone
+      and the dialog shows a plain sentence. So does a file that cannot be read.
+    - The write goes through the laptop's SSH session as the file's owner: a temporary file in the
+      same folder, renamed over the old one only while the file is still byte-identical to what
+      was read (still missing, if it was); otherwise "changed meanwhile, try again".
+    - The merged file travels as one quoted ssh argument, so a very large settings file fails
+      safely instead of being cut.
+    - Then the login runs again, straight into rule 3, with no second "Sign in". At most one
+      approval per sign-in: a second refusal ends "AgentBook allowed <server>, but this laptop
+      still does not accept it."
+    - Cancel and the 5-minute limit apply while asking and write nothing. A cancel during the
+      write lets the write finish.
+    - `context::push` keeps every key of that file when it merges the prompt hook, so the
+      approval survives each Open.
 
 ## Edge cases
 

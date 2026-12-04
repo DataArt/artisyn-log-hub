@@ -16,9 +16,12 @@
 //! - a project server the laptop has not allowed is asked about first (server and host shown):
 //!   nothing is written until the click, then the laptop's allowed list gets the request's server
 //!   (never a name from the CLI output), the login runs again and ends Done; Cancel writes
-//!   nothing; a second refusal or a failed write ends with a plain message and no more launches;
-//! - the real write of the allowed list (a fake home) creates or merges the laptop's settings,
-//!   keeps every other key, and leaves an unreadable file alone.
+//!   nothing; a second refusal ends with a plain message and no more launches; a failed write
+//!   shows its own plain sentence;
+//! - the real write of the allowed list (a fake home) creates or merges the laptop's settings and
+//!   keeps every other key; a file that is not a JSON object, a directory, or a file changed since
+//!   the read is left alone;
+//! - the host in the question is read from the folder's `.mcp.json`.
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -27,9 +30,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use agentbook_engine::mcp_signin::{
-    CliProcess, LaptopShell, McpSignIn, SignInDeps, SignInRequest, SignInState, allow_in_laptop,
-    wire,
+    CliProcess, LaptopShell, McpSignIn, SignInDeps, SignInRequest, SignInState, wire,
 };
+use agentbook_engine::test_hooks::{allow_in_laptop, server_host_in};
 
 use crate::stand::{Stand, StepResult, ensure};
 
@@ -146,7 +149,6 @@ struct Flow {
     allowed: Arc<Mutex<Vec<String>>>,
 }
 
-/// What the fake `allow_server` does: records the server it was asked for, then answers.
 type Allow = Result<(), String>;
 
 fn start(
@@ -233,6 +235,8 @@ pub fn run(stand: &Stand) -> StepResult {
     approval_refused_again(&runtime)?;
     approval_write_failed(&runtime)?;
     allow_in_fake_home(stand)?;
+    allow_refused(stand)?;
+    server_host_lookup(stand)?;
     port_freed(&runtime, false)?;
     port_freed(&runtime, true)?;
     env_file_symlink(stand)?;
@@ -436,18 +440,16 @@ fn approval_refused_again(runtime: &tokio::runtime::Runtime) -> StepResult {
     )
 }
 
+const NOT_AN_OBJECT: &str = "The laptop's settings file is not in a form AgentBook can change.";
+
 fn approval_write_failed(runtime: &tokio::runtime::Runtime) -> StepResult {
-    let flow = start_clis(
-        runtime,
-        vec![REFUSAL.into()],
-        Err("boom: raw detail".into()),
-    );
+    let flow = start_clis(runtime, vec![REFUSAL.into()], Err(NOT_AN_OBJECT.into()));
     wait_approval(&flow.handle)?;
     flow.handle.approve();
     let end = wait_end(&flow.handle)?;
     ensure(
-        matches!(&end, SignInState::Failed(m) if !m.contains("boom")),
-        format!("a failed write should end with a plain message, got {end:?}"),
+        matches!(&end, SignInState::Failed(m) if m == NOT_AN_OBJECT),
+        format!("the plain sentence of a failed write should be shown, got {end:?}"),
     )?;
     ensure(launches(&flow)? == 1, "a failed write does not relaunch")
 }
@@ -455,10 +457,29 @@ fn approval_write_failed(runtime: &tokio::runtime::Runtime) -> StepResult {
 /// Runs the scripts of the real write in `sh` with `HOME` set to a fake home.
 struct HomeShell {
     home: std::path::PathBuf,
+    /// Written over the settings file just before the second script runs (a change between the
+    /// read and the write).
+    tamper: Option<String>,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl HomeShell {
+    fn new(home: &std::path::Path) -> Self {
+        Self {
+            home: home.to_path_buf(),
+            tamper: None,
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
 }
 
 impl LaptopShell for HomeShell {
     fn capture(&self, _laptop: &str, script: &str) -> Result<String, String> {
+        let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if let (1, Some(text)) = (call, &self.tamper) {
+            std::fs::write(self.home.join(".claude/settings.json"), text)
+                .map_err(|e| e.to_string())?;
+        }
         let out = std::process::Command::new("sh")
             .arg("-c")
             .arg(script)
@@ -488,7 +509,7 @@ fn allow_in_fake_home(stand: &Stand) -> StepResult {
     let home = stand.root.join("allow-home");
     let dir = home.join(".claude");
     std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
-    let shell = HomeShell { home: home.clone() };
+    let shell = HomeShell::new(&home);
     let file = dir.join("settings.json");
     let read = || -> Result<serde_json::Value, String> {
         let text = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
@@ -534,14 +555,71 @@ fn allow_in_fake_home(stand: &Stand) -> StepResult {
             == serde_json::json!(["a", SERVER]),
         "the context push keeps the allowed list on every Open",
     )?;
+    Ok(())
+}
+
+/// Files the write must leave alone: not a JSON object, a directory, a change between the read
+/// and the write.
+fn allow_refused(stand: &Stand) -> StepResult {
+    let home = stand.root.join("allow-refused");
+    let dir = home.join(".claude");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file = dir.join("settings.json");
+    let shell = HomeShell::new(&home);
     std::fs::write(&file, "[1]").map_err(|e| e.to_string())?;
     ensure(
-        allow_in_laptop(&shell, &allow_request()).is_err(),
-        "a file that is not a JSON object is not written",
+        allow_in_laptop(&shell, &allow_request()) == Err(NOT_AN_OBJECT.to_string()),
+        "a file that is not a JSON object gets the plain sentence",
     )?;
     ensure(
         std::fs::read_to_string(&file).map_err(|e| e.to_string())? == "[1]",
-        "an unreadable settings file stays as it was",
+        "a file that is not a JSON object stays as it was",
+    )?;
+    std::fs::remove_file(&file).map_err(|e| e.to_string())?;
+    std::fs::create_dir(&file).map_err(|e| e.to_string())?;
+    ensure(
+        allow_in_laptop(&shell, &allow_request())
+            == Err("The laptop's settings could not be read.".to_string()),
+        "a settings path that cannot be read is not written",
+    )?;
+    ensure(file.is_dir(), "an unreadable settings path stays as it was")?;
+    std::fs::remove_dir(&file).map_err(|e| e.to_string())?;
+    std::fs::write(&file, r#"{"a": 1}"#).map_err(|e| e.to_string())?;
+    let mut racing = HomeShell::new(&home);
+    racing.tamper = Some(r#"{"a": 2}"#.into());
+    let end = allow_in_laptop(&racing, &allow_request());
+    ensure(
+        matches!(&end, Err(m) if m.contains("changed")),
+        format!("a file changed since the read must not be overwritten, got {end:?}"),
+    )?;
+    ensure(
+        std::fs::read_to_string(&file).map_err(|e| e.to_string())? == r#"{"a": 2}"#,
+        "the newer content stays",
+    )?;
+    let leftovers = std::fs::read_dir(&dir).map_err(|e| e.to_string())?.count();
+    ensure(leftovers == 1, "no temporary file is left behind")
+}
+
+/// The host shown in the question comes from the folder's `.mcp.json`.
+fn server_host_lookup(stand: &Stand) -> StepResult {
+    let dir = stand.root.join("host-lookup");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    ensure(
+        server_host_in(&dir, SERVER).is_none(),
+        "no .mcp.json gives no host",
+    )?;
+    std::fs::write(
+        dir.join(".mcp.json"),
+        r#"{"mcpServers": {"portal": {"type": "http", "url": "https://portal.example.test/mcp"}}}"#,
+    )
+    .map_err(|e| e.to_string())?;
+    ensure(
+        server_host_in(&dir, SERVER).as_deref() == Some("portal.example.test"),
+        "the host of the server's url should be read",
+    )?;
+    ensure(
+        server_host_in(&dir, "other").is_none(),
+        "another server has no host",
     )
 }
 

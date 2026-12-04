@@ -92,8 +92,8 @@ pub trait LaptopShell: Send + Sync {
     fn spawn_pty(&self, laptop: &str, script: &str) -> Result<CliProcess, String>;
 }
 
-pub type OpenUrl = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
-pub type AllowServer = Arc<dyn Fn(&SignInRequest) -> Result<(), String> + Send + Sync>;
+type OpenUrl = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
+type AllowServer = Arc<dyn Fn(&SignInRequest) -> Result<(), String> + Send + Sync>;
 
 /// What a sign-in needs besides the request.
 #[derive(Clone)]
@@ -346,7 +346,8 @@ async fn allow(
     .await?;
     match wrote {
         Ok(Ok(())) => Ok(()),
-        _ => Err(SignInState::Failed(format!(
+        Ok(Err(plain)) => Err(SignInState::Failed(plain)),
+        Err(_) => Err(SignInState::Failed(format!(
             "AgentBook could not allow {} on this laptop. Try again.",
             req.server
         ))),
@@ -371,7 +372,7 @@ async fn wait_for_approval(
 
 fn still_refused(server: &str) -> SignInState {
     SignInState::Failed(format!(
-        "This laptop still does not allow {server}. Restart the laptop and try again."
+        "AgentBook allowed {server}, but this laptop still does not accept it."
     ))
 }
 
@@ -816,6 +817,11 @@ fn read_mcp_json(dir: &Path) -> Option<String> {
     read_regular_text(&dir.join(".mcp.json"), MCP_JSON_MAX_BYTES)
 }
 
+/// The host of `server`'s `url` in the `.mcp.json` of `dir`, for display only.
+pub(crate) fn server_host_in(dir: &Path, server: &str) -> Option<String> {
+    read_mcp_json(dir).and_then(|text| server_host(&text, server))
+}
+
 /// The sign-in candidates of the `.mcp.json` in `dir` (none when it is not a readable regular file).
 pub(crate) fn mcp_candidates_in(dir: &Path) -> Vec<String> {
     read_mcp_json(dir).map_or_else(Vec::new, |text| mcp_candidates(&text))
@@ -823,29 +829,53 @@ pub(crate) fn mcp_candidates_in(dir: &Path) -> Vec<String> {
 
 const SETTINGS_PATH: &str = "\"$HOME/.claude/settings.json\"";
 const READ_END: &str = "AGENTBOOK-SETTINGS-END";
+const READ_MISSING: &str = "AGENTBOOK-SETTINGS-MISSING";
+const CHANGED: &str = "AGENTBOOK-SETTINGS-CHANGED";
+const UNREACHABLE: &str = "AgentBook could not reach the laptop.";
 
 /// Adds `request.server` to the allowed servers in the laptop user's `~/.claude/settings.json`,
-/// over the user's own SSH session; written to a temporary file, then renamed.
-pub fn allow_in_laptop(shell: &dyn LaptopShell, req: &SignInRequest) -> Result<(), String> {
-    const FAILED: &str = "The laptop's settings could not be read.";
-    let read =
-        format!("f={SETTINGS_PATH}; [ ! -e \"$f\" ] || cat \"$f\" || exit 1; echo {READ_END}");
-    let output = shell.capture(&req.laptop, &read)?;
-    let existing = output.trim_end().strip_suffix(READ_END).ok_or(FAILED)?;
-    let merged = allow_project_server(
-        (!existing.trim().is_empty()).then_some(existing),
-        &req.server,
-    )
-    .ok_or("The laptop's settings file is not in a form AgentBook can change.")?;
-    let write = format!(
-        "set -e; f={SETTINGS_PATH}; d=$(dirname \"$f\"); mkdir -p \"$d\"; t=$(mktemp \"$d/.settings.XXXXXX\"); \
-         printf %s {} > \"$t\"; chmod 644 \"$t\"; mv \"$t\" \"$f\"; echo {READ_END}",
-        quote(&merged)
+/// over the user's own SSH session. Every error is a plain sentence.
+pub(crate) fn allow_in_laptop(shell: &dyn LaptopShell, req: &SignInRequest) -> Result<(), String> {
+    let read = format!(
+        "f={SETTINGS_PATH}; if [ -e \"$f\" ]; then cat \"$f\" || exit 1; echo {READ_END}; \
+         else echo {READ_MISSING}; fi"
     );
-    let done = shell.capture(&req.laptop, &write)?;
+    let output = shell
+        .capture(&req.laptop, &read)
+        .map_err(|_| UNREACHABLE.to_string())?;
+    let output = output.trim_end();
+    let existing = match output.strip_suffix(READ_END) {
+        Some(text) => Some(text),
+        None if output.ends_with(READ_MISSING) => None,
+        None => return Err("The laptop's settings could not be read.".into()),
+    };
+    let merged = allow_project_server(existing, &req.server)
+        .ok_or("The laptop's settings file is not in a form AgentBook can change.")?;
+    let done = shell
+        .capture(&req.laptop, &write_script(existing, &merged))
+        .map_err(|_| UNREACHABLE.to_string())?;
+    if done.contains(CHANGED) {
+        return Err("The laptop's settings changed meanwhile. Try again.".into());
+    }
     done.contains(READ_END)
         .then_some(())
         .ok_or_else(|| "The laptop's settings could not be written.".to_string())
+}
+
+/// Writes `merged` to a temporary file and renames it over the file, only when the file is still
+/// byte-identical to `read` (`None`: still missing).
+fn write_script(read: Option<&str>, merged: &str) -> String {
+    let unchanged = match read {
+        Some(text) => format!("printf %s {} > \"$o\"; cmp -s \"$o\" \"$f\"", quote(text)),
+        None => "[ ! -e \"$f\" ]".to_string(),
+    };
+    format!(
+        "set -e; f={SETTINGS_PATH}; d=$(dirname \"$f\"); mkdir -p \"$d\"; \
+         t=$(mktemp \"$d/.settings.XXXXXX\"); o=$(mktemp \"$d/.settings.XXXXXX\"); \
+         trap 'rm -f \"$t\" \"$o\"' EXIT; printf %s {} > \"$t\"; chmod 644 \"$t\"; \
+         {unchanged} || {{ echo {CHANGED}; exit 0; }}; mv \"$t\" \"$f\"; echo {READ_END}",
+        quote(merged)
+    )
 }
 
 /// Starts a sign-in with the real SSH shell and the platform's browser.
@@ -860,7 +890,7 @@ pub(crate) fn begin(
         laptop: laptop.id.clone(),
         start: lifecycle::start_in_container(ctx, &folder, &laptop),
         server: server.to_string(),
-        server_host: read_mcp_json(&mcp_dir(&folder)).and_then(|text| server_host(&text, server)),
+        server_host: server_host_in(&mcp_dir(&folder), server),
     };
     let platform = ctx.platform.clone();
     let opener = platform.clone();
