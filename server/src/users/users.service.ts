@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { and, count, eq, inArray, isNull } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { DRIZZLE } from '../database/database.constants';
@@ -8,6 +9,7 @@ import * as schema from '../database/schema';
 export class UsersService {
   constructor(
     @Inject(DRIZZLE) private readonly db: NodePgDatabase<typeof schema>,
+    private readonly configService: ConfigService,
   ) {}
 
   async findByEmail(email: string) {
@@ -33,8 +35,11 @@ export class UsersService {
   }
 
   /**
-   * Used by Mode 1 (identify) and Mode 4 (OAuth callback) — the two places an
-   * account can be created with no local password. Idempotent under a
+   * Used by Mode 1 (identify), Mode 4 (OAuth callback) and `cognito-oauth`
+   * (OIDC callback) — the places an account can be created with no local
+   * password. The very first account becomes admin, except in `cognito-oauth`,
+   * where the admin comes from `ADMIN_CONTACT_EMAIL` at startup and
+   * auto-provisioning only ever creates `user` accounts. Idempotent under a
    * concurrent-insert race: on a unique-constraint conflict (two simultaneous
    * requests for the same not-yet-existing email), re-fetches by email and
    * returns the winner's row instead of surfacing an error to either caller.
@@ -44,8 +49,11 @@ export class UsersService {
     const existing = await this.findByEmail(lowercased);
     if (existing) return existing;
 
-    const totalUsers = await this.countAll();
-    const role = totalUsers === 0 ? 'admin' : 'user';
+    const role: 'admin' | 'user' =
+      this.configService.get<string>('AUTH_MODE') !== 'cognito-oauth' &&
+      (await this.countAll()) === 0
+        ? 'admin'
+        : 'user';
 
     try {
       return await this.create(lowercased, null, role);
@@ -129,8 +137,21 @@ export class UsersService {
         email: schema.users.email,
         role: schema.users.role,
         createdAt: schema.users.createdAt,
+        displayName: schema.users.displayName,
       });
     return rows[0];
+  }
+
+  /**
+   * Stores the display name the identity provider sent (cognito-oauth
+   * sign-in). The caller decides whether to write: an empty name never
+   * reaches here, so a sign-in without a name keeps the stored one.
+   */
+  async updateDisplayName(userId: number, name: string): Promise<void> {
+    await this.db
+      .update(schema.users)
+      .set({ displayName: name })
+      .where(eq(schema.users.id, userId));
   }
 
   async findAll() {
@@ -163,6 +184,7 @@ export class UsersService {
         role: schema.users.role,
         createdAt: schema.users.createdAt,
         emailConfirmedAt: schema.users.emailConfirmedAt,
+        displayName: schema.users.displayName,
       });
     return rows[0];
   }
@@ -179,6 +201,7 @@ export class UsersService {
         email: schema.users.email,
         role: schema.users.role,
         createdAt: schema.users.createdAt,
+        displayName: schema.users.displayName,
       });
     return rows[0];
   }

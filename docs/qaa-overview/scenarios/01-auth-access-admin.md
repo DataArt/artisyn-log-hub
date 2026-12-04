@@ -4,7 +4,7 @@ Date: 2026-10-13, branch `dev`. Design only; no tests were run or written. Sourc
 
 ## 0. Group scope
 
-The group covers: sign-up, login, logout, the session, the auth modes (`none` / `password` / `password-confirm` / `azure-oauth` / `strict-managed`), e-mail confirmation, password reset and change, account deletion, the password policy, the brute-force delay, API keys, teams (creation, members, invitations, access modes `restricted` / `transparent`, disclosure, roles), privacy of other people's sessions and raw logs, the admin panel (9 tabs: System Info, Repos, Teams, Users, Error Logs, Upload Queue, Data Retention, Auth, Model Pricing), the logs archive, the data-collection consent screen, and "notifications".
+The group covers: sign-up, login, logout, the session, the auth modes (`none` / `password` / `password-confirm` / `azure-oauth` / `strict-managed` / `cognito-oauth`), e-mail confirmation, password reset and change, account deletion, the password policy, the brute-force delay, API keys, teams (creation, members, invitations, access modes `restricted` / `transparent`, disclosure, roles), privacy of other people's sessions and raw logs, the admin panel (9 tabs: System Info, Repos, Teams, Users, Error Logs, Upload Queue, Data Retention, Auth, Model Pricing), the logs archive, the data-collection consent screen, and "notifications".
 
 What I found about "notifications": there is no separate feature. The bell in the top bar (`NotificationBell`) shows only incoming team invitations (`GET /api/v1/invitations`). The server has no `/api/v1/notifications` route (the mention in a comment in `api-keys.spec.ts` is stale). The bell is covered by scenario S-TEAM-01. The Model Pricing tab belongs to the cost group; here only its presence is checked.
 
@@ -18,6 +18,7 @@ Today Playwright runs against the dev server in `none` mode (see `tests/e2e/help
 | **B** | `AUTH_MODE=password-confirm`, `PASSWORD_POLICY=long`, Mailpit on `:8025`, `NODE_ENV` not `test` | real e-mails, real policy, real backoff | S-AUTH-01, 03, 04, 05, 06, 07, 09 (part), S-ADM-03 |
 | **C** (optional) | `AUTH_MODE=azure-oauth` | needs a real Azure | no scenario, see the "Not covered" section |
 | **D** | `AUTH_MODE=strict-managed`, `NODE_ENV=production`, `PASSWORD_POLICY=long`, Mailpit on `:8025`, a per-run `ADMIN_CONTACT_EMAIL` (`admin-d-<runId>@arrakis.test`, given to Playwright as `STAND_ADMIN_EMAIL`); the stand starts, stops and starts again on the same schema before the tests (restarts once) | no self sign-up, the bootstrap admin's set-password e-mail, admin-created users, the 20 e-mails / IP / hour limit | S-AUTH-07, S-AUTH-11 |
+| **E** | `AUTH_MODE=cognito-oauth`, `NODE_ENV=production`, no SMTP, an offline mock OIDC provider started in-process by the stand on a free `127.0.0.1` port (`tests/scenarios/helpers/mock-oidc.ts`: discovery, JWKS, authorize, token, logout, a `POST /__mock/next-login` control endpoint with the `signature` / `aud` / `iss` / `expired` / `nonce` faults) that every `COGNITO_*` URL points at, a per-run client id and secret, `COGNITO_IDENTITY_PROVIDER=DataArt`, `ALLOWED_EMAIL_DOMAINS=arrakis.test` and a per-run `ADMIN_CONTACT_EMAIL` (`admin-e-<runId>@arrakis.test`, `STAND_ADMIN_EMAIL`); the stand restarts once, and between the starts it demotes the bootstrap admin to `user` and gives it an API key | SSO sign-in without a real pool, the first-admin bootstrap and its promotion path | S-AUTH-07, S-AUTH-10 |
 
 All "any mode" scenarios create users through the shared helper `establishSession` (identify in `none`, signup+confirm through the DB in `password*`), so the same test code works in A and B. Users and repositories are unique per run (prefix `e2e-<runId>`), cleaned up in `afterAll`.
 
@@ -36,6 +37,7 @@ Shared personas: ADMIN (the first registered user, role `admin`), OWNER, M1, M2,
 | S-AUTH-07 | Mode matrix: what exists in this mode and what answers 404 | API | P0 | 12 |
 | S-AUTH-08 | Passwordless mode: local login, auto-provisioning, the first user becomes admin | UI+API | P1 | 12 |
 | S-AUTH-09 | A person deletes their account: all of theirs goes, other people's data stays | UI+API | P0 | 20 |
+| S-AUTH-10 | Cognito SSO: sign-in through the mock pool, token refusals, email and name claims, logout, domains, first admin | UI+API | P0 | — (new feature) |
 | S-AUTH-11 | Strict-managed: bootstrap admin, admin-created users, set-password links, e-mail limit | UI+API | P0 | — (new feature) |
 | S-KEY-01 | API key life: create, see once, upload logs, revoke, expired | UI+API | P0 | 28 |
 | S-KEY-02 | Newcomer without keys: install, "Give Me String", left menu | UI | P1 | 27 |
@@ -55,7 +57,7 @@ Shared personas: ADMIN (the first registered user, role `admin`), OWNER, M1, M2,
 | S-ADM-06 | Data Retention: the retention period matches the consent text, a chart with an empty day | UI+API | P1 | 6 |
 | S-ADM-07 | Upload queue: broken file, Reprocess, Clear, counters | UI+API | P1 | 62 |
 
-Total 27 scenarios: P0 = 17, P1 = 10, P2 = 0 (S-AUTH-11 was added by the task 2026-11-05-auth-mode-admin-invite and replaces no old test) (S-ADM-08, releases, was dropped: the release download feature was removed by 2026-10-20-github-release-pipeline). They replace ≈ 650-700 existing tests (counted by whole files; some unit tests are only partly replaced, which the "Replaces" lines note; `team-access-mode` and `repository-view` may be double-counted).
+Total 28 scenarios: P0 = 18, P1 = 10, P2 = 0 (S-AUTH-11 was added by the task 2026-11-05-auth-mode-admin-invite and S-AUTH-10 by 2026-12-03-cognito-sso-auth; neither replaces an old test) (S-ADM-08, releases, was dropped: the release download feature was removed by 2026-10-20-github-release-pipeline). They replace ≈ 650-700 existing tests (counted by whole files; some unit tests are only partly replaced, which the "Replaces" lines note; `team-access-mode` and `repository-view` may be double-counted).
 
 Convention for the text below: a "UI step" is what a person clicks by hand; an "API step" is the Playwright `request` fixture with the right user's cookie (or `X-API-Key`).
 
@@ -224,18 +226,18 @@ Convention for the text below: a "UI step" is what a person clicks by hand; an "
 - **What we lose:** precision about "TTL 900 s", "process memory", `req.ip` behind a proxy (`TRUST_PROXY`), and multi-process mode. None of this is reproducible in reasonable time. I suggest keeping the unit `login-backoff.service.spec.ts` as it is **or** accepting the scenario as the only protection (owner's decision). It is the only brute-force protection and it is off with `NODE_ENV=test`, so the scenario must run on a server without `NODE_ENV=test`.
 
 ### S-AUTH-07. Mode matrix: what exists in this mode and what answers 404
-- **Layer:** API (runs in **every** stand mode: A, B, C, D; in D `signup` / `confirm-email` / `resend-confirmation` give 404, the password routes are live, and the admin provisioning routes `POST /api/v1/admin/users` and `POST /api/v1/admin/users/:id/password-link` exist only there — every other mode answers 404 to every caller)
+- **Layer:** API (runs in **every** stand mode: A, B, C, D, E; in E only `GET /api/v1/auth/cognito` and `GET /api/v1/auth/cognito/callback` exist — both 302 — and every local, password and Azure route is 404, while those two are 404 in every other mode; in D `signup` / `confirm-email` / `resend-confirmation` give 404, the password routes are live, and the admin provisioning routes `POST /api/v1/admin/users` and `POST /api/v1/admin/users/:id/password-link` exist only there — every other mode answers 404 to every caller)
 - **Priority:** P0
-- **Data/roles:** any user; reading the values of `SMTP_PASSWORD` and `AZURE_CLIENT_SECRET` from the stand environment (if set) for comparison.
+- **Data/roles:** any user; reading the values of `SMTP_PASSWORD`, `AZURE_CLIENT_SECRET` and `COGNITO_CLIENT_SECRET` from the stand environment (if set), and in run E the mock provider's per-run client secret, for comparison.
 - **Steps:**
   1. Without a cookie: `GET /api/v1/auth/config`.
-  2. For the mode from step 1: list every mode-specific route and call each one without and with a login: `identify`, `signup`, `login`, `confirm-email`, `resend-confirmation`, `forgot-password`, `reset-password`, `change-password`, `GET azure`, `GET /api/auth/callback`.
+  2. For the mode from step 1: list every mode-specific route and call each one without and with a login: `identify`, `signup`, `login`, `confirm-email`, `resend-confirmation`, `forgot-password`, `reset-password`, `change-password`, `GET azure`, `GET /api/auth/callback`, `GET cognito`, `GET cognito/callback`.
   3. ADMIN: `GET /api/v1/admin/auth`.
   4. Compare the response bodies of steps 1 and 3 against substrings of the secret values.
   4a. Mode `password` only (run C, no `SMTP_HOST`): without a cookie, `POST /api/v1/auth/forgot-password` with an existing user's e-mail.
   5. Without a cookie: `GET /health`, `GET /health/version`, `GET /api/v1/model-pricing`, `GET /static/artisyn-hooks-installer.tgz`; with a regular user's cookie: `GET /api/v1/ping`.
 - **Checks:**
-  - Step 1: a 200 response without a login, contains `mode`; `azure` only in azure-oauth mode (only `authority`, `clientId`, `redirectUri`); `adminContactEmail` only in password*; `passwordResetAvailable` absent in `none`, `true` in run B (`password-confirm` with Mailpit as the relay), `false` in run C (`password` without `SMTP_HOST`); **no field holds a secret value**.
+  - Step 1: a 200 response without a login, contains `mode`; `azure` only in azure-oauth mode (only `authority`, `clientId`, `redirectUri`); `cognito` only in cognito-oauth mode (only `signInUrl`, `logoutUrl`, `providerLabel`), and run E has neither `adminContactEmail` nor `passwordResetAvailable`; `adminContactEmail` only in password*; `passwordResetAvailable` absent in `none`, `true` in run B (`password-confirm` with Mailpit as the relay), `false` in run C (`password` without `SMTP_HOST`); **no field holds a secret value**.
   - Step 2: in `password` and `password-confirm`, `identify` and `GET azure` give **404** (not 403); in `none`, `signup`, `login`, `forgot-password`, `reset-password`, `change-password`, `confirm-email` give 404, while `identify` from localhost gives 200; in `password` (without confirmation) `confirm-email` and `resend-confirmation` give 404; in `azure-oauth` everything local and password-based is 404, while `GET azure` answers 302 to `login.microsoftonline.com` with `state` and `nonce`. Routes without `@AllowedAuthModes` (`logout`, `me`, `config`) are alive in every mode.
   - Step 3: `admin/auth` returns `mode` and only non-secret fields (`smtp.host`, `smtp.port`, `smtp.from` or `azure.tenantId/clientId/redirectUri/authority`), and **no secret value from the environment appears in the body** (compared against the real values, not the key names). `smtp` is present only when a relay is configured: in run B it has exactly `from`, `host`, `port`; in runs A and C it is absent.
   - Step 4a: 200 with `{ email_delivery: 'failed' }` (the same answer for any e-mail, so enumeration-safe), and no `password_reset_tokens` row exists for that user.
@@ -296,6 +298,27 @@ Convention for the text below: a "UI step" is what a person clicks by hand; an "
   - DB data (through the DB helper): no `logs`, `logs_otel`, `repo_config`, `upload_queue`, `user_favorite_sessions` rows for D's id, and no "orphaned" `sessions` without `logs`; the sessions that K's logs reference remain.
 - **Replaces:** `server/test/account-deletion.e2e-spec.ts` (11), `client/.../components/delete-account-dialog.test.tsx` (9, exact input, an error keeps the dialog), the `MainNav.test.tsx` "Delete account" item (1).
 - **What we lose:** "a server error keeps the dialog open" (needs a faked response, not reproducible on a live server); atomicity and `FOR UPDATE` against a race of two deletions/role changes (unit/race, invisible to a person). The rest is covered.
+
+### S-AUTH-10. Cognito SSO: sign-in through the mock pool, token refusals, email and name claims, logout, domains, first admin
+- **Layer:** UI+API (run E only, `@mode-e`; `tests/scenarios/auth/s-auth-10.spec.ts`)
+- **Priority:** P0
+- **Purpose:** in `AUTH_MODE=cognito-oauth` every session comes from the Cognito user pool (OIDC code + PKCE); the stand's mock provider stands in for the pool, so the whole path — and every refusal — runs offline. Each sign-in queues the ID-token claims (and optionally one fault) on the mock and follows start → authorize → callback → `/` or `/#/login?oauthError=<code>` (`helpers/cognito-login.ts`).
+- **Data/roles:** the bootstrap admin `stand.adminEmail`; users signed in during the run (`<label>-<runId>@arrakis.test`); outsiders on `caladan.test` (not in `ALLOWED_EMAIL_DOMAINS`), one of them inserted straight into `users`.
+- **Steps:**
+  1. Bootstrap promotion (AC12): the bootstrap admin, demoted and given an API key by the stand between its two starts, is `admin` again, has no API key and no password.
+  2. First admin (AC12): signing in as `ADMIN_CONTACT_EMAIL` (upper case) → an `admin` session; a new email → `user`.
+  3. Authorize request (AC1, AC3): the mock saw `response_type=code`, our `client_id` and `redirect_uri`, `scope=openid email profile`, `code_challenge_method=S256`, a `state`, a `nonce`, a challenge and `identity_provider=DataArt`.
+  4. Token refusals (AC1): tampered signature, wrong `aud`, wrong `iss`, expired and wrong `nonce` → `oauthError=token`, no session, no account; a forged callback → `oauthError=state`; the provider's own error → `oauthError=provider`.
+  5. Email claims (AC4): `custom:user.mail` in another case and with spaces logs in as the existing account; it wins over `email`; `email` alone is the fallback; a token with neither (only `cognito:username`, even an email-shaped one) or with blank/non-string values → `oauthError=email`; no account is ever keyed on a `cognito:username`.
+  6. Display name (AC4): `custom:user.givenname` + `custom:user.surname` (trimmed) beats `name`; `name` alone is the fallback; a token with neither keeps the stored name (`users.display_name`, `GET /auth/me` → `display_name`).
+  7. UI (AC4): the top-right menu button shows the display name; the menu shows it with the email under it and has only "Delete account" and "Log out".
+  8. Logout (AC5): "Log out" goes through the mock's `/logout` with exactly our `client_id` and `logout_uri=<base>/`, lands on `/#/login`, and `GET /auth/me` is 401 for the page and the old session.
+  9. Config (AC6): `GET /auth/config` is exactly `{ mode, cognito: { signInUrl, logoutUrl, providerLabel } }`; `GET /admin/auth` has the non-secret Cognito card; neither body contains the client secret.
+  10. UI (AC6): the login page has one "Sign in with DataArt" button and no email/password fields; clicking it (with a login queued on the mock) signs the person back in.
+  11. UI (AC6): the `domain`, `email` and generic (`token`) banners of `/#/login?oauthError=<code>`.
+  12. Domains (AC11): an unlisted domain is refused (`oauthError=domain`) for a new person (no row created) and for an existing account; a listed domain in upper case signs in.
+- **ACs covered (requirements of 2026-12-03-cognito-sso-auth):** AC1, AC3, AC4, AC5, AC6, AC11, AC12 on the stand. The stand runs one env, so AC3 "without `COGNITO_IDENTITY_PROVIDER`" and AC11 "allow-list unset → any domain" are only the default side of the same code, not staged on a second stand; AC2 and AC12's startup refusals are algorithm rows of `docs/algorithm-examples/auth-startup-config.json`; AC10 is S-AUTH-07.
+- **Replaces:** nothing (new feature).
 
 ### S-AUTH-11. Strict-managed: bootstrap admin, admin-created users, set-password links, e-mail limit
 - **Layer:** UI+API (run D only, `@mode-d`, Mailpit; `tests/scenarios/auth/s-auth-11.spec.ts`)
@@ -786,7 +809,7 @@ Convention for the text below: a "UI step" is what a person clicks by hand; an "
 
 | Area | What I suggest | Reason |
 |---|---|---|
-| Azure SSO (`azure-oauth`, `azure-callback.controller.spec`, `GET /auth/azure`) | Keep `azure-callback.controller.spec.ts` (a unit; forged state/nonce and a missing e-mail claim lead to `/#/login?oauthError=1`); S-AUTH-07 checks only 302/404 | Needs a real Microsoft Entra ID; it can be repeated by hand only in an environment with a tenant. There is no working e2e today either. Question to the owner: whether to build a stand with a fake OIDC provider (then "S-AUTH-10: SSO login and auto-acceptance of invitations" appears, F.1 #16). |
+| Azure SSO (`azure-oauth`, `azure-callback.controller.spec`, `GET /auth/azure`) | Keep `azure-callback.controller.spec.ts` (a unit; forged state/nonce and a missing e-mail claim lead to `/#/login?oauthError=1`); S-AUTH-07 checks only 302/404 | Needs a real Microsoft Entra ID; it can be repeated by hand only in an environment with a tenant. There is no working e2e today either. A fake OIDC stand now exists, but for `cognito-oauth` only: run E's mock provider and S-AUTH-10 cover the Cognito sign-in end to end; Azure keeps its unit and the S-AUTH-07 302/404 check, and pointing an Azure stand at the same mock is a possible follow-up (F.1 #16). |
 | Config validator at start-up (`auth-startup-validation.spec`, 21 tests) | Keep as a unit | It checks that the server refuses to start with an incomplete environment; a live run would need a server restart, which is forbidden in this repository. It is pure logic, cheap, and not distrusted. |
 | Detecting request and container locality (`localhost.util.spec`, `container-gateway.util.spec`, part of `auto-identify.guard.spec`) | Keep as units | A "foreign address" and cgroup/podman/k8s cannot be reproduced from localhost tests; the only protection of `none` mode. |
 | `PASSWORD_POLICY` boundaries for the three levels (`password-policy.spec`, 12) | Keep the unit (one file, a pure function) | The scenario sees only the stand's level; three runs for the length boundaries are not justified. Or accept the loss. |
@@ -806,4 +829,4 @@ Convention for the text below: a "UI step" is what a person clicks by hand; an "
 2. G-3: whether the legacy `PATCH /api/v1/users/:userId/role` is used.
 3. Whether to make the separate run B (Mailpit, `NODE_ENV` not `test`, `PASSWORD_POLICY=long`) part of the regular cycle or only before a release.
 4. Whether we keep the units: `login-backoff` (14), `password-policy` (12), `auth-startup-validation` (21), `localhost/container-gateway` (≈ 20), `azure-callback` (≈ 8), `system-info.service`/`request-metrics` (≈ 12), the `upload-queue-stats` arithmetic (≈ 5). My estimate: keep all of them (about 95 tests, pure functions) and do not count them as "distrusted".
-5. Whether a stand with a fake OIDC for SSO is needed (S-AUTH-10).
+5. ~~Whether a stand with a fake OIDC for SSO is needed (S-AUTH-10).~~ Decided by 2026-12-03-cognito-sso-auth: run E has an offline mock OIDC provider, and S-AUTH-10 covers `cognito-oauth`; Azure on the same mock stays open.

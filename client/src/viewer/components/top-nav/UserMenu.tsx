@@ -5,6 +5,7 @@ import { clearLogoutGuard, deleteMyAccount, logout } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { useAuthConfig } from '../../hooks/useAuthConfig';
 import { routes } from '../../hooks/useHashRoute';
+import { leaveForSsoLogout } from '../../lib/sso-logout';
 import { ConfirmDialog } from '../../ui/confirm-dialog';
 import { ChangePasswordModal } from './ChangePasswordModal';
 
@@ -40,6 +41,12 @@ export function UserMenu() {
     authConfig?.mode === 'password-confirm' ||
     authConfig?.mode === 'strict-managed';
 
+  // Set only by an identity provider (cognito-oauth); every other mode shows the email alone.
+  const displayName =
+    user?.display_name != null && user.display_name.trim() !== ''
+      ? user.display_name
+      : null;
+
   useEffect(() => {
     if (!open) return;
     function onKeyDown(e: KeyboardEvent) {
@@ -56,7 +63,8 @@ export function UserMenu() {
     } finally {
       setOpen(false);
       setUser(null);
-      navigate(routes.login);
+      // cognito-oauth: end the provider's session too, else the next sign-in click is silent.
+      if (!leaveForSsoLogout(authConfig)) navigate(routes.login);
     }
   }
 
@@ -85,7 +93,7 @@ export function UserMenu() {
         aria-haspopup="menu"
         aria-expanded={open}
       >
-        <span className="max-w-56 truncate">{user?.email}</span>
+        <span className="max-w-56 truncate">{displayName ?? user?.email}</span>
         <ChevronDown className="size-3.5" />
       </button>
 
@@ -100,7 +108,18 @@ export function UserMenu() {
               <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
                 Signed in as
               </p>
-              <p className="text-sm truncate">{user?.email}</p>
+              {displayName != null ? (
+                <>
+                  <p className="text-sm truncate" data-testid="user-menu-name">
+                    {displayName}
+                  </p>
+                  <p className="text-xs text-muted-foreground truncate">
+                    {user?.email}
+                  </p>
+                </>
+              ) : (
+                <p className="text-sm truncate">{user?.email}</p>
+              )}
             </div>
             <div className="p-1">
               {canChangePassword && (

@@ -57,10 +57,13 @@ pub enum AuthMode {
     /// Accepted by the startup rule shared with Log Hub, but not served by Work Hub yet:
     /// `AuthSettings::from_env` refuses it.
     StrictManaged,
+    /// Sign-in via AWS Cognito: accepted by the shared startup rule, refused by
+    /// `AuthSettings::from_env` like strict-managed.
+    CognitoOauth,
 }
 
 impl AuthMode {
-    /// Exact, case-sensitive match of one of the five names.
+    /// Exact, case-sensitive match of one of the six names.
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "none" => Some(AuthMode::None),
@@ -68,6 +71,7 @@ impl AuthMode {
             "password-confirm" => Some(AuthMode::PasswordConfirm),
             "azure-oauth" => Some(AuthMode::AzureOauth),
             "strict-managed" => Some(AuthMode::StrictManaged),
+            "cognito-oauth" => Some(AuthMode::CognitoOauth),
             _ => None,
         }
     }
@@ -79,6 +83,7 @@ impl AuthMode {
             AuthMode::PasswordConfirm => "password-confirm",
             AuthMode::AzureOauth => "azure-oauth",
             AuthMode::StrictManaged => "strict-managed",
+            AuthMode::CognitoOauth => "cognito-oauth",
         }
     }
 }

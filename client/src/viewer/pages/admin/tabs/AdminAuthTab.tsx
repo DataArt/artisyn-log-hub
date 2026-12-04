@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ShieldAlert } from 'lucide-react';
 import { fetchAdminAuthConfig } from '../../../api';
+import type { AdminAuthConfig } from '../../../../models/admin';
 import { PageState } from '../../../components/PageState';
 import { PendingRegistrationsTable } from './PendingRegistrationsTable';
 
@@ -11,6 +12,7 @@ const MODE_LABELS: Record<string, string> = {
   'password-confirm': 'Email + password with confirmation (Mode 3)',
   'azure-oauth': 'Azure Entra ID / OAuth (Mode 4)',
   'strict-managed': 'Strict managed — admin-created accounts only (Mode 5)',
+  'cognito-oauth': 'AWS Cognito (OIDC)',
 };
 
 // Field *names* only, for the inactive-modes reference list — secrets are
@@ -33,6 +35,14 @@ const MODE_FIELD_NAMES: Record<string, string[]> = {
     'SMTP port',
     'SMTP from address',
   ],
+  'cognito-oauth': [
+    'Issuer',
+    'Domain',
+    'Client ID',
+    'Redirect URI',
+    'Logout URI',
+    'Admin contact email (first admin)',
+  ],
 };
 
 function Card({ label, children }: { label: string; children: ReactNode }) {
@@ -43,6 +53,35 @@ function Card({ label, children }: { label: string; children: ReactNode }) {
       </div>
       {children}
     </div>
+  );
+}
+
+function CognitoConfigCard({
+  cognito,
+}: {
+  cognito: NonNullable<AdminAuthConfig['cognito']>;
+}) {
+  const rows: Array<[string, string]> = [
+    ['Issuer', cognito.issuer],
+    ['Domain', cognito.domain],
+    ['Client ID', cognito.clientId],
+    ['Redirect URI', cognito.redirectUri],
+    ['Logout URI', cognito.logoutUri],
+    ['Scopes', cognito.scopes],
+    ['Identity provider', cognito.identityProvider ?? '— (Cognito chooses)'],
+    ['Email claim', cognito.emailClaim],
+  ];
+  return (
+    <Card label="AWS Cognito">
+      <dl className="mt-2 text-sm flex flex-col gap-1">
+        {rows.map(([label, value]) => (
+          <div key={label} className="break-all">
+            <span className="text-muted-foreground">{label}: </span>
+            {value}
+          </div>
+        ))}
+      </dl>
+    </Card>
   );
 }
 
@@ -115,6 +154,8 @@ export function AdminAuthTab() {
             </dl>
           </Card>
         )}
+
+        {data.cognito && <CognitoConfigCard cognito={data.cognito} />}
       </div>
 
       <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800">

@@ -45,8 +45,8 @@ WORKDIR /dl
 
 FROM fetch-base AS fetch-node
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-ARG NODE_VERSION=26.13.1
-ARG NODE_SHA256=5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864
+ARG NODE_VERSION=26.14.0
+ARG NODE_SHA256=9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0e8f1
 RUN set -eux; \
     aria2c -x16 -s16 --console-log-level=warn -o node.tar.xz \
       "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz"; \

@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="470" viewBox="0 0 1040 470" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="13">
+  <!-- Wireframe: Recommendations modal, MCP-served skills grouped by server, separate from plugin skills (FR-4, rule 12) -->
+  <rect width="1040" height="470" fill="#9ca3af" opacity="0.35"/>
+  <rect x="20" y="16" width="1000" height="438" rx="8" fill="#ffffff" stroke="#e5e7eb"/>
+  <text x="44" y="50" font-size="15" font-weight="600" fill="#111827">Recommendations</text>
+  <text x="996" y="50" font-size="16" fill="#6b7280" text-anchor="end">×</text>
+  <text x="44" y="72" font-size="11" fill="#6b7280">Startup context groups you may be able to switch off, with their estimated size in this session's first request.</text>
+  <text x="44" y="96" fill="#111827">11 matched · ≈ 21,031 tokens (65.9 % of 31,907) · Claude Code 2.1.332 · catalog v2</text>
+
+  <g font-size="11" fill="#6b7280" font-weight="600">
+    <text x="52" y="128">GROUP</text>
+    <text x="270" y="128">WHAT IT IS FOR</text>
+    <text x="530" y="128">≈ TOKENS</text>
+    <text x="630" y="128">CONTROLLED BY</text>
+    <text x="760" y="128">HOW TO DISABLE</text>
+  </g>
+  <line x1="44" y1="138" x2="996" y2="138" stroke="#e5e7eb"/>
+
+  <!-- plugin skills row (existing rule 12) -->
+  <text x="52" y="160" font-weight="600" fill="#111827">Plugin skills: adlc-lh</text>
+  <text x="52" y="178" font-family="Consolas, monospace" font-size="11" fill="#6b7280">adlc-lh:tracker  adlc-lh:review</text>
+  <text x="52" y="194" font-family="Consolas, monospace" font-size="11" fill="#6b7280">… 22 more</text>
+  <text x="270" y="160" font-size="12" fill="#6b7280">Skills of an enabled plugin; their</text>
+  <text x="270" y="176" font-size="12" fill="#6b7280">descriptions load in every session.</text>
+  <text x="530" y="160" fill="#111827">≈ 2,410</text>
+  <text x="530" y="176" font-size="11" fill="#6b7280">7.6 % · 6,507 B</text>
+  <text x="630" y="160" fill="#111827">plugin</text>
+  <text x="760" y="160" font-size="12" fill="#111827">Disable the plugin in settings.json:</text>
+  <rect x="760" y="168" width="200" height="22" rx="4" fill="#f3f4f6"/>
+  <text x="768" y="183" font-family="Consolas, monospace" font-size="11" fill="#111827">"enabledPlugins": { … false }</text>
+  <line x1="44" y1="208" x2="996" y2="208" stroke="#e5e7eb"/>
+
+  <!-- NEW: MCP server skills row -->
+  <rect x="46" y="210" width="948" height="104" fill="#eff6ff" stroke="#93c5fd" stroke-dasharray="4 3"/>
+  <text x="52" y="232" font-weight="600" fill="#111827">MCP server skills: fixture-mcp</text>
+  <rect x="270" y="219" width="38" height="16" rx="8" fill="#e0f2fe" stroke="#0ea5e9"/>
+  <text x="289" y="231" font-size="10" fill="#0369a1" text-anchor="middle">MCP</text>
+  <text x="52" y="250" font-family="Consolas, monospace" font-size="11" fill="#6b7280">fixture-mcp:greet</text>
+  <text x="52" y="266" font-family="Consolas, monospace" font-size="11" fill="#6b7280">fixture-mcp:summarize</text>
+  <text x="270" y="254" font-size="12" fill="#6b7280">Skills served by an MCP server</text>
+  <text x="270" y="270" font-size="12" fill="#6b7280">(Claude Code ≥ 2.1.332, beta);</text>
+  <text x="270" y="286" font-size="12" fill="#6b7280">listed at startup, no file on disk.</text>
+  <text x="530" y="232" fill="#111827">≈ 116</text>
+  <text x="530" y="248" font-size="11" fill="#6b7280">0.4 % · 313 B</text>
+  <text x="630" y="232" fill="#111827">MCP server</text>
+  <text x="630" y="248" font-size="11" fill="#6b7280">fixture-mcp (.mcp.json)</text>
+  <text x="760" y="232" font-size="12" fill="#111827">Disable the server, or stop it serving</text>
+  <text x="760" y="248" font-size="12" fill="#111827">skills you do not use:</text>
+  <rect x="760" y="256" width="200" height="22" rx="4" fill="#f3f4f6"/>
+  <text x="768" y="271" font-family="Consolas, monospace" font-size="11" fill="#111827">"disabledMcpjsonServers": [ … ]</text>
+  <rect x="966" y="259" width="16" height="16" rx="2" fill="none" stroke="#6b7280"/>
+  <text x="760" y="300" font-size="11" fill="#2563eb">Docs: MCP ↗</text>
+  <line x1="44" y1="314" x2="996" y2="314" stroke="#e5e7eb"/>
+
+  <!-- other row -->
+  <text x="52" y="338" font-weight="600" fill="#111827">claude.ai connectors</text>
+  <text x="52" y="356" font-family="Consolas, monospace" font-size="11" fill="#6b7280">claude.ai Claude Docs …</text>
+  <text x="270" y="338" font-size="12" fill="#6b7280">Signed-in connectors of your account.</text>
+  <text x="530" y="338" fill="#111827">≈ 378</text>
+  <text x="630" y="338" fill="#111827">claude.ai account</text>
+  <text x="760" y="338" font-size="12" fill="#111827">Turn claude.ai connectors off …</text>
+  <line x1="44" y1="370" x2="996" y2="370" stroke="#e5e7eb"/>
+
+  <rect x="44" y="386" width="952" height="52" rx="4" fill="#ffffff" stroke="#d1d5db" stroke-dasharray="3 3"/>
+  <text x="58" y="406" font-size="11" fill="#6b7280">Wireframe notes: rule 12 (plugin-skills) groups by pluginId and must not pick up MCP skills as a plugin named "fixture-mcp".</text>
+  <text x="58" y="424" font-size="11" fill="#6b7280">If a new "MCP server skills" catalog entry is accepted, it groups by MCP server; otherwise MCP skills simply do not appear under plugin skills.</text>
+</svg>

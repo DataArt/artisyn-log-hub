@@ -18,6 +18,7 @@ import {
 } from './migration-lock-check';
 import { backfillSessionListFlags } from './backfill-session-list-flags';
 import { bootstrapStrictManagedAdmin } from './bootstrap-strict-managed-admin';
+import { bootstrapCognitoAdmin } from './bootstrap-cognito-admin';
 import { validateMigrationFiles } from './migration-validator';
 import { resolveSessionSecret } from './server-secrets';
 import { resolveSearchPathOption } from './test-schema';
@@ -37,10 +38,11 @@ export interface DatabaseInitOptions {
   /** Defaults to a fresh `AppLogger`; pass the app's own so output interleaves. */
   logger?: LoggerService;
   /**
-   * Create (or promote) the strict-managed first admin and email its
-   * set-password link (step 5). Only the server start (`main.ts`) sets it;
-   * `npm run migrate` and the contract setup never send email. No-op unless
-   * AUTH_MODE=strict-managed. Defaults to false.
+   * Create (or promote) the first admin from ADMIN_CONTACT_EMAIL (step 5):
+   * strict-managed also emails its set-password link, cognito-oauth only
+   * ensures the admin account. Only the server start (`main.ts`) sets it;
+   * `npm run migrate` and the contract setup never run it. No-op unless
+   * AUTH_MODE is strict-managed or cognito-oauth. Defaults to false.
    */
   bootstrapAdmin?: boolean;
 }
@@ -211,6 +213,15 @@ export async function initializeDatabase(
         process.env.AUTH_MODE === 'strict-managed'
       ) {
         await bootstrapStrictManagedAdmin(client, logger);
+      }
+      //    Cognito first admin: same account core, no token, no email. A bad
+      //    COGNITO_* / ADMIN_CONTACT_EMAIL config throws here and aborts
+      //    startup. See src/database/bootstrap-cognito-admin.ts.
+      if (
+        options.bootstrapAdmin === true &&
+        process.env.AUTH_MODE === 'cognito-oauth'
+      ) {
+        await bootstrapCognitoAdmin(client, logger);
       }
     } finally {
       try {

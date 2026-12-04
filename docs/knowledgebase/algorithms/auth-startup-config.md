@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "Auth startup config: when the server refuses to start"
 description: "Checks the authentication environment once, at startup, before anything is served. A missing or malformed setting for the chosen `AUTH_MODE` stops the server with a message naming the variable, instead of starting a server whose sign-up, e-mail links or SSO break later in front of users."
 tags: [algorithm]
-generated: { by: "human:denistsyplakov", at: "2026-11-19T13:35:32+04:00" }
+generated: { by: "ai:claude", at: "2026-12-03T15:00:00+04:00" }
 reviewed: 2026-11-16
 reviewer: ai
 ---
@@ -21,8 +21,8 @@ It also fills in the two documented defaults (`AUTH_MODE`, `PASSWORD_POLICY`).
 
 - Implementation: `server/src/auth/config/auth-startup-validation.ts`
   (`validateAuthStartupConfig`), with `parseAllowedEmailDomains`
-  (`server/src/auth/config/allowed-email-domains.ts`), `isAbsoluteHttpUrl`
-  (`server/src/common/public-base-url.ts`) and `isProduction` (`server/src/common/runtime-env.ts`).
+  (`server/src/auth/config/allowed-email-domains.ts`), `isAbsoluteHttpUrl` and
+  `isHttpsOrLoopbackHttpUrl` (`server/src/common/public-base-url.ts`) and `isProduction` (`server/src/common/runtime-env.ts`).
 - Twins: Work Hub's Rust port `work-hub/server/src/auth/startup.rs`
   (`validate_auth_startup_config`). Work Hub reads `WORK_HUB_ENV` where Log Hub reads `NODE_ENV`:
   the table test maps the rows' `NODE_ENV` (default `test`) to it, and only the exact value
@@ -44,9 +44,9 @@ given below (`<v>` is the offending value as it was read, untrimmed, except for
 
 1. `AUTH_MODE` empty: it becomes `password` and is written back (installs that predate
    `AUTH_MODE`). Otherwise it must be exactly one of `none`, `password`, `password-confirm`,
-   `azure-oauth`, `strict-managed` (case matters, no trimming), else
+   `azure-oauth`, `strict-managed`, `cognito-oauth` (case matters, no trimming), else
    `AUTH_MODE environment variable has an unrecognized value "<v>"; must be one of none, password,
-   password-confirm, azure-oauth, strict-managed`.
+   password-confirm, azure-oauth, strict-managed, cognito-oauth`.
 2. Per mode:
    - `none`: nothing to check.
    - `password`, in order:
@@ -101,6 +101,29 @@ given below (`<v>` is the offending value as it was read, untrimmed, except for
      5. `AZURE_SCOPES` set to exactly `""` fails with
         `AZURE_SCOPES environment variable must not be set to an empty string` (unset is fine: a
         default list is used; spaces are passed on as they are).
+   - `cognito-oauth` (`validateModeCognito`, also called by the Cognito admin bootstrap in
+     `initializeDatabase()`), in order. SMTP and `PUBLIC_BASE_URL` are not checked (nothing is
+     emailed), in any `NODE_ENV`:
+     1. `COGNITO_ISSUER`, `COGNITO_DOMAIN`, `COGNITO_CLIENT_ID`, `COGNITO_CLIENT_SECRET`,
+        `COGNITO_REDIRECT_URI`, `COGNITO_LOGOUT_URI` must be set, in that order;
+     2. `ADMIN_CONTACT_EMAIL` as `password-confirm` step 3, except the "required" message is
+        `ADMIN_CONTACT_EMAIL environment variable is required for AUTH_MODE=cognito-oauth`;
+     3. `COGNITO_ISSUER`, `COGNITO_DOMAIN`, `COGNITO_REDIRECT_URI`, `COGNITO_LOGOUT_URI`, in that
+        order, trimmed, must each parse as an absolute `https:` URL, or an `http:` URL whose host
+        is exactly `localhost` or `127.0.0.1`, else `<NAME> environment variable must be an
+        absolute https URL (http only for localhost or 127.0.0.1), got: <v>` (`<v>` trimmed);
+     4. `COGNITO_SCOPES`, then `COGNITO_EMAIL_CLAIM`: set but empty or whitespace-only fails with
+        `<NAME> environment variable must not be set to an empty or blank value (unset it to use
+        the default)` (unset is fine: defaults `openid email profile` and `custom:user.mail`);
+     5. `COGNITO_SCOPES`, if set, split on whitespace, must contain the exact token `openid`
+        (case matters), else `COGNITO_SCOPES environment variable must include openid, got: <v>`;
+     6. `ALLOWED_EMAIL_DOMAINS` exactly as `password-confirm` step 2; if the list is not empty,
+        the part of `ADMIN_CONTACT_EMAIL` after its last `@`, lowercased, must be one of its
+        entries, else `ADMIN_CONTACT_EMAIL domain must be in ALLOWED_EMAIL_DOMAINS for
+        AUTH_MODE=cognito-oauth (the first admin could not sign in), got: <domain>` (in this mode
+        the list is enforced at every sign-in, so an admin outside it could never sign in).
+
+     `COGNITO_IDENTITY_PROVIDER` is optional and not checked.
    - The `PUBLIC_BASE_URL` rule (modes `password` and `password-confirm` only): if empty, it
      fails only when `NODE_ENV` is exactly `production`, with `PUBLIC_BASE_URL environment
      variable is required in production for AUTH_MODE=<mode> (emailed links are built from it)`,
@@ -128,6 +151,15 @@ given below (`<v>` is the offending value as it was read, untrimmed, except for
   outside production AS-114, relative AS-115; domain list before the admin e-mail AS-116; a valid
   domain list that does not cover the admin e-mail AS-117. The mode list in the unknown-mode
   message: AS-04.
+- Mode `cognito-oauth`: valid minimal AS-118 and full AS-119 configs; each required value
+  missing AS-120..AS-125 (spaces-only AS-121); admin e-mail missing / invalid / leading space AS-126,
+  AS-127, AS-146; relative issuer AS-128, `http` to a remote host AS-129, `http` on
+  `localhost` / `127.0.0.1` accepted AS-130, a host that only starts with `localhost` AS-131,
+  another scheme AS-132; scopes empty / spaces-only AS-133, AS-134, blank e-mail claim AS-135;
+  scopes without `openid` AS-136, `OpenID` AS-137, whitespace-split scopes AS-138; admin domain
+  outside the list AS-139, malformed list AS-140; order: admin e-mail before URLs AS-141, required
+  values before the admin e-mail AS-142, URLs before scopes AS-143, scopes before the domain list
+  AS-144; no `PUBLIC_BASE_URL` needed in production AS-145.
 - Admin e-mail missing, spaces, no `@`, no top-level domain, leading space: AS-10, AS-50,
   AS-11, AS-49, AS-58.
 - Spaces-only values: `AUTH_MODE` (AS-02), policy (AS-20), `SMTP_HOST` (AS-59), domain list
@@ -149,7 +181,7 @@ given below (`<v>` is the offending value as it was read, untrimmed, except for
 
 `input.env` lists the variables that are set; every other auth variable (`AUTH_MODE`,
 `PASSWORD_POLICY`, `PUBLIC_BASE_URL`, `ALLOWED_EMAIL_DOMAINS`, `ADMIN_CONTACT_EMAIL`, `SMTP_*`,
-`AZURE_*`) is unset, and `NODE_ENV` is `test` unless the row sets it. A passing row expects
+`AZURE_*`, `COGNITO_*`) is unset, and `NODE_ENV` is `test` unless the row sets it. A passing row expects
 `{"ok": true}` plus the values of `AUTH_MODE` and `PASSWORD_POLICY` after the call (the
 defaults are written back). A failing row expects `{"ok": false}` and a substring of the error
 message.
@@ -157,9 +189,14 @@ message.
 Shared values in the rows: SMTP block `SMTP_HOST=smtp.arrakis.test`, `SMTP_PORT=587`,
 `SMTP_FROM=hub@arrakis.test`, `ADMIN_CONTACT_EMAIL=admin@arrakis.test`; Azure block with tenant
 `11111111-2222-3333-4444-555555555555`, or `aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee` where a row
-needs hex letters (AS-32, AS-33, AS-57, AS-62, AS-66, AS-67).
+needs hex letters (AS-32, AS-33, AS-57, AS-62, AS-66, AS-67). Cognito block (AS-118 onward):
+`COGNITO_ISSUER=https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1`,
+`COGNITO_DOMAIN=https://arrakis.auth.eu-west-1.amazoncognito.com`, `COGNITO_CLIENT_ID=4arrakisclientid`,
+`COGNITO_CLIENT_SECRET=spice-secret`,
+`COGNITO_REDIRECT_URI=https://hub.arrakis.test/api/v1/auth/cognito/callback`,
+`COGNITO_LOGOUT_URI=https://hub.arrakis.test/` and `ADMIN_CONTACT_EMAIL=admin@arrakis.test`.
 
-Rows (117): [`docs/algorithm-examples/auth-startup-config.json`](../../algorithm-examples/auth-startup-config.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (146): [`docs/algorithm-examples/auth-startup-config.json`](../../algorithm-examples/auth-startup-config.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 
@@ -215,6 +252,20 @@ Rows (117): [`docs/algorithm-examples/auth-startup-config.json`](../../algorithm
   Mode 3 checks (production-only base URL, Mode 3 message) -> AS-114, AS-109; SMTP block optional
   in strict-managed -> AS-111..AS-113; domain list applied to the admin e-mail -> AS-117; domain
   list checked after the admin e-mail -> AS-116; base URL not checked for http(s) -> AS-115.
+- `cognito-oauth` missing from the valid modes -> AS-04, AS-118; SMTP or `PUBLIC_BASE_URL`
+  required in this mode -> AS-118, AS-145; any required Cognito value not checked ->
+  AS-120..AS-125; admin e-mail optional or not validated -> AS-126, AS-127; admin e-mail trimmed
+  before the check -> AS-146.
+- Cognito URLs checked with `isAbsoluteHttpUrl` (any http host) -> AS-129, AS-131; loopback http
+  refused -> AS-130; loopback matched as a prefix -> AS-131; any scheme accepted -> AS-132; a URL
+  variable skipped -> AS-128, AS-129, AS-131, AS-132.
+- Blank scopes / claim allowed -> AS-133, AS-134, AS-135; only `""` refused (the Azure rule) ->
+  AS-134, AS-135; `openid` not required -> AS-136; matched case-insensitively or as a substring
+  -> AS-137; scopes not split on all whitespace -> AS-138.
+- Admin domain not checked against the list (the strict-managed rule) -> AS-139; compared
+  case-sensitively -> AS-119; malformed list ignored -> AS-140.
+- Checks reordered: URLs before the admin e-mail -> AS-141; admin e-mail before the required
+  Cognito values -> AS-142; scopes before URLs -> AS-143; domain list before scopes -> AS-144.
 
 ## Where the result is visible
 

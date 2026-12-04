@@ -5,9 +5,9 @@
 // scripts/__tests__/scenarios-stand.test.js, so this file uses erasable syntax only
 // (no enum, no namespace, no parameter properties) and imports nothing.
 
-export type StandMode = 'a' | 'b' | 'c' | 'd';
+export type StandMode = 'a' | 'b' | 'c' | 'd' | 'e';
 
-export type AuthMode = 'none' | 'password' | 'password-confirm' | 'strict-managed';
+export type AuthMode = 'none' | 'password' | 'password-confirm' | 'strict-managed' | 'cognito-oauth';
 
 export interface ModeSpec {
   mode: StandMode;
@@ -17,19 +17,35 @@ export interface ModeSpec {
   needsMailpit: boolean;
   /**
    * True when startStand stops the stand once after its first health check and starts it again on
-   * the same schema (mode D: proves the second start of strict-managed sends no bootstrap email).
+   * the same schema (mode D: proves the second start of strict-managed sends no bootstrap email;
+   * mode E: the stand demotes the bootstrap admin between the starts, so the second start promotes it).
    */
   restartOnce?: boolean;
+  /** True when the stand runs the in-process mock OIDC provider (tests/scenarios/helpers/mock-oidc.ts). */
+  needsMockOidc?: boolean;
 }
 
-export const STAND_MODES: readonly StandMode[] = ['a', 'b', 'c', 'd'];
+export const STAND_MODES: readonly StandMode[] = ['a', 'b', 'c', 'd', 'e'];
 
 export const MODES: Readonly<Record<StandMode, ModeSpec>> = {
   a: { mode: 'a', authMode: 'none', nodeEnv: 'test', needsMailpit: false },
   b: { mode: 'b', authMode: 'password-confirm', nodeEnv: 'production', needsMailpit: true },
   c: { mode: 'c', authMode: 'password', nodeEnv: 'test', needsMailpit: false },
   d: { mode: 'd', authMode: 'strict-managed', nodeEnv: 'production', needsMailpit: true, restartOnce: true },
+  e: {
+    mode: 'e',
+    authMode: 'cognito-oauth',
+    nodeEnv: 'production',
+    needsMailpit: false,
+    restartOnce: true,
+    needsMockOidc: true,
+  },
 };
+
+/** Mode E: the provider label / `identity_provider` the stand configures (COGNITO_IDENTITY_PROVIDER). */
+export const MODE_E_IDENTITY_PROVIDER = 'DataArt';
+/** Mode E: ALLOWED_EMAIL_DOMAINS — the scenario domain only, so another domain is refused (AC11). */
+export const MODE_E_ALLOWED_EMAIL_DOMAINS = 'arrakis.test';
 
 /** Fast-tick env (DD C4): schedulers tick in milliseconds, nothing reaches the network. */
 export const FAST_TICK_ENV: Readonly<Record<string, string>> = {
@@ -69,10 +85,10 @@ export const DEFAULT_MAILPIT_URL = 'http://localhost:8025';
 export const DEFAULT_MAILPIT_SMTP = '127.0.0.1:1025';
 
 export function isStandMode(value: string): value is StandMode {
-  return value === 'a' || value === 'b' || value === 'c' || value === 'd';
+  return value === 'a' || value === 'b' || value === 'c' || value === 'd' || value === 'e';
 }
 
-/** Parses `--mode a,b,c,d` style lists; throws on an unknown mode. Order and duplicates normalised. */
+/** Parses `--mode a,b,c,d,e` style lists; throws on an unknown mode. Order and duplicates normalised. */
 export function parseModes(list: string): StandMode[] {
   const wanted = new Set(
     list
@@ -81,7 +97,7 @@ export function parseModes(list: string): StandMode[] {
       .filter(Boolean),
   );
   for (const m of wanted) {
-    if (!isStandMode(m)) throw new Error(`Unknown stand mode "${m}" (expected a, b, c or d)`);
+    if (!isStandMode(m)) throw new Error(`Unknown stand mode "${m}" (expected a, b, c, d or e)`);
   }
   return STAND_MODES.filter((m) => wanted.has(m));
 }
@@ -107,17 +123,29 @@ export interface StandEnvInput {
   runDir: string;
   /** Path joiner of the caller (node:path join); keeps this module import-free. */
   joinPath: (...parts: string[]) => string;
-  /** Required in modes B and D: random 48 bytes hex, fresh per run. */
+  /** Required in modes B, D and E: random 48 bytes hex, fresh per run. */
   sessionSecret?: string;
   mailpitSmtp?: string;
   /**
-   * ADMIN_CONTACT_EMAIL of modes B and D (default admin@arrakis.test). Mode D passes a per-run
+   * ADMIN_CONTACT_EMAIL of modes B, D and E (default admin@arrakis.test). Mode D passes a per-run
    * address (admin-d-<runId>@arrakis.test): the strict-managed bootstrap admin, so Mailpit holds
-   * exactly one bootstrap email for it.
+   * exactly one bootstrap email for it. Mode E passes admin-e-<runId>@arrakis.test, the
+   * cognito-oauth bootstrap admin.
    */
   adminContactEmail?: string;
   /** Defaults to the stand URL. */
   publicBaseUrl?: string;
+  /** Required in mode E: the running mock OIDC provider and the per-run client credentials. */
+  cognito?: StandCognitoInput;
+}
+
+export interface StandCognitoInput {
+  /** COGNITO_ISSUER: `<mock url>/<pool id>`. */
+  issuer: string;
+  /** COGNITO_DOMAIN: the mock's base URL. */
+  domain: string;
+  clientId: string;
+  clientSecret: string;
 }
 
 /** `http://127.0.0.1:<port>` — the stand's base URL (STAND_URL). */
@@ -187,6 +215,30 @@ export function standEnv(input: StandEnvInput): Record<string, string> {
     env.SMTP_PORT = smtp.port;
     env.SMTP_FROM = DEFAULT_SMTP_FROM;
     env.ADMIN_CONTACT_EMAIL = input.adminContactEmail || DEFAULT_ADMIN_CONTACT_EMAIL;
+  }
+  // Mode E (cognito-oauth): production without SMTP; every COGNITO_* URL points at the stand's mock
+  // OIDC provider (loopback http, which startup validation accepts) or back at the stand itself.
+  // ADMIN_CONTACT_EMAIL is the per-run bootstrap admin; COGNITO_SCOPES / COGNITO_EMAIL_CLAIM stay
+  // unset so the defaults (`openid email profile`, `custom:user.mail`) are what the scenarios see.
+  if (input.mode === 'e') {
+    if (!input.sessionSecret || !/^[0-9a-f]{96}$/.test(input.sessionSecret)) {
+      throw new Error('Mode e needs sessionSecret: 48 random bytes as hex');
+    }
+    const cognito = input.cognito;
+    if (!cognito || !cognito.issuer || !cognito.domain || !cognito.clientId || !cognito.clientSecret) {
+      throw new Error('Mode e needs cognito: { issuer, domain, clientId, clientSecret } of the mock OIDC provider');
+    }
+    const base = (input.publicBaseUrl || url).replace(/\/+$/, '');
+    env.SESSION_SECRET = input.sessionSecret;
+    env.ADMIN_CONTACT_EMAIL = input.adminContactEmail || DEFAULT_ADMIN_CONTACT_EMAIL;
+    env.ALLOWED_EMAIL_DOMAINS = MODE_E_ALLOWED_EMAIL_DOMAINS;
+    env.COGNITO_ISSUER = cognito.issuer;
+    env.COGNITO_DOMAIN = cognito.domain;
+    env.COGNITO_CLIENT_ID = cognito.clientId;
+    env.COGNITO_CLIENT_SECRET = cognito.clientSecret;
+    env.COGNITO_REDIRECT_URI = `${base}/api/v1/auth/cognito/callback`;
+    env.COGNITO_LOGOUT_URI = `${base}/`;
+    env.COGNITO_IDENTITY_PROVIDER = MODE_E_IDENTITY_PROVIDER;
   }
   return env;
 }

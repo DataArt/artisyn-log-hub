@@ -30,6 +30,25 @@ export function isAbsoluteHttpUrl(value: string): boolean {
   }
 }
 
+/** Hosts for which a plain `http:` URL is accepted by {@link isHttpsOrLoopbackHttpUrl}. */
+const LOOPBACK_HOSTS = ['localhost', '127.0.0.1'];
+
+/**
+ * True when `value` parses as an absolute `https:` URL, or an `http:` URL whose
+ * host is `localhost` or `127.0.0.1` (local development and test stands only).
+ * Used for identity-provider URLs, where plain http to a remote host would
+ * expose tokens and secrets on the wire.
+ */
+export function isHttpsOrLoopbackHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    if (url.protocol === 'https:') return true;
+    return url.protocol === 'http:' && LOOPBACK_HOSTS.includes(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
 /** Logged once per process when an emailed link cannot be built. */
 export const PUBLIC_BASE_URL_MISSING_WARNING =
   'mail: PUBLIC_BASE_URL not set — email link not sent';

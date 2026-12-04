@@ -220,7 +220,7 @@ trusts — so a non-loopback `ports:` mapping gives every client that can reach 
 password-less, auto-identified access. Change `AUTH_MODE` to `password` (or another mode) in the
 same edit.
 
-The five values of `AUTH_MODE` (set in `.env`, then `docker compose up -d`):
+The six values of `AUTH_MODE` (set in `.env`, then `docker compose up -d`):
 
 | `AUTH_MODE` | Who can get in | Settings it needs |
 |---|---|---|
@@ -229,6 +229,21 @@ The five values of `AUTH_MODE` (set in `.env`, then `docker compose up -d`):
 | `password-confirm` | Self sign-up, the account works after the emailed confirmation link (Mode 3) | `PUBLIC_BASE_URL`, `ADMIN_CONTACT_EMAIL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` |
 | `azure-oauth` | Sign-in with Azure Entra ID (Mode 4) | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_REDIRECT_URI` |
 | `strict-managed` | Email + password, **no self sign-up**: only an admin creates accounts, each person gets an emailed set-password link | `PUBLIC_BASE_URL`, `ADMIN_CONTACT_EMAIL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` (the relay must be reachable at startup) |
+| `cognito-oauth` | Sign-in through an AWS Cognito user pool (OIDC); accounts are matched by email | `COGNITO_ISSUER`, `COGNITO_DOMAIN`, `COGNITO_CLIENT_ID`, `COGNITO_CLIENT_SECRET`, `COGNITO_REDIRECT_URI`, `COGNITO_LOGOUT_URI`, `ADMIN_CONTACT_EMAIL` (no SMTP) |
+
+**`cognito-oauth` in short.** On the Cognito app client (with a client secret, authorization code
+grant, scopes `openid email profile`) register the callback URL
+`<the URL users open>/api/v1/auth/cognito/callback` and the sign-out URL `<the URL users open>/`
+(with the default port mapping `http://localhost:5003/api/v1/auth/cognito/callback` and
+`http://localhost:5003/`); put the same two values in `COGNITO_REDIRECT_URI` and
+`COGNITO_LOGOUT_URI`. `COGNITO_ISSUER` is `https://cognito-idp.<region>.amazonaws.com/<user-pool-id>`,
+`COGNITO_DOMAIN` the pool's hosted domain. On every start `ADMIN_CONTACT_EMAIL` is made the admin
+(no email is sent: that person just signs in through Cognito with that address); everyone else who
+signs in becomes a regular user. `ALLOWED_EMAIL_DOMAINS`, when set, refuses sign-ins from other
+domains. Optional: `COGNITO_IDENTITY_PROVIDER` (the federated provider name — skips the Cognito
+chooser and labels the sign-in button), `COGNITO_EMAIL_CLAIM` (default `custom:user.mail`, falling
+back to `email`), `COGNITO_SCOPES` (default `openid email profile`). The step-by-step setup is in the in-app
+help, "Setup with AWS Cognito sign-in"; every setting is in "Authentication modes".
 
 **`strict-managed` in short.** On the first start the app creates the admin account for
 `ADMIN_CONTACT_EMAIL` and emails it a set-password link (valid 24 hours, works once). If that
@@ -306,6 +321,9 @@ In `AUTH_MODE=strict-managed` nobody can sign up, so this race does not exist: t
 [Access and authentication](#access-and-authentication)). Open that link, set your password,
 sign in and do step 2.
 
+In `AUTH_MODE=cognito-oauth` there is no race either: the admin is the `ADMIN_CONTACT_EMAIL`
+account, set up on every start. Sign in through Cognito with that address and do step 2.
+
 ## Settings
 
 The generated `.env` sets `NODE_ENV=production`, which turns on the production checks below. Each
@@ -319,12 +337,14 @@ that file on every upgrade. A setting that is not in `.env` keeps the app's buil
 | `SESSION_SECRET` | Optional. The generated `.env` carries a random one. If you leave it empty, the app generates a secret on first start and keeps it in the database. |
 | `AUTH_NONE_TRUSTED_PEERS` | `AUTH_MODE=none` only. Extra addresses treated as this machine, comma-separated, exact private IPv4 only (e.g. `192.168.127.1` under Rancher Desktop). The installer adds it when needed — see "Access and authentication". |
 | `PUBLIC_BASE_URL` | **Required for `AUTH_MODE=password`, `password-confirm` and `strict-managed`.** The externally reachable URL of the app, e.g. `https://log-hub.example.com`. Confirmation, password-reset and set-password links are built only from it. In production the app refuses to start in those modes without it; `strict-managed` refuses to start without it in any environment. The installers also print it as the app URL. |
-| `ALLOWED_EMAIL_DOMAINS` | Recommended when `password-confirm` is reachable from the internet: comma-separated domains allowed to sign up, e.g. `example.com,example.org`. In `strict-managed` it limits the addresses an admin can create accounts for. A malformed value stops the app at startup. |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` | Outgoing mail for confirmation, password-reset and set-password emails. **Required for `AUTH_MODE=password-confirm` and `strict-managed`:** the relay must also be reachable at startup, otherwise the app does not start. **Optional for `AUTH_MODE=password`:** when `SMTP_HOST` is set, `SMTP_PORT` and `SMTP_FROM` are required too and an unreachable relay only logs a warning; when it is unset, password reset is unavailable and "Forgot password?" is disabled. Not used by `none` and `azure-oauth`. |
+| `ALLOWED_EMAIL_DOMAINS` | Recommended when `password-confirm` is reachable from the internet: comma-separated domains allowed to sign up, e.g. `example.com,example.org`. In `strict-managed` it limits the addresses an admin can create accounts for. In `cognito-oauth` it refuses sign-ins from other domains, and `ADMIN_CONTACT_EMAIL` must be in it. A malformed value stops the app at startup. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` | Outgoing mail for confirmation, password-reset and set-password emails. **Required for `AUTH_MODE=password-confirm` and `strict-managed`:** the relay must also be reachable at startup, otherwise the app does not start. **Optional for `AUTH_MODE=password`:** when `SMTP_HOST` is set, `SMTP_PORT` and `SMTP_FROM` are required too and an unreachable relay only logs a warning; when it is unset, password reset is unavailable and "Forgot password?" is disabled. Not used by `none`, `azure-oauth` and `cognito-oauth`. |
 | `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SECURE` | Optional relay credentials and TLS flag (`SMTP_SECURE` unset = `false`). Only read when `SMTP_HOST` is set. |
-| `ADMIN_CONTACT_EMAIL` | **Required for `AUTH_MODE=password-confirm` and `strict-managed`**, optional for `password`. Shown to users in the "email could not be sent" messages. In `strict-managed` it is also the first admin: that account is created on the first start and gets a set-password email. |
+| `ADMIN_CONTACT_EMAIL` | **Required for `AUTH_MODE=password-confirm` and `strict-managed`**, optional for `password`. Shown to users in the "email could not be sent" messages. In `strict-managed` it is also the first admin: that account is created on the first start and gets a set-password email. **Required for `cognito-oauth`**, where it is the admin account (made admin on start, no email sent). |
 | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_REDIRECT_URI` | **Required for `AUTH_MODE=azure-oauth`** (sign-in with Azure Entra ID), from your Azure App Registration. The tenant must be a single tenant GUID. `AZURE_REDIRECT_URI` is `<the URL users open>/api/auth/callback` (with the default port mapping `http://localhost:5003/api/auth/callback`) and must be registered on the App Registration under the *Web* platform. The first user who signs in becomes the admin, as in the other modes. |
 | `AZURE_SCOPES`, `AZURE_AUTHORITY` | Optional for `azure-oauth`: scopes (default `openid profile email`) and a custom authority URL for the same tenant (default `https://login.microsoftonline.com/<tenant>/v2.0`). |
+| `COGNITO_ISSUER`, `COGNITO_DOMAIN`, `COGNITO_CLIENT_ID`, `COGNITO_CLIENT_SECRET`, `COGNITO_REDIRECT_URI`, `COGNITO_LOGOUT_URI` | **Required for `AUTH_MODE=cognito-oauth`** (sign-in through an AWS Cognito user pool), from the pool and its app client. URLs must be `https` (`http` only for `localhost` / `127.0.0.1`). `COGNITO_REDIRECT_URI` is `<the URL users open>/api/v1/auth/cognito/callback` and `COGNITO_LOGOUT_URI` is `<the URL users open>/`; both must be registered on the app client. |
+| `COGNITO_SCOPES`, `COGNITO_IDENTITY_PROVIDER`, `COGNITO_EMAIL_CLAIM` | Optional for `cognito-oauth`: scopes (default `openid email profile`, must include `openid`), the federated identity provider sent as `identity_provider` and shown on the sign-in button (default: none, button says "AWS Cognito"), and the ID-token claim holding the email (default `custom:user.mail`, falling back to `email`). Leave them out rather than empty: an empty value stops the app at startup. |
 | `AUTH_RATE_LIMIT_POINTS`, `AUTH_RATE_LIMIT_WINDOW_SEC` | Rate limit on sign-up, forgot password, resend confirmation and reset password, per client IP and per email. Defaults: 5 requests per 900 seconds; `0` points turns it off. In `strict-managed` there are fixed extra limits, not configurable: 20 "Forgot password?" requests per client IP per hour and 100 create-user / resend-link emails per admin per hour, shared by all worker processes. |
 | `IMPORT_MAX_UPLOAD_BYTES`, `IMPORT_MAX_ENTRIES`, `IMPORT_MAX_UNCOMPRESSED_BYTES`, `IMPORT_MAX_ENTRY_BYTES` | Limits for repository zip imports. Defaults: 5 GiB upload, 20000 entries, 20 GiB uncompressed, 400 MiB per entry. An import over a limit is rejected with a message naming the setting to raise. |
 | `SESSION_RETENTION_DAYS` | How long session data is kept. Root sessions whose first log is older than this many days are deleted for good. Default: 30. `SESSION_RETENTION_CHECK_INTERVAL_MS` and `SESSION_RETENTION_PURGE_BATCH_SIZE` tune how often the job runs (30 min) and how many sessions one run deletes (200). |

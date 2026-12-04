@@ -35,6 +35,11 @@ export function isPasswordConfirmMode(): boolean {
   return authMode() === 'password-confirm';
 }
 
+/** Mode E: sessions come from the mock OIDC provider (helpers/cognito-login.ts); no passwords. */
+export function isCognitoMode(): boolean {
+  return authMode() === 'cognito-oauth';
+}
+
 /** Asks the stand at `baseUrl` which mode it runs in (`GET /api/v1/auth/config`). */
 export async function detectAuthMode(baseUrl: string): Promise<string> {
   const ctx = await request.newContext({ baseURL: baseUrl });

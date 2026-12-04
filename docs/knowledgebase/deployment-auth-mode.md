@@ -1,12 +1,13 @@
 ---
 type: "Reference"
 title: "Deployment Auth Mode — running a shared instance on azure-oauth"
-description: "Why a shared deployment that uses AUTH_MODE=azure-oauth (Mode 4) must not fall back to another mode, how the AZURE_* variables reach the container, how to verify the live mode, and the gitignored local SSO reference folder."
+description: "Why a shared deployment that uses AUTH_MODE=azure-oauth (Mode 4) or cognito-oauth must not fall back to another mode, how the AZURE_* / COGNITO_* variables reach the container, how to verify the live mode, and the gitignored local SSO reference folder."
 tags:
   - auth
   - azure
+  - cognito
   - deployment
-generated: { by: "human:denistsyplakov", at: "2026-10-14T18:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-03T00:00:00+04:00" }
 ---
 
 # Deployment Auth Mode — running a shared instance on `azure-oauth`
@@ -43,6 +44,22 @@ mode is not a smaller fix — it is a different product, and it does not actuall
 
 `users.email` is the identity key in every mode, so switching modes never needs a data migration —
 which makes switching look cheap. It isn't; see above.
+
+The same holds for an instance on `AUTH_MODE=cognito-oauth`: its auto-provisioned accounts are
+password-less too, and switching it to Mode 4 would let in whoever owns those emails in Entra ID.
+Fix a Cognito sign-in failure in the user pool / app client or in the `COGNITO_*` config.
+
+## How the `COGNITO_*` variables reach the container
+
+The release kit lists them, commented out, in `release-template/.env.example`; the `app` service
+reads them through `env_file: .env` only — there are **no** `environment:` entries for them, so an
+unset optional variable stays unset (the app default applies) instead of becoming the empty string,
+which `validateModeCognito()` refuses for `COGNITO_SCOPES` / `COGNITO_EMAIL_CLAIM`. A deploy overlay
+that does pass them through `environment:` must substitute the defaults (`openid email profile`,
+`custom:user.mail`) for unset values, as the Azure note below describes. Register
+`https://<public host>/api/v1/auth/cognito/callback` as the app client's callback URL and
+`https://<public host>/` as its sign-out URL. `GET /api/v1/auth/config` reports
+`{"mode":"cognito-oauth","cognito":{"signInUrl":…,"logoutUrl":…,"providerLabel":…}}`.
 
 ## How the variables reach the container
 
@@ -126,5 +143,6 @@ Fix it in Azure or in the deploy config — never by changing the mode. Two fiel
   platform for this app's confidential-client exchange (`@azure/msal-node` + `client_secret`) and a
   plausible source of that intermittency.
 
-See `authorization-and-authentificaiton.md` for what the five `AUTH_MODE` values are (`none`,
-`password`, `password-confirm`, `azure-oauth`, `strict-managed`) and how per-mode route gating works.
+See `authorization-and-authentificaiton.md` for what the six `AUTH_MODE` values are (`none`,
+`password`, `password-confirm`, `azure-oauth`, `strict-managed`, `cognito-oauth`) and how per-mode
+route gating works.

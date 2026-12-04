@@ -457,12 +457,14 @@ export class AuthService {
     email: string;
     role: 'admin' | 'user';
     createdAt: Date;
+    displayName: string | null;
   }) {
     return {
       id: user.id,
       email: user.email,
       role: user.role,
       created_at: user.createdAt,
+      display_name: user.displayName,
       env_name: this.configService.get<string>('ENV_NAME') ?? 'local',
     };
   }

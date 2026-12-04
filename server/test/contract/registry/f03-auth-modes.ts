@@ -35,6 +35,19 @@ export const f03AuthModes: ContractFamily = {
       query: { code: 'fake', state: 'fake' },
       expect: { status: 404 },
     },
+    {
+      id: 'F03-cognito-404',
+      route: 'GET /api/v1/auth/cognito',
+      actor: 'anon',
+      expect: { status: 404 },
+    },
+    {
+      id: 'F03-cognito-callback-404',
+      route: 'GET /api/v1/auth/cognito/callback',
+      actor: 'anon',
+      query: { code: 'fake', state: 'fake' },
+      expect: { status: 404 },
+    },
     // Strict-managed admin provisioning: the routes exist only in AUTH_MODE=strict-managed, so
     // AuthModeGuard answers 404 to every caller, an admin included, before any user is touched.
     {
@@ -72,6 +85,14 @@ export const f03AuthModes: ContractFamily = {
       reason:
         'the positive callback needs a real Azure AD tenant (05 §3, §5 risk 1); only the ' +
         'mode guard is checked above',
+    },
+    {
+      id: 'F03-cognito-callback-positive',
+      route: 'GET /api/v1/auth/cognito/callback',
+      kind: 'excluded',
+      reason:
+        'the positive sign-in needs a Cognito-compatible OIDC provider; it runs against the ' +
+        'mock provider in the mode-e scenario S-AUTH-10. Only the mode guard is checked above',
     },
   ],
 };

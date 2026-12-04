@@ -423,7 +423,8 @@ Each teammate, on their own machine:
    ```
 
    The installer is downloaded from your Log Hub server. The developer machine needs Node.js,
-   git and Claude Code.
+   git and Claude Code. In Windows PowerShell, if `npx` fails with *running scripts is disabled
+   on this system*, run the same command with `npx.cmd` instead of `npx`.
 2. Runs it in the root of each git repository they want to record. (The key ends up in shell
    history; on a shared machine use the plain install command from the same tab and put
    `serverUrl` and `apiKey` into `.artisyn/config/log-hub.local.json` by hand instead.)

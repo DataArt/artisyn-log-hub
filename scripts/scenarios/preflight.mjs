@@ -12,7 +12,7 @@
 // `docker info` preflight (tests/scenarios/helpers/docker-laptop.ts `assertDockerAvailable`) and
 // fails with a readable message when Docker is missing.
 //
-// Usage: node scripts/scenarios/preflight.mjs [--mode a,b,c,d]
+// Usage: node scripts/scenarios/preflight.mjs [--mode a,b,c,d,e]
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
