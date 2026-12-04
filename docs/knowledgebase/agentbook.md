@@ -78,7 +78,7 @@ One workspace in `agentbook/`, crates under `agentbook/crates/`:
   - data in `~/Library/Application Support/AgentBook`; Docker through core's non-Windows
     candidates (`~/.docker/run/docker.sock`, then `/var/run/docker.sock`; Docker Desktop's
     `desktop-linux` context comes through the context `meta.json`), probed with a socket connect;
-  - `find_program` searches PATH plus `~/.docker/bin`, `~/.orbstack/bin`, `/opt/homebrew/bin`,
+  - `find_program` searches PATH plus `~/.docker/bin`, `~/.rd/bin`, `~/.orbstack/bin`, `/opt/homebrew/bin`,
     `/usr/local/bin` and Docker.app's `bin` (an app started from the Finder only has
     `/usr/bin:/bin:/usr/sbin:/sbin`), and `prepare_command` puts that same list into the PATH of
     every program the engine starts. `host_git_autocrlf` counts git only when `git --version`
@@ -120,13 +120,15 @@ copy run straight from Downloads share it, so every format here is **additive-on
 Outside the data folder:
 
 - `~/.ssh/config` gets one line at the **top**, `Include ~/.ssh/agentbook/config`; the user's blocks
-  are never edited. `~/.ssh/agentbook/config` has one block per alias `sbx-<id>` (`<id>` is 8
-  lowercase base32 characters, stable forever, never derived from the laptop name) plus
+  are never edited. `~/.ssh/agentbook/config` has one block per laptop, `Host ab-<folder>-<laptop> sbx-<id>`: the
+  friendly name Claude Desktop shows (chosen once, kept in `state.json` as `alias`, `agentbook-ssh-host`)
+  and the internal alias `sbx-<id>` (`<id>` is 8 lowercase base32 characters, stable forever, never
+  derived from the laptop name) that keys the block markers, the host key, the tunnels and
   `~/.ssh/agentbook/known_hosts_sbx-<id>`.
 - Hidden variable values live in the OS credential store as `AgentBook/<folderId>/<NAME>` and
   `AgentBook/<folderId>/<laptopId>/<NAME>`, removed with their folder or laptop.
 - Claude Desktop is opened with
-  `claude://code/new?ssh_host=sbx-<id>&ssh_folder=<url-encoded container path>`.
+  `claude://code/new?ssh_host=<ab-<folder>-<laptop>>&ssh_folder=<url-encoded container path>`.
 
 ## Docker objects
 
@@ -278,6 +280,13 @@ apk) or a `/bin/sh` "no such file" error (scratch, distroless) is mapped by
     `.devcontainer/<name>/devcontainer.json`); several `.claude/` are asked once
     (`FolderView::claude_choices`, `ChooseClaudeDir`), several configs are listed in
     `config_choices` (`ChooseEquipment`). The same path again picks the existing folder.
+    Configs in subfolders (two levels, same skip list) are offered too, never chosen by
+    default; a config in a subfolder builds from its folder and mounts the whole shared folder at
+    `/work/<name>` (`ToolRun::subfolder`, `GenMeta::subfolder`). The start folder is derived per
+    Equipment (`customization::derive_start`): the config's `customizations.agentbook.startFolder`,
+    else the config's own subfolder, else the stored `.claude/` answer. The `.claude/` question
+    waits only on the standard Equipment while an offered subfolder config declares a
+    `startFolder`; Get a laptop opens it without blocking, Open never asks.
   - `GetLaptop` (with `copy_from` for "Another laptop like this": the source's per-laptop
     variables, Hidden ones copied in the credential store; `Engine::like_this` gives the dialog's
     pre-fill, `Engine::suggest_name` the "Laptop N") records the laptop with a random free port in
@@ -286,7 +295,7 @@ apk) or a `/bin/sh` "no such file" error (scratch, distroless) is mapped by
   - `Open` / `WakeUp`: missing bind sources (shared or given) refuse with a message naming the
     folder; `check_all`; a stopped laptop whose port is taken moves to a new port (state, then
     `recreate_locked`) with a one-line `LaptopView::note`; then `after_start`; `Open` also opens
-    `claude://code/new?ssh_host=sbx-<id>&ssh_folder=<workspace folder>/<claude_dir>`.
+    `claude://code/new?ssh_host=<the laptop's host name>&ssh_folder=<workspace folder>/<claude_dir>`.
   - `after_start` (every start, recreate and Update): keys, the alias, tool files, the folder's
     state files, the context push and the env file.
   - `Sleep` stops the containers (compose sidecars too); `Rename` changes only the record and
@@ -310,7 +319,8 @@ apk) or a `/bin/sh` "no such file" error (scratch, distroless) is mapped by
   stale laptop files removed) by write-then-rename, and the Open push: one root exec removes the
   entries to be replaced and reads the SSH user's uid/gid and `settings.json`; one tar through the
   archive endpoint brings `CLAUDE.md`, the merged `settings.json` (an invalid one is left alone),
-  host `~/.claude/{skills,agents,commands}` (never `.credentials.json`) and the `agentbook-ws`
+  host `~/.claude/{skills,agents,commands}` (never `.credentials.json`; not copied when the
+  Equipment's `customizations.agentbook.hostClaudeConfig` is `false`) and the `agentbook-ws`
   skill; a chown follows; git defaults are set as the SSH user with `git config --global`.
 - `vars.rs` (FR-12): project defaults from the merged config, `SetVariables` (Hidden values only
   in the credential store, `VarInput::Hidden(None)` keeps the stored value, removed Hidden

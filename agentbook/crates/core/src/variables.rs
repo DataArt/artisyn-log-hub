@@ -24,6 +24,48 @@ pub fn starts_hidden(name: &str) -> bool {
             .any(|word| HIDDEN_WORDS.contains(&word))
 }
 
+/// Whether a variable still needs a value: no folder-wide setting, an empty (or no) default, and
+/// no value in the project's env file.
+pub fn needs_value(set: bool, project_default: Option<&str>, in_env_file: bool) -> bool {
+    !set && project_default.unwrap_or("").is_empty() && !in_env_file
+}
+
+/// The line above the Variables list; `from_file` of the values come from the env file `file`.
+pub fn needed_summary(needed: usize, total: usize, from_file: usize, file: &str) -> String {
+    let source = if from_file > 0 {
+        format!(" ({from_file} from {file})")
+    } else {
+        String::new()
+    };
+    match (needed, total) {
+        (_, 0) => "No variables yet.".to_string(),
+        (0, 1) => format!("The value is set{source}."),
+        (0, n) => format!("All {n} values are set{source}."),
+        (n, t) => format!("{n} of {t} values still needed{source}"),
+    }
+}
+
+/// The footer line about when a change applies; `sessions` open Desktop sessions keep old values.
+pub fn changes_note(sessions: usize) -> String {
+    let base = "Changes apply to new Desktop sessions.";
+    match sessions {
+        0 => format!("{base} No restart."),
+        1 => format!("{base} 1 open session keeps the old values. No restart."),
+        n => format!("{base} {n} open sessions keep the old values. No restart."),
+    }
+}
+
+/// The session env file text; with `omit_empty` (a project that declares an env file) variables
+/// whose value is empty are left out, so the project's tools fall back to that file.
+pub fn session_env(vars: &[(String, String)], omit_empty: bool) -> String {
+    let kept: Vec<(String, String)> = vars
+        .iter()
+        .filter(|(_, v)| !(omit_empty && v.is_empty()))
+        .cloned()
+        .collect();
+    render_env_file(&kept)
+}
+
 /// `[A-Za-z_][A-Za-z0-9_]*`: the names the env file can carry and the dialog accepts.
 pub fn is_valid_name(name: &str) -> bool {
     let mut chars = name.chars();

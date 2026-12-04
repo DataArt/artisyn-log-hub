@@ -1,6 +1,7 @@
 //! Small host-file helpers: write-then-rename, POSIX-sh quoting and host paths as ssh and Docker
 //! want them.
 
+use std::io::Read;
 use std::path::Path;
 
 use agentbook_core::paths::strip_verbatim;
@@ -39,4 +40,13 @@ pub(crate) fn host_path(p: &Path) -> String {
 /// Single-quotes `s` for POSIX sh (`'` becomes `'\''`).
 pub(crate) fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// The text of a regular file of at most `max` bytes read; `None` for a FIFO, device, directory or
+/// unreadable file. A file the project controls must never block the caller.
+pub(crate) fn read_regular_text(path: &Path, max: u64) -> Option<String> {
+    let file = agentbook_platform::open_regular_file(path).ok()?;
+    let mut text = String::new();
+    file.take(max).read_to_string(&mut text).ok()?;
+    Some(text)
 }

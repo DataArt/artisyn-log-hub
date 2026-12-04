@@ -10,10 +10,12 @@ mod ac6;
 mod given;
 mod images;
 mod laptops;
+mod mcp_signin;
 mod platform;
 mod server;
 mod stand;
 mod variables;
+mod workspace;
 
 use std::panic::AssertUnwindSafe;
 use std::time::Instant;
@@ -23,6 +25,7 @@ use stand::{Stand, StepResult};
 type Step = (&'static str, fn(&Stand) -> StepResult);
 
 const STEPS: &[Step] = &[
+    ("mcp-signin", mcp_signin::run),
     ("ac17", ac17::run),
     ("ac6", ac6::run),
     ("ac6-compose", ac6::run_compose),
@@ -34,6 +37,7 @@ const STEPS: &[Step] = &[
     ("variables", variables::run),
     ("images", images::run),
     ("ac7a-scratch", images::run_scratch),
+    ("workspace", workspace::run),
 ];
 
 fn main() {

@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agentbook_platform::{
-    DockerEndpoint, DockerEndpointError, FontFile, HostAutocrlf, OpensshVersion, Platform,
-    PlatformError, ProxySettings,
+    DockerEndpoint, DockerEndpointError, FontFile, HostAutocrlf, HostWords, OpensshVersion,
+    Platform, PlatformError, ProxySettings,
 };
 
 pub struct TestPlatform {
@@ -87,6 +87,13 @@ impl Platform for TestPlatform {
         Err(PlatformError::Other(format!(
             "scenario stands never open URLs ({url}); the fake Desktop launcher records them"
         )))
+    }
+
+    fn host_words(&self) -> HostWords {
+        HostWords {
+            file_manager: "file manager",
+            credential_store: "the credential store",
+        }
     }
 
     fn open_in_file_manager(&self, _path: &Path) -> Result<(), PlatformError> {

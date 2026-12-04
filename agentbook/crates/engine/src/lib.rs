@@ -5,6 +5,7 @@
 mod action;
 pub mod assets;
 pub mod context;
+mod customization;
 pub mod deps;
 mod devcontainer;
 pub mod docker;
@@ -14,6 +15,7 @@ mod files;
 pub mod layout;
 pub mod lifecycle;
 pub mod lock;
+pub mod mcp_signin;
 mod poller;
 pub mod repos;
 pub mod snapshot;
@@ -29,3 +31,17 @@ pub use lifecycle::{GivenInput, LaptopDraft};
 pub use poller::POLL_INTERVAL;
 pub use snapshot::*;
 pub use vars::{Secret, VarEdit, VarInput};
+
+/// Entry points for the scenario suite; not part of the engine's API.
+#[doc(hidden)]
+pub mod test_hooks {
+    use std::path::Path;
+
+    pub fn env_names_within(shared: &Path, file: &Path) -> Vec<String> {
+        crate::customization::env_names_within(shared, file)
+    }
+
+    pub fn mcp_candidates_in(dir: &Path) -> Vec<String> {
+        crate::mcp_signin::mcp_candidates_in(dir)
+    }
+}

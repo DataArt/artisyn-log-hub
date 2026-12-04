@@ -27,7 +27,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use crate::docker::{
     DockerEndpoint, DockerEndpointError, DockerEnv, Probed, resolve_docker_endpoint,
 };
-use crate::{FontFile, HostAutocrlf, OpensshVersion, Platform, PlatformError, ProxySettings};
+use crate::{
+    FontFile, HostAutocrlf, HostWords, OpensshVersion, Platform, PlatformError, ProxySettings,
+};
 
 use wide::{known_folder, to_wide};
 
@@ -236,6 +238,13 @@ impl Platform for WindowsPlatform {
 
     fn open_url(&self, url: &str) -> Result<(), PlatformError> {
         shell_open(url)
+    }
+
+    fn host_words(&self) -> HostWords {
+        HostWords {
+            file_manager: "Explorer",
+            credential_store: "Windows Credential Manager",
+        }
     }
 
     fn open_in_file_manager(&self, path: &Path) -> Result<(), PlatformError> {

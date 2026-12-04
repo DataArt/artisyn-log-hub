@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use agentbook_core::state::{Folder, Laptop, VarOrigin, VarSetting, VarValue};
 use agentbook_core::variables::{
-    EffectiveVar, VarSource, credential_target, is_valid_name, render_env_file, resolve,
+    EffectiveVar, VarSource, credential_target, is_valid_name, resolve, session_env,
 };
 use bytes::Bytes;
 use serde_json::{Map, Value};
@@ -149,7 +149,8 @@ pub(crate) async fn deliver(
     let pairs = tokio::task::spawn_blocking(move || values(&ctx2, &folder2, &laptop2, &vars))
         .await
         .map_err(|e| EngineError(e.to_string()))?;
-    let text = render_env_file(&pairs);
+    let omit_empty = crate::customization::of_folder(folder).env_file.is_some();
+    let text = session_env(&pairs, omit_empty);
     let user = generation
         .as_ref()
         .map(|g| g.meta.ssh_user.clone())
@@ -354,6 +355,7 @@ pub fn folder_rows(
     defaults: &[(String, String)],
     folder: &Folder,
     laptops: &[Laptop],
+    env_file: Option<&crate::snapshot::EnvFileView>,
 ) -> Vec<crate::snapshot::FolderVariable> {
     use crate::snapshot::{FolderVariable, VarShown};
     let shown = |v: &VarValue| match v {
@@ -405,7 +407,8 @@ pub fn folder_rows(
                     Some((l.id.clone(), shown(&s.value)?))
                 })
                 .collect(),
-            needs_value: effective.iter().any(|v| v.name == name && v.needs_value),
+            needs_value: effective.iter().any(|v| v.name == name && v.needs_value)
+                && !env_file.is_some_and(|e| e.has(&name)),
             name,
         })
         .collect()

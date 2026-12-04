@@ -122,7 +122,8 @@ pub fn given_container_paths(host_paths: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// The laptop's SSH alias, `sbx-<id>`. Never derived from the display name.
+/// The laptop's internal SSH alias, `sbx-<id>`: it keys the ssh config block, the known_hosts file
+/// and the tunnels, and always resolves. Never derived from the display name.
 pub fn ssh_alias(laptop_id: &str) -> String {
     format!("{ALIAS_PREFIX}{laptop_id}")
 }
@@ -141,11 +142,11 @@ pub fn encode_uri_component(s: &str) -> String {
     out
 }
 
-/// The Claude Desktop link that opens a new session on the laptop in `folder`.
-pub fn claude_link(laptop_id: &str, folder: &str) -> String {
+/// The Claude Desktop link that opens a new session on the SSH host `ssh_host` in `folder`.
+pub fn claude_link(ssh_host: &str, folder: &str) -> String {
     format!(
         "claude://code/new?ssh_host={}&ssh_folder={}",
-        encode_uri_component(&ssh_alias(laptop_id)),
+        encode_uri_component(ssh_host),
         encode_uri_component(folder)
     )
 }

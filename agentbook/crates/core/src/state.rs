@@ -243,6 +243,10 @@ pub struct Laptop {
     /// Container generation, `artisyn.agentbook.gen`.
     #[serde(default, rename = "gen")]
     pub generation: u64,
+    /// The SSH host name shown in Claude Desktop (`ssh_host`), chosen once; absent on laptops made
+    /// before it existed, which keep `sbx-<id>` until it is chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
     /// "Only for one laptop" variable settings.
     #[serde(default)]
     pub laptop_vars: Vec<VarSetting>,
@@ -428,4 +432,13 @@ pub struct GivenInfo {
     pub mode: String,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Laptop {
+    /// The SSH host Claude Desktop is sent to: the chosen alias, else the internal one.
+    pub fn ssh_host(&self) -> String {
+        self.alias
+            .clone()
+            .unwrap_or_else(|| crate::paths::ssh_alias(&self.id))
+    }
 }

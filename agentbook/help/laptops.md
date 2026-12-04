@@ -57,6 +57,36 @@ A server the agent starts on a laptop (a dev server, an API) opens in your brows
 
 The agent sees the same list with `ws ports` and gives you the right address.
 
+## Sign in to an MCP server
+
+A project's `.mcp.json` can list an MCP server that needs a browser sign-in. Claude Desktop cannot
+open the browser for a laptop, so the laptop's **⋯** menu has **Sign in to MCP server…** (shown when
+the laptop works and its start folder has such a server). AgentBook shows the host the laptop asked
+you to sign in at and opens it in your browser when you click **Open <host>**; check that it is the
+host you expect, because the laptop chooses it. AgentBook takes you back when you are done and
+finishes the sign-in in the laptop. Start a new
+Desktop session on the laptop afterwards. The laptop keeps the sign-in in its home folder; AgentBook
+sees no token.
+
+If the sign-in fails with "This project has not approved the MCP server …", the project has not
+approved its `.mcp.json` servers. AgentBook does not approve servers for you. Add the server to the
+project's `.claude/settings.json` (on your computer, in the shared folder) and try again:
+
+```json
+{
+  "enabledMcpjsonServers": ["<server>"]
+}
+```
+
+When Claude Code in a working laptop reports that one of these servers needs a sign-in, the laptop
+shows **⚠ Sign in needed: <server>** (on its card and in the folder list); click the name to sign in.
+It disappears when the sign-in succeeds. It relies on a file Claude Code keeps in the laptop, so it
+can be missing before the first Desktop session; the **⋯** menu entry is always there.
+
+If the browser cannot be sent back to AgentBook (its port is busy), the dialog shows the sign-in
+link and a field: sign in there and paste the address your browser ended on. If the menu entry is
+missing, the laptop must be working and Claude Desktop must have opened it once.
+
 ## What a laptop keeps
 
 The laptop's home folder is kept for its whole life (also when it sleeps, is updated or gets a new

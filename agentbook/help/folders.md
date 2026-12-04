@@ -13,6 +13,13 @@ Laptops with the same shared folder work on the same files. Don't give two lapto
 If the folder holds one project setup (a `.claude/` folder), the agent starts in the folder that
 contains it. If there are several, AgentBook asks once and remembers the answer.
 
+If the Equipment you chose sets a start folder (`startFolder` in its `devcontainer.json`, or a
+`.devcontainer` in a subfolder, which starts Claude in that subfolder), that folder wins and
+nothing is asked. Your remembered answer is kept and applies again when you switch to Equipment
+without one. If the folder offers subfolder Equipment whose `devcontainer.json` sets a start
+folder and you keep the standard Equipment, the question comes when you get a laptop. If you close
+the question, Claude starts in the folder itself.
+
 ### A folder that moved
 
 If a shared folder is moved, renamed, or on a drive that is not connected, its card says so. Its

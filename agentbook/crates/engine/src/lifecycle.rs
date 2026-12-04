@@ -14,13 +14,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use agentbook_core::broad_folder::{self, Breadth};
 use agentbook_core::claude_dir::{self, CLAUDE_DIR, ClaudeStart};
+use agentbook_core::customization::question_due;
 use agentbook_core::override_config::home_volume;
 use agentbook_core::paths::{claude_link, strip_verbatim};
-use agentbook_core::state::{EquipmentRef, Folder, Given, Laptop, State, id_from_bytes};
+use agentbook_core::state::{
+    EquipmentKind, EquipmentRef, Folder, Given, Laptop, State, id_from_bytes,
+};
 use serde_json::{Map, Value};
 
 use crate::action::Action;
 use crate::context::{self, PushTarget};
+use crate::customization;
 use crate::docker::{Docker, containers, docker_host_value, label_filter, volumes};
 use crate::engine::{Ctx, EngineError, EngineResult};
 use crate::equipment::{self, COMPOSE_PROJECT_LABEL};
@@ -33,6 +37,8 @@ pub const PORT_RANGE: std::ops::RangeInclusive<u16> = 20_000..=29_999;
 
 /// How deep the `.claude/` scan goes below the shared folder.
 const CLAUDE_SCAN_DEPTH: usize = 8;
+
+const CONFIG_SCAN_DEPTH: usize = 2;
 
 /// Recent folders kept in `state.json`.
 const RECENT_KEEP: usize = 10;
@@ -189,22 +195,28 @@ fn check_sources(folder: &Folder, laptop: &Laptop) -> EngineResult<()> {
     }
 }
 
-/// The devcontainer configs of a folder (relative, `/`-separated), the default one first:
-/// `.devcontainer/devcontainer.json`, `.devcontainer.json`, then `.devcontainer/<name>/devcontainer.json`.
-pub fn devcontainer_configs(root: &Path) -> Vec<String> {
+/// The devcontainer configs of `dir` (paths below `prefix`), the default one first.
+fn configs_in(dir: &Path, prefix: &str) -> Vec<String> {
+    let at = |rel: String| {
+        if prefix.is_empty() {
+            rel
+        } else {
+            format!("{prefix}/{rel}")
+        }
+    };
     let mut out = Vec::new();
     for rel in [".devcontainer/devcontainer.json", ".devcontainer.json"] {
-        if root.join(rel).is_file() {
-            out.push(rel.to_string());
+        if dir.join(rel).is_file() {
+            out.push(at(rel.to_string()));
         }
     }
-    if let Ok(entries) = std::fs::read_dir(root.join(".devcontainer")) {
+    if let Ok(entries) = std::fs::read_dir(dir.join(".devcontainer")) {
         let mut subs: Vec<String> = entries
             .flatten()
             .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .filter(|n| {
-                root.join(".devcontainer")
+                dir.join(".devcontainer")
                     .join(n)
                     .join("devcontainer.json")
                     .is_file()
@@ -213,9 +225,42 @@ pub fn devcontainer_configs(root: &Path) -> Vec<String> {
         subs.sort();
         out.extend(
             subs.into_iter()
-                .map(|n| format!(".devcontainer/{n}/devcontainer.json")),
+                .map(|n| at(format!(".devcontainer/{n}/devcontainer.json"))),
         );
     }
+    out
+}
+
+pub fn devcontainer_configs(root: &Path) -> Vec<String> {
+    configs_in(root, "")
+}
+
+fn subfolder_devcontainer_configs(root: &Path) -> Vec<String> {
+    fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut dirs: Vec<(String, PathBuf)> = entries
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+            .filter(|(name, _)| claude_dir::scan_descends(name) && name != ".devcontainer")
+            .collect();
+        dirs.sort();
+        for (name, full) in dirs {
+            let path = if rel.is_empty() {
+                name
+            } else {
+                format!("{rel}/{name}")
+            };
+            out.extend(configs_in(&full, &path));
+            if depth + 1 < CONFIG_SCAN_DEPTH {
+                walk(&full, &path, depth + 1, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, "", 0, &mut out);
     out
 }
 
@@ -344,22 +389,28 @@ pub(crate) async fn add_folder(
         return ctx.modify_state(|s| remember_recent(s, &p));
     }
     let root = PathBuf::from(&path);
-    let (candidates, configs) = tokio::task::spawn_blocking(move || {
-        (claude_candidates(&root), devcontainer_configs(&root))
+    let scan_root = root.clone();
+    let (configs, subs, offers_start) = tokio::task::spawn_blocking(move || {
+        let subs = subfolder_devcontainer_configs(&scan_root);
+        let offers = customization::any_declares_start(&scan_root, &subs);
+        (devcontainer_configs(&scan_root), subs, offers)
     })
     .await
     .map_err(|e| EngineError(e.to_string()))?;
+    ctx.set_sub_configs(id, subs.clone());
     let equipment = match config.or_else(|| configs.first().cloned()) {
         Some(c) => EquipmentRef::project(c),
         None => EquipmentRef::standard(),
     };
-    let claude_dir = match claude_dir::decide(&candidates, None) {
-        ClaudeStart::Root => Some(String::new()),
-        ClaudeStart::Use(d) => Some(d),
-        ClaudeStart::Ask(list) => {
-            ctx.set_claude_choices(id, list);
-            None
-        }
+    let in_use = customization::sets_start(&root, equipment.config.as_deref());
+    let standard = equipment.kind == EquipmentKind::Standard;
+    let claude_dir = if !question_due(in_use, standard, offers_start) {
+        None
+    } else {
+        let candidates = tokio::task::spawn_blocking(move || claude_candidates(&root))
+            .await
+            .map_err(|e| EngineError(e.to_string()))?;
+        claude_dir_of(ctx, id, claude_dir::decide(&candidates, None))
     };
     let folder = Folder {
         id: id.to_string(),
@@ -378,16 +429,65 @@ pub(crate) async fn add_folder(
     Ok(())
 }
 
-/// Looks for `.claude/` choices of folders that have none decided yet (at engine start).
-pub(crate) async fn scan_pending_claude_dirs(ctx: &Arc<Ctx>) {
-    for folder in ctx.state().folders {
-        if folder.claude_dir.is_some() {
-            continue;
+fn claude_dir_of(ctx: &Ctx, folder_id: &str, start: ClaudeStart) -> Option<String> {
+    match start {
+        ClaudeStart::Root => Some(String::new()),
+        ClaudeStart::Use(d) => Some(d),
+        ClaudeStart::Ask(list) => {
+            ctx.set_claude_choices(folder_id, list);
+            None
         }
+    }
+}
+
+/// Settles the `.claude/` question for the Equipment in use.
+async fn settle_claude_dir(ctx: &Arc<Ctx>, folder_id: &str) {
+    let Some(folder) = ctx.state().folders.into_iter().find(|f| f.id == folder_id) else {
+        return;
+    };
+    if customization::folder_sets_start(&folder) {
+        ctx.set_claude_choices(folder_id, Vec::new());
+        return;
+    }
+    if folder.claude_dir.is_some() {
+        return;
+    }
+    let root = PathBuf::from(&folder.path);
+    let candidates = tokio::task::spawn_blocking(move || claude_candidates(&root))
+        .await
+        .unwrap_or_default();
+    if let Some(dir) = claude_dir_of(ctx, folder_id, claude_dir::decide(&candidates, None)) {
+        let _ = ctx.modify_state(|s| {
+            if let Some(f) = s.folders.iter_mut().find(|f| f.id == folder_id) {
+                f.claude_dir = Some(dir);
+            }
+        });
+    }
+}
+
+/// At engine start: scans each folder's subfolder configs once and looks for `.claude/` choices
+/// of folders that have none decided yet.
+pub(crate) async fn scan_at_start(ctx: &Arc<Ctx>) {
+    for folder in ctx.state().folders {
         let root = PathBuf::from(&folder.path);
-        let candidates = tokio::task::spawn_blocking(move || claude_candidates(&root))
-            .await
-            .unwrap_or_default();
+        let pending = folder.claude_dir.is_none();
+        let in_use = customization::folder_sets_start(&folder);
+        let standard = folder.equipment.kind == EquipmentKind::Standard;
+        let (subs, candidates) = tokio::task::spawn_blocking(move || {
+            let subs = subfolder_devcontainer_configs(&root);
+            let offers = customization::any_declares_start(&root, &subs);
+            let due = pending && question_due(in_use, standard, offers);
+            let candidates = if due {
+                claude_candidates(&root)
+            } else {
+                Vec::new()
+            };
+            (subs, candidates)
+        })
+        .await
+        .unwrap_or_default();
+        ctx.set_sub_configs(&folder.id, subs);
+        ctx.refresh_views();
         if let ClaudeStart::Ask(list) = claude_dir::decide(&candidates, None) {
             ctx.set_claude_choices(&folder.id, list);
             ctx.refresh_views();
@@ -413,6 +513,12 @@ pub(crate) async fn choose_equipment(
     folder_id: &str,
     config: Option<String>,
 ) -> EngineResult<()> {
+    let was_start = ctx
+        .state()
+        .folders
+        .iter()
+        .find(|f| f.id == folder_id)
+        .is_some_and(customization::folder_sets_start);
     ctx.modify_state(|s| {
         if let Some(f) = s.folders.iter_mut().find(|f| f.id == folder_id) {
             f.equipment = match &config {
@@ -421,6 +527,16 @@ pub(crate) async fn choose_equipment(
             };
         }
     })?;
+    let now_start = ctx
+        .state()
+        .folders
+        .iter()
+        .find(|f| f.id == folder_id)
+        .is_some_and(customization::folder_sets_start);
+    if was_start || now_start {
+        settle_claude_dir(ctx, folder_id).await;
+    }
+    ctx.refresh_views();
     equipment::check_all(ctx, Some(folder_id)).await;
     Ok(())
 }
@@ -473,6 +589,11 @@ pub(crate) async fn locate_folder(
         }
     })?;
     context::write_folder_state(ctx, folder_id)?;
+    let root = PathBuf::from(&path);
+    let subs = tokio::task::spawn_blocking(move || subfolder_devcontainer_configs(&root))
+        .await
+        .unwrap_or_default();
+    ctx.set_sub_configs(folder_id, subs);
     equipment::check_all(ctx, Some(folder_id)).await;
     let mut failures = Vec::new();
     for laptop in laptops {
@@ -594,11 +715,13 @@ pub(crate) async fn get_laptop(
         equipment_hash: None,
         libc: None,
         generation: 0,
+        alias: None,
         laptop_vars: Vec::new(),
         ports: None,
         extra: Map::new(),
     };
     check_sources(&folder, &laptop)?;
+    settle_claude_dir(ctx, folder_id).await;
     if let Some(source) = copy_from.and_then(|c| state.laptops.iter().find(|l| l.id == c)) {
         let ctx2 = ctx.clone();
         let (fid, src, to) = (folder_id.to_string(), source.clone(), id.to_string());
@@ -663,15 +786,26 @@ pub(crate) async fn open(
     Ok(())
 }
 
-/// Opens `claude://code/new?ssh_host=sbx-<id>&ssh_folder=<Claude's start folder>`.
+/// Claude's start folder inside the laptop.
+pub(crate) fn start_in_container(ctx: &Ctx, folder: &Folder, laptop: &Laptop) -> String {
+    let generation = equipment::current_generation(ctx, laptop);
+    let mut start = equipment::workspace_folder(folder, generation.as_ref());
+    let custom = customization::of_folder(folder);
+    if let Some(s) = customization::start_of(folder, &custom).filter(|s| !s.dir.is_empty()) {
+        start = format!(
+            "{}/{}",
+            start.trim_end_matches('/'),
+            s.dir.trim_matches('/')
+        );
+    }
+    start
+}
+
+/// Opens `claude://code/new?ssh_host=<the laptop's host name>&ssh_folder=<Claude's start folder>`.
 async fn open_desktop(ctx: &Arc<Ctx>, laptop_id: &str) -> EngineResult<()> {
     let (folder, laptop) = equipment::find_laptop(ctx, laptop_id)?;
-    let generation = equipment::current_generation(ctx, &laptop);
-    let mut start = equipment::workspace_folder(&folder, generation.as_ref());
-    if let Some(dir) = folder.claude_dir.as_deref().filter(|d| !d.is_empty()) {
-        start = format!("{}/{}", start.trim_end_matches('/'), dir.trim_matches('/'));
-    }
-    let url = claude_link(&laptop.id, &start);
+    let start = start_in_container(ctx, &folder, &laptop);
+    let url = claude_link(&laptop.ssh_host(), &start);
     if let Some(launcher) = ctx.test.as_ref().and_then(|t| t.desktop_launcher.clone()) {
         launcher.open(&url);
         return Ok(());

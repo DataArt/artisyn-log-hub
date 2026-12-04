@@ -468,6 +468,7 @@ impl Stand {
             equipment_hash: None,
             libc: None,
             generation: 0,
+            alias: None,
             laptop_vars: Vec::new(),
             ports: None,
             extra: Default::default(),
