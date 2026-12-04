@@ -14,9 +14,9 @@ use serde_json::{Map, Value, json};
 use agentbook_core::help_text::{HelpLine, Span};
 use agentbook_core::state::{Libc, VarOrigin, VarSetting, VarValue};
 use agentbook_core::{
-    autocrlf, broad_folder, claude_dir, customization, docker_endpoint, equipment, help_text,
-    host_exposure, mcp_signin, openssh, override_config, paths, ports, sessions, ssh_host,
-    ssh_user, state, variables,
+    autocrlf, broad_folder, claude_dir, claude_settings, customization, docker_endpoint, equipment,
+    help_text, host_exposure, mcp_signin, openssh, override_config, paths, ports, sessions,
+    ssh_host, ssh_user, state, variables,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -844,6 +844,14 @@ fn agentbook_mcp_signin() {
             let (before, file) = mcp_signin::split_probe(str_field(input, "output")?);
             Ok(json!({"before": before, "file": file}))
         }
+        "server-host" => Ok(json!({"host": mcp_signin::server_host(
+            str_field(input, "text")?,
+            str_field(input, "name")?,
+        )})),
+        "allow" => Ok(json!({"text": claude_settings::allow_project_server(
+            opt_str(input, "existing"),
+            str_field(input, "name")?,
+        )})),
         "redact" => Ok(json!({"text": mcp_signin::redact(str_field(input, "text")?)})),
         "last-lines" => Ok(json!({"text": mcp_signin::last_lines(
             str_field(input, "text")?,

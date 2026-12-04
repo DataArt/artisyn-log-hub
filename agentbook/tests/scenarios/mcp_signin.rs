@@ -12,7 +12,13 @@
 //! - a redirect to another host skips the listener: the paste fallback offers the link, the pasted
 //!   address reaches the CLI;
 //! - Cancel ends the process and the state;
-//! - the remote command quotes the server name and runs the newest CLI.
+//! - the remote command quotes the server name and runs the newest CLI;
+//! - a project server the laptop has not allowed is asked about first (server and host shown):
+//!   nothing is written until the click, then the laptop's allowed list gets the request's server
+//!   (never a name from the CLI output), the login runs again and ends Done; Cancel writes
+//!   nothing; a second refusal or a failed write ends with a plain message and no more launches;
+//! - the real write of the allowed list (a fake home) creates or merges the laptop's settings,
+//!   keeps every other key, and leaves an unreadable file alone.
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -21,7 +27,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use agentbook_engine::mcp_signin::{
-    CliProcess, LaptopShell, McpSignIn, SignInDeps, SignInRequest, SignInState, wire,
+    CliProcess, LaptopShell, McpSignIn, SignInDeps, SignInRequest, SignInState, allow_in_laptop,
+    wire,
 };
 
 use crate::stand::{Stand, StepResult, ensure};
@@ -30,7 +37,8 @@ const SERVER: &str = "portal";
 
 /// A laptop shell whose "CLI" is the given `sh` script; scripts the engine sends are recorded.
 struct FakeShell {
-    cli: String,
+    /// The script of each launch in turn; the last one repeats.
+    cli: Vec<String>,
     sent: Arc<Mutex<Vec<String>>>,
 }
 
@@ -44,13 +52,12 @@ impl LaptopShell for FakeShell {
     }
 
     fn spawn_pty(&self, _laptop: &str, script: &str) -> Result<CliProcess, String> {
-        self.sent
-            .lock()
-            .map_err(|e| e.to_string())?
-            .push(script.to_string());
+        let mut sent = self.sent.lock().map_err(|e| e.to_string())?;
+        let cli = self.cli.get(sent.len()).or(self.cli.last());
+        sent.push(script.to_string());
         let child = tokio::process::Command::new("sh")
             .arg("-c")
-            .arg(&self.cli)
+            .arg(cli.ok_or("no fake CLI")?)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -136,7 +143,11 @@ struct Flow {
     handle: McpSignIn,
     sent: Arc<Mutex<Vec<String>>>,
     opened: Arc<Mutex<Vec<String>>>,
+    allowed: Arc<Mutex<Vec<String>>>,
 }
+
+/// What the fake `allow_server` does: records the server it was asked for, then answers.
+type Allow = Result<(), String>;
 
 fn start(
     runtime: &tokio::runtime::Runtime,
@@ -147,6 +158,10 @@ fn start(
     start_for(runtime, cli, server, fake_browser, Duration::from_secs(60))
 }
 
+fn start_clis(runtime: &tokio::runtime::Runtime, clis: Vec<String>, allow: Allow) -> Flow {
+    start_with(runtime, clis, SERVER, None, Duration::from_secs(60), allow)
+}
+
 fn start_for(
     runtime: &tokio::runtime::Runtime,
     cli: String,
@@ -154,13 +169,32 @@ fn start_for(
     fake_browser: Option<u16>,
     timeout: Duration,
 ) -> Flow {
+    start_with(runtime, vec![cli], server, fake_browser, timeout, Ok(()))
+}
+
+fn start_with(
+    runtime: &tokio::runtime::Runtime,
+    clis: Vec<String>,
+    server: &str,
+    fake_browser: Option<u16>,
+    timeout: Duration,
+    allow: Allow,
+) -> Flow {
     let sent = Arc::new(Mutex::new(Vec::new()));
     let opened = Arc::new(Mutex::new(Vec::new()));
+    let allowed = Arc::new(Mutex::new(Vec::new()));
     let log = opened.clone();
+    let asked = allowed.clone();
     let deps = SignInDeps {
         shell: Arc::new(FakeShell {
-            cli,
+            cli: clis,
             sent: sent.clone(),
+        }),
+        allow_server: Arc::new(move |req| {
+            if let Ok(mut a) = asked.lock() {
+                a.push(req.server.clone());
+            }
+            allow.clone()
         }),
         open_url: Arc::new(move |url| {
             if let Ok(mut o) = log.lock() {
@@ -178,11 +212,13 @@ fn start_for(
         laptop: "l1".into(),
         start: "/work/proj dir".into(),
         server: server.into(),
+        server_host: Some("portal.example.test".into()),
     };
     Flow {
         handle: McpSignIn::start(runtime.handle(), deps, request),
         sent,
         opened,
+        allowed,
     }
 }
 
@@ -192,6 +228,11 @@ pub fn run(stand: &Stand) -> StepResult {
     paste_fallback(&runtime)?;
     rejected_address(&runtime)?;
     cancel(&runtime)?;
+    approval_round_trip(&runtime)?;
+    approval_cancel_and_timeout(&runtime)?;
+    approval_refused_again(&runtime)?;
+    approval_write_failed(&runtime)?;
+    allow_in_fake_home(stand)?;
     port_freed(&runtime, false)?;
     port_freed(&runtime, true)?;
     env_file_symlink(stand)?;
@@ -265,6 +306,242 @@ fn cancel(runtime: &tokio::runtime::Runtime) -> StepResult {
     ensure(
         matches!(&end, SignInState::Failed(m) if m == "Canceled."),
         format!("Cancel should end the sign-in, got {end:?}"),
+    )
+}
+
+const REFUSAL: &str = "printf '\"other\" is from .mcp.json and awaiting approval. Run claude in this directory to review it first.\\r\\n'; exit 1";
+
+fn wait_end(handle: &McpSignIn) -> Result<SignInState, String> {
+    wait_for(handle, |s| {
+        matches!(s, SignInState::Done(_) | SignInState::Failed(_))
+    })
+}
+
+fn wait_approval(handle: &McpSignIn) -> Result<SignInState, String> {
+    wait_for(handle, |s| {
+        matches!(s, SignInState::NeedApproval { .. } | SignInState::Failed(_))
+    })
+}
+
+fn launches(flow: &Flow) -> Result<usize, String> {
+    Ok(flow.sent.lock().map_err(|e| e.to_string())?.len())
+}
+
+fn writes(flow: &Flow) -> Result<Vec<String>, String> {
+    Ok(flow.allowed.lock().map_err(|e| e.to_string())?.clone())
+}
+
+/// A refusal naming another server, then the real sign-in: the question, the click, two launches.
+fn approval_round_trip(runtime: &tokio::runtime::Runtime) -> StepResult {
+    let port = free_port()?;
+    let url = authorization_url(&format!("http%3A%2F%2Flocalhost%3A{port}%2Fcallback"));
+    let expected = format!("http://localhost:{port}/callback?code=CODE1&state=SCEN1");
+    let ok = fake_cli(&url, &expected);
+    let flow = start_with(
+        runtime,
+        vec![REFUSAL.into(), ok],
+        SERVER,
+        Some(port),
+        Duration::from_secs(60),
+        Ok(()),
+    );
+    let asked = wait_approval(&flow.handle)?;
+    ensure(
+        matches!(&asked, SignInState::NeedApproval { server, host }
+            if server == SERVER && host.as_deref() == Some("portal.example.test")),
+        format!("the laptop's refusal should ask the operator, got {asked:?}"),
+    )?;
+    std::thread::sleep(Duration::from_millis(300));
+    ensure(
+        writes(&flow)?.is_empty() && launches(&flow)? == 1,
+        "nothing is written or relaunched before the click",
+    )?;
+    ensure(
+        flow.opened.lock().map_err(|e| e.to_string())?.is_empty(),
+        "nothing opens in the browser while asking",
+    )?;
+    flow.handle.approve();
+    let held = wait_for(&flow.handle, |s| {
+        matches!(s, SignInState::Confirm { .. } | SignInState::Failed(_))
+    })?;
+    ensure(
+        matches!(&held, SignInState::Confirm { host } if host == "portal.example.test"),
+        format!("after allowing, the sign-in goes on to the host question, got {held:?}"),
+    )?;
+    ensure(
+        writes(&flow)? == [SERVER],
+        format!(
+            "the request's server is allowed once, not the name in the CLI output: {:?}",
+            writes(&flow)?
+        ),
+    )?;
+    flow.handle.open_browser();
+    let end = wait_end(&flow.handle)?;
+    ensure(
+        matches!(&end, SignInState::Done(m) if m.contains("Signed in to portal")),
+        format!("the sign-in should end Done, got {end:?}"),
+    )?;
+    ensure(
+        launches(&flow)? == 2 && writes(&flow)?.len() == 1,
+        "exactly two launches and one write",
+    )
+}
+
+/// Cancel, and the timeout, while asked: nothing is written and the process has ended.
+fn approval_cancel_and_timeout(runtime: &tokio::runtime::Runtime) -> StepResult {
+    let flow = start_clis(runtime, vec![REFUSAL.into()], Ok(()));
+    wait_approval(&flow.handle)?;
+    flow.handle.cancel();
+    let end = wait_end(&flow.handle)?;
+    ensure(
+        matches!(&end, SignInState::Failed(m) if m == "Canceled."),
+        format!("Cancel should end the sign-in, got {end:?}"),
+    )?;
+    ensure(
+        writes(&flow)?.is_empty() && launches(&flow)? == 1,
+        "Cancel writes nothing and does not relaunch",
+    )?;
+    let timed = start_with(
+        runtime,
+        vec![REFUSAL.into()],
+        SERVER,
+        None,
+        Duration::from_millis(1500),
+        Ok(()),
+    );
+    wait_approval(&timed.handle)?;
+    let end = wait_end(&timed.handle)?;
+    ensure(
+        matches!(&end, SignInState::Failed(m) if m == "Timed out after 5 minutes."),
+        format!("the timeout should end the question, got {end:?}"),
+    )?;
+    ensure(writes(&timed)?.is_empty(), "the timeout writes nothing")
+}
+
+/// A refusal after allowing ends with a plain message: one write, two launches, no raw line.
+fn approval_refused_again(runtime: &tokio::runtime::Runtime) -> StepResult {
+    let flow = start_clis(runtime, vec![REFUSAL.into()], Ok(()));
+    wait_approval(&flow.handle)?;
+    flow.handle.approve();
+    let end = wait_end(&flow.handle)?;
+    ensure(
+        matches!(&end, SignInState::Failed(m)
+            if m.contains(SERVER) && !m.contains("awaiting") && !m.contains(".mcp.json")),
+        format!("a second refusal should end with a plain message, got {end:?}"),
+    )?;
+    std::thread::sleep(Duration::from_millis(300));
+    ensure(
+        launches(&flow)? == 2 && writes(&flow)?.len() == 1,
+        "a second refusal is not asked about again",
+    )
+}
+
+fn approval_write_failed(runtime: &tokio::runtime::Runtime) -> StepResult {
+    let flow = start_clis(
+        runtime,
+        vec![REFUSAL.into()],
+        Err("boom: raw detail".into()),
+    );
+    wait_approval(&flow.handle)?;
+    flow.handle.approve();
+    let end = wait_end(&flow.handle)?;
+    ensure(
+        matches!(&end, SignInState::Failed(m) if !m.contains("boom")),
+        format!("a failed write should end with a plain message, got {end:?}"),
+    )?;
+    ensure(launches(&flow)? == 1, "a failed write does not relaunch")
+}
+
+/// Runs the scripts of the real write in `sh` with `HOME` set to a fake home.
+struct HomeShell {
+    home: std::path::PathBuf,
+}
+
+impl LaptopShell for HomeShell {
+    fn capture(&self, _laptop: &str, script: &str) -> Result<String, String> {
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(script)
+            .env("HOME", &self.home)
+            .output()
+            .map_err(|e| e.to_string())?;
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    fn spawn_pty(&self, _laptop: &str, _script: &str) -> Result<CliProcess, String> {
+        Err("not used".into())
+    }
+}
+
+fn allow_request() -> SignInRequest {
+    SignInRequest {
+        laptop: "l1".into(),
+        start: "/work".into(),
+        server: SERVER.into(),
+        server_host: None,
+    }
+}
+
+/// The real write: a missing file is created, an existing one merged with its keys kept, and a
+/// file that is not a JSON object is left untouched.
+fn allow_in_fake_home(stand: &Stand) -> StepResult {
+    let home = stand.root.join("allow-home");
+    let dir = home.join(".claude");
+    std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
+    let shell = HomeShell { home: home.clone() };
+    let file = dir.join("settings.json");
+    let read = || -> Result<serde_json::Value, String> {
+        let text = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+        serde_json::from_str(&text).map_err(|e| e.to_string())
+    };
+    allow_in_laptop(&shell, &allow_request())?;
+    ensure(
+        read()? == serde_json::json!({"enabledMcpjsonServers": [SERVER]}),
+        "a missing settings file should be created with the server",
+    )?;
+    std::fs::write(
+        &file,
+        r#"{"env": {"NOTE": "it's \"x\" $HOME `id`"}, "enabledMcpjsonServers": ["a"]}"#,
+    )
+    .map_err(|e| e.to_string())?;
+    allow_in_laptop(&shell, &allow_request())?;
+    allow_in_laptop(&shell, &allow_request())?;
+    ensure(
+        read()?
+            == serde_json::json!({
+                "env": {"NOTE": "it's \"x\" $HOME `id`"},
+                "enabledMcpjsonServers": ["a", SERVER],
+            }),
+        format!(
+            "the merge keeps every key and adds the server once, got {:?}",
+            read()?
+        ),
+    )?;
+    let leftovers = std::fs::read_dir(&dir)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .count();
+    ensure(
+        leftovers == 1,
+        "the temporary file is renamed, not left behind",
+    )?;
+    let pushed = agentbook_engine::test_hooks::merge_settings(Some(
+        &std::fs::read_to_string(&file).map_err(|e| e.to_string())?,
+    ))
+    .ok_or("the context push should merge the file")?;
+    ensure(
+        serde_json::from_str::<serde_json::Value>(&pushed).map_err(|e| e.to_string())?["enabledMcpjsonServers"]
+            == serde_json::json!(["a", SERVER]),
+        "the context push keeps the allowed list on every Open",
+    )?;
+    std::fs::write(&file, "[1]").map_err(|e| e.to_string())?;
+    ensure(
+        allow_in_laptop(&shell, &allow_request()).is_err(),
+        "a file that is not a JSON object is not written",
+    )?;
+    ensure(
+        std::fs::read_to_string(&file).map_err(|e| e.to_string())? == "[1]",
+        "an unreadable settings file stays as it was",
     )
 }
 

@@ -44,4 +44,8 @@ pub mod test_hooks {
     pub fn mcp_candidates_in(dir: &Path) -> Vec<String> {
         crate::mcp_signin::mcp_candidates_in(dir)
     }
+
+    pub fn merge_settings(existing: Option<&str>) -> Option<String> {
+        crate::context::merge_settings(existing)
+    }
 }

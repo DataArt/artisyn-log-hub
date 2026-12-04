@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use agentbook_core::claude_settings;
 use agentbook_core::paths::{given_container_paths, host_basename, strip_verbatim};
 use agentbook_core::state::{
     CONTAINER_STATE_SCHEMA_VERSION, Folder, FolderInfo, GivenInfo, Laptop, LaptopInfo,
@@ -243,13 +244,7 @@ fn add_file(
 /// `settings.json` with the prompt hook entry merged in by its command path; the user's other
 /// keys and hooks stay. `None` when the existing file is not a JSON object (left alone).
 pub fn merge_settings(existing: Option<&str>) -> Option<String> {
-    let mut root = match existing.map(str::trim).filter(|t| !t.is_empty()) {
-        None => Map::new(),
-        Some(text) => match serde_json::from_str::<Value>(text) {
-            Ok(Value::Object(m)) => m,
-            _ => return None,
-        },
-    };
+    let mut root = claude_settings::parse_object(existing)?;
     let hooks = root
         .entry("hooks")
         .or_insert_with(|| Value::Object(Map::new()));
@@ -279,9 +274,7 @@ pub fn merge_settings(existing: Option<&str>) -> Option<String> {
             "hooks": [{"type": "command", "command": tools::PROMPT_HOOK_COMMAND}]
         }));
     }
-    let mut text = serde_json::to_string_pretty(&Value::Object(root)).ok()?;
-    text.push('\n');
-    Some(text)
+    claude_settings::render(root)
 }
 
 /// What [`push`] needs about the laptop.
