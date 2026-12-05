@@ -234,7 +234,7 @@ function planPowerShellWrap(input) {
 
   const cwd = input.cwd || null;
   const sessionId = input.session_id || null;
-  if (toolWrapConfig.isToolWrapDisabled(loadConfig(cwd))) return null;
+  if (toolWrapConfig.isToolWrapDisabled(loadConfig(cwd, { sessionId }))) return null;
 
   const sessionDir = toolWrapConfig.sessionDirPath(cwd, sessionId);
   if (!sessionDir) return null;

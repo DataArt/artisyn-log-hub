@@ -344,7 +344,7 @@ export function AnalyticsControls({
           </Select.Icon>
         </Select.Trigger>
         <Select.Portal>
-          <Select.Content className="z-50 rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
+          <Select.Content className="z-50 max-w-[min(28rem,calc(100vw-2rem))] rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
             <Select.Viewport>
               {VIEW_OPTIONS.map((opt) => (
                 <Select.Item

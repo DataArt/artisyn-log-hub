@@ -84,6 +84,12 @@
     "note": "Rule 3 orders by day before kind: the older app file goes first (1300 - 200 = 1100), then the sql file (700 <= 1000). Kind first would stop after the sql file alone."
   },
   {
+    "id": "LR-15",
+    "input": {"today": "2026-11-04", "policy": {"appDays": 5, "sqlDays": 3, "maxTotalBytes": 104857600}, "files": [["app-2026-10-30.log", 10], ["app-2026-10-30.1.log", 10], ["app-2026-10-30-i0.2.log", 10], ["app-2026-11-04.3.log", 10], ["app-2026-10-30.x.log", 10]]},
+    "expected": {"deleted": ["app-2026-10-30-i0.2.log", "app-2026-10-30.1.log", "app-2026-10-30.log"]},
+    "note": "Rule 1: size rotations (.<digits>, LOG_FILE_MAX_MB) are day logs of their day, with or without -i<N>; a non-digit part is a foreign name and kept."
+  },
+  {
     "id": "LR-20",
     "input": {"env": {}},
     "expected": {"policy": {"appDays": 5, "sqlDays": 3, "maxTotalBytes": 104857600}},

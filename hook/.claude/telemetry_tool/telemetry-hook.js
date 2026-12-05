@@ -110,7 +110,7 @@ async function refreshToolWrapConfig(cwd, sessionId, config) {
 
     hookLog(HOOK_FILE, sessionId, 'activate', 'UserPromptSubmit received', cwd);
 
-    const config = loadConfig(cwd);
+    const config = loadConfig(cwd, { sessionId });
     const telemetryDir = resolveTelemetryDir(cwd, config);
     const compact = isCompactJson(config);
 

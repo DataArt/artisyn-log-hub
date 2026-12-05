@@ -409,7 +409,10 @@ export class ToolMonitoringController {
         detail.nodeRowId,
       );
     } catch (err) {
-      if (err instanceof ForbiddenException) {
+      if (
+        err instanceof ForbiddenException ||
+        err instanceof NotFoundException
+      ) {
         throw new NotFoundException('Tool call not found');
       }
       throw err;

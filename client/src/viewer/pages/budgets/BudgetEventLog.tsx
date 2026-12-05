@@ -7,7 +7,11 @@ import { useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import type { BudgetDto } from '../../../models/budgets';
-import { ApiError, fetchBudgetEvents, type BudgetScopeRef } from '../../api';
+import {
+  fetchBudgetEvents,
+  type BudgetScopeRef,
+  isNoAccessError,
+} from '../../api';
 import { DateTime } from '../../components/DateTime';
 import { Button } from '../../ui/button';
 import {
@@ -63,8 +67,7 @@ export function BudgetEventLog({
   });
 
   const items = query.data?.pages.flatMap((p) => p.items) ?? [];
-  const noAccess =
-    query.error instanceof ApiError && query.error.statusCode === 403;
+  const noAccess = isNoAccessError(query.error);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

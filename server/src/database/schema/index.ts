@@ -20,6 +20,7 @@ import {
   unique,
   uniqueIndex,
   varchar,
+  type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import type { UploadQueueMeasurementOutcome } from '../../logs/upload-queue-stats.constants';
 import type { PricingTier } from '../../model-pricing/model-pricing.types';
@@ -59,18 +60,36 @@ export const exportImportJobStatusEnum = pgEnum('export_import_job_status', [
   'error',
 ]);
 
-export const users = pgTable('users', {
-  id: serial('id').primaryKey(),
-  email: varchar('email').notNull().unique(),
-  passwordHash: varchar('password_hash'),
-  role: userRoleEnum('role').notNull().default('user'),
-  createdAt: timestamp('created_at', { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-  emailConfirmedAt: timestamp('email_confirmed_at', { withTimezone: true }),
-  /** Display name from the identity provider (cognito-oauth sign-in); NULL = none known. */
-  displayName: text('display_name'),
-});
+export const users = pgTable(
+  'users',
+  {
+    id: serial('id').primaryKey(),
+    email: varchar('email').notNull().unique(),
+    passwordHash: varchar('password_hash'),
+    role: userRoleEnum('role').notNull().default('user'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    emailConfirmedAt: timestamp('email_confirmed_at', { withTimezone: true }),
+    /** Display name from the identity provider (cognito-oauth sign-in); NULL = none known. */
+    displayName: text('display_name'),
+    /** Migration 0101: ID-token `iss` this account is bound to (Cognito); NULL = not bound yet. */
+    idpIssuer: text('idp_issuer'),
+    /** Migration 0101: ID-token `sub` this account is bound to; unique with `idpIssuer`. */
+    idpSubject: text('idp_subject'),
+    /** Migration 0101: when an admin disabled the account; NULL = enabled. */
+    disabledAt: timestamp('disabled_at', { withTimezone: true }),
+    /** Migration 0101: admin who disabled the account (SET NULL on that admin's delete). */
+    disabledBy: integer('disabled_by').references((): AnyPgColumn => users.id, {
+      onDelete: 'set null',
+    }),
+  },
+  (table) => [
+    uniqueIndex('uq_users_idp_subject')
+      .on(table.idpIssuer, table.idpSubject)
+      .where(sql`${table.idpSubject} IS NOT NULL`),
+  ],
+);
 
 export const userSettings = pgTable(
   'user_settings',
@@ -150,6 +169,12 @@ export const apiKeys = pgTable(
       .notNull()
       .defaultNow(),
     expiresAt: timestamp('expires_at', { withTimezone: true }),
+    /** Migration 0101: 1 = `<slug>-<secret>`, 2 = `<slug>-<partA>-<partB>`. */
+    formatVersion: smallint('format_version').notNull().default(1),
+    /** Migration 0101, format 2 only: hex salted SHA3-256 of partB. */
+    partBHash: text('part_b_hash'),
+    /** Migration 0101, format 2 only: salt of `partBHash`. */
+    partBSalt: text('part_b_salt'),
   },
   (table) => [
     unique().on(table.userId, table.name),
@@ -1658,8 +1683,8 @@ export interface RepoConfigJson {
    * AI Session Attribution definitions. Team-only scope (`team_repo_config`)
    * resolved by `resolveTeamOnlyConfig()` — deliberately NOT merged with
    * `fileCategories`'/`turnEndCostAdvisor`'s user-then-team resolution, and never present
-   * on a personal `repoConfig` row. Absent means "use `DEFAULT_ATTRIBUTES`"
-   * for a repo that belongs to a team; a repo resolving to `teamId: null`
+   * on a personal `repoConfig` row. Absent means "not configured" — off, no
+   * attributes — for a repo that belongs to a team; a repo resolving to `teamId: null`
    * short-circuits to `{ enabled: false, attributes: [] }` before this field is even
    * consulted.
    */

@@ -91,7 +91,7 @@ export const f23ExportImport: ContractFamily = {
       actor: 'outsider',
       params: { repoId: '@R1.id' },
       body: { scope: 'all' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F23-export-status',
@@ -134,7 +134,7 @@ export const f23ExportImport: ContractFamily = {
       route: 'GET /api/v1/repositories/:repoId/export/:jobId/download',
       actor: 'outsider',
       params: { repoId: '@R1.id', jobId: '@exportDone.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F23-import-upload-no-file',
@@ -148,7 +148,7 @@ export const f23ExportImport: ContractFamily = {
       route: 'POST /api/v1/repositories/:repoId/import/upload',
       actor: 'outsider',
       params: { repoId: '@R1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F23-import-confirm-unknown-token',
@@ -190,7 +190,7 @@ export const f23ExportImport: ContractFamily = {
       route: 'GET /api/v1/repositories/:repoId/import/:jobId/status',
       actor: 'outsider',
       params: { repoId: '@R1.id', jobId: '@importDone.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F23-bootstrap-upload-no-file',
@@ -294,7 +294,7 @@ export const f23ExportImport: ContractFamily = {
       route: 'POST /api/v1/repositories/:repoId/recompute-all-sessions',
       actor: 'outsider',
       params: { repoId: '@R1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // The admin role grants no data access (2026-10-21-private-repo-visibility). assertRepoOwnerOrTeamOwner has no admin bypass.
@@ -303,7 +303,7 @@ export const f23ExportImport: ContractFamily = {
       actor: 'admin',
       params: { repoId: '@R1.id' },
       query: { scope: 'all' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F23-scope-admin-team',
@@ -311,7 +311,7 @@ export const f23ExportImport: ContractFamily = {
       actor: 'admin',
       params: { repoId: '@R1.id' },
       query: { scope: 'all', teamId: '@T1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F23-export-admin',
@@ -319,21 +319,21 @@ export const f23ExportImport: ContractFamily = {
       actor: 'admin',
       params: { repoId: '@R1.id' },
       body: { scope: 'all' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F23-import-upload-admin',
       route: 'POST /api/v1/repositories/:repoId/import/upload',
       actor: 'admin',
       params: { repoId: '@R1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F23-recompute-admin',
       route: 'POST /api/v1/repositories/:repoId/recompute-all-sessions',
       actor: 'admin',
       params: { repoId: '@R1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F23-recompute-admin-team',
@@ -341,7 +341,7 @@ export const f23ExportImport: ContractFamily = {
       actor: 'admin',
       params: { repoId: '@R1.id' },
       query: { teamId: '@T1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
   ],
 };

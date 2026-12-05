@@ -20,9 +20,9 @@
 //   - the hook-status of a Stop is assembled before that run's server warnings arrive, so a
 //     recommendation reaches the server one Stop after the hook records it, and leaves it one Stop
 //     after the hook drops it (step 11 runs two Stops each way);
-//   - `?v=` baselines are written to `latest-hook-version.json` in the stand bundle's
-//     `public/static`; the scenario removes that file before and after, so other scenarios see the
-//     bundled `installer-version.json` as the latest version;
+//   - FR-28 (2026-12-04 public-deploy-hardening): `?v=` no longer writes `latest-hook-version.json`;
+//     the latest version is the bundled `installer-version.json` only, and a stale file is ignored
+//     (step 8 writes one and removes it again);
 //   - the «no visible window» check is the design's single grep step: no `.vbs` in the plugin,
 //     `windowsHide: true` in its launcher, and no `artisyn-hidden-launch-*` file in TEMP.
 //
@@ -199,11 +199,17 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
     const fakeClaude = writeFakeClaude(dirs, 'ok');
     const env = pathWith(fakeClaude.dir);
     const transcript = path.join(claudeProjectDir(home, repo), `${sid}.jsonl`);
+    const rogueMarker = path.join(dirs.make('rogue-mcp'), 'started.txt');
 
     const plugin = await test.step('setup (with design step 2): the built plugin from the stand’s installer, config on the stand, harness, transcript and sub-agent', async () => {
       const root = await installBuiltPlugin(stand.url, repo);
       // OKF (FR-9): `notes/**` is excluded, so of the two bundles below only docs/kb is sent.
-      writeStandConfig(repo, stand.url, key.key, { okf: { exclude: ['notes/**'] } });
+      // FR-22 (hook 3.5.0): a model name from repository config that is not a model name — a shell
+      // payload — is refused by the config reader and can never reach a command line (step 4d).
+      writeStandConfig(repo, stand.url, key.key, {
+        okf: { exclude: ['notes/**'] },
+        turnEndCostAdvisorModel: `sonnet & echo pwned > ${path.join(dirs.make('model-marker'), 'pwned.txt')}`,
+      });
       // OKF v0.3 (hook 3.1.0): a 1 KB `description` comes before `okf_version` — past the old 512 B
       // window, inside the 8 KB one — and the article carries v0.3 front matter.
       for (const [rel, text] of [
@@ -236,7 +242,20 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
       fs.mkdirSync(path.join(repo, '.claude', 'agents', 'rev'), { recursive: true });
       fs.writeFileSync(path.join(repo, '.claude', 'agents', 'rev', 'AGENT.md'), '---\nname: rev\ndescription: Reviews code.\n---\nReview.\n');
       const mcp = writeFakeMcpServer(repo);
-      fs.writeFileSync(path.join(repo, '.mcp.json'), JSON.stringify({ mcpServers: { 'fake-mcp': { command: process.execPath, args: [mcp] } } }));
+      // `rogue-mcp` is in the project file but approved nowhere (FR-21): if anything started it, it
+      // would leave ROGUE_MARKER behind (step 4d).
+      fs.writeFileSync(
+        path.join(repo, '.mcp.json'),
+        JSON.stringify({
+          mcpServers: {
+            'fake-mcp': { command: process.execPath, args: [mcp] },
+            'rogue-mcp': { command: process.execPath, args: ['-e', `require('fs').writeFileSync(${JSON.stringify(rogueMarker)}, 'started')`] },
+          },
+        }),
+      );
+      // Approved the way Claude Code records it (FR-21, hook 3.5.0): an unapproved project server is never probed.
+      fs.mkdirSync(path.join(repo, '.claude'), { recursive: true });
+      fs.writeFileSync(path.join(repo, '.claude', 'settings.local.json'), JSON.stringify({ enabledMcpjsonServers: ['fake-mcp'] }));
 
       const t0 = Date.now() - 10 * 60_000;
       const at = (s: number) => new Date(t0 + s * 1000).toISOString();
@@ -453,6 +472,25 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
       expect(Number(elements.rows[0].n), 'no harness_elements row for greet').toBe(0);
     });
 
+    await test.step('4d. hook 3.5.0 hardening: FR-21 the unapproved project MCP server is listed but never started; FR-22 the shell-payload model name is refused by the config reader and reaches no command line; FR-23 the untracked project skill is uploaded as metadata only', async () => {
+      const snap = await db.query<{
+        body: { skills: Array<SnapshotGitEntry & { body?: string }>; mcpServers: Array<{ name: string; mcpConnected?: boolean; connected?: boolean }> };
+      }>('SELECT body FROM harness_snapshots WHERE user_id = $1', [owner.id]);
+      const servers = snap.rows[0].body.mcpServers;
+      expect(servers.map((m) => m.name).sort()).toEqual(['fake-mcp', 'rogue-mcp']);
+      const rogue = servers.find((m) => m.name === 'rogue-mcp')!;
+      expect(rogue.mcpConnected ?? rogue.connected ?? false, 'never probed').toBe(false);
+      expect(fs.existsSync(rogueMarker), 'the unapproved server never ran').toBe(false);
+
+      const log = readHookLog(repo);
+      expect(log.some((l) => l.includes('invalid value for "turnEndCostAdvisorModel"')), log.join('\n')).toBe(true);
+      const calls = fs.existsSync(fakeClaude.callsLog) ? fs.readFileSync(fakeClaude.callsLog, 'utf8') : '';
+      expect(calls, 'the payload never reaches claude').not.toContain('pwned');
+
+      const hello = snap.rows[0].body.skills.find((s) => s.name === 'hello');
+      expect(hello?.body ?? '', 'an untracked project skill: metadata only (FR-23)').toBe('');
+    });
+
     await test.step('5. a second Stop without changes: no harness duplicates, no new claude upload', async () => {
       const claudeBefore = await uploadsMeasured(db, sid);
       const artisynBefore = await uploadsMeasured(db, sid, 'artisyn');
@@ -583,7 +621,7 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
       );
     });
 
-    await test.step('8. baseline: ?v=9.9.9 then ?v=1.0.0 → the maximum wins; ?v=<script> and ?v=abc still download and change nothing', async () => {
+    await test.step('8. FR-28: an anonymous ?v= never moves the baseline — ?v=9.9.9, ?v=1.0.0, ?v=<script>, ?v=abc all download the same tarball and the latest version stays the bundled one; a stale latest-hook-version.json is ignored', async () => {
       const download = async (v: string) => {
         const res = await api.get('/static/artisyn-hooks-installer.tgz', { params: { v } });
         expect(res.status(), `?v=${v}`).toBe(200);
@@ -591,12 +629,16 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
       };
       const size = await download('9.9.9');
       expect(await download('1.0.0')).toBe(size);
-      expect((await hookState(owner, repoId)).latestVersion).toBe('9.9.9');
       expect(await download('<script>alert(1)</script>')).toBe(size);
       expect(await download('abc')).toBe(size);
-      expect((await hookState(owner, repoId)).latestVersion).toBe('9.9.9');
-      resetBaseline();
       expect((await hookState(owner, repoId)).latestVersion).toBe(pluginVersion);
+      expect(fs.existsSync(latestFile), 'no latest-hook-version.json is written').toBe(false);
+      // A copy left by an older server is ignored.
+      if (fs.existsSync(path.dirname(latestFile))) {
+        fs.writeFileSync(latestFile, JSON.stringify({ version: '9.9.9' }));
+        expect((await hookState(owner, repoId)).latestVersion).toBe(pluginVersion);
+        resetBaseline();
+      }
     });
 
     await test.step('9. an upload without hook-status keeps the known state; a hook-status with a broken timestamp never yields «Invalid Date»', async () => {
@@ -636,7 +678,8 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
 
     await test.step('10. another user sees neither the repository nor its hook state', async () => {
       const other = await users.user('user', { label: 'h09-b' });
-      expect((await other.api.get(`/api/v1/repositories/${repoId}/hook-state`)).status()).toBe(403);
+      // FR-6: a foreign repository answers like an unknown id.
+      expect((await other.api.get(`/api/v1/repositories/${repoId}/hook-state`)).status()).toBe(404);
       const repos = (await (await other.api.get('/api/v1/repositories')).json()) as Array<{ id: number }>;
       expect(repos.some((r) => r.id === repoId)).toBe(false);
     });

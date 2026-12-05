@@ -162,7 +162,7 @@ DD-8, DD-11..DD-14). Server: `repositories.controller.ts` (`getSessionLogParts`,
     `claude-subagent` → 400; a `(partSessionId, logType)` not among the tree's rows with a body →
     404 `Session log part not found`.
   - Headers (mirroring `common/precompressed-static.ts`): `Content-Type: application/json;
-    charset=utf-8`, `Vary: Accept-Encoding`, `ETag: "<rev>"`, `Cache-Control: private, no-cache`.
+    charset=utf-8`, `Vary: Accept-Encoding`, `ETag: "<rev>"`, `Cache-Control: no-store` (FR-15: every `/api` answer is `no-store`).
   - **304** when `If-None-Match` names the current ETag — decided from metadata, so no body is
     read and no `LogStreamLimiter` permit is taken.
   - **gzip** when the stored copy is valid (`logs.body_gz`, built by `LogBodyGzService`, valid

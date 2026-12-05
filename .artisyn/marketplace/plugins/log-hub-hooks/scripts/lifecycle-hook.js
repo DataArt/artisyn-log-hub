@@ -94,7 +94,7 @@ async function setupToolWrap(cwd, sessionId, config) {
 
     hookLog(HOOK_FILE, sessionId, 'activate', `${eventName} received`, cwd);
 
-    const config = loadConfig(cwd);
+    const config = loadConfig(cwd, { sessionId });
     const telemetryDir = resolveTelemetryDir(cwd, config);
 
     // Hoisted out of the SessionStart case below so the otel announce can reuse it rather than

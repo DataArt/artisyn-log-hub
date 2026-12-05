@@ -192,14 +192,14 @@ export const f18SessionDeleteRetention: ContractFamily = {
       route: 'DELETE /api/v1/sessions/:sessionId',
       actor: 'admin',
       params: { sessionId: '@s04.sessionId' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F18-delete-not-owner',
       route: 'DELETE /api/v1/sessions/:sessionId',
       actor: 'member',
       params: { sessionId: '@s01.sessionId' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F18-delete-unknown',

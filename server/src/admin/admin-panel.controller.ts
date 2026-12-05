@@ -28,6 +28,7 @@ import { SystemInfoService } from '../system-info/system-info.service';
 import { AccountDeletionService } from '../users/account-deletion.service';
 import { UsersService } from '../users/users.service';
 import { TransferOwnershipDto } from '../teams/dto/transfer-ownership.dto';
+import { clientIp } from '../auth/client-ip';
 import { AdminService } from './admin.service';
 import { DeleteUserDto } from './dto/delete-user.dto';
 import { RenameUserEmailDto } from './dto/rename-user-email.dto';
@@ -245,7 +246,48 @@ export class AdminPanelController {
     @Body() dto: RenameUserEmailDto,
   ) {
     const caller = req.user as AuthUser;
-    return this.adminService.renameUserEmail(caller.id, userId, dto.email);
+    return this.adminService.renameUserEmail(
+      caller.id,
+      userId,
+      dto.email,
+      clientIp(req),
+    );
+  }
+
+  /** FR-13: sessions revoked, keys refused, sign-in refused; data kept. 409 self / last admin. */
+  @Post('users/:id/disable')
+  @HttpCode(204)
+  async disableUser(
+    @Req() req: Request,
+    @Param('id', ParseIntPipe) userId: number,
+  ): Promise<void> {
+    const caller = req.user as AuthUser;
+    await this.adminService.disableUser(caller.id, userId, clientIp(req));
+  }
+
+  @Post('users/:id/enable')
+  @HttpCode(204)
+  async enableUser(
+    @Req() req: Request,
+    @Param('id', ParseIntPipe) userId: number,
+  ): Promise<void> {
+    const caller = req.user as AuthUser;
+    await this.adminService.enableUser(caller.id, userId, clientIp(req));
+  }
+
+  /** FR-11 recovery: the next Cognito sign-in binds the account again. */
+  @Post('users/:id/clear-identity-binding')
+  @HttpCode(204)
+  async clearIdentityBinding(
+    @Req() req: Request,
+    @Param('id', ParseIntPipe) userId: number,
+  ): Promise<void> {
+    const caller = req.user as AuthUser;
+    await this.adminService.clearIdentityBinding(
+      caller.id,
+      userId,
+      clientIp(req),
+    );
   }
 
   /**

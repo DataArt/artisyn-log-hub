@@ -28,6 +28,13 @@ export class SessionSerializer extends PassportSerializer {
           `Session references deleted user id=${id} — session will be invalidated`,
         );
       }
+      // FR-13: a disabled account's sessions stop counting at once (disabling also deletes
+      // them; this covers a session that raced the delete).
+      if (user && user.disabledAt !== null) {
+        this.logger.warn(`Session of user id=${id} refused: account disabled`);
+        done(null, null);
+        return;
+      }
       // strict-managed: same rule as login — a session (e.g. one from an
       // earlier auth mode) counts only for an account whose mailbox is proven.
       if (

@@ -761,12 +761,13 @@ event into the `repositories` row's `hook_*` columns (`db-tables.md#repositories
 **Installed vs. latest version.** A repository is `outdated` when its reported hook version is lower than the
 latest known hook version (`HookStateService.readLatestHookVersion()`, `server/src/logs/hook-state.service.ts`):
 
-- The installer download records the `?v=` query parameter the client appends to the tarball URL into
-  `latest-hook-version.json`, max-wins: a lower or malformed version never replaces the stored one, and the
-  download itself never fails because of the parameter (`server/src/installer/installer.controller.ts`).
-- Until a download has recorded a version, `installer-version.json` (the hook version bundled into the installer)
-  is used. On the interactive dev server `installer-version.json` is always used, because a repository that
-  dogfoods its own hook never downloads the tarball.
+- The latest version is only `installer-version.json`, the hook version bundled into the installer and written
+  at build time by `scripts/build-hooks-installer.js`. Since the 2026-12-04 public-deploy hardening (FR-28) the
+  installer download ignores the `?v=` query parameter the client appends to the tarball URL: it still serves
+  the tarball for any value and never fails because of it, but writes nothing, so an anonymous caller cannot
+  move the baseline (`server/src/installer/installer.controller.ts`). A `latest-hook-version.json` left by an
+  older server is ignored. On the interactive dev server the checkout's own
+  `hook/.claude/telemetry_tool/version.json` wins when present.
 
 **Issue count.** The left-nav badge counts one issue for an outdated version, one if the log tail has any
 `[error]` / `[fail]` / `[warn]` line, and one per active recommendation. The routes are

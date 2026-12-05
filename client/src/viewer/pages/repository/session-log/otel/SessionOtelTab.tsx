@@ -17,7 +17,7 @@
  */
 import { useMemo, useState } from 'react';
 import { Loader2 } from 'lucide-react';
-import { ApiError, fetchSessionOtel } from '../../../../api';
+import { fetchSessionOtel, isNoAccessError } from '../../../../api';
 import type {
   OtelInterval,
   SessionOtelStackBy,
@@ -204,7 +204,7 @@ export function SessionOtelTab({
     }
   };
 
-  if (error instanceof ApiError && error.statusCode === 403) {
+  if (isNoAccessError(error)) {
     return (
       <div className="p-4" data-testid="session-otel-tab">
         <p className="text-sm text-muted-foreground">No access</p>

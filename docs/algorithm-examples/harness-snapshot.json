@@ -213,5 +213,79 @@
       "exactlyOne": ["greet", "dup"]
     },
     "note": "Rule 5a: greet under synced/acme-org becomes an org-synced entry with the bare name, an empty body (description is still read) and, per rule 6, the org folder masked as the literal <org>. The org-synced dup collides with the project dup and is skipped, so dup appears once, as the project entry. The user scan finds no synced/SKILL.md and adds nothing."
+  },
+  {
+    "id": "HS-18",
+    "kind": "upload",
+    "input": {
+      "tree": {
+        ".claude/skills/shipped/SKILL.md": "---\nname: shipped\n---\nShipped",
+        ".claude/skills/hello/SKILL.md": "---\nname: hello\n---\nHello",
+        "user:skills/bar/SKILL.md": "---\nname: bar\n---\nUser",
+        "CLAUDE.md": "# Project\n",
+        "CLAUDE.local.md": "# Local\n",
+        ".mcp.json": "{\"mcpServers\":{\"proj\":{\"command\":\"node\",\"args\":[\"srv.js\"]}}}",
+        "user:mcp.json": "{\"mcpServers\":{\"personal\":{\"command\":\"C:/Users/x/tool.exe\",\"args\":[\"--token\",\"abc\"]},\"remote\":{\"type\":\"http\",\"url\":\"https://mcp.example.test/?k=1\"}}}"
+      },
+      "gitAdd": [
+        "CLAUDE.md",
+        ".claude/skills/shipped/SKILL.md",
+        ".mcp.json"
+      ],
+      "gitignore": [
+        "CLAUDE.local.md"
+      ],
+      "contextContent": {
+        "CLAUDE.md": "# Project\n",
+        "CLAUDE.local.md": "# Local\n"
+      }
+    },
+    "expected": {
+      "bodies": {
+        ".claude/skills/shipped/SKILL.md": "Shipped",
+        ".claude/skills/hello/SKILL.md": "",
+        "~/.claude/skills/bar/SKILL.md": ""
+      },
+      "contextHasContent": {
+        "CLAUDE.md": true,
+        "CLAUDE.local.md": false
+      },
+      "mcp": {
+        "proj": {
+          "command": "node",
+          "args": "srv.js",
+          "hasUrl": false
+        },
+        "personal": {
+          "command": "",
+          "args": "",
+          "hasUrl": false
+        },
+        "remote": {
+          "command": "",
+          "args": "",
+          "hasUrl": false
+        }
+      }
+    },
+    "note": "Rule 12 (FR-23): the tracked project skill and the tracked CLAUDE.md keep their content; the untracked project skill, the user skill and the git-ignored CLAUDE.local.md keep only metadata (empty body / no content); the user-scope MCP servers lose command, args and url, the project server keeps them. No entry is dropped, and the input sections are not mutated."
+  },
+  {
+    "id": "HS-19",
+    "kind": "upload",
+    "input": {
+      "git": false,
+      "tree": {
+        ".claude/skills/hello/SKILL.md": "---\nname: hello\n---\nHello",
+        "user:skills/bar/SKILL.md": "---\nname: bar\n---\nUser"
+      }
+    },
+    "expected": {
+      "bodies": {
+        ".claude/skills/hello/SKILL.md": "Hello",
+        "~/.claude/skills/bar/SKILL.md": ""
+      }
+    },
+    "note": "Rule 12 outside a git repository: no entry has a gitStatus (rule 11), so a project skill is not personal and keeps its body, while the user skill is personal by its source and is still sent as metadata only."
   }
 ]

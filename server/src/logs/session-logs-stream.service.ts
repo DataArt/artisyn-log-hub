@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import type { Response } from 'express';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
+import { stripArtisynBodyText } from './harness-viewer-projection';
 import type { TreeLogRowMeta } from './session-tree-logs-meta';
 import { LogStreamLimiter } from './streaming/log-stream-limiter';
 import {
@@ -83,11 +84,15 @@ export class SessionLogsStreamService {
    * comma and the closing brace: `"subagentStats":…,"rootStats":…,…,"harnessSnapshot":…`.
    * The caller has already answered 404 / 422 for a missing root claude row or NULL body; a row
    * that changes under the stream (root claude gone) throws, which aborts the response.
+   *
+   * `stripPersonal` (FR-23, a viewer who is not the session owner): the artisyn body goes
+   * through `stripArtisynBodyText`, so the owner's personal harness bodies never leave.
    */
   async writeLegacyLogs(
     res: Response,
     rows: readonly TreeLogRowMeta[],
     tailJson: string,
+    stripPersonal = false,
   ): Promise<void> {
     const rootClaude = rows.find((r) => r.isRoot && r.logType === 'claude');
     if (rootClaude === undefined) {
@@ -103,7 +108,12 @@ export class SessionLogsStreamService {
     // are JSON arrays, joined by dropping artisyn's closing `]` and claude's opening `[`.
     let artisynWritten = false;
     if (rootArtisyn !== undefined) {
-      const a = (await this.readBodyText(rootArtisyn.logId))?.trim() ?? null;
+      const raw = await this.readBodyText(rootArtisyn.logId);
+      const a =
+        (raw !== null && stripPersonal
+          ? stripArtisynBodyText(raw)
+          : raw
+        )?.trim() ?? null;
       if (a !== null && a !== '' && a !== '[]') {
         await writeChunk(res, a.slice(0, -1));
         artisynWritten = true;

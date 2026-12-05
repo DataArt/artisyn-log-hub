@@ -1,13 +1,13 @@
 ---
 type: "Reference"
 title: "Deployment Auth Mode — running a shared instance on azure-oauth"
-description: "Why a shared deployment that uses AUTH_MODE=azure-oauth (Mode 4) or cognito-oauth must not fall back to another mode, how the AZURE_* / COGNITO_* variables reach the container, how to verify the live mode, and the gitignored local SSO reference folder."
+description: "Why a shared deployment that uses AUTH_MODE=azure-oauth (Mode 4) or cognito-oauth must not fall back to another mode, how the AZURE_* / COGNITO_* variables reach the container, the public AWS deployment topology decisions (one task, local storage, measured TRUST_PROXY) with a link to the must-have settings, how to verify the live mode, and the gitignored local SSO reference folder."
 tags:
   - auth
   - azure
   - cognito
   - deployment
-generated: { by: "claude-code", at: "2026-12-03T00:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-04T20:00:00+04:00" }
 ---
 
 # Deployment Auth Mode — running a shared instance on `azure-oauth`
@@ -48,6 +48,27 @@ which makes switching look cheap. It isn't; see above.
 The same holds for an instance on `AUTH_MODE=cognito-oauth`: its auto-provisioned accounts are
 password-less too, and switching it to Mode 4 would let in whoever owns those emails in Entra ID.
 Fix a Cognito sign-in failure in the user pool / app client or in the `COGNITO_*` config.
+
+## Public AWS deployment: topology decisions
+
+The internet-facing shared instance (task `2026-12-04-public-deploy-hardening`, FR-17 / FR-26 /
+FR-27) is CloudFront + WAF → API Gateway HTTP API → VPC Link → internal ALB → ECS Fargate → RDS,
+signing in with `AUTH_MODE=cognito-oauth`. The full must-have settings list, with the reason for
+each item, ships as product documentation: `user-docs/security-hardening.md` §12 "Public
+deployment on AWS: must-have settings" (in-app help page "Security hardening"). Run it with
+`REQUIRE_SECURE_CONFIG=true` (rules: [algorithms/secure-config-gate.md](algorithms/secure-config-gate.md)).
+
+Decisions recorded for that deployment:
+
+| Decision | Value | Why |
+|---|---|---|
+| Number of ECS tasks | **Exactly one** (`desiredCount=1`; deploy with `minimumHealthyPercent=0`, `maximumPercent=100`) | Staging (`/app/dist/upload-queue`, per-user subfolders and `part-cache/`), export/import files and the logs live on the task's own storage. Key revocation is instant between the cluster workers of one task (IPC) and reaches other tasks only after `API_KEY_CACHE_TTL_SECONDS`. No LISTEN/NOTIFY, no shared file system. |
+| Shared storage | **None** — task-local storage for the three data dirs | Follows from one task. Staged-but-unprocessed uploads are lost when the task is replaced (they show up as failed Upload Queue rows). Moving to several tasks needs shared staging first (out of scope). |
+| Session store | The Postgres `auth_sessions` store (unchanged) | Already shared by every worker and any future task. |
+| `TRUST_PROXY` | A hop count, **measured** on the deployed chain — expected `3` (CloudFront, API Gateway, ALB), never `true`. **Measured value: to be filled in at deploy.** | Every per-source counter (failed-key throttle, login delay, `bounded-counter`, the `ip=` of a security event log line) keys on `clientIp()` resolved through it. Too low → every request looks like the proxy; `true` → `X-Forwarded-For` is caller-controlled. |
+| How `TRUST_PROXY` is measured | Send a few `POST /api/v2/logs` with a wrong `X-API-Key` from a known public address; within 10 minutes the `ApiKeyThrottle` summary line reads `… most from <address> (<n>)`. The value is right when `<address>` is the caller's public address (IPv6: its /64) | The throttle summary is the one log line that prints the resolved client address; no diagnostic route is needed. Steps: `security-hardening.md` §12.8. |
+| `X-Forwarded-Proto` | Set by the ALB, whose listener behind the VPC Link is https | With `TRUST_PROXY` on, it decides `Secure` and the `__Host-loghub.sid` cookie name per request (`common/session-cookie.ts`). |
+| DB TLS | `sslmode=verify-full&sslrootcert=/app/certs/rds-global-bundle.pem` | The image ships the RDS CA bundle (`docker/certs/`). |
 
 ## How the `COGNITO_*` variables reach the container
 

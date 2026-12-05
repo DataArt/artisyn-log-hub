@@ -133,7 +133,7 @@ test('@S-TEAM-04 unregistered e-mail invite and the disclosure gate at first log
     return user;
   });
 
-  await test.step('7. API: before acknowledging, the invitee’s session is invisible to OWNER and TR; raw logs 403 even for OWNER', async () => {
+  await test.step('7. API: before acknowledging, the invitee’s session is invisible to OWNER and TR; raw logs 404 even for OWNER (FR-6)', async () => {
     const key = await createApiKey(late.api);
     await uploadPromptSession(api, key.key, { sessionId: lateSession, prompt: `late prompt ${runId}`, repoUrl }, { db, userId: late.id });
     const from = new Date(Date.now() - 5 * DAY_MS).toISOString();
@@ -141,7 +141,7 @@ test('@S-TEAM-04 unregistered e-mail invite and the disclosure gate at first log
     for (const viewer of [owner, tr]) {
       const list = (await (await viewer.api.get(`${base}/sessions?teamId=${teamId}`)).json()) as Array<{ sessionId: string }>;
       expect(list.map((s) => s.sessionId)).not.toContain(lateSession);
-      expect((await viewer.api.get(`${base}/sessions/${lateSession}/logs?teamId=${teamId}`)).status()).toBe(403);
+      expect((await viewer.api.get(`${base}/sessions/${lateSession}/logs?teamId=${teamId}`)).status()).toBe(404);
     }
     const scope = (await (await owner.api.get(`${base}/sessions/export-scope?teamId=${teamId}&from=${from}&to=${to}`)).json()) as Array<{ sessionId: string }>;
     expect(scope.map((s) => s.sessionId)).not.toContain(lateSession);
@@ -170,7 +170,7 @@ test('@S-TEAM-04 unregistered e-mail invite and the disclosure gate at first log
     }
   });
 
-  await test.step('8. API: after acknowledging the session is listed, exported and readable; wrong mode 400; non-member 403', async () => {
+  await test.step('8. API: after acknowledging the session is listed, exported and readable; wrong mode 400; non-member 404', async () => {
     const from = new Date(Date.now() - 5 * DAY_MS).toISOString();
     const to = new Date(Date.now() + DAY_MS).toISOString();
     for (const viewer of [owner, tr]) {
@@ -185,7 +185,7 @@ test('@S-TEAM-04 unregistered e-mail invite and the disclosure gate at first log
     const wrong = await late.api.post(`/api/v1/teams/${teamId}/acknowledge-disclosure`, { data: { acknowledgedAccessMode: 'transparent' } });
     expect(wrong.status()).toBe(400);
     const notMember = await outsider.api.post(`/api/v1/teams/${teamId}/acknowledge-disclosure`, { data: { acknowledgedAccessMode: 'restricted' } });
-    expect(notMember.status()).toBe(403);
+    expect(notMember.status()).toBe(404);
 
     await page.reload();
     await page.getByTestId('tab-team-members').click();

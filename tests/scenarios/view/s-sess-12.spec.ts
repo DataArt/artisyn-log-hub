@@ -26,9 +26,14 @@
 //   - client/src/viewer/__tests__/components/RawLogsTab.test.tsx (19)
 //   - client/src/viewer/__tests__/unit/raw-logs.test.ts (38, part ≈ 18)
 import type { Locator, Page } from '@playwright/test';
+import { createHash } from 'crypto';
 import { test, expect } from '../fixtures';
 import type { ScenarioUser } from '../fixtures';
+import { createApiKey } from '../helpers/api-key';
 import { loadExpected } from '../helpers/golden';
+import { ndjson, postLogs } from '../helpers/ingest';
+import { promptSessionBodies } from '../helpers/prompt-session';
+import { waitForQueueIdle } from '../helpers/queue';
 import { openSession, revealSessionTab, uploadGoldenRepo } from '../helpers/session-view';
 import { addTeamRepo, createTeam, inviteAndAccept, setMemberRoles } from '../helpers/teams';
 
@@ -126,25 +131,29 @@ test('@S-SESS-12 Raw Logs only for the owner; anyone else gets 403 @mode-a @mode
     }
   });
 
-  await test.step('5. U2 and U3: GET .../logs → 403 without the prompt text, with and without teamId', async () => {
+  await test.step('5. U2 and U3: GET .../logs refused without the prompt text — with teamId the manager (who sees the session) 403, the plain member (who does not) 404; without teamId U1’s repository is not theirs → 404 (FR-6)', async () => {
     for (const [who, user] of [
       ['U2 manager', u2],
       ['U3 member', u3],
     ] as Array<[string, ScenarioUser]>) {
-      for (const path of [logsPath(teamId), logsPath()]) {
+      for (const [path, expected] of [
+        [logsPath(teamId), user === u2 ? 403 : 404],
+        [logsPath(), 404],
+      ] as Array<[string, number]>) {
         const res = await user.api.get(path);
-        expect(res.status(), `${who} ${path}`).toBe(403);
+        expect(res.status(), `${who} ${path}`).toBe(expected);
         expect(await res.text(), `${who} ${path}`).not.toContain(FIRST_PROMPT);
       }
     }
   });
 
-  await test.step('6. the app admin (not in T) opens the same session: «No access», no Raw Logs tab, no prompt; the API → 403 with and without teamId', async () => {
+  await test.step('6. the app admin (not in T) opens the same session: «Repository not found» (FR-6), no Raw Logs tab, no prompt; the API → 404 with and without teamId (FR-6)', async () => {
     const context = await browser.newContext({ baseURL: stand.url });
     try {
       const other = await context.newPage();
       await openSession(other, admin, repo.repoId, sid, { tab: 'raw-logs' });
-      await expect(other.getByText('No access')).toBeVisible();
+      // FR-6: the same answer as for an unknown repository id.
+      await expect(other.getByText('Repository not found')).toBeVisible();
       await expect(other.getByTestId('tab-session-raw-logs')).toHaveCount(0);
       await expect(other.getByText(FIRST_PROMPT)).toHaveCount(0);
     } finally {
@@ -152,15 +161,87 @@ test('@S-SESS-12 Raw Logs only for the owner; anyone else gets 403 @mode-a @mode
     }
     for (const path of [logsPath(), logsPath(teamId)]) {
       const res = await admin.api.get(path);
-      expect(res.status(), path).toBe(403);
+      expect(res.status(), path).toBe(404);
       expect(await res.text(), path).not.toContain(FIRST_PROMPT);
     }
   });
 
-  await test.step('7. with ?teamId=: the team owner gets the logs (200), a plain member does not (403)', async () => {
+  await test.step('7. with ?teamId=: the team owner gets the logs (200), a plain member does not (404: not in the plain member’s restricted scope)', async () => {
     const res = await teamOwner.api.get(logsPath(teamId));
     expect(res.status()).toBe(200);
     expect(await res.text()).toContain(FIRST_PROMPT);
-    expect((await u3.api.get(logsPath(teamId))).status()).toBe(403);
+    expect((await u3.api.get(logsPath(teamId))).status()).toBe(404);
+  });
+  await test.step('8. FR-23: the team owner reads U1’s session with only the metadata of U1’s personal harness — user skills, git-untracked files and user-scope MCP configs lose their bodies; tracked project entries keep them; the same holds for the pre-2.22.0 lines a frozen old hook sends; U1 still reads everything', async () => {
+    const secret = (what: string) => `SECRET-${what}-${repo.runId}`;
+    const s = { sessionId: `ss12-harness-${repo.runId}`, prompt: `harness ${repo.runId}`, repoUrl: repo.repoUrl };
+    const snapshotId = createHash('sha256').update(s.sessionId).digest('hex');
+    const bodies = promptSessionBodies(s);
+    const artisyn = bodies.artisyn.trimEnd().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
+    artisyn.push(
+      { type: 'harness-snapshot-ref', snapshotId },
+      {
+        type: 'harness-snapshot',
+        snapshotId,
+        schemaVersion: 1,
+        perToolDetailSupported: true,
+        skills: [
+          { name: 'personal', kind: 'skill', source: 'user', description: 'mine', body: secret('user-skill'), path: '~/.claude/skills/personal/SKILL.md', bytes: 40, contentHash: 'a'.repeat(64), gitStatus: 'outside-repo' },
+          { name: 'scratch', kind: 'skill', source: 'project', description: 'untracked', body: secret('untracked-skill'), path: '.claude/skills/scratch/SKILL.md', bytes: 40, contentHash: 'b'.repeat(64), gitStatus: 'untracked' },
+          { name: 'shared', kind: 'skill', source: 'project', description: 'in the repo', body: `SHARED-${repo.runId}`, path: '.claude/skills/shared/SKILL.md', bytes: 40, contentHash: 'c'.repeat(64), gitStatus: 'tracked' },
+        ],
+        agents: [],
+        mcpServers: [
+          { name: 'personal-mcp', command: 'C:/tools/mcp.exe', args: `--token ${secret('mcp-token')}`, configSource: 'user' },
+          { name: 'team-mcp', command: 'node', args: 'server.js', configSource: 'project' },
+        ],
+        systemContext: null,
+      },
+      // What a frozen pre-2.22.0 hook sends instead of the snapshot (synthetic definition lines).
+      {
+        type: 'skill-definitions',
+        timestamp: new Date(Date.now() - 23 * 3_600_000).toISOString(),
+        skills: [{ name: 'legacy-personal', source: 'user', description: 'old hook', body: secret('legacy-skill') }],
+      },
+      {
+        type: 'mcp-config',
+        timestamp: new Date(Date.now() - 23 * 3_600_000).toISOString(),
+        servers: [{ name: 'legacy-mcp', command: 'C:/legacy/mcp.exe', args: `--key ${secret('legacy-mcp')}`, configSource: 'user' }],
+      },
+    );
+    const key = await createApiKey(u1.api);
+    const up1 = await postLogs(api, key.key, { sessionId: s.sessionId, type: 'artisyn', snapshotId, snapshotFull: '1' }, ndjson(artisyn));
+    expect(up1.status()).toBe(201);
+    expect((await postLogs(api, key.key, { sessionId: s.sessionId, type: 'claude' }, bodies.claude)).status()).toBe(201);
+    await waitForQueueIdle(db, u1.id);
+    const path = (teamParam?: number) =>
+      `/api/v1/repositories/${repo.repoId}/sessions/${encodeURIComponent(s.sessionId)}/logs${teamParam !== undefined ? `?teamId=${teamParam}` : ''}`;
+
+    interface Snapshot {
+      skills: Array<{ name: string; body: string; description: string }>;
+      mcpServers: Array<{ name: string; command: string; args: string }>;
+    }
+    const own = await u1.api.get(path());
+    expect(own.status()).toBe(200);
+    const ownText = await own.text();
+    for (const what of ['user-skill', 'untracked-skill', 'mcp-token', 'legacy-skill', 'legacy-mcp']) expect(ownText, `owner sees ${what}`).toContain(secret(what));
+    const ownSnap = (JSON.parse(ownText) as { harnessSnapshot: Snapshot | null }).harnessSnapshot;
+    expect(ownSnap?.skills.find((k) => k.name === 'personal')?.body).toBe(secret('user-skill'));
+
+    const team = await teamOwner.api.get(path(teamId));
+    expect(team.status()).toBe(200);
+    const teamText = await team.text();
+    for (const what of ['user-skill', 'untracked-skill', 'mcp-token', 'legacy-skill', 'legacy-mcp']) {
+      expect(teamText, `team owner never sees ${what}`).not.toContain(secret(what));
+    }
+    const snap = (JSON.parse(teamText) as { harnessSnapshot: Snapshot | null }).harnessSnapshot;
+    expect(snap, 'the snapshot is still there, as metadata').not.toBeNull();
+    expect(snap!.skills.find((k) => k.name === 'personal')).toMatchObject({ body: '', description: 'mine' });
+    expect(snap!.skills.find((k) => k.name === 'scratch')).toMatchObject({ body: '' });
+    expect(snap!.skills.find((k) => k.name === 'shared')).toMatchObject({ body: `SHARED-${repo.runId}` });
+    expect(snap!.mcpServers.find((m) => m.name === 'personal-mcp')).toMatchObject({ command: '', args: '' });
+    expect(snap!.mcpServers.find((m) => m.name === 'team-mcp')).toMatchObject({ command: 'node', args: 'server.js' });
+    expect(teamText, 'names stay').toContain('legacy-personal');
   });
 });
+

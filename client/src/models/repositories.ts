@@ -59,9 +59,8 @@ export interface RepoConfig {
    * AI Session Attribution: team-only, never present on a
    * user-scoped `RepoConfig`. `attributes` uses the same `SessionAttributionAttributeDef` shape
    * declared below (identical to the API's `AttributeDef`). Absent means "no team override
-   * saved yet" — the settings tab and the resolved gate both fall back to
-   * `DEFAULT_ATTRIBUTES`/`DEFAULT_SESSION_ATTRIBUTION_ATTRIBUTES` with `enabled: true` in that
-   * case (never persisted until the team explicitly saves).
+   * saved yet" — the settings tab and the resolved gate both treat it as
+   * `{ enabled: false, attributes: [] }` (nothing is evaluated until the team saves its own).
    */
   sessionAttribution?: {
     enabled: boolean;

@@ -343,11 +343,21 @@ test('@S-SLIFE-07 deleting a root removes sub-agents, grandchildren, their data 
     });
   });
 
-  await test.step('9. DD-29 fresh start: after the team owner removes the repository from the team, the same session id is accepted again', async () => {
-    await freshStart('team-repo', owner, async (s) => {
-      const teamId = await createTeam(owner, `SL07-${run}`);
-      const linkId = await addTeamRepo(owner, teamId, s.repoUrl);
-      await removeTeamRepo(owner, teamId, linkId);
-    });
+  await test.step('9. FR-4 (2026-12-04 public-deploy-hardening, was a DD-29 fresh start): removing the repository from a team is unlink-only — the repository row stays and the deleted session id stays deleted', async () => {
+    const s: PromptSession = { sessionId: `sl07-${run}-team-repo`, prompt: `team-repo ${run}`, repoUrl: `https://git.arrakis.test/scn/${run}/slife07-team-repo` };
+    const key = await createApiKey(owner.api);
+    await uploadPromptSession(api, key.key, s, { db, userId: owner.id });
+    const keep: PromptSession = { ...s, sessionId: `${s.sessionId}-keep`, prompt: `keep ${run}` };
+    await uploadPromptSession(api, key.key, keep, { db, userId: owner.id });
+    const repoId = await ownRepoId(owner.api, s.repoUrl);
+    expect((await owner.api.delete(`/api/v1/sessions/${s.sessionId}`)).status()).toBe(204);
+    const teamId = await createTeam(owner, `SL07-${run}`);
+    const linkId = await addTeamRepo(owner, teamId, s.repoUrl);
+    await removeTeamRepo(owner, teamId, linkId);
+    expect(await ownRepoId(owner.api, s.repoUrl), 'the repository row is not deleted').toBe(repoId);
+    const list = await owner.api.get(`/api/v1/repositories/${repoId}/sessions`);
+    expect(((await list.json()) as Array<{ sessionId: string }>).map((r) => r.sessionId)).toEqual([keep.sessionId]);
+    await uploadPromptSession(api, key.key, s, { db, userId: owner.id });
+    expect(await logRowCount(db, s.sessionId), 'the deleted id is still refused').toBe(0);
   });
 });

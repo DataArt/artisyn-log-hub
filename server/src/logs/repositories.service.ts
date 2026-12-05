@@ -62,7 +62,12 @@ import {
   type CauseStatsScope,
 } from './session-cause-stats-writer';
 import { writeSessionFileStats } from './session-file-stats-writer';
-import { getDescendantSessionIds } from './session-tree.sql';
+import { getDescendantSessionIds, topAncestorIdsSql } from './session-tree.sql';
+import {
+  teamLogsCondition,
+  teamLogsFilterSql,
+  teamMemberRepoRowsSelect,
+} from './team-member-repos.sql';
 import { enqueueOtelReclass } from './otel/otel-facts-writer';
 import {
   replaceSessionCallTokens,
@@ -157,6 +162,19 @@ export interface ExportSessionRow {
 
 export type AuthUser = { id: number; role: 'admin' | 'user' };
 
+/**
+ * FR-6: the one answer for an unknown repository and for one the caller may not reach, so the
+ * status and body never tell whether the row exists.
+ */
+export function repositoryNotFound(): NotFoundException {
+  return new NotFoundException('Repository not found');
+}
+
+/** FR-6: the one answer for an unknown session and for one the caller may not see. */
+export function sessionNotFound(): NotFoundException {
+  return new NotFoundException('Session not found');
+}
+
 export type RepositoryRow = typeof repositories.$inferSelect;
 
 /** Where an effective high-cache-creation threshold came from. */
@@ -198,8 +216,13 @@ export class RepositoriesService {
    * The rule is per route and ignores the caller's app role (the admin role grants
    * no data access). Without `teamId` (personal route), only the `repositories` row
    * owner passes — even when a team links the same repo URL. With `teamId` (team
-   * route), the caller must be a member of that team and the team must have a
-   * linked repository sharing the same `repoUrl`.
+   * route), the caller must be a member of that team, the team must link the row's
+   * `repoUrl`, and the row must be owned by a **current** member of the team (FR-1): a
+   * caller-chosen id of a non-member's row is never a handle into a team view.
+   *
+   * Every refusal answers the same 404 as an unknown id (FR-6), so the answer never tells
+   * whether the row exists. What the team view then reads is the member-owned set of
+   * {@link resolveRepoIds}, not this row.
    */
   async assertRepoAccess(
     user: AuthUser,
@@ -212,38 +235,32 @@ export class RepositoriesService {
       .where(eq(repositories.id, repoId));
 
     if (!repo) {
-      throw new NotFoundException('Repository not found');
+      throw repositoryNotFound();
     }
 
     if (teamId === undefined) {
       if (repo.userId !== user.id) {
-        throw new ForbiddenException();
+        throw repositoryNotFound();
       }
-    } else {
-      const [membership] = await this.db
-        .select({ userId: teamMembers.userId })
-        .from(teamMembers)
-        .where(
-          and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, user.id)),
-        );
+      return repo;
+    }
 
-      if (!membership) {
-        throw new ForbiddenException();
-      }
-
-      const [teamRepo] = await this.db
-        .select({ id: teamRepositories.id })
-        .from(teamRepositories)
-        .where(
-          and(
-            eq(teamRepositories.teamId, teamId),
-            eq(teamRepositories.repoUrl, repo.repoUrl),
-          ),
-        );
-
-      if (!teamRepo) {
-        throw new ForbiddenException();
-      }
+    // One round trip: the caller is a member, the team links the URL, and the row's owner
+    // is a current member.
+    const result = await this.db.execute(sql`
+      SELECT
+        EXISTS (SELECT 1 FROM team_members
+                 WHERE team_id = ${teamId} AND user_id = ${user.id}) AS caller_member,
+        EXISTS (SELECT 1 FROM team_repositories
+                 WHERE team_id = ${teamId} AND repo_url = ${repo.repoUrl}) AS linked,
+        EXISTS (SELECT 1 FROM team_members
+                 WHERE team_id = ${teamId} AND user_id = ${repo.userId}) AS owner_member
+    `);
+    const row = result.rows[0] as
+      | { caller_member: boolean; linked: boolean; owner_member: boolean }
+      | undefined;
+    if (!row || !row.caller_member || !row.linked || !row.owner_member) {
+      throw repositoryNotFound();
     }
 
     return repo;
@@ -277,9 +294,11 @@ export class RepositoriesService {
   }
 
   /**
-   * Resolves the set of `repositories.id` values sharing `repoUrl` across every
-   * member of `teamId` (falling back to just `[repoId]` when `teamId` is omitted
-   * or no team-wide rows are found).
+   * The `repositories.id` values a read of `repoUrl` covers. Without `teamId` (personal
+   * view) that is just `[repoId]`, the caller's own row. With `teamId` it is the team's
+   * member rows for the URL (`team-member-repos.sql.ts`): owned by current members. There
+   * is no fallback to the caller-chosen `repoId` (FR-1): a URL no current member owns
+   * resolves to `[]`, which every caller treats as "no data".
    */
   async resolveRepoIds(
     repoId: number,
@@ -289,18 +308,16 @@ export class RepositoriesService {
     if (teamId === undefined) {
       return [repoId];
     }
-    const rows = await this.db
-      .selectDistinct({ id: repositories.id })
-      .from(repositories)
-      .innerJoin(
-        teamMembers,
-        and(
-          eq(teamMembers.userId, repositories.userId),
-          eq(teamMembers.teamId, teamId),
-        ),
-      )
-      .where(eq(repositories.repoUrl, repoUrl));
-    return rows.length > 0 ? rows.map((r) => r.id) : [repoId];
+    const result = await this.db.execute(sql`
+      SELECT DISTINCT s.repo_id
+        FROM (${teamMemberRepoRowsSelect(
+          sql`tr.team_id = ${teamId} AND tr.repo_url = ${repoUrl}`,
+        )}) s
+       ORDER BY s.repo_id
+    `);
+    return (result.rows as { repo_id: number | string }[]).map((r) =>
+      Number(r.repo_id),
+    );
   }
 
   /**
@@ -383,6 +400,7 @@ export class RepositoriesService {
         isTeamOwner: false,
         isManager: false,
         isAdlcTrainer: false,
+        teamId: null,
       };
     }
 
@@ -420,6 +438,7 @@ export class RepositoriesService {
         isTeamOwner,
         isManager,
         isAdlcTrainer,
+        teamId,
       };
     }
 
@@ -435,6 +454,7 @@ export class RepositoriesService {
         isTeamOwner,
         isManager,
         isAdlcTrainer,
+        teamId,
       };
     }
 
@@ -447,6 +467,7 @@ export class RepositoriesService {
       isTeamOwner,
       isManager,
       isAdlcTrainer,
+      teamId,
     };
   }
 
@@ -530,6 +551,15 @@ export class RepositoriesService {
     scope: TeamScope,
     sessionRowId: number,
   ): Promise<void> {
+    // FR-1/FR-2: in a team view the session tree's root must be linked to a current member's
+    // repository row of the team — whatever the access mode (a transparent team included).
+    if (
+      scope.teamId !== null &&
+      !(await this.isSessionSharedInTeam(scope, sessionRowId))
+    ) {
+      throw sessionNotFound();
+    }
+
     if (scope.visibleUserIds === null) {
       return;
     }
@@ -551,9 +581,32 @@ export class RepositoriesService {
       return;
     }
 
+    // FR-6: "not yours" answers like "no such session".
     if (ownerId === undefined || !scope.visibleUserIds.includes(ownerId)) {
-      throw new ForbiddenException();
+      throw sessionNotFound();
     }
+  }
+
+  /**
+   * True when the tree of `sessionRowId` is in `scope.teamId`'s view: its top ancestor's
+   * `artisyn` log is linked to one of the team's member repository rows (FR-1/FR-2).
+   */
+  async isSessionSharedInTeam(
+    scope: TeamScope,
+    sessionRowId: number,
+  ): Promise<boolean> {
+    if (scope.teamId === null) return false;
+    const result = await this.db.execute(sql`
+      WITH RECURSIVE ${topAncestorIdsSql(sql`${`{${sessionRowId}}`}::bigint[]`)}
+      SELECT 1
+        FROM top_ancestors t
+        JOIN logs l ON l.session_id = t.top_id AND l.log_type = 'artisyn'
+        JOIN log_repositories lr ON lr.log_id = l.id
+        JOIN (${teamMemberRepoRowsSelect(sql`tr.team_id = ${scope.teamId}`)}) s
+          ON s.repo_id = lr.repo_id
+       LIMIT 1
+    `);
+    return result.rows.length > 0;
   }
 
   /**
@@ -591,9 +644,7 @@ export class RepositoriesService {
           : eq(logs.gitBranch, branchParam);
 
     const ownerCondition =
-      teamId !== undefined && scope.visibleUserIds !== null
-        ? inArray(logs.userId, scope.visibleUserIds)
-        : undefined;
+      teamId !== undefined ? teamLogsCondition(scope) : undefined;
 
     // Callers that also need to resolve attribute
     // definitions (`attr=` filtering, orphan stripping) need the repo's `repoUrl` for
@@ -724,15 +775,12 @@ export class RepositoriesService {
    * - Resolves the team even when it has no config yet (`teamId` given, else the caller's
    *   lowest-id team linking `repoUrl`), so the caller can tell "this repo belongs to no
    *   team" from "it belongs to a team that simply hasn't configured this yet" (the latter
-   *   falls back to `DEFAULT_ATTRIBUTES`, the former must not).
-   * - Short-circuits to `{ config: null, teamId: null }` when no team is found — a repo with
-   *   no team never silently inherits the built-in defaults it can never be given a chance
-   *   to edit.
+   *   can still be configured by its team owner, the former cannot).
+   * - Short-circuits to `{ config: null, teamId: null }` when no team is found.
    *
    * Returns the raw stored `sessionAttribution` block (or `null` if the team hasn't saved
-   * one) plus the resolved `teamId`. Applying `DEFAULT_ATTRIBUTES` when `config` is `null`
-   * but `teamId` is not is the caller's job (`session-attribution.service.ts`'s
-   * `resolveDefinitions()`).
+   * one) plus the resolved `teamId`. Interpreting `config: null` is the caller's job
+   * (`session-attribution.service.ts`'s `resolveDefinitions()`).
    */
   async resolveTeamOnlyConfig(
     userId: number,
@@ -1206,10 +1254,10 @@ export class RepositoriesService {
     const config =
       (await findTeamRepoConfig(this.db, teamId, repoUrl))?.config ??
       DEFAULT_TEAM_VIEW_CONFIG;
-    const tree = await this.gatherUrlSessionTree(repoUrl);
+    const scope: CauseStatsScope = { teamId };
+    const tree = await this.gatherUrlSessionTree(repoUrl, scope);
     if (!tree) return;
 
-    const scope: CauseStatsScope = { teamId };
     await this.recomputeSessionCauseStatsForSessions(
       tree.treeSessionIds,
       config,
@@ -1245,29 +1293,12 @@ export class RepositoriesService {
       .where(eq(repositories.id, repoId));
 
     if (!repo) {
-      throw new NotFoundException('Repository not found');
+      throw repositoryNotFound();
     }
 
-    // Resolve repo id(s): in team view, other members' personal repos sharing the
-    // same repoUrl are in scope too (mirrors the controller's own resolveRepoIds).
-    let repoIds = [repoId];
-    if (teamId !== undefined) {
-      const rows = await this.db
-        .selectDistinct({ id: repositories.id })
-        .from(repositories)
-        .innerJoin(
-          teamMembers,
-          and(
-            eq(teamMembers.userId, repositories.userId),
-            eq(teamMembers.teamId, teamId),
-          ),
-        )
-        .where(eq(repositories.repoUrl, repo.repoUrl));
-      if (rows.length > 0) {
-        repoIds = rows.map((r) => r.id);
-      }
-    }
-
+    // Resolve repo id(s): in team view, the team's rows for the URL owned by current
+    // members — never a fallback to `repoId` (FR-1).
+    const repoIds = await this.resolveRepoIds(repoId, repo.repoUrl, teamId);
     const repoCondition =
       repoIds.length === 1
         ? eq(logRepositories.repoId, repoIds[0])
@@ -1596,21 +1627,27 @@ export class RepositoriesService {
   }
 
   async setSessionFavorite(
-    userId: number,
-    _repoId: number,
+    user: AuthUser,
+    repo: RepositoryRow,
     sessionId: string,
     favorite: boolean,
+    teamId?: number,
   ): Promise<{ isFavorite: boolean }> {
-    // assertRepoAccess in the controller already verified the user can access repoId.
-    // We only need the sessions.id integer PK — one indexed lookup on the unique session_id string.
+    const userId = user.id;
+    // assertRepoAccess in the controller already verified the user can access the repo.
+    // SEC-60: the session must also be one this view shows — its tree root linked to the
+    // view's repository rows and visible to the caller — else the same 404 as an unknown id.
     const [sessionRow] = await this.db
       .select({ id: sessions.id })
       .from(sessions)
       .where(eq(sessions.sessionId, sessionId))
       .limit(1);
 
-    if (!sessionRow) {
-      throw new NotFoundException('Session not found in repository');
+    if (
+      !sessionRow ||
+      !(await this.isSessionInView(user, repo, sessionRow.id, teamId))
+    ) {
+      throw sessionNotFound();
     }
 
     if (favorite) {
@@ -1631,6 +1668,35 @@ export class RepositoriesService {
     }
 
     return { isFavorite: favorite };
+  }
+
+  /**
+   * True when the tree of `sessionRowId` belongs to the view of `repo`: its top ancestor's
+   * `artisyn` log is linked to one of the view's repository rows ({@link resolveRepoIds}) and,
+   * in a team view, passes the caller's team row filter (access mode).
+   */
+  private async isSessionInView(
+    user: AuthUser,
+    repo: RepositoryRow,
+    sessionRowId: number,
+    teamId: number | undefined,
+  ): Promise<boolean> {
+    const repoIds = await this.resolveRepoIds(repo.id, repo.repoUrl, teamId);
+    if (repoIds.length === 0) return false;
+    const scope = await this.resolveTeamScope(user, teamId);
+    const rowFilter =
+      teamId === undefined ? sql`` : teamLogsFilterSql(scope, 'l');
+    const result = await this.db.execute(sql`
+      WITH RECURSIVE ${topAncestorIdsSql(sql`${`{${sessionRowId}}`}::bigint[]`)}
+      SELECT 1
+        FROM top_ancestors t
+        JOIN logs l ON l.session_id = t.top_id AND l.log_type = 'artisyn'
+        JOIN log_repositories lr ON lr.log_id = l.id
+       WHERE lr.repo_id = ANY(${`{${repoIds.join(',')}}`}::int[])
+         ${rowFilter}
+       LIMIT 1
+    `);
+    return result.rows.length > 0;
   }
 
   async getFavoriteSessionIds(
@@ -1729,17 +1795,38 @@ export class RepositoriesService {
    * `repo_id` — ingest matches configs by URL, so another owner's same-URL sessions carry
    * the same scopes' rows) plus their descendants (sub-agent sessions). `null` when the URL
    * has no linked session.
+   *
+   * A team scope gathers only rows owned by the team's current members (SEC-64): a team link
+   * never makes a recompute walk a non-member's sessions.
    */
-  private async gatherUrlSessionTree(repoUrl: string): Promise<{
+  private async gatherUrlSessionTree(
+    repoUrl: string,
+    scope?: CauseStatsScope,
+  ): Promise<{
     treeSessionIds: number[];
     rootByNodeId: Map<number, number>;
   } | null> {
+    const teamId = scope?.teamId;
+    const memberCondition =
+      teamId === undefined
+        ? undefined
+        : exists(
+            this.db
+              .select({ userId: teamMembers.userId })
+              .from(teamMembers)
+              .where(
+                and(
+                  eq(teamMembers.teamId, teamId),
+                  eq(teamMembers.userId, repositories.userId),
+                ),
+              ),
+          );
     const rootRows = await this.db
       .selectDistinct({ sessionId: logs.sessionId })
       .from(logs)
       .innerJoin(logRepositories, eq(logRepositories.logId, logs.id))
       .innerJoin(repositories, eq(repositories.id, logRepositories.repoId))
-      .where(eq(repositories.repoUrl, repoUrl));
+      .where(and(eq(repositories.repoUrl, repoUrl), memberCondition));
 
     if (rootRows.length === 0) return null;
 
@@ -1766,7 +1853,7 @@ export class RepositoriesService {
     categories: FileCategory[],
     scope: CauseStatsScope,
   ): Promise<void> {
-    const tree = await this.gatherUrlSessionTree(repoUrl);
+    const tree = await this.gatherUrlSessionTree(repoUrl, scope);
     if (!tree) return;
     await this.writeFileStatsForTree(tree, categories, scope);
   }

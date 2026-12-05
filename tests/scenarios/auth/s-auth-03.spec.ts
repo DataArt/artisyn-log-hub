@@ -149,7 +149,7 @@ test('@S-AUTH-03 login, logout, live and dead session, form errors, password pol
     await expect(page).toHaveURL(/#\/login/, { timeout: 15_000 });
   });
 
-  await test.step('11. UI: a 403 on a foreign repository keeps the person logged in («No access»)', async () => {
+  await test.step('11. UI: a foreign repository (404 since FR-6, as an unknown id) keeps the person logged in («Repository not found»)', async () => {
     const key = await createApiKey(p2.api);
     await uploadGolden(p2.api, key.key, 'gs-01', { queue: { db, userId: p2.id } });
     const repos = (await (await p2.api.get('/api/v1/repositories')).json()) as Array<{ id: number }>;
@@ -157,7 +157,7 @@ test('@S-AUTH-03 login, logout, live and dead session, form errors, password pol
 
     await loginViaUi(page, p.email, p.password);
     await page.goto(`/#/repos/${repos[0].id}`);
-    await expect(page.getByText('No access', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('Repository not found', { exact: true })).toBeVisible({ timeout: 15_000 });
     await expect(page).toHaveURL(new RegExp(`#/repos/${repos[0].id}`));
     expect((await page.request.get('/api/v1/auth/me')).status()).toBe(200);
   });

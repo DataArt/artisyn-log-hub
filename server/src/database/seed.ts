@@ -7,7 +7,7 @@ import { Pool } from 'pg';
 import { drizzle, NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { eq, and } from 'drizzle-orm';
 import { hashPassword } from '../utils/password-hash';
-import { generateApiKey } from '../api-keys/api-key.util';
+import { issueApiKey } from '../api-keys/api-key.util';
 import * as schema from './schema/index';
 import { users, apiKeys } from './schema/index';
 import { isProduction } from '../common/runtime-env';
@@ -61,14 +61,17 @@ async function seed(): Promise<void> {
   if (existingKeys.length > 0) {
     console.log('API key already exists, skipping');
   } else {
-    const { key, slug } = generateApiKey();
-    rawKey = key;
-    const keyHash = await hashPassword(key);
+    const issued = await issueApiKey();
+    const slug = issued.slug;
+    rawKey = issued.key;
     await db.insert(apiKeys).values({
       userId,
       name: DEBUG_KEY_NAME,
       slug,
-      keyHash,
+      keyHash: issued.keyHash,
+      formatVersion: issued.formatVersion,
+      partBHash: issued.partBHash,
+      partBSalt: issued.partBSalt,
     });
     // Never print the full secret — the key itself goes to log-hub.local.json.
     console.log(`Created API key with prefix ${slug}-…`);

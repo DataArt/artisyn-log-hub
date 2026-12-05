@@ -6,7 +6,6 @@ import {
   addTeamRepository,
   fetchMyRepositories,
   fetchTeamRepositories,
-  removeTeamRepository,
   unlinkTeamRepository,
 } from '../../../api';
 import { Button } from '../../../ui/button';
@@ -17,8 +16,6 @@ interface TeamRepositoriesTabProps {
   isOwner: boolean;
 }
 
-type RepoAction = { repo: TeamRepository; action: 'remove' | 'unlink' };
-
 export function TeamRepositoriesTab({
   teamId,
   isOwner,
@@ -26,10 +23,9 @@ export function TeamRepositoriesTab({
   const queryClient = useQueryClient();
   const [repoUrl, setRepoUrl] = useState('');
   const [repoError, setRepoError] = useState('');
-  const [repoAction, setRepoAction] = useState<RepoAction | null>(null);
-  const [removeError, setRemoveError] = useState('');
-
-  const canRemove = isOwner;
+  // FR-4: the only action on a link is Unlink; no data of any user is deleted.
+  const [repoToUnlink, setRepoToUnlink] = useState<TeamRepository | null>(null);
+  const [unlinkError, setUnlinkError] = useState('');
 
   const { data: repos = [] } = useQuery({
     queryKey: ['team-repos', teamId],
@@ -59,76 +55,18 @@ export function TeamRepositoriesTab({
     },
   });
 
-  const removeRepoMut = useMutation({
-    mutationFn: (repoId: number) => removeTeamRepository(teamId, repoId),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['team-repos', teamId] });
-      setRemoveError('');
-    },
-    onError: (err: unknown) => {
-      setRemoveError(
-        err instanceof Error ? err.message : 'Failed to remove repository',
-      );
-    },
-  });
-
   const unlinkRepoMut = useMutation({
     mutationFn: (repoId: number) => unlinkTeamRepository(teamId, repoId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['team-repos', teamId] });
-      setRemoveError('');
+      setUnlinkError('');
     },
     onError: (err: unknown) => {
-      setRemoveError(
+      setUnlinkError(
         err instanceof Error ? err.message : 'Failed to unlink repository',
       );
     },
   });
-
-  const handleConfirm = () => {
-    if (!repoAction) return;
-    if (repoAction.action === 'unlink') {
-      unlinkRepoMut.mutate(repoAction.repo.id);
-    } else {
-      removeRepoMut.mutate(repoAction.repo.id);
-    }
-    setRepoAction(null);
-  };
-
-  const handleCancel = () => {
-    setRepoAction(null);
-  };
-
-  const getDialogProps = (action: RepoAction) => {
-    const { repo, action: actionType } = action;
-    if (actionType === 'unlink') {
-      return {
-        header: 'Unlink repository?',
-        message:
-          'Remove this repo from the team? Session data is preserved and the repo can be re-added.',
-        confirmLabel: 'Unlink',
-        destructive: false,
-        requiresTyping: undefined as string | undefined,
-      };
-    }
-    if (repo.sessionCount === 0) {
-      return {
-        header: 'Remove repository?',
-        message:
-          'Remove this repo from the team? It has no uploaded sessions and will be permanently deleted.',
-        confirmLabel: 'Remove',
-        destructive: false,
-        requiresTyping: 'confirm',
-      };
-    }
-    return {
-      header: 'Remove repository?',
-      message: `Permanently delete this repo and all ${repo.sessionCount} session(s)? This cannot be undone.`,
-      confirmLabel: 'Delete',
-      destructive: true,
-      requiresTyping: 'confirm',
-    };
-  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -143,7 +81,7 @@ export function TeamRepositoriesTab({
               <tr className="border-b border-border text-muted-foreground text-left">
                 <th className="pb-2 font-medium">URL</th>
                 <th className="pb-2 font-medium w-20 text-right">Sessions</th>
-                {canRemove && (
+                {isOwner && (
                   <th className="pb-2 font-medium text-right">Actions</th>
                 )}
               </tr>
@@ -154,6 +92,7 @@ export function TeamRepositoriesTab({
                 return (
                   <tr
                     key={r.id}
+                    data-testid="team-repo-row"
                     className={
                       isOrphan
                         ? 'border-l-2 border-orange-500 bg-orange-50 dark:bg-orange-950/20'
@@ -178,32 +117,16 @@ export function TeamRepositoriesTab({
                     <td className="py-2 text-right w-20 tabular-nums">
                       {r.sessionCount}
                     </td>
-                    {canRemove && (
+                    {isOwner && (
                       <td className="py-2 text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          {r.sessionCount > 0 && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="text-xs"
-                              onClick={() =>
-                                setRepoAction({ repo: r, action: 'unlink' })
-                              }
-                            >
-                              Unlink
-                            </Button>
-                          )}
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-destructive hover:text-destructive text-xs"
-                            onClick={() =>
-                              setRepoAction({ repo: r, action: 'remove' })
-                            }
-                          >
-                            Remove
-                          </Button>
-                        </div>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="text-xs"
+                          onClick={() => setRepoToUnlink(r)}
+                        >
+                          Unlink
+                        </Button>
                       </td>
                     )}
                   </tr>
@@ -211,8 +134,8 @@ export function TeamRepositoriesTab({
               })}
             </tbody>
           </table>
-          {removeError && (
-            <p className="text-xs text-destructive">{removeError}</p>
+          {unlinkError && (
+            <p className="text-xs text-destructive">{unlinkError}</p>
           )}
         </>
       )}
@@ -248,7 +171,16 @@ export function TeamRepositoriesTab({
               Adding {addRepoMut.variables}…
             </p>
           )}
-          {repoError && <p className="text-xs text-destructive">{repoError}</p>}
+          {repoError && (
+            // A 409 names the reason (FR-3: no current member has uploaded sessions for the URL).
+            <p
+              className="text-xs text-destructive"
+              role="alert"
+              data-testid="team-repo-add-error"
+            >
+              {repoError}
+            </p>
+          )}
 
           {/* My repos not yet in this team */}
           {(() => {
@@ -298,22 +230,17 @@ export function TeamRepositoriesTab({
         </>
       )}
 
-      {repoAction &&
-        (() => {
-          const dialogProps = getDialogProps(repoAction);
-          return (
-            <ConfirmDialog
-              open={repoAction !== null}
-              header={dialogProps.header}
-              message={dialogProps.message}
-              confirmLabel={dialogProps.confirmLabel}
-              destructive={dialogProps.destructive}
-              requiresTyping={dialogProps.requiresTyping}
-              onConfirm={handleConfirm}
-              onCancel={handleCancel}
-            />
-          );
-        })()}
+      <ConfirmDialog
+        open={repoToUnlink !== null}
+        header={`Unlink ${repoToUnlink?.repoUrl ?? ''}?`}
+        message="The team stops seeing sessions for this URL. No repository, session, log, tag or budget of any user is deleted."
+        confirmLabel="Unlink"
+        onConfirm={() => {
+          if (repoToUnlink) unlinkRepoMut.mutate(repoToUnlink.id);
+          setRepoToUnlink(null);
+        }}
+        onCancel={() => setRepoToUnlink(null)}
+      />
     </div>
   );
 }

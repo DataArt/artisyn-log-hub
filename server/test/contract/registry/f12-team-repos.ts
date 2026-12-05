@@ -54,7 +54,7 @@ export const f12TeamRepos: ContractFamily = {
       route: 'GET /api/v1/teams/:teamId/repositories',
       actor: 'outsider',
       params: { teamId: '@T1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // The URL is normalised (`.git` dropped) before it is stored, and the new link gets its
@@ -89,6 +89,16 @@ export const f12TeamRepos: ContractFamily = {
       },
     },
     {
+      // FR-3: a URL no current member of T2 has uploaded data for (R3 is the outsider's) cannot
+      // be linked — a team owner cannot pull a stranger's repository in by typing its URL.
+      id: 'F12-add-foreign-url',
+      route: 'POST /api/v1/teams/:teamId/repositories',
+      actor: 'owner',
+      params: { teamId: '@T2.id' },
+      body: { repoUrl: 'https://github.com/harkonnen/foreign' },
+      expect: { status: 409 },
+    },
+    {
       id: 'F12-add-member',
       route: 'POST /api/v1/teams/:teamId/repositories',
       actor: 'member',
@@ -118,8 +128,9 @@ export const f12TeamRepos: ContractFamily = {
       expect: { status: 403 },
     },
     {
-      // Wider than /link: when no other team links the URL, every repository row of that URL
-      // (here R2, which has no logs) and its data go too (05 §F12).
+      // 2026-12-04 public-deploy-hardening FR-4: the route is unlink-only now (same effect as
+      // `…/link`). R2 is linked by no other team, yet its repository row stays: removing a link
+      // never deletes a member's uploaded data.
       id: 'F12-remove',
       route: 'DELETE /api/v1/teams/:teamId/repositories/:repoId',
       actor: 'owner',
@@ -133,10 +144,7 @@ export const f12TeamRepos: ContractFamily = {
           'log_repositories',
         ],
         delta: {
-          deleted: [
-            { table: 'team_repositories', where: 'id = 3' },
-            { table: 'repositories', where: 'id = @R2.id' },
-          ],
+          deleted: [{ table: 'team_repositories', where: 'id = 3' }],
         },
       },
     },
@@ -171,10 +179,9 @@ export const f12TeamRepos: ContractFamily = {
       },
     },
     {
-      // Wider still (DD-11, 05 §F12 chunk 13): Rorphan's only log belongs to w1-s09-orphan, so
-      // removing T1's only link to it also orphans that session, and the sweep that follows
-      // (`deleteOrphanHarnessSnapshots`) deletes the harness_snapshots row s09 was bound to —
-      // s04's own snapshot (a different id, still referenced by s04) is untouched.
+      // 2026-12-04 public-deploy-hardening FR-4 (was DD-11, 05 §F12 chunk 13): T1 is Rorphan's
+      // only link, and w1-s09-orphan lives only there, yet unlinking deletes no data any more —
+      // the repository, its log, session s09 and the harness snapshot s09 is bound to all stay.
       id: 'F12-remove-orphaned-sessions',
       route: 'DELETE /api/v1/teams/:teamId/repositories/:repoId',
       actor: 'owner',
@@ -190,21 +197,7 @@ export const f12TeamRepos: ContractFamily = {
           'harness_snapshots',
         ],
         delta: {
-          deleted: [
-            { table: 'team_repositories', where: 'id = 4' },
-            { table: 'repositories', where: 'id = @Rorphan.id' },
-            { table: 'logs', where: 'session_id = @s09.id', count: 'all' },
-            {
-              table: 'log_repositories',
-              where: 'repo_id = @Rorphan.id',
-              count: 'all',
-            },
-            { table: 'sessions', where: 'id = @s09.id' },
-            {
-              table: 'harness_snapshots',
-              where: 'snapshot_id = @harnessSnapshotIdOrphan',
-            },
-          ],
+          deleted: [{ table: 'team_repositories', where: 'id = 4' }],
         },
       },
     },
@@ -213,7 +206,7 @@ export const f12TeamRepos: ContractFamily = {
       route: 'DELETE /api/v1/teams/:teamId/repositories/:repoId',
       actor: 'outsider',
       params: { teamId: '@T1.id', repoId: 3 },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // The admin role grants no data access (2026-10-21-private-repo-visibility). A non-member admin cannot read or change a team's links.
@@ -221,21 +214,21 @@ export const f12TeamRepos: ContractFamily = {
       route: 'GET /api/v1/teams/:teamId/repositories',
       actor: 'admin',
       params: { teamId: '@T1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F12-unlink-admin',
       route: 'DELETE /api/v1/teams/:teamId/repositories/:repoId/link',
       actor: 'admin',
       params: { teamId: '@T1.id', repoId: 3 },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F12-remove-admin',
       route: 'DELETE /api/v1/teams/:teamId/repositories/:repoId',
       actor: 'admin',
       params: { teamId: '@T1.id', repoId: 3 },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
   ],
 };

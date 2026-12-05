@@ -1,9 +1,12 @@
 // F14 — repositories: list, card, settings, hook state (docs/qaa-overview/scenarios/05 §F14).
 //
 // Access ("scope"): the repository's owner; a user whose logs are linked to it; with `?teamId=`
-// a member of a team that links the URL. Anyone else gets 403; an unknown id 404. Values computed
-// from the static `latest-hook-version.json` (latestVersion, outdated) depend on the checkout's
-// build state and are not compared.
+// a member of a team that links the URL. Anyone else gets 404, the same answer as an unknown id
+// (2026-12-04 public-deploy-hardening FR-6: a foreign id must not be told apart from a missing
+// one). Values computed from the latest-hook-version baseline (latestVersion, outdated) depend on
+// the checkout's build state and are not compared. FR-28: that baseline is the bundled
+// `installer-version.json` only; a stale `latest-hook-version.json` (once written by the
+// installer route from an anonymous `?v=`) is ignored — see F14-hook-state and @S-HOOK-09.
 import type { ContractFamily } from '../types';
 import { listedRootsSql } from './oracle-sql';
 
@@ -104,8 +107,9 @@ export const f14Repositories: ContractFamily = {
         },
         strict: true,
         // issueCount folds in `outdated` (see hook-state.service.ts computeIssueCount), which
-        // itself depends on the checkout's build-state baseline (latest-hook-version.json /
-        // installer-version.json) — not reproducible from the DB alone, so neither is compared.
+        // itself depends on the checkout's build-state baseline (installer-version.json; FR-28:
+        // never latest-hook-version.json) — not reproducible from the DB alone, so neither is
+        // compared.
         ignore: ['outdated', 'issueCount'],
       },
     },
@@ -136,7 +140,7 @@ export const f14Repositories: ContractFamily = {
       route: 'GET /api/v1/repositories/:repoId',
       actor: 'outsider',
       params: { repoId: '@R1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F14-get-unknown',
@@ -174,7 +178,7 @@ export const f14Repositories: ContractFamily = {
       route: 'GET /api/v1/repositories/:repoId/hook-state',
       actor: 'outsider',
       params: { repoId: '@R1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // The team layer verbatim from team_repo_config, the user layer from repo_config. The
@@ -238,7 +242,7 @@ export const f14Repositories: ContractFamily = {
       actor: 'outsider',
       params: { repoId: '@R1.id' },
       query: { teamId: '@T1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F14-settings-team-zero',
@@ -253,7 +257,7 @@ export const f14Repositories: ContractFamily = {
       route: 'GET /api/v1/repositories/:repoId/settings',
       actor: 'outsider',
       params: { repoId: '@R1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F14-put-team-settings',
@@ -478,7 +482,7 @@ export const f14Repositories: ContractFamily = {
       actor: 'outsider',
       params: { repoId: '@R1.id' },
       body: { config: {} },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // Distinct sessions with an artisyn log in the repository. Soft-deleted sessions are not
@@ -534,7 +538,7 @@ export const f14Repositories: ContractFamily = {
       route: 'GET /api/v1/repositories/:repoId/summary',
       actor: 'outsider',
       params: { repoId: '@R1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // 2026-11-24 otel-session-tags: the legacy pairs now come from `session_tags` of the
@@ -638,7 +642,7 @@ export const f14Repositories: ContractFamily = {
       route: 'GET /api/v1/repositories/:repoId/contexts',
       actor: 'outsider',
       params: { repoId: '@R1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // The admin role grants no data access (2026-10-21-private-repo-visibility). Personal route: only the repositories row owner (R1 is owner's, R3 outsider's).
@@ -646,42 +650,42 @@ export const f14Repositories: ContractFamily = {
       route: 'GET /api/v1/repositories/:repoId',
       actor: 'admin',
       params: { repoId: '@R1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F14-get-admin-r3',
       route: 'GET /api/v1/repositories/:repoId',
       actor: 'admin',
       params: { repoId: '@R3.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F14-summary-admin',
       route: 'GET /api/v1/repositories/:repoId/summary',
       actor: 'admin',
       params: { repoId: '@R1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F14-summary-admin-r3',
       route: 'GET /api/v1/repositories/:repoId/summary',
       actor: 'admin',
       params: { repoId: '@R3.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F14-contexts-admin',
       route: 'GET /api/v1/repositories/:repoId/contexts',
       actor: 'admin',
       params: { repoId: '@R1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F14-contexts-admin-r3',
       route: 'GET /api/v1/repositories/:repoId/contexts',
       actor: 'admin',
       params: { repoId: '@R3.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // Team route: a non-member admin is an outsider to T1.
@@ -690,7 +694,7 @@ export const f14Repositories: ContractFamily = {
       actor: 'admin',
       params: { repoId: '@R1.id' },
       query: { teamId: '@T1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
   ],
 };

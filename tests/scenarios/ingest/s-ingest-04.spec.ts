@@ -29,7 +29,7 @@
 //     v1-unmodified (1)
 //   - server/test/logs-gzip.e2e-spec.ts block «compressed chunked uploads» (2)
 //   - server/src/logs/upload-queue.service.spec.ts (chunk assembly and staging: 8)
-import { createHash, randomBytes } from 'crypto';
+import { createHash, randomBytes, randomUUID } from 'crypto';
 import { test, expect } from '../fixtures';
 import { createApiKey } from '../helpers/api-key';
 import {
@@ -114,7 +114,13 @@ test('@S-INGEST-04 a big session over v2 in chunks: retry, foreign parameters, b
   const file = Buffer.from(ndjson(lines), 'utf8');
   const N = file.length;
   const [c0, c1, c2] = splitOnLines(file, 3);
-  const uploadId = `u-${run}`;
+  // FR-9: every uploadId is a UUID; `subId(x)` is a stable fresh one per label.
+  const uploadId = randomUUID();
+  const subIds = new Map<string, string>();
+  const subId = (label: string): string => {
+    if (!subIds.has(label)) subIds.set(label, randomUUID());
+    return subIds.get(label)!;
+  };
   const chunk = (k: string, params: Record<string, string | number>, body: Buffer | string) =>
     postLogs(api, k, { sessionId: S, type: 'claude', ...params }, body);
   const queueRow = async (id: string) =>
@@ -169,12 +175,14 @@ test('@S-INGEST-04 a big session over v2 in chunks: retry, foreign parameters, b
 
   await test.step('4. Parameter errors (each on a fresh uploadId) → 400 with the exact reason', async () => {
     const cases: Array<[string, Record<string, string | number>, RegExp]> = [
-      ['uploadId only', { uploadId: `${uploadId}-a` }, /^Incomplete chunked-upload parameters$/],
-      ['chunkIndex=abc', { uploadId: `${uploadId}-b`, chunkIndex: 'abc', totalChunks: 3 }, /must be non-negative integers/],
-      ['chunkIndex=3 of 3', { uploadId: `${uploadId}-c`, chunkIndex: 3, totalChunks: 3, totalSize: 10 }, /out of range/],
-      ['totalChunks=0', { uploadId: `${uploadId}-d`, chunkIndex: 0, totalChunks: 0, totalSize: 10 }, /out of range/],
-      ['chunk 0 without totalSize', { uploadId: `${uploadId}-e`, chunkIndex: 0, totalChunks: 2 }, /^Missing totalSize on first chunk$/],
-      ['chunk 1 of an unknown uploadId', { uploadId: `${uploadId}-f`, chunkIndex: 1, totalChunks: 2 }, /^Unknown uploadId$/],
+      ['uploadId only', { uploadId: subId('a') }, /^Incomplete chunked-upload parameters$/],
+      ['chunkIndex=abc', { uploadId: subId('b'), chunkIndex: 'abc', totalChunks: 3 }, /must be non-negative integers/],
+      ['chunkIndex=3 of 3', { uploadId: subId('c'), chunkIndex: 3, totalChunks: 3, totalSize: 10 }, /out of range/],
+      ['totalChunks=0', { uploadId: subId('d'), chunkIndex: 0, totalChunks: 0, totalSize: 10 }, /out of range/],
+      ['chunk 0 without totalSize', { uploadId: subId('e'), chunkIndex: 0, totalChunks: 2 }, /^Missing totalSize on first chunk$/],
+      ['chunk 1 of an unknown uploadId', { uploadId: subId('f'), chunkIndex: 1, totalChunks: 2 }, /^Unknown uploadId$/],
+      // FR-9 (2026-12-04 public-deploy-hardening): the uploadId names the staging file, so it must be a UUID.
+      ['a non-UUID uploadId', { uploadId: `../../x-${subId('h')}`, chunkIndex: 0, totalChunks: 2, totalSize: 32 }, /uploadId/],
     ];
     for (const [what, params, message] of cases) {
       const res = await chunk(key, params, '{"type":"noop"}\n');
@@ -182,12 +190,12 @@ test('@S-INGEST-04 a big session over v2 in chunks: retry, foreign parameters, b
       expect(((await res.json()) as { message: string }).message, what).toMatch(message);
     }
     // totalChunks mismatch: an upload recorded with 3 chunks, then chunk 1 claiming 4.
-    const g = `${uploadId}-g`;
+    const g = subId('g');
     expect((await chunk(key, { uploadId: g, chunkIndex: 0, totalChunks: 3, totalSize: 16 }, '{"type":"noop"}\n')).status()).toBe(201);
     const mismatch = await chunk(key, { uploadId: g, chunkIndex: 1, totalChunks: 4 }, '{"type":"noop"}\n');
     expect(mismatch.status()).toBe(400);
     expect(((await mismatch.json()) as { message: string }).message).toMatch(/mismatch/);
-    for (const id of ['a', 'b', 'c', 'd', 'e', 'f']) expect(await queueRow(`${uploadId}-${id}`), id).toBeUndefined();
+    for (const id of ['a', 'b', 'c', 'd', 'e', 'f']) expect(await queueRow(subId(id)), id).toBeUndefined();
     // Leave nothing half-uploaded behind for the queue wait below.
     await db.query('DELETE FROM upload_queue WHERE upload_id = $1', [g]);
   });
@@ -210,7 +218,7 @@ test('@S-INGEST-04 a big session over v2 in chunks: retry, foreign parameters, b
   await test.step('7. A single chunk (totalChunks=1) completes at once', async () => {
     const one = `sess-one-${run}`;
     const body = ndjson([{ type: 'user', uuid: `${one}-0`, sessionId: one, timestamp: ts(0), message: { role: 'user', content: [{ type: 'text', text: 'один 🙂' }] } }]);
-    const res = await postLogs(api, key, { sessionId: one, type: 'claude', uploadId: `${uploadId}-one`, chunkIndex: 0, totalChunks: 1, totalSize: Buffer.byteLength(body) }, body);
+    const res = await postLogs(api, key, { sessionId: one, type: 'claude', uploadId: subId('one'), chunkIndex: 0, totalChunks: 1, totalSize: Buffer.byteLength(body) }, body);
     expect(res.status()).toBe(201);
     expect(await res.json()).toEqual({ complete: true, warnings: [] });
     await waitForQueueIdle(db, owner.id);
@@ -221,7 +229,7 @@ test('@S-INGEST-04 a big session over v2 in chunks: retry, foreign parameters, b
     const changed = [...lines.slice(0, 5999), { ...(lines[5999] as Record<string, unknown>), uuid: `${S}-5999-v2` }];
     const file2 = Buffer.from(ndjson(changed), 'utf8');
     const parts = splitOnLines(file2, 2);
-    const id2 = `${uploadId}-v2`;
+    const id2 = subId('v2');
     for (const [i, part] of parts.entries()) {
       const res = await chunk(key, { uploadId: id2, chunkIndex: i, totalChunks: 2, ...(i === 0 ? { totalSize: file2.length } : {}) }, part);
       expect(res.status()).toBe(201);
@@ -250,7 +258,7 @@ test('@S-INGEST-04 a big session over v2 in chunks: retry, foreign parameters, b
     expect(file3.equals(file2)).toBe(false);
     // The hook declares the hash of the file it meant to send (v2), but v3 arrives.
     const parts = splitOnLines(file3, 2);
-    const id3 = `${uploadId}-v3`;
+    const id3 = subId('v3');
     for (const [i, part] of parts.entries()) {
       const params = { uploadId: id3, chunkIndex: i, totalChunks: 2, ...(i === 0 ? { totalSize: file3.length, contentSha256: sha256(file2) } : {}) };
       expect((await chunk(key, params, part)).status()).toBe(201);

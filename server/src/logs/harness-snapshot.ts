@@ -159,6 +159,12 @@ export interface HarnessSnapshotBody {
  * upload can carry more than one candidate line only if a prior chunk resent it; the first
  * one that validates wins, and every rejected line is logged rather than silently dropped —
  * the upload is still processed otherwise unchanged (DD-20's last rule).
+ *
+ * Entries are not validated field by field, so both shapes are accepted (FR-23 of
+ * 2026-12-04-public-deploy-hardening): the full-body shape of older hooks and the metadata-only
+ * shape newer hooks send for personal entries (empty or missing `body` / `content`, emptied MCP
+ * `command` / `args`). Every consumer reads those fields defensively. Bodies that are stored are
+ * stripped for non-owner viewers on read (`harness-viewer-projection.ts`).
  */
 export function extractHarnessSnapshot(
   lines: object[],

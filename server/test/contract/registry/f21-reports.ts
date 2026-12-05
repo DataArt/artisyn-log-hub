@@ -303,7 +303,7 @@ export const f21Reports: ContractFamily = {
       actor: 'outsider',
       params: { repoId: '@R1.id' },
       query: MONTH,
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // ratio = cache read / (cache read + cache write) — the code's definition (05 §F21 wrote
@@ -433,7 +433,7 @@ export const f21Reports: ContractFamily = {
       actor: 'outsider',
       params: { repoId: '@R1.id' },
       query: MONTH,
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // Inventory elements of the repository plus anything the sessions used; a never-used
@@ -492,7 +492,7 @@ export const f21Reports: ContractFamily = {
       actor: 'outsider',
       params: { repoId: '@R1.id' },
       query: MONTH,
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // OKF usage (2026-11-21 OKF tab minimal): the listed roots of January are the units. A
@@ -623,7 +623,7 @@ export const f21Reports: ContractFamily = {
       actor: 'outsider',
       params: { repoId: '@R1.id' },
       query: MONTH,
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // One section per attribute; a row per stored value, plus "Not determined" (evaluated, no
@@ -659,7 +659,7 @@ export const f21Reports: ContractFamily = {
       actor: 'outsider',
       params: { repoId: '@R1.id' },
       query: MONTH,
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // What the attribution evaluations cost, over the runs of the period's sessions.
@@ -717,7 +717,7 @@ export const f21Reports: ContractFamily = {
       actor: 'outsider',
       params: { repoId: '@R1.id' },
       query: MONTH,
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F21-tool-analytics',
@@ -770,7 +770,7 @@ export const f21Reports: ContractFamily = {
       actor: 'outsider',
       params: { repoId: '@R1.id' },
       query: MONTH,
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // The admin role grants no data access (2026-10-21-private-repo-visibility).
@@ -779,7 +779,7 @@ export const f21Reports: ContractFamily = {
       actor: 'admin',
       params: { repoId: '@R1.id' },
       query: MONTH,
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
   ],
 };

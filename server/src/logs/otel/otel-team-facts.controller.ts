@@ -3,6 +3,7 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  NotFoundException,
   Param,
   ParseIntPipe,
   Query,
@@ -99,8 +100,10 @@ export class OtelTeamFactsController {
   ): Promise<TeamOtelFactsResponse> {
     const query = parseTeamOtelFactsQuery(raw);
     const user = req.user as AuthUser;
+    // FR-6: a non-member gets the same 404 as an unknown team; a member whose role does
+    // not reach analytics keeps the 403 below.
     if (!(await this.reader.isTeamMember(teamId, user.id))) {
-      throw new ForbiddenException();
+      throw new NotFoundException('Team not found');
     }
     const teamScope = await this.repositoriesService.resolveTeamScope(
       user,

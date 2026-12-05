@@ -86,6 +86,7 @@ function scopeOf(team: ScopeTeamInput): TeamScope {
     isTeamOwner: false,
     isManager: false,
     isAdlcTrainer: false,
+    teamId: null,
   };
 }
 

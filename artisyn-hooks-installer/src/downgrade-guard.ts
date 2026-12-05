@@ -87,7 +87,10 @@ export async function fetchServerHookVersion(serverUrl: string): Promise<string 
     const res = await httpGet(new URL('/static/installer-version.json', serverUrl), 10_000);
     if (res.status !== 200) return null;
     const parsed = JSON.parse(res.body.toString('utf8')) as { version?: unknown };
-    return typeof parsed.version === 'string' && parsed.version.trim() !== '' ? parsed.version.trim() : null;
+    // Only a plain dotted version is accepted: the value is printed, put into a URL and used as a
+    // directory name, so a server reply must not carry control characters or path segments.
+    const version = typeof parsed.version === 'string' ? parsed.version.trim() : '';
+    return /^\d{1,6}(?:\.\d{1,6}){0,3}$/.test(version) ? version : null;
   } catch {
     return null;
   }

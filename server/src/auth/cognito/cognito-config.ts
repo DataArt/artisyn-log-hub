@@ -1,4 +1,9 @@
 import type { ConfigService } from '@nestjs/config';
+import { parseCognitoAllowedProviders } from '../config/secure-config-gate';
+import {
+  parseProviderEmailDomains,
+  type ProviderEmailDomain,
+} from './cognito-policy';
 
 /** `COGNITO_SCOPES` when unset. */
 export const COGNITO_DEFAULT_SCOPES = 'openid email profile';
@@ -23,6 +28,12 @@ export interface CognitoSettings {
   scopes: string;
   identityProvider: string | null;
   emailClaim: string;
+  /** `COGNITO_EMAIL_FALLBACK=true`: use `email` (only when `email_verified`) if `emailClaim` is missing. */
+  emailFallback: boolean;
+  /** `COGNITO_ALLOWED_PROVIDERS`; empty = no provider check. */
+  allowedProviders: string[];
+  /** `COGNITO_PROVIDER_EMAIL_DOMAINS`; empty = no domain binding. */
+  providerEmailDomains: ProviderEmailDomain[];
   providerLabel: string;
   authorizeEndpoint: string;
   tokenEndpoint: string;
@@ -70,6 +81,16 @@ export function resolveCognitoSettings(config: ConfigService): CognitoSettings {
     scopes,
     identityProvider,
     emailClaim,
+    emailFallback:
+      (config.get<string>('COGNITO_EMAIL_FALLBACK') ?? '')
+        .trim()
+        .toLowerCase() === 'true',
+    allowedProviders: parseCognitoAllowedProviders(
+      config.get<string>('COGNITO_ALLOWED_PROVIDERS'),
+    ),
+    providerEmailDomains: parseProviderEmailDomains(
+      config.get<string>('COGNITO_PROVIDER_EMAIL_DOMAINS'),
+    ),
     providerLabel: identityProvider ?? COGNITO_DEFAULT_PROVIDER_LABEL,
     authorizeEndpoint: `${domain}/oauth2/authorize`,
     tokenEndpoint: `${domain}/oauth2/token`,
@@ -78,7 +99,7 @@ export function resolveCognitoSettings(config: ConfigService): CognitoSettings {
   };
 }
 
-/** The values one sign-in attempt keeps in the session until its callback. */
+/** The values one sign-in attempt carries to the authorize endpoint. */
 export interface CognitoAuthRequest {
   state: string;
   nonce: string;

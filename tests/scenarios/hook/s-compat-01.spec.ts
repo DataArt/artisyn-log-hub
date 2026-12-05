@@ -73,6 +73,10 @@
 // server stores it as before; the current hook sends the second Stop's new lines to
 // `POST /api/v2/logs/append` and the stored body still equals the file.
 //
+// Step 20 (2026-12-04 public-deploy-hardening, FR-29): 3.4.0 — the hook of the previous release
+// (`v1.5.5`) — uploads with a format-2 key (`<slug>-<26>-<26>`): hooks treat the key as opaque.
+// Every frozen hook in this scenario runs with the run's key, which the server now issues as format 2.
+//
 // Replaces:
 //   - server/test/upload-queue.e2e-spec.ts — «v1 unmodified» (1)
 //   - server/test/logs.e2e-spec.ts — empty-response checks (2)
@@ -1002,6 +1006,35 @@ test('@S-COMPAT-01 frozen 1.6.2, 2.6.1 and 2.28.0 hooks against the current serv
       const log = readHookLog(repo, 'send-logs-hook.js');
       expect(log.some((l) => l.includes(`claude/${sid}.jsonl: appended 2 lines from line 4: `)), log.join('\n')).toBe(true);
       expect(lastDone(log).failed).toBe(0);
+      await waitForQueueIdle(db, owner.id);
+      expect(await storedBody(db, sid, 'claude'), 'the stored body equals the file').toEqual(t.rows);
+    });
+
+    await test.step('20. FR-29: frozen 3.4.0 (the hook of the previous release, v1.5.5) with a format-2 key — the key is opaque to it: two Stops upload (full, then append), nothing fails, the stored body equals the file; every frozen hook above ran with a format-2 key too', async () => {
+      expect(key.key, 'this run’s key is format 2').toMatch(/^[a-z0-9]{6}-[a-z0-9]{26}-[a-z0-9]{26}$/);
+      const legacy34 = copyFrozenHook(dirs, '3.4.0');
+      expect(legacy34.frozen.version).toBe('3.4.0');
+      const repo = makeFakeGitRepo(dirs, { remote: `git@git.arrakis.test:compat/${run}/v34.git` });
+      const home = makeFakeHome(dirs);
+      writeStandConfig(repo, appendProxy!.url, key.key, { sendLogsTimeoutMs: 15_000 });
+      const sid = `c34-${run}`;
+      const t = growingTranscript(sid, repo, home, 3, 2);
+      const stop = () => runScript(legacy34.toolDir, 'send-logs-hook.js', { hook_event_name: 'Stop', session_id: sid, cwd: repo }, { home, timeoutMs: 60_000 });
+      const callsOf = (from: number) => appendProxy!.calls.slice(from).filter((c) => c.query.get('sessionId') === sid);
+
+      const start = appendProxy!.calls.length;
+      expectRunOk(await stop(), '3.4.0 first Stop');
+      expect(callsOf(start).length, 'uploads reached the stand').toBeGreaterThan(0);
+      expect(callsOf(start).every((c) => c.status === 201), callsOf(start).map((c) => `${c.path} ${c.status}`).join(', ')).toBe(true);
+      await waitForQueueIdle(db, owner.id);
+      expect(await storedBody(db, sid, 'claude')).toEqual(t.rows.slice(0, 4));
+
+      t.grow();
+      const before = appendProxy!.calls.length;
+      expectRunOk(await stop(), '3.4.0 second Stop');
+      const second = callsOf(before).filter((c) => c.query.get('type') === 'claude');
+      expect(second.map((c) => `${c.path} ${c.status}`)).toEqual(['/api/v2/logs/append 201']);
+      expect(lastDone(readHookLog(repo, 'send-logs-hook.js')).failed).toBe(0);
       await waitForQueueIdle(db, owner.id);
       expect(await storedBody(db, sid, 'claude'), 'the stored body equals the file').toEqual(t.rows);
     });

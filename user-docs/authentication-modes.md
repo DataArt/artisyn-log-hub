@@ -74,15 +74,22 @@ The URL settings must be `https`; `http` is accepted only for `localhost` and `1
 | Variable | Default | What it does |
 |---|---|---|
 | `COGNITO_IDENTITY_PROVIDER` | none | The federated provider name. It is sent to Cognito as `identity_provider`, so people go straight to that provider instead of the Cognito chooser page, and it labels the login button ("Sign in with (name)"). Without it the button says "Sign in with AWS Cognito" and Cognito shows its own page. |
-| `COGNITO_EMAIL_CLAIM` | `custom:user.mail` | The sign-in token claim that holds the person's email. When that claim is missing the standard `email` claim is used. |
+| `COGNITO_EMAIL_CLAIM` | `custom:user.mail` | The sign-in token claim that holds the person's email. When that claim is missing the sign-in is refused, unless `COGNITO_EMAIL_FALLBACK` is on. |
+| `COGNITO_EMAIL_FALLBACK` | `false` | `true` uses the standard `email` claim when `COGNITO_EMAIL_CLAIM` is missing, and only when the token says `email_verified=true`. |
+| `COGNITO_ALLOWED_PROVIDERS` | none (no check) | Comma-separated Cognito identity provider names allowed to sign in, for example `DataArt`. A user created directly in the pool passes only when the list contains `COGNITO`. Required with `REQUIRE_SECURE_CONFIG=true`. |
+| `COGNITO_PROVIDER_EMAIL_DOMAINS` | none | `Provider:domain,…`, for example `DataArt:dataart.com`: an email in that domain is accepted only from that provider. |
 | `COGNITO_SCOPES` | `openid email profile` | Space-separated scopes; must include `openid`. |
 | `ALLOWED_EMAIL_DOMAINS` | any | Comma-separated domains. A sign-in with an email outside them is refused, for new and existing accounts alike; the `ADMIN_CONTACT_EMAIL` domain must be in the list. |
 
 SMTP is not needed: this mode sends no email.
 
-**Who is who.** The email from the token (trimmed, lower-cased) is the account: a person whose
-email already has an account signs in to it, anyone else gets a new account with the `user` role
-on the first sign-in. The Cognito user name is never used. The name shown in the user menu and
+**Who is who.** On the first sign-in the email from the token (trimmed, lower-cased) picks the
+account: a person whose email already has an account signs in to it, anyone else gets a new account
+with the `user` role. That account is then bound to the person's Cognito identity (the token's
+issuer and subject), and later sign-ins use the binding: a token with the same email but another
+Cognito identity is refused. If the identity provider re-creates a person with a new identity, an
+admin uses **Admin Panel → Users → Clear sign-in binding** and the next sign-in binds again. An
+admin cannot rename a user's email in this mode. The Cognito user name is never used. The name shown in the user menu and
 in **Admin Panel → Users** comes from the token (`custom:user.givenname` and `custom:user.surname`,
 otherwise `name`) and is refreshed on each sign-in; without one the email is shown.
 
@@ -98,8 +105,8 @@ user; the first user to sign in does **not** become the admin in this mode.
 | Message | Cause |
 |---|---|
 | "Your email domain is not allowed on this server — ask your administrator." | The email is outside `ALLOWED_EMAIL_DOMAINS`. No account is created. |
-| "Your identity provider did not send an email address." | The token has neither the `COGNITO_EMAIL_CLAIM` claim nor `email`. Map the email attribute in the pool or set `COGNITO_EMAIL_CLAIM`. |
-| "Sign in with (provider) failed. Please try again." | Anything else — an expired attempt, a refused token, Cognito unreachable. The reason is in the server log. |
+| "Your identity provider did not send an email address." | The token has no usable `COGNITO_EMAIL_CLAIM` claim (missing, not an email, or not plain ASCII), and the `email` fallback is off or not verified. Map the email attribute in the pool, set `COGNITO_EMAIL_CLAIM`, or set `COGNITO_EMAIL_FALLBACK=true`. |
+| "Sign in with (provider) failed. Please try again." | Anything else — an expired attempt, a refused token, Cognito unreachable, a provider not in `COGNITO_ALLOWED_PROVIDERS` or not bound to the email's domain, an account bound to another Cognito identity, or a disabled account. The reason is in the server log. |
 
 **Signing out** ends the Log Hub session and then opens the Cognito sign-out page, which returns
 to `COGNITO_LOGOUT_URI`.

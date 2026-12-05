@@ -20,7 +20,7 @@
 import type { Page } from '@playwright/test';
 import { randomBytes } from 'crypto';
 import { test, expect, type ScenarioUser } from '../fixtures';
-import { addTeamRepo, inviteAndAccept, skipNewUserNudge } from '../helpers/teams';
+import { inviteAndAccept, skipNewUserNudge } from '../helpers/teams';
 import { insertRow } from '../helpers/db-seed';
 import { ADMIN_TABS } from '../../../client/src/viewer/tab-ids';
 
@@ -308,7 +308,12 @@ test('@S-ADM-01 admin panel only for admins, tabs and deep links work @mode-a @m
 
   await test.step('9. UI: an orphan team link (never uploaded) is a Repos row with the team name and no link; the admin removes it', async () => {
     const orphanUrl = `https://git.arrakis.test/scn/${runId}/never-uploaded`;
-    await addTeamRepo(teamOwner, teamId, orphanUrl);
+    // Since 2026-12-04 public-deploy-hardening FR-3 a URL nobody uploaded can no longer be linked
+    // (409); such a link survives only from an older release, so it is written straight into the
+    // stand schema, as an upgraded install would hold it.
+    const refused = await teamOwner.api.post(`/api/v1/teams/${teamId}/repositories`, { data: { repoUrl: orphanUrl } });
+    expect(refused.status()).toBe(409);
+    await db.query('INSERT INTO team_repositories (team_id, repo_url) VALUES ($1, $2)', [teamId, orphanUrl]);
     await page.goto('/#/admin?tab=all-repos');
     await page.getByPlaceholder('Filter by repository URL…').fill(orphanUrl);
     const row = page.locator('tbody tr', { hasText: orphanUrl });

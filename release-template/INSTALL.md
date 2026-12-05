@@ -99,6 +99,23 @@ $env:VERSION = '{{VERSION}}'; irm https://github.com/DataArt/artisyn-log-hub/rel
 Run the installer again with the same `INSTALL_DIR` for every upgrade. Database migrations run
 automatically when the new app container starts.
 
+### Upgrading from 1.5.x or earlier to 1.6.0 or later
+
+Read this before the upgrade:
+
+- **API keys and rollback.** Keys created on 1.6.0 or later have a new two-part format
+  (`<slug>-<26 characters>-<26 characters>`), and older servers refuse it. Older keys keep
+  working and are marked "old format" under **My API Keys**. Back up `$LOG_HUB_DATA_DIR` before the
+  upgrade (see [Data](#data)). To go back, restore that backup on the old version and have users
+  recreate the keys they made after the upgrade.
+- **One-time sign-out.** When the session cookie is `Secure` (HTTPS behind a proxy with
+  `TRUST_PROXY`, or `COOKIE_SECURE` not `false`), it is now named `__Host-loghub.sid`, so every
+  user signs in once more after the upgrade. Plain-HTTP installs keep `connect.sid`.
+- **Cognito email fallback.** With `AUTH_MODE=cognito-oauth`, the fallback from
+  `COGNITO_EMAIL_CLAIM` to the standard `email` claim is off by default. If your user pool does not
+  map the `COGNITO_EMAIL_CLAIM` attribute, set `COGNITO_EMAIL_FALLBACK=true` in `.env`. The
+  fallback is then used only for tokens with `email_verified=true`.
+
 ## Install manually
 
 The same steps as the installer, by hand:
@@ -271,9 +288,9 @@ subdirectories. Unlike named volumes, this data lives at a predictable host path
 Docker's storage area, so it survives `docker compose down` *and* `docker compose down -v`, and
 it's easy to back up or inspect directly.
 
-If you run the app container as a non-root user (`user:` in an override), create `upload-queue/`,
-`logs/` and `export-import/` under `LOG_HUB_DATA_DIR` before the first start and `chown` them to
-that UID — Docker creates missing bind-mount sources as root.
+The app writes only to `upload-queue/`, `export-import/` and `logs/` (and `/tmp`). If you run the
+app with a non-root `user:` (and optionally `read_only: true` plus a tmpfs on `/tmp`) in an
+override, `chown` those three folders to that UID yourself.
 
 `docker-compose.yml` also pins `PGDATA` to a fixed subdirectory (`/var/lib/postgresql/data/pgdata`)
 inside that bind mount, rather than relying on the postgres image's own default data path. The

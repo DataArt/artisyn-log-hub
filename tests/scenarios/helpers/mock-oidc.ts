@@ -64,10 +64,29 @@ interface IssuedCode {
   redirectUri: string;
   codeChallenge: string;
   nonce: string | undefined;
+  /** `identity_provider` of the authorize request, if any. */
+  identityProvider: string | undefined;
 }
 
 const KID = 'scn-mock-key-1';
 const TOKEN_TTL_S = 3600;
+
+/**
+ * The `sub` of a login that does not set one: stable per email (like a real pool, where one user
+ * keeps one `sub`), so the server's subject binding (FR-11) sees repeated sign-ins of an email as
+ * the same identity. Keyed on the trimmed, lower-cased `custom:user.mail`, else `email`; a login
+ * with neither gets a fresh random subject.
+ */
+function defaultSubject(claims: Record<string, unknown> | undefined): string {
+  const pick = (name: string): string => {
+    const value = claims?.[name];
+    return typeof value === 'string' ? value.trim().toLowerCase() : '';
+  };
+  const email = pick('custom:user.mail') || pick('email');
+  if (email === '') return randomUUID();
+  const hex = createHash('sha256').update(`mock-sub:${email}`).digest('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
 
 function b64url(value: string | Buffer): string {
   return Buffer.from(value).toString('base64url');
@@ -154,7 +173,13 @@ export async function startMockOidc(options: MockOidcOptions): Promise<MockOidc>
     const login = queue.shift();
     if (!login) return fail('access_denied', 'no login queued on the mock (POST /__mock/next-login)');
     const code = randomBytes(16).toString('hex');
-    codes.set(code, { login, redirectUri, codeChallenge, nonce: query.get('nonce') ?? undefined });
+    codes.set(code, {
+      login,
+      redirectUri,
+      codeChallenge,
+      nonce: query.get('nonce') ?? undefined,
+      identityProvider: query.get('identity_provider') ?? undefined,
+    });
     back.searchParams.set('code', code);
     redirect(res, back.toString());
   };
@@ -180,12 +205,22 @@ export async function startMockOidc(options: MockOidcOptions): Promise<MockOidc>
 
     const now = Math.floor(Date.now() / 1000);
     const payload: Record<string, unknown> = {
-      sub: randomUUID(),
+      sub: defaultSubject(issued.login.claims),
       token_use: 'id',
       auth_time: now,
       iat: now,
       exp: now + TOKEN_TTL_S,
       ...(issued.nonce !== undefined ? { nonce: issued.nonce } : {}),
+      // A federated user, as Cognito marks one: the provider the authorize request asked for
+      // (FR-34 checks it against COGNITO_ALLOWED_PROVIDERS). A login's own `identities` claim
+      // (e.g. [] for a pool-native user, or another provider) overrides it.
+      ...(issued.identityProvider !== undefined
+        ? {
+            identities: [
+              { providerName: issued.identityProvider, providerType: 'OIDC', primary: 'true', userId: 'mock-user' },
+            ],
+          }
+        : {}),
       ...(issued.login.claims ?? {}),
       iss: issuer,
       aud: clientId,

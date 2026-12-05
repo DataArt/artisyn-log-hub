@@ -89,6 +89,14 @@ test('@S-TEAM-01 owner creates a team, invites, a colleague accepts through the 
       expect((await owner.api.post('/api/v1/teams', { data: { name: teamName } })).status()).toBe(409);
     });
 
+    await test.step('4a. API (OWNER): FR-3 — a URL no member has uploaded data for cannot be linked → 409', async () => {
+      const res = await owner.api.post(`/api/v1/teams/${teamId}/repositories`, {
+        data: { repoUrl: `https://git.arrakis.test/scn/${runId}/strangers-repo` },
+      });
+      expect(res.status()).toBe(409);
+      expect(((await res.json()) as { message: string }).message).toMatch(/uploaded/i);
+    });
+
     await test.step('4. UI: Repositories → pick the repository from «My repositories» → listed with 1 session; the background team recompute finishes («Adding…» goes away, recomputePending false)', async () => {
       await page.getByTestId('tab-team-repositories').click();
       await page.getByRole('listitem').filter({ hasText: repoUrl }).getByText('+ Add').click();

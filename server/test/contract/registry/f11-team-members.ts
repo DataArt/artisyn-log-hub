@@ -65,7 +65,7 @@ export const f11TeamMembers: ContractFamily = {
       route: 'GET /api/v1/teams/:teamId/members',
       actor: 'outsider',
       params: { teamId: '@T2.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F11-update-flags',
@@ -135,7 +135,7 @@ export const f11TeamMembers: ContractFamily = {
       route: 'DELETE /api/v1/teams/:teamId/members/:userId',
       actor: 'admin',
       params: { teamId: '@T1.id', userId: '@member.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F11-remove-member',

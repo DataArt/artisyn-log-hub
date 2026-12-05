@@ -71,6 +71,9 @@ const JOB_ENV_KEYS = Object.freeze([
   'CLAUDE_CONFIG_DIR',
   'CLAUDE_CODE_ENABLE_TELEMETRY',
   'ARTISYN_PROJECT_ROOT',
+  // Hook 3.5.0 (FR-19): the job's installed root — without it a receiver started by another
+  // project's session would hand its own CLAUDE_PROJECT_DIR to this job's config lookup.
+  'CLAUDE_PROJECT_DIR',
   'ARTISYN_MANAGED_SETTINGS_DIR',
 ]);
 

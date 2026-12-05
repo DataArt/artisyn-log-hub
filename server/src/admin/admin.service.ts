@@ -20,7 +20,11 @@ import {
   min,
   sql,
 } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { MailService } from '../mail/mail.service';
+import { AuthSessionsService } from '../auth/auth-sessions.service';
+import { invalidateApiKeyCache } from '../cluster/api-key-cache-ipc';
+import { logSecurityEvent } from '../common/security-event-log';
 import type { EmailDelivery } from '../mail/mail.service';
 import { getEmailLinkBaseUrl } from '../common/public-base-url';
 import { maskEmail } from '../common/mask-email';
@@ -137,7 +141,16 @@ export interface UserRow {
   passwordLinkSentAt: Date | null;
   /** Display name from the identity provider (cognito-oauth), or null. */
   display_name: string | null;
+  /** FR-13: when an admin disabled the account, or null (enabled). */
+  disabledAt: Date | null;
+  /** FR-13: the admin who disabled it, or null (enabled, or that admin was deleted). */
+  disabledBy: { id: number; email: string } | null;
+  /** FR-11: the account is bound to an IdP subject (Cognito `iss`+`sub`). */
+  idpBound: boolean;
 }
+
+/** Auth modes where the IdP owns the email: an admin rename there was an account-takeover path. */
+const OAUTH_MODES = new Set(['azure-oauth', 'cognito-oauth']);
 
 /** `POST /api/v1/admin/users` response (auth mode `strict-managed`). */
 export interface CreateAdminUserResponse {
@@ -185,6 +198,7 @@ export class AdminService {
     private readonly emailSendRateLimitService: EmailSendRateLimitService,
     private readonly passwordResetTokensService: PasswordResetTokensService,
     private readonly partCache: PartCacheService,
+    private readonly authSessionsService: AuthSessionsService,
   ) {}
 
   /**
@@ -324,10 +338,30 @@ export class AdminService {
    * takes (`issueWithCooldown`), so a "Forgot password?" racing the rename
    * cannot mail a fresh link to the old address.
    */
-  async renameUserEmail(callerId: number, userId: number, rawEmail: string) {
+  async renameUserEmail(
+    callerId: number,
+    userId: number,
+    rawEmail: string,
+    ip: string | null = null,
+  ) {
     const email = rawEmail.trim().toLowerCase();
-    const strict =
-      this.configService.get<string>('AUTH_MODE') === 'strict-managed';
+    const mode = this.configService.get<string>('AUTH_MODE') ?? '';
+    // FR-12: with an external IdP the email is the IdP's; renaming a local account to a
+    // victim's address used to hand that account to the victim's IdP identity.
+    if (OAUTH_MODES.has(mode)) {
+      throw new ConflictException({
+        error: 'rename_not_allowed',
+        message: `Email cannot be changed in ${mode} mode: the identity provider owns the address`,
+      });
+    }
+    const strict = mode === 'strict-managed';
+    if (!strict && callerId === userId) {
+      throw new ConflictException({
+        error: 'cannot_rename_self',
+        message:
+          'You cannot change your own email here — ask another administrator',
+      });
+    }
     if (strict) {
       if (callerId === userId) {
         throw new BadRequestException({
@@ -341,6 +375,13 @@ export class AdminService {
 
     const existing = await this.usersService.findByEmail(email);
     if (existing && existing.id !== userId) {
+      if (existing.id === callerId) {
+        // FR-12: renaming someone to the acting admin's own address.
+        throw new ConflictException({
+          error: 'cannot_rename_to_self',
+          message: 'You cannot give another user your own email address',
+        });
+      }
       throw new ConflictException('Email already in use');
     }
 
@@ -353,6 +394,7 @@ export class AdminService {
           .for('update');
         if (!current) throw new NotFoundException('User not found');
 
+        const previousEmail = current.email;
         const changed = current.email.toLowerCase() !== email;
         if (changed) {
           await tx
@@ -391,7 +433,7 @@ export class AdminService {
           })
           .from(users)
           .where(eq(users.id, userId));
-        return { row, changed };
+        return { row, changed, previousEmail };
       })
       .catch((err: unknown) => {
         if (isUniqueViolation(err)) {
@@ -401,6 +443,15 @@ export class AdminService {
       });
 
     if (renamed.changed) {
+      // FR-12: the renamed user signs in again under the new address.
+      await this.authSessionsService.deleteAllSessionsForUser(userId);
+      logSecurityEvent({
+        kind: 'email_renamed',
+        actorUserId: callerId,
+        targetUserId: userId,
+        ip,
+        detail: { from: renamed.previousEmail, to: email },
+      });
       this.logger.log(
         `Admin renamed user id=${userId} to ${maskEmail(email)}; outstanding links retired${
           strict ? ', password and confirmation cleared' : ''
@@ -814,7 +865,130 @@ export class AdminService {
     });
   }
 
+  /**
+   * FR-13: cuts a user off at once without deleting anything. Their sessions are deleted, their
+   * API keys answer 401 on the next request (cache entries dropped here and, through the primary,
+   * in every worker; other tasks re-check the row within `API_KEY_CACHE_TTL_SECONDS`), and every
+   * sign-in path refuses them. 409 for the caller themselves and for the last active admin.
+   * Disabling an already disabled user changes nothing.
+   */
+  async disableUser(
+    callerId: number,
+    userId: number,
+    ip: string | null,
+  ): Promise<void> {
+    if (callerId === userId) {
+      throw new ConflictException('You cannot disable your own account');
+    }
+    const outcome = await this.db.transaction(async (tx) => {
+      const [target] = await tx
+        .select({
+          id: users.id,
+          email: users.email,
+          role: users.role,
+          disabledAt: users.disabledAt,
+        })
+        .from(users)
+        .where(eq(users.id, userId))
+        .for('update');
+      if (!target) throw new NotFoundException('User not found');
+      if (target.disabledAt !== null) return null;
+      if (target.role === 'admin') {
+        // Lock the active admins so two concurrent disables cannot both pass the count.
+        const activeAdmins = await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(and(eq(users.role, 'admin'), isNull(users.disabledAt)))
+          .for('update');
+        if (activeAdmins.length <= 1) {
+          throw new ConflictException('Cannot disable the last active admin');
+        }
+      }
+      await tx
+        .update(users)
+        .set({ disabledAt: new Date(), disabledBy: callerId })
+        .where(eq(users.id, userId));
+      return target;
+    });
+    if (outcome === null) return;
+    await this.authSessionsService.deleteAllSessionsForUser(userId);
+    invalidateApiKeyCache({ userId });
+    logSecurityEvent({
+      kind: 'user_disabled',
+      actorUserId: callerId,
+      targetUserId: userId,
+      ip,
+      detail: { email: outcome.email },
+    });
+  }
+
+  /** FR-13: re-enables a disabled user; their API keys work again (nothing was revoked). */
+  async enableUser(
+    callerId: number,
+    userId: number,
+    ip: string | null,
+  ): Promise<void> {
+    const [target] = await this.db
+      .select({
+        id: users.id,
+        email: users.email,
+        disabledAt: users.disabledAt,
+      })
+      .from(users)
+      .where(eq(users.id, userId));
+    if (!target) throw new NotFoundException('User not found');
+    if (target.disabledAt === null) return;
+    await this.db
+      .update(users)
+      .set({ disabledAt: null, disabledBy: null })
+      .where(eq(users.id, userId));
+    logSecurityEvent({
+      kind: 'user_enabled',
+      actorUserId: callerId,
+      targetUserId: userId,
+      ip,
+      detail: { email: target.email },
+    });
+  }
+
+  /**
+   * FR-11 recovery: clears the account's Cognito `iss`+`sub` binding, so the next Cognito
+   * sign-in with its email binds again (the IdP re-created the user with a new `sub`).
+   */
+  async clearIdentityBinding(
+    callerId: number,
+    userId: number,
+    ip: string | null,
+  ): Promise<void> {
+    const [target] = await this.db
+      .select({
+        id: users.id,
+        email: users.email,
+        idpIssuer: users.idpIssuer,
+        idpSubject: users.idpSubject,
+      })
+      .from(users)
+      .where(eq(users.id, userId));
+    if (!target) throw new NotFoundException('User not found');
+    await this.db
+      .update(users)
+      .set({ idpIssuer: null, idpSubject: null })
+      .where(eq(users.id, userId));
+    logSecurityEvent({
+      kind: 'idp_binding_cleared',
+      actorUserId: callerId,
+      targetUserId: userId,
+      ip,
+      detail: {
+        email: target.email,
+        issuer: target.idpIssuer,
+        subject: target.idpSubject,
+      },
+    });
+  }
+
   async getUsers(): Promise<UserRow[]> {
+    const disabler = alias(users, 'disabler');
     const rows = await this.db
       .select({
         id: users.id,
@@ -830,11 +1004,23 @@ export class AdminService {
           sql<Date | null>`(SELECT max(prt.created_at) FROM password_reset_tokens prt WHERE prt.user_id = ${users.id} AND prt.purpose = 'set' AND prt.used_at IS NULL)`.mapWith(
             (v: string | null) => (v === null ? null : new Date(v)),
           ),
+        disabledAt: users.disabledAt,
+        disabledById: disabler.id,
+        disabledByEmail: disabler.email,
+        idpBound: sql<boolean>`(${users.idpSubject} IS NOT NULL)`,
       })
       .from(users)
+      .leftJoin(disabler, eq(disabler.id, users.disabledBy))
       .leftJoin(teamMembers, eq(teamMembers.userId, users.id))
       .leftJoin(logs, eq(logs.userId, users.id))
-      .groupBy(users.id, users.email, users.role, users.createdAt)
+      .groupBy(
+        users.id,
+        users.email,
+        users.role,
+        users.createdAt,
+        disabler.id,
+        disabler.email,
+      )
       .orderBy(asc(users.email))
       .execute();
 
@@ -849,6 +1035,12 @@ export class AdminService {
       imported: r.imported === true,
       passwordLinkSentAt: r.passwordLinkSentAt,
       display_name: r.displayName,
+      disabledAt: r.disabledAt,
+      disabledBy:
+        r.disabledById !== null && r.disabledByEmail !== null
+          ? { id: r.disabledById, email: r.disabledByEmail }
+          : null,
+      idpBound: r.idpBound === true,
     }));
   }
 }

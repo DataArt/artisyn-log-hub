@@ -452,7 +452,7 @@ const configRows: ContractCase[] = [
     route: CONFIG_ROUTE,
     actor: 'outsider',
     params: { repoId: '@R1.id' },
-    expect: { status: 403 },
+    expect: { status: 404 },
   },
   {
     id: 'F24-config-bad-team-id',
@@ -585,7 +585,7 @@ const putRows: ContractCase[] = [
     actor: 'outsider',
     params: { repoId: '@R1.id' },
     body: { paused: false, tools: [] },
-    expect: { status: 403 },
+    expect: { status: 404 },
   },
   {
     id: 'F24-put-bad-team-id',
@@ -678,7 +678,7 @@ const summaryRows: ContractCase[] = [
     actor: 'outsider',
     params: { repoId: '@R1.id' },
     query: RANGE,
-    expect: { status: 403 },
+    expect: { status: 404 },
   },
   {
     id: 'F24-summary-bad-range',
@@ -821,7 +821,7 @@ const callsRows: ContractCase[] = [
     actor: 'outsider',
     params: { repoId: '@R1.id' },
     query: RANGE,
-    expect: { status: 403 },
+    expect: { status: 404 },
   },
   {
     id: 'F24-calls-bad-status',
@@ -967,7 +967,7 @@ const detailRows: ContractCase[] = [
       usageId: '@tuS01Cli.id',
       callId: '@tuS01Cli.callA',
     },
-    expect: { status: 403 },
+    expect: { status: 404 },
   },
   {
     id: 'F24-call-detail-bad-team-id',

@@ -57,32 +57,32 @@ test('@S-ACC-01 a foreign personal repo is closed; guards do not mix credentials
     for (const path of reads) expect(await status(owner, path), path).toBe(200);
   });
 
-  await test.step('2. STRANGER: the same → 403; the repository is not in STRANGER’s own list', async () => {
-    for (const path of reads) expect(await status(stranger, path), path).toBe(403);
+  await test.step('2. STRANGER: the same → 404 (FR-6: as an unknown id); the repository is not in STRANGER’s own list', async () => {
+    for (const path of reads) expect(await status(stranger, path), path).toBe(404);
     const own = (await (await stranger.api.get('/api/v1/repositories')).json()) as Array<{ id: number }>;
     expect(own.map((r) => r.id)).not.toContain(repoId);
   });
 
-  await test.step('3. STRANGER: settings writes, recompute and export-scope → 403', async () => {
+  await test.step('3. STRANGER: settings writes, recompute and export-scope → 404', async () => {
     const config = { config: { fileCategories: [] } };
-    expect((await stranger.api.put(`${base}/settings/team`, { data: config })).status()).toBe(403);
-    expect((await stranger.api.put(`${base}/settings/user`, { data: config })).status()).toBe(403);
-    expect((await stranger.api.post(`${base}/recompute-all-sessions`)).status()).toBe(403);
+    expect((await stranger.api.put(`${base}/settings/team`, { data: config })).status()).toBe(404);
+    expect((await stranger.api.put(`${base}/settings/user`, { data: config })).status()).toBe(404);
+    expect((await stranger.api.post(`${base}/recompute-all-sessions`)).status()).toBe(404);
     const from = new Date(Date.now() - 5 * DAY_MS).toISOString();
     const to = new Date(Date.now() + DAY_MS).toISOString();
-    expect(await status(stranger, `${base}/sessions/export-scope?from=${from}&to=${to}`)).toBe(403);
+    expect(await status(stranger, `${base}/sessions/export-scope?from=${from}&to=${to}`)).toBe(404);
   });
 
-  await test.step('4. ADMIN: every read of the foreign repo, recompute and export-scope → 403, no prompt text', async () => {
+  await test.step('4. ADMIN: every read of the foreign repo, recompute and export-scope → 404, no prompt text', async () => {
     for (const path of reads) {
       const res = await admin.api.get(path);
-      expect(res.status(), path).toBe(403);
+      expect(res.status(), path).toBe(404);
       expect(await res.text(), path).not.toContain(sessions[0].prompt);
     }
-    expect((await admin.api.post(`${base}/recompute-all-sessions`)).status()).toBe(403);
+    expect((await admin.api.post(`${base}/recompute-all-sessions`)).status()).toBe(404);
     const from = new Date(Date.now() - 5 * DAY_MS).toISOString();
     const to = new Date(Date.now() + DAY_MS).toISOString();
-    expect(await status(admin, `${base}/sessions/export-scope?from=${from}&to=${to}`)).toBe(403);
+    expect(await status(admin, `${base}/sessions/export-scope?from=${from}&to=${to}`)).toBe(404);
     const own = (await (await admin.api.get('/api/v1/repositories')).json()) as Array<{ id: number }>;
     expect(own.map((r) => r.id)).not.toContain(repoId);
   });
