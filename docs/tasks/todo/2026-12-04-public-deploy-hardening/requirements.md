@@ -349,7 +349,7 @@ gates the first deploy.
 - `NODE_ENV=production`.
 - `TRUST_PROXY` set to the measured hop count or the trusted CIDRs of the CloudFront → API Gateway
   → ALB chain, never `true`. `X-Forwarded-Proto` must come from the ALB.
-- `LOGS_MAX_BODY_MB` at a realistic value (16–64). Hooks 2.6.1+ send about 900 KB compressed per
+- `LOGS_MAX_BODY_MB` at a realistic value (public value 128 since 2026-12-05, was 64; keep it at 64 or more — the limit is per request). Hooks 2.6.1+ send about 900 KB compressed per
   request, which is several MB of NDJSON once inflated. Older hooks send up to 10 MB or unchunked
   bodies; a new public instance has no such hooks.
 - Import limits lowered: `IMPORT_MAX_ENTRY_BYTES` about 32–64 MB and

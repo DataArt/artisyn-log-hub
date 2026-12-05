@@ -67,7 +67,7 @@ Limits (rows `SL-*`). Each limit in `LIMITS` has `default`, `public`, `min`, `ma
 
 | Name | default | public | range |
 |---|---|---|---|
-| `LOGS_MAX_BODY_MB` | 2500 | 64 | 1…2500 |
+| `LOGS_MAX_BODY_MB` | 2500 | 128 | 1…2500 |
 | `LOGS_MAX_GZIP_RATIO` | 100 | 100 | 20…1032 |
 | `API_KEY_FAIL_LIMIT` | 30 | 30 | 5…10000 |
 | `API_KEY_CACHE_TTL_SECONDS` | 60 | 60 | 5…600 |

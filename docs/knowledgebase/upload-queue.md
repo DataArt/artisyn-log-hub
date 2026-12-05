@@ -141,7 +141,7 @@ What runs before a body reaches staging, in order (`app.module.ts`; contract tab
 2. **Encoding** (FR-8): a `Content-Encoding` other than `gzip` / `identity` / absent → 415.
 3. **Bounded inflate** (FR-8, `logs/gzip-sniff.middleware.ts`, `common/logs-body-limit.ts`): a
    `createGunzip` stream with a running byte count replaces `gunzipSync`. Over `LOGS_MAX_BODY_MB`
-   inflated (default 2500, public 64) → 413; over `LOGS_MAX_GZIP_RATIO` (default 100) once past
+   inflated (default 2500, public 128) → 413; over `LOGS_MAX_GZIP_RATIO` (default 100) once past
    16 MiB inflated → 413. Corrupt gzip stays `400 Malformed gzip request body`. Measured: the
    highest real ratio was 36.6.
 4. **Metadata** (FR-10, `logs/upload-metadata.ts`): `type` in `artisyn`, `claude`,

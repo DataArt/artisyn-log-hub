@@ -278,7 +278,7 @@ Env vars. Each one gets a commented line in `release-template/.env.example`. "De
 | Var | Default | Public | Clamp | FR |
 |---|---|---|---|---|
 | `REQUIRE_SECURE_CONFIG` | `false` | `true` | bool | 14 |
-| `LOGS_MAX_BODY_MB` (existing; now counts inflated bytes) | 2500 | 64 | 1…2500 | 8 |
+| `LOGS_MAX_BODY_MB` (existing; now counts inflated bytes) | 2500 | 128 (was 64; raised on 2026-12-05 by the product owner for headroom) | 1…2500 | 8 |
 | `LOGS_MAX_GZIP_RATIO` (enforced past 16 MiB inflated) | 100 | 100 | 20…1032 | 8 |
 | `API_KEY_FAIL_LIMIT` (failed attempts per source per 10 min) | 30 | 30 | 5…10000 | 29 |
 | `API_KEY_CACHE_TTL_SECONDS` | 60 | 60 | 5…600 | 16 |

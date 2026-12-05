@@ -151,8 +151,8 @@
   {
     "id": "SL-02",
     "input": {"check": "limit", "name": "LOGS_MAX_BODY_MB", "env": {"REQUIRE_SECURE_CONFIG": "true"}},
-    "expected": {"value": 64},
-    "note": "Rule 8: flag on, public value 64."
+    "expected": {"value": 128},
+    "note": "Rule 8: flag on, public value 128."
   },
   {
     "id": "SL-03",
@@ -169,8 +169,8 @@
   {
     "id": "SL-05",
     "input": {"check": "limit", "name": "LOGS_MAX_BODY_MB", "env": {"REQUIRE_SECURE_CONFIG": "true", "LOGS_MAX_BODY_MB": "0"}},
-    "expected": {"value": 64},
-    "note": "Rule 7: 0 is not allowed for this limit (no off state), so it is ignored and the public value 64 applies."
+    "expected": {"value": 128},
+    "note": "Rule 7: 0 is not allowed for this limit (no off state), so it is ignored and the public value 128 applies."
   },
   {
     "id": "SL-06",

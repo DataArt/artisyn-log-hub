@@ -30,7 +30,7 @@ export const LIMITS = {
   /** FR-8: inflated ingest body limit, MiB. */
   LOGS_MAX_BODY_MB: {
     default: 2500,
-    public: 64,
+    public: 128,
     min: 1,
     max: 2500,
   },
