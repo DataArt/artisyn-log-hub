@@ -129,6 +129,7 @@ fn run_ui(app: &App, ui: &mut Ui, handle: &McpSignIn, paste: &mut String) -> Act
             cancel_row(ui)
         }
         SignInState::Confirm { host } => confirm_ui(ui, handle, &host),
+        SignInState::NeedApproval { server, host } => approval_ui(ui, handle, &server, host),
         SignInState::WaitingBrowser { host } => {
             ui.label("Finish signing in in your browser:");
             ui.add(egui::Label::new(theme::strong(host, 16.0)).wrap());
@@ -163,6 +164,31 @@ fn confirm_ui(ui: &mut Ui, handle: &McpSignIn, host: &str) -> Action {
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         if theme::primary(ui, format!("Open {} ↗", elide_middle(host, HOST_SHOWN))).clicked() {
             handle.open_browser();
+        }
+        if theme::secondary(ui, "Cancel").clicked() {
+            action = Action::Cancel;
+        }
+    });
+    action
+}
+
+/// The laptop has not allowed the project's server: ask here; the click allows it and goes on.
+fn approval_ui(ui: &mut Ui, handle: &McpSignIn, server: &str, host: Option<String>) -> Action {
+    ui.label("This project wants to use the MCP server");
+    let named = match host {
+        Some(host) => format!("{server} ({host})"),
+        None => server.to_string(),
+    };
+    ui.add(egui::Label::new(theme::strong(named, 16.0)).wrap());
+    ui.label("Allow it on this laptop?");
+    ui.label(theme::small(
+        "AgentBook adds it to this laptop's allowed servers. Your project files are not changed.",
+    ));
+    ui.add_space(8.0);
+    let mut action = Action::None;
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        if theme::primary(ui, "Allow and continue").clicked() {
+            handle.approve();
         }
         if theme::secondary(ui, "Cancel").clicked() {
             action = Action::Cancel;

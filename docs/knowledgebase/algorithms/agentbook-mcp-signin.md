@@ -23,16 +23,19 @@ token: the CLI in the laptop exchanges the code and keeps the credential in the 
 
 - Implementation: `agentbook/crates/core/src/mcp_signin.rs` (`mcp_candidates`, `newest_cli`,
   `extract_auth_url`, `redirect_of`, `match_callback`, `redirect_url`, `redact`, `last_lines`,
-  `valid_server_name`, `needing_sign_in`, `check_auth_url`, `split_probe`, `elide_middle`, `awaiting_approval`).
-- Flow: `agentbook/crates/engine/src/mcp_signin.rs` (`McpSignIn`, ports `LaptopShell` and the
-  browser opener); dialog: `agentbook/crates/app/src/mcp_signin.rs`.
+  `valid_server_name`, `needing_sign_in`, `check_auth_url`, `split_probe`, `elide_middle`, `awaiting_approval`,
+  `server_host`); `agentbook/crates/core/src/claude_settings.rs` (`allow_project_server`, with the
+  `parse_object` / `render` the prompt-hook merge of `crates/engine/src/context.rs` shares).
+- Flow: `agentbook/crates/engine/src/mcp_signin.rs` (`McpSignIn`, ports `LaptopShell`, the
+  browser opener and `allow_server`; `allow_in_laptop` is the real write); dialog: `agentbook/crates/app/src/mcp_signin.rs`.
 - Twins: none.
 - Test: `agentbook/crates/core/tests/algo.rs` (`agentbook_mcp_signin`); the flow with a fake CLI,
   fake browser and the real loopback listener: scenario step `mcp-signin`.
 
 ## Input and output
 
-`input.op`: `candidates` (`text` → `names`); `cli` (`entries` → `cli`); `extract` (`output` → `url`);
+`input.op`: `candidates` (`text` → `names`); `server-host` (`text`, `name` → `host`); `allow` (optional `existing`
+settings text, `name` → `text`, null when left alone); `cli` (`entries` → `cli`); `extract` (`output` → `url`);
 `redirect` (`url` → `redirect {host, port, path, state}` or `error`); `callback` (`auth` URL,
 request `line` → `result` `match` with `query` and `url`, or `notFound`); `needing` (`candidates`, optional `cache` text, `signed` as [server, ms] pairs → `names`); `redact` (`text` →
 `text`); `last-lines` (`text`, `count` → `text`).
@@ -89,16 +92,35 @@ request `line` → `result` `match` with `query` and `url`, or `notFound`); `nee
 Residual risk: `Include`d ssh config files of the user are not read for host-name collisions
 (`agentbook-ssh-host`); the `ab-` prefix is the guard for those.
 
-11. A CLI that answers "<name> is from .mcp.json and awaiting approval…" means the project has not
-    approved the server (`enabledMcpjsonServers` in its `.claude/settings.json`). The failure says
-    so; AgentBook never approves a server or writes a settings file itself. ssh's "Connection to …
-    closed." line is left out of failure texts.
+11. A CLI that answers "<name> is from .mcp.json and awaiting approval…" means the laptop has not
+    allowed a project server (Claude Code counts only the laptop user's `enabledMcpjsonServers`).
+    The failure text never shows the CLI's line, and the name is never read from it.
+12. That refusal is asked about in the dialog, never by a terminal or a file edit: it names the
+    request's server and its host (`server_host`: the host of that server's `url` in the
+    `.mcp.json` of the start folder, display only, empty unless it passes the rules of
+    `check_auth_url`), and offers "Allow and continue" and "Cancel". Only the click writes.
+    - `allow_project_server` adds the request's server once to `enabledMcpjsonServers` in the
+      laptop user's `~/.claude/settings.json`, keeping every other key; a missing file is created.
+    - A file that is not a JSON object, or a key that is not an array of strings, is left alone
+      and the dialog shows a plain sentence. So does a file that cannot be read.
+    - The write goes through the laptop's SSH session as the file's owner: a temporary file in the
+      same folder, renamed over the old one only while the file is still byte-identical to what
+      was read (still missing, if it was); otherwise "changed meanwhile, try again".
+    - The merged file travels as one quoted ssh argument, so a very large settings file fails
+      safely instead of being cut.
+    - Then the login runs again, straight into rule 3, with no second "Sign in". At most one
+      approval per sign-in: a second refusal ends "AgentBook allowed <server>, but this laptop
+      still does not accept it."
+    - Cancel and the 5-minute limit apply while asking and write nothing. A cancel during the
+      write lets the write finish.
+    - `context::push` keeps every key of that file when it merges the prompt hook, so the
+      approval survives each Open.
 
 ## Edge cases
 
 - Candidates: MS-01..MS-07. CLI choice: MS-08..MS-13.
 - URL in the output: MS-14..MS-18 (MS-14 is the real CLI output: hyperlink escape, colours, CRLF).
-- Awaiting approval: MS-94..MS-98. Needs sign-in (warning): MS-41..MS-57; the poller's probe split: MS-75..MS-78.
+- Awaiting approval: MS-94..MS-98. Host of a project server: MS-99..MS-106. Allowed list: MS-107..MS-116. Needs sign-in (warning): MS-41..MS-57; the poller's probe split: MS-75..MS-78.
 - Address and redirect checks: MS-58..MS-71; host forms MS-79..MS-90; elision MS-91..MS-93. Redaction through escapes and fragments: MS-72..MS-74.
 - Redirect: MS-19..MS-28. Callback matching: MS-29..MS-36. Redaction: MS-37..MS-40.
 - Real output of the CLI (2.1.330) under `ssh -tt`: `Starting authentication for "<name>"…`, `Visit
@@ -108,7 +130,7 @@ Residual risk: `Include`d ssh config files of the user are not read for host-nam
 
 ## Examples
 
-Rows (98): [`docs/algorithm-examples/agentbook-mcp-signin.json`](../../algorithm-examples/agentbook-mcp-signin.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (116): [`docs/algorithm-examples/agentbook-mcp-signin.json`](../../algorithm-examples/agentbook-mcp-signin.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 
@@ -124,6 +146,9 @@ Rows (98): [`docs/algorithm-examples/agentbook-mcp-signin.json`](../../algorithm
 - Accepting `\\`, user information or a prefix of `localhost` in the address -> MS-58..MS-60, MS-67.
 - Accepting a numeric host for https -> MS-79..MS-82.
 - Letting a hostile cache file spoof the probe's other lines -> MS-76, MS-78.
+- Showing a numeric host, user information or a backslash host for a project server -> MS-101..MS-103.
+- Adding the server twice, dropping other keys or the prompt hook, or rewriting a file that is not
+  an object or has a non-array list -> MS-111..MS-116.
 
 ## Where the result is visible
 

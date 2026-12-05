@@ -4,6 +4,16 @@
 
 use serde_json::Value;
 
+/// The host of `name`'s `url` in a `.mcp.json`, for display only: `None` unless it passes the same
+/// host rules as [`check_auth_url`].
+pub fn server_host(mcp_json: &str, name: &str) -> Option<String> {
+    let Ok(Value::Object(root)) = serde_json::from_str::<Value>(mcp_json) else {
+        return None;
+    };
+    let url = root.get("mcpServers")?.get(name)?.get("url")?.as_str()?;
+    check_auth_url(url).ok()
+}
+
 /// `[A-Za-z0-9._-]+` not starting with `-`: the server names passed to the remote command.
 pub fn valid_server_name(name: &str) -> bool {
     !name.is_empty()
@@ -294,7 +304,7 @@ fn skip_escape(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
     }
 }
 
-/// Whether the CLI refused because the project has not approved its `.mcp.json` servers
+/// Whether the CLI refused because the laptop has not allowed a `.mcp.json` server
 /// ("<name> is from .mcp.json and awaiting approval. …").
 pub fn awaiting_approval(output: &str) -> bool {
     redact(output)
