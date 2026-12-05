@@ -120,19 +120,19 @@ test('@S-HSTATE-03 hook state does not leak to others and answers with clear err
     expect(ids).not.toContain(repoQ);
   });
 
-  await test.step('3. NONOWNER: H → 403 without the logTail; the hooks list holds only own repositories (not H)', async () => {
+  await test.step('3. NONOWNER: H → 404 without the logTail; the hooks list holds only own repositories (not H)', async () => {
     const res = await nonowner.api.get(statePath(repoH));
-    expect(res.status()).toBe(403);
+    expect(res.status()).toBe(404);
     await expectNoLeak(res, 'nonowner H');
     expect(await hookRepos(nonowner)).not.toContain(repoH);
     const withTeam = await nonowner.api.get(statePath(repoH, `?teamId=${teamId}`));
-    expect(withTeam.status()).toBe(403);
+    expect(withTeam.status()).toBe(404);
     await expectNoLeak(withTeam, 'nonowner H with teamId');
   });
 
-  await test.step('4. REGULAR (member of a restricted team holding H): no teamId → 403; with teamId → 200 with the owner’s hook state (current behaviour, task Notes)', async () => {
+  await test.step('4. REGULAR (member of a restricted team holding H): no teamId → 404; with teamId → 200 with the owner’s hook state (current behaviour, task Notes)', async () => {
     const bare = await regular.api.get(statePath(repoH));
-    expect(bare.status()).toBe(403);
+    expect(bare.status()).toBe(404);
     await expectNoLeak(bare, 'member H without teamId');
     expect(await hookRepos(regular)).not.toContain(repoH);
     const scoped = await regular.api.get(statePath(repoH, `?teamId=${teamId}`));
@@ -142,10 +142,10 @@ test('@S-HSTATE-03 hook state does not leak to others and answers with clear err
     expect(body.logTail.join('\n')).toContain(secret);
   });
 
-  await test.step('5. UI: NONOWNER on #/repos/<H>/hook-state → «No access»; OWNER on #/repos/<Q>/hook-state → the not-reported state', async () => {
+  await test.step('5. UI: NONOWNER on #/repos/<H>/hook-state → the same not-reported state as an unknown id (FR-6: a foreign repository is not told apart); OWNER on #/repos/<Q>/hook-state → the not-reported state', async () => {
     const { context, page: other } = await browserAs(browser, stand.url, nonowner, `/#/repos/${repoH}/hook-state`);
     try {
-      await expect(other.getByText('No access', { exact: true })).toBeVisible();
+      await expect(other.getByText(NOT_REPORTED, { exact: true })).toBeVisible();
       await expect(other.getByText(secret)).toHaveCount(0);
     } finally {
       await context.close();

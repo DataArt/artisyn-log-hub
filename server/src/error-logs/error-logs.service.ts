@@ -14,11 +14,13 @@ export const MAX_ENTRIES = 30;
 /**
  * Matches rotated app-log filenames written by
  * `computeAppLogFileName()` (server/src/common/app-logger.ts), e.g.
- * `app-2026-01-01.log` or `app-2026-01-01-i0.log`. Capture group 1 is
+ * `app-2026-01-01.log`, `app-2026-01-01-i0.log` or a size rotation `app-2026-01-01-i0.2.log`.
+ * Capture group 1 is
  * the embedded day tag, used to sort candidates without touching the
  * filesystem again.
  */
-export const FILE_NAME_PATTERN = /^app-(\d{4}-\d{2}-\d{2})(?:-i\d+)?\.log$/;
+export const FILE_NAME_PATTERN =
+  /^app-(\d{4}-\d{2}-\d{2})(?:-i\d+)?(?:\.\d+)?\.log$/;
 
 /**
  * Matches one fixed-width logback line produced by `formatLogbackLine()`

@@ -39,6 +39,8 @@ export interface TeamScope {
   isTeamOwner: boolean;
   isManager: boolean;
   isAdlcTrainer: boolean;
+  /** The team of a team view; `null` in the personal view. */
+  teamId: number | null;
 }
 
 /**

@@ -1,13 +1,13 @@
 ---
 type: "Reference"
 title: "Static Asset Serving (precompression, negotiation, cache policy)"
-description: "How the built client SPA reaches the runtime and is served: the build-time brotli/gzip precompression step, the Accept-Encoding negotiation middleware, the /assets/ immutable cache policy, why dev is a no-op, the rejected alternatives, and the runtime gzip of large /api JSON answers (res.json wrapper, not compression)."
+description: "How the built client SPA reaches the runtime and is served: the build-time brotli/gzip precompression step, the Accept-Encoding negotiation middleware, the /assets/ immutable cache policy, why dev is a no-op, the rejected alternatives, and the runtime gzip of large /api JSON answers (res.json wrapper, not compression), and why the running server never writes into the served static dir."
 tags:
   - client
   - server
   - build
   - performance
-generated: { by: "claude-code", at: "2026-11-24T20:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-04T20:00:00+04:00" }
 ---
 
 # Static Asset Serving
@@ -26,6 +26,20 @@ registration, `client/package.json` `"build"`, the `Dockerfile` `client-build` s
   404 twice, once per missed layout (header comment of `static-dir.ts`).
 - `npm run start:dev` exercises only the plain-tsc layout, so check a change to static paths also
   in the ncc bundle (Docker image or the scenario stand), not just in dev.
+- **The running server never writes into the served static dir** (2026-12-04 public-deploy
+  hardening, FR-28 / SEC-34), so a deployment can mount `dist/public` read-only or run the app as a
+  non-root user without breaking it (the image itself still starts as root). `installer-version.json` is written only at build
+  time by `scripts/build-hooks-installer.js`; the old dev-time rewrite in
+  `AppModule.onApplicationBootstrap()` is gone, and the installer route no longer records `?v=`
+  into `latest-hook-version.json` (a stale copy is ignored by `HookStateService`). Anything the app
+  writes at runtime (staging, part cache, export/import, logs) lives under `/app/dist/upload-queue`,
+  `/app/dist/export-import` and `/app/dist/logs`, outside `dist/public`, so nothing it writes can be
+  downloaded as a static file.
+- **One served path is a controller route, not a file:** `/static/artisyn-hooks-installer.tgz`
+  (`InstallerController`) is in the `ServeStaticModule` `exclude` list. `/static/build-info.json`
+  is a plain public static file.
+- **`Cache-Control` on `/api/*` and `/health*` is `no-store`** (FR-15, `noStoreApiResponses` in
+  `common/security-headers.ts`); the immutable policy of § 4 applies only to `/assets/` files.
 
 ## 1. How client assets reach the runtime
 

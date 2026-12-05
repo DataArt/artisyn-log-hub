@@ -110,19 +110,24 @@ export class UploadQueueAdminService {
     id: number,
   ): Promise<{ filePath: string; fileName: string } | null> {
     const [row] = await this.db
-      .select({ fileName: uploadQueue.fileName })
+      .select({ fileName: uploadQueue.fileName, userId: uploadQueue.userId })
       .from(uploadQueue)
       .where(eq(uploadQueue.id, id))
       .limit(1);
     if (!row) return null;
 
-    // fileName is server-generated, but basename() guarantees the path can
-    // never escape the staging dir.
+    // fileName is server-generated; the containment-checked staging helper (FR-9) still
+    // refuses any name that would leave the staging dir.
     const fileName = path.basename(row.fileName);
-    const filePath = path.join(
-      this.uploadQueueService.resolveStagingDir(),
-      fileName,
-    );
+    let filePath: string;
+    try {
+      filePath = await this.uploadQueueService.locateStagedFile(
+        row.userId,
+        fileName,
+      );
+    } catch {
+      return null;
+    }
     const exists = await fs.promises
       .stat(filePath)
       .then((s) => s.isFile())
@@ -137,7 +142,11 @@ export class UploadQueueAdminService {
    */
   async clearFailed(): Promise<{ deletedCount: number }> {
     const failedRows = await this.db
-      .select({ id: uploadQueue.id, fileName: uploadQueue.fileName })
+      .select({
+        id: uploadQueue.id,
+        fileName: uploadQueue.fileName,
+        userId: uploadQueue.userId,
+      })
       .from(uploadQueue)
       .where(eq(uploadQueue.status, 'failed'));
 
@@ -145,15 +154,12 @@ export class UploadQueueAdminService {
       return { deletedCount: 0 };
     }
 
-    const stagingDir = this.uploadQueueService.resolveStagingDir();
     for (const row of failedRows) {
       // Best-effort cleanup: the DB row deletion below is the source of
       // truth for "cleared". A missing file (ENOENT) is expected if it was
       // already removed some other way; any other unlink failure is not
       // worth aborting the whole batch over either.
-      await fs.promises
-        .unlink(path.join(stagingDir, row.fileName))
-        .catch(() => {});
+      await this.uploadQueueService.unlinkStagedFile(row.userId, row.fileName);
     }
 
     await this.db.delete(uploadQueue).where(eq(uploadQueue.status, 'failed'));

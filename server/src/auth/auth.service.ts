@@ -8,7 +8,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { hashPassword, comparePassword } from '../utils/password-hash';
+import {
+  hashPassword,
+  comparePassword,
+  passwordNeedsRehash,
+} from '../utils/password-hash';
 import { UsersService } from '../users/users.service';
 import { MailService } from '../mail/mail.service';
 import { AuthSessionsService } from './auth-sessions.service';
@@ -102,12 +106,40 @@ export class AuthService {
     if (!user.passwordHash) return null;
     const match = await comparePassword(password, user.passwordHash);
     if (!match) return null;
+    await this.rehashPasswordIfNeeded(user.id, password, user.passwordHash);
     return user;
+  }
+
+  /**
+   * FR-29: a password hashed with older (cheaper) parameters is re-hashed with the OWASP ones on
+   * a successful login, while the plaintext is at hand. Best effort: a failed write keeps the old,
+   * still valid hash and never fails the login.
+   */
+  private async rehashPasswordIfNeeded(
+    userId: number,
+    password: string,
+    stored: string,
+  ): Promise<void> {
+    if (!passwordNeedsRehash(stored)) return;
+    try {
+      await this.usersService.updatePassword(
+        userId,
+        await hashPassword(password),
+      );
+    } catch (err) {
+      this.logger.warn(
+        `Password rehash failed for userId=${userId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   /** Mode 1 — no password, ever. Auto-provisions on first visit. */
   async identify(email: string) {
     const user = await this.usersService.findOrCreateAutoProvisioned(email);
+    if (user.disabledAt !== null) {
+      // FR-13: 403, not 401 — the client force-logs-out on any 401.
+      throw new ForbiddenException({ message: 'account_disabled' });
+    }
     await this.usersService.acceptGrantedInvitations(user.id);
     return user;
   }
@@ -127,7 +159,9 @@ export class AuthService {
       total === 1
         ? ((await this.usersService.findAll())[0] ?? null)
         : await this.usersService.findById(1);
-    if (user) await this.usersService.acceptGrantedInvitations(user.id);
+    // A disabled account is never auto-selected; the manual identify form refuses it.
+    if (!user || user.disabledAt !== null) return null;
+    await this.usersService.acceptGrantedInvitations(user.id);
     return user;
   }
 

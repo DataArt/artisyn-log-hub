@@ -1,21 +1,25 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, Pencil, Trash2 } from 'lucide-react';
+import { Pencil, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
   type ApiKey,
-  type CreatedApiKey,
   createApiKey,
   deleteApiKey,
   fetchApiKeys,
   updateApiKey,
 } from '../../api';
+import { Badge } from '../../ui/badge';
+import {
+  ApiKeyRevealBanner,
+  OldFormatKeysBanner,
+  type RevealedKey,
+} from './ApiKeyBanners';
 import { Button } from '../../ui/button';
 import { DatePickerPopover } from '../../ui/date-picker-popover';
 import { API_KEYS_TABS, tabsOf, type ApiKeysTab } from '../../tab-ids';
 import { PageTabs, PageTabsContent } from '../../ui/page-tabs';
 import { InstallTab } from './InstallTab';
-import { copyText } from '../../lib/copyText';
 
 const TABS = tabsOf('apikeys').map((r) => ({
   value: r.id,
@@ -44,8 +48,7 @@ export function ApiKeysPage() {
   const [newKeyName, setNewKeyName] = useState('');
   const [newKeyExpiry, setNewKeyExpiry] = useState('');
   const [error, setError] = useState('');
-  const [revealed, setRevealed] = useState<CreatedApiKey | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [revealed, setRevealed] = useState<RevealedKey | null>(null);
 
   const { data: keys = [], isLoading } = useQuery({
     queryKey: ['api-keys'],
@@ -57,7 +60,7 @@ export function ApiKeysPage() {
       createApiKey(newKeyName.trim(), newKeyExpiry || undefined),
     onSuccess: (key) => {
       void queryClient.invalidateQueries({ queryKey: ['api-keys'] });
-      setRevealed(key);
+      setRevealed({ key });
       setNewKeyName('');
       setNewKeyExpiry('');
       setError('');
@@ -90,11 +93,10 @@ export function ApiKeysPage() {
     },
   });
 
-  async function copyKey(text: string) {
-    await copyText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  }
+  // FR-29: an older server sends no formatVersion; its keys are all format 1 but it cannot
+  // issue format 2 either, so nothing is flagged there.
+  const isOldFormat = (k: ApiKey) => k.formatVersion === 1;
+  const oldFormatCount = keys.filter(isOldFormat).length;
 
   function formatDate(iso: string | null) {
     if (!iso) return '—';
@@ -120,31 +122,13 @@ export function ApiKeysPage() {
 
         <PageTabsContent value="keys" className="flex-1 overflow-y-auto">
           <div className="flex flex-col p-6 gap-6">
-            {/* Revealed key banner */}
             {revealed && (
-              <div className="p-4 border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-700 rounded-md flex flex-col gap-2">
-                <p className="text-sm font-medium text-amber-800 dark:text-amber-300">
-                  Save this key — it won't be shown again.
-                </p>
-                <div className="flex items-center gap-2">
-                  <code className="flex-1 text-xs font-mono bg-background border border-border rounded px-2 py-1.5 truncate">
-                    {revealed.key}
-                  </code>
-                  <button
-                    className="shrink-0 px-2 py-1.5 text-xs rounded border border-border hover:bg-accent transition-colors"
-                    onClick={() => copyKey(revealed.key)}
-                  >
-                    {copied ? 'Copied!' : <Copy className="size-3.5" />}
-                  </button>
-                </div>
-                <button
-                  className="self-end text-xs text-muted-foreground hover:text-foreground transition-colors"
-                  onClick={() => setRevealed(null)}
-                >
-                  Dismiss
-                </button>
-              </div>
+              <ApiKeyRevealBanner
+                revealed={revealed}
+                onDismiss={() => setRevealed(null)}
+              />
             )}
+            <OldFormatKeysBanner count={oldFormatCount} />
 
             {/* Create form */}
             <form
@@ -223,7 +207,19 @@ export function ApiKeysPage() {
                           i % 2 === 0 ? '' : 'bg-muted/20'
                         }`}
                       >
-                        <td className="px-4 py-2.5 font-medium">{k.name}</td>
+                        <td className="px-4 py-2.5 font-medium">
+                          <span className="flex items-center gap-2">
+                            {k.name}
+                            {isOldFormat(k) && (
+                              <Badge
+                                variant="warning"
+                                data-testid="api-key-old-format"
+                              >
+                                old format
+                              </Badge>
+                            )}
+                          </span>
+                        </td>
                         <td className="px-4 py-2.5 font-mono text-xs text-muted-foreground">
                           {k.slug}…
                         </td>
@@ -253,7 +249,7 @@ export function ApiKeysPage() {
                             </DatePickerPopover>
                           </div>
                         </td>
-                        <td className="px-4 py-2.5 text-right">
+                        <td className="px-4 py-2.5 text-right whitespace-nowrap">
                           <button
                             className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
                             title="Revoke"

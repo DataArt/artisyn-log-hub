@@ -4,7 +4,7 @@ title: "Server Conventions"
 description: "Backend implementation patterns: DB query optimization, Argon2id password hashing, performance testing, and pino logging."
 tags:
   - server
-generated: { by: "human:denistsyplakov", at: "2026-11-03T00:00:00+04:00" }
+generated: { by: "human:denistsyplakov", at: "2026-12-04T20:00:00+04:00" }
 ---
 
 ## Gotchas
@@ -34,35 +34,50 @@ generated: { by: "human:denistsyplakov", at: "2026-11-03T00:00:00+04:00" }
 
 ### Overview
 
-The application uses **Argon2id** for password and API key hashing via the `argon2` npm package.
+The application uses **Argon2id** (the `argon2` npm package) for user passwords and for the secret
+part of API keys, with **two different parameter sets**: passwords are low-entropy and need an
+expensive hash; API-key secrets carry 128+ bits of entropy and are hashed on the ingest path, so
+their hash stays cheap. Format-2 API keys add a salted SHA3-256 of their second part (Node's
+built-in `crypto`), checked before any argon2 call.
 
 ### Implementation
 
 **Module:** `server/src/utils/password-hash.ts`
 
 **Functions:**
-- `hashPassword(plaintext: string): Promise<string>` — Hashes with Argon2id and returns the encoded hash string
-- `comparePassword(plaintext: string, stored: string): Promise<boolean>` — Calls `argon2.verify(stored, plaintext)` with constant-time comparison
+- `hashPassword(plaintext)` — Argon2id with `PASSWORD_ARGON2_OPTIONS`
+- `passwordNeedsRehash(stored)` — true when a stored password hash was made with other parameters;
+  the password login re-hashes and stores the password after a successful check
+- `hashApiKeyPart(plaintext)` — Argon2id with `API_KEY_ARGON2_OPTIONS` (partA of a format-2 key, the
+  whole key of a format-1 key)
+- `comparePassword(plaintext, stored)` — `argon2.verify(stored, plaintext)`, constant-time; the
+  parameters are read from the stored hash, so it verifies both kinds
 
 **Used in:**
-- `server/src/auth/auth.service.ts` — Password signup and login validation
-- `server/src/api-keys/api-keys.service.ts` — API key creation and validation
+- `server/src/auth/auth.service.ts` — password signup, login validation and rehash on login
+- `server/src/api-keys/api-key.util.ts`, `server/src/api-keys/api-keys.service.ts` — API key
+  generation, hashing (argon2id partA + salted SHA3-256 partB) and validation
 - `server/src/database/seed.ts` — Debug user and API key creation
 
 ### Argon2id Parameters
 
-| Parameter     | Value | Meaning                          |
-|---------------|-------|----------------------------------|
-| `type`        | argon2id | Balanced against GPU and side-channel attacks |
-| `timeCost`    | 2     | Number of iterations             |
-| `memoryCost`  | 19    | 2^19 KiB = 512 MiB per operation |
-| `parallelism` | 1     | Single-threaded                  |
+| Parameter | Passwords (`PASSWORD_ARGON2_OPTIONS`) | API keys (`API_KEY_ARGON2_OPTIONS`) |
+|---|---|---|
+| `type` | argon2id | argon2id |
+| `memoryCost` (KiB) | 19456 (19 MiB, OWASP Password Storage Cheat Sheet) | 19 (unchanged since the first release) |
+| `timeCost` | 2 | 2 |
+| `parallelism` | 1 | 1 |
 
-Expected performance: ~15-25 ms per hash on standard hardware.
+`memoryCost` is in KiB (not a power of two). Hashes made before the 2026-12-04 hardening used the
+cheap set for passwords too; they keep verifying and are re-hashed with the OWASP set on the next
+successful password login. Do not raise the API-key parameters: every uncached ingest request pays
+for one argon2 verify, and `npm run perf` guards that cost (20 % threshold).
 
 ### Security Trade-offs
 
-Argon2id is a memory-hard KDF. It provides strong resistance to GPU/ASIC brute-force attacks via its memory requirement. This is a stronger choice than SHA-256 or bcrypt for password storage and is appropriate even for telemetry applications.
+Argon2id is a memory-hard KDF. It provides strong resistance to GPU/ASIC brute-force attacks via its
+memory requirement. For API keys the protection is the key's entropy (two independent 26-character
+base36 parts in format 2) plus the failed-key throttle, not the hash cost.
 
 ## Performance Testing Framework
 

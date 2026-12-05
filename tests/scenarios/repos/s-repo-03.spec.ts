@@ -99,10 +99,10 @@ test('@S-REPO-03 the repository summary is right and a foreign repository is clo
     expect(await summaryOf(owner, repoE)).toEqual({ sessionCount: 0, userCount: 0 });
   });
 
-  await test.step('3. NONOWNER: summary, sessions, contexts, settings, hook-state of A → 403 without repository data', async () => {
+  await test.step('3. NONOWNER: summary, sessions, contexts, settings, hook-state of A → 404 (FR-6) without repository data', async () => {
     for (const path of foreignReads) {
       const res = await nonowner.api.get(path);
-      expect(res.status(), path).toBe(403);
+      expect(res.status(), path).toBe(404);
       const text = await res.text();
       expect(text, path).not.toContain(urlA);
       expect(text, path).not.toContain(`own 1 ${run}`);
@@ -120,9 +120,9 @@ test('@S-REPO-03 the repository summary is right and a foreign repository is clo
     }
   });
 
-  await test.step('6. REGULAR (member): ?teamId=<Team-X> → the whole team’s numbers, through any member’s row; without teamId → 403', async () => {
+  await test.step('6. REGULAR (member): ?teamId=<Team-X> → the whole team’s numbers, through any member’s row; without teamId → 404', async () => {
     expect(await summaryOf(regular, repoA, `?teamId=${teamId}`)).toEqual({ sessionCount: 3, userCount: authorsA });
-    expect((await regular.api.get(summaryPath(repoA))).status()).toBe(403);
+    expect((await regular.api.get(summaryPath(repoA))).status()).toBe(404);
 
     // The member uploads two sessions of A into their own repository row: the team view now
     // counts both members' rows (owner 2 + ghost 1 + member 2 sessions; authors owner, ghost and
@@ -142,12 +142,12 @@ test('@S-REPO-03 the repository summary is right and a foreign repository is clo
     expect(await summaryOf(regular, regularA)).toEqual({ sessionCount: 2, userCount: 1 });
   });
 
-  await test.step('7. NONOWNER (not a member): ?teamId=<Team-X> → 403', async () => {
-    expect((await nonowner.api.get(summaryPath(repoA, `?teamId=${teamId}`))).status()).toBe(403);
+  await test.step('7. NONOWNER (not a member): ?teamId=<Team-X> → 404', async () => {
+    expect((await nonowner.api.get(summaryPath(repoA, `?teamId=${teamId}`))).status()).toBe(404);
   });
 
-  await test.step('8. OWNER: ?teamId=<Team-X> on F, which is not in the team → 403', async () => {
-    expect((await owner.api.get(summaryPath(repoF, `?teamId=${teamId}`))).status()).toBe(403);
+  await test.step('8. OWNER: ?teamId=<Team-X> on F, which is not in the team → 404', async () => {
+    expect((await owner.api.get(summaryPath(repoF, `?teamId=${teamId}`))).status()).toBe(404);
   });
 
   await test.step('9. No cookie: every request above → 401', async () => {

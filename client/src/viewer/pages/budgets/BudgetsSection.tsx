@@ -14,11 +14,11 @@ import type {
   BudgetScopeKind,
 } from '../../../models/budgets';
 import {
-  ApiError,
   deleteBudget,
   fetchBudgets,
   fetchSpend,
   type BudgetScopeRef,
+  isNoAccessError,
 } from '../../api';
 import { Button } from '../../ui/button';
 import { ConfirmDialog } from '../../ui/confirm-dialog';
@@ -123,8 +123,7 @@ export function BudgetsSection({ scope }: Props) {
   const query = useQuery({
     queryKey: ['budgets', scopeKey],
     queryFn: () => fetchBudgets(scope),
-    retry: (count, err) =>
-      !(err instanceof ApiError && err.statusCode === 403) && count < 2,
+    retry: (count, err) => !isNoAccessError(err) && count < 2,
   });
 
   const deleteMutation = useMutation({
@@ -142,7 +141,7 @@ export function BudgetsSection({ scope }: Props) {
       </div>
     );
   }
-  if (query.error instanceof ApiError && query.error.statusCode === 403) {
+  if (isNoAccessError(query.error)) {
     return (
       <p
         className="text-sm text-muted-foreground"

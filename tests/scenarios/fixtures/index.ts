@@ -217,9 +217,14 @@ async function openSession(stand: Stand, db: Pool, ctx: APIRequestContext, email
  * passwords (tagged `@backoff`) can leave a few seconds of delay on the address. A correct login
  * is never itself counted, so waiting `Retry-After` and retrying is enough.
  */
-export async function loginPastBackoff(ctx: APIRequestContext, email: string, password: string) {
+export async function loginPastBackoff(
+  ctx: APIRequestContext,
+  email: string,
+  password: string,
+  headers: Record<string, string> = {},
+) {
   for (let attempt = 1; ; attempt += 1) {
-    const res = await ctx.post('/api/v1/auth/login', { data: { email, password } });
+    const res = await ctx.post('/api/v1/auth/login', { data: { email, password }, headers });
     if (res.status() !== 429 || attempt >= 6) return res;
     const retryAfter = Number(res.headers()['retry-after']);
     const waitMs = (Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 1) * 1000 + 250;

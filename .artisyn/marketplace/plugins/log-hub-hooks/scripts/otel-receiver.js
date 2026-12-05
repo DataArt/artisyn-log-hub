@@ -2332,6 +2332,24 @@ function configSignature(files) {
   }).join('|');
 }
 
+/**
+ * Plain `http://` to a non-loopback host — a copy of hook-guards.js's `classifyServerUrl` rule,
+ * because this file may not require hook modules.
+ * @param {string} url
+ * @returns {boolean}
+ */
+function isInsecureHttpUrl(url) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'http:') return false;
+  const h = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  return !(h === 'localhost' || h.endsWith('.localhost') || h === '::1' || /^127(?:\.\d{1,3}){3}$/.test(h));
+}
+
 let rtTargetCache = null;
 
 /**
@@ -2353,11 +2371,17 @@ function readRealtimeTarget(gitRoot) {
   }
 
   const merged = { ...readConfigObject(files[0]) };
+  // Hook 3.5.0: requireHttps comes from the local file only (as env-context.js); serverUrl and
+  // apiKey merge as before — the local file wins.
+  delete merged.requireHttps;
   for (const [key, value] of Object.entries(readConfigObject(files[1]))) {
     if (value !== null) merged[key] = value;
   }
+  let serverUrl = typeof merged.serverUrl === 'string' ? merged.serverUrl.trim().replace(/\/+$/, '') : '';
+  // FR-20: with requireHttps, plain http to a non-loopback host is refused (as env-context.js).
+  if (merged.requireHttps === true && isInsecureHttpUrl(serverUrl)) serverUrl = '';
   const target = {
-    serverUrl: typeof merged.serverUrl === 'string' ? merged.serverUrl.trim().replace(/\/+$/, '') : '',
+    serverUrl,
     apiKey: typeof merged.apiKey === 'string' ? merged.apiKey.trim() : '',
     enabled: merged.otelRealtime !== false,
     intervalMs: clampRealtimeInterval(merged.otelRealtimeIntervalMs),

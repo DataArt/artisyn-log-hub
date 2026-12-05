@@ -5,6 +5,7 @@ import pino, { Logger } from 'pino';
 import PinoPretty from 'pino-pretty';
 import { Writable } from 'stream';
 import { LogbackTransform } from './logback-formatter';
+import { resolveLimit } from './secure-config';
 
 /**
  * Pure day-tag computation, extracted so it (and the instance-suffix
@@ -42,30 +43,69 @@ export function computeInstancePrefix(): string {
     : '';
 }
 
-/** Full rotated app-log filename for a given day tag, e.g. `app-2026-01-01-i0.log`. */
-export function computeAppLogFileName(date: Date = new Date()): string {
-  return `app-${computeDayTag(date)}${computeInstanceSuffix()}.log`;
+/**
+ * Full rotated app-log filename for a given day tag, e.g. `app-2026-01-01-i0.log`. `part` > 0
+ * is a size rotation of the same day (FR-32): `app-2026-01-01-i0.2.log`.
+ */
+export function computeAppLogFileName(
+  date: Date = new Date(),
+  part = 0,
+): string {
+  const partSuffix = part > 0 ? `.${part}` : '';
+  return `app-${computeDayTag(date)}${computeInstanceSuffix()}${partSuffix}.log`;
 }
 
-// Daily rotating file stream — works in ncc bundles unlike pino-roll transport workers
+function fileSize(file: string): number {
+  try {
+    return fs.statSync(file).size;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Daily rotating file stream — works in ncc bundles unlike pino-roll transport workers. Also
+ * rotates by size (FR-32): once the current file reaches `LOG_FILE_MAX_MB`, writing moves on to
+ * `app-<day>[-iN].<part>.log`, which the retention sweep counts like any other day log.
+ */
 class DailyRotateStream extends Writable {
   private dayTag = '';
+  private part = 0;
+  private bytes = 0;
   private fileStream: fs.WriteStream | null = null;
+  private readonly maxBytes = resolveLimit('LOG_FILE_MAX_MB') * 1024 * 1024;
 
   constructor(private readonly dir: string) {
     super();
     fs.mkdirSync(dir, { recursive: true });
   }
 
+  /** Opens the first part of the day (from `part`) that still has room. */
+  private open(date: Date): fs.WriteStream {
+    this.fileStream?.end();
+    for (;;) {
+      const file = path.join(this.dir, computeAppLogFileName(date, this.part));
+      this.bytes = fileSize(file);
+      if (this.bytes < this.maxBytes) {
+        const stream = fs.createWriteStream(file, { flags: 'a' });
+        this.fileStream = stream;
+        return stream;
+      }
+      this.part += 1;
+    }
+  }
+
   private getFileStream(): fs.WriteStream {
-    const tag = computeDayTag();
+    const now = new Date();
+    const tag = computeDayTag(now);
     if (tag !== this.dayTag || !this.fileStream) {
-      this.fileStream?.end();
       this.dayTag = tag;
-      this.fileStream = fs.createWriteStream(
-        path.join(this.dir, computeAppLogFileName()),
-        { flags: 'a' },
-      );
+      this.part = 0;
+      return this.open(now);
+    }
+    if (this.bytes >= this.maxBytes) {
+      this.part += 1;
+      return this.open(now);
     }
     return this.fileStream;
   }
@@ -75,7 +115,9 @@ class DailyRotateStream extends Writable {
     _enc: BufferEncoding,
     cb: (err?: Error | null) => void,
   ): void {
-    this.getFileStream().write(chunk, cb);
+    const stream = this.getFileStream();
+    this.bytes += chunk.length;
+    stream.write(chunk, cb);
   }
 }
 

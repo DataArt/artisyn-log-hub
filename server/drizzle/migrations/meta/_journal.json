@@ -708,6 +708,20 @@
       "when": 1792627560000,
       "tag": "0100_users_display_name",
       "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1792627620000,
+      "tag": "0101_public_deploy_hardening",
+      "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "7",
+      "when": 1792627680000,
+      "tag": "0102_drop_team_repo_consents_and_security_events",
+      "breakpoints": true
     }
   ]
 }

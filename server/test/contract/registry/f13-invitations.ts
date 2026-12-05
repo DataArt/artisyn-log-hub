@@ -288,14 +288,14 @@ export const f13Invitations: ContractFamily = {
       actor: 'admin',
       params: { teamId: '@T2.id' },
       body: { email: '@outsider.email' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F13-cancel-admin',
       route: 'DELETE /api/v1/teams/:teamId/invitations/:invId',
       actor: 'admin',
       params: { teamId: '@T2.id', invId: 2 },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
   ],
 };

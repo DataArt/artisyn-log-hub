@@ -87,7 +87,10 @@ export async function unlinkTeamRepo(owner: ScenarioUser, teamId: number, linkId
   expect(res.status(), `unlink ${linkId} from team ${teamId}`).toBe(204);
 }
 
-/** `DELETE /api/v1/teams/:teamId/repositories/:linkId` — removes the repository from the team. */
+/**
+ * `DELETE /api/v1/teams/:teamId/repositories/:linkId` — removes the repository from the team.
+ * Unlink-only since 2026-12-04 public-deploy-hardening FR-4: no member's data is deleted.
+ */
 export async function removeTeamRepo(owner: ScenarioUser, teamId: number, linkId: number) {
   const res = await owner.api.delete(`/api/v1/teams/${teamId}/repositories/${linkId}`);
   expect(res.status(), `remove ${linkId} from team ${teamId}`).toBe(204);

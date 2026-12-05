@@ -9,7 +9,7 @@ import { SchedulerRegistry } from '@nestjs/schedule';
 import { createHash } from 'crypto';
 import { eq, sql } from 'drizzle-orm';
 import * as fs from 'fs';
-import * as path from 'path';
+import { resolveStagingPath } from './staging-path';
 import { RebuildGovernor } from '../common/load-governor/rebuild-governor';
 import { NO_LOG_MARKER } from '../common/sql-logger';
 import { DRIZZLE } from '../database/database.constants';
@@ -190,12 +190,38 @@ export class UploadQueueSchedulerService
    */
   async reclaimExpiredLeases(): Promise<void> {
     const leaseTimeoutMs = this.getLeaseTimeoutMs();
-    await this.db.execute(
+    const maxAttempts = this.getMaxAttempts();
+    // FR-10: a lost lease counts as an attempt. A row whose processing keeps killing or
+    // stalling its worker (a poison upload) therefore reaches the attempt budget and is
+    // quarantined as `failed` — never claimed again — instead of looping forever. It is
+    // `error_kind = 'file'`: shown to the uploader as a warning, never sent back as a
+    // re-send request (which would only bring the same body back).
+    const reclaimed = await this.db.execute<{
+      id: number;
+      session_id: string;
+      log_type: string;
+      attempts: number;
+      status: string;
+    }>(
       sql`${sql.raw(NO_LOG_MARKER)}
-          UPDATE upload_queue SET status = 'pending', updated_at = now()
+          UPDATE upload_queue
+          SET attempts = attempts + 1,
+              status = (CASE WHEN attempts + 1 >= ${maxAttempts} THEN 'failed' ELSE 'pending' END)::upload_queue_status,
+              error_message = CASE WHEN attempts + 1 >= ${maxAttempts}
+                THEN 'quarantined: lease lost ' || (attempts + 1)::text || ' times'
+                ELSE error_message END,
+              error_kind = CASE WHEN attempts + 1 >= ${maxAttempts} THEN 'file' ELSE error_kind END,
+              updated_at = now()
           WHERE status = 'processing'
-            AND updated_at < now() - (${leaseTimeoutMs}::text || ' milliseconds')::interval`,
+            AND updated_at < now() - (${leaseTimeoutMs}::text || ' milliseconds')::interval
+          RETURNING id, session_id, log_type, attempts, status`,
     );
+    for (const row of reclaimed.rows) {
+      if (row.status !== 'failed') continue;
+      this.logger.error(
+        `Upload queue row quarantined after losing its lease ${row.attempts} times: id=${row.id} sessionId=${row.session_id} logType=${row.log_type}`,
+      );
+    }
   }
 
   /**
@@ -429,8 +455,9 @@ export class UploadQueueSchedulerService
   }
 
   private async processRow(row: UploadQueueRawRow): Promise<void> {
-    const stagingDir = this.uploadQueueService.resolveStagingDir();
-    let filePath = path.join(stagingDir, row.file_name);
+    // FR-9: the per-user staging path, or the legacy flat one for a file staged before it.
+    // Resolved inside the try below, so an invalid name fails the row instead of the tick.
+    let filePath: string;
     // Start of the *active* work on this row — the file read onwards. Everything
     // before it is setup, and the wait that preceded the claim is captured separately as
     // the queue latency (`finished_at - received_at`).
@@ -439,6 +466,10 @@ export class UploadQueueSchedulerService
     try {
       let rawBody: string;
       try {
+        filePath = await this.uploadQueueService.locateStagedFile(
+          row.user_id,
+          row.file_name,
+        );
         rawBody = await fs.promises.readFile(filePath, 'utf8');
       } catch (err) {
         // Self-heal a specific stale-pointer state (fixed at the source in
@@ -455,7 +486,10 @@ export class UploadQueueSchedulerService
           (err as NodeJS.ErrnoException).code === 'ENOENT' &&
           row.upload_id
         ) {
-          const rawFilePath = path.join(stagingDir, `${row.upload_id}.raw`);
+          const rawFilePath = await this.uploadQueueService.locateStagedFile(
+            row.user_id,
+            `${row.upload_id}.raw`,
+          );
           try {
             rawBody = await fs.promises.readFile(rawFilePath, 'utf8');
             this.logger.warn(
@@ -596,7 +630,7 @@ export class UploadQueueSchedulerService
       const classified = classifyUploadError(err);
       let message = classified.summary;
       if (classified.code === 'ENOENT') {
-        message += ` (${await this.diagnoseMissingFile(stagingDir, row)})`;
+        message += ` (${await this.diagnoseMissingFile(row)})`;
       }
       const attempt = Number(row.attempts ?? 0) + 1;
       const maxAttempts = this.getMaxAttempts();
@@ -823,12 +857,17 @@ export class UploadQueueSchedulerService
    * to diagnose a stale-pointer race like the one `reassembleChunks()` used
    * to have, without needing shell access to the container.
    */
-  private async diagnoseMissingFile(
-    stagingDir: string,
-    row: UploadQueueRawRow,
-  ): Promise<string> {
+  private async diagnoseMissingFile(row: UploadQueueRawRow): Promise<string> {
     try {
-      const entries = await fs.promises.readdir(stagingDir);
+      // FR-9: the row's per-user staging dir and the legacy flat dir.
+      const entries: string[] = [];
+      for (const owner of [row.user_id, null]) {
+        const dir = resolveStagingPath(
+          this.uploadQueueService.resolveStagingDir(),
+          owner,
+        );
+        entries.push(...(await fs.promises.readdir(dir).catch(() => [])));
+      }
       const prefix = row.upload_id ?? row.session_id;
       const matches = entries.filter((entry) => entry.startsWith(prefix));
       return matches.length > 0

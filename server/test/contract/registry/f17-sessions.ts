@@ -453,7 +453,7 @@ const TAG_ROWS: ContractCase[] = [
     route: 'GET /api/v1/repositories/:repoId/session-tags/values',
     actor: 'outsider',
     params: { repoId: '@R1.id' },
-    expect: { status: 403 },
+    expect: { status: 404 },
   },
   {
     // The admin role grants no session data.
@@ -461,7 +461,7 @@ const TAG_ROWS: ContractCase[] = [
     route: 'GET /api/v1/repositories/:repoId/session-tags/values',
     actor: 'admin',
     params: { repoId: '@R1.id' },
-    expect: { status: 403 },
+    expect: { status: 404 },
   },
   {
     // Every list row carries its root's deduped tags.
@@ -822,7 +822,7 @@ export const f17Sessions: ContractFamily = {
       route: 'GET /api/v1/repositories/:repoId/sessions',
       actor: 'member',
       params: { repoId: '@R1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F17-list-outsider',
@@ -830,7 +830,7 @@ export const f17Sessions: ContractFamily = {
       actor: 'outsider',
       params: { repoId: '@R1.id' },
       query: { teamId: '@T1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // otelReason= (2026-10-30 otel-shared-receiver): in R1 only s02 (no OTEL data, reported
@@ -931,7 +931,7 @@ export const f17Sessions: ContractFamily = {
       actor: 'outsider',
       params: { repoId: '@R1.id' },
       query: MONTH,
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // attribute key -> [{value, sessionCount}] over the listed sessions with stored values.
@@ -981,7 +981,7 @@ export const f17Sessions: ContractFamily = {
       route: 'GET /api/v1/repositories/:repoId/sessions/:sessionId/contexts',
       actor: 'outsider',
       params: { repoId: '@R1.id', sessionId: '@s01.sessionId' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // `main` is the session's log bodies, element for element: the artisyn log, then claude.
@@ -1052,7 +1052,7 @@ export const f17Sessions: ContractFamily = {
       route: 'GET /api/v1/repositories/:repoId/sessions/:sessionId/logs',
       actor: 'outsider',
       params: { repoId: '@R1.id', sessionId: '@s04.sessionId' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // DD-12: s04 is bound to the seeded harness_snapshots row, and the response's
@@ -1179,7 +1179,7 @@ export const f17Sessions: ContractFamily = {
       route: 'GET /api/v1/repositories/:repoId/sessions/:sessionId/logs/delta',
       actor: 'outsider',
       params: { repoId: '@R1.id', sessionId: '@s04.sessionId' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // DD-4: an undecodable cursor is treated as empty — a full snapshot, never a 400.
@@ -1274,7 +1274,7 @@ export const f17Sessions: ContractFamily = {
       route: 'GET /api/v1/repositories/:repoId/sessions/:sessionId/logs/parts',
       actor: 'outsider',
       params: { repoId: '@R1.id', sessionId: '@s04.sessionId' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // The manifest shares `/logs`' 422 for a root claude log whose body is NULL — a branch no
@@ -1416,7 +1416,7 @@ export const f17Sessions: ContractFamily = {
         partSessionId: '@s04.sessionId',
         logType: 'claude',
       },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F17-export-scope',
@@ -1495,7 +1495,7 @@ export const f17Sessions: ContractFamily = {
       actor: 'outsider',
       params: { repoId: '@R1.id', sessionId: '@s01.sessionId' },
       body: { favorite: true },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // The admin role grants no data access (2026-10-21-private-repo-visibility). Personal route (R1 owner's, R3 outsider's) and team route (not a T1 member).
@@ -1503,14 +1503,14 @@ export const f17Sessions: ContractFamily = {
       route: 'GET /api/v1/repositories/:repoId/sessions',
       actor: 'admin',
       params: { repoId: '@R1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F17-list-admin-r3',
       route: 'GET /api/v1/repositories/:repoId/sessions',
       actor: 'admin',
       params: { repoId: '@R3.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F17-list-admin-team',
@@ -1518,21 +1518,21 @@ export const f17Sessions: ContractFamily = {
       actor: 'admin',
       params: { repoId: '@R1.id' },
       query: { teamId: '@T1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F17-branches-admin',
       route: 'GET /api/v1/repositories/:repoId/sessions/branches',
       actor: 'admin',
       params: { repoId: '@R1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F17-session-logs-admin',
       route: 'GET /api/v1/repositories/:repoId/sessions/:sessionId/logs',
       actor: 'admin',
       params: { repoId: '@R1.id', sessionId: '@s04.sessionId' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F17-session-logs-admin-team',
@@ -1540,7 +1540,7 @@ export const f17Sessions: ContractFamily = {
       actor: 'admin',
       params: { repoId: '@R1.id', sessionId: '@s04.sessionId' },
       query: { teamId: '@T1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F17-export-scope-admin',
@@ -1548,7 +1548,7 @@ export const f17Sessions: ContractFamily = {
       actor: 'admin',
       params: { repoId: '@R1.id' },
       query: { from: '2026-01-01', to: '2026-01-31' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F17-export-scope-admin-team',
@@ -1556,7 +1556,7 @@ export const f17Sessions: ContractFamily = {
       actor: 'admin',
       params: { repoId: '@R1.id' },
       query: { teamId: '@T1.id', from: '2026-01-01', to: '2026-01-31' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
   ],
 };

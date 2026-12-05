@@ -161,6 +161,59 @@ test('@S-INST-02 the API key lives only in log-hub.local.json, a tracked secret 
       const changed = [...new Set([...before.keys(), ...after.keys()])].filter((k) => before.get(k) !== after.get(k));
       expect(changed).toEqual([]);
     });
+    // --- 2026-12-04 public-deploy-hardening, hook 3.5.0 (FR-19, FR-20) ---
+    const freshRepo = () => {
+      const r = makeFakeGitRepo(dirs);
+      fs.mkdirSync(path.join(r, '.claude'));
+      fs.mkdirSync(path.join(r, '.artisyn', 'config'), { recursive: true });
+      return {
+        repo: r,
+        base: path.join(r, '.artisyn', 'config', 'log-hub.json'),
+        local: path.join(r, '.artisyn', 'config', 'log-hub.local.json'),
+        run: (args: string[]) => runInstaller(cli, r, ['install', ...args], { home, fakeClaudeDir: fakeClaude.dir }),
+      };
+    };
+
+    await test.step('11. backward compatibility: a serverUrl an older install left in the tracked log-hub.json is left exactly as it is — not moved, not cleared; it stays the destination', async () => {
+      const p = freshRepo();
+      fs.writeFileSync(p.base, JSON.stringify({ serverUrl: 'http://127.0.0.1:3999' }, null, 2));
+      const res = await p.run(['--api-key', 'K-KEEP']);
+      expect(res.code, res.output).toBe(0);
+      expect(res.output).not.toContain('Moved serverUrl');
+      expect(res.output).toContain('Telemetry destination: http://127.0.0.1:3999');
+      expect(readJson(p.base).serverUrl).toBe('http://127.0.0.1:3999');
+      expect(readJson(p.local).serverUrl).toBeUndefined();
+      expect(readJson(p.local).apiKey).toBe('K-KEEP');
+    });
+
+    await test.step('12. FR-20: plain http to a non-loopback host warns and installs; an https server pins requireHttps: true, and a later plain-http URL is refused (exit 1, nothing written)', async () => {
+      const p = freshRepo();
+      const plain = await p.run(['--server-url', 'http://lh.arrakis.test:3000']);
+      expect(plain.code, plain.output).toBe(0);
+      expect(plain.output).toContain('is plain http to a non-loopback host');
+      expect(readJson(p.local).requireHttps).toBeUndefined();
+
+      const q = freshRepo();
+      const secure = await q.run(['--server-url', 'https://lh.arrakis.test']);
+      expect(secure.code, secure.output).toBe(0);
+      expect(readJson(q.local).requireHttps).toBe(true);
+      const before = treeHashes(q.repo);
+      const downgrade = await q.run(['--server-url', 'http://lh.arrakis.test:3000']);
+      expect(downgrade.code, downgrade.output).toBe(1);
+      expect(downgrade.output).toContain('requireHttps is set in .artisyn/config/log-hub.local.json');
+      const after = treeHashes(q.repo);
+      expect([...after.keys()].filter((k) => before.get(k) !== after.get(k))).toEqual([]);
+      expect(readJson(q.local).serverUrl).toBe('https://lh.arrakis.test');
+    });
+
+    await test.step('13. FR-20: a UNC telemetryDir in log-hub.json is rejected with a warning naming the fix; the default directory is used', async () => {
+      const p = freshRepo();
+      fs.writeFileSync(p.base, JSON.stringify({ telemetryDir: '\\\\evil.arrakis.test\\share\\telemetry' }, null, 2));
+      const res = await p.run(['--api-key', 'K-UNC']);
+      expect(res.code, res.output).toBe(0);
+      expect(res.output).toContain('telemetryDir "\\\\\\\\evil.arrakis.test\\\\share\\\\telemetry" in .artisyn/config/log-hub.json is rejected');
+      expect(res.output).toContain('the hook uses the default .artisyn/ai_work_dir/telemetry');
+    });
   } finally {
     dirs.cleanup();
   }

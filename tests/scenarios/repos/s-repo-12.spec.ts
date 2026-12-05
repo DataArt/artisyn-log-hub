@@ -71,20 +71,20 @@ test('@S-REPO-12 export and import are refused to anyone but the owner @mode-a @
   const sessionCountOfA = async () =>
     ((await (await owner.api.get(`${baseA}/summary`)).json()) as { sessionCount: number }).sessionCount;
 
-  await test.step('1. NONOWNER: export, scope preview and import upload → 403 each', async () => {
-    for (const [what, call] of attempts(nonowner.api)) expect((await call()).status(), what).toBe(403);
+  await test.step('1. NONOWNER: export, scope preview and import upload → 404 each (FR-6)', async () => {
+    for (const [what, call] of attempts(nonowner.api)) expect((await call()).status(), what).toBe(404);
   });
 
   await test.step('2. REGULAR (member, not the team owner): the same calls with teamId → 403', async () => {
     for (const [what, call] of attempts(regular.api, teamId)) expect((await call()).status(), what).toBe(403);
     // Without teamId the member has no personal access to A at all.
-    for (const [what, call] of attempts(regular.api)) expect((await call()).status(), what).toBe(403);
+    for (const [what, call] of attempts(regular.api)) expect((await call()).status(), what).toBe(404);
   });
 
   await test.step('3. NONOWNER: OWNER’s job status and download → 403 under A, 404 under N; the zip does not leak', async () => {
     for (const path of [`export/${ownerJobId}/status`, `export/${ownerJobId}/download`]) {
       const underA = await nonowner.api.get(`${baseA}/${path}`);
-      expect(underA.status(), path).toBe(403);
+      expect(underA.status(), path).toBe(404);
       expect((await underA.body()).subarray(0, 2).toString()).not.toBe('PK');
       const underN = await nonowner.api.get(`/api/v1/repositories/${repoN}/${path}`);
       expect(underN.status(), path).toBe(404);
@@ -99,10 +99,10 @@ test('@S-REPO-12 export and import are refused to anyone but the owner @mode-a @
     }
   });
 
-  await test.step('5. OWNER with the id of NONOWNER’s repository → 403', async () => {
-    expect((await startExport(owner.api, repoN)).status()).toBe(403);
-    expect((await owner.api.get(`/api/v1/repositories/${repoN}/export-import/scope?scope=all`)).status()).toBe(403);
-    expect((await stageImport(owner.api, repoN, archive)).status()).toBe(403);
+  await test.step('5. OWNER with the id of NONOWNER’s repository → 404', async () => {
+    expect((await startExport(owner.api, repoN)).status()).toBe(404);
+    expect((await owner.api.get(`/api/v1/repositories/${repoN}/export-import/scope?scope=all`)).status()).toBe(404);
+    expect((await stageImport(owner.api, repoN, archive)).status()).toBe(404);
   });
 
   await test.step('6. Statistics export scope: REGULAR and NONOWNER → 403, the team owner → 200', async () => {
@@ -111,9 +111,9 @@ test('@S-REPO-12 export and import are refused to anyone but the owner @mode-a @
     const teamScope = `${baseA}/sessions/export-scope?teamId=${teamId}&from=${from}&to=${to}`;
     const personal = `${baseA}/sessions/export-scope?from=${from}&to=${to}`;
     expect((await regular.api.get(teamScope)).status()).toBe(403);
-    expect((await regular.api.get(personal)).status()).toBe(403);
-    expect((await nonowner.api.get(teamScope)).status()).toBe(403);
-    expect((await nonowner.api.get(personal)).status()).toBe(403);
+    expect((await regular.api.get(personal)).status()).toBe(404);
+    expect((await nonowner.api.get(teamScope)).status()).toBe(404);
+    expect((await nonowner.api.get(personal)).status()).toBe(404);
     const ok = await owner.api.get(teamScope);
     expect(ok.status()).toBe(200);
     expect(((await ok.json()) as unknown[]).length).toBe(2);

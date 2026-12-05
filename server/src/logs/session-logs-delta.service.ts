@@ -9,6 +9,7 @@ import type {
   SessionLogsDeltaReload,
   SubagentStatsRow,
 } from './dto/session-logs-delta.dto';
+import { stripArtisynBodyText } from './harness-viewer-projection';
 import { subagentOtelCostSql } from './otel-cost.sql';
 import { readOtelStateRow } from './otel/otel-facts-read.sql';
 import { computeOtelLiveness } from './otel/otel-facts.reader';
@@ -383,10 +384,22 @@ export class SessionLogsDeltaService {
    * cursor`). Every `lines` / `logs` value is the raw slice text from Postgres, never parsed;
    * entry metadata is `JSON.stringify`-ed in the former key order. A row that no longer extends
    * the length the plan was made from throws — after the first byte, so the caller aborts.
+   *
+   * `stripPersonal` (FR-23, a viewer who is not the session owner): the root artisyn slice goes
+   * through `stripArtisynBodyText`. The cursor fingerprints are computed from the stored rows,
+   * never from the text sent, so the projection does not disturb them.
    */
-  async writeDelta(res: Response, plan: DeltaStreamPlan): Promise<void> {
+  async writeDelta(
+    res: Response,
+    plan: DeltaStreamPlan,
+    stripPersonal = false,
+  ): Promise<void> {
     await writeChunk(res, '{"reload":false,"rootArtisynLines":');
-    await this.writeSlice(res, plan.rootArtisyn);
+    await this.writeSlice(
+      res,
+      plan.rootArtisyn,
+      stripPersonal ? stripArtisynBodyText : undefined,
+    );
     await writeChunk(res, ',"rootClaudeLines":');
     await this.writeSlice(res, plan.rootClaude);
     await writeChunk(res, ',"subagentAppends":[');
@@ -424,6 +437,7 @@ export class SessionLogsDeltaService {
   private async writeSlice(
     res: Response,
     slice: SliceTextRequest | null,
+    project?: (text: string) => string,
   ): Promise<void> {
     if (slice === null || slice.len <= slice.prevN) {
       await writeChunk(res, '[]');
@@ -433,7 +447,7 @@ export class SessionLogsDeltaService {
     if (text === null) {
       throw new Error('Session log row changed while the delta was streamed');
     }
-    await writeChunk(res, text);
+    await writeChunk(res, project ? project(text) : text);
   }
 
   /** Step (b). */

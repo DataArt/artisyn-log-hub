@@ -46,6 +46,8 @@ export const MODES: Readonly<Record<StandMode, ModeSpec>> = {
 export const MODE_E_IDENTITY_PROVIDER = 'DataArt';
 /** Mode E: ALLOWED_EMAIL_DOMAINS — the scenario domain only, so another domain is refused (AC11). */
 export const MODE_E_ALLOWED_EMAIL_DOMAINS = 'arrakis.test';
+/** Mode E: COGNITO_ALLOWED_PROVIDERS — the configured provider plus a second federated one (FR-34). */
+export const MODE_E_ALLOWED_PROVIDERS = [MODE_E_IDENTITY_PROVIDER, 'Partner'] as const;
 
 /** Fast-tick env (DD C4): schedulers tick in milliseconds, nothing reaches the network. */
 export const FAST_TICK_ENV: Readonly<Record<string, string>> = {
@@ -70,6 +72,9 @@ export const FAST_TICK_ENV: Readonly<Record<string, string>> = {
  */
 export const SUITE_LIMITS_ENV: Readonly<Record<string, string>> = {
   AUTH_RATE_LIMIT_POINTS: '1000',
+  // FR-29 failed-key throttle (default 30 per source per 10 min): every scenario's wrong, revoked
+  // and expired keys come from 127.0.0.1 too. Still low enough for a burst step to reach it.
+  API_KEY_FAIL_LIMIT: '1000',
 };
 
 /** Neutral identity domain for every scenario user and address (DD 2). */
@@ -202,6 +207,11 @@ export function standEnv(input: StandEnvInput): Record<string, string> {
   // Mode C caps the session part cache at 1 MB (DD-14), so S-SESS-03 can drive the size cap;
   // mode A keeps the 1 GB default so its cache-hit steps are never disturbed by eviction.
   if (input.mode === 'c') env.SESSION_PART_CACHE_MAX_MB = '1';
+  // FR-35: the stand trusts its own loopback as a proxy, so a request that says
+  // `X-Forwarded-Proto: https` is a Secure request and gets the `__Host-loghub.sid` cookie
+  // (S-PLAT-01 step 8). Every other request — the browser, the hook — sends no such header and
+  // keeps the plain-http `connect.sid`, as before.
+  if (input.mode === 'a' || input.mode === 'c') env.TRUST_PROXY = 'loopback';
   // Mode D (strict-managed) shares mode B's production + SMTP env; its ADMIN_CONTACT_EMAIL is the
   // bootstrap admin the stand creates and emails on its first start.
   if (input.mode === 'b' || input.mode === 'd') {
@@ -239,6 +249,11 @@ export function standEnv(input: StandEnvInput): Record<string, string> {
     env.COGNITO_REDIRECT_URI = `${base}/api/v1/auth/cognito/callback`;
     env.COGNITO_LOGOUT_URI = `${base}/`;
     env.COGNITO_IDENTITY_PROVIDER = MODE_E_IDENTITY_PROVIDER;
+    // FR-34 (2026-12-04 public-deploy-hardening): only the two federated providers sign in, and
+    // Partner may only vouch for partner.test — a Partner user with an arrakis.test address is
+    // refused, while a DataArt user still meets ALLOWED_EMAIL_DOMAINS first (S-AUTH-10 step 12).
+    env.COGNITO_ALLOWED_PROVIDERS = MODE_E_ALLOWED_PROVIDERS.join(',');
+    env.COGNITO_PROVIDER_EMAIL_DOMAINS = 'Partner:partner.test';
   }
   return env;
 }

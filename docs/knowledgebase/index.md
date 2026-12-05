@@ -27,17 +27,17 @@ article itself holds the details. Keep new lines to one or two sentences.
 
 ## Server and API
 
-* [Server HTTP API map](server-endpoint-map.md) - Read before adding or changing an HTTP route: guards legend, access rules (admin grants no session-data access), error / body-limit / security-header conventions, hook-route backward compatibility, a controller index and the routes with non-obvious behaviour. Not a route list — grep the controllers
+* [Server HTTP API map](server-endpoint-map.md) - Read before adding or changing an HTTP route: guards legend, access rules (admin grants no session-data access, team reads only current members' rows, 404 for not-yours), error / body-limit / ingest-order / no-store / security-header conventions, hook-route backward compatibility, a controller index and the routes with non-obvious behaviour. Not a route list — grep the controllers
 * [Twins Registry and Cross-Cutting Rules](twins-and-cross-cutting-rules.md) - Read before changing any constant, regex or rule that may also exist in another package (server / client / hook / installer), and before adding an env var, a lazy chunk, an installer-written setting, a background job or a Workflow status rule
 * [Server Conventions](server-conventions.md) - Read before writing server code: gotchas (Drizzle array binding → `malformed array literal`, never read transcripts in list/analytics endpoints), DB query patterns, Argon2id hashing, perf-test framework, pino logging
-* [Server Log Subsystem](log-subsystem.md) - Read before touching the server's own operational logs (not session telemetry): pino loggers, rotation, hourly retention sweep, logs lost on container recreate
-* [Upload Queue](upload-queue.md) - Read before touching `POST /api/v2/logs` / `POST /api/v2/logs/append` ingest or adding any background job/queue (the house `SKIP LOCKED` + lease pattern): staging, claim, 900 KB chunks, malformed-line tolerance, append rows (`start_line`, `upload-full`), worker stats, admin Upload Queue tab
+* [Server Log Subsystem](log-subsystem.md) - Read before touching the server's own operational logs (not session telemetry): pino loggers, daily + `LOG_FILE_MAX_MB` size rotation, log-safe URLs and aggregated anonymous 401/404 lines, hourly retention sweep, where logs live in the container
+* [Upload Queue](upload-queue.md) - Read before touching `POST /api/v2/logs` / `POST /api/v2/logs/append` ingest or adding any background job/queue (the house `SKIP LOCKED` + lease pattern): request-path guards (key before body, bounded inflate, 400/413/415/429), per-user contained staging, claim, lost-lease quarantine, 900 KB chunks, malformed-line tolerance, append rows (`start_line`, `upload-full`), worker stats, admin Upload Queue tab
 * [Session Log Part Disk Cache](session-part-cache.md) - Read before touching the parts route's disk cache (`server/src/logs/part-cache/`, `SESSION_PART_CACHE_*`): hit/miss read path, fill, TTL and size-cap sweep, removal with deleted data, `partCache` on admin/system and the Part cache card
 * [Repository Identity](repo-identity.md) - Read before touching how `repositories.repo_url` is derived: URL normalisation, local `<email>/<path>` identities, team add-repo mapping, the startup merge
 * [Session Data Retention](data-retention.md) - Read before touching the session purge job (`SESSION_RETENTION_*` env vars, eligibility, audit) or the hook-side OTEL file prune
 * [Session Export, Import and Statistics Export](session-export-import.md) - Read before touching repository export/import or the statistics export: zip format, `export_import_jobs`, import validation and merge
 * [System Info & Cluster](system-info-and-cluster.md) - Read before touching `server/src/cluster/` (worker launch, `CLUSTER_MODE`), the System Info API/tab or the `ai-tool-versions` scheduler
-* [Static Asset Serving](static-asset-serving.md) - Read before touching how the built SPA or server static files are served: the three `static-dir.ts` runtime layouts (installer 404 trap), brotli/gzip precompression, `Accept-Encoding` negotiation, `/assets/` cache policy, gzip of large `/api` JSON answers (`json-gzip.ts`)
+* [Static Asset Serving](static-asset-serving.md) - Read before touching how the built SPA or server static files are served: the three `static-dir.ts` runtime layouts (installer 404 trap), brotli/gzip precompression, `Accept-Encoding` negotiation, `/assets/` cache policy, gzip of large `/api` JSON answers (`json-gzip.ts`), the server never writing into the served static dir at runtime
 * [Repo-Local Packages](repo-local-packages.md) - Read before touching `packages/` (`@loghub/pricing`, `@loghub/bash-view`, `@loghub/recommendations`) or sharing code between server and client: linking, alias, Docker, package rules
 
 ## Database
@@ -74,9 +74,9 @@ article itself holds the details. Keep new lines to one or two sentences.
 
 ## Auth and accounts
 
-* [Authorization and Authentication](authorization-and-authentificaiton.md) - Read before touching auth or any data-access check: the admin role grants no session-data access, the six `AUTH_MODE`s (incl. strict-managed admin-provisioned accounts, bootstrap admin, email limiter, and cognito-oauth AWS Cognito sign-in with its `ADMIN_CONTACT_EMAIL` bootstrap and `users.display_name`), startup validation, rate limits, route gating, Mode 1's local-caller gate, team access modes and roles
+* [Authorization and Authentication](authorization-and-authentificaiton.md) - Read before touching auth or any data-access check: the admin role grants no session-data access, the six `AUTH_MODE`s (incl. strict-managed admin-provisioned accounts, bootstrap admin, email limiter, and cognito-oauth AWS Cognito sign-in with its `ADMIN_CONTACT_EMAIL` bootstrap and `users.display_name`), startup validation, rate limits, route gating, Mode 1's local-caller gate, team access modes and roles, team reads limited to current members' repository rows (404 for not-yours), Cognito subject binding and provider policy, session cookie name, user disable, API-key format 2 and failed-key throttle, logged security events
 * [User Account Flows](user-account-flows.md) - Read before touching invites, signup, password reset, strict-managed set-password links (admin create / resend, bootstrap), admin reset link / email rename, the data-collection consent or the new-user nudge
-* [Deployment Auth Mode](deployment-auth-mode.md) - Read before changing a deployed instance's auth: why Mode 4 never falls back, how `AZURE_*` and other env vars reach the container, verifying the live mode
+* [Deployment Auth Mode](deployment-auth-mode.md) - Read before changing a deployed instance's auth: why Mode 4 never falls back, how `AZURE_*` and other env vars reach the container, the public AWS topology decisions (one ECS task, task-local storage, how `TRUST_PROXY` is measured) and the link to the must-have settings, verifying the live mode
 
 ## Build, CI, release and dev environment
 
@@ -97,6 +97,7 @@ article itself holds the details. Keep new lines to one or two sentences.
 * [Work Time](algorithms/work-time.md) - Read before touching session work-time (idle gaps) in `claude-extractor.ts` or its hook twin
 * [Advisor Evidence](algorithms/advisor-evidence.md) - Read before touching the hook's `advisor-evidence.js` (per-call price, cache rebuilds, cost per prompt, queued prompts) or what the Turn-End Cost Advisor is shown
 * [Upload Error Classify](algorithms/upload-error-classify.md) - Read before touching how ingest errors are classified (`upload-error.ts`)
+* [Secure Config Gate](algorithms/secure-config-gate.md) - Read before touching `REQUIRE_SECURE_CONFIG` (public mode), its startup refusals (`secure-config-gate.ts`) or any hardening limit resolved by `resolveLimit` in `common/secure-config.ts`
 * [Password Policy](algorithms/password-policy.md) - Read before touching `PASSWORD_POLICY` (`any` / `mid` / `long`), its limits and where it is enforced
 * [Anthropic Pricing Page Parse](algorithms/anthropic-pricing-parse.md) - Read before touching `parseAnthropicPricing` (model table, web-search price, prompt-length tiers)
 * [Harness Snapshot](algorithms/harness-snapshot.md) - Read before touching the hook's harness catalog build or its `snapshotId` hash

@@ -10,35 +10,48 @@ import {
 import { ConfigService } from '@nestjs/config';
 import type { Request, Response } from 'express';
 import { maskEmail } from '../../common/mask-email';
+import { logSecurityEvent } from '../../common/security-event-log';
 import { UsersService } from '../../users/users.service';
+import { clientIp } from '../client-ip';
 import {
   isEmailDomainAllowed,
   parseAllowedEmailDomains,
 } from '../config/allowed-email-domains';
 import { AllowedAuthModes, AuthModeGuard } from '../guards/auth-mode.guard';
-import { CognitoAuthService, CognitoSignInError } from './cognito-auth.service';
 import {
-  extractCognitoDisplayName,
-  extractCognitoEmail,
-} from './cognito-claims';
-
-/** Session keys of one pending sign-in; each is single-use (deleted on callback). */
-const SESSION_STATE = 'cognitoState';
-const SESSION_NONCE = 'cognitoNonce';
-const SESSION_VERIFIER = 'cognitoCodeVerifier';
+  CognitoAuthService,
+  CognitoSignInError,
+  type CognitoErrorCode,
+  type CognitoVerifiedIdentity,
+} from './cognito-auth.service';
+import { extractCognitoDisplayName } from './cognito-claims';
+import { oauthErrorForLog } from './cognito-policy';
+import {
+  clearCognitoTxCookie,
+  readCognitoTx,
+  setCognitoTxCookie,
+} from './cognito-tx-cookie';
 
 /**
- * The coarse reason a failed sign-in shows on the login page
- * (`/#/login?oauthError=<code>`); the detail goes to the server log only.
- * `email` and `domain` get their own text, the rest a generic message.
+ * The secret the `lh_cognito_tx` MAC is keyed on. `initializeDatabase()` has resolved
+ * `SESSION_SECRET` before the app exists (see `requireSessionSecret` in `app.module.ts`, which
+ * also gives test apps their fallback), so it is read at call time.
  */
-type CognitoErrorCode = 'state' | 'token' | 'email' | 'domain' | 'provider';
+function txSecret(): string {
+  const secret = process.env.SESSION_SECRET;
+  if (!secret) throw new Error('SESSION_SECRET is not set');
+  return secret;
+}
 
 /**
  * `AUTH_MODE=cognito-oauth` — sign-in through an AWS Cognito user pool
  * (OIDC authorization code + PKCE). Both routes are public and answer 404 in
  * every other mode. The registered Cognito callback URL is
  * `<base>/api/v1/auth/cognito/callback`.
+ *
+ * The pending sign-in lives in the signed `lh_cognito_tx` cookie (FR-30), so
+ * the start route writes nothing to the DB; the session is created only by
+ * `req.logIn` on a successful callback.
  */
 @Controller('api/v1/auth/cognito')
 export class CognitoController {
@@ -50,31 +63,15 @@ export class CognitoController {
     private readonly configService: ConfigService,
   ) {}
 
-  /** Starts a sign-in: stores state/nonce/PKCE verifier, 302 to the Cognito authorize endpoint. */
+  /** Starts a sign-in: signs state/nonce/PKCE verifier into `lh_cognito_tx`, 302 to the Cognito authorize endpoint. */
   @Get()
   @AllowedAuthModes('cognito-oauth')
   @UseGuards(AuthModeGuard)
   start(@Req() req: Request, @Res() res: Response): void {
     const { url, state, nonce, codeVerifier } =
       this.cognitoAuthService.startSignIn();
-    const session = req.session as unknown as Record<string, unknown>;
-    session[SESSION_STATE] = state;
-    session[SESSION_NONCE] = nonce;
-    session[SESSION_VERIFIER] = codeVerifier;
-    // Save before redirecting: express-session flushes a redirect's headers
-    // before its store write completes, so a provider that answers at once
-    // (an existing SSO session, the scenario mock) could bring the callback
-    // back first and find no state in the session.
-    req.session.save((err?: unknown) => {
-      if (err) {
-        this.logger.warn(
-          `Cognito sign-in failed (provider): session not saved: ${(err as Error).message}`,
-        );
-        res.redirect('/#/login?oauthError=provider');
-        return;
-      }
-      res.redirect(url);
-    });
+    setCognitoTxCookie(req, res, { state, nonce, codeVerifier }, txSecret());
+    res.redirect(url);
   }
 
   @Get('callback')
@@ -87,59 +84,61 @@ export class CognitoController {
     @Query('state') state?: string,
     @Query('error') error?: string,
   ): Promise<void> {
-    const session = req.session as unknown as Record<string, unknown>;
-    const expectedState = session[SESSION_STATE];
-    const expectedNonce = session[SESSION_NONCE];
-    const codeVerifier = session[SESSION_VERIFIER];
-    delete session[SESSION_STATE];
-    delete session[SESSION_NONCE];
-    delete session[SESSION_VERIFIER];
+    // Single use whatever the outcome; a missing, forged or expired cookie reads as null.
+    const tx = readCognitoTx(req, txSecret());
+    clearCognitoTxCookie(req, res);
 
     const fail = (reason: CognitoErrorCode, detail: string): void => {
       this.logger.warn(`Cognito sign-in failed (${reason}): ${detail}`);
       res.redirect(`/#/login?oauthError=${reason}`);
     };
 
-    if (error) {
-      // Only the OAuth error code: error_description is provider free text.
-      return fail('provider', `authorize endpoint returned error=${error}`);
+    if (error !== undefined) {
+      // Only an allow-listed OAuth error code (else `other`): the value and
+      // error_description are attacker- or provider-chosen text.
+      return fail(
+        'provider',
+        `authorize endpoint returned error=${oauthErrorForLog(error)}`,
+      );
     }
     if (
+      tx === null ||
       typeof code !== 'string' ||
       code === '' ||
       typeof state !== 'string' ||
-      typeof expectedState !== 'string' ||
-      state !== expectedState ||
-      typeof expectedNonce !== 'string' ||
-      typeof codeVerifier !== 'string'
+      state !== tx.state
     ) {
-      return fail('state', 'missing code, or state not matching this session');
+      return fail(
+        'state',
+        tx === null
+          ? 'missing, expired or forged lh_cognito_tx cookie'
+          : 'missing code, or state not matching this sign-in',
+      );
     }
 
-    let claims: Record<string, unknown>;
+    let identity: CognitoVerifiedIdentity;
     try {
-      claims = await this.cognitoAuthService.verifiedClaimsForCode(
+      identity = await this.cognitoAuthService.verifiedClaimsForCode(
         code,
-        codeVerifier,
-        expectedNonce,
+        tx.codeVerifier,
+        tx.nonce,
       );
     } catch (err) {
       if (err instanceof CognitoSignInError) {
-        return fail('token', err.message);
+        if (err.providerRefusal) {
+          logSecurityEvent({
+            kind: 'cognito_provider_refused',
+            ip: clientIp(req),
+            detail: { ...err.providerRefusal },
+          });
+        }
+        return fail(err.reason, err.message);
       }
       this.logger.error('Cognito token exchange failed', err as Error);
       return fail('token', 'unexpected error during token exchange');
     }
 
-    const settings = this.cognitoAuthService.settings();
-    const email = extractCognitoEmail(claims, settings.emailClaim);
-    if (email === null) {
-      return fail(
-        'email',
-        `ID token has no usable ${settings.emailClaim} or email claim`,
-      );
-    }
-
+    const { claims, email, issuer, subject, provider } = identity;
     const allowedDomains = parseAllowedEmailDomains(
       this.configService.get<string>('ALLOWED_EMAIL_DOMAINS'),
     );
@@ -147,7 +146,29 @@ export class CognitoController {
       return fail('domain', `email domain not allowed: ${maskEmail(email)}`);
     }
 
-    const user = await this.usersService.findOrCreateAutoProvisioned(email);
+    const binding = await this.usersService.findOrBindIdpUser(
+      email,
+      issuer,
+      subject,
+    );
+    if (binding.kind === 'mismatch') {
+      logSecurityEvent({
+        kind: 'cognito_subject_mismatch',
+        targetUserId: binding.user.id,
+        ip: clientIp(req),
+        detail: { email, issuer, subject, provider },
+      });
+      return fail(
+        'subject',
+        `account ${maskEmail(email)} is bound to another identity`,
+      );
+    }
+    const { user } = binding;
+    if (user.disabledAt !== null) {
+      // FR-13: an admin disabled this account; its data is kept, sign-in is refused.
+      return fail('disabled', `account id=${user.id} is disabled`);
+    }
+
     const displayName = extractCognitoDisplayName(claims);
     if (displayName !== '' && displayName !== user.displayName) {
       await this.usersService.updateDisplayName(user.id, displayName);

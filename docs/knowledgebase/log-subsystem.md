@@ -1,11 +1,11 @@
 ---
 type: "Reference"
 title: "Server Log Subsystem"
-description: "The server's own operational logging (not telemetry/session logs): pino app and SQL loggers, daily file rotation, hourly retention sweep (days + size cap), the Admin Panel Error Logs tab and Logs Archive download."
+description: "The server's own operational logging (not telemetry/session logs): pino app and SQL loggers, daily and size-based file rotation, log-safe URL text and aggregated anonymous 401/404 lines, hourly retention sweep (days + size cap), the Admin Panel Error Logs tab and Logs Archive download."
 tags:
   - server
   - logging
-generated: { by: "human:denistsyplakov", at: "2026-11-04T00:00:00+04:00" }
+generated: { by: "ai:claude", at: "2026-12-05T02:00:00+04:00" }
 ---
 
 # Server Log Subsystem
@@ -34,7 +34,22 @@ query still fires regardless of the marker (`isNoLogQuery()` checks it only in t
 
 **Rotation:** a custom `DailyRotateStream`-style `Writable` (not `pino-roll` — its transport
 workers don't run inside `ncc` bundles) opens a new file once the calendar day changes
-(`computeDayTag()`). The app logger also multistreams to `pino-pretty` for colourised stdout.
+(`computeDayTag()`). The **app** logger's stream also rotates by size (FR-32 of the 2026-12-04
+public-deploy hardening): once the current file reaches `LOG_FILE_MAX_MB` (default 50, clamp
+1…1024, resolved by `resolveLimit` in `common/secure-config.ts`), writing moves on to
+`app-YYYY-MM-DD[-iN].<part>.log` (`computeAppLogFileName(date, part)`, part 1, 2, …). The SQL logger
+is daily only. The app logger also multistreams to `pino-pretty` for colourised stdout.
+
+**Caller-controlled text is made log-safe** (FR-32, `common/anonymous-error-log.ts`):
+`safeLogText()` cuts a URL or message at 512 characters (`…(+N)` marker) and escapes control
+characters (C0, DEL, C1, U+2028/9) as `\xNN` / `\uNNNN`, so a request cannot forge or split lines.
+`HttpExceptionFilter` uses it for every logged URL. **Anonymous 401/404** answers (no session) are
+not logged one per request: a `bounded-counter` per worker aggregates them into one summary line per
+60 s window with a sample URL. The failed-API-key throttle logs the same way (one line per
+10-minute window, `… most from <source> (<n>)`), and the Cognito callback logs an OAuth `error`
+value only through the error-code allow-list. Account and sign-in security events are one masked
+`security event <kind> …` warn line each (`common/security-event-log.ts`; see
+[authorization-and-authentificaiton.md](authorization-and-authentificaiton.md) § "Security event logging").
 
 **Worker instance suffix:** in a cluster worker, `computeInstanceSuffix()` reads
 `NODE_APP_INSTANCE` (the 0-based worker slot index the cluster primary sets on `cluster.fork()`) and
@@ -46,7 +61,8 @@ series. Empty/unset in local dev (single process) and in the cluster primary its
 then every `LOG_RETENTION_CHECK_INTERVAL_MS` (default 1 h), in every cluster worker (idempotent,
 `ENOENT` ignored). It keeps `LOG_RETENTION_DAYS` (default 5) days of `app-*` logs,
 `SQL_LOG_RETENTION_DAYS` (default 3) days of `sql-*` logs, and deletes the oldest until all of them
-fit `LOG_RETENTION_MAX_MB` (default 100); today's files are never deleted, other files in `logs/`
+fit `LOG_RETENTION_MAX_MB` (default 100); size-rotated `.N` files count as files of their day;
+today's files are never deleted, other files in `logs/`
 are ignored. The exact rules are the algorithm doc
 [algorithms/log-retention.md](algorithms/log-retention.md). A file a worker still holds open on
 Windows (yesterday's, before that worker's first write of the new day) may fail to unlink — it is
@@ -70,15 +86,17 @@ retried on the next tick.
 
 ## Gotchas
 
-- **Retention is not size-based rotation.** A single day's file is never split or truncated; with a
-  very busy day the size cap can stay exceeded until that day is over.
-- **Logs are not persisted across container recreation.** `docker-compose.yml` mounts no volume
-  for `server/logs/` — it lives in the container's writable layer only. A container restart
-  (`restart: unless-stopped`) keeps the same filesystem, but recreating the container (rebuild/
-  redeploy) wipes all accumulated logs. In practice this is often the real reason prod only shows
-  a few days of history — not any retention logic.
-- Rotation is **daily**, not hourly — file names carry only `YYYY-MM-DD` (no hour component).
-  A reference to an hourly `app-YYYY-MM-DD-HH.log` name does not match any file the server writes.
+- **Today's files are never deleted.** Size rotation splits a busy day's app log into `.N` parts,
+  but all of today's parts are kept, so on a very busy day the total size cap can stay exceeded
+  until that day is over.
+- **Where logs live.** The release kit's `docker-compose.yml` bind-mounts `/app/dist/logs` from
+  `$LOG_HUB_DATA_DIR/logs`, so logs survive container recreation there. A deployment without that
+  mount (an ECS task with ephemeral storage, an old dev compose file) keeps logs only in the
+  container and loses them on recreation — ship stdout to the platform's log service instead
+  (CloudWatch in the public AWS deployment).
+- Rotation is **daily** (plus `.N` size parts for app logs), not hourly — file names carry only
+  `YYYY-MM-DD`. A reference to an hourly `app-YYYY-MM-DD-HH.log` name does not match any file the
+  server writes.
 - **Deleting/reprocessing an `upload_queue` row does not remove its log line.** The Error Logs tab
   reads `ERROR` lines straight from `app-*.log`, independent of the `upload_queue` table's current
   state. If you manually reproduce a failure against the real dev server (e.g. POSTing malformed

@@ -59,7 +59,9 @@ as an exception.
 
 | Endpoint | Where | Why it is allowed |
 |---|---|---|
-| `GET /static/artisyn-hooks-installer.tgz?v=` | `server/src/installer/installer.controller.ts` (`downloadInstaller`) | Public, no cookie needed; writes only the max-wins `latest-hook-version.json` cache; called by old hooks/installers, so it cannot become a POST. |
+| `GET /static/artisyn-hooks-installer.tgz?v=` | `server/src/installer/installer.controller.ts` (`downloadInstaller`) | Public, no cookie needed; since the public-deploy hardening (FR-28) it writes nothing at all (`?v=` is ignored), so it is listed only so an old report's entry still resolves; called by old hooks/installers, so it cannot become a POST. A write coming back here is a violation. |
+| `GET /api/v1/auth/cognito` | `server/src/auth/cognito/cognito.controller.ts` (`start`) | Starts Cognito sign-in (`cognito-oauth` only): signs `state`/`nonce`/PKCE verifier into the short-lived `lh_cognito_tx` cookie and redirects. No DB write and no `req.session` write before login (FR-30). |
+| `GET /api/v1/auth/cognito/callback` | `server/src/auth/cognito/cognito.controller.ts` (`callback`) | OAuth redirect target (must be a GET); logs in / auto-provisions / binds `idp_issuer`+`idp_subject` only after the signed `lh_cognito_tx` cookie, `state`, `nonce`, PKCE and the provider / domain / subject checks pass; refusals only log a security event (no DB write). |
 | `GET /api/v1/auth/azure` | `server/src/auth/auth.controller.ts` (`azure`) | Starts Azure OAuth: stores a fresh `state`/`nonce` in the caller's own session and redirects. |
 | `GET /api/auth/callback` | `server/src/auth/azure/azure-callback.controller.ts` (`callback`) | OAuth redirect target (must be a GET); logs in / auto-provisions only after the `state` and `nonce` from the session match. |
 | `GET /api/v1/auth/me` (Mode 1) | `server/src/auth/auth.controller.ts` (`me`, `AutoIdentifyGuard`) | Mode 1 auto-identify `req.logIn` — localhost-only, and Mode 1 has no auth model to protect. |

@@ -24,7 +24,6 @@ import {
 } from './AnalysisSettings';
 import { PageTabs, PageTabsContent } from '../../ui/page-tabs';
 import { DEFAULT_HIGH_CACHE_CREATION_THRESHOLD } from '../../lib/cache-ratio-ui';
-import { DEFAULT_SESSION_ATTRIBUTION_ATTRIBUTES } from '../../lib/session-attribution-ui';
 import { tabsOf } from '../../tab-ids';
 import {
   useRepositorySettingsTabState,
@@ -189,11 +188,9 @@ export function RepositorySettings({
   // the correct signals here.
   const hasTeamForAttribution = (data?.teamId ?? null) !== null;
   const savedSessionAttribution = data?.teamConfig?.sessionAttribution;
+  // No saved override → nothing configured: off, with no attributes (a new team has none).
   const effectiveSessionAttribution: SessionAttributionValue =
-    savedSessionAttribution ??
-    (hasTeamForAttribution
-      ? { enabled: true, attributes: DEFAULT_SESSION_ATTRIBUTION_ATTRIBUTES }
-      : { enabled: false, attributes: [] });
+    savedSessionAttribution ?? { enabled: false, attributes: [] };
   const savedSessionAttributionKeys =
     savedSessionAttribution?.attributes.map((a) => a.key) ?? [];
 

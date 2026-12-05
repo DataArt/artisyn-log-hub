@@ -143,14 +143,14 @@ export const f10TeamsCore: ContractFamily = {
       route: 'GET /api/v1/teams/:teamId',
       actor: 'admin',
       params: { teamId: '@T2.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F10-get-outsider',
       route: 'GET /api/v1/teams/:teamId',
       actor: 'outsider',
       params: { teamId: '@T1.id' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F10-get-unknown',
@@ -230,7 +230,7 @@ export const f10TeamsCore: ContractFamily = {
       actor: 'admin',
       params: { teamId: '@T1.id' },
       body: { name: 'by-admin' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // T2's memberships, its two repository links and its (declined) invitation go with it,
@@ -309,7 +309,7 @@ export const f10TeamsCore: ContractFamily = {
       actor: 'outsider',
       params: { teamId: '@T2.id' },
       body: { acknowledgedAccessMode: 'restricted' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F10-leave',

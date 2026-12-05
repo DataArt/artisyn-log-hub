@@ -1,14 +1,24 @@
 node_modules
 **/node_modules
+# Scratch dirs (tmp/ at the root and any nested one: eslint caches, scenario stands, screenshots).
 tmp
+**/tmp
 .git
 docs/tasks
+# Env files never reach the build context: they hold local secrets, and the image reads its
+# settings from the container environment at run time. The tracked *.example files stay.
 **/.env
+**/.env.*
+!**/.env.example
 **/.ai_work_dir
 # Runtime log folders. server/src/logs is source code and must stay in the build context.
 **/logs
 !server/src/logs
-# Runtime export/import zips (dev fallback of EXPORT_IMPORT_DIR).
+# Runtime data of a dev or local install: upload staging (holds the part cache too),
+# export/import zips (dev fallback of EXPORT_IMPORT_DIR), Postgres data dirs.
+**/upload-queue
 server/export-import
+**/pgdata
+**/loghub-db
 *.stackdump
 .vite

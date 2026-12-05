@@ -1020,6 +1020,26 @@
         "31e176e418159826bd8259fc50dc6eaaf47b3cf3aed2eebf3e8756d8b671ed7f",
         "36a8868c5dae4ed42c9692adc8d8a40b5bf9b2a13fc52a1ab890ce5038d5ba53"
       ]
+    },
+    {
+      "idx": 101,
+      "tag": "0101_public_deploy_hardening",
+      "when": 1792627620000,
+      "sha256": "b2e5256eb118b60b1db5137e67c8285c55e64c805729071ac9a28acd1e92ec94",
+      "acceptedHashes": [
+        "b120c89c8f532b28272811ccf13897c6c2c811ef2c6d1cdd2550eeedf6ae736e",
+        "b2e5256eb118b60b1db5137e67c8285c55e64c805729071ac9a28acd1e92ec94"
+      ]
+    },
+    {
+      "idx": 102,
+      "tag": "0102_drop_team_repo_consents_and_security_events",
+      "when": 1792627680000,
+      "sha256": "5c8b92ee2e7046224e773edfdd75500d6a0c1a1a8a1c5496cbff283343762412",
+      "acceptedHashes": [
+        "15ad63565da6e5ce9e782a8d420a5f678a6f67fdbf9f59d2886afcf4ea91e861",
+        "5c8b92ee2e7046224e773edfdd75500d6a0c1a1a8a1c5496cbff283343762412"
+      ]
     }
   ]
 }

@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "Harness snapshot: skill/workflow/command catalog and its id"
 description: "System Context (Skills, Agents, MCP, Files, Rules) is built from one `harness-snapshot` line the hook uploads, never from older per-tab events; the Files and Rules tabs additionally merge the Claude log's own `instructions` / `nested_memory` attachments (log wins per path — see…"
 tags: [algorithm]
-generated: { by: "human:denistsyplakov", at: "2026-11-03T17:31:26+04:00" }
+generated: { by: "claude-code", at: "2026-12-04T20:45:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -119,6 +119,19 @@ Context).
     longer than 24 000 characters leaves **every** entry without `gitStatus` — including the
     `outside-repo` ones — and never throws.
 
+**Upload shape** (`toMetadataOnlyUpload`, hook 3.5.0+, FR-23 of 2026-12-04 public-deploy-hardening):
+
+12. **Personal entries are uploaded as metadata only.** After the id is computed (so the id is
+    unchanged), the sections the hook uploads are rewritten: a skill/command/workflow/agent whose
+    `source` is `user`/`plugin`/`org-synced`, or whose `gitStatus` is
+    `untracked`/`ignored`/`outside-repo`, gets `body: ''`; a system-context file whose
+    `gitStatus` is not `tracked` loses `content`; an MCP server with `configSource: 'user'` gets
+    `command: ''`, `args: ''` and no `url`. Name, kind, source, description, path, size, hash, git
+    status and probe results stay; no entry is dropped and the input is not mutated. An entry with
+    no `gitStatus` (not a git repository) is personal only by its source. The server's read-side
+    projection strips the same categories for non-owners, which also covers data uploaded by an
+    older hook.
+
 ## Edge cases
 
 - A stray second copy of a plugin on disk that `installed_plugins.json` does not point to: HS-01.
@@ -143,6 +156,9 @@ Context).
 - The same file tracked in one snapshot and untracked in the other gives different ids: HS-15.
 - A repository with no in-root candidate (only a user skill): the repo probe still marks it
   `outside-repo`: HS-16.
+- The upload shape: tracked project entries keep their content, untracked/ignored/user entries and
+  user-scope MCP servers are metadata only: HS-18. Outside a git repository only the source
+  decides: HS-19.
 
 ## Examples
 
@@ -165,7 +181,7 @@ temp directory before the call:
 - `mtimeOverride` (`before`/`after` rows only) re-stamps a tree file's mtime to a fixed value after
   it is written, so content and mtime can be varied independently.
 
-Four `kind`s:
+Five `kind`s:
 
 - **`catalog`**: one `{tree, settings?, installedPlugins?}`. `expected.present` lists partial
   entries (`name`, `kind`, `source`, `path`) that must be found in `buildSkillCatalog(...)`;
@@ -187,8 +203,13 @@ Four `kind`s:
   `path` (skills, agents, context files) to its `gitStatus`, or `null` when absent;
   `expected.snapshotId`, when given, is the literal id. For `{before, after}`, `expected.sameId`
   says whether the two ids are equal.
+- **`upload`**: one `{tree, git?, gitAdd?, gitignore?, contextContent?}` built like a `git` row;
+  `contextContent` (path -> text) is attached to those context files as `content` (the hook adds it
+  at upload time), then `toMetadataOnlyUpload` runs. `expected.bodies` maps a skill/agent `path` to
+  its uploaded `body`; `expected.contextHasContent` maps a context file `path` to whether
+  `content` is still present; `expected.mcp` maps a server name to `{command, args, hasUrl}`.
 
-Rows (17): [`docs/algorithm-examples/harness-snapshot.json`](../../algorithm-examples/harness-snapshot.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (19): [`docs/algorithm-examples/harness-snapshot.json`](../../algorithm-examples/harness-snapshot.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 

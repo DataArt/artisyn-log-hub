@@ -61,8 +61,9 @@ Tools/MCP tab opens this tab. Shells, the agent's own tools and shell builtins c
 
 ### Session Attribution
 
-Team-only. Define up to 12 attributes the AI fills in for every session — the defaults are
-**Jira Ticket** (Text), **Workflow Stages** (Text list), and **Has Correction** (Yes/No). Each
+Team-only. Define up to 12 attributes the AI fills in for every session — for example a
+**Jira Ticket** (Text), **Workflow Stages** (Text list), or **Has Correction** (Yes/No). A new
+team starts with the feature off and no attributes; the team owner turns it on and adds them. Each
 attribute has a key, a label, a type, and a plain-language prompt describing what to extract.
 A key and type are locked once saved, because historical values depend on them.
 

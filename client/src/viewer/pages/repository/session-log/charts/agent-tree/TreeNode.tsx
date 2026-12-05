@@ -8,14 +8,7 @@ import {
   truncate,
 } from '@/lib/format';
 import type { AgentNode } from '../chart-data';
-import {
-  GROUP_PAD,
-  type LayoutNode,
-  NODE_HEIGHT,
-  NODE_WIDTH,
-  subtreeBottom,
-  subtreeRight,
-} from './layout';
+import { GROUP_PAD, type LayoutNode, NODE_HEIGHT, NODE_WIDTH } from './layout';
 
 const ICON_SIZE = 11;
 
@@ -24,6 +17,13 @@ function NodeIcon({ node }: { node: AgentNode }) {
   if (node.isWorkflow) return <Zap size={ICON_SIZE} />;
   if (node.isGroup) return <GitBranch size={ICON_SIZE} />;
   return <Bot size={ICON_SIZE} />;
+}
+
+/** Cards a parent draws connectors to: its children, with groups replaced by their members. */
+function connectionTargets(children: LayoutNode[]): LayoutNode[] {
+  return children.flatMap((c) =>
+    c.node.isGroup ? connectionTargets(c.children) : [c],
+  );
 }
 
 interface TreeNodeProps {
@@ -41,17 +41,10 @@ function GroupContainer({
   onLeave,
   selectedAgentId,
 }: TreeNodeProps) {
-  let minX = Number.POSITIVE_INFINITY;
-  const minY = layout.y;
-  let maxX = 0;
-  let maxY = 0;
-  for (const child of layout.children) {
-    const r = subtreeRight(child);
-    const b = subtreeBottom(child);
-    if (child.x < minX) minX = child.x;
-    if (r > maxX) maxX = r;
-    if (b > maxY) maxY = b;
-  }
+  // The frame wraps the members' own cards (laid out in one column by
+  // `computeLayout`); members' sub-agents extend to the right of it.
+  const minX = layout.x;
+  const minY = layout.y - GROUP_PAD;
   const pad = GROUP_PAD;
 
   return (
@@ -62,8 +55,8 @@ function GroupContainer({
         data-agent-id={layout.node.agentId}
         x={minX - pad}
         y={minY}
-        width={maxX - minX + pad * 2}
-        height={maxY - minY + pad * 2}
+        width={layout.width + pad * 2}
+        height={layout.height + pad * 2}
         rx={8}
         fill="none"
         stroke="hsl(var(--border))"
@@ -134,18 +127,15 @@ export function TreeNode({
 
   return (
     <>
-      {layout.children.map((child) => {
+      {connectionTargets(layout.children).map((child) => {
         // Every child is this node's own direct child — all connectors originate
         // from `layout` itself, never from a previous sibling (siblings are
-        // independent branches, not a chain).
+        // independent branches, not a chain). A parallel group is not a hop of
+        // its own: each member gets its own connector from this node.
         const sourceRight = layout.x + NODE_WIDTH;
         const sourceCy = nodeY + NODE_HEIGHT / 2;
 
-        const childCy = child.node.isGroup
-          ? child.y + child.height / 2
-          : child.y +
-            Math.max(0, (child.height - NODE_HEIGHT) / 2) +
-            NODE_HEIGHT / 2;
+        const childCy = child.y + NODE_HEIGHT / 2;
         const childLeft = child.x;
         const midX = sourceRight + (childLeft - sourceRight) / 2;
 

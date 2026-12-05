@@ -14,6 +14,8 @@
 // bootstrap admin and gives it an API key between the two starts).
 import { request as pwRequest, type APIRequestContext } from '@playwright/test';
 import { randomBytes } from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
 import { test, expect, type StandOidc } from '../fixtures';
 import { MODE_E_IDENTITY_PROVIDER, SCENARIO_EMAIL_DOMAIN } from '../modes';
 import { followCognitoSignIn, type CognitoSignInResult } from '../helpers/cognito-login';
@@ -41,7 +43,7 @@ test('@S-AUTH-10 Cognito sign-in: tokens, email and name claims, logout, config,
   page,
   browser,
 }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
   if (!stand.oidc) throw new Error('S-AUTH-10 needs the mode-E mock OIDC provider (STAND_OIDC_URL)');
   const oidc: StandOidc = stand.oidc;
   const runId = randomBytes(4).toString('hex');
@@ -154,8 +156,12 @@ test('@S-AUTH-10 Cognito sign-in: tokens, email and name claims, logout, config,
       expect(preferred.me?.email).toBe(addr('custom'));
       expect(await userCount(addr('std'))).toBe(0);
 
-      const fallback = await signedIn({ claims: { email: addr('fallback'), 'cognito:username': username('fallback') } });
-      expect(fallback.me).toMatchObject({ email: addr('fallback'), role: 'user' });
+      // FR-11: the standard `email` claim is no fallback unless COGNITO_EMAIL_FALLBACK=true (unset here).
+      await refused(
+        { claims: { email: addr('fallback'), email_verified: true, 'cognito:username': username('fallback') } },
+        'email',
+      );
+      expect(await userCount(addr('fallback'))).toBe(0);
 
       await refused({ claims: { 'cognito:username': `${username('noemail')}@${SCENARIO_EMAIL_DOMAIN}` } }, 'email');
       await refused({ claims: { 'custom:user.mail': '   ', email: 42, 'cognito:username': username('blank') } }, 'email');
@@ -302,6 +308,105 @@ test('@S-AUTH-10 Cognito sign-in: tokens, email and name claims, logout, config,
       const listed = `listed-${runId}@${SCENARIO_EMAIL_DOMAIN.toUpperCase()}`;
       const ok = await signedIn({ claims: { 'custom:user.mail': listed } });
       expect(ok.me?.email).toBe(listed.toLowerCase());
+    });
+    // --- 2026-12-04 public-deploy-hardening: FR-11, FR-12, FR-13, FR-34, FR-35 ---
+    // Security events are app-log lines only (nothing in the DB): counted in the stand log.
+    const standLog = path.join(stand.runDir, 'stand.log');
+    const securityEvents = (kind: string): number =>
+      fs.existsSync(standLog)
+        ? fs.readFileSync(standLog, 'utf8').split('\n').filter((l) => l.includes(`security event ${kind} `)).length
+        : 0;
+    /** Waits until `kind` has been logged `count` times (skipped when the runner wrote no stand log). */
+    const expectSecurityEvents = async (kind: string, count: number) => {
+      if (!fs.existsSync(standLog)) return;
+      await expect.poll(() => securityEvents(kind), { timeout: 10_000, message: `${kind} logged` }).toBe(count);
+    };
+    const admin = await test.step('setup: the bootstrap admin signs in through the mock', async () =>
+      signedIn({ claims: { 'custom:user.mail': stand.adminEmail } }));
+
+    await test.step('13. FR-34: an IdP outside COGNITO_ALLOWED_PROVIDERS and a pool-native user are refused («provider»); a Partner user with an address Partner may not vouch for is refused too; no account is created', async () => {
+      const before = securityEvents('cognito_provider_refused');
+      const foreign = addr('foreign-idp');
+      await refused(
+        { claims: { 'custom:user.mail': foreign, identities: [{ providerName: 'EvilCorp', providerType: 'OIDC', primary: 'true' }] } },
+        'provider',
+      );
+      const native = addr('native');
+      await refused({ claims: { 'custom:user.mail': native, identities: [] } }, 'provider');
+      const partner = addr('partner');
+      await refused(
+        { claims: { 'custom:user.mail': partner, identities: [{ providerName: 'Partner', providerType: 'SAML', primary: 'true' }] } },
+        'provider',
+      );
+      for (const email of [foreign, native, partner]) expect(await userCount(email), email).toBe(0);
+      await expectSecurityEvents('cognito_provider_refused', before + 3);
+    });
+
+    await test.step('14. FR-11: the first sign-in binds the account to (iss, sub); the same email with another sub is refused («subject»); after the admin clears the binding it signs in and binds again', async () => {
+      const email = addr('bound');
+      const first = await signedIn({ claims: { 'custom:user.mail': email } });
+      const bound = await db.query<{ idp_issuer: string | null; idp_subject: string | null }>(
+        'SELECT idp_issuer, idp_subject FROM users WHERE id = $1',
+        [first.me!.id],
+      );
+      expect(bound.rows[0].idp_issuer).toBe(oidc.issuer);
+      expect(bound.rows[0].idp_subject).toBeTruthy();
+      const mismatches = securityEvents('cognito_subject_mismatch');
+      await refused({ claims: { 'custom:user.mail': email, sub: `recreated-${runId}` } }, 'subject');
+      await expectSecurityEvents('cognito_subject_mismatch', mismatches + 1);
+      expect((await first.ctx.get('/api/v1/auth/me')).status(), 'the bound user’s own session is untouched').toBe(200);
+
+      expect((await admin.ctx.post(`/api/v1/admin/users/${first.me!.id}/clear-identity-binding`)).status()).toBe(204);
+      const again = await signedIn({ claims: { 'custom:user.mail': email, sub: `recreated-${runId}` } });
+      expect(again.me?.id).toBe(first.me!.id);
+      const rebound = await db.query<{ idp_subject: string | null }>('SELECT idp_subject FROM users WHERE id = $1', [first.me!.id]);
+      expect(rebound.rows[0].idp_subject).toBe(`recreated-${runId}`);
+    });
+
+    await test.step('15. FR-12: in cognito-oauth the identity provider owns the address — an admin rename → 409, the row keeps its email', async () => {
+      const email = addr('renamed');
+      const target = await signedIn({ claims: { 'custom:user.mail': email } });
+      const res = await admin.ctx.patch(`/api/v1/admin/users/${target.me!.id}/email`, { data: { email: addr('takeover') } });
+      expect(res.status()).toBe(409);
+      expect(await userCount(email)).toBe(1);
+      expect(await userCount(addr('takeover'))).toBe(0);
+    });
+
+    await test.step('16. FR-30: a disabled account is refused at sign-in («disabled») and its open session ends', async () => {
+      const email = addr('disabled');
+      const target = await signedIn({ claims: { 'custom:user.mail': email } });
+      expect((await admin.ctx.post(`/api/v1/admin/users/${target.me!.id}/disable`)).status()).toBe(204);
+      expect((await target.ctx.get('/api/v1/auth/me')).status()).toBe(401);
+      await refused({ claims: { 'custom:user.mail': email } }, 'disabled');
+    });
+
+    await test.step('17. FR-35: the sign-in state lives in the signed lh_cognito_tx cookie — a callback without it, or with a state that does not match it, lands on «state»; a burst of /cognito starts writes no auth_sessions rows', async () => {
+      const ctx = await pwRequest.newContext({ baseURL: stand.url });
+      contexts.push(ctx);
+      const location = async (path: string) => {
+        const res = await ctx.get(path, { maxRedirects: 0 });
+        expect(res.status(), path).toBeGreaterThanOrEqual(300);
+        expect(res.status(), path).toBeLessThan(400);
+        return res.headers()['location'] ?? '';
+      };
+      expect(await location('/api/v1/auth/cognito/callback?code=forged&state=forged')).toBe('/#/login?oauthError=state');
+      // A real start sets the cookie; a callback whose state is not that sign-in's is refused.
+      const start = await ctx.get('/api/v1/auth/cognito', { maxRedirects: 0 });
+      const txCookie = start.headersArray().find((h) => h.name.toLowerCase() === 'set-cookie' && h.value.startsWith('lh_cognito_tx='));
+      expect(txCookie, 'the start sets lh_cognito_tx').toBeTruthy();
+      expect(txCookie!.value).toMatch(/HttpOnly/i);
+      expect(await location('/api/v1/auth/cognito/callback?code=forged&state=not-this-one')).toBe('/#/login?oauthError=state');
+
+      const sessions = async () =>
+        Number((await db.query<{ n: string }>('SELECT count(*)::text AS n FROM auth_sessions')).rows[0].n);
+      const before = await sessions();
+      const burst = await pwRequest.newContext({ baseURL: stand.url });
+      contexts.push(burst);
+      for (let i = 0; i < 30; i += 1) {
+        const res = await burst.get('/api/v1/auth/cognito', { maxRedirects: 0, headers: { Cookie: '' } });
+        expect(res.status()).toBe(302);
+      }
+      expect(await sessions(), 'anonymous /cognito starts store no session').toBe(before);
     });
   } finally {
     await Promise.all(contexts.map((c) => c.dispose()));

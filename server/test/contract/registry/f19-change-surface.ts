@@ -183,7 +183,7 @@ export const f19ChangeSurface: ContractFamily = {
         'GET /api/v1/repositories/:repoId/sessions/:sessionId/change-surface',
       actor: 'outsider',
       params: { repoId: '@R1.id', sessionId: '@s01.sessionId' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       id: 'F19-session-files',
@@ -226,7 +226,7 @@ export const f19ChangeSurface: ContractFamily = {
         'GET /api/v1/repositories/:repoId/sessions/:sessionId/change-surface/files',
       actor: 'outsider',
       params: { repoId: '@R1.id', sessionId: '@s01.sessionId' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // Personal view: both agents of the tree read the KB (2 of 2). `summary` against the
@@ -413,7 +413,7 @@ export const f19ChangeSurface: ContractFamily = {
       route: OKF_ROUTE,
       actor: 'outsider',
       params: { repoId: '@R1.id', sessionId: '@s02.sessionId' },
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // One bucket per UTC day with at least one listed session that changed something; the
@@ -474,7 +474,7 @@ export const f19ChangeSurface: ContractFamily = {
       actor: 'outsider',
       params: { repoId: '@R1.id' },
       query: MONTH,
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // The period's union of changed paths; sessions with / without changes; the latest code
@@ -549,7 +549,7 @@ export const f19ChangeSurface: ContractFamily = {
       actor: 'outsider',
       params: { repoId: '@R1.id' },
       query: MONTH,
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
   ],
 };

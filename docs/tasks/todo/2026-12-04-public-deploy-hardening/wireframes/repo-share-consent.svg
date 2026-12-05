@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="620" viewBox="0 0 1200 620" font-family="Segoe UI, Inter, Arial, sans-serif">
+  <title>Member side - consent to share a newly linked repository with a team, and disclosure listing covered repositories (FR-5)</title>
+  <rect width="1200" height="620" fill="#ffffff"/>
+  <!-- top nav -->
+  <rect width="1200" height="48" fill="#fafafa"/>
+  <line x1="0" y1="48" x2="1200" y2="48" stroke="#e5e7eb"/>
+  <circle cx="24" cy="24" r="8" fill="#4f46e5"/>
+  <text x="42" y="29" font-size="14" font-weight="600" fill="#111827">Artisyn Log Hub</text>
+  <!-- bell with badge -->
+  <circle cx="860" cy="24" r="9" fill="none" stroke="#4b5563"/>
+  <circle cx="868" cy="16" r="6" fill="#dc2626"/><text x="865" y="20" font-size="9" fill="#fff">1</text>
+  <text x="900" y="29" font-size="13" fill="#6b7280">member@dataart.com</text>
+  <text x="1100" y="29" font-size="14" font-weight="600" fill="#111827">Sign out</text>
+  <rect x="0" y="49" width="1200" height="571" fill="#000000" fill-opacity="0.35"/>
+
+  <!-- Left: new link consent dialog -->
+  <rect x="40" y="80" width="540" height="420" rx="10" fill="#ffffff" stroke="#d1d5db"/>
+  <text x="64" y="116" font-size="16" font-weight="600" fill="#111827">Share a repository with Payments squad?</text>
+  <rect x="64" y="128" width="84" height="20" rx="10" fill="#e0e7ff"/><text x="76" y="142" font-size="11" fill="#3730a3">transparent</text>
+  <text x="64" y="176" font-size="13" fill="#374151">The team owner linked a repository you have sessions for:</text>
+  <rect x="64" y="188" width="492" height="34" rx="6" fill="#f9fafb" stroke="#e5e7eb"/>
+  <text x="78" y="210" font-size="13" font-family="Consolas, monospace" fill="#111827">github.com/acme/payments-web</text>
+  <text x="64" y="252" font-size="13" fill="#374151">If you share it:</text>
+  <text x="76" y="276" font-size="13" fill="#374151">• Every team member can read your sessions on this</text>
+  <text x="88" y="294" font-size="13" fill="#374151">repository, including prompts.</text>
+  <text x="76" y="318" font-size="13" fill="#374151">• Only sessions started after you joined the team (2026.11.20)</text>
+  <text x="88" y="336" font-size="13" fill="#374151">and after this link (2026.12.04) are shown.</text>
+  <text x="76" y="360" font-size="13" fill="#374151">• You can stop sharing later in Team → Members → My sharing.</text>
+  <text x="64" y="396" font-size="13" fill="#374151">Until you answer, the team sees none of your sessions here.</text>
+  <rect x="64" y="416" width="14" height="14" rx="3" fill="#fff" stroke="#9ca3af"/>
+  <text x="86" y="428" font-size="13" fill="#111827">I have read and understood this.</text>
+  <rect x="300" y="452" width="110" height="32" rx="5" fill="#fff" stroke="#d1d5db"/><text x="316" y="473" font-size="13" fill="#111827">Don't share</text>
+  <rect x="418" y="452" width="140" height="32" rx="5" fill="#a5b4fc"/><text x="436" y="473" font-size="13" font-weight="600" fill="#fff">Share repository</text>
+  <text x="64" y="520" font-size="11" fill="#e5e7eb">Shown on login and from the notification bell, like the pending-disclosure gate.</text>
+
+  <!-- Right: invitation disclosure with covered repositories -->
+  <rect x="620" y="80" width="540" height="500" rx="10" fill="#ffffff" stroke="#d1d5db"/>
+  <text x="644" y="116" font-size="16" font-weight="600" fill="#111827">Before you join Payments squad</text>
+  <rect x="900" y="102" width="74" height="20" rx="10" fill="#fef3c7"/><text x="912" y="116" font-size="11" fill="#92400e">restricted</text>
+  <text x="644" y="142" font-size="13" fill="#6b7280">Your sessions stay visible to you at all times.</text>
+  <text x="644" y="170" font-size="13" fill="#374151">• The team owner can read all of your sessions, including your prompts.</text>
+  <text x="644" y="192" font-size="13" fill="#374151">• (existing bullets unchanged …)</text>
+
+  <text x="644" y="226" font-size="13" font-weight="600" fill="#111827">Which repositories this covers</text>
+  <text x="1068" y="226" font-size="11" fill="#b45309">NEW (FR-5)</text>
+  <text x="644" y="248" font-size="12" fill="#6b7280">Pick the repositories this team may see. Others stay private.</text>
+  <rect x="644" y="262" width="14" height="14" rx="3" fill="#4f46e5"/><path d="M647 269 l3 3 l5 -6" stroke="#fff" stroke-width="1.6" fill="none"/>
+  <text x="666" y="274" font-size="13" fill="#111827">github.com/acme/payments-api</text>
+  <text x="900" y="274" font-size="12" fill="#6b7280">42 of your sessions</text>
+  <rect x="644" y="288" width="14" height="14" rx="3" fill="#fff" stroke="#9ca3af"/>
+  <text x="666" y="300" font-size="13" fill="#111827">github.com/acme/payments-web</text>
+  <text x="900" y="300" font-size="12" fill="#6b7280">7 of your sessions</text>
+  <text x="644" y="330" font-size="12" fill="#6b7280">History: only sessions started after you join are shared.</text>
+  <text x="644" y="348" font-size="12" fill="#6b7280">Repositories linked later are asked about separately.</text>
+
+  <rect x="644" y="372" width="14" height="14" rx="3" fill="#fff" stroke="#9ca3af"/>
+  <text x="666" y="384" font-size="13" fill="#111827">I have read and understood who can see my prompts in this team</text>
+  <rect x="884" y="520" width="74" height="32" rx="5" fill="#fff" stroke="#d1d5db"/><text x="898" y="541" font-size="13" fill="#111827">Cancel</text>
+  <rect x="966" y="520" width="170" height="32" rx="5" fill="#a5b4fc"/><text x="990" y="541" font-size="13" font-weight="600" fill="#fff">Accept invitation</text>
+  <text x="644" y="430" font-size="11" fill="#6b7280">Exact history rule and grandfathering of existing</text>
+  <text x="644" y="446" font-size="11" fill="#6b7280">memberships are open questions in requirements.md.</text>
+</svg>

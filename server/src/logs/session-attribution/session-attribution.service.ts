@@ -26,35 +26,6 @@ import { RepositoriesService } from '../repositories.service';
  * stays independently callable/testable.
  */
 
-/**
- * The static built-in attribute set, returned whenever a repo
- * resolves to a team (so the feature is available) but that team has never saved its own
- * `sessionAttribution.attributes` override. Never duplicated hook-side — the hook always
- * learns its attribute set from the combined config GET.
- */
-export const DEFAULT_ATTRIBUTES: SessionAttributionAttributeDef[] = [
-  {
-    key: 'jira_ticket',
-    label: 'Jira Ticket',
-    type: 'string',
-    prompt: 'the ticket key the session works on, e.g. ABC-123, null if none',
-  },
-  {
-    key: 'adlc_stages',
-    label: 'Workflow Stages',
-    type: 'string[]',
-    prompt:
-      'which stages of the development lifecycle the session covered — requirements, ' +
-      'design, plan, implement, test, review, docs, devops',
-  },
-  {
-    key: 'has_correction',
-    label: 'Has Correction',
-    type: 'boolean',
-    prompt: "whether a user prompt corrects the agent's direction",
-  },
-];
-
 export interface SessionAttributionDefinitions {
   enabled: boolean;
   attributes: SessionAttributionAttributeDef[];
@@ -116,9 +87,8 @@ export class SessionAttributionService {
   /**
    * Team-only attribute definitions. A repo resolving to no team
    * (`teamId: null`) never sees the built-in defaults — the feature is simply unavailable.
-   * A repo that belongs to a team but hasn't saved its own override gets
-   * {@link DEFAULT_ATTRIBUTES}, enabled by default (the feature works out of the box for
-   * any team repo unless the team explicitly turns it off). A team that HAS saved a config
+   * A repo that belongs to a team but hasn't saved its own override gets no attributes and
+   * `enabled: false` — the team owner opts in explicitly. A team that HAS saved a config
    * row uses exactly what it saved, `enabled` included.
    *
    * `viewTeamId` is the team of a team-view request; without it the caller's lowest-id team
@@ -140,8 +110,10 @@ export class SessionAttributionService {
       return { enabled: false, attributes: [], teamId: null };
     }
 
+    // A team that never saved its own config has no attributes and the feature is off —
+    // never an implicit LLM call per session that nobody configured.
     if (!config) {
-      return { enabled: true, attributes: DEFAULT_ATTRIBUTES, teamId };
+      return { enabled: false, attributes: [], teamId };
     }
 
     return { enabled: config.enabled, attributes: config.attributes, teamId };

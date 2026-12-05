@@ -195,6 +195,9 @@ export function fakeHomeEnv(fakeHome: string): Record<string, string> {
     OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: '',
     ARTISYN_HOOK_SERVICE: '',
     ARTISYN_PROJECT_ROOT: '',
+    // Claude Code sets it for hooks and the hook's installed-root lookup reads it (hook 3.5.0), so
+    // one inherited from a Claude Code session running the suite must not redirect the fake repo.
+    CLAUDE_PROJECT_DIR: '',
   };
 }
 
@@ -247,7 +250,8 @@ export type HookConfig = Record<string, unknown>;
 
 /**
  * Writes `.artisyn/config/log-hub.json` (`base`) and/or `log-hub.local.json` (`local`) under the
- * repo — the git-root-anchored config every hook reads through `loadConfig(cwd)`.
+ * repo — the config every hook reads through `loadConfig(cwd)` at its installed root. Both files
+ * may carry `serverUrl` / `apiKey`; the hook merges local over base per key.
  */
 export function writeConfig(repoDir: string, { base, local }: { base?: HookConfig; local?: HookConfig }): void {
   const dir = path.join(repoDir, '.artisyn', 'config');

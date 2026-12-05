@@ -329,7 +329,14 @@ export class RepositoryExportImportController {
     );
 
     const job = await this.exportImportJobsService.get(jobId);
-    if (!job || job.repoId !== repoId || job.kind !== 'export') {
+    // SEC-51: a job is reachable only by the user who started it — another caller gets the
+    // same 404 as an unknown job.
+    if (
+      !job ||
+      job.repoId !== repoId ||
+      job.userId !== user.id ||
+      job.kind !== 'export'
+    ) {
       throw new NotFoundException('Export job not found');
     }
     if (job.status !== 'done' || !job.resultFilePath) {
@@ -435,6 +442,7 @@ export class RepositoryExportImportController {
       !job ||
       job.kind !== 'staged_upload' ||
       job.repoId !== repoId ||
+      job.userId !== user.id ||
       !job.resultFilePath
     ) {
       throw new NotFoundException(
@@ -497,7 +505,12 @@ export class RepositoryExportImportController {
     );
 
     const job = await this.exportImportJobsService.get(jobId);
-    if (!job || job.repoId !== repoId || job.kind !== expectedKind) {
+    if (
+      !job ||
+      job.repoId !== repoId ||
+      job.userId !== user.id ||
+      job.kind !== expectedKind
+    ) {
       throw new NotFoundException('Job not found');
     }
 

@@ -7,14 +7,27 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { hashPassword, comparePassword } from '../utils/password-hash';
+import type { Request } from 'express';
+import { comparePassword } from '../utils/password-hash';
 import { and, eq } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { DRIZZLE } from '../database/database.constants';
 import * as schema from '../database/schema';
 import { invalidateApiKeyCache } from '../cluster/api-key-cache-ipc';
-import { apiKeyCache } from './api-key-cache';
-import { generateApiKey } from './api-key.util';
+import { requestSourceKey } from '../common/bounded-counter';
+import { TooManyRequestsException } from '../auth/exceptions/too-many-requests.exception';
+import { apiKeyCache, ApiKeyCacheEntry } from './api-key-cache';
+import { apiKeyFailThrottle } from './api-key-fail-throttle';
+import { issueApiKey, parseApiKey, partBMatches } from './api-key.util';
+
+const PUBLIC_COLUMNS = {
+  id: schema.apiKeys.id,
+  name: schema.apiKeys.name,
+  slug: schema.apiKeys.slug,
+  createdAt: schema.apiKeys.createdAt,
+  expiresAt: schema.apiKeys.expiresAt,
+  formatVersion: schema.apiKeys.formatVersion,
+};
 
 function toPublic(row: {
   id: number;
@@ -22,6 +35,7 @@ function toPublic(row: {
   slug: string;
   createdAt: Date;
   expiresAt: Date | null;
+  formatVersion: number;
 }) {
   return {
     id: row.id,
@@ -29,7 +43,12 @@ function toPublic(row: {
     slug: row.slug,
     created_at: row.createdAt,
     expires_at: row.expiresAt ?? null,
+    formatVersion: row.formatVersion === 2 ? (2 as const) : (1 as const),
   };
+}
+
+function isExpired(expiresAt: Date | null, now = new Date()): boolean {
+  return expiresAt !== null && now >= expiresAt;
 }
 
 @Injectable()
@@ -40,13 +59,7 @@ export class ApiKeysService {
 
   async listByUser(userId: number) {
     const rows = await this.db
-      .select({
-        id: schema.apiKeys.id,
-        name: schema.apiKeys.name,
-        slug: schema.apiKeys.slug,
-        createdAt: schema.apiKeys.createdAt,
-        expiresAt: schema.apiKeys.expiresAt,
-      })
+      .select(PUBLIC_COLUMNS)
       .from(schema.apiKeys)
       .where(eq(schema.apiKeys.userId, userId));
     return rows.map(toPublic);
@@ -63,27 +76,23 @@ export class ApiKeysService {
       throw new ConflictException('API key name already exists');
     }
 
-    const { key, slug } = generateApiKey();
-    const keyHash = await hashPassword(key);
+    const issued = await issueApiKey();
 
     const rows = await this.db
       .insert(schema.apiKeys)
       .values({
         userId,
         name,
-        slug,
-        keyHash,
+        slug: issued.slug,
+        keyHash: issued.keyHash,
+        formatVersion: issued.formatVersion,
+        partBHash: issued.partBHash,
+        partBSalt: issued.partBSalt,
         expiresAt: expiresAt ? new Date(expiresAt) : null,
       })
-      .returning({
-        id: schema.apiKeys.id,
-        name: schema.apiKeys.name,
-        slug: schema.apiKeys.slug,
-        createdAt: schema.apiKeys.createdAt,
-        expiresAt: schema.apiKeys.expiresAt,
-      });
+      .returning(PUBLIC_COLUMNS);
 
-    return { ...toPublic(rows[0]), key };
+    return { ...toPublic(rows[0]), key: issued.key };
   }
 
   async update(
@@ -137,13 +146,7 @@ export class ApiKeysService {
       .update(schema.apiKeys)
       .set(setValues)
       .where(eq(schema.apiKeys.id, id))
-      .returning({
-        id: schema.apiKeys.id,
-        name: schema.apiKeys.name,
-        slug: schema.apiKeys.slug,
-        createdAt: schema.apiKeys.createdAt,
-        expiresAt: schema.apiKeys.expiresAt,
-      });
+      .returning(PUBLIC_COLUMNS);
 
     if (
       setValues.expiresAt !== undefined &&
@@ -174,32 +177,95 @@ export class ApiKeysService {
     invalidateApiKeyCache({ keyId: id });
   }
 
+  /**
+   * Authenticates a request by its `x-api-key` header and returns the key owner's id. A presented
+   * key that fails validation counts against the source's failed-key budget (FR-29): over
+   * `API_KEY_FAIL_LIMIT` in the window the answer is 429 with `Retry-After` instead of 401. A key
+   * that validates is never counted and never throttled. A request without a key is a plain 401.
+   */
+  async authenticateRequest(req: Request): Promise<number> {
+    const rawKey = req.headers['x-api-key'];
+    if (!rawKey || typeof rawKey !== 'string') {
+      throw new UnauthorizedException();
+    }
+    try {
+      return await this.validateApiKey(rawKey);
+    } catch (err) {
+      if (!(err instanceof UnauthorizedException)) throw err;
+      const verdict = apiKeyFailThrottle.recordFailure(requestSourceKey(req));
+      if (verdict.throttled) {
+        throw new TooManyRequestsException(verdict.retryAfterSeconds, {
+          aggregatedLog: true,
+        });
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Validates a raw key and returns its owner's id, or throws 401.
+   *
+   * - Cache hit within `API_KEY_CACHE_TTL_SECONDS`: no DB access, only the expiry is checked.
+   * - Stale cache hit (FR-16): one row lookup by key id — deleted, expired or owner disabled is
+   *   refused — and never a hash compare.
+   * - Format 2 (`<slug>-<partA>-<partB>`): rows of that slug and format; the salted SHA3-256 of
+   *   `partB` is compared in constant time first, and argon2id of `partA` runs only on a match,
+   *   so a guessed key never costs an argon2 run. Both parts must match.
+   * - Anything else: the unchanged format-1 check (argon2 of the whole key) against format-1 rows.
+   */
   async validateApiKey(rawKey: string): Promise<number> {
     if (!rawKey || rawKey.length < 6) {
       throw new UnauthorizedException();
     }
 
-    // Hit: skip the argon2 compare entirely; only expiry needs re-checking.
-    // Deletes and expiry changes invalidate the entry.
     const cached = apiKeyCache.get(rawKey);
     if (cached) {
-      if (cached.expiresAt && new Date() >= cached.expiresAt) {
+      if (apiKeyCache.isStale(cached)) {
+        return this.recheckCachedKey(rawKey, cached);
+      }
+      if (isExpired(cached.expiresAt)) {
         throw new UnauthorizedException();
       }
       return cached.userId;
     }
 
-    const slug = rawKey.slice(0, 6);
+    const parsed = parseApiKey(rawKey);
     const candidates = await this.db
-      .select()
+      .select({
+        id: schema.apiKeys.id,
+        userId: schema.apiKeys.userId,
+        keyHash: schema.apiKeys.keyHash,
+        expiresAt: schema.apiKeys.expiresAt,
+        partBHash: schema.apiKeys.partBHash,
+        partBSalt: schema.apiKeys.partBSalt,
+        disabledAt: schema.users.disabledAt,
+      })
       .from(schema.apiKeys)
-      .where(eq(schema.apiKeys.slug, slug));
+      .innerJoin(schema.users, eq(schema.users.id, schema.apiKeys.userId))
+      .where(
+        and(
+          eq(schema.apiKeys.slug, parsed.slug),
+          eq(schema.apiKeys.formatVersion, parsed.format),
+        ),
+      );
 
     for (const candidate of candidates) {
-      const match = await comparePassword(rawKey, candidate.keyHash);
+      let match: boolean;
+      if (parsed.format === 2) {
+        if (
+          candidate.partBHash === null ||
+          candidate.partBSalt === null ||
+          !partBMatches(parsed.partB, candidate.partBSalt, candidate.partBHash)
+        ) {
+          continue;
+        }
+        match = await comparePassword(parsed.partA, candidate.keyHash);
+      } else {
+        match = await comparePassword(rawKey, candidate.keyHash);
+      }
       if (!match) continue;
 
-      if (candidate.expiresAt && new Date() >= candidate.expiresAt) {
+      if (isExpired(candidate.expiresAt) || candidate.disabledAt !== null) {
         throw new UnauthorizedException();
       }
 
@@ -207,10 +273,45 @@ export class ApiKeysService {
         keyId: candidate.id,
         userId: candidate.userId,
         expiresAt: candidate.expiresAt ?? null,
+        checkedAt: Date.now(),
       });
       return candidate.userId;
     }
 
     throw new UnauthorizedException();
+  }
+
+  /** FR-16 re-check of a stale cache entry: a row lookup by key id, no hash compare. */
+  private async recheckCachedKey(
+    rawKey: string,
+    cached: ApiKeyCacheEntry,
+  ): Promise<number> {
+    const [row] = await this.db
+      .select({
+        userId: schema.apiKeys.userId,
+        expiresAt: schema.apiKeys.expiresAt,
+        disabledAt: schema.users.disabledAt,
+      })
+      .from(schema.apiKeys)
+      .innerJoin(schema.users, eq(schema.users.id, schema.apiKeys.userId))
+      .where(eq(schema.apiKeys.id, cached.keyId));
+
+    if (
+      !row ||
+      row.userId !== cached.userId ||
+      row.disabledAt !== null ||
+      isExpired(row.expiresAt)
+    ) {
+      apiKeyCache.deleteByKeyId(cached.keyId);
+      throw new UnauthorizedException();
+    }
+
+    apiKeyCache.set(rawKey, {
+      keyId: cached.keyId,
+      userId: row.userId,
+      expiresAt: row.expiresAt ?? null,
+      checkedAt: Date.now(),
+    });
+    return row.userId;
   }
 }

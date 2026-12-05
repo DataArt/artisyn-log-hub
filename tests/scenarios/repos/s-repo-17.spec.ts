@@ -420,7 +420,7 @@ test('@S-REPO-17 Tools/MCP tab: configured tools, MCP and wrapped CLI calls, cal
       data: { paused: false, tools: [] },
     });
     expect(memberPut.status(), 'only the team owner edits the team list').toBe(403);
-    expect((await member.api.get(`${toolsBase}/summary`)).status(), 'not the member’s own repository row').toBe(403);
+    expect((await member.api.get(`${toolsBase}/summary`)).status(), 'not the member’s own repository row').toBe(404);
 
     const { context, page } = await browserAs(browser, stand.url, member, `/#/teams/${teamId}/repos/${repoId}?mtab=tools`);
     try {
@@ -435,9 +435,9 @@ test('@S-REPO-17 Tools/MCP tab: configured tools, MCP and wrapped CLI calls, cal
     // The outsider is in no team: the owner's repository is closed to them with and without teamId.
     const queries: Array<Record<string, number>> = [{}, { teamId }];
     for (const query of queries) {
-      expect((await outsider.api.get(`${toolsBase}/summary`, { params: query })).status()).toBe(403);
-      expect((await outsider.api.get(`${toolsBase}/calls`, { params: query })).status()).toBe(403);
-      expect((await outsider.api.get(`${toolsBase}/config`, { params: query })).status()).toBe(403);
+      expect((await outsider.api.get(`${toolsBase}/summary`, { params: query })).status()).toBe(404);
+      expect((await outsider.api.get(`${toolsBase}/calls`, { params: query })).status()).toBe(404);
+      expect((await outsider.api.get(`${toolsBase}/config`, { params: query })).status()).toBe(404);
     }
     // Their own row for the same URL shows only their own sessions: none of the owner's calls.
     await uploadPromptSession(api, outsiderKey, { sessionId: sid('outsider'), prompt: `outsider ${run}`, repoUrl }, { db, userId: outsider.id });

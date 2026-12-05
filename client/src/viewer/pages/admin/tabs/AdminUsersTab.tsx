@@ -22,6 +22,15 @@ import { AdminUsersNotice } from './AdminUsersNotice';
 import type { AdminUsersNoticeValue } from './AdminUsersNotice';
 import { CreateUserModal } from './CreateUserModal';
 import { RenameUserEmailModal } from './RenameUserEmailModal';
+import {
+  ClearBindingButton,
+  DisableToggleButton,
+  DisableUserDialog,
+  RenameEmailButton,
+  UserStatusCell,
+  isUserDisabled,
+  useUserAccountMutations,
+} from './AdminUserAccountActions';
 import { ResetPasswordLinkModal } from './ResetPasswordLinkModal';
 import {
   SendPasswordLinkButton,
@@ -140,6 +149,9 @@ export function AdminUsersTab() {
   const [deleteUser, setDeleteUser] = useState<AdminUser | null>(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [notice, setNotice] = useState<AdminUsersNoticeValue | null>(null);
+  const [disableUser, setDisableUser] = useState<AdminUser | null>(null);
+  const [showDisabled, setShowDisabled] = useState(false);
+  const account = useUserAccountMutations(setNotice);
   const { user: currentUser } = useAuth();
   const { data: authConfig } = useAuthConfig();
   // Strict-managed: only admins create accounts and every password is set via an
@@ -220,6 +232,13 @@ export function AdminUsersTab() {
         ]
       : []),
     {
+      id: 'status',
+      header: 'Status',
+      accessorFn: (r) => (isUserDisabled(r) ? 'disabled' : 'active'),
+      enableGlobalFilter: false,
+      cell: ({ row }) => <UserStatusCell user={row.original} />,
+    },
+    {
       id: 'createdAt',
       accessorKey: 'createdAt',
       header: 'Created',
@@ -271,13 +290,24 @@ export function AdminUsersTab() {
               Reset Password
             </Button>
           )}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setRenameUser(row.original)}
-          >
-            Rename Email
-          </Button>
+          <RenameEmailButton
+            user={row.original}
+            isSelf={row.original.id === currentUser?.id}
+            authMode={authConfig?.mode}
+            onRename={setRenameUser}
+          />
+          <DisableToggleButton
+            user={row.original}
+            isSelf={row.original.id === currentUser?.id}
+            isPending={account.isPending}
+            onDisable={setDisableUser}
+            onEnable={(user) => account.enable.mutate(user)}
+          />
+          <ClearBindingButton
+            user={row.original}
+            isPending={account.isPending}
+            onClear={(user) => account.clearBinding.mutate(user)}
+          />
           <DeleteActionCell
             row={row}
             currentUserId={currentUser?.id ?? -1}
@@ -293,6 +323,12 @@ export function AdminUsersTab() {
   if (isError)
     return <PageState message="Failed to load users." variant="error" />;
 
+  const allUsers = users ?? [];
+  const disabledCount = allUsers.filter(isUserDisabled).length;
+  const shownUsers = showDisabled
+    ? allUsers
+    : allUsers.filter((u) => !isUserDisabled(u));
+
   return (
     <div className="flex flex-col gap-4 p-4">
       <div className="flex items-center gap-3">
@@ -302,6 +338,16 @@ export function AdminUsersTab() {
           value={filterText}
           onChange={(e) => setFilterText(e.target.value)}
         />
+        <label className="flex cursor-pointer select-none items-center gap-1.5 text-sm">
+          <input
+            type="checkbox"
+            data-testid="admin-users-show-disabled"
+            checked={showDisabled}
+            onChange={(e) => setShowDisabled(e.target.checked)}
+            className="h-3.5 w-3.5 cursor-pointer accent-primary"
+          />
+          Show disabled users ({disabledCount})
+        </label>
         {isStrictManaged && (
           <Button size="sm" onClick={() => setIsCreateOpen(true)}>
             + Create user
@@ -313,8 +359,17 @@ export function AdminUsersTab() {
       )}
       <AdminDataTable
         columns={columns}
-        data={users ?? []}
+        data={shownUsers}
         globalFilter={debouncedFilter}
+      />
+      <DisableUserDialog
+        user={disableUser}
+        authMode={authConfig?.mode}
+        onConfirm={(user) => {
+          account.disable.mutate(user);
+          setDisableUser(null);
+        }}
+        onCancel={() => setDisableUser(null)}
       />
       <ConfirmDialog
         open={confirmUser !== null}
