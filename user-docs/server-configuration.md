@@ -19,7 +19,10 @@ The main settings are below. The full list, with the security relevance of each 
 | `COGNITO_ISSUER`, `COGNITO_DOMAIN`, `COGNITO_CLIENT_ID`, `COGNITO_CLIENT_SECRET`, `COGNITO_REDIRECT_URI`, `COGNITO_LOGOUT_URI` | — | **Required for `cognito-oauth`.** The Cognito user pool, its domain and app client, and the callback (`<base>/api/v1/auth/cognito/callback`) and sign-out (`<base>/`) URLs registered on it. |
 | `COGNITO_SCOPES` | `openid email profile` | `cognito-oauth` only. Must include `openid`. |
 | `COGNITO_IDENTITY_PROVIDER` | none | `cognito-oauth` only. Federated provider sent as `identity_provider`; also the login button label. |
-| `COGNITO_EMAIL_CLAIM` | `custom:user.mail` | `cognito-oauth` only. Token claim holding the email; `email` is the fallback. |
+| `COGNITO_EMAIL_CLAIM` | `custom:user.mail` | `cognito-oauth` only. Token claim holding the email. |
+| `COGNITO_EMAIL_FALLBACK` | `false` | `cognito-oauth` only. `true` uses the `email` claim when `COGNITO_EMAIL_CLAIM` is missing, only with `email_verified=true`. |
+| `COGNITO_ALLOWED_PROVIDERS`, `COGNITO_PROVIDER_EMAIL_DOMAINS` | none | `cognito-oauth` only. Identity providers allowed to sign in, and `Provider:domain` bindings. See [Security hardening](security-hardening.md) §3.2a. |
+| `REQUIRE_SECURE_CONFIG` | `false` | Public mode for an internet-facing server: refuses unsafe settings at startup and turns on the public limits. See [Security hardening](security-hardening.md) §12. |
 | `COOKIE_SECURE` | `true` | Set `false` when served over plain HTTP. |
 | `TRUST_PROXY` | `false` | Set when running behind a reverse proxy. When enabled it overrides `COOKIE_SECURE`. |
 | `SESSION_RETENTION_DAYS` | `30` | Sessions older than this are deleted. |

@@ -22,6 +22,8 @@
 //   - server/test/account-deletion.e2e-spec.ts (admin deletion block, 5 — with S-AUTH-09)
 import { request as pwRequest } from '@playwright/test';
 import { randomBytes } from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
 import { test, expect, loginPastBackoff } from '../fixtures';
 import { SCENARIO_EMAIL_DOMAIN } from '../modes';
 import { createApiKey } from '../helpers/api-key';
@@ -173,8 +175,10 @@ test('@S-ADM-02 admin manages users: role, reset link, e-mail change, deletion @
       expect((await api.post('/api/v1/auth/login', { data: { email: u1.email, password: u1.password } })).status()).toBe(401);
       expect(await pwLogin(renamed, u1.password)).toBe(200);
     }
-    const me = (await (await u1.api.get('/api/v1/auth/me')).json()) as { id: number; email: string };
-    expect(me).toMatchObject({ id: u1.id, email: renamed });
+    // FR-12: the rename revoked U1's sessions (mode A's /me would auto-identify someone else).
+    if (hasPasswords) expect((await u1.api.get('/api/v1/auth/me')).status()).toBe(401);
+    const { rows: byEmail } = await db.query<{ id: number }>('SELECT id FROM users WHERE email = $1', [renamed]);
+    expect(byEmail[0]?.id).toBe(u1.id);
     const teams = (await (await a1.api.get('/api/v1/admin/teams')).json()) as Array<{ id: number; ownerEmail: string }>;
     expect(teams.find((t) => t.id === teamId)?.ownerEmail).toBe(renamed);
   });
@@ -247,6 +251,85 @@ test('@S-ADM-02 admin manages users: role, reset link, e-mail change, deletion @
     const dataRows = page.getByRole('row').filter({ has: page.getByRole('cell') });
     await expect(dataRows).toHaveCount(1);
     await expect(dataRows).toContainText(u2.email);
+  });
+
+  // --- 2026-12-04 public-deploy-hardening FR-12 / FR-13 (disable) / FR-30 ---
+  /** Signs `email` in afresh (mode A identify, else password login) and returns the status. */
+  const freshSignIn = async (email: string, password: string): Promise<number> => {
+    if (hasPasswords) return pwLogin(email, password);
+    const ctx = await pwRequest.newContext({ baseURL: stand.url });
+    try {
+      return (await ctx.post('/api/v1/auth/identify', { data: { email } })).status();
+    } finally {
+      await ctx.dispose();
+    }
+  };
+  /** The id `/auth/me` answers for `who`'s cookie, or null when the session is gone. */
+  const meId = async (who: typeof u2): Promise<number | null> => {
+    const me = await who.api.get('/api/v1/auth/me');
+    return me.status() === 200 ? ((await me.json()) as { id: number }).id : null;
+  };
+
+  await test.step('12. FR-12 rename guards: A1’s own «Rename Email» is disabled with the reason; renaming oneself or renaming someone to the acting admin’s e-mail → 409', async () => {
+    await page.getByPlaceholder('Filter by email…').fill('');
+    await expect(row(a1.email).getByRole('button', { name: 'Rename Email' })).toBeDisabled();
+    const self = await a1.api.patch(`/api/v1/admin/users/${a1.id}/email`, { data: { email: `a1-self-${runId}@${SCENARIO_EMAIL_DOMAIN}` } });
+    expect(self.status()).toBe(409);
+    const takeover = await a1.api.patch(`/api/v1/admin/users/${u2.id}/email`, { data: { email: a1.email } });
+    expect(takeover.status()).toBe(409);
+    const { rows } = await db.query<{ email: string }>('SELECT email FROM users WHERE id = $1', [u2.id]);
+    expect(rows[0].email).toBe(u2.email);
+  });
+
+  // A user of its own: in the password modes U2’s fixture session does not survive the password
+  // reset of step 5, so U2 could not create a key here.
+  const dis = await users.user('user', { label: 'adm2-disable' });
+  const disKey = await createApiKey(dis.api);
+  const disUpload = (n: number) =>
+    postSessionLog(
+      api,
+      { sessionId: `adm2-dis-${runId}-${n}`, prompt: 'dis upload', repoUrl: `https://git.arrakis.test/scn/${runId}/adm2-dis` },
+      'artisyn',
+      { 'X-API-Key': disKey.key },
+    );
+
+  await test.step('13. FR-30 UI: «Disable» for a fresh user (confirmed) → «disabled … by A1»; the user’s session ends, the user’s key → 401, a new sign-in → 403 account_disabled; disabling oneself → 409', async () => {
+    expect((await disUpload(1)).status()).toBe(201);
+    await page.reload();
+    await row(dis.email).getByRole('button', { name: 'Disable', exact: true }).click();
+    const confirm = page.getByTestId('disable-user-dialog');
+    await expect(confirm.getByText(`Disable ${dis.email}?`)).toBeVisible();
+    const response = page.waitForResponse((r) => r.url().endsWith(`/api/v1/admin/users/${dis.id}/disable`));
+    await confirm.getByRole('button', { name: 'Disable', exact: true }).click();
+    expect((await response).status()).toBe(204);
+    await expect(page.getByRole('status')).toContainText(`${dis.email} is disabled`);
+    // A disabled account leaves the default list; the toggle shows it with its status.
+    await expect(row(dis.email)).toHaveCount(0);
+    await page.getByRole('checkbox', { name: /Show disabled users/ }).check();
+    const status = row(dis.email).getByTestId('admin-user-status');
+    await expect(status).toContainText('disabled');
+    await expect(status).toContainText(`by ${a1.email}`);
+    expect(await meId(dis)).not.toBe(dis.id);
+    expect((await disUpload(2)).status(), 'the disabled user’s key').toBe(401);
+    expect(await freshSignIn(dis.email, dis.password)).toBe(403);
+    expect((await a1.api.post(`/api/v1/admin/users/${a1.id}/disable`)).status(), 'self').toBe(409);
+    // The security event is one app-log line (nothing in the DB).
+    const logFile = path.join(stand.runDir, 'stand.log');
+    if (stand.runDir && fs.existsSync(logFile)) {
+      const marker = `security event user_disabled actor=${a1.id} target=${dis.id} `;
+      await expect
+        .poll(() => fs.readFileSync(logFile, 'utf8').includes(marker), { timeout: 10_000, message: 'user_disabled logged' })
+        .toBe(true);
+    }
+  });
+
+  await test.step('14. FR-30 UI: «Enable» for a fresh user → active again; the user signs in and the same key uploads', async () => {
+    const response = page.waitForResponse((r) => r.url().endsWith(`/api/v1/admin/users/${dis.id}/enable`));
+    await row(dis.email).getByRole('button', { name: 'Enable', exact: true }).click();
+    expect((await response).status()).toBe(204);
+    await expect(row(dis.email).getByTestId('admin-user-status')).toHaveText('active');
+    expect(await freshSignIn(dis.email, dis.password)).toBe(200);
+    await expect.poll(async () => (await disUpload(3)).status(), { timeout: 70_000, message: 'the key validates again (cache TTL)' }).toBe(201);
   });
 
   async function pwLogin(email: string, password: string): Promise<number> {

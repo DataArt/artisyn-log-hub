@@ -6,7 +6,7 @@ tags:
   - server
   - api
   - auth
-generated: { by: "ai:claude", at: "2026-12-03T00:00:00+04:00" }
+generated: { by: "ai:claude", at: "2026-12-05T02:00:00+04:00" }
 ---
 
 # Server HTTP API map
@@ -33,12 +33,12 @@ Guard shorthands used below (class-level and method-level `@UseGuards` combined)
 | Shorthand | Guards | Meaning |
 |---|---|---|
 | `public` | none | No authentication. |
-| `session` | `SessionAuthGuard` | Cookie session (`connect.sid`, `sameSite: lax`, 1 h rolling). 401 otherwise. |
-| `api-key` | `ApiKeyAuthGuard` (`api-keys/api-key-auth.guard.ts`) | `X-API-Key` header; `req.user` = the key's owner. Used by the hook. |
+| `session` | `SessionAuthGuard` | Cookie session (`__Host-loghub.sid` on a Secure request, else `connect.sid` — names only via `common/session-cookie.ts`; `sameSite: lax`, 1 h rolling; a disabled user's session is rejected). 401 otherwise. |
+| `api-key` | `ApiKeyAuthGuard` (`api-keys/api-key-auth.guard.ts`) | `X-API-Key` header; `req.user` = the key's owner. Used by the hook. On `LOG_INGEST_ROUTES` and `HOOK_API_ROUTES` the key is already checked by `ApiKeyPrecheckMiddleware` before any body middleware (401 / 429, body discarded unread, connection kept open); the guard reuses that result. |
 | `admin` | `SessionAuthGuard` + `AdminGuard` | Site admin role. |
 | `admin-or-team-owner` | `SessionAuthGuard` + `AdminOrTeamOwnerGuard` | Site admin, or owner of *any* team (no `:teamId` involved). |
-| `team-member` | `SessionAuthGuard` + `TeamAccessGuard` | Member of `:teamId` (404 unknown team, 403 non-member). |
-| `team-owner` | `SessionAuthGuard` + `TeamOwnerGuard` | Owner of `:teamId`. |
+| `team-member` | `SessionAuthGuard` + `TeamAccessGuard` | Member of `:teamId`. Unknown team, non-numeric id and non-member all answer the same 404 `Team not found` (FR-6). |
+| `team-owner` | `SessionAuthGuard` + `TeamOwnerGuard` | Owner of `:teamId`. A non-member gets the same 404; a member who is not the owner keeps 403. |
 | `mode:<m…>` | `AuthModeGuard` + `@AllowedAuthModes(...)` | Route exists only in the listed `AUTH_MODE`s; any other mode → **404** (not 403), checked before any credential guard. |
 | `local` | `LocalAuthGuard` | Passport email/password check (login only). |
 | `auto-identify` | `AutoIdentifyGuard` | Mode `none` only: silently logs in a local caller with no session (see Auth flows). |
@@ -56,18 +56,32 @@ Most repository routes are only `session`-guarded; the real check is in the hand
 
 - **Repository access** — `RepositoriesService.assertRepoAccess(user, repoId, teamId?)`:
   without `teamId` the caller must own the repo (personal view); with `?teamId` the caller must
-  be a member of that team and the team must link the repo's URL (team view). A non-positive
-  `teamId` → 400. Repos are private to their owner even for an admin.
+  be a member of that team, the team must link the repo's URL **and the row's owner must be a
+  current member** (FR-1). Every refusal is the same 404 `Repository not found` as an unknown id
+  (FR-6). A non-positive `teamId` → 400. Repos are private to their owner even for an admin.
+- **Team-context data = the current members' repository rows** (`logs/team-member-repos.sql.ts`,
+  `teamMemberRepoRowsSelect`): linked URL ∩ rows owned by current members. `resolveRepoIds`,
+  `assertSessionVisible`, `resolveSessionLogsAccess` and `buildSessionListConditions` read it,
+  and the SQL in `otel/` and `budgets/` applies the same member join; the old "fall back to the
+  requested `repoId`" is gone, so a URL no current member owns reads as no data. Rules and
+  rationale: [authorization-and-authentificaiton.md](authorization-and-authentificaiton.md) §
+  "Team repository rows (current members only)".
 - **Stricter: owner or team owner** — `assertRepoOwnerOrTeamOwner` for every export/import
   route, `sessions/export-scope` and `recompute-all-sessions`: personal owner, or the **owner**
   of `teamId` (a plain member → 403). `teamId` is a query param on GETs and a body field on
-  POSTs; forgetting it on a team call wrongly 403s a team owner.
+  POSTs; forgetting it on a team call wrongly 403s a team owner. Export/import **job** routes
+  check the job's owner: another user's job id answers 404 like an unknown one.
 - **Owner-only data** — `GET .../sessions/:sessionId/logs`, its incremental twin
   `.../logs/delta` and the parts routes `.../logs/parts` and `.../logs/parts/:partSessionId/:logType`
   (raw conversation; one shared check, `resolveSessionLogsAccess`) are owner-only
   (owner = `userId` of the session's artisyn log); exceptions only with `?teamId`: the team
   owner, or a `team-with-prompts` caller in a restricted team, and only for members who have
-  acknowledged the disclosure. `DELETE
+  acknowledged the disclosure, whose session is linked to one of the team's member rows. In a
+  transparent team a session is readable only while its owner is a current member. Refusals that
+  mean "not yours" are 404. Non-owners get the harness snapshot and system context through the
+  FR-23 projection (`logs/harness-viewer-projection.ts`): bodies of the owner's user / plugin /
+  org-synced skills, commands, workflows, untracked rules and user-scope MCP configs are stripped
+  (stored data unchanged; also applies to the parts and the export). `DELETE
   /api/v1/sessions/:sessionId` is owner-only, admins included.
 - **Team access-mode gate** — every team-scoped read (`?teamId`) resolves one `TeamScope`
   (`RepositoriesService.resolveTeamScope`, type in `logs/team-scope.ts`): `accessMode`
@@ -76,8 +90,9 @@ Most repository routes are only `session`-guarded; the real check is in the hand
   trainer) count only in `restricted` teams; members who have not acknowledged the disclosure
   are invisible to everyone. Consequences per route kind:
   - list/aggregate routes **row-filter** (a plain member sees only own rows, not a 403);
-  - per-session `:sessionId` routes **403** when the owner is not visible
-    (`assertSessionVisible`); the change-surface, OKF and OTEL session routes answer an
+  - per-session `:sessionId` routes **404** `Session not found` when the session is not shared
+    with the team or its owner is not visible (`assertSessionVisible`, FR-6 — was 403); the
+    change-surface, OKF and OTEL session routes answer an
     empty / `computed: false` payload for a session outside the scope instead of a 404;
   - `analytics/*`, `reports/*`, `otel/facts` and team OTEL **403** when `analyticsAllowed` is
     false; the session-list support routes (`sessions/branches`, `session-attribution/values`,
@@ -93,7 +108,7 @@ Most repository routes are only `session`-guarded; the real check is in the hand
 - **Budgets: owner-or-manager** — `logs/budgets/budget-access.service.ts` resolves the scope
   of every budget / Spend route: `/repositories/:repoId/…` = the personal `repo` scope
   (`assertRepoAccess`, the owner manages it), `…?teamId=T` = the `team-repo` scope,
-  `/teams/:teamId/…` = the whole-team `team` scope (non-member → 403). In team scopes only the
+  `/teams/:teamId/…` = the whole-team `team` scope (non-member or unknown team → 404, FR-6). In team scopes only the
   **team owner and managers** (`team_members.is_manager`) may create / edit / delete budgets
   (`canManage`, 403 otherwise — no admin bypass, and unlike the other team settings, managers
   count in `transparent` teams too). The budgets list, the event log and `spend/sessions` need
@@ -120,9 +135,22 @@ Most repository routes are only `session`-guarded; the real check is in the hand
 - **Security headers** on every response (API, SPA, static): `Content-Security-Policy`
   (same-origin, `frame-ancestors 'none'`, `'unsafe-inline'` for styles only, no
   `upgrade-insecure-requests` so plain-HTTP internal deployments work), `X-Frame-Options: DENY`,
-  `X-Content-Type-Options: nosniff`. Set by `common/security-headers.ts` in
+  `X-Content-Type-Options: nosniff`, and helmet's default HSTS
+  (`Strict-Transport-Security: max-age=31536000; includeSubDomains`; browsers ignore it over
+  plain HTTP). Set by `common/security-headers.ts` in
   `AppModule.configure()` (helmet) before session/passport/body parsers; `main.ts` also
   registers an earlier `X-Frame-Options` / `frame-ancestors` middleware.
+- **`Cache-Control: no-store`** on every `/api/*` and `/health*` answer (FR-15,
+  `noStoreApiResponses` in `security-headers.ts`, set up front so 401s and parser errors carry it
+  too). No route on those paths may set another `Cache-Control`.
+- **Anonymous noise is aggregated** (FR-32): 401/404 answers to callers without a session are
+  counted in `common/anonymous-error-log.ts` (a `bounded-counter`) and logged as one summary line
+  per minute; every logged URL goes through `safeLogText` (512 chars, control characters escaped).
+- **Bounded per-source counters** (FR-33): `common/bounded-counter.ts` — an LRU of at most
+  `RATE_TRACKER_MAX_SOURCES` keys per worker with expiring windows, keyed by `clientIp()` through
+  `TRUST_PROXY`, IPv6 grouped by /64. Used by the request-rate tracker, the failed-key throttle
+  and the anonymous 401/404 counter. The password-mode `LoginBackoffService` /
+  `AuthRateLimitService` still use `rate-limiter-flexible`.
 - **Validation** — global `ValidationPipe({ whitelist: true })`: DTO-decorated bodies are
   validated (400) and unknown fields are stripped, not rejected.
 - **Error body** — `common/http-exception.filter.ts` (global) always answers
@@ -132,15 +160,26 @@ Most repository routes are only `session`-guarded; the real check is in the hand
   `invalid_current_password`, `email_not_confirmed`, `user_not_registered`); `field` + `code` on
   tool-monitoring config 400s; `conflicts[]` on import 409s.
 - **Status conventions** — 404 (not 403) for a route inactive in the current auth mode and for
-  resources the caller may not know exist; `invalid_current_password` is a 403, never 401,
+  resources the caller may not know exist: unknown and "not yours" (not the owner, not a member,
+  a repo outside the team's shared rows, another user's job) answer the **same** 404 body on
+  repository, session, team and export/import-job routes, and a non-numeric id is 404, not 500
+  (FR-6). A member whose team role is too low keeps 403 — the client's budgets, home and
+  hook-state views rely on it. `invalid_current_password` and `account_disabled` are 403, never 401,
   because the client force-logs-out on any 401. Unauthenticated email flows (forgot, resend) are
   enumeration-safe: always 200. Login has a progressive 429 backoff; signup/forgot/resend/reset
   are rate-limited per IP/email — see [authorization-and-authentificaiton.md](authorization-and-authentificaiton.md).
 - **No GET mutates state** under a cookie session (e.g. export download leaves the job in
   place) — checked by the `security-check` skill.
-- **Body limits** (`common/body-limits.ts`; oversize → 413): `POST /api/v2/logs` and
-  `POST /api/v2/logs/append` (`LOG_INGEST_ROUTES`) use
-  `LOGS_MAX_BODY_MB` (counted decompressed); the hook JSON POSTs listed in `HOOK_API_ROUTES` get
+- **Ingest order** on `LOG_INGEST_ROUTES` and `HOOK_API_ROUTES` (`app.module.ts`): API-key
+  precheck (401 / 429 before any body byte is inflated or parsed; session and passport middleware
+  do not run there) → `Content-Encoding` check (415 for anything but `gzip` / `identity` / absent)
+  → streamed bounded inflate (`logs/gzip-sniff.middleware.ts`) → parsers. Failed keys per source
+  over `API_KEY_FAIL_LIMIT` per 10 min → 429 + `Retry-After` (`api-keys/api-key-fail-throttle.ts`,
+  one summary log line per window); a valid key is never throttled.
+- **Body limits** (`common/body-limits.ts`, `common/logs-body-limit.ts`; oversize → 413):
+  `POST /api/v2/logs` and `POST /api/v2/logs/append` (`LOG_INGEST_ROUTES`) use
+  `LOGS_MAX_BODY_MB` (counted inflated, while streaming) and `LOGS_MAX_GZIP_RATIO` (checked once
+  past 16 MiB inflated); the hook JSON POSTs listed in `HOOK_API_ROUTES` get
   `HOOK_API_BODY_LIMIT`; everything else `GLOBAL_BODY_LIMIT`. A new hook-called POST must be
   added to `HOOK_API_ROUTES`. Parsers are wrapped in `throwMiddlewareErrors()` so a 413/400 is not
   rewritten to 404 by serve-static. Details: [hook-api-versioning.md](hook-api-versioning.md) § "Per-route body limits".
@@ -221,11 +260,13 @@ The client reads `GET /api/v1/auth/config` first and renders the matching login 
   `/#/login?oauthError=1`.
 - `cognito-oauth`: `GET /api/v1/auth/cognito` → Cognito hosted UI → `GET
   /api/v1/auth/cognito/callback` (code + PKCE; the registered callback URL). Failures redirect to
-  `/#/login?oauthError=<state|token|email|domain|provider>`. No password routes; the admin is the
+  `/#/login?oauthError=<state|token|email|domain|provider|subject|disabled>`. No password routes; the admin is the
   startup-bootstrapped `ADMIN_CONTACT_EMAIL` account. `GET config` adds `cognito: { signInUrl,
   logoutUrl, providerLabel }`; the client navigates to `logoutUrl` after `logout`.
 - All modes: `logout`, `me`, `delete-account`; the client pings `GET /api/v1/ping` every 60 s to
-  renew the session.
+  renew the session. A disabled user (`users.disabled_at`) gets `403 {message: 'account_disabled'}`
+  from `identify` and password `login`, `?oauthError=disabled` from the Cognito callback (`?oauthError=1` from the Azure one), and their
+  existing sessions are rejected by `deserializeUser`.
 
 ---
 
@@ -292,17 +333,35 @@ grep the controller.
 **Infra and hook-facing**
 
 - `GET /static/artisyn-hooks-installer.tgz` — excluded from `ServeStaticModule` so the controller
-  serves it; a valid `?v=x.y.z` raises `public/static/latest-hook-version.json` (max-wins), which
-  drives the hook "outdated" flag; a bad `?v` is ignored, never a 400.
+  serves it for any (or no) `?v=`, never a 400. Since FR-28 `?v=` is ignored and nothing is
+  written: the "latest hook version" baseline of the hook "outdated" flag is only the bundled
+  `installer-version.json` (written by `scripts/build-hooks-installer.js` at build time); a stale
+  `latest-hook-version.json` from an older server is ignored. The running server writes nothing
+  into the served static dir.
+- `GET /health` — public; same shape, but the DB status is cached for 5 s with at most one
+  in-flight probe, so polls open no connection each. `GET /health/version` and the static
+  `/static/build-info.json` stay public.
 - `GET /api/v1/model-pricing` — **public** so the hook can price sessions locally; hook-facing, so
   its shape only grows (optional `asOf=YYYY-MM-DD`).
 - `POST /api/v1/log-echo` — the installer's API-key check; must keep answering 200.
+- `POST /api/v1/api-keys` creates a **format-2** key `<slug(6)>-<partA(26)>-<partB(26)>`;
+  `GET /api/v1/api-keys` items carry `formatVersion: 1 | 2` (the UI only marks format-1 keys as
+  "old format"; there is no rotate route — a user who wants a format-2 key generates a new one and
+  revokes the old). Validation: three dash parts → format 2 (lookup by
+  slug, constant-time salted SHA3-256 of partB, argon2id of partA only after that matched);
+  anything else → the unchanged format-1 path. A server older than the format refuses format-2
+  keys (rollback limit, in the release notes). Code: `api-keys/api-key.util.ts`,
+  `api-keys.service.ts`; cache entries expire after `API_KEY_CACHE_TTL_SECONDS` and re-check the
+  row by id (revoked, expiry, user disabled), never with a hash compare.
 - `POST /api/v2/logs` — only stages the raw body into `upload_queue`; parsing happens later in
   the scheduler, so a 200 does not mean the session is visible yet. A session that is itself, or
   under an ancestor, deleted (`SessionTombstoneService`) gets 201 `{complete:true, warnings}`
   with nothing staged — checked on a single upload, chunk 0 and a later chunk of an unstaged
   upload, like the foreign-session path. Chunk / snapshot params and
   responses: [hook-api-versioning.md](hook-api-versioning.md), [upload-queue.md](upload-queue.md).
+  Metadata 400s (FR-10, `logs/upload-metadata.ts`, message names the field): `type` outside
+  `artisyn | claude | claude-subagent | claude-otel | tool-calls`, `sessionId` not matching
+  `^[A-Za-z0-9._:@-]{1,255}$`, a non-UUID `uploadId`. Every released hook passes them.
 - `POST /api/v2/logs/append` — hook `3.3.0`+: stages only the new lines of a `claude` /
   `claude-subagent` transcript with a required `startLine` (0-based record index); same params as
   a non-chunked `POST /api/v2/logs` otherwise, same answers. Its own 400s: other `type`s
@@ -321,9 +380,16 @@ grep the controller.
 
 - `GET /api/auth/callback` sits outside `/api/v1` on purpose: it is the redirect URI registered
   in Azure. Failures redirect to `/#/login?oauthError=1`.
-- `GET /api/v1/auth/cognito` saves the session (state, nonce, PKCE verifier) **before** its 302, so
-  a provider that answers at once cannot bring the callback back ahead of the store write. The
-  callback checks the email domain allow-list before any account is created or used.
+- `GET /api/v1/auth/cognito` signs state, nonce and the PKCE verifier into the `lh_cognito_tx`
+  cookie (HMAC with the session secret, 10 min, `HttpOnly`, `SameSite=Lax`,
+  `Path=/api/v1/auth/cognito`, Secure on Secure requests; `auth/cognito/cognito-tx-cookie.ts`) and
+  302s. It writes no `auth_sessions` row and nothing to `req.session` (FR-30). The callback reads
+  and clears the cookie first and refuses a missing, expired or forged one (`state`) before the
+  token call; then the provider allow-list and domain binding (`provider`, records
+  `cognito_provider_refused`), the email claim (`email`), the domain allow-list (`domain`), the
+  `iss`+`sub` binding (`subject`, logs `cognito_subject_mismatch`) and `disabled`. An OAuth
+  `error` value is logged only through the OAuth error-code allow-list (`other` otherwise).
+  Both routes are Invariant-1 exceptions in the `security-check` skill.
 - `GET /api/v1/auth/me` (and every `generatePublicProfile` response) and the admin users list carry
   `display_name: string | null` (additive; set only by Cognito sign-in).
 - `POST /api/v1/auth/delete-account` requires `{confirm:'delete'}` and 400s for the last admin.
@@ -390,8 +456,14 @@ grep the controller.
 - `POST /api/v1/teams/:teamId/invitations` → 404 `user_not_registered` unless `force: true`
   (in `strict-managed` `force` is ignored, so an unknown email is always 404);
   accepting (`PATCH /api/v1/invitations/:invId`) requires `acknowledgedAccessMode` = the live mode.
-- `DELETE …/repositories/:repoId/link` unlinks only (config goes by FK cascade);
-  `DELETE …/repositories/:repoId` also removes the repo row when no other team references it.
+- `DELETE …/repositories/:repoId/link` and `DELETE …/repositories/:repoId` both **unlink only**
+  (FR-4): the `team_repositories` row and its team-scoped config and budgets (FK cascade) go; no `repositories`, `logs`, `sessions`, tag or part-cache data of any user is
+  removed. Purging stays with the owner's own repository delete and the admin repo tools.
+- `POST /api/v1/teams/:teamId/repositories` → **409** with a message when no current member owns a
+  `repositories` row with that normalized URL (`toTeamRepoUrl`, FR-3); the repository import is
+  the one path that links without that check.
+- `GET /api/v1/teams/:teamId/repositories` `sessionCount` counts the sessions of current members
+  on the URL.
 - `GET /api/v1/teams/:teamId/otel/facts` is only `session`-guarded; membership and
   `analyticsAllowed` are checked in the handler.
 
@@ -437,10 +509,24 @@ grep the controller.
   controller so `admin-panel.controller.ts` keeps its own guards. Both count against the
   calling admin's 100 emails / hour (keyed by admin user id, not IP). Flows: [user-account-flows.md](user-account-flows.md#set-password-links-strict-managed).
 - `GET /api/v1/admin/users` rows carry `passwordSet`, `imported` and `passwordLinkSentAt` in
-  every mode (additive fields).
+  every mode, and `disabledAt`, `disabledBy: {id, email} | null` and `idpBound` (additive fields).
+- `POST /api/v1/admin/users/:id/disable` → 204 (409 for self or the last active admin, 404
+  unknown): sets `disabled_at` / `disabled_by`, deletes the user's sessions
+  (`deleteAllSessionsForUser`), drops their keys from the key cache on every worker (IPC; other
+  tasks after `API_KEY_CACHE_TTL_SECONDS`) and logs `user_disabled`. Data is kept.
+  `POST …/:id/enable` → 204 clears it (`user_enabled`); the keys work again.
+  `POST …/:id/clear-identity-binding` → 204 clears `idp_issuer` / `idp_subject`
+  (`idp_binding_cleared`) so the next Cognito sign-in binds again.
 - `PATCH /api/v1/admin/users/:id/email` (`AdminService.renameUserEmail()`) retires the user's
   outstanding reset and confirmation links in every mode; in `strict-managed` it also applies the
-  domain allow-list and clears `email_confirmed_at`.
+  domain allow-list and clears `email_confirmed_at`. It answers **409** with a reason in
+  `azure-oauth` and `cognito-oauth`, for the acting admin's own account and when the new email is
+  the acting admin's; every rename deletes the renamed user's sessions and logs `email_renamed`
+  (FR-12).
+- Account events are one masked app-log line each through `logSecurityEvent()`
+  (`common/security-event-log.ts`); nothing is stored in the DB. Kinds: `user_disabled`,
+  `user_enabled`, `email_renamed`, `cognito_provider_refused`, `cognito_subject_mismatch`,
+  `idp_binding_cleared`.
 - `GET /api/v1/auth/config` carries `passwordRequirement` (the active `PASSWORD_POLICY` rule) in
   the password modes (additive field). `POST /api/v1/auth/forgot-password` answers 200
   `{ email_delivery: 'sent' }` also during the per-account cooldown (no 429 that would reveal

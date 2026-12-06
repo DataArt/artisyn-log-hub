@@ -36,8 +36,9 @@ age-rule names sorted by name first, then the size-rule names in the order of ru
 
 ## Rules
 
-1. Only names matching `^(app|sql)-YYYY-MM-DD(-i<digits>)?\.log$` (lower case, two-digit month and
-   day) are day logs. Every other file is never deleted and does not count towards the size cap.
+1. Only names matching `^(app|sql)-YYYY-MM-DD(-i<digits>)?(\.<digits>)?\.log$` (lower case,
+   two-digit month and day) are day logs; the `.<digits>` part is a size rotation of the same day
+   (`LOG_FILE_MAX_MB`, see `common/app-logger.ts`). Every other file is never deleted and does not count towards the size cap.
    A file's age in days is `today - its day tag` (calendar days).
 2. **Age:** an `app` file with age `>= appDays` and a `sql` file with age `>= sqlDays` are
    deleted, so `N` days means today plus the `N - 1` days before. A limit of `0` switches that
@@ -59,6 +60,7 @@ age-rule names sorted by name first, then the size-rule names in the order of ru
   cap: LR-11; aged-out files not counted: LR-10.
 - Limits switched off: LR-06, LR-07; future-dated file: LR-08.
 - Calendar boundaries: LR-09 (year), LR-13 (leap day).
+- Size-rotated `.N` files: LR-15.
 - Env parsing: LR-20 .. LR-24.
 
 ## Examples
@@ -66,7 +68,7 @@ age-rule names sorted by name first, then the size-rule names in the order of ru
 A plan row has `input.files` (`[name, size]` pairs), `input.today`, `input.policy` and
 `expected.deleted`. An env row has `input.env` and `expected.policy`.
 
-Rows (19): [`docs/algorithm-examples/log-retention.json`](../../algorithm-examples/log-retention.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (20): [`docs/algorithm-examples/log-retention.json`](../../algorithm-examples/log-retention.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 

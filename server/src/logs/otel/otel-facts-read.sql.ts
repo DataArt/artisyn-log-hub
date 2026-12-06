@@ -1412,7 +1412,7 @@ export function teamStackKeySql(stackBy: OtelTeamStackColumn): SQL {
   }
 }
 
-/** Is `userId` a member of `teamId`? (the team route's 403, as `TeamAccessGuard`). */
+/** Is `userId` a member of `teamId`? (the team route's 404, as `TeamAccessGuard`). */
 export async function isOtelTeamMember(
   db: DrizzleDb,
   teamId: number,

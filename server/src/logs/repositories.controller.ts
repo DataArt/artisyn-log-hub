@@ -134,6 +134,10 @@ import {
 import { SessionAttributionService } from './session-attribution/session-attribution.service';
 import { loadHarnessSnapshot } from './harness-snapshot';
 import {
+  projectHarnessSnapshotForViewer,
+  viewerIsSessionOwner,
+} from './harness-viewer-projection';
+import {
   ChangeSurfaceAggregateService,
   resolveChangeSurfaceBucket,
   type ChangeSurfaceGroupBy,
@@ -150,6 +154,7 @@ import {
   type ChangeSurfaceTimelineBucket,
 } from './change-surface/change-surface.types';
 import { maskFirstPrompt, type TeamScope } from './team-scope';
+import { teamLogsCondition, teamLogsFilterSql } from './team-member-repos.sql';
 import { resolveRootSessionDbId } from './okf/okf-snapshot';
 import { OkfUsageService } from './okf/okf-usage.service';
 import type { OkfUsageResponse } from './okf/okf-usage.types';
@@ -214,11 +219,11 @@ function teamScopeUserFilterSql(
   scope: TeamScope,
   logsAlias: string,
 ): SQL {
-  if (teamId === undefined || scope.visibleUserIds === null) {
+  if (teamId === undefined) {
     return sql``;
   }
-  const idsLiteral = `{${scope.visibleUserIds.join(',')}}`;
-  return sql`AND ${sql.raw(logsAlias)}.user_id = ANY(${idsLiteral}::int[])`;
+  // Restricted-team user predicate (team-member-repos.sql.ts).
+  return teamLogsFilterSql(scope, logsAlias);
 }
 
 /**
@@ -483,6 +488,8 @@ export class RepositoriesController {
     }
 
     const user = req.user as AuthUser;
+    // SEC-35: in a team view assertRepoAccess admits only a row owned by a current member
+    // of the team (FR-1) — else the same 404 as an unknown id.
     await this.repositoriesService.assertRepoAccess(user, repoId, teamId);
 
     const hookState = await this.hookStateService.getHookState(repoId);
@@ -1530,9 +1537,7 @@ export class RepositoriesController {
     await this.assertSessionVisibleBySessionId(user, scope, teamId, sessionId);
 
     const ownerCondition =
-      teamId !== undefined && scope.visibleUserIds !== null
-        ? inArray(schema.logs.userId, scope.visibleUserIds)
-        : undefined;
+      teamId !== undefined ? teamLogsCondition(scope) : undefined;
 
     // The session must have an artisyn log in this repository (visible to the caller); its
     // tags are read from its root session, where every tag lives.
@@ -1745,7 +1750,9 @@ export class RepositoriesController {
   ): Promise<void> {
     // Personal view: `assertRepoAccess` is the whole gate — it admits only the
     // `repositories` row owner (no app-role bypass), so no further narrowing applies.
-    if (teamId === undefined || scope.visibleUserIds === null) {
+    // Every team view — a transparent one included — checks that the session is shared
+    // with the team (FR-1/FR-2) and visible to the caller.
+    if (teamId === undefined) {
       return;
     }
 
@@ -1774,13 +1781,18 @@ export class RepositoriesController {
     }
 
     const user = req.user as AuthUser;
-    await this.repositoriesService.assertRepoAccess(user, repoId, teamId);
+    const repo = await this.repositoriesService.assertRepoAccess(
+      user,
+      repoId,
+      teamId,
+    );
 
     return this.repositoriesService.setSessionFavorite(
-      user.id,
-      repoId,
+      user,
+      repo,
       sessionId,
       body.favorite,
+      teamId,
     );
   }
 
@@ -1804,7 +1816,8 @@ export class RepositoriesController {
     // Team view counts every team member's repository row of this URL — the same rows the
     // team's session list reads — so the header does not depend on whose row was opened.
     // Deliberately not access-mode scoped: these are whole-repository counts. Personal view
-    // keeps counting `repoId` alone.
+    // keeps counting `repoId` alone. Team rows are those owned by current members
+    // (SEC-63).
     const repoIds = await this.repositoriesService.resolveRepoIds(
       repoId,
       repo.repoUrl,
@@ -1873,9 +1886,11 @@ export class RepositoriesController {
       return;
     }
     const { plan } = prepared;
+    // FR-23: new artisyn lines of someone else's session go out stripped.
+    const stripPersonal = !viewerIsSessionOwner(user.id, access.ownerUserId);
     await this.sessionLogsStreamService.runLimited(res, async () => {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      await this.sessionLogsDeltaService.writeDelta(res, plan);
+      await this.sessionLogsDeltaService.writeDelta(res, plan, stripPersonal);
     });
   }
 
@@ -1897,12 +1912,8 @@ export class RepositoriesController {
     @Query('teamId', new ParseIntPipe({ optional: true })) teamId?: number,
   ) {
     const user = req.user as AuthUser;
-    const { treeRows, extras } = await this.gatherSessionLogsMeta(
-      user,
-      repoId,
-      sessionId,
-      teamId,
-    );
+    const { treeRows, extras, viewerIsOwner } =
+      await this.gatherSessionLogsMeta(user, repoId, sessionId, teamId);
 
     // `rootStats` (the root session's own counters, `null` when it has no
     // `session_stats` row or the OTEL-only-row guard excludes it) plus the `subagentStats`
@@ -1918,6 +1929,7 @@ export class RepositoriesController {
         res,
         treeRows,
         tailJson,
+        !viewerIsOwner,
       );
     });
   }
@@ -1968,7 +1980,7 @@ export class RepositoriesController {
     @Query('teamId', new ParseIntPipe({ optional: true })) teamId?: number,
   ): Promise<void> {
     const user = req.user as AuthUser;
-    const { sessionRowId } = await resolveSessionLogsAccess(
+    const { sessionRowId, ownerUserId } = await resolveSessionLogsAccess(
       this.db,
       this.repositoriesService,
       user,
@@ -1992,14 +2004,19 @@ export class RepositoriesController {
     );
     if (!part) throw new NotFoundException('Session log part not found');
 
-    if (partNotModified(req, part)) {
-      setPartHeaders(res, part);
+    // FR-23: the artisyn part of someone else's session carries the owner's personal harness
+    // bodies (snapshot and pre-2.22.0 synthetic lines) — served stripped, under its own ETag.
+    const stripped =
+      logType === 'artisyn' && !viewerIsSessionOwner(user.id, ownerUserId);
+
+    if (partNotModified(req, part, stripped)) {
+      setPartHeaders(res, part, stripped);
       res.status(304).end();
       return;
     }
 
     await this.sessionLogsStreamService.runLimited(res, () =>
-      this.sessionLogPartsService.streamPart(req, res, part),
+      this.sessionLogPartsService.streamPart(req, res, part, stripped),
     );
   }
 
@@ -2018,6 +2035,8 @@ export class RepositoriesController {
   ): Promise<{
     sessionRowId: number;
     treeRows: TreeLogRowMeta[];
+    /** FR-23: false → personal harness bodies are stripped from the artisyn body too. */
+    viewerIsOwner: boolean;
     extras: Omit<
       SessionLogPartsManifest,
       'parts' | 'derivedLagging' | 'liveness' | 'serverTime'
@@ -2034,11 +2053,15 @@ export class RepositoriesController {
       );
 
     // DD-12: the harness snapshot, keyed by the artisyn log owner (not the caller) —
-    // same access checks as the rest of this route, computed only once they pass.
-    const harnessSnapshot =
+    // same access checks as the rest of this route, computed only once they pass. FR-23: a
+    // viewer who is not the owner gets the owner's personal skill / rule / MCP bodies stripped.
+    const viewerIsOwner = viewerIsSessionOwner(user.id, ownerUserId);
+    const harnessSnapshot = projectHarnessSnapshotForViewer(
       harnessSnapshotId && ownerUserId
         ? await loadHarnessSnapshot(this.db, ownerUserId, harnessSnapshotId)
-        : null;
+        : null,
+      viewerIsOwner,
+    );
 
     // Sub-agent sessions at any nesting depth: `parent_session_id` may point at an intermediate
     // agent rather than always this root session, so the full descendant tree is walked.
@@ -2288,6 +2311,7 @@ export class RepositoriesController {
     return {
       sessionRowId,
       treeRows,
+      viewerIsOwner,
       // Key order is the `/logs` tail order — `getSessionLogs` serialises these one by one.
       extras: {
         subagentStats,

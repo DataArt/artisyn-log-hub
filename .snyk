@@ -11,6 +11,17 @@ ignore:
           Re-check when fflate or pdfkit ships a fix.
         expires: 2027-02-11T00:00:00.000Z
         created: 2026-11-11T00:00:00.000Z
+  SNYK-JS-FFLATE-23401432:
+    - '*':
+        reason: >-
+          CVE-2026-142183, no fixed fflate release exists (0.8.3 is the latest). Only unzip /
+          unzipSync are affected (unchecked ZIP64 entry count blocks the event loop). The client
+          reaches fflate only through @react-pdf/renderer -> pdfkit (fflate.zlibSync, compression)
+          and png-js (unzlib, zlib stream of a PNG) in the user's own browser; nothing in the app
+          calls unzip / unzipSync and the server does not ship fflate. Re-check when fflate ships
+          a fix or a new caller of unzip appears.
+        expires: 2027-03-04T00:00:00.000Z
+        created: 2026-12-04T00:00:00.000Z
   SNYK-JS-URIJS-19963963:
     - '*':
         reason: >-

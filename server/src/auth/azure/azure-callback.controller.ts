@@ -113,6 +113,10 @@ export class AzureCallbackController {
     }
 
     const user = await this.usersService.findOrCreateAutoProvisioned(email);
+    if (user.disabledAt !== null) {
+      // FR-13: a disabled account cannot sign in (its data is kept).
+      return fail(`account id=${user.id} is disabled`);
+    }
     await this.usersService.acceptGrantedInvitations(user.id);
     await new Promise<void>((resolve, reject) =>
       req.logIn(user, (err) => (err ? reject(err as Error) : resolve())),

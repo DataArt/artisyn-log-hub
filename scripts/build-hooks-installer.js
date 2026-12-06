@@ -132,6 +132,10 @@ const HOOK_JS_FILES = [
   'session-attribution-state.js',
   // Provenance markers for, and reliable tree-kill of, every child process the hooks spawn.
   'process-marker.js',
+  // Hostile-repository guards (hook 3.5.0): installed root, http check, telemetryDir, model names,
+  // project MCP approval — and the shell-free spawn with a minimal env for probes and `claude -p`.
+  'hook-guards.js',
+  'safe-spawn.js',
   // Harness snapshot builder (catalog + agents + system context + static MCP config, DD-2 id) and
   // its known-snapshot-ids / per-session-id state.
   'harness-snapshot.js',

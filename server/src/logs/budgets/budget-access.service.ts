@@ -5,13 +5,18 @@
  *   `repositories` row owner passes (`assertRepoAccess`), and the owner manages it.
  * - `/repositories/:repoId/...?teamId=T` → the `team-repo` scope; any team member linked to the
  *   repository passes, the team owner and managers manage it.
- * - `/teams/:teamId/...` → the `team` scope; any team member passes (403 otherwise), the team
- *   owner and managers manage it.
+ * - `/teams/:teamId/...` → the `team` scope; any team member passes (404 otherwise — FR-6, the
+ *   same answer as an unknown team), the team owner and managers manage it.
  *
  * `fullView` is the team analytics gate (`TeamScope.analyticsAllowed`); a caller without it gets
  * the DD-9 restricted (own-spend) view.
  */
-import { ForbiddenException, Inject, Injectable } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { DRIZZLE } from '../../database/database.constants';
 import type { DrizzleDb } from '../../database/database.module';
 import { isOtelTeamMember } from '../otel/otel-facts-read.sql';
@@ -61,10 +66,10 @@ export class BudgetAccessService {
     };
   }
 
-  /** The `team` scope of a team route (DD-2): 403 for a non-member. */
+  /** The `team` scope of a team route (DD-2): 404 for a non-member and an unknown team (FR-6). */
   async resolveTeamScope(user: AuthUser, teamId: number): Promise<ScopeAccess> {
     if (!(await isOtelTeamMember(this.db, teamId, user.id))) {
-      throw new ForbiddenException();
+      throw new NotFoundException('Team not found');
     }
     const teamScope = await this.repositoriesService.resolveTeamScope(
       user,

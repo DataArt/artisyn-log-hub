@@ -57,8 +57,9 @@ export const f01Infra: ContractFamily = {
       kind: 'excluded',
       reason:
         'serves a gitignored build artifact (present only after `npm run build`, so 200 or 404 ' +
-        'depending on the checkout) and never touches the DB; `?v=` would write into the dev ' +
-        "server's static dir. Covered by the installer scenarios (tests/scenarios/installer/*).",
+        'depending on the checkout) and never touches the DB. FR-28 (2026-12-04 ' +
+        'public-deploy-hardening): `?v=` no longer writes anything nor moves the latest-version ' +
+        'baseline. Covered by the installer scenarios (tests/scenarios/installer/*) and @S-HOOK-09.',
     },
     {
       id: 'F01-log-echo',

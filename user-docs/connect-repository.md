@@ -76,7 +76,9 @@ An orange dot with "N issues" in the sidebar means something on this page needs 
   upload. Finish at least one full turn, then check `.artisyn/ai_work_dir/hook.log` in your
   project for upload results or errors.
 - **Upload errors in hook.log** — the usual causes are a missing or wrong `apiKey` in
-  `log-hub.local.json` or a missing `serverUrl` in `log-hub.json`. Fix the config; the next turn
+  `log-hub.local.json` or a missing `serverUrl` (it may be in `log-hub.local.json` or the tracked
+  `log-hub.json`; the local one wins, and new installs put it in `log-hub.local.json`). Fix the
+  config; the next turn
   retries automatically.
 - **Prompt blocked with "reopen in project root"** — close Claude Code and reopen it from the
   repository's root directory.

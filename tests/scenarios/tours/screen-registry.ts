@@ -1022,52 +1022,55 @@ const MEMBER_ROWS: ScreenRow[] = (
 // Story 8 — a user with no relation to the repository or the team (06 §2.3 #8).
 // ---------------------------------------------------------------------------------------------
 const NO_LEAK = ['{repoUrl}', '{firstPrompt}'];
-/** Every repository read of someone else's repository answers 403 (`assertRepoAccess`). */
-const FOREIGN_REPO_403: ExpectedResponse[] = [{ url: '/api/v1/repositories/\\d+(/|$)', status: 403 }];
+/**
+ * Every repository read of someone else's repository answers 404, exactly like an unknown id
+ * (2026-12-04 public-deploy-hardening FR-6; was 403).
+ */
+const FOREIGN_REPO_404: ExpectedResponse[] = [{ url: '/api/v1/repositories/\\d+(/|$)', status: 404 }];
 const NON_MEMBER_ROWS: ScreenRow[] = (
   [
     {
       id: 'non-member.repo',
       route: '/repos/:repoId',
-      title: "Someone else's repository: «No access», no data, no crash",
-      expectText: 'No access',
+      title: "Someone else's repository: «Repository not found» (FR-6), no data, no crash",
+      expectText: 'Repository not found',
       forbidText: NO_LEAK,
-      expectedNetwork: FOREIGN_REPO_403,
+      expectedNetwork: FOREIGN_REPO_404,
     },
     {
       id: 'non-member.session',
       route: '/repos/:repoId',
       query: '?session={sessionId}',
-      title: "Someone else's session deep link: «No access», no data",
-      expectText: 'No access',
+      title: "Someone else's session deep link: «Repository not found» (FR-6), no data",
+      expectText: 'Repository not found',
       forbidText: NO_LEAK,
-      expectedNetwork: FOREIGN_REPO_403,
+      expectedNetwork: FOREIGN_REPO_404,
     },
     {
       id: 'non-member.team',
       route: '/teams/:teamId',
-      // Current behaviour, pinned: the team is not in the caller's list and its members answer
-      // 403, so the page stays on «Loading team…» — no error state, but no data and no crash.
-      title: "Someone else's team: no team data, no crash (the page stays on «Loading team…»)",
-      expectText: 'Loading team…',
+      // FR-6: the team is not in the caller's list and its routes answer 404, so once the list
+      // has loaded the page reads «No access» — no team data and no crash.
+      title: "Someone else's team: «No access», no team data, no crash",
+      expectText: 'No access',
       forbidText: ['{teamName}'],
-      expectedNetwork: [{ url: '/api/v1/teams/\\d+/members$', status: 403 }],
+      expectedNetwork: [{ url: '/api/v1/teams/\\d+(/|$)', status: 404 }],
     },
     {
       id: 'non-member.team-repo',
       route: '/teams/:teamId/repos/:repoId',
-      title: "Someone else's team repository: «No access», no data, no crash",
-      expectText: 'No access',
+      title: "Someone else's team repository: «Repository not found» (FR-6), no data, no crash",
+      expectText: 'Repository not found',
       forbidText: NO_LEAK,
-      expectedNetwork: FOREIGN_REPO_403,
+      expectedNetwork: [...FOREIGN_REPO_404, { url: '/api/v1/teams/\\d+(/|$)', status: 404 }],
     },
     {
       id: 'non-member.hook-state',
       route: '/repos/:repoId/hook-state',
-      title: "Someone else's hook state: «No access»",
-      expectText: 'No access',
+      title: "Someone else's hook state: the not-reported state, as for an unknown id (FR-6)",
+      expectText: 'No hook state reported for this repository yet.',
       forbidText: ['{repoUrl}'],
-      expectedNetwork: [{ url: '/api/v1/repositories/\\d+/hook-state', status: 403 }],
+      expectedNetwork: [{ url: '/api/v1/repositories/\\d+/hook-state', status: 404 }],
     },
   ] satisfies Array<Omit<ScreenRow, 'story' | 'role' | 'modes'>>
 ).map((r): ScreenRow => ({

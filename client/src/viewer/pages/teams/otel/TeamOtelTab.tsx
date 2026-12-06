@@ -19,7 +19,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
-import { ApiError, fetchTeamOtelFacts } from '../../../api';
+import { fetchTeamOtelFacts, isNoAccessError } from '../../../api';
 import { routes } from '../../../hooks/useHashRoute';
 import type {
   OtelCallsFilter,
@@ -250,7 +250,7 @@ export function TeamOtelTab({ teamId, accessMode, role }: TeamOtelTabProps) {
     });
   };
 
-  if (error instanceof ApiError && error.statusCode === 403) {
+  if (isNoAccessError(error)) {
     return (
       <div
         className="flex h-full items-center justify-center p-6"

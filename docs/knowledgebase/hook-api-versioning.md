@@ -6,7 +6,7 @@ tags:
   - hooks
   - api
   - otel
-generated: { by: "claude-code", at: "2026-11-25T12:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-05T12:00:00+04:00" }
 ---
 
 # Hook API Versioning (v2 logs upload, v1 removed)
@@ -85,6 +85,7 @@ mechanism feeds).
 | `>= 3.2.0` | `POST /api/v2/logs` + optional `contentSha256` (single upload and chunk 0) and `uploadFeedback=1` (every request) | `201`, `{ …, failedUploads?, sessionDeleted? }` (only when `uploadFeedback=1` was sent) | As `>= 1.7.0`, plus: a body that does not match its `contentSha256` fails server-side (`content-hash-mismatch`), and that failure and any other server-side failure of the caller's uploads come back in `failedUploads`, which makes the hook re-send those files; a deleted session answers `sessionDeleted: true`. An older server ignores both params and sends neither field — see "`contentSha256` / `uploadFeedback`" below |
 | `>= 3.3.0` | `POST /api/v2/logs/append` for the new lines of `claude` / `claude-subagent` files (falls back to `POST /api/v2/logs`) | `201`, same shape as a single `POST /api/v2/logs` upload | As `>= 3.2.0`; a delta that does not fit the stored log is never a synchronous error: it fails server-side as `upload-full` and comes back once in `failedUploads`, and the hook re-sends the whole file. An older server answers the unknown route `404` — or `413` when its 512,000-byte global text parser sees the body first — and the hook uploads the full file and turns append off for that server for 1 h (`append-off.json`). Deltas are capped at 512,000 bytes uncompressed for exactly that reason — see "`POST /api/v2/logs/append`" below |
 | `>= 3.4.0` | unchanged — `prompt_start` no longer carries `context`; the `log-hub.json` `context` key is not read | unchanged | As `>= 3.3.0`; nothing changes for any server. A newer server ignores `prompt_start.context` from older hooks (stores the line verbatim, no projection) and takes session tags from OTEL resource attributes instead — see "`context` removed — session tags from OTEL" below |
+| `>= 3.5.0` | unchanged routes — the `harness-snapshot` line sends personal entries as metadata only; config is read only from the installed root (`serverUrl` / `apiKey` still from either config file, the local one winning) | unchanged | As `>= 3.4.0`; every server stores the metadata-only snapshot as it stores a full one, so no server change is needed and the hook keeps working against old servers. A server with the 2026-12-04 hardening also strips those bodies for non-owners of sessions uploaded by older hooks — see "Hostile-repository hardening and the ingest contract (hook `3.5.0`+)" below |
 
 The route requires `ApiKeyAuthGuard` (the `X-API-Key` header) and accepts this body encoding
 (`express.text()`, `Content-Type: application/x-ndjson`/`application/json`/`text/plain`, 2500MB
@@ -554,6 +555,74 @@ Existing configs are not rewritten.
 | Hook `3.4.0` → older server | No `context` field — the optional field is simply absent; nothing else changes |
 | Hook `3.4.0` → server with session tags | Tags come only from OTEL resource attributes |
 
+## Hostile-repository hardening and the ingest contract (hook `3.5.0`+)
+
+Hook `3.5.0` (a MINOR bump, task `2026-12-04-public-deploy-hardening`, FR-19 … FR-23) closes the
+ways a hostile repository on a developer laptop could redirect uploads, run code or reach a shell
+through the hook. The guards live in `hook-guards.js` and `safe-spawn.js`; the installer copies the
+URL and `telemetryDir` rules in `artisyn-hooks-installer/src/hardening.ts`.
+
+- **Installed root (FR-19).** Config is read from one root only: `ARTISYN_PROJECT_ROOT` (when it
+  contains `cwd`), else the git root of a repo-local install (`<root>/.artisyn/marketplace/…`),
+  else `CLAUDE_PROJECT_DIR`'s git root, else `cwd`'s git root (callers outside Claude Code). A
+  nested or cloned repository the session `cd`s into no longer supplies config, and
+  `resolveTelemetryDir` uses the same root. Upload jobs carry `CLAUDE_PROJECT_DIR` (`JOB_ENV_KEYS`),
+  and an `--otel-sweep` run drops the receiver's inherited one, so a receiver started by another
+  project's session never redirects a job.
+- **`serverUrl` / `apiKey` merge unchanged (backward compatibility).** Both config files are read
+  and the local one wins per key, exactly as before 3.5.0, with no warning — a teammate who gets
+  hook 3.5.0 through `git pull` with `serverUrl` only in the tracked `log-hub.json` keeps
+  uploading. A fresh `install --server-url` writes it into `log-hub.local.json`; `install` /
+  `upgrade` never move, clear or rewrite a `serverUrl` already in the tracked file. (A first draft
+  of 3.5.0 read them only from the local file and moved the tracked value; the product owner had
+  it reverted on 2026-12-05 because it silently stopped uploads for existing checkouts.) Only the
+  new `requireHttps` key is local-only — a value in the tracked file is ignored, by the hook and by
+  the legacy-mode OTEL receiver's realtime target alike.
+- **http and `requireHttps` (FR-20).** A plain `http://` URL to a non-loopback host warns once per
+  session (hook) and on every installer run. `requireHttps: true` in `log-hub.local.json` (written
+  by the installer when the server URL is https, kept when the user set it) turns that into a
+  refusal: the hook treats `serverUrl` as unset, and the installer exits 1 before writing anything.
+- **`telemetryDir` (FR-20).** A UNC path or a path that resolves outside the installed root is
+  rejected with a `warn` naming the fix, and the default `.artisyn/ai_work_dir/telemetry` is used.
+- **Project MCP servers (FR-21).** A `.mcp.json` server is probed only when it is approved in a
+  scope Claude Code honours — `enableAllProjectMcpServers` or `enabledMcpjsonServers` in managed,
+  user `settings.json`, the project's `~/.claude.json` entry, `.claude/settings.json` or
+  `.claude/settings.local.json` — and is in no `disabledMcpjsonServers`. An unapproved one is sent
+  unprobed (`connected` / `tools` absent). Probes run without a shell and with a minimal env
+  (`PATH`, `HOME`/`USERPROFILE`, `SystemRoot`, `TEMP`/`TMP`, `PATHEXT`, `ComSpec`) plus the server's
+  own `env` block.
+- **Model names and `claude -p` (FR-22).** `turnEndCostAdvisorModel` / `sessionAttributionLlmModel`
+  must match `^[A-Za-z0-9._:\[\]-]{1,100}$` (else the default, with a `warn`), and
+  `callLlmAsync` refuses any other value. `claude` is started without a shell: a `claude.exe`
+  directly, a `claude.cmd` shim through `cmd.exe /d /s /c` with quoted arguments.
+- **Metadata-only personal entries (FR-23).** In the `harness-snapshot` line, skills / commands /
+  workflows of source `user`, `plugin` or `org-synced` and project skills / agents git does not
+  track have `body: ''`; system-context files that are not `tracked` have no `content`; MCP servers
+  with `configSource: 'user'` have `command: ''`, `args: ''` and no `url`. Names, paths, sizes,
+  hashes and git status stay. The `snapshotId` is computed before the strip, so it does not change.
+
+### Ingest contract enforced by the server (2026-12-04 hardening)
+
+What a hook must send so the hardened server accepts an upload. Every released hook already does
+(measured), so none of these answers is reachable from a valid upload:
+
+| Rule | Answer when broken |
+|---|---|
+| `X-API-Key` valid | `401`, before the body is read |
+| `Content-Encoding` absent, `identity` or `gzip` (`br`, `zstd`, anything else) | `415` |
+| `type` one of `artisyn`, `claude`, `claude-subagent`, `claude-otel`, `tool-calls` | `400` naming the field |
+| `sessionId` matches `^[A-Za-z0-9._:@-]{1,255}$` | `400` naming the field |
+| `uploadId` (chunked uploads) is a UUID | `400` |
+| Inflated body within `LOGS_MAX_BODY_MB` (default 2500, 64 in public mode) | `413` |
+| Gzip ratio within `LOGS_MAX_GZIP_RATIO` (default 100) once past 16 MiB inflated | `413` |
+| The source has not failed key validation more than `API_KEY_FAIL_LIMIT` times in 10 min | `429` + `Retry-After` (a valid key is never throttled) |
+
+| Combination | Behaviour |
+|---|---|
+| Hook `< 3.5.0` → any server | Unchanged: reads config at the payload `cwd`'s git root, `serverUrl` from either file, sends full bodies. A hardened server strips the personal bodies for non-owners on read |
+| Hook `3.5.0` → older server | Works: the metadata-only snapshot is stored like any snapshot. A `serverUrl` in the tracked file keeps working (both config files are read, the local one wins) |
+| Hook `3.5.0` → hardened server | Full feature set |
+
 ---
 
 ## Telemetry tail sweep and the top-level `cwd` field (hook `2.21.0`+)
@@ -1006,3 +1075,4 @@ user's machine. Only facts not already covered by the sections above; current be
 | `3.1.0` | OKF front-matter window 512 → 8192 bytes; `okf-snapshot` gains bundle `okfVersion` / `title` / `description` and file `meta`; `okf-state.json` hash-cache entries gain a 4th element (`meta`); 8 MiB metadata size guard (see "OKF snapshot metadata"); a backlog session's `artisyn` re-upload carries the OKF lines too | A backlog session re-uploaded by a later run stays without an OKF snapshot; an `index.md` with `okf_version:` past byte 512 is not detected as a bundle; no metadata, so the OKF tabs show no titles, hints or deprecated / stale_after chips; reads only elements 0–2 of a 4-element cache entry, so a downgrade keeps its cache hits |
 | `3.2.0` | Manifest v2 `.claude-logs.sent.v2` (size, pre-read mtime, params hash, `tool-calls` fingerprint) next to the unchanged `.claude-logs.sent`, skip rule `decideUploadSkip` ([algorithms/hook-upload-skip.md](algorithms/hook-upload-skip.md)); the prompt upload and the `SessionEnd` flush record the current session's own `claude` transcript; `contentSha256` on single uploads / chunk 0 and `sha256` in `.claude-logs.pending` (resume only on an equal hash); `uploadFeedback=1` on every request, `failedUploads` re-sent, `sessionDeleted` logged (see the two sections above); 201 read cap 2000 bytes → 64 KiB | Skips a file on equal size alone, so a same-length rewrite or a late `.meta.json` change is never re-sent; the next `Stop` re-sends the transcript the prompt upload already sent; resumes a pending chunked upload on equal size; a server-side ingest failure is re-sent only when the file changes; reads only `.claude-logs.sent` and writes it as before, so it coexists with `3.2.0` (the v2 entries it does not refresh are re-adopted or re-sent once) |
 | `3.3.0` | Append uploads of `claude` / `claude-subagent` files (`append-upload.js`, `POST /api/v2/logs/append`); v2 manifest entries gain optional `appendBytes` / `appendLines` / `appendSha256`; `append-off.json` 1 h cooldown per server after a `404` / `413`; `sanitizeNdjson()` returns `records`; `recordScopedClaudeUpload()` takes an optional append state; `uploadFile()` an optional `appendStartLine` (see the section above) | Sends the whole transcript every time it grows. Reads a v2 manifest written by `3.3.0` (its `readManifestV2` ignores unknown fields) and writes entries without the append fields, after which `3.3.0` does one full upload of that file and re-learns the state |
+| `3.5.0` | Config only from the installed root, `requireHttps` only from `log-hub.local.json`, http warning / `requireHttps` refusal, `telemetryDir` inside the root, unapproved project MCP servers never probed, shell-free probes and `claude -p` with a minimal probe env, model allow-pattern, metadata-only personal snapshot entries (see "Hostile-repository hardening" above) | Reads config at the payload `cwd`'s git root (a nested repo can redirect it), probes every `.mcp.json` server (through a shell on Windows), sends full personal skill / rule / user MCP bodies (a hardened server strips them for non-owners) |

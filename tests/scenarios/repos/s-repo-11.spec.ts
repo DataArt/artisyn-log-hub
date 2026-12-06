@@ -247,12 +247,12 @@ test('@S-REPO-11 import conflicts: the longer log wins; bootstrap import creates
     return first.repoId;
   });
 
-  await test.step('8. REGULAR cannot confirm OWNER’s staged bootstrap upload nor read OWNER’s job → 404 / 403', async () => {
+  await test.step('8. REGULAR cannot confirm OWNER’s staged bootstrap upload nor read OWNER’s job → 404', async () => {
     const staged = await stageBootstrap(owner.api, z1);
     expect((await regular.api.post(`/api/v1/repositories/bootstrap-import/${staged.uploadToken}/confirm`, { data: {} })).status()).toBe(404);
     const { jobId } = await confirmBootstrap(owner.api, staged.uploadToken);
     expect((await regular.api.get(`/api/v1/repositories/bootstrap-import/${jobId}/status`)).status()).toBe(404);
-    expect((await regular.api.get(`/api/v1/repositories/${repoA}/import/${jobId}/status`)).status()).toBe(403);
+    expect((await regular.api.get(`/api/v1/repositories/${repoA}/import/${jobId}/status`)).status()).toBe(404);
   });
 
   await test.step('9. Mode C: REGULAR imports a longer S1 of their own into their repository → 409 foreign-session, nothing changes', async () => {

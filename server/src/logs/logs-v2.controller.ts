@@ -23,6 +23,11 @@ import { SessionTombstoneService } from '../sessions/session-tombstone.service';
 import { SNAPSHOT_ID_RE, isHarnessSnapshotKnown } from './harness-snapshot';
 import { OKF_SNAPSHOT_ID_RE, isOkfSnapshotKnown } from './okf/okf-snapshot';
 import { sanitizeAgentMeta } from './agent-meta-param';
+import {
+  assertUploadId,
+  assertUploadLogType,
+  assertUploadSessionId,
+} from './upload-metadata';
 
 /** Answer of a single-request upload (non-chunked `postLogs`, `postLogsAppend`). */
 type SingleUploadAnswer =
@@ -205,6 +210,9 @@ export class LogsV2Controller {
       );
       throw new BadRequestException('Missing type query parameter');
     }
+    // FR-10: before anything is staged.
+    assertUploadSessionId(sessionId);
+    assertUploadLogType(logType);
     if (typeof rawBody !== 'string' || !rawBody.trim()) {
       this.logger.warn(
         `userId=${req.userId} empty body for sessionId=${sessionId}`,
@@ -277,6 +285,8 @@ export class LogsV2Controller {
       );
       throw new BadRequestException('Incomplete chunked-upload parameters');
     }
+    // FR-9: the uploadId names staged files, so only a UUID is accepted.
+    assertUploadId(uploadId);
 
     if (!/^\d+$/.test(chunkIndexRaw) || !/^\d+$/.test(totalChunksRaw)) {
       this.logger.warn(
@@ -444,6 +454,7 @@ export class LogsV2Controller {
       );
       throw new BadRequestException('Missing type query parameter');
     }
+    assertUploadSessionId(sessionId);
     if (logType !== 'claude' && logType !== 'claude-subagent') {
       this.logger.warn(
         `userId=${req.userId} append not supported for type=${logType} sessionId=${sessionId}`,

@@ -295,7 +295,7 @@ const CRUD_ROWS: ContractCase[] = [
     route: 'GET /api/v1/repositories/:repoId/budgets',
     actor: 'outsider',
     params: { repoId: '@R1.id' },
-    expect: { status: 403 },
+    expect: { status: 404 },
   },
   {
     id: 'F26-list-team',
@@ -317,7 +317,7 @@ const CRUD_ROWS: ContractCase[] = [
     route: 'GET /api/v1/teams/:teamId/budgets',
     actor: 'outsider',
     params: { teamId: '@T2.id' },
-    expect: { status: 403 },
+    expect: { status: 404 },
   },
   {
     // Thresholds come back distinct and sorted; the `created` event carries the actor and the
@@ -415,7 +415,7 @@ const CRUD_ROWS: ContractCase[] = [
     actor: 'outsider',
     params: { repoId: '@R1.id' },
     body: BODY_WEEK,
-    expect: { status: 403 },
+    expect: { status: 404 },
   },
   {
     id: 'F26-create-team',
@@ -472,7 +472,7 @@ const CRUD_ROWS: ContractCase[] = [
     actor: 'outsider',
     params: { teamId: '@T2.id' },
     body: BODY_MONTH,
-    expect: { status: 403 },
+    expect: { status: 404 },
   },
   {
     // The `edited` event keeps both snapshots.
@@ -658,7 +658,7 @@ const CRUD_ROWS: ContractCase[] = [
     route: 'DELETE /api/v1/repositories/:repoId/budgets/:budgetId',
     actor: 'outsider',
     params: { repoId: '@R1.id', budgetId: '@budgetOwnerR1.id' },
-    expect: { status: 403 },
+    expect: { status: 404 },
   },
   {
     // The team owner manages the team's budgets.
@@ -741,7 +741,7 @@ const EVENT_ROWS: ContractCase[] = [
     route: 'GET /api/v1/repositories/:repoId/budgets/events',
     actor: 'outsider',
     params: { repoId: '@R1.id' },
-    expect: { status: 403 },
+    expect: { status: 404 },
   },
   {
     // The event filter: only `created` events of the team scope.
@@ -999,7 +999,7 @@ const SPEND_ROWS: ContractCase[] = [
     actor: 'outsider',
     params: { repoId: '@R1.id' },
     query: SPEND_JAN_UTC,
-    expect: { status: 403 },
+    expect: { status: 404 },
   },
   {
     id: 'F26-spend-repo-bad-period',
@@ -1048,7 +1048,7 @@ const SPEND_ROWS: ContractCase[] = [
     actor: 'outsider',
     params: { teamId: '@T2.id' },
     query: SPEND_JAN_UTC,
-    expect: { status: 403 },
+    expect: { status: 404 },
   },
   {
     // The owner's slice row opens every root of the owner, costliest first.

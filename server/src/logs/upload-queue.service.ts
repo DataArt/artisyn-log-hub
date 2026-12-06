@@ -9,6 +9,7 @@ import type { DrizzleDb } from '../database/database.module';
 import { uploadQueue, uploadQueueMeasurements } from '../database/schema/index';
 import { findSessionOwnerId } from './logs.service';
 import { formatFailedUploadWarning } from './upload-error';
+import { resolveStagingPath } from './staging-path';
 
 /**
  * Most `failedUploads` entries one upload response carries (DD-25 of
@@ -114,6 +115,14 @@ export interface UploadQueueRowByUploadId {
   chunksReceived: number | null;
 }
 
+/** `true` when `filePath` exists and is a regular file. */
+async function isFile(filePath: string): Promise<boolean> {
+  return fs.promises
+    .stat(filePath)
+    .then((s) => s.isFile())
+    .catch(() => false);
+}
+
 /** Escapes regex metacharacters so a caller-supplied `uploadId` can be used literally inside a `RegExp`. */
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -143,6 +152,84 @@ export class UploadQueueService {
   }
 
   /**
+   * FR-9: the containment-checked path of a staged file in `userId`'s staging subdirectory
+   * (`resolveStagingPath`); `userId = null` is the legacy flat location. Throws for a name
+   * that would leave the staging dir.
+   */
+  stagingPath(userId: number | null, name: string): string {
+    return resolveStagingPath(this.resolveStagingDir(), userId, name);
+  }
+
+  /** The user's staging subdirectory, created on first use. */
+  private async ensureUserStagingDir(userId: number): Promise<string> {
+    const dir = resolveStagingPath(this.resolveStagingDir(), userId);
+    await fs.promises.mkdir(dir, { recursive: true });
+    return dir;
+  }
+
+  /**
+   * Where a staged file actually is: the user's subdirectory, else the legacy flat location
+   * (files staged before per-user staging drain from there), else the per-user path (so a
+   * read reports ENOENT on the current location).
+   */
+  async locateStagedFile(userId: number, name: string): Promise<string> {
+    const current = this.stagingPath(userId, name);
+    if (await isFile(current)) return current;
+    const legacy = this.stagingPath(null, name);
+    if (await isFile(legacy)) return legacy;
+    return current;
+  }
+
+  /**
+   * Best-effort unlink of a staged file at both its per-user and its legacy location. A missing
+   * file or an invalid name is not an error.
+   */
+  async unlinkStagedFile(userId: number, name: string): Promise<void> {
+    for (const owner of [userId, null]) {
+      let target: string;
+      try {
+        target = this.stagingPath(owner, name);
+      } catch {
+        return;
+      }
+      await fs.promises.unlink(target).catch(() => {});
+    }
+  }
+
+  /**
+   * Entries of the user's staging subdirectory and of the legacy flat dir, each with the full
+   * path it resolves to. A missing directory lists as empty.
+   */
+  private async listStagedEntries(
+    userId: number,
+  ): Promise<Array<{ name: string; filePath: string }>> {
+    const result: Array<{ name: string; filePath: string }> = [];
+    const seen = new Set<string>();
+    for (const owner of [userId, null]) {
+      const dir = resolveStagingPath(this.resolveStagingDir(), owner);
+      let entries: string[];
+      try {
+        entries = await fs.promises.readdir(dir);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        throw err;
+      }
+      for (const name of entries) {
+        if (seen.has(name)) continue;
+        let filePath: string;
+        try {
+          filePath = this.stagingPath(owner, name);
+        } catch {
+          continue;
+        }
+        seen.add(name);
+        result.push({ name, filePath });
+      }
+    }
+    return result;
+  }
+
+  /**
    * Writes the raw upload body to a staging file and inserts a `pending`
    * `upload_queue` row referencing it. On a write failure, logs via
    * `Logger.error` (surfaces in the admin Error Logs tab)
@@ -167,13 +254,12 @@ export class UploadQueueService {
     // sorted in received order; trailing UUID keeps uniqueness under
     // concurrent uploads landing in the same millisecond.
     const fileName = `${Date.now()}-${randomUUID()}.raw`;
+    let filePath: string;
 
     try {
-      const dir = this.resolveStagingDir();
-      await fs.promises.writeFile(
-        path.join(dir, fileName),
-        Buffer.from(rawBody, 'utf8'),
-      );
+      await this.ensureUserStagingDir(meta.userId);
+      filePath = this.stagingPath(meta.userId, fileName);
+      await fs.promises.writeFile(filePath, Buffer.from(rawBody, 'utf8'));
     } catch (err) {
       this.logger.error(
         `Failed to stage upload for sessionId=${meta.sessionId} logType=${meta.logType}: ${
@@ -184,22 +270,28 @@ export class UploadQueueService {
       throw err;
     }
 
-    await this.db.insert(uploadQueue).values({
-      fileName,
-      sizeBytes: bodyBytes,
-      sessionId: meta.sessionId,
-      logType: meta.logType,
-      userId: meta.userId,
-      parentSessionId: meta.parentSessionId,
-      workflowRunId: meta.workflowRunId,
-      status: 'pending',
-      harnessSnapshotId: meta.harnessSnapshotId,
-      okfSnapshotId: meta.okfSnapshotId,
-      agentDescription: meta.agentDescription ?? null,
-      workflowPhase: meta.workflowPhase ?? null,
-      contentSha256: normalizeContentSha256(contentSha256),
-      startLine,
-    });
+    try {
+      await this.db.insert(uploadQueue).values({
+        fileName,
+        sizeBytes: bodyBytes,
+        sessionId: meta.sessionId,
+        logType: meta.logType,
+        userId: meta.userId,
+        parentSessionId: meta.parentSessionId,
+        workflowRunId: meta.workflowRunId,
+        status: 'pending',
+        harnessSnapshotId: meta.harnessSnapshotId,
+        okfSnapshotId: meta.okfSnapshotId,
+        agentDescription: meta.agentDescription ?? null,
+        workflowPhase: meta.workflowPhase ?? null,
+        contentSha256: normalizeContentSha256(contentSha256),
+        startLine,
+      });
+    } catch (err) {
+      // FR-10: no queue row means nothing would ever drain the staged file.
+      await fs.promises.unlink(filePath).catch(() => {});
+      throw err;
+    }
   }
 
   /**
@@ -221,14 +313,13 @@ export class UploadQueueService {
   ): Promise<{ complete: boolean }> {
     const declaredSha256 =
       meta.chunkIndex === 0 ? normalizeContentSha256(contentSha256) : null;
-    const dir = this.resolveStagingDir();
     const chunkFileName = `${meta.uploadId}.chunk${meta.chunkIndex}`;
+    let chunkPath: string;
 
     try {
-      await fs.promises.writeFile(
-        path.join(dir, chunkFileName),
-        Buffer.from(rawBody, 'utf8'),
-      );
+      await this.ensureUserStagingDir(meta.userId);
+      chunkPath = this.stagingPath(meta.userId, chunkFileName);
+      await fs.promises.writeFile(chunkPath, Buffer.from(rawBody, 'utf8'));
     } catch (err) {
       this.logger.error(
         `Failed to stage chunk uploadId=${meta.uploadId} chunkIndex=${meta.chunkIndex}/${meta.totalChunks}: ${
@@ -240,7 +331,7 @@ export class UploadQueueService {
     }
 
     const { chunksReceived, bytesReceived } = await this.deriveChunkProgress(
-      dir,
+      meta.userId,
       meta.uploadId,
       meta.totalChunks,
     );
@@ -265,24 +356,30 @@ export class UploadQueueService {
           })
           .where(eq(uploadQueue.id, existing.id));
       } else {
-        await this.db.insert(uploadQueue).values({
-          fileName: chunkFileName,
-          sizeBytes: meta.totalSize ?? bytesReceived,
-          sessionId: meta.sessionId,
-          logType: meta.logType,
-          userId: meta.userId,
-          parentSessionId: meta.parentSessionId,
-          workflowRunId: meta.workflowRunId,
-          status: initialStatus,
-          uploadId: meta.uploadId,
-          chunksReceived,
-          totalChunks: meta.totalChunks,
-          harnessSnapshotId: meta.harnessSnapshotId,
-          okfSnapshotId: meta.okfSnapshotId,
-          agentDescription: meta.agentDescription ?? null,
-          workflowPhase: meta.workflowPhase ?? null,
-          contentSha256: declaredSha256,
-        });
+        try {
+          await this.db.insert(uploadQueue).values({
+            fileName: chunkFileName,
+            sizeBytes: meta.totalSize ?? bytesReceived,
+            sessionId: meta.sessionId,
+            logType: meta.logType,
+            userId: meta.userId,
+            parentSessionId: meta.parentSessionId,
+            workflowRunId: meta.workflowRunId,
+            status: initialStatus,
+            uploadId: meta.uploadId,
+            chunksReceived,
+            totalChunks: meta.totalChunks,
+            harnessSnapshotId: meta.harnessSnapshotId,
+            okfSnapshotId: meta.okfSnapshotId,
+            agentDescription: meta.agentDescription ?? null,
+            workflowPhase: meta.workflowPhase ?? null,
+            contentSha256: declaredSha256,
+          });
+        } catch (err) {
+          // FR-10: without the row nothing would ever expire or drain the staged chunk.
+          await fs.promises.unlink(chunkPath).catch(() => {});
+          throw err;
+        }
       }
     } else {
       const existing = await this.findRowByUploadId(meta.uploadId, meta.userId);
@@ -308,7 +405,7 @@ export class UploadQueueService {
       return { complete: false };
     }
 
-    await this.reassembleChunks(dir, meta);
+    await this.reassembleChunks(meta);
     return { complete: true };
   }
 
@@ -319,13 +416,15 @@ export class UploadQueueService {
    * chunk requests are naturally idempotent.
    */
   private async deriveChunkProgress(
-    dir: string,
+    userId: number,
     uploadId: string,
     totalChunks: number,
   ): Promise<{ chunksReceived: number; bytesReceived: number }> {
-    let entries: string[];
+    let entries: Array<{ name: string; filePath: string }>;
     try {
-      entries = await fs.promises.readdir(dir);
+      // FR-9: the user's subdirectory plus the legacy flat dir, so a chunked upload that
+      // started before per-user staging still completes.
+      entries = await this.listStagedEntries(userId);
     } catch (err) {
       this.logger.error(
         `Failed to read staging dir while deriving chunk progress for uploadId=${uploadId}: ${
@@ -342,7 +441,7 @@ export class UploadQueueService {
     let bytesReceived = 0;
 
     for (const entry of entries) {
-      const match = chunkPattern.exec(entry);
+      const match = chunkPattern.exec(entry.name);
       if (!match) {
         continue;
       }
@@ -350,7 +449,7 @@ export class UploadQueueService {
       if (idx < 0 || idx >= totalChunks) {
         continue;
       }
-      const stat = await fs.promises.stat(path.join(dir, entry));
+      const stat = await fs.promises.stat(entry.filePath);
       chunksReceived += 1;
       bytesReceived += stat.size;
     }
@@ -377,12 +476,11 @@ export class UploadQueueService {
    * (either the reassembled file before the row is updated, or stray
    * part-files after it), never a row pointing at a file that doesn't exist.
    */
-  private async reassembleChunks(
-    dir: string,
-    meta: SaveChunkMeta,
-  ): Promise<void> {
-    const chunkPaths = Array.from({ length: meta.totalChunks }, (_, i) =>
-      path.join(dir, `${meta.uploadId}.chunk${i}`),
+  private async reassembleChunks(meta: SaveChunkMeta): Promise<void> {
+    const chunkPaths = await Promise.all(
+      Array.from({ length: meta.totalChunks }, (_, i) =>
+        this.locateStagedFile(meta.userId, `${meta.uploadId}.chunk${i}`),
+      ),
     );
 
     const buffers = await Promise.all(
@@ -391,7 +489,11 @@ export class UploadQueueService {
     const combined = Buffer.concat(buffers);
     const finalFileName = `${meta.uploadId}.raw`;
 
-    await fs.promises.writeFile(path.join(dir, finalFileName), combined);
+    await this.ensureUserStagingDir(meta.userId);
+    await fs.promises.writeFile(
+      this.stagingPath(meta.userId, finalFileName),
+      combined,
+    );
 
     if (meta.totalSize !== undefined && meta.totalSize !== combined.length) {
       this.logger.warn(
@@ -619,11 +721,8 @@ export class UploadQueueService {
     `);
     if (deleted.rows.length === 0) return 0;
 
-    const stagingDir = this.resolveStagingDir();
     await Promise.all(
-      deleted.rows.map((r) =>
-        fs.promises.unlink(path.join(stagingDir, r.file_name)).catch(() => {}),
-      ),
+      deleted.rows.map((r) => this.unlinkStagedFile(row.userId, r.file_name)),
     );
 
     const now = new Date();
@@ -676,6 +775,7 @@ export class UploadQueueService {
         fileName: uploadQueue.fileName,
         status: uploadQueue.status,
         uploadId: uploadQueue.uploadId,
+        userId: uploadQueue.userId,
       })
       .from(uploadQueue)
       .where(inArray(uploadQueue.sessionId, sessionIdStrs));
@@ -684,19 +784,15 @@ export class UploadQueueService {
       return;
     }
 
-    const stagingDir = this.resolveStagingDir();
-
     for (const row of rows) {
       if (row.status === 'partially_uploaded') {
         if (!row.uploadId) {
           // Chunk 0 never landed — nothing staged under this row yet.
           continue;
         }
-        await this.unlinkChunkPartFiles(stagingDir, row.uploadId);
+        await this.unlinkChunkPartFiles(row.userId, row.uploadId);
       } else {
-        await fs.promises
-          .unlink(path.join(stagingDir, row.fileName))
-          .catch(() => {});
+        await this.unlinkStagedFile(row.userId, row.fileName);
       }
     }
 
@@ -731,12 +827,14 @@ export class UploadQueueService {
           lt(uploadQueue.updatedAt, cutoff),
         ),
       )
-      .returning({ uploadId: uploadQueue.uploadId });
+      .returning({
+        uploadId: uploadQueue.uploadId,
+        userId: uploadQueue.userId,
+      });
 
-    const stagingDir = this.resolveStagingDir();
     for (const row of expired) {
       if (row.uploadId) {
-        await this.unlinkChunkPartFiles(stagingDir, row.uploadId);
+        await this.unlinkChunkPartFiles(row.userId, row.uploadId);
       }
     }
     return expired.length;
@@ -748,12 +846,12 @@ export class UploadQueueService {
    * (mirrors `clearFailed()`'s tolerance for already-removed files).
    */
   private async unlinkChunkPartFiles(
-    dir: string,
+    userId: number,
     uploadId: string,
   ): Promise<void> {
-    let entries: string[];
+    let entries: Array<{ name: string; filePath: string }>;
     try {
-      entries = await fs.promises.readdir(dir);
+      entries = await this.listStagedEntries(userId);
     } catch (err) {
       this.logger.warn(
         `Failed to read staging dir while cleaning up chunk files for uploadId=${uploadId}: ${
@@ -766,10 +864,8 @@ export class UploadQueueService {
     const chunkPattern = new RegExp(`^${escapeRegExp(uploadId)}\\.chunk\\d+$`);
     await Promise.all(
       entries
-        .filter((entry) => chunkPattern.test(entry))
-        .map((entry) =>
-          fs.promises.unlink(path.join(dir, entry)).catch(() => {}),
-        ),
+        .filter((entry) => chunkPattern.test(entry.name))
+        .map((entry) => fs.promises.unlink(entry.filePath).catch(() => {})),
     );
   }
 }

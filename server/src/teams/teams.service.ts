@@ -12,7 +12,6 @@ import {
   count,
   countDistinct,
   eq,
-  inArray,
   isNull,
   min,
   ne,
@@ -25,32 +24,29 @@ import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
 import * as schema from '../database/schema';
 import type { RepoConfigJson } from '../database/schema';
-import { deleteOrphanHarnessSnapshots } from '../logs/harness-snapshot';
-import {
-  deletePersonalRepo,
-  deleteTeamRepo,
-} from '../logs/budgets/budgets-cleanup';
-import { deleteOrphanOkfSnapshots } from '../logs/okf/okf-snapshot';
+import { deleteTeamRepo } from '../logs/budgets/budgets-cleanup';
 import { PLACEHOLDER_IMPORT_USER_PASSWORD_HASH } from '../logs/logs.service';
 import {
   isRawLocalPath,
   toLocalRepoIdentity,
 } from '../logs/local-repo-identity';
 import { normalizeRepoUrl } from '../logs/repo-url-normalizer';
-import { clearSessionTombstones } from '../sessions/session-tombstone.service';
 import {
   findPersonalRepoConfig,
   seedTeamRepoConfig,
 } from '../logs/team-repo-config';
 import { UsersService } from '../users/users.service';
 import { TeamRepoRecomputeService } from './team-repo-recompute.service';
-import { PartCacheService } from '../logs/part-cache/part-cache.service';
 
 const TEAM_CREATION_DEFAULT_CONFIG: RepoConfigJson = {
   fileCategories: [{ name: 'docs', patterns: ['\\.md$'] }],
 };
 
 const MAX_TEAM_NAME_ATTEMPTS = 20;
+
+/** FR-3: the 409 message for a URL no current member has uploaded data for. */
+export const LINK_WITHOUT_MEMBER_DATA_MESSAGE =
+  'Cannot link this URL: no current member of the team has uploaded sessions for it.';
 
 @Injectable()
 export class TeamsService {
@@ -59,7 +55,6 @@ export class TeamsService {
     private readonly usersService: UsersService,
     private readonly teamRepoRecompute: TeamRepoRecomputeService,
     private readonly configService: ConfigService,
-    private readonly partCache: PartCacheService,
   ) {}
 
   async createTeam(ownerId: number, name: string) {
@@ -335,8 +330,8 @@ export class TeamsService {
         ),
       )
       .returning();
-    if (!rows[0])
-      throw new NotFoundException('You are not a member of this team');
+    // FR-6: a non-member gets the same answer as an unknown team.
+    if (!rows[0]) throw new NotFoundException('Team not found');
   }
 
   async transferOwnership(
@@ -366,6 +361,10 @@ export class TeamsService {
     return rows[0];
   }
 
+  /**
+   * The team's links. `sessionCount` counts the sessions of current members on the URL
+   * (FR-1: a non-member's rows of the same URL never count).
+   */
   async getTeamRepositories(teamId: number) {
     return this.db
       .select({
@@ -430,17 +429,10 @@ export class TeamsService {
     teamId: number,
     repoUrl: string,
     actingUserId?: number,
+    options: { importPath?: boolean } = {},
   ) {
     repoUrl = await this.toTeamRepoUrl(repoUrl, actingUserId);
-    const rows = await this.db
-      .insert(schema.teamRepositories)
-      .values({ teamId, repoUrl })
-      .onConflictDoNothing()
-      .returning();
-
-    if (!rows[0]) {
-      // Already linked — return the existing row. Its config (or its deliberate absence
-      // after a `null` save) is left alone: re-adding neither seeds nor recomputes.
+    const findExisting = async () => {
       const existing = await this.db
         .select()
         .from(schema.teamRepositories)
@@ -451,6 +443,30 @@ export class TeamsService {
           ),
         );
       return existing[0];
+    };
+
+    // Already linked — return the existing row. Its config (or its deliberate absence
+    // after a `null` save) is left alone: re-adding neither seeds nor recomputes.
+    const alreadyLinked = await findExisting();
+    if (alreadyLinked) return alreadyLinked;
+
+    // FR-3: only a URL a current member has uploaded data for can be linked, so a team owner
+    // cannot pull a stranger's repository into their team by typing its URL.
+    // The repository import is the approved path: it links the URL the importer has just
+    // created their own repository row for.
+    if (!options.importPath && !(await this.hasMemberData(teamId, repoUrl))) {
+      throw new ConflictException(LINK_WITHOUT_MEMBER_DATA_MESSAGE);
+    }
+
+    const rows = await this.db
+      .insert(schema.teamRepositories)
+      .values({ teamId, repoUrl })
+      .onConflictDoNothing()
+      .returning();
+
+    if (!rows[0]) {
+      // Linked concurrently between the check and the insert.
+      return findExisting();
     }
 
     const teamRepo = rows[0];
@@ -468,6 +484,26 @@ export class TeamsService {
     await this.teamRepoRecompute.enqueue(teamRepo.id);
 
     return teamRepo;
+  }
+
+  /** FR-3: a current member of `teamId` owns a `repositories` row with this (normalized) URL. */
+  private async hasMemberData(
+    teamId: number,
+    repoUrl: string,
+  ): Promise<boolean> {
+    const rows = await this.db
+      .select({ id: schema.repositories.id })
+      .from(schema.repositories)
+      .innerJoin(
+        schema.teamMembers,
+        and(
+          eq(schema.teamMembers.userId, schema.repositories.userId),
+          eq(schema.teamMembers.teamId, teamId),
+        ),
+      )
+      .where(eq(schema.repositories.repoUrl, repoUrl))
+      .limit(1);
+    return rows.length > 0;
   }
 
   async resolveOrCreateImportTeam(
@@ -522,7 +558,9 @@ export class TeamsService {
       teamId = team.id;
     }
 
-    await this.addTeamRepository(teamId, repoUrl, ownerId);
+    await this.addTeamRepository(teamId, repoUrl, ownerId, {
+      importPath: true,
+    });
     return teamId;
   }
 
@@ -550,9 +588,14 @@ export class TeamsService {
       .onConflictDoNothing();
   }
 
+  /**
+   * FR-4: removing a team's repository link unlinks only. It deletes the `team_repositories`
+   * row — its `team_repo_config` row goes with it by FK cascade — and the team's own budgets of the URL (stored by URL with no FK, so through the
+   * budgets cleanup, DD-13). No user's repositories, logs, sessions, tags, personal budgets or
+   * part-cache folders are touched: purging data is the data owner's own repository delete or
+   * the admin repo tools.
+   */
   async unlinkTeamRepository(teamId: number, repoId: number): Promise<void> {
-    // The link's team_repo_config row goes with it by FK cascade; its budgets are stored by
-    // URL with no FK, so they go through the budgets cleanup (DD-13).
     await this.db.transaction(async (tx) => {
       const rows = await tx
         .delete(schema.teamRepositories)
@@ -568,123 +611,12 @@ export class TeamsService {
     });
   }
 
+  /**
+   * `DELETE /teams/:teamId/repositories/:repoId`: kept for older clients, now the same unlink as
+   * `…/:repoId/link` (FR-4). It used to purge every user's data of the URL.
+   */
   async removeTeamRepository(teamId: number, repoId: number): Promise<void> {
-    // 1. Fetch the repoUrl for this (teamId, repoId) pair
-    const teamRepoRows = await this.db
-      .select()
-      .from(schema.teamRepositories)
-      .where(
-        and(
-          eq(schema.teamRepositories.id, repoId),
-          eq(schema.teamRepositories.teamId, teamId),
-        ),
-      );
-    if (!teamRepoRows[0]) throw new NotFoundException('Repository not found');
-    const { repoUrl } = teamRepoRows[0];
-
-    await this.db.transaction(async (tx) => {
-      // 2. Delete this team's team_repositories entry only (its team_repo_config row
-      //    goes with it by FK cascade)
-      await tx
-        .delete(schema.teamRepositories)
-        .where(
-          and(
-            eq(schema.teamRepositories.id, repoId),
-            eq(schema.teamRepositories.teamId, teamId),
-          ),
-        );
-      await deleteTeamRepo(tx, teamId, repoUrl);
-
-      // 3. Check if any other team still references this URL; if so, preserve logs/repositories
-      const otherTeamRefs = await tx
-        .select({ id: schema.teamRepositories.id })
-        .from(schema.teamRepositories)
-        .where(eq(schema.teamRepositories.repoUrl, repoUrl))
-        .limit(1);
-
-      if (otherTeamRefs.length > 0) {
-        return; // Another team still uses this URL — leave repositories and logs intact
-      }
-
-      // 4. No other team references the URL — delete logs and repositories.
-      // Fresh start (DD-29 of 2026-11-23-session-logs-streaming): the repository's deleted
-      // sessions and their tombstones go too.
-      await clearSessionTombstones(tx, { repositoryUrl: repoUrl });
-
-      const repoRows = await tx
-        .select({ id: schema.repositories.id })
-        .from(schema.repositories)
-        .where(eq(schema.repositories.repoUrl, repoUrl));
-
-      if (repoRows.length > 0) {
-        const repoIds = repoRows.map((r) => r.id);
-
-        // 4a. Collect logIds from log_repositories
-        const logRepoRows = await tx
-          .select({ logId: schema.logRepositories.logId })
-          .from(schema.logRepositories)
-          .where(inArray(schema.logRepositories.repoId, repoIds));
-
-        const logIds = [...new Set(logRepoRows.map((r) => r.logId))];
-
-        if (logIds.length > 0) {
-          // 4b. Collect sessionIds from logs
-          const logRows = await tx
-            .select({ sessionId: schema.logs.sessionId })
-            .from(schema.logs)
-            .where(inArray(schema.logs.id, logIds));
-
-          const sessionIds = [
-            ...new Set(
-              logRows
-                .map((r) => r.sessionId)
-                .filter((id): id is number => id !== null),
-            ),
-          ];
-
-          // 4c. Delete logs (cascades log_repositories)
-          await tx.delete(schema.logs).where(inArray(schema.logs.id, logIds));
-          this.partCache.removeLogFolders(logIds);
-
-          // 4d. Delete orphaned sessions (those with no remaining logs)
-          if (sessionIds.length > 0) {
-            const stillReferencedRows = await tx
-              .selectDistinct({ sessionId: schema.logs.sessionId })
-              .from(schema.logs)
-              .where(inArray(schema.logs.sessionId, sessionIds));
-            const stillReferenced = new Set(
-              stillReferencedRows
-                .map((r) => r.sessionId)
-                .filter((id): id is number => id !== null),
-            );
-            const orphanIds = sessionIds.filter(
-              (id) => !stillReferenced.has(id),
-            );
-            if (orphanIds.length > 0) {
-              // The sessions' tags go with them (the FK would cascade too; deleted explicitly
-              // so the cleanup does not depend on it).
-              await tx
-                .delete(schema.sessionTags)
-                .where(inArray(schema.sessionTags.sessionId, orphanIds));
-              await tx
-                .delete(schema.sessions)
-                .where(inArray(schema.sessions.id, orphanIds));
-              // DD-11: sweep harness_snapshots and okf_snapshots rows no session references
-              // any more, now that these orphaned sessions are gone.
-              await deleteOrphanHarnessSnapshots(tx);
-              await deleteOrphanOkfSnapshots(tx);
-            }
-          }
-        }
-
-        // 4e. Delete repositories rows (cascades repo_config) and every owner's personal
-        //     budgets of the URL (no FK, DD-13)
-        await tx
-          .delete(schema.repositories)
-          .where(eq(schema.repositories.repoUrl, repoUrl));
-        await deletePersonalRepo(tx, repoUrl);
-      }
-    });
+    await this.unlinkTeamRepository(teamId, repoId);
   }
 
   async sendInvitation(

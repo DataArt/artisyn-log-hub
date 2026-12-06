@@ -198,7 +198,7 @@ export const f20Analytics: ContractFamily = {
       actor: 'outsider',
       params: { repoId: '@R1.id' },
       query: MONTH,
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // Minutes of listed-root wall-clock time per UTC day, every day of the range (zero-filled).
@@ -504,7 +504,7 @@ export const f20Analytics: ContractFamily = {
       actor: 'outsider',
       params: { repoId: '@R1.id' },
       query: MONTH,
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
     {
       // The admin role grants no data access (2026-10-21-private-repo-visibility).
@@ -513,7 +513,7 @@ export const f20Analytics: ContractFamily = {
       actor: 'admin',
       params: { repoId: '@R1.id' },
       query: MONTH,
-      expect: { status: 403 },
+      expect: { status: 404 },
     },
   ],
 };

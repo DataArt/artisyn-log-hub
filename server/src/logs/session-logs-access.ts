@@ -6,10 +6,11 @@ import {
 import { and, eq, inArray } from 'drizzle-orm';
 import type { DrizzleDb } from '../database/database.module';
 import * as schema from '../database/schema';
-import type {
-  AuthUser,
-  RepositoriesService,
-  RepositoryRow,
+import {
+  sessionNotFound,
+  type AuthUser,
+  type RepositoriesService,
+  type RepositoryRow,
 } from './repositories.service';
 
 /** What a caller admitted to a session's raw logs may read them by. */
@@ -29,9 +30,13 @@ export interface SessionLogsAccess {
  *
  * - 400 when `teamId` is not a positive integer;
  * - whatever `assertRepoAccess` throws;
- * - 404 when the session is not linked (through its artisyn log) to this repo — or to any
- *   team-member repo with the same `repoUrl` — or has been soft-deleted;
- * - 403 for a non-owner caller no team rule admits.
+ * - 404 when the session is not linked (through its artisyn log) to this repo — or, in a team
+ *   view, to one of the team's rows for the same `repoUrl` owned by a current member — or
+ *   has been soft-deleted;
+ * - 404 when the session's owner is not visible to the caller (FR-6: "not yours" answers
+ *   like "no such session");
+ * - 403 when the owner is visible but the caller's team role does not reach raw logs
+ *   (a `manager`, a plain member of a restricted team).
  */
 export async function resolveSessionLogsAccess(
   db: DrizzleDb,
@@ -113,26 +118,30 @@ export async function resolveSessionLogsAccess(
     // conversation body is not returned).
     //
     // In a `transparent` team every member sees everything, raw logs included — the old
-    // "raw logs stay owner-only" rule no longer applies there. Team membership
-    // and the repo's team link were already enforced by `assertRepoAccess`.
+    // "raw logs stay owner-only" rule no longer applies there. FR-2: only while the session
+    // owner is a current member, which the member-row set above already guarantees (it
+    // keeps current members' rows only), re-checked here against the owner itself.
+    const ownerId = sessionOwnerRow?.userId;
+    if (teamId === undefined || ownerId === undefined) {
+      throw sessionNotFound();
+    }
     const scope = await repositoriesService.resolveTeamScope(user, teamId);
 
-    let allowed: boolean;
-    if (scope.accessMode === 'restricted' && scope.visibleUserIds !== null) {
-      const ownerId = sessionOwnerRow?.userId;
-      const ownerAcknowledged =
-        ownerId !== undefined && scope.visibleUserIds.includes(ownerId);
-      allowed =
-        ownerAcknowledged &&
-        (isTeamOwnerCaller || scope.visibility === 'team-with-prompts');
-    } else if (scope.accessMode === 'transparent') {
-      allowed = true;
+    if (scope.accessMode === 'transparent') {
+      if (!(await isCurrentMember(db, teamId, ownerId))) {
+        throw sessionNotFound();
+      }
     } else {
-      allowed = isTeamOwnerCaller;
-    }
-
-    if (!allowed) {
-      throw new ForbiddenException();
+      // Restricted: an owner the caller may not see at all is "not yours" (404); a visible
+      // owner whose raw logs the caller's role does not reach is a role refusal (403).
+      const ownerVisible =
+        scope.visibleUserIds !== null && scope.visibleUserIds.includes(ownerId);
+      if (!ownerVisible) {
+        throw sessionNotFound();
+      }
+      if (!(isTeamOwnerCaller || scope.visibility === 'team-with-prompts')) {
+        throw new ForbiddenException();
+      }
     }
   }
 
@@ -142,4 +151,22 @@ export async function resolveSessionLogsAccess(
     harnessSnapshotId: sessionCheck.harnessSnapshotId,
     ownerUserId: sessionOwnerRow?.userId,
   };
+}
+
+/** Is `userId` a current member of `teamId`? */
+async function isCurrentMember(
+  db: DrizzleDb,
+  teamId: number,
+  userId: number,
+): Promise<boolean> {
+  const [row] = await db
+    .select({ userId: schema.teamMembers.userId })
+    .from(schema.teamMembers)
+    .where(
+      and(
+        eq(schema.teamMembers.teamId, teamId),
+        eq(schema.teamMembers.userId, userId),
+      ),
+    );
+  return row !== undefined;
 }

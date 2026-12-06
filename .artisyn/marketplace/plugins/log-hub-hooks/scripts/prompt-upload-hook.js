@@ -313,7 +313,7 @@ async function runUploads(cwd, sessionId, serverUrl, apiKey, timeoutMs, telemetr
 async function main() {
   const { cwd, sessionId } = parseArgs(process.argv.slice(2), process.env);
 
-  const config = loadConfig(cwd);
+  const config = loadConfig(cwd, { sessionId });
 
   // Watchdog: the first action after config load. Deliberately not
   // `.unref()`'d — it must keep this detached process alive long enough to force-exit it if

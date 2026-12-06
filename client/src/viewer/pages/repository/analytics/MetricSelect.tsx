@@ -24,6 +24,12 @@ interface Props<K extends string> {
   scrollable?: boolean;
 }
 
+/**
+ * Long option descriptions must wrap, not stretch the popup across the screen: the list is
+ * as wide as its widest option up to this cap (and never wider than the viewport).
+ */
+const CONTENT_WIDTH_CLASS = 'max-w-[min(28rem,calc(100vw-2rem))]';
+
 const ITEM_CLASS =
   'flex cursor-default select-none flex-col rounded-sm px-2 py-1.5 outline-none hover:bg-accent hover:text-accent-foreground data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground';
 
@@ -51,7 +57,7 @@ export function MetricSelect<K extends string>({
       <Select.Portal>
         {scrollable ? (
           <Select.Content
-            className="z-50 rounded-md border bg-popover text-popover-foreground shadow-md"
+            className={`z-50 rounded-md border bg-popover text-popover-foreground shadow-md ${CONTENT_WIDTH_CLASS}`}
             position="popper"
             sideOffset={4}
           >
@@ -66,7 +72,9 @@ export function MetricSelect<K extends string>({
             </Select.ScrollDownButton>
           </Select.Content>
         ) : (
-          <Select.Content className="z-50 rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
+          <Select.Content
+            className={`z-50 rounded-md border bg-popover p-1 text-popover-foreground shadow-md ${CONTENT_WIDTH_CLASS}`}
+          >
             <Select.Viewport>{items}</Select.Viewport>
           </Select.Content>
         )}

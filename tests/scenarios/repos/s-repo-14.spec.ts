@@ -1,5 +1,6 @@
 // S-REPO-14. The team config is one record per (team, URL) and lives with the team-repository link:
-// seeded on link (even before anyone uploaded the URL), kept on re-link, independent of the order
+// seeded on link (only a URL a current member has uploaded can be linked since 2026-12-04
+// public-deploy-hardening FR-3), kept on re-link, independent of the order
 // of members' repository rows, surviving a member's account deletion, removed with the link
 // (docs/qaa-overview/scenarios/02-repos-sessions.md §S-REPO-14; modes A and C).
 //
@@ -79,18 +80,22 @@ test('@S-REPO-14 the team config is one record per (team, URL) that lives with t
     return teamId;
   };
 
-  await test.step('1. FR-5 / AC-8: linking a URL nobody uploaded seeds one default config; a member’s first upload sees the saved team config', async () => {
+  await test.step('1. FR-5 / AC-8: a URL nobody uploaded cannot be linked (2026-12-04 FR-3: 409); once the owner has data, linking seeds one default config; a member’s first upload sees the saved team config', async () => {
     const owner = await users.user('user', { label: 'r14-owner' });
     const member = await users.user('user', { label: 'r14-member' });
     const repoUrl = `https://git.arrakis.test/scn/${run}/fresh`;
     const teamId = await transparentTeam(owner, `Fresh-${run}`);
     await inviteAndAccept(owner, member, teamId, 'transparent');
 
+    const refused = await owner.api.post(`/api/v1/teams/${teamId}/repositories`, { data: { repoUrl } });
+    expect(refused.status(), 'FR-3: no current member has data for the URL').toBe(409);
+    expect(((await (await owner.api.get(`/api/v1/teams/${teamId}/repositories`)).json()) as unknown[]).length).toBe(0);
+
+    const ownerRepo = await upload(owner, repoUrl, 'fresh-owner');
     const linkId = await addTeamRepo(owner, teamId, repoUrl);
     expect(await configRows(linkId)).toBe(1);
     expect(names(await storedConfig(linkId))).toEqual(['docs']);
 
-    const ownerRepo = await upload(owner, repoUrl, 'fresh-owner');
     await putTeam(owner, ownerRepo, teamId, TEAM_DOCS);
     const memberRepo = await upload(member, repoUrl, 'fresh-member');
     const s = await settings(member, memberRepo, teamId);

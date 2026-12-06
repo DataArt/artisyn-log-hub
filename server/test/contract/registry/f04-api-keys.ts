@@ -1,9 +1,10 @@
 // F04 — API keys (docs/qaa-overview/scenarios/05 §F04). The plain key is only ever returned
-// once; the DB keeps the 6-char slug and an argon2 hash.
+// once; the DB keeps the 6-char slug and the hashes. New keys are format 2 (FR-29):
+// `<slug>-<partA>-<partB>`, argon2id of partA in key_hash, salted SHA3-256 of partB.
 import type { ContractFamily, ReadSpec } from '../types';
 
 const LIST: Omit<ReadSpec, 'args'> = {
-  sql: `SELECT id, name, slug, created_at, expires_at
+  sql: `SELECT id, name, slug, created_at, expires_at, format_version
           FROM api_keys WHERE user_id = $1 ORDER BY id`,
   shape: 'array',
   fields: {
@@ -12,8 +13,9 @@ const LIST: Omit<ReadSpec, 'args'> = {
     slug: 'slug',
     created_at: { col: 'created_at', as: 'iso' },
     expires_at: { col: 'expires_at', as: 'iso?' },
+    formatVersion: { col: 'format_version', as: 'number' },
   },
-  // No key_hash, no plain key.
+  // No key_hash, no part_b_*, no plain key.
   strict: true,
 };
 
@@ -60,8 +62,13 @@ export const f04ApiKeys: ContractFamily = {
                 'slug = left($key, 6)',
                 'slug = $slug',
                 'expires_at IS NULL',
-                'key_hash <> $key',
-                'argon2verify(key_hash, $key)',
+                'format_version = 2',
+                "$key ~ '^[a-z0-9]{6}-[a-z0-9]{26}-[a-z0-9]{26}$'",
+                // chr(36) = '$', which would read as a response-field token here.
+                "key_hash LIKE chr(36) || 'argon2id' || chr(36) || '%'",
+                'part_b_hash IS NOT NULL AND part_b_salt IS NOT NULL',
+                "strpos(key_hash || part_b_hash, split_part($key, '-', 2)) = 0",
+                "strpos(key_hash || part_b_hash, split_part($key, '-', 3)) = 0",
               ],
             },
           ],

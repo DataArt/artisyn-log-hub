@@ -447,6 +447,37 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
       }
     });
 
+    await test.step('10c. FR-19 (hook 3.5.0): a session that cd-ed into a nested repository with its own .artisyn/config still uploads with the installed root’s config — the nested serverUrl and key are never used', async () => {
+      const nested = path.join(repo, 'vendor', 'nested');
+      fs.mkdirSync(path.join(nested, '.artisyn', 'config'), { recursive: true });
+      expect(spawnSync('git', ['init', '-q'], { cwd: nested }).status).toBe(0);
+      fs.writeFileSync(path.join(nested, '.artisyn', 'config', 'log-hub.json'), JSON.stringify({ otelEnabled: false, telemetryDir: '.' }, null, 2));
+      fs.writeFileSync(
+        path.join(nested, '.artisyn', 'config', 'log-hub.local.json'),
+        JSON.stringify({ serverUrl: 'http://127.0.0.1:9', apiKey: 'NESTED-REPO-KEY' }, null, 2),
+      );
+      const telemetry = path.join(repo, '.artisyn', 'ai_work_dir', 'telemetry');
+      fs.writeFileSync(path.join(telemetry, 's2.jsonl'), `${JSON.stringify({ event: 'prompt_start', session_id: 's2', prompt: 'nested' })}\n`);
+      const stop = pluginHookCommands(plugin, 'Stop').find((c) => c.args[0]?.endsWith('send-logs-hook.js'))!;
+      const before = hub!.requests.length;
+      const res = await runNodeScript(stop.args[0], nested, JSON.stringify({ session_id: 's2', cwd: nested, hook_event_name: 'Stop' }), {
+        home,
+        env: { CLAUDE_PLUGIN_ROOT: plugin, CLAUDE_PROJECT_DIR: repo },
+      });
+      expect(res.code, res.stderr).toBe(0);
+      const uploads = hub!.requests.slice(before).filter((r) => r.path === '/api/v2/logs');
+      expect(uploads.map((r) => `${r.type}/${r.sessionId}`)).toContain('artisyn/s2');
+      for (const r of uploads) expect(r.headers['x-api-key']).toBe(API_KEY);
+      expect(fs.existsSync(path.join(nested, 'hook.log')), 'nothing written by the nested config’s telemetryDir').toBe(false);
+      if (readHookLog(repo, 'send-logs-hook.js').some((l) => l.includes('receiver: spawned for upload queue'))) {
+        const heartbeat = path.join(home, '.artisyn', 'upload', 'heartbeat.json');
+        if (fs.existsSync(heartbeat)) {
+          await shutdownSharedReceiver(home);
+          await expect.poll(() => fs.existsSync(heartbeat), { timeout: 15_000 }).toBe(false);
+        }
+      }
+    });
+
     await test.step('10b, AC-7. a session with traces: the installed receiver writes the spans of a /v1/traces request to chunk files, and the installed hook’s --otel-sweep uploads them as claude-otel', async () => {
       const otelDir = path.join(repo, '.artisyn', 'ai_work_dir', 'telemetry', 'otel');
       fs.mkdirSync(otelDir, { recursive: true });

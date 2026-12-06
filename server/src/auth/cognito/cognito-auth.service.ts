@@ -7,11 +7,19 @@ import {
   resolveCognitoSettings,
   type CognitoSettings,
 } from './cognito-config';
+import { extractCognitoEmail } from './cognito-claims';
+import {
+  cognitoProviderOf,
+  isEmailDomainBoundToProvider,
+  isProviderAllowed,
+  oauthErrorForLog,
+  type ProviderRefusal,
+} from './cognito-policy';
 
 /** Network timeout of each call to Cognito (discovery, token exchange). */
 const COGNITO_FETCH_TIMEOUT_MS = 15_000;
 
-/** What the start route stores in the session and sends the browser to. */
+/** What the start route keeps in the `lh_cognito_tx` cookie and sends the browser to. */
 export interface CognitoSignInStart {
   url: string;
   state: string;
@@ -20,10 +28,51 @@ export interface CognitoSignInStart {
 }
 
 /**
- * A sign-in step that failed. `message` goes to the server log only and never
- * carries a token, a code or the client secret.
+ * The coarse reason a failed sign-in shows on the login page
+ * (`/#/login?oauthError=<code>`); the detail goes to the server log only.
  */
-export class CognitoSignInError extends Error {}
+export type CognitoErrorCode =
+  | 'state'
+  | 'token'
+  | 'email'
+  | 'domain'
+  | 'provider'
+  | 'subject'
+  /** FR-13: the account is disabled by an admin. */
+  | 'disabled';
+
+/**
+ * A sign-in step that failed. `message` goes to the server log only and never
+ * carries a token, a code or the client secret. `reason` is the login-page
+ * code; `providerRefusal` is set when FR-34's provider policy refused the
+ * token, so the caller records `cognito_provider_refused`.
+ */
+export class CognitoSignInError extends Error {
+  constructor(
+    message: string,
+    readonly reason: CognitoErrorCode = 'token',
+    readonly providerRefusal?: {
+      refusal: ProviderRefusal;
+      provider: string;
+      email: string | null;
+    },
+  ) {
+    super(message);
+  }
+}
+
+/** A token that passed every check: who is signing in, and the claims for the display name. */
+export interface CognitoVerifiedIdentity {
+  claims: Record<string, unknown>;
+  /** Trimmed, lower-cased, ASCII. */
+  email: string;
+  /** `iss` of the token (equals `COGNITO_ISSUER`). */
+  issuer: string;
+  /** `sub` of the token. */
+  subject: string;
+  /** `identities[].providerName`, or `COGNITO` for a native user. */
+  provider: string;
+}
 
 const randomToken = (bytes: number): string =>
   randomBytes(bytes).toString('base64url');
@@ -65,7 +114,14 @@ export class CognitoAuthService {
   }
 
   /**
-   * Exchanges the code for tokens and returns the verified ID-token claims.
+   * Exchanges the code for tokens, verifies the ID token and applies the
+   * sign-in policy, in order (after the signature, `iss`, `aud`, `token_use`
+   * and nonce checks):
+   * 1. the provider must be in `COGNITO_ALLOWED_PROVIDERS`, when set (FR-34);
+   * 2. the email domain must be bound to that provider, per
+   *    `COGNITO_PROVIDER_EMAIL_DOMAINS`, when set (FR-34);
+   * 3. the email must be ASCII, and the `email` fallback needs
+   *    `COGNITO_EMAIL_FALLBACK=true` and `email_verified=true` (FR-11).
    * Only `id_token` is read; the access and refresh tokens are dropped here
    * and nothing is stored. Throws `CognitoSignInError` on any failure.
    */
@@ -73,8 +129,57 @@ export class CognitoAuthService {
     code: string,
     codeVerifier: string,
     expectedNonce: string,
-  ): Promise<Record<string, unknown>> {
+  ): Promise<CognitoVerifiedIdentity> {
     const settings = this.settings();
+    const claims = await this.verifiedTokenClaims(
+      settings,
+      code,
+      codeVerifier,
+      expectedNonce,
+    );
+
+    const subject = claims['sub'];
+    if (typeof subject !== 'string' || subject === '') {
+      throw new CognitoSignInError('ID token rejected: no sub claim');
+    }
+    const issuer = String(claims['iss']);
+
+    const provider = cognitoProviderOf(claims);
+    if (!isProviderAllowed(provider, settings)) {
+      throw new CognitoSignInError(
+        `identity provider not in COGNITO_ALLOWED_PROVIDERS: ${JSON.stringify(provider.slice(0, 64))}`,
+        'provider',
+        { refusal: 'provider_not_allowed', provider, email: null },
+      );
+    }
+
+    const extracted = extractCognitoEmail(
+      claims,
+      settings.emailClaim,
+      settings.emailFallback,
+    );
+    if ('refused' in extracted) {
+      throw new CognitoSignInError(extracted.refused, 'email');
+    }
+    const { email } = extracted;
+
+    if (!isEmailDomainBoundToProvider(email, provider, settings)) {
+      throw new CognitoSignInError(
+        `email domain not bound to provider ${JSON.stringify(provider.slice(0, 64))} in COGNITO_PROVIDER_EMAIL_DOMAINS`,
+        'provider',
+        { refusal: 'domain_not_bound', provider, email },
+      );
+    }
+
+    return { claims, email, issuer, subject, provider };
+  }
+
+  private async verifiedTokenClaims(
+    settings: CognitoSettings,
+    code: string,
+    codeVerifier: string,
+    expectedNonce: string,
+  ): Promise<Record<string, unknown>> {
     const idToken = await this.exchangeCode(settings, code, codeVerifier);
     const jwks = await this.getJwks(settings);
 
@@ -144,9 +249,11 @@ export class CognitoAuthService {
       unknown
     > | null;
     if (!response.ok) {
-      // Only the OAuth error code is logged — the body of a failed exchange
-      // holds no token, but its description is provider free text.
-      const error = typeof body?.['error'] === 'string' ? body['error'] : '';
+      // Only the OAuth error code is logged, through the allow-list — the
+      // body of a failed exchange holds no token, but its description is
+      // provider free text.
+      const error =
+        body?.['error'] === undefined ? '' : oauthErrorForLog(body['error']);
       throw new CognitoSignInError(
         `token endpoint answered ${response.status}${error ? ` (${error})` : ''}`,
       );

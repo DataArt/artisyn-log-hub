@@ -429,8 +429,63 @@ function buildHarnessSnapshot({ projectRoot, cwd, env = process.env, log } = {})
   return { snapshotId, skills, agents, mcpServers, systemContext, rawConfigByName };
 }
 
+// ---------------------------------------------------------------------------
+// FR-23 metadata-only upload shape (hook 3.5.0)
+// ---------------------------------------------------------------------------
+
+// The same categories the server's read-side projection strips for non-owners
+// (server/src/logs/harness-viewer-projection.ts), so the hook never uploads them in the first
+// place: personal skill sources, project files git does not track, and user-scope MCP servers.
+const PERSONAL_SKILL_SOURCES = new Set(['user', 'plugin', 'org-synced']);
+const NOT_IN_REPO_STATUSES = new Set(['untracked', 'ignored', 'outside-repo']);
+
+/**
+ * The static sections as uploaded (FR-23): the personal entries keep their metadata — name, kind,
+ * source, description, DD-3 path, size, content hash, git status, plugin — and lose their content:
+ *  - a skill/command/workflow of source `user`/`plugin`/`org-synced`, or a project skill/agent whose
+ *    `gitStatus` is `untracked`/`ignored`/`outside-repo` → `body: ''`;
+ *  - a system-context file (rules) that is not `tracked` → no `content`;
+ *  - a `configSource: 'user'` MCP server → `command: ''`, `args: ''`, no `url` (they can carry
+ *    tokens and local paths); name, source and the probe result stay.
+ * Called after the DD-2 id is computed: the id hashes content, never the uploaded bodies, so it is
+ * the same as before 3.5.0. Pure; the input is not mutated.
+ * @param {{ skills?: HarnessSnapshotSkillEntry[], agents?: HarnessSnapshotAgentEntry[]|null,
+ *   mcpServers?: HarnessSnapshotMcpServerEntry[], systemContext?: HarnessSnapshotSystemContext|null }} sections
+ * @returns {{ skills: HarnessSnapshotSkillEntry[], agents: HarnessSnapshotAgentEntry[],
+ *   mcpServers: HarnessSnapshotMcpServerEntry[], systemContext: HarnessSnapshotSystemContext|null }}
+ */
+function toMetadataOnlyUpload(sections) {
+  const personal = (e) => (typeof e.source === 'string' && PERSONAL_SKILL_SOURCES.has(e.source))
+    || (typeof e.gitStatus === 'string' && NOT_IN_REPO_STATUSES.has(e.gitStatus));
+  const stripBody = (e) => (e && typeof e === 'object' && personal(e) && e.body ? { ...e, body: '' } : e);
+  const ctx = sections.systemContext;
+  const systemContext = ctx && Array.isArray(ctx.files)
+    ? {
+      ...ctx,
+      files: ctx.files.map((f) => {
+        if (!f || typeof f !== 'object' || !('content' in f) || f.gitStatus === 'tracked') return f;
+        const out = { ...f };
+        delete out.content;
+        return out;
+      }),
+    }
+    : ctx || null;
+  return {
+    skills: (Array.isArray(sections.skills) ? sections.skills : []).map(stripBody),
+    agents: (Array.isArray(sections.agents) ? sections.agents : []).map(stripBody),
+    mcpServers: (Array.isArray(sections.mcpServers) ? sections.mcpServers : []).map((m) => {
+      if (!m || typeof m !== 'object' || m.configSource !== 'user') return m;
+      const out = { ...m, command: '', args: '' };
+      delete out.url;
+      return out;
+    }),
+    systemContext,
+  };
+}
+
 module.exports = {
   HARNESS_SNAPSHOT_SCHEMA_VERSION,
+  toMetadataOnlyUpload,
   buildAgentDefinitions,
   buildSystemContext,
   readMcpServersStatic,

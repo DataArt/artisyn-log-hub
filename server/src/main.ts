@@ -8,6 +8,7 @@ import { HttpExceptionFilter } from './common/http-exception.filter';
 import { warnKnownSecrets } from './common/known-secrets';
 import { AppLogger } from './common/app-logger';
 import { createPrecompressedStaticMiddleware } from './common/precompressed-static';
+import { isSecureMode, limitWarnings } from './common/secure-config';
 import { parseTrustProxy } from './common/trust-proxy';
 import { listenForApiKeyInvalidation } from './cluster/api-key-cache-ipc';
 import { runClusterPrimary } from './cluster/cluster-primary';
@@ -59,6 +60,17 @@ async function bootstrap() {
   // SESSION_SECRET is resolved by now; flag publicly known secrets / DB
   // passwords (warning only, silent in Mode 1). Once per worker process.
   warnKnownSecrets(process.env.AUTH_MODE, appLogger);
+
+  // Public mode and limit vars that are set but not used as written (ignored or clamped).
+  if (isSecureMode()) {
+    appLogger.log(
+      'REQUIRE_SECURE_CONFIG=true: public mode (stricter limits apply)',
+      'Bootstrap',
+    );
+  }
+  for (const warning of limitWarnings()) {
+    appLogger.warn(`config: ${warning}`, 'Bootstrap');
+  }
 
   // Apply API-key cache invalidations rebroadcast by the cluster primary
   // (no-op without an IPC channel, i.e. outside cluster mode).

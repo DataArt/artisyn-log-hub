@@ -65,8 +65,10 @@ const {
   recordScopedClaudeUpload, forgetFailedUploadsInMaps, forgetFailedUploads,
 } = require('./upload-skip');
 const { buildProcessMarkerEnv, killProcessTree } = require('./process-marker');
+const { minimalEnv, resolveSpawn } = require('./safe-spawn');
+const { readMcpApprovals, isProjectMcpServerApproved } = require('./hook-guards');
 const { readKnownSnapshots, rememberSnapshot, forgetSnapshot, recordSessionSnapshot } = require('./harness-state');
-const { buildHarnessSnapshot, HARNESS_SNAPSHOT_SCHEMA_VERSION } = require('./harness-snapshot');
+const { buildHarnessSnapshot, toMetadataOnlyUpload, HARNESS_SNAPSHOT_SCHEMA_VERSION } = require('./harness-snapshot');
 const { buildCodeInventory } = require('./code-inventory');
 const { buildOkfSnapshot, buildOkfSnapshotRef } = require('./okf-snapshot');
 const { readKnownOkfSnapshots, rememberOkfSnapshot, forgetOkfSnapshot } = require('./okf-state');
@@ -245,24 +247,6 @@ function writeManifest(telemetryDir, manifestPath, map, sessionId, cwd, mapV2) {
 // once per run, and only when the computed `snapshotId` turns out unknown.
 
 /**
- * On Windows, a bare/extensionless command (e.g. `npx`) or one resolving to a `.cmd`/`.bat`/
- * `.ps1` batch file needs `shell: true` to launch at all — Node's non-shell spawn does not
- * consult `PATHEXT` itself (a bare `npx` throws `ENOENT`, never finding the real `npx.cmd`),
- * and Windows refuses to exec a batch file directly even when given its exact path (`.cmd`
- * throws `EINVAL`). Both are silent to the caller here — they surface only as the child's
- * async `error` event, which this probe already treats as "disconnected", not a thrown
- * exception. A command that already resolves to a real executable (`.exe`, or an absolute
- * path with no extension to spawn's liking) does not need — and must not get — the shell:
- * shell-mode command-line building does not itself quote `command`, so a full path
- * containing spaces (e.g. `C:\Program Files\nodejs\node.exe`) breaks under it.
- */
-function needsWindowsShell(command) {
-  if (process.platform !== 'win32' || typeof command !== 'string') return false;
-  const ext = path.extname(command).toLowerCase();
-  return ext === '' || ext === '.cmd' || ext === '.bat' || ext === '.ps1';
-}
-
-/**
  * Probe one stdio-transport MCP server: spawn `cfg.command` with `cfg.args`, send a JSON-RPC
  * `initialize` request followed by `tools/list` over its stdin (newline-delimited JSON, per the
  * MCP stdio transport spec), and resolve once a matching `tools/list` response arrives or
@@ -271,6 +255,12 @@ function needsWindowsShell(command) {
  * Fail-open, always: a spawn failure, a timeout, or a malformed/unexpected response all resolve
  * `{connected: false, tools: []}` rather than throwing or rejecting — a broken/slow MCP server
  * must never fail the Stop-hook upload it happens to ride along with.
+ *
+ * Hook 3.5.0 (FR-21/FR-22): the server is started without a shell (`safe-spawn.js` — a Windows
+ * `.cmd` shim such as `npx.cmd` goes through `cmd.exe /d /s /c` with every argument quoted, and an
+ * argument `cmd.exe` would still expand is refused) and with `minimalEnv()` plus the server's own
+ * `env` block from its config, never the user's whole environment. A command that cannot be
+ * started that way resolves "disconnected" without spawning anything.
  *
  * @param {string} name - server name; used only for parity with the per-server call site (not
  *   sent over the wire).
@@ -303,14 +293,26 @@ function probeMcpServerTools(name, cfg, timeoutMs, markerMeta = {}) {
 
     const timer = setTimeout(() => finish({ connected: false, tools: [] }), timeoutMs);
 
+    const invocation = resolveSpawn(cfg.command, Array.isArray(cfg.args) ? cfg.args : [], { env: process.env });
+    if (!invocation) {
+      finish({ connected: false, tools: [] });
+      return;
+    }
+    const serverEnv = {};
+    if (cfg.env && typeof cfg.env === 'object' && !Array.isArray(cfg.env)) {
+      for (const [k, v] of Object.entries(cfg.env)) if (typeof v === 'string') serverEnv[k] = v;
+    }
+
     try {
-      child = spawn(cfg.command, Array.isArray(cfg.args) ? cfg.args : [], {
+      child = spawn(invocation.file, invocation.args, {
         stdio: ['pipe', 'pipe', 'ignore'],
         windowsHide: true,
-        shell: needsWindowsShell(cfg.command),
+        shell: false,
+        ...invocation.options,
         env: Object.assign(
           {},
-          process.env,
+          minimalEnv(process.env),
+          serverEnv,
           buildProcessMarkerEnv(`mcp-probe:${name}`, {
             sessionId: markerMeta.sessionId || null,
             hookFile: HOOK_FILE,
@@ -731,6 +733,10 @@ async function runOtelSweep(cwd) {
     return out;
   }
 
+  // The receiver that spawned this sweep may have been started by another project's session, so
+  // its CLAUDE_PROJECT_DIR says nothing about `--cwd`'s repo (FR-19, hook 3.5.0): the explicit
+  // `--cwd` decides the installed root here.
+  delete process.env.CLAUDE_PROJECT_DIR;
   const config = loadConfig(cwd);
   const serverUrl = (config.serverUrl || '').trim().replace(/\/$/, '');
   const apiKey = (config.apiKey || '').trim();
@@ -1288,7 +1294,7 @@ async function main() {
 
   hookLog(HOOK_FILE, hookSessionId, 'activate', `${hookEvent} event received (logDir=${logDir})`, cwd);
 
-  const config = loadConfig(cwd);
+  const config = loadConfig(cwd, { sessionId: hookSessionId });
   const serverUrl = (config.serverUrl || '').trim().replace(/\/$/, '');
   const apiKey = (config.apiKey || '').trim();
   const timeoutMs = config.sendLogsTimeoutMs;
@@ -2099,6 +2105,10 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
 
     // DD-7 step 3: unknown — probe every stdio-transport MCP server, sequentially (bounded total
     // latency by `mcpProbeTimeoutMs × serverCount`), before shipping the full body.
+    // FR-21 (hook 3.5.0): a project `.mcp.json` server is probed only when Claude Code itself would
+    // start it — approved in a settings scope Claude Code honours and disabled in none. An
+    // unapproved one is reported unprobed (`connected`/`tools` absent), never started.
+    const approvals = readMcpApprovals(projectRoot, process.env);
     const mcpServers = [];
     for (const entry of snapshot.mcpServers) {
       const rawCfg = snapshot.rawConfigByName.get(entry.name);
@@ -2107,12 +2117,24 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
         mcpServers.push(entry); // url/SSE-based server — out of scope for the probe, left undefined
         continue;
       }
+      if (entry.configSource === 'project' && !isProjectMcpServerApproved(entry.name, approvals)) {
+        mcpServers.push(entry);
+        continue;
+      }
       const { connected, tools } = await probeMcpServerTools(
         entry.name, rawCfg, config.mcpProbeTimeoutMs, { sessionId: hookSessionId },
       );
       mcpServers.push({ ...entry, connected, tools });
     }
 
+    // FR-23 (hook 3.5.0): personal skills, commands, workflows, untracked rules and user-scope MCP
+    // servers are uploaded as metadata only.
+    const uploaded = toMetadataOnlyUpload({
+      skills: snapshot.skills,
+      agents: snapshot.agents || [],
+      mcpServers,
+      systemContext: snapshot.systemContext,
+    });
     parts.push(Buffer.from(JSON.stringify({
       type: 'harness-snapshot',
       snapshotId: snapshot.snapshotId,
@@ -2121,10 +2143,10 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
       // string, is what lets the server tell "old hook, per-tool detail never attempted" apart
       // from "capable hook, this server had zero tools / failed to connect".
       perToolDetailSupported: true,
-      skills: snapshot.skills,
-      agents: snapshot.agents || [],
-      mcpServers,
-      systemContext: snapshot.systemContext,
+      skills: uploaded.skills,
+      agents: uploaded.agents,
+      mcpServers: uploaded.mcpServers,
+      systemContext: uploaded.systemContext,
     }) + '\n', 'utf8'));
 
     sentFullSnapshot = true;

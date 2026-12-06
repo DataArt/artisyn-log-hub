@@ -117,11 +117,11 @@ test('@S-REPO-07 team settings reach every member in team view, personal ones ov
       ).rows[0].n,
     );
 
-  await test.step('1. REGULAR (member, not owner): PUT settings/team → 403, on their own row, on the owner’s and with ?teamId', async () => {
+  await test.step('1. REGULAR (member, not owner): PUT settings/team → 403 on their own row and with ?teamId, 404 on the owner’s (FR-6)', async () => {
     const own = await putTeam(regular, teamDocs);
     expect(own.status()).toBe(403);
     expect(await own.text()).toContain('Only the team owner can edit team config');
-    expect((await putTeam(regular, teamDocs, repoOf(owner))).status()).toBe(403);
+    expect((await putTeam(regular, teamDocs, repoOf(owner))).status()).toBe(404);
     expect((await putTeam(regular, teamDocs, repoOf(regular), team)).status()).toBe(403);
   });
 
@@ -176,11 +176,11 @@ test('@S-REPO-07 team settings reach every member in team view, personal ones ov
     const viaOwnerRow = await settings(regular, team, repoOf(owner));
     expect(names(viaOwnerRow.userConfig)).toEqual(['member_cat']);
     expect(names(viaOwnerRow.effectiveConfig)).toEqual(['team_docs']);
-    expect((await nonowner.api.get(`/api/v1/repositories/${repoOf(owner)}/settings${team}`)).status()).toBe(403);
+    expect((await nonowner.api.get(`/api/v1/repositories/${repoOf(owner)}/settings${team}`)).status()).toBe(404);
     expect((await regular.api.get(`/api/v1/repositories/${repoOf(regular)}/settings?teamId=0`)).status()).toBe(400);
     expect((await putTeam(regular, teamDocs, repoOf(owner), team)).status()).toBe(403);
     // A non-member admin is an outsider on the team route (no admin bypass).
-    expect((await admin.api.get(`/api/v1/repositories/${repoOf(owner)}/settings${team}`)).status()).toBe(403);
+    expect((await admin.api.get(`/api/v1/repositories/${repoOf(owner)}/settings${team}`)).status()).toBe(404);
   });
 
   await test.step('7. AC-11: PUT settings/team?teamId null → teamConfig null, team view on the defaults, re-adding does not seed', async () => {
@@ -202,9 +202,9 @@ test('@S-REPO-07 team settings reach every member in team view, personal ones ov
     expect((await putTeam(otherOwner, teamDocs)).status()).toBe(403);
   });
 
-  await test.step('9. NONOWNER (no team): PUT settings/team → 403 on their own row and on the owner’s', async () => {
+  await test.step('9. NONOWNER (no team): PUT settings/team → 403 on their own row, 404 on the owner’s (FR-6)', async () => {
     expect((await putTeam(nonowner, teamDocs)).status()).toBe(403);
-    expect((await putTeam(nonowner, teamDocs, repoOf(owner))).status()).toBe(403);
+    expect((await putTeam(nonowner, teamDocs, repoOf(owner))).status()).toBe(404);
     expect((await settings(owner)).teamConfig).toBeNull();
   });
 });

@@ -44,6 +44,7 @@ import { isLocalhostRequest, peerAddress } from './utils/localhost.util';
 import { passwordRequirement } from './utils/password-policy';
 import { clientIp } from './client-ip';
 import { EmailSendRateLimitService } from './email-send-rate-limit.service';
+import { clearSessionCookies } from '../common/session-cookie';
 
 @Controller('api/v1/auth')
 export class AuthController {
@@ -226,7 +227,7 @@ export class AuthController {
           reject(err as Error);
           return;
         }
-        req.res?.clearCookie('connect.sid');
+        if (req.res) clearSessionCookies(req, req.res);
         resolve();
       });
     });
@@ -325,7 +326,7 @@ export class AuthController {
     // way — it can no longer resolve to a session.
     await new Promise<void>((resolve) => {
       req.session.destroy(() => {
-        req.res?.clearCookie('connect.sid');
+        if (req.res) clearSessionCookies(req, req.res);
         resolve();
       });
     });

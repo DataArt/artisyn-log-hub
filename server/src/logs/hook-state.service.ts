@@ -40,45 +40,51 @@ const ERROR_LINE_PATTERN = /\[error\]|\[fail\]|\[warn\]/i;
 const STATIC_DIR = resolveStaticDir(__dirname);
 
 // True only for the interactive dev server (`nest start --watch`, unbundled, not a jest run —
-// Jest sets NODE_ENV=test by default). Excludes the real ncc/Docker deployment, where
-// `latest-hook-version.json`'s "observed in the wild" baseline must keep its own authority.
+// Jest sets NODE_ENV=test by default). Excludes the real ncc/Docker deployment.
 const DEV_SERVER =
   process.env.NODE_ENV !== 'test' && !isBundledRuntime(__dirname);
+
+// The hook's own version file in a repo checkout (server/src/logs or server/dist/logs ->
+// <repo>/hook/...). Absent in every deployment; read only on the dev server.
+const DEV_HOOK_VERSION_PATH = join(
+  __dirname,
+  '..',
+  '..',
+  '..',
+  'hook',
+  '.claude',
+  'telemetry_tool',
+  'version.json',
+);
 
 @Injectable()
 export class HookStateService {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDb) {}
 
   /**
-   * Reads the "latest known hook version" baseline. This is recorded by the installer
-   * download controller (server/src/installer) whenever it observes a valid `?v=` query
-   * param on a tgz download. Falls back to installer-version.json — which mirrors the
-   * plugin version bundled into the installer tarball (.artisyn/marketplace/plugins/log-hub-hooks/.claude-plugin/plugin.json,
-   * generated from hook/.claude/telemetry_tool/version.json at build time) at server boot —
-   * if the dedicated file doesn't exist yet (e.g. first deploy after this feature ships,
-   * before any tgz download has recorded a `?v=`). Never throws; returns null if neither
-   * file yields a usable version.
+   * Reads the "latest known hook version" baseline (FR-28): the hook version bundled into the
+   * installer tarball, `installer-version.json` in the served static dir (written by
+   * `scripts/build-hooks-installer.js` at build time, never by the running server). Every task
+   * of a deployment ships the same file, so they all agree, and no request can move it.
    *
-   * On the interactive dev server (`DEV_SERVER`), the "observed in the wild" baseline is
-   * skipped entirely and installer-version.json is always authoritative. This repo dogfoods
-   * its own hook directly from `.artisyn/marketplace` rather than via a tgz download, so that
-   * baseline never organically advances locally — without this, the Hook State panel would
-   * keep reporting a stale "Latest version" indefinitely after every local hook bump.
+   * A `latest-hook-version.json` left behind by an older server (which recorded the anonymous
+   * installer `?v=` there) is ignored.
+   *
+   * On the interactive dev server (`DEV_SERVER`) the checkout's own
+   * `hook/.claude/telemetry_tool/version.json` wins when present, so a local hook bump shows
+   * up in the Hook State panel without rebuilding the installer. Never throws; returns null
+   * if no file yields a usable version.
    */
   readLatestHookVersion(): Promise<string | null> {
     // Sync fs reads (no real await needed), wrapped in a Promise to match the async contract
     // callers (listHookRepositories/getHookState) expect and future implementations may need.
-    const fromInstaller = this.readVersionFile(
-      join(STATIC_DIR, 'installer-version.json'),
+    if (DEV_SERVER) {
+      const fromHook = this.readVersionFile(DEV_HOOK_VERSION_PATH);
+      if (fromHook !== null) return Promise.resolve(fromHook);
+    }
+    return Promise.resolve(
+      this.readVersionFile(join(STATIC_DIR, 'installer-version.json')),
     );
-    if (DEV_SERVER) return Promise.resolve(fromInstaller);
-
-    const fromLatest = this.readVersionFile(
-      join(STATIC_DIR, 'latest-hook-version.json'),
-    );
-    if (fromLatest !== null) return Promise.resolve(fromLatest);
-
-    return Promise.resolve(fromInstaller);
   }
 
   private readVersionFile(path: string): string | null {

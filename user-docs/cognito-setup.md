@@ -64,10 +64,13 @@ Below, `<base>` is the address people open, without a trailing slash, for exampl
 
 4. **The pool ID and region** are on the pool's overview page, for example `eu-west-1_AbCdEf123`
    in `eu-west-1`.
-5. **Where the email is.** Log Hub reads the email from the token claim `custom:user.mail` and,
-   when the token has no such claim, from the standard `email` claim. A plain pool whose users
-   have the `email` attribute needs nothing more. If your pool keeps the email in another
-   attribute, note its claim name (for example `custom:work_email`) for `COGNITO_EMAIL_CLAIM`.
+5. **Where the email is.** Log Hub reads the email from the token claim `custom:user.mail`
+   (`COGNITO_EMAIL_CLAIM`). If your pool keeps the email in another attribute, note its claim
+   name (for example `custom:work_email`) for `COGNITO_EMAIL_CLAIM`. A plain pool whose users
+   have only the standard `email` attribute needs `COGNITO_EMAIL_FALLBACK=true`: then the
+   `email` claim is used when `COGNITO_EMAIL_CLAIM` is missing, and only when the token says
+   `email_verified=true`. Make sure no app client can write the attribute that holds the email
+   ([Security hardening](security-hardening.md) §12.6).
 
 **Or with the AWS CLI** — the same app client in one command (replace the placeholders; the
 answer holds `ClientId` and `ClientSecret`):
@@ -239,7 +242,7 @@ sets one with **Forgot password?** (that needs SMTP).
 |---|---|
 | Cognito shows "redirect_mismatch" or "An error was encountered with the requested page" | The callback URL on the app client is not exactly `COGNITO_REDIRECT_URI` (scheme, host, port, path). Fix one of them. |
 | "Your email domain is not allowed on this server — ask your administrator." | The email is outside `ALLOWED_EMAIL_DOMAINS`. Add the domain, or the person is not meant to have access. |
-| "Your identity provider did not send an email address." | The token has neither the `COGNITO_EMAIL_CLAIM` claim nor `email`. Map the email attribute to the app client (scope `email`, attribute read permission) or set `COGNITO_EMAIL_CLAIM`. |
+| "Your identity provider did not send an email address." | The token has no usable `COGNITO_EMAIL_CLAIM` claim (missing, not an email, or not plain ASCII), and the `email` fallback is off or `email_verified` is not true. Map the email attribute to the app client (scope `email`, attribute read permission), set `COGNITO_EMAIL_CLAIM`, or set `COGNITO_EMAIL_FALLBACK=true`. |
 | "Sign in with … failed. Please try again." | The reason is in the log: `docker compose logs app \| grep -i cognito` — for example a wrong client secret (token exchange failed), a wrong `COGNITO_ISSUER` (token refused), or the server cannot reach Cognito (outbound HTTPS to `cognito-idp.<region>.amazonaws.com` and the pool domain must be open). |
 | The admin signs in but has the `user` role | `ADMIN_CONTACT_EMAIL` differs from the email Cognito sends for that account. Check the email shown in the user menu, fix `ADMIN_CONTACT_EMAIL` and restart. |
 | After **Log out** Cognito shows an error instead of the login page | The sign-out URL on the app client is not exactly `COGNITO_LOGOUT_URI`. |

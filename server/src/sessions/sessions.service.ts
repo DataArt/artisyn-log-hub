@@ -1,10 +1,4 @@
-import {
-  ForbiddenException,
-  Inject,
-  Injectable,
-  Logger,
-  NotFoundException,
-} from '@nestjs/common';
+import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { and, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
@@ -130,11 +124,10 @@ export class SessionsService {
 
     const ownerUserId = ownerRow?.userId;
 
-    // Step 3: Authorisation check — owner-only; the app admin role grants no override
+    // Step 3: Authorisation check — owner-only; the app admin role grants no override.
+    // FR-6: another user's session answers like an unknown one.
     if (requesterId !== ownerUserId) {
-      throw new ForbiddenException(
-        'You do not have permission to delete this session',
-      );
+      throw new NotFoundException('Session not found');
     }
 
     // Step 4: Mark the tree deleted, write its audit rows and purge its data, in one

@@ -70,6 +70,79 @@ export class UsersService {
   }
 
   /**
+   * `cognito-oauth` account lookup with subject binding (FR-11), in order:
+   * 1. the account bound to (`issuer`, `subject`) — its stored email is kept
+   *    even when the token's email changed;
+   * 2. else the account with `email`: bound to another identity → `mismatch`
+   *    (refused); unbound (an older account, or the bootstrap contact admin
+   *    before its first sign-in) → bound now;
+   * 3. else a new `user` account, created already bound.
+   * A concurrent bind or insert of the same identity or email is re-evaluated
+   * from step 1 instead of surfacing a unique-constraint error.
+   */
+  async findOrBindIdpUser(
+    email: string,
+    issuer: string,
+    subject: string,
+  ): Promise<
+    | { kind: 'ok'; user: typeof schema.users.$inferSelect }
+    | { kind: 'mismatch'; user: typeof schema.users.$inferSelect }
+  > {
+    const lowercased = email.toLowerCase();
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const [bound] = await this.db
+        .select()
+        .from(schema.users)
+        .where(
+          and(
+            eq(schema.users.idpIssuer, issuer),
+            eq(schema.users.idpSubject, subject),
+          ),
+        );
+      if (bound) return { kind: 'ok', user: bound };
+
+      try {
+        const existing = await this.findByEmail(lowercased);
+        if (existing) {
+          if (existing.idpSubject !== null) {
+            return { kind: 'mismatch', user: existing };
+          }
+          const [updated] = await this.db
+            .update(schema.users)
+            .set({ idpIssuer: issuer, idpSubject: subject })
+            .where(
+              and(
+                eq(schema.users.id, existing.id),
+                isNull(schema.users.idpSubject),
+              ),
+            )
+            .returning();
+          if (updated) return { kind: 'ok', user: updated };
+          continue; // bound concurrently: look again
+        }
+        const [created] = await this.db
+          .insert(schema.users)
+          .values({
+            email: lowercased,
+            passwordHash: null,
+            role: 'user',
+            idpIssuer: issuer,
+            idpSubject: subject,
+          })
+          .returning();
+        return { kind: 'ok', user: created };
+      } catch (err) {
+        const isUniqueViolation =
+          typeof err === 'object' &&
+          err !== null &&
+          (err as { code?: string }).code === '23505';
+        if (!isUniqueViolation) throw err;
+      }
+    }
+    throw new Error('Cognito account binding did not settle after 3 attempts');
+  }
+
+  /**
    * Flips 'pending' invitations to 'accepted' for teams this user is already
    * a member of — the force-invite path in TeamsService.sendInvitation
    * grants team membership immediately but leaves the invitation 'pending' so

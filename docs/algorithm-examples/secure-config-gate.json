@@ -1,0 +1,223 @@
+[
+  {
+    "id": "SG-01",
+    "input": {"check": "gate", "env": {}},
+    "expected": {"errors": []},
+    "note": "Rule 1: flag unset is false, nothing is checked."
+  },
+  {
+    "id": "SG-02",
+    "input": {"check": "gate", "env": {"AUTH_MODE": "none", "COOKIE_SECURE": "false", "SESSION_SECRET": "change-me"}},
+    "expected": {"errors": []},
+    "note": "Rule 1: flag unset, so an unsafe config starts exactly as today."
+  },
+  {
+    "id": "SG-03",
+    "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "FALSE", "AUTH_MODE": "none"}},
+    "expected": {"errors": []},
+    "note": "Rule 1: 'FALSE' lowercased is false; nothing is checked."
+  },
+  {
+    "id": "SG-04",
+    "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "yes", "AUTH_MODE": "none"}},
+    "expected": {"errors": ["REQUIRE_SECURE_CONFIG must be true or false, got: yes"]},
+    "note": "Rule 1: 'yes' is neither true nor false, so this one message is the whole answer; the AUTH_MODE rule is not reached."
+  },
+  {
+    "id": "SG-05",
+    "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "true", "AUTH_MODE": "password", "PUBLIC_BASE_URL": "https://log-hub.example.com"}},
+    "expected": {"errors": []},
+    "note": "Rules 2-6 all pass: password mode, COOKIE_SECURE unset, SESSION_SECRET unset (generated at startup), https base URL, not cognito."
+  },
+  {
+    "id": "SG-06",
+    "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": " True "}},
+    "expected": {"errors": [
+      "AUTH_MODE must be set to a mode with sign-in (unset falls back to open password sign-up, none has no sign-in), got: <unset>",
+      "PUBLIC_BASE_URL must be an absolute https URL, got: <unset>"
+    ]},
+    "note": "Rule 1: ' True ' trimmed and lowercased is true. Rule 2 fails (unset), rule 3 passes (COOKIE_SECURE unset), rule 4 passes (secret unset), rule 5 fails (unset), rule 6 not cognito. Two messages, in rule order."
+  },
+  {
+    "id": "SG-07",
+    "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "true", "AUTH_MODE": "  none ", "PUBLIC_BASE_URL": "https://log-hub.example.com"}},
+    "expected": {"errors": ["AUTH_MODE must be set to a mode with sign-in (unset falls back to open password sign-up, none has no sign-in), got: none"]},
+    "note": "Rule 2: AUTH_MODE trimmed is 'none'; every other rule passes."
+  },
+  {
+    "id": "SG-08",
+    "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "true", "AUTH_MODE": "password", "COOKIE_SECURE": " False", "PUBLIC_BASE_URL": "https://log-hub.example.com"}},
+    "expected": {"errors": ["COOKIE_SECURE=false sends the session cookie over plain http; unset it or set it to true"]},
+    "note": "Rule 3: ' False' trimmed and lowercased is 'false'."
+  },
+  {
+    "id": "SG-09",
+    "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "true", "AUTH_MODE": "password", "COOKIE_SECURE": "true", "PUBLIC_BASE_URL": "https://log-hub.example.com"}},
+    "expected": {"errors": []},
+    "note": "Rule 3: only 'false' fails; 'true' passes."
+  },
+  {
+    "id": "SG-10",
+    "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "true", "AUTH_MODE": "password", "SESSION_SECRET": "change-me-to-a-long-random-string", "PUBLIC_BASE_URL": "https://log-hub.example.com"}},
+    "expected": {"errors": ["SESSION_SECRET is a publicly known value; set a unique random value of at least 32 characters, or unset it to use a generated one"]},
+    "note": "Rule 4: the release-template placeholder is in the known list (33 characters, so only the known-value message, not the length one)."
+  },
+  {
+    "id": "SG-11",
+    "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "true", "AUTH_MODE": "password", "SESSION_SECRET": "abcdefghijklmnopqrstuvwxyz01234", "PUBLIC_BASE_URL": "https://log-hub.example.com"}},
+    "expected": {"errors": ["SESSION_SECRET must be at least 32 characters, got: 31"]},
+    "note": "Rule 4: 26 letters + 5 digits = 31 characters < 32."
+  },
+  {
+    "id": "SG-12",
+    "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "true", "AUTH_MODE": "password", "SESSION_SECRET": "abcdefghijklmnopqrstuvwxyz012345", "PUBLIC_BASE_URL": "https://log-hub.example.com"}},
+    "expected": {"errors": []},
+    "note": "Rule 4: 26 + 6 = 32 characters, the boundary passes."
+  },
+  {
+    "id": "SG-13",
+    "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "true", "AUTH_MODE": "password", "SESSION_SECRET": "   ", "PUBLIC_BASE_URL": "https://log-hub.example.com"}},
+    "expected": {"errors": []},
+    "note": "Rule 4: whitespace-only is unset (the server generates a 48-byte secret), so it passes."
+  },
+  {
+    "id": "SG-14",
+    "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "true", "AUTH_MODE": "password", "PUBLIC_BASE_URL": "http://log-hub.example.com"}},
+    "expected": {"errors": ["PUBLIC_BASE_URL must be an absolute https URL, got: http://log-hub.example.com"]},
+    "note": "Rule 5: protocol http: is not https:."
+  },
+  {
+    "id": "SG-15",
+    "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "true", "AUTH_MODE": "password", "PUBLIC_BASE_URL": "http://localhost:5003"}},
+    "expected": {"errors": ["PUBLIC_BASE_URL must be an absolute https URL, got: http://localhost:5003"]},
+    "note": "Rule 5: no loopback exception in public mode."
+  },
+  {
+    "id": "SG-16",
+    "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "true", "AUTH_MODE": "password", "PUBLIC_BASE_URL": " log-hub.example.com "}},
+    "expected": {"errors": ["PUBLIC_BASE_URL must be an absolute https URL, got: log-hub.example.com"]},
+    "note": "Rule 5: trimmed 'log-hub.example.com' does not parse as a URL; the message shows the trimmed value."
+  },
+  {
+    "id": "SG-17",
+    "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "true", "AUTH_MODE": "cognito-oauth", "PUBLIC_BASE_URL": "https://log-hub.example.com"}},
+    "expected": {"errors": ["COGNITO_ALLOWED_PROVIDERS must list the Cognito identity providers allowed to sign in (e.g. DataArt) for AUTH_MODE=cognito-oauth"]},
+    "note": "Rule 6: cognito-oauth with the list unset (zero entries)."
+  },
+  {
+    "id": "SG-18",
+    "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "true", "AUTH_MODE": "cognito-oauth", "COGNITO_ALLOWED_PROVIDERS": " , ,", "PUBLIC_BASE_URL": "https://log-hub.example.com"}},
+    "expected": {"errors": ["COGNITO_ALLOWED_PROVIDERS must list the Cognito identity providers allowed to sign in (e.g. DataArt) for AUTH_MODE=cognito-oauth"]},
+    "note": "Rule 6: split on ',' gives ' ', ' ', ''; all empty after trimming, so zero entries."
+  },
+  {
+    "id": "SG-19",
+    "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "true", "AUTH_MODE": "cognito-oauth", "COGNITO_ALLOWED_PROVIDERS": "DataArt", "PUBLIC_BASE_URL": "https://log-hub.example.com"}},
+    "expected": {"errors": []},
+    "note": "Rule 6: one entry, passes."
+  },
+  {
+    "id": "SG-20",
+    "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "true", "AUTH_MODE": "azure-oauth", "PUBLIC_BASE_URL": "https://log-hub.example.com"}},
+    "expected": {"errors": []},
+    "note": "Rule 6 applies only to cognito-oauth; another mode needs no provider list."
+  },
+  {
+    "id": "SG-21",
+    "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "true", "COOKIE_SECURE": "false", "SESSION_SECRET": "short", "PUBLIC_BASE_URL": "http://x.example.com"}},
+    "expected": {"errors": [
+      "AUTH_MODE must be set to a mode with sign-in (unset falls back to open password sign-up, none has no sign-in), got: <unset>",
+      "COOKIE_SECURE=false sends the session cookie over plain http; unset it or set it to true",
+      "SESSION_SECRET must be at least 32 characters, got: 5",
+      "PUBLIC_BASE_URL must be an absolute https URL, got: http://x.example.com"
+    ]},
+    "note": "Every failed rule is reported, one message each, in rule order 2, 3, 4, 5; 'short' is 5 characters."
+  },
+  {
+    "id": "SG-22",
+    "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "true", "AUTH_MODE": "cognito-oauth", "COOKIE_SECURE": "false", "PUBLIC_BASE_URL": "https://log-hub.example.com"}},
+    "expected": {"errors": [
+      "COOKIE_SECURE=false sends the session cookie over plain http; unset it or set it to true",
+      "COGNITO_ALLOWED_PROVIDERS must list the Cognito identity providers allowed to sign in (e.g. DataArt) for AUTH_MODE=cognito-oauth"
+    ]},
+    "note": "Rules 3 and 6 fail; rule 6 comes last."
+  },
+  {
+    "id": "SL-01",
+    "input": {"check": "limit", "name": "LOGS_MAX_BODY_MB", "env": {}},
+    "expected": {"value": 2500},
+    "note": "Rule 8: no explicit value, flag off, default 2500, inside 1…2500."
+  },
+  {
+    "id": "SL-02",
+    "input": {"check": "limit", "name": "LOGS_MAX_BODY_MB", "env": {"REQUIRE_SECURE_CONFIG": "true"}},
+    "expected": {"value": 128},
+    "note": "Rule 8: flag on, public value 128."
+  },
+  {
+    "id": "SL-03",
+    "input": {"check": "limit", "name": "LOGS_MAX_BODY_MB", "env": {"REQUIRE_SECURE_CONFIG": "true", "LOGS_MAX_BODY_MB": "2500"}},
+    "expected": {"value": 2500},
+    "note": "Rule 8: an explicit value wins over the public value."
+  },
+  {
+    "id": "SL-04",
+    "input": {"check": "limit", "name": "LOGS_MAX_BODY_MB", "env": {"LOGS_MAX_BODY_MB": "5000"}},
+    "expected": {"value": 2500},
+    "note": "Rule 9: 5000 > max 2500, clamped to 2500."
+  },
+  {
+    "id": "SL-05",
+    "input": {"check": "limit", "name": "LOGS_MAX_BODY_MB", "env": {"REQUIRE_SECURE_CONFIG": "true", "LOGS_MAX_BODY_MB": "0"}},
+    "expected": {"value": 128},
+    "note": "Rule 7: 0 is not allowed for this limit (no off state), so it is ignored and the public value 128 applies."
+  },
+  {
+    "id": "SL-06",
+    "input": {"check": "limit", "name": "LOGS_MAX_BODY_MB", "env": {"LOGS_MAX_BODY_MB": "1e3"}},
+    "expected": {"value": 2500},
+    "note": "Rule 7: '1e3' is not plain digits, ignored; default 2500."
+  },
+  {
+    "id": "SL-07",
+    "input": {"check": "limit", "name": "LOGS_MAX_GZIP_RATIO", "env": {"LOGS_MAX_GZIP_RATIO": "10"}},
+    "expected": {"value": 20},
+    "note": "Rule 9: 10 < min 20, clamped to 20."
+  },
+  {
+    "id": "SL-08",
+    "input": {"check": "limit", "name": "API_KEY_FAIL_LIMIT", "env": {"API_KEY_FAIL_LIMIT": "3"}},
+    "expected": {"value": 5},
+    "note": "Rule 9: 3 < min 5, clamped to 5."
+  },
+  {
+    "id": "SL-09",
+    "input": {"check": "limit", "name": "API_KEY_CACHE_TTL_SECONDS", "env": {"API_KEY_CACHE_TTL_SECONDS": " 120 "}},
+    "expected": {"value": 120},
+    "note": "Rule 7: surrounding spaces are trimmed; 120 is inside 5…600."
+  },
+  {
+    "id": "SL-10",
+    "input": {"check": "limit", "name": "RATE_TRACKER_MAX_SOURCES", "env": {"REQUIRE_SECURE_CONFIG": "true", "RATE_TRACKER_MAX_SOURCES": "50"}},
+    "expected": {"value": 100},
+    "note": "Rule 9: 50 < min 100, clamped to 100."
+  },
+  {
+    "id": "SL-11",
+    "input": {"check": "limit", "name": "LOG_FILE_MAX_MB", "env": {"LOG_FILE_MAX_MB": "2048"}},
+    "expected": {"value": 1024},
+    "note": "Rule 9: 2048 > max 1024, clamped to 1024."
+  },
+  {
+    "id": "SL-12",
+    "input": {"check": "limit", "name": "LOGS_MAX_BODY_MB", "env": {"REQUIRE_SECURE_CONFIG": "yes"}},
+    "expected": {"value": 2500},
+    "note": "Rule 8: 'yes' is not true, so the default applies (the gate refuses to start with it anyway, SG-04)."
+  },
+  {
+    "id": "SL-13",
+    "input": {"check": "limit", "name": "LOGS_MAX_GZIP_RATIO", "env": {"LOGS_MAX_GZIP_RATIO": "-5"}},
+    "expected": {"value": 100},
+    "note": "Rule 7: '-5' is not plain digits, ignored; default 100."
+  }
+]

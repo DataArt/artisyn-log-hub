@@ -10,7 +10,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import type { BudgetPeriod } from '../../../models/budgets';
-import { ApiError, fetchSpend, type BudgetScopeRef } from '../../api';
+import { fetchSpend, type BudgetScopeRef, isNoAccessError } from '../../api';
 import { cn } from '@/lib/cn';
 import { BUDGET_PERIOD_LABELS } from '../budgets/budget-event-format';
 import { budgetScopeKey } from '../budgets/BudgetsSection';
@@ -78,8 +78,7 @@ export function SpendTab({ scope }: Props) {
     setSearchParams(next, { replace: true });
   }
 
-  const forbidden =
-    query.error instanceof ApiError && query.error.statusCode === 403;
+  const forbidden = isNoAccessError(query.error);
 
   return (
     <div

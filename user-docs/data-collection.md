@@ -47,8 +47,9 @@ README (`README.md` in the hook package).
 - **MCP probe.** On each `Stop`, the hook starts each configured stdio MCP server briefly to list
   its tools, waiting at most `mcpProbeTimeoutMs` (default 3000 ms) per server.
 
-**How to stop sending.** Remove `apiKey` from `.artisyn/config/log-hub.local.json` or `serverUrl`
-from `.artisyn/config/log-hub.json`; the hook then records locally but uploads nothing. Or
+**How to stop sending.** Remove `apiKey` or `serverUrl` from `.artisyn/config/log-hub.local.json`
+(and `serverUrl` from `.artisyn/config/log-hub.json`, if an older install put it there); the hook
+then records locally but uploads nothing. Or
 uninstall the hook (`npx <server-origin>/static/artisyn-hooks-installer.tgz uninstall`).
 
 **Who operates the server, retention and rights.**
@@ -200,10 +201,10 @@ Automatic classification of each session against attributes your team defines �
 which ticket the session worked on or which development stages it covered.
 
 - **What attributes are:** up to 12 per team repository, each with a name, a value type (Text,
-  Text list, Yes/No, Number), and a short instruction telling the AI what to extract. The
-  built-in defaults are **Jira Ticket**, **Workflow Stages**, and **Has Correction**. Attributes are
-  configured by the team owner in Settings → Session Attribution; the feature is on by default
-  for team repositories.
+  Text list, Yes/No, Number), and a short instruction telling the AI what to extract. For
+  example, a Jira ticket key, the development stages covered, or whether the user corrected the
+  agent. Attributes are configured by the team owner in Settings → Session Attribution; the
+  feature is off, with no attributes, until the team owner turns it on and adds them.
 - **When it runs:** after a turn, but only when the session has new prompts since its last
   evaluation — nothing is re-evaluated without new activity. After three failed attempts in a row
   the hook stops retrying that session until the attribute definitions change or an attempt

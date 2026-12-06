@@ -18,10 +18,10 @@ import { useSearchParams } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import { Skeleton } from '@/ui/skeleton';
 import {
-  ApiError,
   fetchToolCalls,
   fetchToolMonitoringConfig,
   fetchToolSummary,
+  isNoAccessError,
 } from '../../../api';
 import { useDraggableWidth } from '../../../hooks/useDraggableWidth';
 import { toIsoDateBounds } from '../reports/report-url';
@@ -231,7 +231,7 @@ export function RepoToolsTab({ repoId, teamId, sessionId }: RepoToolsTabProps) {
   const summary = summaryQuery.data;
   const calls = callsQuery.data;
   const error = summaryQuery.error ?? callsQuery.error;
-  const forbidden = error instanceof ApiError && error.statusCode === 403;
+  const forbidden = isNoAccessError(error);
 
   let body;
   if (forbidden) {

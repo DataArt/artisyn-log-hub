@@ -29,7 +29,9 @@ export function AgentTree({
 
   const layout = useMemo(() => computeLayout(data), [data]);
   const [svgWidth, svgHeight] = useMemo(
-    () => [subtreeRight(layout) + 16, subtreeBottom(layout) + 16],
+    // Height covers the top margin (room for a topmost group's frame + label,
+    // see the viewBox) plus a bottom margin for a bottommost group's frame.
+    () => [subtreeRight(layout) + 16, subtreeBottom(layout) + 40],
     [layout],
   );
   const nodesById = useMemo(() => {
@@ -86,7 +88,7 @@ export function AgentTree({
           }`}
         >
           <svg
-            viewBox={`-8 -16 ${svgWidth} ${svgHeight}`}
+            viewBox={`-8 -28 ${svgWidth} ${svgHeight}`}
             width={svgWidth}
             height={svgHeight}
             className="block"

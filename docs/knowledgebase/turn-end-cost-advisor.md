@@ -7,7 +7,7 @@ tags:
   - server
   - analytics
   - llm
-generated: { by: "human:denistsyplakov", at: "2026-11-11T00:00:00+04:00" }
+generated: { by: "human:denistsyplakov", at: "2026-12-04T00:00:00+04:00" }
 ---
 
 # Turn-End Cost Advisor and Session Attributes
@@ -61,8 +61,8 @@ call, not a user turn — evaluating it would spawn two more sessions per evalua
   `teamId`) picks the team by the lowest team id among the user's teams (member or owner) linking
   the URL, and reads that team's single config from `team_repo_config`.
 - Attributes are team-only. A repository that resolves to a team (same lowest-id rule) gets that
-  team's attribute set, or the built-in set (`jira_ticket`, `adlc_stages`, `has_correction`) if the
-  team has none.
+  team's attribute set. A team that never saved one gets `enabled: false` with no attributes —
+  there is no implicit built-in set, so nothing is evaluated until the team owner opts in.
 - Hook-side keys (model, LLM timeout, prompt-size cap) are listed in
   [hook-installation.md](hook-installation.md) § "Post-Turn Analysis Settings". The defaults in
   `env-context.js` are `sonnet` for the advisor, `haiku` for attributes, a 600000 ms timeout and a

@@ -25,7 +25,7 @@
 //   - server/src/logs/gzip-sniff.middleware.spec.ts (6)
 //   (server/src/logs/ndjson-parser.spec.ts was folded into the ndjson-tolerance table test,
 //   docs/knowledgebase/algorithms/ndjson-tolerance.md)
-import { randomBytes } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import { gzipSync } from 'zlib';
 import { test, expect } from '../fixtures';
 import { createApiKey } from '../helpers/api-key';
@@ -39,6 +39,7 @@ import {
   sessionRowCount,
   storedBody,
 } from '../helpers/ingest';
+import { promptSessionBodies } from '../helpers/prompt-session';
 import { waitForQueueIdle } from '../helpers/queue';
 
 const MB = 1024 * 1024;
@@ -203,6 +204,72 @@ test('@S-INGEST-03 hostile and huge bodies: empty, malformed, NUL, four gzip sha
     for (const name of ['big-plain', 'big-gz-header', 'big-gz-sniffed', 'bomb-header', 'bomb-sniffed']) await nothingStored(name);
   });
 
+  await test.step('6b. FR-8 / FR-9 (2026-12-04 public-deploy-hardening): br and zstd → 415; an unknown type and a bad sessionId → 400; a 3 MB body without a key or with a wrong key → 401, not 413 (refused before the body is read)', async () => {
+    for (const encoding of ['br', 'zstd']) {
+      await refusedWith(415, null, await post(`enc-${encoding}`, T, { 'Content-Encoding': encoding }), encoding);
+      await nothingStored(`enc-${encoding}`);
+    }
+    await refusedWith(400, null, await postLogs(api, key, { sessionId: sid('bad-type'), type: 'evil' }, T), 'unknown type');
+    await nothingStored('bad-type');
+    await refusedWith(400, null, await postLogs(api, key, { sessionId: '../etc/passwd', type: 'artisyn' }, T), 'bad sessionId');
+    const big = paddedBody(3 * MB);
+    const anon = await api.post('/api/v2/logs', {
+      params: { sessionId: sid('anon-big'), type: 'artisyn' },
+      headers: { 'Content-Type': 'application/x-ndjson' },
+      data: big,
+    });
+    expect(anon.status(), 'no key, 3 MB').toBe(401);
+    const wrong = await postLogs(api, `${key.slice(0, 7)}${'z'.repeat(Math.max(key.length - 7, 10))}`, { sessionId: sid('wrong-big'), type: 'artisyn' }, big);
+    expect(wrong.status(), 'wrong key, 3 MB').toBe(401);
+    await nothingStored('anon-big');
+    await nothingStored('wrong-big');
+  });
+
+  await test.step('6c. SEC-25: a Bash call with a pathological git command (thousands of global flags, no commit) is processed promptly; the real commit next to it counts once', async () => {
+    const s = { sessionId: sid('sec25'), prompt: `sec25 ${run}`, repoUrl: `https://git.arrakis.test/scn/${run}/sec25` };
+    const bodies = promptSessionBodies(s);
+    const pathological = `git ${'--no-pager '.repeat(5000)}status; git commit -m "x"`;
+    const claude = bodies.claude.trimEnd().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
+    const at = new Date(Date.now() - 3_000_000).toISOString();
+    claude.push(
+      {
+        type: 'assistant',
+        uuid: `${s.sessionId}-bash`,
+        sessionId: s.sessionId,
+        timestamp: at,
+        message: {
+          role: 'assistant',
+          model: 'claude-sonnet-4-6',
+          usage: { input_tokens: 10, output_tokens: 5 },
+          content: [{ type: 'tool_use', id: `${s.sessionId}-t1`, name: 'Bash', input: { command: pathological } }],
+        },
+      },
+      {
+        type: 'user',
+        uuid: `${s.sessionId}-bash-r`,
+        parentUuid: `${s.sessionId}-bash`,
+        sessionId: s.sessionId,
+        timestamp: at,
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `${s.sessionId}-t1`, content: 'ok' }] },
+      },
+    );
+    // Its own uploader, so step 9's per-owner log count stays the list of valid uploads.
+    const uploader = await users.user('user', { label: 'ing03-sec25' });
+    const uploaderKey = (await createApiKey(uploader.api)).key;
+    expect((await postLogs(api, uploaderKey, { sessionId: s.sessionId, type: 'artisyn' }, bodies.artisyn)).status()).toBe(201);
+    const started = Date.now();
+    const res = await postLogs(api, uploaderKey, { sessionId: s.sessionId, type: 'claude' }, ndjson(claude));
+    expect(res.status()).toBe(201);
+    await waitForQueueIdle(db, uploader.id, { timeoutMs: 30_000 });
+    expect(Date.now() - started, 'processed promptly').toBeLessThan(30_000);
+    const { rows } = await db.query<{ commit_count: number }>(
+      'SELECT ss.commit_count FROM session_stats ss JOIN sessions s ON s.id = ss.session_id WHERE s.session_id = $1',
+      [s.sessionId],
+    );
+    expect(rows.map((r) => r.commit_count)).toEqual([1]);
+    expect((await api.get('/health')).status()).toBe(200);
+  });
+
   await test.step('7. A body just under the limit (1.9 MB) → 201', async () => {
     const body = paddedBody(1.9 * MB - 64 * 1024);
     expect(Buffer.byteLength(body)).toBeLessThan(2 * MB);
@@ -217,7 +284,8 @@ test('@S-INGEST-03 hostile and huge bodies: empty, malformed, NUL, four gzip sha
     const body = Buffer.from(paddedBody(300 * 1024), 'utf8');
     const cut = body.indexOf(0x0a, Math.floor(body.length / 2)) + 1;
     const parts = [body.subarray(0, cut), body.subarray(cut)];
-    const uploadId = `u-${run}-gz`;
+    // FR-9: uploadId must be a UUID.
+    const uploadId = randomUUID();
     for (const [i, part] of parts.entries()) {
       const res = await postLogs(
         api,
@@ -268,4 +336,26 @@ test('@S-INGEST-03 hostile and huge bodies: empty, malformed, NUL, four gzip sha
     await refusedWith(400, /must not be empty/, await append('ap', 'claude-subagent', 3, ' \n \n'), 'whitespace delta');
     await nothingStored('ap');
   });
+
+  await test.step('11. FR-10 quarantine: a row one attempt below the limit whose lease expired is reclaimed as failed «quarantined: lease lost 5 times», never processed again', async () => {
+    // The stand's DB stands in for a worker that died mid-row four times already (attempts 4 of
+    // UPLOAD_QUEUE_MAX_ATTEMPTS 5) and whose lease is long gone; the next reclaim counts the
+    // lost lease as the fifth attempt.
+    const { rows } = await db.query<{ id: number }>(
+      `INSERT INTO upload_queue (file_name, size_bytes, session_id, log_type, user_id, status, attempts, updated_at)
+       VALUES ('poison.ndjson', 10, $1, 'artisyn', $2, 'processing', 4, now() - interval '1 hour')
+       RETURNING id`,
+      [sid('poison'), owner.id],
+    );
+    const id = rows[0].id;
+    await expect
+      .poll(async () => (await db.query<{ status: string; error_message: string | null; error_kind: string | null; attempts: number }>(
+        'SELECT status, error_message, error_kind, attempts FROM upload_queue WHERE id = $1',
+        [id],
+      )).rows[0], { message: 'the poison row is quarantined', timeout: 15_000 })
+      .toEqual({ status: 'failed', error_message: 'quarantined: lease lost 5 times', error_kind: 'file', attempts: 5 });
+    expect(await logRowCount(db, sid('poison'))).toBe(0);
+    await db.query('DELETE FROM upload_queue WHERE id = $1', [id]);
+  });
 });
+

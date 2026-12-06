@@ -29,6 +29,8 @@
  */
 const { spawn } = require('child_process');
 const { buildProcessMarkerEnv, killProcessTree } = require('./process-marker');
+const { resolveSpawn } = require('./safe-spawn');
+const { isValidModelName } = require('./hook-guards');
 
 /**
  * Marker exported into every `claude -p` session this helper spawns, and inherited from there by
@@ -57,8 +59,8 @@ const BASE_ARGS = ['--print', '--no-session-persistence', '--output-format', 'js
 // tools, no MCP servers and no skills. Without this it runs in the user's cwd with the project's
 // full toolset and permissions, and a session whose last user prompt is a live instruction
 // ("fix the two chronology defects…") got that instruction carried out — Grep, Bash, Write — by
-// the classifier instead of a JSON answer. `--tools=` (empty value) needs no shell quoting, so it
-// survives `shell: true` on Windows unchanged.
+// the classifier instead of a JSON answer. `--tools=` (empty value) needs no quoting, so it
+// survives the `cmd.exe /d /s /c` wrapper of a `claude.cmd` shim unchanged.
 const ISOLATION_ARGS = ['--tools=', '--strict-mcp-config', '--disable-slash-commands'];
 
 // An older Claude Code that predates one of ISOLATION_ARGS rejects it up front with this message
@@ -117,6 +119,14 @@ function parseEnvelope(raw) {
  * >}
  */
 async function callLlmAsync(prompt, model, timeoutMs, claudeBin) {
+  // FR-22 (hook 3.5.0): the model name comes from repository config, so it must match the
+  // allow-pattern before it reaches any command line.
+  if (!isValidModelName(model)) {
+    return {
+      ok: false, failureKind: 'spawn-error', exitCode: null, stderrTail: null,
+      errorMessage: `model name rejected (must match ${'^[A-Za-z0-9._:\\[\\]-]{1,100}$'})`,
+    };
+  }
   const result = await spawnClaude(prompt, model, timeoutMs, claudeBin, ISOLATION_ARGS);
   if (
     !result.ok &&
@@ -153,14 +163,22 @@ function spawnClaude(prompt, model, timeoutMs, claudeBin, extraArgs) {
       return text.length > 0 ? text : null;
     };
 
+    // No shell (FR-22, hook 3.5.0): `safe-spawn.js` runs `claude.exe` directly and a `claude.cmd`
+    // shim through `cmd.exe /d /s /c` with every argument quoted.
+    const invocation = resolveSpawn(claudeBin, ['--model', model, ...extraArgs, ...BASE_ARGS]);
+    if (!invocation) {
+      settle({ ok: false, failureKind: 'spawn-error', exitCode: null, stderrTail: null, errorMessage: `${claudeBin} not found` });
+      return;
+    }
+
     let child;
     try {
       child = spawn(
-        claudeBin,
-        ['--model', model, ...extraArgs, ...BASE_ARGS],
+        invocation.file,
+        invocation.args,
         {
-          // shell: true on Windows so a `claude.cmd` shim resolves.
-          shell: process.platform === 'win32',
+          shell: false,
+          ...invocation.options,
           // windowsHide: see the note in git-context.js — this worker is itself launched
           // detached/console-less (spawn-hidden.js), so any console-subsystem grandchild it
           // spawns would otherwise get a visible console allocated for it. Pinned by

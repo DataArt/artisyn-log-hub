@@ -450,7 +450,7 @@ export const f15Ingest: ContractFamily = {
       query: {
         sessionId: 'w1-new-chunked',
         type: 'claude',
-        uploadId: 'w1-upload-0001',
+        uploadId: '00000000-0000-4000-8000-0000000f1501',
         chunkIndex: '0',
         totalChunks: '2',
         totalSize: String(Buffer.byteLength(NDJSON) * 2),
@@ -464,7 +464,7 @@ export const f15Ingest: ContractFamily = {
           inserted: [
             {
               table: 'upload_queue',
-              where: `upload_id = 'w1-upload-0001'`,
+              where: `upload_id = '00000000-0000-4000-8000-0000000f1501'`,
               check: [
                 `status = 'partially_uploaded'`,
                 'chunks_received = 1',
@@ -486,7 +486,7 @@ export const f15Ingest: ContractFamily = {
       query: {
         sessionId: 'w1-new-upload-chunk-unknown-snapshot',
         type: 'claude',
-        uploadId: 'w1-upload-0002',
+        uploadId: '00000000-0000-4000-8000-0000000f1502',
         chunkIndex: '0',
         totalChunks: '1',
         totalSize: String(Buffer.byteLength(NDJSON)),
@@ -504,7 +504,7 @@ export const f15Ingest: ContractFamily = {
           inserted: [
             {
               table: 'upload_queue',
-              where: `upload_id = 'w1-upload-0002'`,
+              where: `upload_id = '00000000-0000-4000-8000-0000000f1502'`,
               check: [
                 `status = 'pending'`,
                 `session_id = 'w1-new-upload-chunk-unknown-snapshot'`,
@@ -682,6 +682,97 @@ export const f15Ingest: ContractFamily = {
       headers: { 'Content-Type': 'application/x-ndjson' },
       body: NDJSON,
       expect: { status: 401 },
+    },
+    // --- 2026-12-04 public-deploy-hardening (FR-8, FR-9, FR-29): the ingest gates. Every
+    // refusal is answered before anything is staged, so each row is a negative row (the
+    // whole-schema checksum stays put). The 429 for a source over API_KEY_FAIL_LIMIT is not a
+    // contract row: the failed-key counter is per source process-wide, and a burst from the
+    // contract client would throttle every later key row — @S-KEY-01 covers it on its own stand.
+    {
+      // A wrong key is refused before the body is read (the precheck middleware).
+      id: 'F15-upload-wrong-key',
+      route: 'POST /api/v2/logs',
+      actor: 'anon',
+      query: { sessionId: 'w1-new-upload', type: 'claude' },
+      headers: {
+        'Content-Type': 'application/x-ndjson',
+        'X-API-Key':
+          'nokey1-AAAAAAAAAAAAAAAAAAAAAAAAAA-BBBBBBBBBBBBBBBBBBBBBBBBBB',
+      },
+      body: NDJSON,
+      expect: { status: 401 },
+    },
+    {
+      // Only gzip and identity are inflated; br / zstd would be decoded without the ratio cap.
+      id: 'F15-upload-brotli',
+      route: 'POST /api/v2/logs',
+      actor: 'authorKey',
+      query: { sessionId: 'w1-new-upload', type: 'claude' },
+      headers: {
+        'Content-Type': 'application/x-ndjson',
+        'Content-Encoding': 'br',
+      },
+      body: NDJSON,
+      expect: { status: 415 },
+    },
+    {
+      id: 'F15-upload-zstd',
+      route: 'POST /api/v2/logs',
+      actor: 'authorKey',
+      query: { sessionId: 'w1-new-upload', type: 'claude' },
+      headers: {
+        'Content-Type': 'application/x-ndjson',
+        'Content-Encoding': 'zstd',
+      },
+      body: NDJSON,
+      expect: { status: 415 },
+    },
+    {
+      // The contract app runs with LOGS_MAX_BODY_MB=2 (setup/global-setup.ts); 3 MiB is over it.
+      id: 'F15-upload-over-limit',
+      route: 'POST /api/v2/logs',
+      actor: 'authorKey',
+      query: { sessionId: 'w1-new-upload', type: 'claude' },
+      headers: { 'Content-Type': 'application/x-ndjson' },
+      body: NDJSON.repeat(
+        Math.ceil((3 * 1024 * 1024) / Buffer.byteLength(NDJSON)),
+      ),
+      expect: { status: 413 },
+    },
+    {
+      id: 'F15-upload-unknown-type',
+      route: 'POST /api/v2/logs',
+      actor: 'authorKey',
+      query: { sessionId: 'w1-new-upload', type: 'evil' },
+      headers: { 'Content-Type': 'application/x-ndjson' },
+      body: NDJSON,
+      expect: { status: 400 },
+    },
+    {
+      id: 'F15-upload-bad-session-id',
+      route: 'POST /api/v2/logs',
+      actor: 'authorKey',
+      query: { sessionId: '../w1 new/upload', type: 'claude' },
+      headers: { 'Content-Type': 'application/x-ndjson' },
+      body: NDJSON,
+      expect: { status: 400 },
+    },
+    {
+      // A chunked upload's id names its staging file, so it must be a UUID.
+      id: 'F15-upload-non-uuid-upload-id',
+      route: 'POST /api/v2/logs',
+      actor: 'authorKey',
+      query: {
+        sessionId: 'w1-new-chunked',
+        type: 'claude',
+        uploadId: '..-not-a-uuid',
+        chunkIndex: '0',
+        totalChunks: '2',
+        totalSize: String(Buffer.byteLength(NDJSON) * 2),
+      },
+      headers: { 'Content-Type': 'application/x-ndjson' },
+      body: NDJSON,
+      expect: { status: 400 },
     },
     // --- POST /api/v2/logs/append (2026-11-24-traffic-optimization DD-1): the delta of a
     // claude / claude-subagent log from 0-based line `startLine`. The contract is the same
