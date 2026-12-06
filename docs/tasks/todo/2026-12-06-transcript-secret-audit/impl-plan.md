@@ -19,7 +19,7 @@ description: "Server-side secretlint scan of claude transcripts into a findings 
   (PoC `docs/pocs/2026-12-07-0013-secretlint-esm-load/`: runtime, `ncc` bundle and jest all
   proven). Rejected: a dynamic `import()` loader shim, which is not needed. Rejected: the full
   `secretlint` CLI package, which pulls in node/formatter/config-loader for the same preset.
-- **DB: 6 new tables, no change to existing data**:
+- **DB: 6 new tables plus one new `server_secrets` row, no change to existing data**:
   - `secret_scan_state`, one row per transcript `logs` row;
   - `secret_findings`;
   - `secret_ok_marks`;
@@ -51,9 +51,18 @@ description: "Server-side secretlint scan of claude transcripts into a findings 
     precedent) and are never shown to a non-owner.
   - The field joins the snapshot id hash only when non-empty, following the `gitStatus` precedent.
   - Backward compatible both ways.
-- **External surface:** 14 new `/api/v1` routes (repo report, key files, OK marks, secret-file
-  setting, session secrets, team aggregates, team patterns), the new snapshot field, and new tabs.
-  No existing route, column or env var changes. Details in External surface.
+- **External surface:**
+  - 15 new `/api/v1` routes (repo report, key files, OK marks, secret-file setting, session
+    secrets, team aggregates, team patterns);
+  - the new snapshot field;
+  - two optional env vars (`SECRET_SCAN_INTERVAL_MS`, `SECRET_SCAN_BATCH`);
+  - new tabs.
+
+  No existing route or column changes. Details in External surface.
+- **Deviation, cross-person linking is narrower than FR-8 / FR-13 read literally.** The report
+  counts other people holding the same secret only within a team that both people belong to and
+  that has the repo. Rejected: counting across all users and repos, which would let anyone test
+  whether someone else holds a given key. AC-6's two users share a team in the scenario.
 - **Fixtures never contain a literal fake key.** Algorithm rows store each value as an array of
   parts that the table test joins, and the scenario generates its values at runtime. Rejected: a
   `.gitleaks.toml` allowlist entry per value. There are about 100 rules, and GitHub push protection
@@ -116,9 +125,15 @@ description: "Server-side secretlint scan of claude transcripts into a findings 
 
   A row that keeps failing keeps its attempt count and is retried with backoff. It is never
   dropped.
-- **Enqueue on ingest.** `LogsService.upsert` and import, after commit, upsert the state row as
-  pending for `claude` / `claude-subagent` logs and call `notify()`. This is the only ingest-path
-  cost.
+- **Enqueue on ingest.** `LogsService.upsert` and import upsert the state row as pending **inside
+  the ingest transaction** for `claude` / `claude-subagent` logs, the `ToolUsageRebuildService`
+  "mark stale in the same transaction" precedent, and call `notify()` after commit. This is the
+  only ingest-path cost.
+  - When the upload was not an append (`decideIngestAppend` chose a full replace), the same write
+    resets `lines_scanned = 0`, so the earlier lines are never assumed unchanged.
+  - The state also stores `scanned_body_rev`. The backfill pass re-marks any row whose
+    `logs.body_rev` (set by the existing `logs_body_guard` trigger) differs, which catches every
+    other write path. This is the `LogBodyGzService` precedent.
 - **Full scan vs append scan.**
   - A full scan runs when `config_key` differs or `lines_scanned = 0`. It deletes the transcript's
     findings and inserts new ones.
@@ -152,7 +167,9 @@ description: "Server-side secretlint scan of claude transcripts into a findings 
 
 **OK marks**
 
-- **Per user.** Marks are written only by the owner of the sessions involved.
+- **Per user.** Marks are written only by the owner of the sessions involved. `finding` and
+  `secret` marks are not tied to a repo, since the finding / fingerprint already identifies them.
+  `file` marks carry the `repo_url` with the path.
 - **Scopes.**
   - `finding`: a stable `occurrence_key`, a hash of log id + line + field index + rule + range
     start. It holds no secret-derived part, so it survives a full re-scan and a key change.
@@ -176,9 +193,15 @@ description: "Server-side secretlint scan of claude transcripts into a findings 
   - Aggregates are served only when `accessMode = 'transparent'`.
   - The per-person split is served only to `teams.owner_id`.
   - Admin gets no bypass.
-- **Repository identity.** `repositories` rows are per user, so `repo_id` is the viewer's own
-  repo. "The same repo across people" means the same `repo_url` inside a team, as
-  `teamMemberRepoRowsSelect` already does.
+- **Repository identity.**
+  - No secret table stores a `repo_id`. A transcript's repos are resolved through the existing
+    `log_repositories` link at read time, so a transcript linked to two repos shows in both, and a
+    `RepoBackfillService` merge needs no extra handling.
+  - The per-repo setting is keyed by `(user_id, repo_url)`, the natural key of a `repositories`
+    row, so it survives a merge.
+  - A transcript linked to several repos uses the union of their secret-file lists.
+  - "The same repo across people" means the same `repo_url` inside a team, as
+    `teamMemberRepoRowsSelect` already does.
 - **Other people's occurrences of my secret.** The report's `others: {people, sessions}` counts
   findings with the same fingerprint in sessions of other users who meet two conditions:
   - they are current members of a team (any access mode) that has this repo's `repo_url` among its
@@ -280,6 +303,7 @@ The scan backfill only inserts `secret_scan_state` rows.
 | `session_id` | integer | not null | FK `sessions.id` ON DELETE CASCADE |
 | `pending` | boolean | not null, default `true` | |
 | `config_key` | varchar(64) | null | null = never scanned |
+| `scanned_body_rev` | bigint | null | `logs.body_rev` at the last scan |
 | `rule_set_version` | integer | null | |
 | `fp_key_id` | varchar(16) | null | |
 | `lines_scanned` | integer | not null, default 0 | |
@@ -299,7 +323,6 @@ Indexes: partial `(lease_until) WHERE pending`, and `(session_id)`.
 | `id` | bigserial | PK | |
 | `log_id` | integer | not null | FK CASCADE |
 | `session_id` | integer | not null | FK CASCADE |
-| `repo_id` | integer | not null | FK CASCADE |
 | `user_id` | integer | not null | session owner |
 | `occurrence_key` | varchar(64) | not null | |
 | `rule_id` | varchar(120) | not null | |
@@ -320,8 +343,8 @@ Indexes: partial `(lease_until) WHERE pending`, and `(session_id)`.
 | `team_pattern_id` | integer | null | FK `team_secret_patterns.id` ON DELETE SET NULL |
 | `created_at` | timestamptz | not null, default `now()` | |
 
-Indexes: `(repo_id)`, `(fingerprint)`, `(session_id)`, `(user_id)`, and unique
-`(log_id, occurrence_key)`. `repo_id` is the session owner's own `repositories` row, and the
+Indexes: `(log_id)` (covered by the unique key), `(fingerprint)`, `(session_id)`, `(user_id)`,
+and unique `(log_id, occurrence_key)`. The repo comes from `log_repositories` at read time, and the
 cross-user link goes through `fingerprint` + `repo_url` (Architecture decisions).
 
 **Fingerprint key.** A new row `name = 'secret_fp_key'` in the existing `server_secrets` table
@@ -334,21 +357,23 @@ depend on it.
 |---|---|---|---|
 | `id` | serial | PK | |
 | `user_id` | integer | not null | FK CASCADE |
-| `repo_id` | integer | not null | FK CASCADE |
 | `scope` | varchar(8) | not null | CHECK in (`finding`, `secret`, `file`) |
 | `occurrence_key` | varchar(64) | null | |
 | `fingerprint` | char(64) | null | |
+| `repo_url` | text | null | set only with `file_path` |
 | `file_path` | text | null | |
 | `sources` | text[] | null | |
 | `created_at` | timestamptz | not null, default `now()` | |
 
-A CHECK makes exactly one target column non-null, matching `scope`. Index `(user_id, repo_id)`.
+A CHECK makes exactly one target non-null, matching `scope` (`file` = `repo_url` + `file_path`).
+Index `(user_id)`.
 
 `repo_secret_files`:
 
 | Column | Type | Null / default | Notes |
 |---|---|---|---|
-| `repo_id` | integer | PK | FK CASCADE |
+| `user_id` | integer | PK part | FK `users` CASCADE |
+| `repo_url` | text | PK part | the `repositories` natural key, so a repo merge keeps it |
 | `patterns` | text[] | not null | |
 | `updated_by` | integer | null | FK `users` SET NULL |
 | `updated_at` | timestamptz | not null, default `now()` | |
@@ -377,6 +402,10 @@ page says to use made-up values (owner-supplied documentation, not scanned trans
 |---|---|---|---|
 | `team_id` | integer | PK | FK CASCADE |
 | `version` | integer | not null, default 0 | |
+
+The version cannot be derived from `team_secret_patterns`, because a deleted pattern leaves no row
+to count, and no existing `teams` column may change ("new tables only"). Hence this one-row-per-team
+counter.
 
 **Purge and export.** `SessionsService.purgeSessionChildData` (soft delete) deletes
 `secret_findings` and `secret_scan_state` of the session. Hard delete cascades. Session
@@ -408,8 +437,14 @@ export/import does not carry findings: an imported session has no state row and 
   `structured-source` and `boundary`. secretlint is listed on the `third-party-components` user-docs
   page (MIT).
 - **Network.** The scan makes no outbound call. secretlint runs in-process with an in-memory source.
-- **Env vars / config keys / CLI flags:** none new. The fingerprint key lives in `server_secrets`
-  and is not configurable. Backup/restore of the DB carries it.
+- **Env vars.** Two new optional ones, with commented lines in `release-template/.env.example`,
+  following the `TOOL_USAGE_REBUILD_INTERVAL_MS` / `_BATCH` precedent:
+  - `SECRET_SCAN_INTERVAL_MS` (default 30000): how often the drain polls when nothing nudged it;
+  - `SECRET_SCAN_BATCH` (default 20): transcripts per drain pass.
+
+  Absent means the default, so this is backward compatible.
+- **Config keys / CLI flags:** none. The fingerprint key lives in `server_secrets` and is not
+  configurable. Backup/restore of the DB carries it.
 - **Team events.** Joining or leaving a team, adding a repo to a team or removing one, and editing
   team patterns now also mark transcripts for re-scan. These are server-internal side effects; no
   team route changes its contract.
@@ -546,11 +581,12 @@ Where: `server/src/database/schema/`, `server/drizzle/` migrations, `sessions.se
 Transcripts are scanned in the background after ingest, incrementally on append, re-scanned when
 their config key changes, and backfilled under the governor.
 Where: `server/src/secrets/` (scan service, module wiring), the `LogsService` post-commit nudge
-(upsert + import), the KB.
-- [ ] `SecretScanService` drains pending `secret_scan_state` rows with `admit()` → `SKIP LOCKED` claim with lease → one body at a time → findings and state in one transaction → `reportIdle()`; a failing row is retried and never dropped.
-- [ ] Ingest and import mark `claude` / `claude-subagent` transcripts pending after commit and nudge the service; nothing is scanned on the request path.
-- [ ] An append scans only lines from `lines_scanned`, and a `config_key` change (rule-set version, fingerprint key id, team pattern versions, secret-file list) triggers a full delete-then-insert re-scan.
-- [ ] The backfill runs as the drain's first passes under `admit()` (not in `initializeDatabase()`), creating or marking pending, in batches, the transcripts with no state or a stale `rule_set_version` / `fp_key_id`; the invalidation helper is called on every event listed in Architecture decisions (pattern changes, timeout-disable, member join/leave, team repo add/remove, secret-file setting change).- [ ] No outbound network request and no secret value in any log line (the error text stored in `last_error` is the error class only); the `secret_fp_key` row is created on first use and kept across restarts.
+(the in-transaction mark in upsert + import), `release-template/.env.example`, the KB.
+- [ ] `SecretScanService` drains pending `secret_scan_state` rows with `admit()` → `SKIP LOCKED` claim with lease → one body at a time → findings and state (incl. `scanned_body_rev`) in one transaction → `reportIdle()`; a failing row is retried and never dropped; interval and batch come from `SECRET_SCAN_INTERVAL_MS` / `SECRET_SCAN_BATCH` per External surface.
+- [ ] Ingest and import mark `claude` / `claude-subagent` transcripts pending inside the ingest transaction (`lines_scanned = 0` unless the upload was an append) and nudge the service after commit; nothing is scanned on the request path.
+- [ ] An append scans only lines from `lines_scanned`, and a `config_key` change (rule-set version, fingerprint key id, team pattern versions, secret-file lists of the linked repos) triggers a full delete-then-insert re-scan.
+- [ ] The backfill runs as the drain's first passes under `admit()` (not in `initializeDatabase()`), creating or marking pending, in batches, the transcripts with no state, a stale `rule_set_version` / `fp_key_id`, or `logs.body_rev IS DISTINCT FROM scanned_body_rev`; the invalidation helper is called on every event listed in Architecture decisions (pattern changes, timeout-disable, member join/leave, team repo add/remove, secret-file setting change).
+- [ ] No outbound network request and no secret value in any log line (the error text stored in `last_error` is the error class only); the `secret_fp_key` row is created on first use and kept across restarts.
 - [ ] A new KB article `docs/knowledgebase/secret-audit.md` (OKF) describes the module, job and data flow, and is listed in `index.md`.
 
 ### Chunk 6 — Secret audit API
