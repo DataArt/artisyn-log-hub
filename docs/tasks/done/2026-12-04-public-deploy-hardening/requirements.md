@@ -6,12 +6,14 @@ description: "Fix the blocking items of the 2026-12-04 pre-launch security audit
 
 # 2026-12-04: Security Hardening Before the Public AWS Deploy
 
-**Status:** todo
+**Status:** done
+**Archived:** 2026-12-07
 **Priority:** high
 **Type:** feature
 **Module(s):** server, client, hook, installer, deployment docs
 **Owner:** denis.tsyplakov
 **Created:** 2026-12-04
+**Tracker:** GH-203 https://github.com/DataArt/artisyn-log-hub/issues/203
 
 ## Description
 

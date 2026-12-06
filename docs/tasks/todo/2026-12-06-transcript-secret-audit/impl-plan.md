@@ -10,8 +10,9 @@ description: "Server-side secretlint scan of claude transcripts into a findings 
 
 - **New server module `server/src/secrets/`** (Nest `SecretAuditModule`): a pure detection +
   attribution engine (one algorithm, `secret-detection`), a background scan service, and the API.
-  It reuses the house drain shape (`ToolUsageRebuildService`: `SKIP LOCKED` claim, lease,
-  post-commit `notify()`, `RebuildGovernor.admit()`). No new process, no queue library.
+  It reuses the house job shapes: the `ToolUsageRebuildService` drain (interval, post-commit
+  `notify()`, `RebuildGovernor.admit()`) with the upload queue's `SKIP LOCKED` claim, lease and
+  attempts (`upload-queue.service.ts`). No new process, no queue library.
 - **New dependency `@secretlint/core` 14.1.0 + `@secretlint/secretlint-rule-preset-recommend`
   13.1.0** (MIT, pure JS), pinned exactly. It is imported statically like `jose`. The server jest
   config's `transformIgnorePatterns` exception grows from `jose` to the secretlint ESM tree
@@ -28,15 +29,28 @@ description: "Server-side secretlint scan of claude transcripts into a findings 
 
   Findings go in the soft-delete purge list. Hard delete removes them by FK cascade.
 - **Re-scan trigger is one config key per transcript.** It is a hash of the rule-set version, the
-  fingerprint key id, the applicable team pattern versions and the repo's secret-file list. Any
-  change marks the affected rows pending, and the backfill drain re-scans them. Rejected: separate
-  version columns per input with separate backfill jobs, which would mean four mechanisms for one
-  re-scan.
+  fingerprint key id, the applicable team pattern versions and the repo's secret-file list.
+  - The rule-set version and key id are checked set-based at startup.
+  - Pattern edits, secret-file edits, team membership changes and team repo-list changes mark the
+    affected rows pending when they happen.
+  - The drain recomputes the key per row and re-scans only when it differs.
+
+  Rejected: separate version columns per input with separate backfill jobs, which would mean four
+  mechanisms for one re-scan.
+- **Fingerprint key: a dedicated `server_secrets` row, `secret_fp_key`**, generated once and
+  independent of `SESSION_SECRET`. This deviates from the requirements' "derived from
+  `SESSION_SECRET`" note: with a derived key, rotating the session secret would break every link
+  and every "OK, this secret" mark. The `server_secrets` name/value table already exists, so this
+  adds no new mechanism.
 - **Team regexes run in `node:vm` with a per-transcript `timeout`.** The PoC stopped catastrophic
   regexes at about 62 ms with a 50 ms limit, at 0.34 ms overhead per call. Rejected: RE2 (a native
   binary) and a worker pool (heavier, not needed).
-- **Hook 3.5.1 → 3.6.0: one new optional snapshot field, `denyReadRules`.** It joins the snapshot
-  id hash only when non-empty, following the `gitStatus` precedent. Backward compatible both ways.
+- **Hook 3.5.1 → 3.6.0: one new optional snapshot field, `denyReadRules`.** Each entry is tagged
+  with the settings file it came from (`user` / `project` / `local`).
+  - The user and local entries are personal: they are dropped on a metadata-only upload (the FR-23
+    precedent) and are never shown to a non-owner.
+  - The field joins the snapshot id hash only when non-empty, following the `gitStatus` precedent.
+  - Backward compatible both ways.
 - **External surface:** 14 new `/api/v1` routes (repo report, key files, OK marks, secret-file
   setting, session secrets, team aggregates, team patterns), the new snapshot field, and new tabs.
   No existing route, column or env var changes. Details in External surface.
@@ -83,16 +97,17 @@ description: "Server-side secretlint scan of claude transcripts into a findings 
 
 - **Mask.** At most 4 leading and 2 trailing chars, plus the length. A value under 12 chars shows
   the rule and length only. A private key shows its header type and body length.
-- **Fingerprint.** HMAC-SHA256 with the key `HMAC(SESSION_SECRET, 'lh_secret_fp/v1')`, the
-  `cognito-tx-cookie` `txKey` pattern.
+- **Fingerprint.** HMAC-SHA256 keyed by the `server_secrets` row `secret_fp_key`: 32 random bytes,
+  created on first use, resolved like `resolveSessionSecret` but with no env override.
 - **Key id.** The fingerprint key id is the first 16 hex chars of SHA-256 over the key. It is part
-  of the config key, so rotating `SESSION_SECRET` re-scans everything.
+  of the config key, so a replaced key (e.g. a DB restored without that row) re-scans everything.
 - **What the API exposes.** A `secretId`, the first 16 hex chars of the fingerprint. The full HMAC
   never leaves the server.
 
 **Scan job**
 
-- **Claiming.** `SecretScanService` follows the `ToolUsageRebuildService` drain shape:
+- **Claiming.** `SecretScanService` follows the `ToolUsageRebuildService` drain shape (interval,
+  `notify()`), and takes its claim, lease and attempts from `upload-queue.service.ts`:
   1. `admit()`;
   2. claim pending `secret_scan_state` rows with `FOR UPDATE SKIP LOCKED` and a lease;
   3. read one body at a time;
@@ -109,18 +124,26 @@ description: "Server-side secretlint scan of claude transcripts into a findings 
     findings and inserts new ones.
   - An append scan runs when only `lines_scanned < jsonb_array_length(body)`. It reads only the new
     elements (`jsonb_array_elements … WITH ORDINALITY` from `lines_scanned`) and inserts.
-- **Backfill.** At startup, an idempotent batched insert creates pending state rows for transcripts
-  that have none, and marks pending the rows whose `config_key` is stale. The drain then works
-  through them under the governor.
-- **Invalidation.** A team pattern change, a pattern disable or a secret-file setting change runs
-  one `UPDATE … SET pending = true` over the affected transcripts:
-  - team: current members' sessions in the team's repos;
-  - setting: the repo's sessions.
+- **Backfill.** The drain's first passes, each under `admit()` (not in `initializeDatabase()`, and
+  not blocking start-up), do two set-based steps in batches:
+  - insert pending state rows for transcripts that have none;
+  - mark pending the rows whose `rule_set_version` or `fp_key_id` differs from the current one.
+- **Invalidation.** One helper runs one `UPDATE … SET pending = true` over the affected
+  transcripts. It is called on:
+  - a team pattern create / update / delete or a timeout-disable, covering current members'
+    sessions in the team's repos;
+  - a team member joining or leaving, covering that user's sessions in the team's repos;
+  - a repo added to or removed from a team, covering current members' sessions in that repo;
+  - a secret-file setting PUT / DELETE, covering the repo's sessions.
 
-  The drain recomputes `config_key` per row.
+  Switching a team's access mode changes no findings (it only changes who can read aggregates), so
+  it triggers nothing. The drain recomputes `config_key` per row and only clears `pending` when the
+  key is unchanged and no lines are new.
 - **Team patterns at scan time.** A transcript gets the enabled patterns of every team whose repos
   contain the session's repo and whose current members include the session's owner. Each pattern
-  runs once per transcript in a fresh `vm` context with `timeout: 50` ms.
+  runs once per transcript in a fresh `vm` context with `timeout: 50` ms. That is the wireframe's
+  per-transcript limit: a linear regex took 0.9 ms over 2 MB in the PoC, so 50 ms disables only
+  runaway patterns, not large inputs.
   - On timeout, the pattern gets `disabled_reason = 'time-limit'` and its team version is bumped.
   - The current transcript is finished without that pattern.
 - **Regex safety check on save.** A pure function rejects nested quantifiers (a quantified group
@@ -131,8 +154,8 @@ description: "Server-side secretlint scan of claude transcripts into a findings 
 
 - **Per user.** Marks are written only by the owner of the sessions involved.
 - **Scopes.**
-  - `finding`: a stable `occurrence_key`, a hash of log id + message id + line + rule + range start
-    + secretId. It survives a full re-scan.
+  - `finding`: a stable `occurrence_key`, a hash of log id + line + field index + rule + range
+    start. It holds no secret-derived part, so it survives a full re-scan and a key change.
   - `secret`: a `secretId`, plus the set of sources the secret had when it was marked.
   - `file`: a repo-relative path, for key-file and secret-file-read findings ("OK, this file
     always" in the wireframes).
@@ -153,8 +176,17 @@ description: "Server-side secretlint scan of claude transcripts into a findings 
   - Aggregates are served only when `accessMode = 'transparent'`.
   - The per-person split is served only to `teams.owner_id`.
   - Admin gets no bypass.
-- **Other people's occurrences of my secret.** When a viewer's secret also appears in other
-  people's sessions in the same repo, the report returns only `{people, sessions}` counts for them.
+- **Repository identity.** `repositories` rows are per user, so `repo_id` is the viewer's own
+  repo. "The same repo across people" means the same `repo_url` inside a team, as
+  `teamMemberRepoRowsSelect` already does.
+- **Other people's occurrences of my secret.** The report's `others: {people, sessions}` counts
+  findings with the same fingerprint in sessions of other users who meet two conditions:
+  - they are current members of a team (any access mode) that has this repo's `repo_url` among its
+    team repos;
+  - the viewer is also a current member of that team.
+
+  With no shared team the count is 0. These are counts only, never details. Cross-repo matches are
+  not counted.
 - **Accepted risk (requirements Common sense).** Transparent-team members can already read raw
   session Logs, so FR-14's "aggregates only" limits the findings feature, not the transcript. This
   plan does not change Logs access.
@@ -163,8 +195,12 @@ description: "Server-side secretlint scan of claude transcripts into a findings 
 
 - Lives in its own table `repo_secret_files`, like monitored tools, not inside `RepoConfigJson`,
   because a settings PUT replaces `RepoConfigJson` whole.
-- No row means "default": the `Read(...)` globs from `denyReadRules` in the newest
-  `harness_snapshots` body of a session of this repo that has the field.
+- No row means "default": the `Read(...)` globs from `denyReadRules` (all three sources) in the
+  newest `harness_snapshots` body of the repo owner's own sessions of this repo that has the field.
+  The repo row and its sessions belong to one user, so personal entries never cross users.
+- **Viewer projection.** `projectHarnessSnapshotForViewer` drops the `user` and `local`
+  `denyReadRules` entries for a non-owner viewer, as it already strips other personal snapshot
+  parts.
 
 **Client**
 
@@ -245,6 +281,7 @@ The scan backfill only inserts `secret_scan_state` rows.
 | `pending` | boolean | not null, default `true` | |
 | `config_key` | varchar(64) | null | null = never scanned |
 | `rule_set_version` | integer | null | |
+| `fp_key_id` | varchar(16) | null | |
 | `lines_scanned` | integer | not null, default 0 | |
 | `open_tool_uses` | jsonb | not null, default `'{}'` | |
 | `has_git_status` | boolean | not null, default false | |
@@ -283,8 +320,13 @@ Indexes: partial `(lease_until) WHERE pending`, and `(session_id)`.
 | `team_pattern_id` | integer | null | FK `team_secret_patterns.id` ON DELETE SET NULL |
 | `created_at` | timestamptz | not null, default `now()` | |
 
-Indexes: `(repo_id, user_id)`, `(fingerprint)`, `(session_id)`, and unique
-`(log_id, occurrence_key)`.
+Indexes: `(repo_id)`, `(fingerprint)`, `(session_id)`, `(user_id)`, and unique
+`(log_id, occurrence_key)`. `repo_id` is the session owner's own `repositories` row, and the
+cross-user link goes through `fingerprint` + `repo_url` (Architecture decisions).
+
+**Fingerprint key.** A new row `name = 'secret_fp_key'` in the existing `server_secrets` table
+(no schema change). It is created on first use. The `occurrence_key` and `finding` marks do not
+depend on it.
 
 `secret_ok_marks`:
 
@@ -343,12 +385,18 @@ export/import does not carry findings: an imported session has no state row and 
 ### Other
 
 - **Hook → server published interface (harness snapshot).**
-  - New optional top-level field `denyReadRules: string[]`: the raw `Read(...)` entries of
-    `permissions.deny` from the user, project and local settings files the hook already reads, in
-    that order, de-duplicated.
+  - New optional top-level field
+    `denyReadRules: { rule: string; source: 'user' | 'project' | 'local' }[]`.
+    - `rule` is the raw `Read(...)` entry of `permissions.deny`.
+    - The entries come from the user, project and local settings files the hook already reads, in
+      that order, de-duplicated per source.
+    - The field is absent when no file has such a rule.
   - It joins the `computeSnapshotId` hashed form only when non-empty, so ids of snapshots without
     it stay stable.
-  - `toMetadataOnlyUpload` keeps it (it is metadata, not content).
+  - `toMetadataOnlyUpload` keeps only the `project` entries, because user and local entries are
+    personal and may hold absolute local paths (the FR-23 precedent).
+  - Server side, the viewer projection drops `user` / `local` entries for non-owners, and the repo
+    default uses the owner's own entries.
   - Backward compatible both ways:
     - an older hook sends none, and the setting page says why;
     - an older server stores the body as sent and ignores the field;
@@ -360,8 +408,11 @@ export/import does not carry findings: an imported session has no state row and 
   `structured-source` and `boundary`. secretlint is listed on the `third-party-components` user-docs
   page (MIT).
 - **Network.** The scan makes no outbound call. secretlint runs in-process with an in-memory source.
-- **Env vars / config keys / CLI flags:** none new. The fingerprint key is derived from the existing
-  `SESSION_SECRET`.
+- **Env vars / config keys / CLI flags:** none new. The fingerprint key lives in `server_secrets`
+  and is not configurable. Backup/restore of the DB carries it.
+- **Team events.** Joining or leaving a team, adding a repo to a team or removing one, and editing
+  team patterns now also mark transcripts for re-scan. These are server-internal side effects; no
+  team route changes its contract.
 - **Client URLs.**
   - New tab ids: repo main `secrets` (`?tab=secrets` with sub-tab param `stab=findings|ok|key-files`),
     settings `secret-files`, session `secrets`.
@@ -384,7 +435,8 @@ export/import does not carry findings: an imported session has no state row and 
       through `open_tool_uses`;
     - mask and secretId;
     - key-file detection from the three git-status sources (AC-7);
-    - team pattern validation, the safety check and the timeout disable (AC-2b).
+    - team pattern validation and the safety check (AC-2b). The timeout path is timing-based, so
+      it is checked in the scenario, not in rows.
   - Secret-looking values are stored as arrays of parts.
 - **Algorithm (extend).**
   - `harness-snapshot.json` rows: `denyReadRules` collected from the three files, and an id that is
@@ -401,7 +453,9 @@ export/import does not carry findings: an imported session has no state row and 
   - linking across two users;
   - session tab second with a dot vs last;
   - the red MCP card;
-  - a team pattern and its re-scan;
+  - a team pattern and its re-scan, and a catastrophic pattern that passes the save check (e.g.
+    `(a|aa)*b`) ending up disabled with the time-limit reason;
+  - the `others` count, shown only when both users share a team that has the repo;
   - both OK actions, the file OK and undo;
   - transparent / restricted / admin / non-member views;
   - the join warning;
@@ -456,7 +510,7 @@ Where: new `server/src/secrets/` (detection part), server `package.json` + jest 
 - [ ] The placeholder and doc-example filters apply, and a value matched by several rules yields one detection under the most specific rule.
 - [ ] Only `ruleId` / `messageId` / `range` are read from secretlint; no secret value reaches a return value, log line or thrown error.
 - [ ] `secret-detection.md` (OKF, `type: "Algorithm"`) and `secret-detection.json` exist, with match and non-match rows for every rule stored as part-arrays; the doc is listed in `algorithms/README.md` and `docs/knowledgebase/index.md`; the `*.algo.spec.ts` table test passes.
-- [ ] Mask, `secretId` and the HMAC key derivation follow Architecture decisions, and there are rows for a value under 12 chars and for a private key.
+- [ ] Mask, `secretId` and the HMAC fingerprint (keyed by the `secret_fp_key` row) follow Architecture decisions, and there are rows for a value under 12 chars and for a private key.
 
 ### Chunk 2 — Transcript attribution, key files, team-pattern runner
 A stored transcript line becomes attributed fields, key files come out of git status, and team
@@ -467,13 +521,13 @@ and rows file.
 - [ ] Severity follows FR-6 (Group 3 one level lower, `ENCRYPTED PRIVATE KEY` one level lower); a file read with no secret is no finding, and a path on the secret-file list yields an `info` `secret-file-read` finding.
 - [ ] `detectKeyFiles` reads all three git-status sources per Architecture decisions and flags only the FR-9 names with status `A` / `M` / `AM` / `R`.
 - [ ] `validateTeamPattern` rejects nested quantifiers and backreferences, runs the examples, and returns masks only; team patterns run in a `vm` context with the 50 ms per-transcript limit and report a timeout.
-- [ ] Rows cover AC-3 (the prompt → `into:shell` → `out-of:file-read` → `into:mcp` chain with severities), AC-4, AC-7, AC-2b and an append-attribution case, and the table test passes.
+- [ ] Rows cover AC-3 (the prompt → `into:shell` → `out-of:file-read` → `into:mcp` chain with severities), AC-4, AC-7, the AC-2b save checks and an append-attribution case, and the table test passes.
 
 ### Chunk 3 — Hook deny-rules field
 New hooks report the `permissions.deny` `Read(...)` rules in the harness snapshot.
 Where: `hook/` (harness snapshot + settings reading), the installer package, the dogfooded copy
 under `.artisyn/marketplace/plugins/log-hub-hooks/`, the hook docs.
-- [ ] The snapshot carries `denyReadRules` per External surface › Other, read from the three settings files with the existing fail-open reader; a missing or broken file adds nothing.
+- [ ] The snapshot carries `denyReadRules` with per-entry `source` per External surface › Other, read from the three settings files with the existing fail-open reader; a missing or broken file adds nothing; a metadata-only upload keeps only `project` entries.
 - [ ] `computeSnapshotId` appends the field only when non-empty, and `harness-snapshot.json` rows prove an unchanged id without it.
 - [ ] The hook version is 3.6.0; `npm run build:hooks-installer` has been run and the dogfooded install refreshed per `.claude/rules/hook.md`.
 - [ ] The install instructions are updated (`update-install-instructions` skill) and the hook algorithm tests pass.
@@ -496,17 +550,16 @@ Where: `server/src/secrets/` (scan service, module wiring), the `LogsService` po
 - [ ] `SecretScanService` drains pending `secret_scan_state` rows with `admit()` → `SKIP LOCKED` claim with lease → one body at a time → findings and state in one transaction → `reportIdle()`; a failing row is retried and never dropped.
 - [ ] Ingest and import mark `claude` / `claude-subagent` transcripts pending after commit and nudge the service; nothing is scanned on the request path.
 - [ ] An append scans only lines from `lines_scanned`, and a `config_key` change (rule-set version, fingerprint key id, team pattern versions, secret-file list) triggers a full delete-then-insert re-scan.
-- [ ] A startup backfill creates or marks pending the transcripts with no state or a stale key, in batches; a team pattern change, a pattern timeout-disable, or a secret-file setting change marks the affected transcripts pending per Architecture decisions.
-- [ ] No outbound network request and no secret value in any log line (the error text stored in `last_error` is the error class only).
+- [ ] The backfill runs as the drain's first passes under `admit()` (not in `initializeDatabase()`), creating or marking pending, in batches, the transcripts with no state or a stale `rule_set_version` / `fp_key_id`; the invalidation helper is called on every event listed in Architecture decisions (pattern changes, timeout-disable, member join/leave, team repo add/remove, secret-file setting change).- [ ] No outbound network request and no secret value in any log line (the error text stored in `last_error` is the error class only); the `secret_fp_key` row is created on first use and kept across restarts.
 - [ ] A new KB article `docs/knowledgebase/secret-audit.md` (OKF) describes the module, job and data flow, and is listed in `index.md`.
 
 ### Chunk 6 — Secret audit API
 Every route in External surface › API works with the stated access rules.
 Where: `server/src/secrets/` controllers and read services, `server/test/contract/registry/` +
 world-v1 fixture, `server-endpoint-map.md`.
-- [ ] Repo report, key-files, OK-marks (list / add / undo) and session secrets routes return the shapes in External surface; details come only from the caller's own sessions, others as counts.
+- [ ] Repo report, key-files, OK-marks (list / add / undo) and session secrets routes return the shapes in External surface; details come only from the caller's own sessions; `others` counts follow the shared-team / `repo_url` rule in Architecture decisions.
 - [ ] OK status is computed per Architecture decisions: a `secret` mark covers future occurrences in the same sources, and a new source re-opens it.
-- [ ] The secret-files GET / PUT / DELETE serve a custom list, or the default from the newest `denyReadRules`, with `source` telling which.
+- [ ] The secret-files GET / PUT / DELETE serve a custom list, or the default from the owner's newest `denyReadRules`, with `source` telling which; `projectHarnessSnapshotForViewer` drops `user` / `local` `denyReadRules` entries for non-owners.
 - [ ] Team aggregates serve current members of `transparent` teams only, `perPerson` only to the team owner, and 404 for restricted / admin / non-member.
 - [ ] Team pattern routes: members read; owner create / update / delete / test; a failing safety check or example answers 400 with results; a change bumps the version.
 - [ ] Every route has a row in `f27-secret-audit.ts`, the contract suite passes, and `server-endpoint-map.md` lists the routes.
