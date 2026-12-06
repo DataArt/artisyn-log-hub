@@ -68,15 +68,9 @@ finishes the sign-in in the laptop. Start a new
 Desktop session on the laptop afterwards. The laptop keeps the sign-in in its home folder; AgentBook
 sees no token.
 
-If the sign-in fails with "This project has not approved the MCP server …", the project has not
-approved its `.mcp.json` servers. AgentBook does not approve servers for you. Add the server to the
-project's `.claude/settings.json` (on your computer, in the shared folder) and try again:
-
-```json
-{
-  "enabledMcpjsonServers": ["<server>"]
-}
-```
+If this laptop has not allowed the project's server yet, the dialog says which server (and its host)
+the project wants to use and asks **Allow it on this laptop?** Click **Allow and continue**:
+AgentBook adds it to the laptop's allowed servers, not to your project files, and goes on.
 
 When Claude Code in a working laptop reports that one of these servers needs a sign-in, the laptop
 shows **⚠ Sign in needed: <server>** (on its card and in the folder list); click the name to sign in.

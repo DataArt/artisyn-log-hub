@@ -7,11 +7,12 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use agentbook_core::claude_settings::allow_project_server;
 use agentbook_core::customization::host_subfolder;
 use agentbook_core::mcp_signin::{
     Callback, Redirect, awaiting_approval, check_auth_url, extract_auth_url, last_lines,
     match_callback, mcp_candidates, needing_sign_in, newest_cli, redirect_of, redirect_url,
-    valid_server_name,
+    server_host, valid_server_name,
 };
 use agentbook_core::paths::ssh_alias;
 use agentbook_platform::Platform;
@@ -43,6 +44,11 @@ pub enum SignInState {
     Confirm {
         host: String,
     },
+    /// The laptop has not allowed this project server yet; waits for the operator's answer.
+    NeedApproval {
+        server: String,
+        host: Option<String>,
+    },
     WaitingBrowser {
         host: String,
     },
@@ -65,6 +71,8 @@ pub struct SignInRequest {
     /// The start folder inside the laptop.
     pub start: String,
     pub server: String,
+    /// The host of the server's `url`, for the question only.
+    pub server_host: Option<String>,
 }
 
 /// A running remote command with a terminal.
@@ -84,19 +92,25 @@ pub trait LaptopShell: Send + Sync {
     fn spawn_pty(&self, laptop: &str, script: &str) -> Result<CliProcess, String>;
 }
 
+type OpenUrl = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
+type AllowServer = Arc<dyn Fn(&SignInRequest) -> Result<(), String> + Send + Sync>;
+
 /// What a sign-in needs besides the request.
 #[derive(Clone)]
 pub struct SignInDeps {
     pub shell: Arc<dyn LaptopShell>,
-    pub open_url: Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>,
+    pub open_url: OpenUrl,
     /// Called once a sign-in finished successfully.
     pub signed_in: Arc<dyn Fn(&SignInRequest) + Send + Sync>,
+    /// Adds `request.server` to the laptop user's allowed project servers.
+    pub allow_server: AllowServer,
     pub timeout: Duration,
 }
 
 enum Control {
     Paste(String),
     OpenBrowser,
+    Approve,
     Cancel,
 }
 
@@ -144,6 +158,11 @@ impl McpSignIn {
         let _ = self
             .control
             .send(Control::Paste(address.trim().to_string()));
+    }
+
+    /// The operator's click on "Allow and continue".
+    pub fn approve(&self) {
+        let _ = self.control.send(Control::Approve);
     }
 
     pub fn cancel(&self) {
@@ -226,9 +245,28 @@ fn timed_out() -> SignInState {
     SignInState::Failed("Timed out after 5 minutes.".into())
 }
 
+type Deadline<'a> = std::pin::Pin<&'a mut tokio::time::Sleep>;
+
 /// Resolves when the operator cancels (or the handle is gone).
 async fn cancel_requested(control: &mut mpsc::UnboundedReceiver<Control>) {
     while !matches!(control.recv().await, Some(Control::Cancel) | None) {}
+}
+
+async fn within<T>(
+    work: impl Future<Output = T>,
+    control: &mut mpsc::UnboundedReceiver<Control>,
+    deadline: &mut Deadline<'_>,
+) -> Result<T, SignInState> {
+    tokio::select! {
+        done = work => Ok(done),
+        () = &mut *deadline => Err(timed_out()),
+        () = cancel_requested(control) => Err(canceled()),
+    }
+}
+
+enum Attempt {
+    Ended(SignInState),
+    Refused,
 }
 
 async fn run(
@@ -238,14 +276,32 @@ async fn run(
     state: &Mutex<SignInState>,
 ) -> SignInState {
     let mut deadline = std::pin::pin!(tokio::time::sleep(deps.timeout));
-    let proc = tokio::select! {
-        launched = launch(deps, req) => match launched {
-            Ok(proc) => proc,
-            Err(failed) => return failed,
-        },
-        () = &mut deadline => return timed_out(),
-        () = cancel_requested(&mut control) => return canceled(),
-    };
+    let mut allowed = false;
+    loop {
+        let proc = match within(launch(deps, req), &mut control, &mut deadline).await {
+            Ok(Ok(proc)) => proc,
+            Ok(Err(failed)) | Err(failed) => return failed,
+        };
+        match attempt(deps, req, proc, &mut control, state, &mut deadline).await {
+            Attempt::Ended(last) => return last,
+            Attempt::Refused if allowed => return still_refused(&req.server),
+            Attempt::Refused => {}
+        }
+        if let Err(end) = allow(deps, req, &mut control, state, &mut deadline).await {
+            return end;
+        }
+        allowed = true;
+    }
+}
+
+async fn attempt(
+    deps: &SignInDeps,
+    req: &SignInRequest,
+    proc: CliProcess,
+    control: &mut mpsc::UnboundedReceiver<Control>,
+    state: &Mutex<SignInState>,
+    deadline: &mut Deadline<'_>,
+) -> Attempt {
     let (callbacks, mut callback_rx) = mpsc::unbounded_channel::<String>();
     let mut flow = Flow {
         deps,
@@ -260,11 +316,64 @@ async fn run(
         output_open: true,
         url_seen: false,
     };
-    let outcome = flow
-        .drive(&mut control, &mut callback_rx, &mut deadline)
-        .await;
+    let outcome = flow.drive(control, &mut callback_rx, deadline).await;
     flow.finish();
     outcome
+}
+
+/// Asks the operator; on the click adds the request's server (never a name from the CLI's output)
+/// to the laptop's allowed list.
+async fn allow(
+    deps: &SignInDeps,
+    req: &SignInRequest,
+    control: &mut mpsc::UnboundedReceiver<Control>,
+    state: &Mutex<SignInState>,
+    deadline: &mut Deadline<'_>,
+) -> Result<(), SignInState> {
+    let next = SignInState::NeedApproval {
+        server: req.server.clone(),
+        host: req.server_host.clone(),
+    };
+    set(state, next);
+    wait_for_approval(control, deadline).await?;
+    set(state, SignInState::Starting);
+    let (write, request) = (deps.allow_server.clone(), req.clone());
+    let wrote = within(
+        tokio::task::spawn_blocking(move || write(&request)),
+        control,
+        deadline,
+    )
+    .await?;
+    match wrote {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(plain)) => Err(SignInState::Failed(plain)),
+        Err(_) => Err(SignInState::Failed(format!(
+            "AgentBook could not allow {} on this laptop. Try again.",
+            req.server
+        ))),
+    }
+}
+
+async fn wait_for_approval(
+    control: &mut mpsc::UnboundedReceiver<Control>,
+    deadline: &mut Deadline<'_>,
+) -> Result<(), SignInState> {
+    loop {
+        tokio::select! {
+            msg = control.recv() => match msg {
+                Some(Control::Approve) => return Ok(()),
+                Some(Control::Cancel) | None => return Err(canceled()),
+                Some(_) => {}
+            },
+            () = &mut *deadline => return Err(timed_out()),
+        }
+    }
+}
+
+fn still_refused(server: &str) -> SignInState {
+    SignInState::Failed(format!(
+        "AgentBook allowed {server}, but this laptop still does not accept it."
+    ))
 }
 
 /// The authorization address held until the operator clicks, and its host.
@@ -293,8 +402,8 @@ impl Flow<'_> {
         &mut self,
         control: &mut mpsc::UnboundedReceiver<Control>,
         callbacks: &mut mpsc::UnboundedReceiver<String>,
-        deadline: &mut std::pin::Pin<&mut tokio::time::Sleep>,
-    ) -> SignInState {
+        deadline: &mut Deadline<'_>,
+    ) -> Attempt {
         loop {
             tokio::select! {
                 chunk = self.proc.output.recv(), if self.output_open => match chunk {
@@ -303,13 +412,18 @@ impl Flow<'_> {
                 },
                 Some(query) = callbacks.recv() => self.on_callback(&query),
                 msg = control.recv() => if let Some(done) = self.on_control(msg) {
-                    return done;
+                    return Attempt::Ended(done);
                 },
                 ok = &mut self.proc.exit => {
                     drain(&mut self.proc.output, &mut self.buf).await;
-                    return finished(ok.unwrap_or(false), self.server, &self.buf);
+                    let ok = ok.unwrap_or(false);
+                    return if !ok && awaiting_approval(&self.buf) {
+                        Attempt::Refused
+                    } else {
+                        Attempt::Ended(finished(ok, self.server, &self.buf))
+                    };
                 },
-                () = &mut *deadline => return timed_out(),
+                () = &mut *deadline => return Attempt::Ended(timed_out()),
             }
         }
     }
@@ -370,7 +484,7 @@ impl Flow<'_> {
             }
             Some(Control::OpenBrowser) => self.open_held(),
             Some(Control::Cancel) | None => return Some(canceled()),
-            Some(Control::Paste(_)) => {}
+            Some(Control::Paste(_) | Control::Approve) => {}
         }
         None
     }
@@ -428,13 +542,6 @@ fn finished(ok: bool, server: &str, output: &str) -> SignInState {
     if ok {
         return SignInState::Done(format!(
             "Signed in to {server}. Start a new Desktop session on this laptop to use it."
-        ));
-    }
-    if awaiting_approval(output) {
-        return SignInState::Failed(format!(
-            "This project has not approved the MCP server {server} yet. Add it to \
-             `enabledMcpjsonServers` in the project's `.claude/settings.json` (on your computer, in \
-             the shared folder), then try again."
         ));
     }
     let tail = last_lines(output, 4);
@@ -693,19 +800,82 @@ pub(crate) fn needing(ctx: &Ctx, servers: &[String], laptop_id: &str) -> Vec<Str
     needing_sign_in(servers, Some(&cache), &ctx.mcp_auth.signed_of(laptop_id))
 }
 
-/// The servers of the folder's start folder (read on this computer) that need a browser sign-in.
-pub(crate) fn servers_of(folder: &Folder) -> Vec<String> {
+fn mcp_dir(folder: &Folder) -> PathBuf {
     let custom = customization::of_folder(folder);
     let dir = customization::start_of(folder, &custom)
         .map(|s| s.dir)
         .unwrap_or_default();
-    mcp_candidates_in(Path::new(&host_subfolder(&folder.path, &dir)))
+    PathBuf::from(host_subfolder(&folder.path, &dir))
+}
+
+/// The servers of the folder's start folder (read on this computer) that need a browser sign-in.
+pub(crate) fn servers_of(folder: &Folder) -> Vec<String> {
+    mcp_candidates_in(&mcp_dir(folder))
+}
+
+fn read_mcp_json(dir: &Path) -> Option<String> {
+    read_regular_text(&dir.join(".mcp.json"), MCP_JSON_MAX_BYTES)
+}
+
+/// The host of `server`'s `url` in the `.mcp.json` of `dir`, for display only.
+pub(crate) fn server_host_in(dir: &Path, server: &str) -> Option<String> {
+    read_mcp_json(dir).and_then(|text| server_host(&text, server))
 }
 
 /// The sign-in candidates of the `.mcp.json` in `dir` (none when it is not a readable regular file).
 pub(crate) fn mcp_candidates_in(dir: &Path) -> Vec<String> {
-    read_regular_text(&dir.join(".mcp.json"), MCP_JSON_MAX_BYTES)
-        .map_or_else(Vec::new, |text| mcp_candidates(&text))
+    read_mcp_json(dir).map_or_else(Vec::new, |text| mcp_candidates(&text))
+}
+
+const SETTINGS_PATH: &str = "\"$HOME/.claude/settings.json\"";
+const READ_END: &str = "AGENTBOOK-SETTINGS-END";
+const READ_MISSING: &str = "AGENTBOOK-SETTINGS-MISSING";
+const CHANGED: &str = "AGENTBOOK-SETTINGS-CHANGED";
+const UNREACHABLE: &str = "AgentBook could not reach the laptop.";
+
+/// Adds `request.server` to the allowed servers in the laptop user's `~/.claude/settings.json`,
+/// over the user's own SSH session. Every error is a plain sentence.
+pub(crate) fn allow_in_laptop(shell: &dyn LaptopShell, req: &SignInRequest) -> Result<(), String> {
+    let read = format!(
+        "f={SETTINGS_PATH}; if [ -e \"$f\" ]; then cat \"$f\" || exit 1; echo {READ_END}; \
+         else echo {READ_MISSING}; fi"
+    );
+    let output = shell
+        .capture(&req.laptop, &read)
+        .map_err(|_| UNREACHABLE.to_string())?;
+    let output = output.trim_end();
+    let existing = match output.strip_suffix(READ_END) {
+        Some(text) => Some(text),
+        None if output.ends_with(READ_MISSING) => None,
+        None => return Err("The laptop's settings could not be read.".into()),
+    };
+    let merged = allow_project_server(existing, &req.server)
+        .ok_or("The laptop's settings file is not in a form AgentBook can change.")?;
+    let done = shell
+        .capture(&req.laptop, &write_script(existing, &merged))
+        .map_err(|_| UNREACHABLE.to_string())?;
+    if done.contains(CHANGED) {
+        return Err("The laptop's settings changed meanwhile. Try again.".into());
+    }
+    done.contains(READ_END)
+        .then_some(())
+        .ok_or_else(|| "The laptop's settings could not be written.".to_string())
+}
+
+/// Writes `merged` to a temporary file and renames it over the file, only when the file is still
+/// byte-identical to `read` (`None`: still missing).
+fn write_script(read: Option<&str>, merged: &str) -> String {
+    let unchanged = match read {
+        Some(text) => format!("printf %s {} > \"$o\"; cmp -s \"$o\" \"$f\"", quote(text)),
+        None => "[ ! -e \"$f\" ]".to_string(),
+    };
+    format!(
+        "set -e; f={SETTINGS_PATH}; d=$(dirname \"$f\"); mkdir -p \"$d\"; \
+         t=$(mktemp \"$d/.settings.XXXXXX\"); o=$(mktemp \"$d/.settings.XXXXXX\"); \
+         trap 'rm -f \"$t\" \"$o\"' EXIT; printf %s {} > \"$t\"; chmod 644 \"$t\"; \
+         {unchanged} || {{ echo {CHANGED}; exit 0; }}; mv \"$t\" \"$f\"; echo {READ_END}",
+        quote(merged)
+    )
 }
 
 /// Starts a sign-in with the real SSH shell and the platform's browser.
@@ -720,11 +890,15 @@ pub(crate) fn begin(
         laptop: laptop.id.clone(),
         start: lifecycle::start_in_container(ctx, &folder, &laptop),
         server: server.to_string(),
+        server_host: server_host_in(&mcp_dir(&folder), server),
     };
     let platform = ctx.platform.clone();
     let opener = platform.clone();
+    let shell: Arc<dyn LaptopShell> = Arc::new(SshShell { platform });
+    let allower = shell.clone();
     let deps = SignInDeps {
-        shell: Arc::new(SshShell { platform }),
+        shell,
+        allow_server: Arc::new(move |req| allow_in_laptop(allower.as_ref(), req)),
         open_url: Arc::new(move |url| opener.open_url(url).map_err(|e| e.to_string())),
         signed_in: {
             let ctx = ctx.clone();

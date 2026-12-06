@@ -1,0 +1,1 @@
+AgentBook: when a laptop has not allowed a project's MCP server, the sign-in dialog asks "Allow it on this laptop?" and, on the click, allows it and goes straight on to the sign-in; no terminal or file editing.
