@@ -124,6 +124,7 @@ article itself holds the details. Keep new lines to one or two sentences.
 * [Tool Wrapper Fidelity](algorithms/tool-wrapper-fidelity.md) - Read before changing the hook's CLI tool wrapper: fidelity and fail-open rows, the env-gated check project
 * [Sandbox Prune Classification](algorithms/sandbox-prune-classification.md) - Read before touching `classifyPruneCandidate` in `scripts/claude-docker/prune.mjs`
 * [Log Retention](algorithms/log-retention.md) - Read before touching `planLogCleanup` / `LogRetentionService`: which `logs/app-*` / `sql-*` files are deleted by age and size cap
+* [Worker Count](algorithms/worker-count.md) - Read before touching `computeInstanceCount` / `resolveInstanceCount` or sizing a small host: cluster worker count from CPUs and memory (container limit or RAM), the `LOGHUB_WORKERS` override
 * [Rebuild Load Governor](algorithms/rebuild-load-governor.md) - Read before touching `decideRebuildPace`, `RebuildGovernor.admit()` or `CpuLoadSampler`: run / slope / pause / drain-mode pacing of background rebuilds by CPU load (`REBUILD_*` env vars)
 * [Ingest Hash Skip](algorithms/ingest-hash-skip.md) - Read before touching `decideIngestSkip`, `INGEST_VERSION`, `LogsService.checkUnchanged` or the `body_sha256` / `stats_edit_sha256` columns: when an identical upload is dropped unparsed
 * [Ingest Append](algorithms/ingest-append.md) - Read before touching `decideIngestAppend`, the append mode of `LogsService.upsert` or `upload_queue.start_line`: when a staged transcript delta is appended, discarded as stale or failed as `upload-full`

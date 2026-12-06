@@ -745,6 +745,39 @@ export class UploadQueueService {
   }
 
   /**
+   * After a later upload of the same file `(user, session, log type)` completed, deletes that
+   * file's OLDER `failed` rows and unlinks their staged files: the stored log has moved past
+   * them, so the failure is healed. Without this a failed row (e.g. `content-hash-mismatch`
+   * after a power loss left an empty staged file) stayed forever and every upload answer
+   * repeated its warning, so the hook's `broken-upload-file` recommendation never cleared.
+   * `rejected_foreign_session` rows are a different status and are not touched.
+   *
+   * Best-effort for the caller: it must never fail the completed upload.
+   *
+   * @returns the number of rows deleted
+   */
+  async deleteHealedFailedRows(row: SupersedingRow): Promise<number> {
+    const deleted = await this.db.execute<{ file_name: string }>(sql`
+      DELETE FROM upload_queue
+      WHERE id IN (
+        SELECT id FROM upload_queue
+        WHERE user_id = ${row.userId}
+          AND session_id = ${row.sessionId}
+          AND log_type = ${row.logType}
+          AND status = 'failed'
+          AND id <> ${row.id}
+          AND received_at < ${row.receivedAt}
+        FOR UPDATE SKIP LOCKED
+      )
+      RETURNING file_name
+    `);
+    await Promise.all(
+      deleted.rows.map((r) => this.unlinkStagedFile(row.userId, r.file_name)),
+    );
+    return deleted.rows.length;
+  }
+
+  /**
    * Deletes every `upload_queue` row for the given `sessions.sessionId`
    * strings — any status — as part of a session purge.
    * `upload_queue.session_id` is a plain `varchar`, not a foreign key,

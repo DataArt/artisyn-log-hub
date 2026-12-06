@@ -255,7 +255,17 @@ are processed normally.
 **Content integrity (DD-24).** A new hook sends `contentSha256` (64 lowercase hex, anything else
 is ignored) on a single upload or chunk 0; it is stored in `upload_queue.content_sha256`. The worker
 computes the sha256 of the staged body first: on a mismatch the row fails at once (no retry) with
-`error_kind = 'server'` and `error_message = 'content-hash-mismatch'`.
+`error_kind = 'server'` and `error_message = 'content-hash-mismatch'`. A typical cause is a power
+loss right after the upload was acknowledged: the staged file never reached the disk and is empty
+after the reboot.
+
+**Healing failed rows.** Whenever a row of a file `(user_id, session_id, log_type)` completes
+(processed, skipped or superseded), `deleteHealedFailedRows()` deletes that file's OLDER `failed`
+rows and unlinks their staged files — the stored log has moved past them. Without it a failed row
+stayed forever, every upload answer repeated its warning and the hook's `broken-upload-file`
+recommendation never cleared. The usual healing upload is the hook's whole-file re-send after
+`failedUploads`; for an old hook, its next upload of the same file. `rejected_foreign_session` rows
+are not touched.
 
 **Hash skip (DD-20).** Before parsing, `LogsService.checkUnchanged()` takes the owner and tree
 locks, upserts the `sessions` row and compares the stored `logs` row with the upload using the
