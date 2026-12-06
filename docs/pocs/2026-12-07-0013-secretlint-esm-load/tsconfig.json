@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "esModuleInterop": true,
+    "isolatedModules": true,
+    "target": "ES2023",
+    "skipLibCheck": true,
+    "strictNullChecks": true,
+    "allowJs": true,
+    "rootDir": ".",
+    "types": ["jest", "node"],
+    "typeRoots": ["../../../server/node_modules/@types"]
+  },
+  "include": ["src"]
+}

@@ -1,0 +1,8 @@
+# dependencies
+node_modules/
+# run output (contains masked findings and local paths)
+out/
+# runtime garbage
+*.log
+.cache/
+.env

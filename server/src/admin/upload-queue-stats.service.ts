@@ -1,7 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
-import * as os from 'os';
-import { computeInstanceCount } from '../common/instance-count';
+import { resolveInstanceCount } from '../common/instance-count';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
 import {
@@ -204,10 +203,10 @@ export class UploadQueueStatsService {
     const successBytes = Number(raw.successBytes);
     const successActiveMs = Number(raw.successActiveMs);
 
-    // `computeInstanceCount` rather than `SystemInfoService.getSystemInfo()`: the latter
+    // `resolveInstanceCount` rather than `SystemInfoService.getSystemInfo()`: the latter
     // runs several database catalogue queries — far too heavy for a 5-second poll — and
     // this yields the same `expected` figure the System Info tab shows.
-    const instanceCount = computeInstanceCount(os.availableParallelism());
+    const instanceCount = resolveInstanceCount();
 
     const filesPerSec = perSecond(successCount, successActiveMs);
     const bytesPerSec = perSecond(successBytes, successActiveMs);
@@ -293,7 +292,7 @@ export class UploadQueueStatsService {
       total: { files: 0, bytes: 0 },
       processingNow: 0,
       worker: {
-        instanceCount: computeInstanceCount(os.availableParallelism()),
+        instanceCount: resolveInstanceCount(),
         activeMs: 0,
         utilizationPercent: 0,
         filesPerSec: null,

@@ -1,0 +1,9 @@
+{
+  "name": "2026-12-07-0013-secretlint-esm-load",
+  "private": true,
+  "type": "commonjs",
+  "dependencies": {
+    "@secretlint/core": "14.1.0",
+    "@secretlint/secretlint-rule-preset-recommend": "13.1.0"
+  }
+}

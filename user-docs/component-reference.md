@@ -51,7 +51,7 @@ A NestJS application on Node.js 26 (the image uses `node:26.14.0-alpine3.24`). I
 
 - The container starts a **cluster primary** (`CLUSTER_MODE=primary`) that forks HTTP worker
   processes (Node.js `cluster`). The worker count and the per-worker database pool size are
-  derived from the available CPUs and `DB_POOL_MAX`.
+  derived from the available CPUs, the memory (container limit or host RAM; one worker per 512 MiB at most) and `DB_POOL_MAX`; `LOGHUB_WORKERS` sets the count outright. See [Sizing](sizing.md).
 - The server listens on port `3000` inside the container. The shipped `docker-compose.yml`
   publishes it on `127.0.0.1:5003` of the host only.
 - Database migrations run automatically on startup.

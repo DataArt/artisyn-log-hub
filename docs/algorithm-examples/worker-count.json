@@ -1,0 +1,86 @@
+[
+  {
+    "id": "WC-01",
+    "input": {"cpus": 4, "memoryMiB": 448, "override": null},
+    "expected": 1,
+    "note": "Raspberry Pi 3, 448 MiB container: byCpu = max(3, 2) = 3, byMemory = max(1, floor(448/512)) = 1, min = 1."
+  },
+  {
+    "id": "WC-02",
+    "input": {"cpus": 4, "memoryMiB": 905, "override": null},
+    "expected": 1,
+    "note": "1 GB host without a container limit: byMemory = floor(905/512) = 1."
+  },
+  {
+    "id": "WC-03",
+    "input": {"cpus": 2, "memoryMiB": 2048, "override": null},
+    "expected": 3,
+    "note": "2-core, 2 GiB: byCpu = max(3, 1) = 3, byMemory = 4, min = 3."
+  },
+  {
+    "id": "WC-04",
+    "input": {"cpus": 2, "memoryMiB": 1536, "override": null},
+    "expected": 3,
+    "note": "1.5 GiB: byMemory = floor(1536/512) = 3 = byCpu."
+  },
+  {
+    "id": "WC-05",
+    "input": {"cpus": 8, "memoryMiB": 1100, "override": null},
+    "expected": 2,
+    "note": "8 cores but 1.1 GiB: byCpu = 4, byMemory = floor(1100/512) = 2, the memory cap wins below the CPU floor of 3."
+  },
+  {
+    "id": "WC-06",
+    "input": {"cpus": 16, "memoryMiB": 8192, "override": null},
+    "expected": 8,
+    "note": "16 cores, 8 GiB: byCpu = 8, byMemory = 16, min = 8."
+  },
+  {
+    "id": "WC-07",
+    "input": {"cpus": 32, "memoryMiB": 65536, "override": null},
+    "expected": 15,
+    "note": "byCpu = min(16, 15) = 15, byMemory = 128."
+  },
+  {
+    "id": "WC-08",
+    "input": {"cpus": 4, "memoryMiB": 448, "override": "2"},
+    "expected": 2,
+    "note": "Rule 1: a valid override wins over the memory cap."
+  },
+  {
+    "id": "WC-09",
+    "input": {"cpus": 4, "memoryMiB": 448, "override": " 3 "},
+    "expected": 3,
+    "note": "Surrounding spaces are trimmed."
+  },
+  {
+    "id": "WC-10",
+    "input": {"cpus": 4, "memoryMiB": 448, "override": "0"},
+    "expected": 1,
+    "note": "0 is outside 1..15: ignored, computed count 1."
+  },
+  {
+    "id": "WC-11",
+    "input": {"cpus": 32, "memoryMiB": 65536, "override": "16"},
+    "expected": 15,
+    "note": "16 is above the maximum: ignored, computed count 15."
+  },
+  {
+    "id": "WC-12",
+    "input": {"cpus": 4, "memoryMiB": 4096, "override": "two"},
+    "expected": 3,
+    "note": "Not an integer: ignored."
+  },
+  {
+    "id": "WC-13",
+    "input": {"cpus": 4, "memoryMiB": 4096, "override": "2.5"},
+    "expected": 3,
+    "note": "Not a plain integer: ignored."
+  },
+  {
+    "id": "WC-14",
+    "input": {"cpus": 1, "memoryMiB": 256, "override": null},
+    "expected": 1,
+    "note": "Below one worker's budget: byMemory floors at 1, never 0."
+  }
+]

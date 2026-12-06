@@ -57,7 +57,7 @@ primary registers none of its own.
 runtime image (`ENV CLUSTER_MODE=primary`), is not meant to be operator-tuned, and is therefore listed
 **commented out** in `server/.env.example:16`. No compose file sets it — the value arrives with the image.
 
-**What the primary does on startup.** It computes `instances = computeInstanceCount(os.availableParallelism())`
+**What the primary does on startup.** It computes `instances = resolveInstanceCount()` (`LOGHUB_WORKERS` when valid, else the CPU rule capped by memory — [algorithms/worker-count.md](algorithms/worker-count.md))
 and `poolMax = computeWorkerPoolMax(instances)` once, builds a `WorkerSlotRegistry(instances)`, and forks
 slots `0..instances-1` with
 `cluster.fork({ NODE_APP_INSTANCE: String(slot), DB_POOL_MAX: String(poolMax) })`. `cluster.fork(env)`
@@ -129,8 +129,12 @@ has its own cache, a revocation must reach all of them:
 ### `server/src/common/instance-count.ts`
 
 ```ts
-export function computeInstanceCount(cpus: number): number {
-  return Math.max(1, Math.max(3, Math.min(Math.floor(cpus / 2), 15)));
+// LOGHUB_WORKERS (1..15) wins; else min(max(3, min(floor(cpus/2), 15)), max(1, floor(memoryMiB/512))).
+// memoryMiB = container (cgroup) limit when set and smaller than RAM, else os.totalmem().
+export function computeInstanceCount(cpus: number, memoryMiB = Infinity): number {
+  const byCpu = Math.max(3, Math.min(Math.floor(cpus / 2), 15));
+  const byMemory = Math.max(1, Math.floor(memoryMiB / 512));
+  return Math.max(1, Math.min(byCpu, byMemory));
 }
 
 export function computeWorkerPoolMax(instances: number): number {

@@ -76,6 +76,15 @@ export const f04ApiKeys: ContractFamily = {
       },
     },
     {
+      // A body that is not JSON: a fixed message, never the JSON parser's own text.
+      id: 'F04-create-malformed-json',
+      route: 'POST /api/v1/api-keys',
+      actor: 'owner',
+      body: '{bad',
+      headers: { 'Content-Type': 'application/json' },
+      expect: { status: 400, bodyMatches: { message: 'Malformed JSON body' } },
+    },
+    {
       id: 'F04-rename',
       route: 'PATCH /api/v1/api-keys/:id',
       actor: 'owner',
