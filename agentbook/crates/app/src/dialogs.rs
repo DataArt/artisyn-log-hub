@@ -71,15 +71,37 @@ pub enum BroadThen {
 pub enum Dialog {
     GetLaptop(Draft),
     Consequences(Cons),
-    WholeDisk { path: String, then: BroadThen },
-    Sleep { laptop: String },
-    RemoveLaptop { laptop: String },
-    RemoveFolder { folder: String },
+    WholeDisk {
+        path: String,
+        then: BroadThen,
+    },
+    Sleep {
+        laptop: String,
+    },
+    RemoveLaptop {
+        laptop: String,
+    },
+    RemoveFolder {
+        folder: String,
+    },
     Variables(VarDraft),
-    Update { laptop: String, action: u64 },
-    ClaudeDir { folder: String, choice: String },
-    Rename { laptop: String, name: String },
+    Update {
+        laptop: String,
+        action: u64,
+    },
+    ClaudeDir {
+        folder: String,
+        choice: String,
+    },
+    Rename {
+        laptop: String,
+        name: String,
+    },
     Ports(PortsDraft),
+    McpSignIn {
+        laptop: String,
+        dialog: crate::mcp_signin::SignInDialog,
+    },
     About,
 }
 
@@ -154,6 +176,9 @@ impl Dialog {
     }
 
     pub fn variables(app: &App, folder: &str) -> Dialog {
+        if let Some(e) = app.engine() {
+            e.refresh_folder_env(folder);
+        }
         let snap = app.engine().map(|e| e.snapshot()).unwrap_or_default();
         Dialog::Variables(VarDraft::new(&snap, folder))
     }
@@ -256,7 +281,7 @@ fn locate(app: &mut App, folder: String, path: String, confirmed: bool) {
 
 /// A modal with a title row and a close button. Returns the content's result and whether it
 /// was closed (✕ or Escape).
-fn modal<R>(
+pub(crate) fn modal<R>(
     ctx: &egui::Context,
     id: &str,
     width: f32,
@@ -312,6 +337,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, snap: &Snapshot, dialog: &mut Di
         Dialog::ClaudeDir { folder, choice } => claude_dir(app, ctx, snap, folder, choice),
         Dialog::Rename { laptop, name } => rename(app, ctx, snap, laptop, name),
         Dialog::Ports(d) => ports(app, ctx, snap, d),
+        Dialog::McpSignIn { laptop, dialog } => crate::mcp_signin::show(app, ctx, laptop, dialog),
         Dialog::About => about(ctx),
     }
 }

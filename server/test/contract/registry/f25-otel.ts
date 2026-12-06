@@ -969,7 +969,7 @@ const repoRows: ContractCase[] = [
     actor: 'owner',
     params: { repoId: '@R3.id' },
     query: { ...JAN },
-    expect: { status: 403 },
+    expect: { status: 404 },
   },
   {
     // DD-29, mixed: R1's January roots are s01 and s04 (OTEL rows) and s02 (no OTEL data, its
@@ -1273,7 +1273,7 @@ const sessionRows: ContractCase[] = [
     route: SESSION_OTEL,
     actor: 'outsider',
     params: S01,
-    expect: { status: 403 },
+    expect: { status: 404 },
   },
   {
     // DD-28 / DD-30: s02 has no OTEL data, but its hook reported none / project-only; no OTEL
@@ -1515,7 +1515,7 @@ const teamRows: ContractCase[] = [
     actor: 'outsider',
     params: { teamId: '@T2.id' },
     query: { ...JAN },
-    expect: { status: 403 },
+    expect: { status: 404 },
   },
   {
     id: 'F25-team-bad-stack-by',

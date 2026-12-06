@@ -138,6 +138,37 @@ pub fn run(stand: &Stand) -> StepResult {
         "the known_hosts file changed",
     )?;
 
+    println!("  AC-7a: a kept home owned by another uid is handed back at start");
+    let c = stand.running_container(&l_deb)?;
+    let (code, out) = stand.exec(
+        &c.id,
+        "0",
+        "chown -R 1005:1005 /home/claude && chmod 750 /home/claude && ln -sf /etc/hostname /home/claude/outside-link",
+    )?;
+    ensure(code == 0, format!("making the home foreign: {out}"))?;
+    stand
+        .rt
+        .block_on(containers::restart(&stand.docker, &c.id))
+        .map_err(|e| e.to_string())?;
+    let out = stand.ssh_ok(
+        &ssh_alias(&l_deb),
+        "echo owner=$(stat -c %u \"$HOME\")/$(id -u); cat ~/.claude/CLAUDE.md >/dev/null && echo readable",
+    )?;
+    let owner = out
+        .lines()
+        .find_map(|l| l.strip_prefix("owner="))
+        .and_then(|o| o.split_once('/'))
+        .map(|(a, b)| a == b.trim());
+    ensure(
+        owner == Some(true) && out.contains("readable"),
+        format!("the home was not handed back to the user: {out}"),
+    )?;
+    let (_, target) = stand.exec(&c.id, "0", "stat -c %u /etc/hostname")?;
+    ensure(
+        target.trim() == "0",
+        "a link out of the home must not be followed",
+    )?;
+
     println!("  AC-6: a project tool off the default PATH over ssh");
     let f_tool = add_folder(stand, &engine, &tool)?;
     let l_tool = get_laptop(stand, &engine, &f_tool, "Tool", Vec::new(), BUILD_TIMEOUT)?;

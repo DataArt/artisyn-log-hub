@@ -6,10 +6,8 @@ import type { RepoSettingsResponse } from '../api';
  *
  * Mirrors the caps/regex declared in `server/src/logs/repositories.service.ts`
  * (`SESSION_ATTRIBUTION_KEY_REGEX` / `_MAX_ATTRIBUTES` / `_MAX_LABEL_LENGTH` /
- * `_MAX_PROMPT_LENGTH` / `_TYPES`) and `DEFAULT_ATTRIBUTES` in
- * `server/src/logs/session-attribution/session-attribution.service.ts`.
- * Client-only copies purely for the settings-tab editor's own client-side validation and its
- * "starting point" attribute list when a team has no saved override yet — the server remains
+ * `_MAX_PROMPT_LENGTH` / `_TYPES`).
+ * Client-only copies purely for the settings-tab editor's own client-side validation — the server remains
  * the source of truth and re-validates on save; keep these in sync by hand if the server-side
  * values ever change.
  */
@@ -31,46 +29,17 @@ export const SESSION_ATTRIBUTION_TYPE_LABELS: Record<
   number: 'Number',
 };
 
-/** Mirrors `DEFAULT_ATTRIBUTES` — the built-in starting point offered when a team hasn't
- * saved a `sessionAttribution` override yet (feature is on by default for team repos). */
-export const DEFAULT_SESSION_ATTRIBUTION_ATTRIBUTES: SessionAttributionAttributeDef[] =
-  [
-    {
-      key: 'jira_ticket',
-      label: 'Jira Ticket',
-      type: 'string',
-      prompt: 'the ticket key the session works on, e.g. ABC-123, null if none',
-    },
-    {
-      key: 'adlc_stages',
-      label: 'Workflow Stages',
-      type: 'string[]',
-      prompt:
-        'which stages of the development lifecycle the session covered — requirements, ' +
-        'design, plan, implement, test, review, docs, devops',
-    },
-    {
-      key: 'has_correction',
-      label: 'Has Correction',
-      type: 'boolean',
-      prompt: "whether a user prompt corrects the agent's direction",
-    },
-  ];
-
 /**
  * Resolves the effective attribute definitions for read-only
  * consumers (session list chips, `AttributeFilterPopover.tsx`) from the same
  * `GET :repoId/settings` payload `RepositorySettings.tsx` already fetches for the settings
- * tab, mirroring its own `effectiveSessionAttribution` derivation exactly: a team's saved override wins; absent one, a no-team repo has nothing (never the
- * built-in defaults — the feature has nothing to attach to); otherwise the built-in defaults.
+ * tab: a team's saved override, or nothing — there are no implicit built-in attributes.
  */
 export function resolveSessionAttributionDefinitions(
   settings: Pick<RepoSettingsResponse, 'teamId' | 'teamConfig'> | undefined,
 ): SessionAttributionAttributeDef[] {
   if (!settings) return [];
-  const saved = settings.teamConfig?.sessionAttribution;
-  if (saved) return saved.attributes;
-  return settings.teamId !== null ? DEFAULT_SESSION_ATTRIBUTION_ATTRIBUTES : [];
+  return settings.teamConfig?.sessionAttribution?.attributes ?? [];
 }
 
 export function validateAttributeKey(key: string): string | null {

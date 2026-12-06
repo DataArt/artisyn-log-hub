@@ -7,7 +7,11 @@ import { useQuery } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { BudgetPeriod, SpendSessionsSlice } from '../../../models/budgets';
-import { ApiError, fetchSpendSessions, type BudgetScopeRef } from '../../api';
+import {
+  fetchSpendSessions,
+  type BudgetScopeRef,
+  isNoAccessError,
+} from '../../api';
 import { DateTime } from '../../components/DateTime';
 import {
   Dialog,
@@ -78,8 +82,7 @@ export function SpendSessionsModal({
     staleTime: 60_000,
   });
 
-  const forbidden =
-    query.error instanceof ApiError && query.error.statusCode === 403;
+  const forbidden = isNoAccessError(query.error);
 
   return (
     <Dialog open={target !== null} onOpenChange={(o) => !o && onClose()}>

@@ -131,11 +131,11 @@ test('@S-REPO-15 two teams on one URL: teamId picks the team, the lowest id wins
     expect(names((await settings(member, `?teamId=${t2}`)).effectiveConfig)).toEqual(['t2_cat']);
   });
 
-  await test.step('5. The owner of T3 (also linking the URL) cannot write T1: PUT settings/team?teamId=T1 → 403', async () => {
+  await test.step('5. The owner of T3 (also linking the URL) cannot write T1: PUT settings/team?teamId=T1 → 404 (FR-6)', async () => {
     const res = await t3Owner.api.put(`/api/v1/repositories/${repoOf(t3Owner)}/settings/team?teamId=${t1}`, {
       data: { config: cfg('hijack') },
     });
-    expect(res.status()).toBe(403);
+    expect(res.status()).toBe(404);
     expect((await putTeam(t3Owner, cfg('t3_cat'), `?teamId=${t3}`)).status()).toBe(200);
     expect(names((await settings(owner, `?teamId=${t1}`)).teamConfig)).toEqual(['t1_cat']);
   });

@@ -107,7 +107,7 @@ function makeFakeGitWorktree(mainRepoDir) {
  * @returns {Record<string, string>}
  */
 function fakeHomeEnv(fakeHome) {
-  return { HOME: fakeHome, USERPROFILE: fakeHome, CLAUDE_CONFIG_DIR: '' };
+  return { HOME: fakeHome, USERPROFILE: fakeHome, CLAUDE_CONFIG_DIR: '', CLAUDE_PROJECT_DIR: '' };
 }
 
 function projectSlugFor(repoDir) {

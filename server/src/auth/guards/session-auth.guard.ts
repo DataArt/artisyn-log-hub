@@ -6,6 +6,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import { hasSessionCookie } from '../../common/session-cookie';
 
 @Injectable()
 export class SessionAuthGuard implements CanActivate {
@@ -18,7 +19,7 @@ export class SessionAuthGuard implements CanActivate {
     }
 
     const rawCookie = request.headers.cookie ?? '';
-    const hasSidCookie = rawCookie.includes('connect.sid=');
+    const hasSidCookie = hasSessionCookie(rawCookie);
     const sessionPassport = (
       request.session as unknown as Record<string, unknown>
     )['passport'] as { user?: number } | undefined;

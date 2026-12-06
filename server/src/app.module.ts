@@ -4,7 +4,6 @@ import {
   MiddlewareConsumer,
   Module,
   NestModule,
-  OnApplicationBootstrap,
 } from '@nestjs/common';
 import * as fs from 'fs';
 import { ConfigModule } from '@nestjs/config';
@@ -17,6 +16,7 @@ import { LogRetentionModule } from './log-retention/log-retention.module';
 import { ApiKeysModule } from './api-keys/api-keys.module';
 import { AuthModule } from './auth/auth.module';
 import { validateAuthStartupConfig } from './auth/config/auth-startup-validation';
+import { enforceSecureConfig } from './auth/config/secure-config-gate';
 import {
   GLOBAL_BODY_LIMIT,
   HOOK_API_BODY_LIMIT,
@@ -27,13 +27,25 @@ import { LoadGovernorModule } from './common/load-governor/load-governor.module'
 import { apiGzipMinBytes, createJsonGzipMiddleware } from './common/json-gzip';
 import { throwMiddlewareErrors } from './common/middleware-errors';
 import { precompressedCacheHeaders } from './common/precompressed-static';
-import { securityHeaders } from './common/security-headers';
-import { parseTrustProxy } from './common/trust-proxy';
+import {
+  noStoreApiResponses,
+  securityHeaders,
+} from './common/security-headers';
+import {
+  LEGACY_SESSION_COOKIE,
+  SECURE_SESSION_COOKIE,
+  selectSessionMiddleware,
+  sessionCookieSecurityFromEnv,
+} from './common/session-cookie';
 import { PG_POOL } from './database/database.constants';
 import { DatabaseModule } from './database/database.module';
 import { HealthModule } from './health/health.module';
 import { InstallerModule } from './installer/installer.module';
-import { inflateSniffedGzip } from './logs/gzip-sniff.middleware';
+import {
+  inflateSniffedGzip,
+  rejectUnsupportedContentEncoding,
+} from './logs/gzip-sniff.middleware';
+import { ApiKeyPrecheckMiddleware } from './api-keys/api-key-precheck.middleware';
 import { LogsModule } from './logs/logs.module';
 import { PartCacheModule } from './logs/part-cache/part-cache.module';
 import { PostTurnAnalysisModule } from './logs/post-turn-analysis/post-turn-analysis.module';
@@ -64,6 +76,9 @@ if (fs.existsSync(envLocalPath)) {
 }
 
 if (process.env.NODE_ENV !== 'test') {
+  // Public-mode gate first: validateAuthStartupConfig() defaults an unset AUTH_MODE to
+  // `password`, which would hide the gate's "AUTH_MODE unset" rule. No-op without the flag.
+  enforceSecureConfig();
   validateAuthStartupConfig();
 }
 
@@ -123,9 +138,7 @@ function requireSessionSecret(): string {
     LogRetentionModule,
   ],
 })
-export class AppModule
-  implements NestModule, OnApplicationBootstrap, BeforeApplicationShutdown
-{
+export class AppModule implements NestModule, BeforeApplicationShutdown {
   private pgStore: { close(): void | Promise<void> } | null = null;
 
   constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
@@ -134,35 +147,6 @@ export class AppModule
     // Clear connect-pg-simple's prune timer before the DB pool is ended.
     // Without this, the timer keeps firing against the already-closed pool.
     await this.pgStore?.close();
-  }
-
-  onApplicationBootstrap() {
-    // In dev mode the hook version.json exists; regenerate installer-version.json so
-    // a version bump in hook/ is picked up without a full build-hooks-installer run.
-    const hookVersionPath = resolve(
-      __dirname,
-      '..',
-      '..',
-      'hook',
-      '.claude',
-      'telemetry_tool',
-      'version.json',
-    );
-    if (!fs.existsSync(hookVersionPath)) return;
-    try {
-      const { version } = JSON.parse(
-        fs.readFileSync(hookVersionPath, 'utf8'),
-      ) as { version: string };
-      const staticDir = join(__dirname, 'public', 'static');
-      fs.mkdirSync(staticDir, { recursive: true });
-      fs.writeFileSync(
-        join(staticDir, 'installer-version.json'),
-        JSON.stringify({ version }) + '\n',
-        'utf8',
-      );
-    } catch {
-      /* non-fatal — static file may not be writable in prod */
-    }
   }
 
   configure(consumer: MiddlewareConsumer) {
@@ -198,7 +182,7 @@ export class AppModule
 
     // First position: headers must be attached even when a later middleware or
     // guard short-circuits the request (401s, body-parser errors).
-    consumer.apply(securityHeaders).forRoutes('*');
+    consumer.apply(securityHeaders, noStoreApiResponses).forRoutes('*');
 
     // Gzip of /api JSON answers at or above API_GZIP_MIN_BYTES (wraps res.json). Registered
     // here, not in main.ts, so the contract and e2e test apps get it too.
@@ -206,42 +190,66 @@ export class AppModule
       .apply(createJsonGzipMiddleware({ thresholdBytes: apiGzipMinBytes() }))
       .forRoutes('*');
 
+    // FR-7: the ingest and hook-API routes authenticate by API key only. The key is checked
+    // here, before the inflater and every body parser below, so an anonymous or bad-key
+    // request gets 401 (429 over the failed-key limit) with its body never inflated or parsed;
+    // ApiKeyAuthGuard reuses the result. Session and passport are excluded from these routes.
+    consumer
+      .apply(ApiKeyPrecheckMiddleware)
+      .forRoutes(...LOG_INGEST_ROUTES, ...HOOK_API_ROUTES);
+
     // TRUST_PROXY wins over COOKIE_SECURE when enabled: behind a reverse proxy the
     // cookie's secure flag is derived per-request from X-Forwarded-Proto
     // (`secure: 'auto'` + `proxy: true`) instead of a static env value. Off by
     // default, where the expression below stays exactly what it always was.
-    const behindProxy = parseTrustProxy(process.env.TRUST_PROXY) !== false;
+    const cookieSecurity = sessionCookieSecurityFromEnv();
+    const behindProxy = cookieSecurity.behindProxy;
+    const sessionOptions = {
+      store,
+      secret: requireSessionSecret(),
+      resave: false,
+      saveUninitialized: false,
+      rolling: true,
+      ...(behindProxy ? { proxy: true } : {}),
+    };
+    const cookieBase = {
+      httpOnly: true,
+      sameSite: 'lax' as const,
+      maxAge: 3_600_000,
+    };
+    // FR-35: Secure requests use `__Host-loghub.sid` (Secure, Path=/, no Domain), every other
+    // request keeps `connect.sid`; both share the one store (see common/session-cookie.ts).
+    const secureSession = session({
+      ...sessionOptions,
+      name: SECURE_SESSION_COOKIE,
+      cookie: { ...cookieBase, path: '/', secure: true },
+    });
+    const legacySession = session({
+      ...sessionOptions,
+      name: LEGACY_SESSION_COOKIE,
+      cookie: {
+        ...cookieBase,
+        secure: behindProxy ? 'auto' : cookieSecurity.cookieSecure,
+      },
+    });
 
     // Session/passport errors (e.g. the pg session store failing) go through
     // throwMiddlewareErrors so they are not rewritten to 404 — see that helper.
     consumer
       .apply(
         throwMiddlewareErrors(
-          session({
-            store,
-            secret: requireSessionSecret(),
-            resave: false,
-            saveUninitialized: false,
-            rolling: true,
-            ...(behindProxy ? { proxy: true } : {}),
-            cookie: {
-              httpOnly: true,
-              secure: behindProxy
-                ? 'auto'
-                : process.env.COOKIE_SECURE?.toLowerCase() !== 'false',
-              sameSite: 'lax',
-              maxAge: 3_600_000,
-            },
-          }),
+          selectSessionMiddleware(secureSession, legacySession, cookieSecurity),
         ),
         throwMiddlewareErrors(passport.initialize()),
         throwMiddlewareErrors(passport.session()),
       )
+      .exclude(...LOG_INGEST_ROUTES, ...HOOK_API_ROUTES)
       .forRoutes('*');
 
     // Must precede the log-route body parsers registered by LogsModule (root-module
     // middleware is registered first): a gzip body whose Content-Encoding was stripped by
     // a proxy has to be inflated before it gets utf8-decoded.
+    // FR-8: streamed, size- and ratio-bounded inflation; 415 for br/zstd/deflate.
     consumer
       .apply(throwMiddlewareErrors(inflateSniffedGzip))
       .forRoutes(...LOG_INGEST_ROUTES);
@@ -253,6 +261,7 @@ export class AppModule
     // error handler from rewriting either to 404.
     consumer
       .apply(
+        throwMiddlewareErrors(rejectUnsupportedContentEncoding),
         throwMiddlewareErrors(express.json({ limit: HOOK_API_BODY_LIMIT })),
         throwMiddlewareErrors(
           express.urlencoded({ extended: true, limit: HOOK_API_BODY_LIMIT }),

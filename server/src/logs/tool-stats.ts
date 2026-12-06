@@ -540,14 +540,61 @@ export function countEditInputPatchLines(
 // ---------------------------------------------------------------------------
 
 /**
- * Skips git's global flags between `git` and its subcommand.
- *
- * A flag may carry a separate value token, so `-c user.name=bot` is *two* whitespace-
- * separated tokens. The originally pinned `(?:-\S+\s+)*` consumed only the `-c` and then failed to
- * find the subcommand — a unit test caught it undercounting `git -c user.name=bot commit`.
- * The optional `(?:\s+[^-\s]\S*)?` swallows the value token.
+ * Longest command prefix the commit counter scans (SEC-25). The scan is linear, the cap only
+ * bounds one pathological command's cost; a real command is far shorter.
  */
-const GIT_GLOBAL_FLAGS = String.raw`(?:-{1,2}\S+(?:\s+[^-\s]\S*)?\s+)*`;
+export const COMMIT_SCAN_MAX_CHARS = 100_000;
+
+/** Bash start-of-invocation separators; PowerShell also starts one after `{` and `(`. */
+const BASH_SEPARATORS = /[\n;&|]/;
+const PS_SEPARATORS = /[\n;&|{(]/;
+
+/** `token` is the subcommand `commit`, followed by nothing or by a char outside `[-\w]`. */
+function isCommitToken(token: string): boolean {
+  if (!token.startsWith('commit')) return false;
+  const next = token.charAt(6);
+  return next === '' || !/[-\w]/.test(next);
+}
+
+/** A git global-flag token: a dash and at least one more character (`-C`, `--no-pager`). */
+function isFlagToken(token: string): boolean {
+  return token.length >= 2 && token.startsWith('-');
+}
+
+/**
+ * Whether one invocation segment (the text between two separators) is `git … commit`.
+ *
+ * - The segment starts (after spaces) with `git`; PowerShell also allows the `&` call operator,
+ *   an opening quote, `git.exe` and a closing quote.
+ * - Git's global flags may sit between `git` and the subcommand, each with at most one
+ *   separate value token (`-c user.name=bot commit`): a token not starting with `-` is a value
+ *   only right after a flag, otherwise it is the (non-commit) subcommand and the scan stops.
+ */
+function isCommitInvocation(segment: string, shell: ShellKind): boolean {
+  let rest = segment.replace(/^\s+/, '');
+  if (shell === 'powershell') {
+    rest = rest.replace(/^&\s*/, '').replace(/^['"]/, '');
+  }
+  if (!rest.startsWith('git')) return false;
+  rest = rest.slice(3);
+  if (shell === 'powershell') {
+    rest = rest.replace(/^\.exe/, '').replace(/^['"]/, '');
+  }
+  if (!/^\s/.test(rest)) return false;
+  let previousWasFlag = false;
+  for (const token of rest.split(/\s+/)) {
+    if (token === '') continue;
+    if (isCommitToken(token)) return true;
+    if (isFlagToken(token)) {
+      previousWasFlag = true;
+      continue;
+    }
+    // A lone `-` is neither a flag nor a value; anything else is a value only after a flag.
+    if (!previousWasFlag || token.startsWith('-')) return false;
+    previousWasFlag = false;
+  }
+  return false;
+}
 
 /**
  * Start-of-invocation anchor: the command string's start, or after a newline or a shell
@@ -579,25 +626,31 @@ function invocationParts(shell: ShellKind): { start: string; suffix: string } {
  * Counted per invocation, so `git add . && git commit -m x` is one commit and
  * `git commit -m a && git commit -m b` is two.
  *
- * The trailing `(?![-\w])` is a hyphen-aware word boundary: a plain `\b` treats the `-` in
- * `git commit-tree` as a boundary and would count that plumbing command as a commit.
+ * The subcommand check is hyphen-aware: `git commit-tree` is plumbing, not a commit.
  *
  * `shell` selects the start anchor: `'powershell'` also tolerates `{`, `(`, the `&` call
  * operator, quotes and `git.exe` (DD-15); `'bash'` (the default) is unchanged.
  *
- * A fresh RegExp per call — a shared `/g` literal carries `lastIndex` between calls.
+ * SEC-25: a linear scan — split at the invocation separators, then one token pass per
+ * segment — over at most {@link COMMIT_SCAN_MAX_CHARS} characters. The former regex nested a
+ * quantified flag/value group and backtracked exponentially on a long run of flag-like
+ * tokens, blocking a queue worker.
  */
 export function countCommits(
   command: string,
   shell: ShellKind = 'bash',
 ): number {
   if (command === '') return 0;
-  const { start, suffix } = invocationParts(shell);
-  const pattern = new RegExp(
-    `${start}git${suffix}\\s+${GIT_GLOBAL_FLAGS}commit(?![-\\w])`,
-    'g',
-  );
-  return (command.match(pattern) ?? []).length;
+  const scanned =
+    command.length > COMMIT_SCAN_MAX_CHARS
+      ? command.slice(0, COMMIT_SCAN_MAX_CHARS)
+      : command;
+  const separators = shell === 'powershell' ? PS_SEPARATORS : BASH_SEPARATORS;
+  let count = 0;
+  for (const segment of scanned.split(separators)) {
+    if (isCommitInvocation(segment, shell)) count += 1;
+  }
+  return count;
 }
 
 /**

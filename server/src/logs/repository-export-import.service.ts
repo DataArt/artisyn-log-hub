@@ -41,6 +41,11 @@ import { sanitizeAgentMeta } from './agent-meta-param';
 import { ExportImportJobsService } from './export-import-jobs.service';
 import { getImportLimits, ImportLimitError } from './import-limits';
 import { loadHarnessSnapshot } from './harness-snapshot';
+import {
+  projectHarnessSnapshotForViewer,
+  stripArtisynLine,
+  viewerIsSessionOwner,
+} from './harness-viewer-projection';
 import { loadOkfSnapshot } from './okf/okf-snapshot';
 import {
   findForeignAuthorEmails,
@@ -232,7 +237,14 @@ export class RepositoryExportImportService {
       const fileName = `${jobId}.zip`;
       const filePath = path.join(stagingDir, fileName);
 
-      await this.writeExportZip(filePath, meta, matching, jobId, total);
+      await this.writeExportZip(
+        filePath,
+        meta,
+        matching,
+        jobId,
+        total,
+        user.id,
+      );
 
       await this.exportImportJobsService.complete(jobId, {
         resultFilePath: filePath,
@@ -751,6 +763,7 @@ export class RepositoryExportImportService {
     matching: MatchingSessionRow[],
     jobId: string,
     total: number,
+    exportingUserId: number,
   ): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       const output = fs.createWriteStream(filePath);
@@ -779,7 +792,7 @@ export class RepositoryExportImportService {
           let processed = 0;
           for (let i = 0; i < matching.length; i += EXPORT_IMPORT_CHUNK_SIZE) {
             const chunk = matching.slice(i, i + EXPORT_IMPORT_CHUNK_SIZE);
-            await this.appendSessionChunk(archive, chunk);
+            await this.appendSessionChunk(archive, chunk, exportingUserId);
             processed += chunk.length;
             await this.exportImportJobsService.updateProgress(
               jobId,
@@ -796,9 +809,15 @@ export class RepositoryExportImportService {
     });
   }
 
+  /**
+   * FR-23: `exportingUserId` is the viewer. A session the exporter does not own (a team export
+   * covers every member's sessions) gets the owner's personal harness bodies stripped from its
+   * `artisyn.jsonl` — both the prepended snapshot line and the body's own snapshot / legacy lines.
+   */
   private async appendSessionChunk(
     archive: archiver.Archiver,
     chunk: MatchingSessionRow[],
+    exportingUserId: number,
   ): Promise<void> {
     const chunkRowIds = chunk.map((c) => c.sessionRowId);
 
@@ -952,11 +971,19 @@ export class RepositoryExportImportService {
         });
       }
       if (artisynLog) {
-        const artisynBodyLines = artisynLog.body as unknown[];
+        const exporterIsOwner = viewerIsSessionOwner(
+          exportingUserId,
+          artisynLog.userId,
+        );
+        const storedLines = artisynLog.body as unknown[];
+        const artisynBodyLines = exporterIsOwner
+          ? storedLines
+          : storedLines.map(stripArtisynLine);
         const snapshotLines = await this.buildExportHarnessSnapshotLines(
           session.harnessSnapshotId,
           artisynLog.userId,
           artisynBodyLines,
+          exporterIsOwner,
         );
         const okfSnapshotLines = await this.buildExportOkfSnapshotLines(
           session.okfSnapshotId,
@@ -990,12 +1017,12 @@ export class RepositoryExportImportService {
     harnessSnapshotId: string | null,
     ownerUserId: number,
     bodyLines: unknown[],
+    exporterIsOwner: boolean,
   ): Promise<object[]> {
     if (harnessSnapshotId === null) return [];
-    const body = await loadHarnessSnapshot(
-      this.db,
-      ownerUserId,
-      harnessSnapshotId,
+    const body = projectHarnessSnapshotForViewer(
+      await loadHarnessSnapshot(this.db, ownerUserId, harnessSnapshotId),
+      exporterIsOwner,
     );
     if (body === null) return [];
 

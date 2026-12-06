@@ -220,9 +220,9 @@ export function InstallTab() {
             <p className="text-sm text-muted-foreground">
               Add the server URL to{' '}
               <code className="text-xs font-mono bg-muted px-1 py-0.5 rounded">
-                .artisyn/config/log-hub.json
-              </code>
-              :
+                .artisyn/config/log-hub.local.json
+              </code>{' '}
+              (git-ignored, recommended):
             </p>
             <div className="flex items-center gap-2 mt-1 max-w-xl">
               <CopyButton copied={copiedApiServer} copy={copyApiServer} />

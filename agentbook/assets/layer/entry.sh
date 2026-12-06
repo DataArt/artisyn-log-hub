@@ -6,7 +6,8 @@
 #   1. copies the key files from the read-only key mount to the tmpfs /run/agentbook (chmod 755:
 #      sshd StrictModes refuses the tmpfs default 1777);
 #   1a. gives the SSH user the uid/gid of the shared folder's owner when that is not root
-#      (match_owner);
+#      (match_owner), then hands a kept home volume that another uid owns to the user
+#      (own_home);
 #   2. dumps this process's environment (the image ENV plus containerEnv, PATH included) to
 #      /run/agentbook/base.env, which session.sh sources for every SSH session;
 #   3. starts sshd and execs "$@" (or sleeps when there is no command).
@@ -71,6 +72,23 @@ match_owner() {
   echo "agentbook: $user now has uid $uid and gid $gid, the owner of $PWD${other:+ ($other moved to uid $old_uid)}" >&2
 }
 
+own_home() {
+  # The home volume outlives the image: after a change of Equipment the SSH user can have another
+  # uid than the one that owns the kept home (the user is the first free uid of each image), and
+  # then it cannot read its own home. Hand the home to the user, once: nothing runs when the owner
+  # already matches. Only this filesystem, and the links themselves, are changed (never what they
+  # point at); the home folder itself last, so an interrupted run is repeated.
+  user=$(cat "$SHARE/ssh-user" 2>/dev/null)
+  [ -n "$user" ] && [ "$user" != root ] || return 0
+  ids=$(id -u "$user" 2>/dev/null):$(id -g "$user" 2>/dev/null) || return 0
+  home=$(awk -F: -v u="$user" '$1 == u { print $6 }' /etc/passwd)
+  [ -n "$home" ] && [ -d "$home" ] || return 0
+  [ "$(stat -c %u:%g "$home" 2>/dev/null)" != "$ids" ] || return 0
+  find "$home" -xdev ! -path "$home" -exec chown -h "$ids" {} + 2>/dev/null
+  chown -h "$ids" "$home" 2>/dev/null
+  echo "agentbook: the home folder of $user belonged to another user id and now belongs to $ids" >&2
+}
+
 prepare_as_root() {
   # $1: a file holding the environment dump to install as base.env (may be empty).
   mkdir -p "$RUN_DIR" "$RUN_DIR/env" /run/sshd
@@ -82,6 +100,7 @@ prepare_as_root() {
   [ -f "$RUN_DIR/base.env" ] || : > "$RUN_DIR/base.env"
   chmod 644 "$RUN_DIR/base.env"
   match_owner
+  own_home
   if [ ! -r "$KEY_DIR/ssh_host_ed25519_key" ] || [ ! -r "$KEY_DIR/authorized_keys" ]; then
     echo "agentbook: no keys in $KEY_DIR, sshd not started" >&2
     return 1

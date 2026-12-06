@@ -30,6 +30,7 @@ Repeating a key the image label already carries runs lifecycle commands twice (P
 
 `merged` — the project's merged configuration; `run` — the tool's part: `laptopId`, `image` (the
 layered `agentbook-laptop:…`), `shared` (host path), `configDir` (host folder of the selected config),
+`subfolder` (the folder holding the config, relative to the shared folder; absent or `""`: the shared folder itself),
 `port`, `home` (the SSH user's home), `keyDir`, `binDir`, `stateDir`, `given` (`{source, target,
 readOnly}`), `labels` (`[key, value]` pairs), `composeFile` (where the tool compose file goes) →
 `{config, compose, workspaceFolder, composeProject}`; `compose` and `composeProject` are `null` for
@@ -50,6 +51,9 @@ image and Dockerfile configs.
       the project's `workspaceFolder`, else `/work/<basename>`), and `workspaceMount` =
       `source=<shared>,target=<workspaceFolder>,type=bind` — always, because the CLI's default would
       mount the enclosing git root.
+   c. `subfolder` is set: `workspaceMount` = the shared folder bound at `/work/<basename>`, whatever
+      the project sets; the config's `workspaceFolder` = `/work/<basename>/<subfolder>`. The
+      reported `workspaceFolder` stays the shared folder's path (`/work/<basename>`).
 4. `runArgs` = the project's `runArgs`, then `-p 127.0.0.1:<port>:22`, `--tmpfs /run/agentbook`, then
    `--label k=v` per label in order.
 5. `mounts` = the tool's only, in order: `source=agentbook-home-<id>,target=<home>,type=volume`; the
@@ -67,7 +71,7 @@ image and Dockerfile configs.
    valid YAML.
 8. Compose without `workspaceFolder`: the tool binds the shared folder at `/work/<basename>` as the
    last volume and uses that as `workspaceFolder`; with one, the project's compose mounts its own
-   workspace.
+   workspace. With `subfolder` the bind is always added and `workspaceFolder` = `/work/<basename>/<subfolder>`.
 9. Mount strings: each `source=` / `target=` field that holds a `,` or `"` is CSV-quoted as a whole
    (`"source=C:\a,b"`, inner `"` doubled).
 
@@ -78,10 +82,11 @@ image and Dockerfile configs.
 - Custom `workspaceMount`: OC-03; without `workspaceFolder`: OC-05; `workspaceFolder` only: OC-04.
 - Compose: OC-06; single file, no `workspaceFolder`: OC-07; absolute files: OC-09.
 - Comma in a path: OC-08.
+- Config in a subfolder: image OC-10, compose OC-11.
 
 ## Examples
 
-Rows (9): [`docs/algorithm-examples/agentbook-override-config.json`](../../algorithm-examples/agentbook-override-config.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (11): [`docs/algorithm-examples/agentbook-override-config.json`](../../algorithm-examples/agentbook-override-config.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 
@@ -93,6 +98,7 @@ Rows (9): [`docs/algorithm-examples/agentbook-override-config.json`](../../algor
 - Compose home volume not `external` (compose would own and delete it) -> OC-06.
 - Relative compose files left relative -> OC-06, OC-07; absolute ones joined -> OC-09.
 - No CSV quoting -> OC-08.
+- Keeping the project's workspace mount for a subfolder config -> OC-10; no shared bind in compose -> OC-11.
 
 ## Where the result is visible
 

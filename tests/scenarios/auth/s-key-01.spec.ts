@@ -15,6 +15,7 @@
 //   - server/test/api-keys.e2e-spec.ts (21)
 //   - server/test/logs.e2e-spec.ts (3: no key 401, wrong key 401, expired key 401)
 //   - tests/e2e/api-keys.spec.ts (4 of 10: the Keys tab and the @core key creation)
+import { request as pwRequest } from '@playwright/test';
 import { randomBytes } from 'crypto';
 import { test, expect } from '../fixtures';
 import { createApiKey } from '../helpers/api-key';
@@ -30,6 +31,7 @@ interface PublicKey {
 }
 
 test('@S-KEY-01 API key life: create, see once, upload, revoke, expire @mode-a @mode-c', async ({
+  stand,
   api,
   db,
   users,
@@ -61,13 +63,19 @@ test('@S-KEY-01 API key life: create, see once, upload, revoke, expire @mode-a @
   };
   const banner = page.getByText("Save this key — it won't be shown again.");
 
-  const plaintext = await test.step('1. UI: /#/api-keys → API Keys tab, «upload key» without expiry → Generate', async () => {
+  const plaintext = await test.step('1. UI: /#/api-keys (Install step 3 names log-hub.local.json) → API Keys tab, «upload key» without expiry → Generate', async () => {
     await page.goto('/#/api-keys');
+    // The manual install steps put serverUrl into the git-ignored local file, not the tracked
+    // log-hub.json (the hook reads both; the local one wins).
+    const serverUrlStep = page.getByText('Set the server URL').locator('xpath=..');
+    await expect(serverUrlStep).toContainText('.artisyn/config/log-hub.local.json');
+    await expect(serverUrlStep).not.toContainText('.artisyn/config/log-hub.json');
     await page.getByTestId('tab-apikeys-keys').click();
     await generate('upload key');
     await expect(banner).toBeVisible();
     const key = (await banner.locator('xpath=..').locator('code').textContent())?.trim() ?? '';
-    expect(key).toMatch(/^\S{6}-\S{7}$/);
+    // FR-29 format 2: <slug(6)>-<partA(26)>-<partB(26)>, base36.
+    expect(key).toMatch(/^[a-z0-9]{6}-[a-z0-9]{26}-[a-z0-9]{26}$/);
     return key;
   });
 
@@ -185,5 +193,53 @@ test('@S-KEY-01 API key life: create, see once, upload, revoke, expire @mode-a @
     expect((await u.api.post('/api/v1/api-keys', { data: { name: '' } })).status()).toBe(400);
     const dateOnly = await u.api.post('/api/v1/api-keys', { data: { name: `date-only-${runId}`, expires_at: '2030-01-01' } });
     expect(dateOnly.status()).toBe(400);
+  });
+
+  // --- 2026-12-04 public-deploy-hardening FR-29 ---
+  const fresh = await test.step('13. FR-29: a new key is format 2 (<slug>-<26>-<26>, formatVersion 2); a format-1 key stored the way an older release did still uploads and lists as formatVersion 1', async () => {
+    const created = await createApiKey(u.api, { name: `format2-${runId}` });
+    expect(created.key).toMatch(/^[a-z0-9]{6}-[a-z0-9]{26}-[a-z0-9]{26}$/);
+    expect((await keyNamed(`format2-${runId}`)).formatVersion).toBe(2);
+    expect((await upload(created.key, 30)).status()).toBe(201);
+    // An old-format key is `<secret>` checked as argon2 of the whole string, found by its first 6
+    // characters. Its row is written straight into the stand schema, reusing the argon2 hash the
+    // server stored for the new key's partA — so `partA` itself is a valid format-1 key.
+    const partA = created.key.split('-')[1];
+    await db.query(
+      `INSERT INTO api_keys (user_id, name, slug, key_hash, format_version)
+       SELECT user_id, $2, $3, key_hash, 1 FROM api_keys WHERE id = $1`,
+      [created.id, `format1-${runId}`, partA.slice(0, 6)],
+    );
+    expect((await keyNamed(`format1-${runId}`)).formatVersion).toBe(1);
+    expect((await upload(partA, 31)).status(), 'format-1 key').toBe(201);
+    await waitForQueueIdle(db, u.id);
+    return created;
+  });
+
+  await test.step('14. FR-29: half a key is no key — the right slug and partA with a wrong partB, or a wrong partA with the right partB → 401', async () => {
+    const [slug, partA, partB] = fresh.key.split('-');
+    const flip = (s: string) => `${s.slice(0, -1)}${s.endsWith('a') ? 'b' : 'a'}`;
+    expect((await upload(`${slug}-${partA}-${flip(partB)}`, 32)).status(), 'wrong partB').toBe(401);
+    expect((await upload(`${slug}-${flip(partA)}-${partB}`, 33)).status(), 'wrong partA').toBe(401);
+    expect((await upload(fresh.key, 34)).status(), 'the whole key still works').toBe(201);
+  });
+
+  await test.step('15. FR-29 throttle: a burst of failed keys from one source ends in 429 + Retry-After; a valid key from the same source is never throttled', async () => {
+    // Its own source: the IPv6 loopback, so the 127.0.0.1 the rest of the suite uses is never
+    // throttled. The stand runs with API_KEY_FAIL_LIMIT=1000 (modes.ts SUITE_LIMITS_ENV).
+    const port = new URL(stand.url).port;
+    const v6 = await pwRequest.newContext({ baseURL: `http://[::1]:${port}` });
+    try {
+      const bad = () =>
+        v6.post('/api/v1/log-echo', { headers: { 'X-API-Key': `zzzzzz-${'a'.repeat(26)}-${'b'.repeat(26)}` }, data: { probe: 1 } });
+      let last = await bad();
+      for (let i = 0; i < 1100 && last.status() === 401; i += 1) last = await bad();
+      expect(last.status()).toBe(429);
+      expect(Number(last.headers()['retry-after'])).toBeGreaterThan(0);
+      const good = await v6.post('/api/v1/log-echo', { headers: { 'X-API-Key': fresh.key }, data: { probe: 2 } });
+      expect(good.status(), 'a valid key is never throttled').toBe(200);
+    } finally {
+      await v6.dispose();
+    }
   });
 });

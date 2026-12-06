@@ -11,13 +11,15 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+use agentbook_core::mcp_signin::{PROBE_BEGIN, PROBE_END, split_probe};
 use agentbook_core::sessions::{SSHD_PORT, count_established};
+use agentbook_core::ssh_user::TOOL_USER;
 
 use crate::docker::{containers, label_filter};
 use crate::engine::{Ctx, INSTANCE_LABEL};
 use crate::equipment::{LABEL_GEN, LABEL_LAPTOP, LABEL_ROOT};
 use crate::snapshot::RunState;
-use crate::{context, vars};
+use crate::{context, equipment, vars};
 
 /// How often the poller looks.
 pub const POLL_INTERVAL: Duration = Duration::from_secs(5);
@@ -40,6 +42,16 @@ const CLAUDE_SETUP_PROBE: &str = "sftp=$(grep -l '^sftp-server$' /proc/[0-9]*/co
        du -sk /root/.claude/remote /home/*/.claude/remote 2>/dev/null | \
          awk '{ s += $1 } END { print \"AGENTBOOK-CLAUDE-SETUP-KB\", s + 0 }'; \
      fi";
+
+/// The probe line that prints (at most 64 KiB of) the SSH user's auth cache file, last.
+fn mcp_auth_probe(user: &str) -> String {
+    format!(
+        "h=$(getent passwd '{}' | cut -d: -f6); f=\"$h/.claude/mcp-needs-auth-cache.json\"; \
+         if [ -n \"$h\" ] && [ -f \"$f\" ]; then echo {PROBE_BEGIN}; head -c 65536 \"$f\"; \
+         echo; echo {PROBE_END}; fi",
+        user.replace('\'', "")
+    )
+}
 
 /// The KB from the probe's setup line, when Claude Desktop is setting up Claude.
 fn claude_setup_kb(text: &str) -> Option<u64> {
@@ -110,11 +122,15 @@ pub(crate) async fn tick(ctx: &Arc<Ctx>) {
         };
         let mut sessions = 0;
         let mut setup = None;
+        let mut mcp_auth = None;
         if let Some(c) = running {
+            let user = equipment::current_generation(ctx, laptop)
+                .map_or_else(|| TOOL_USER.to_string(), |g| g.meta.ssh_user);
             let probe = format!(
                 "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null; [ -f {} ] || echo {NO_ENV_MARKER}; \
-                 {CLAUDE_SETUP_PROBE}",
-                vars::ENV_FILE
+                 {CLAUDE_SETUP_PROBE}; {}",
+                vars::ENV_FILE,
+                mcp_auth_probe(&user)
             );
             if let Ok(out) = containers::exec(
                 &docker,
@@ -126,9 +142,11 @@ pub(crate) async fn tick(ctx: &Arc<Ctx>) {
             )
             .await
             {
-                let text = out.stdout_str();
-                sessions = count_established(&text, SSHD_PORT);
-                setup = claude_setup_kb(&text).filter(|_| sessions > 0);
+                let output = out.stdout_str();
+                let (text, file) = split_probe(&output);
+                sessions = count_established(text, SSHD_PORT);
+                setup = claude_setup_kb(text).filter(|_| sessions > 0);
+                mcp_auth = file;
                 if text.contains(NO_ENV_MARKER) {
                     redeliver(ctx, &laptop.id, &c.id).await;
                 }
@@ -139,6 +157,7 @@ pub(crate) async fn tick(ctx: &Arc<Ctx>) {
         }
         ctx.set_run(&laptop.id, run, Some(sessions));
         ctx.set_claude_setup(&laptop.id, setup);
+        ctx.mcp_auth.set_cache(&laptop.id, mcp_auth);
         crate::tunnels::reconcile(
             ctx,
             &laptop.id,

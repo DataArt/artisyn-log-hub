@@ -87,7 +87,7 @@ export function TeamDetailPage() {
   const { user } = useAuth();
   const { tab, setTab } = useTeamTabState();
 
-  const { data: teams = [] } = useQuery({
+  const { data: teams = [], isSuccess: teamsLoaded } = useQuery({
     queryKey: ['teams'],
     queryFn: fetchTeams,
   });
@@ -96,7 +96,8 @@ export function TeamDetailPage() {
   const { data: members = [] } = useQuery({
     queryKey: ['team-members', teamId],
     queryFn: () => fetchTeamMembers(teamId),
-    enabled: tab === 'members',
+    // Not for a team outside the caller's list: its routes answer 404 (FR-6).
+    enabled: tab === 'members' && team !== undefined,
   });
 
   const isOwner = team?.ownerId === user?.id;
@@ -109,6 +110,18 @@ export function TeamDetailPage() {
   const canSeeOtel = team !== undefined && teamWideAccess(team, user?.id);
   const role = isOwner ? 'owner' : team?.myIsManager ? 'manager' : 'member';
 
+  // FR-6: a team the caller is not in is simply absent from their list (its routes answer 404),
+  // so once the list has loaded it reads as "No access" rather than loading forever.
+  if (!team && teamsLoaded) {
+    return (
+      <div
+        className="p-6 text-sm text-muted-foreground"
+        data-testid="team-no-access"
+      >
+        No access
+      </div>
+    );
+  }
   if (!team) {
     return (
       <div className="p-6 text-sm text-muted-foreground">Loading team…</div>

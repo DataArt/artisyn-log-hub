@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640" font-family="Segoe UI, Inter, Arial, sans-serif">
+  <title>Admin Panel - Users tab with Disable / Enable and guarded email rename (FR-12, FR-13)</title>
+  <rect width="1200" height="640" fill="#ffffff"/>
+  <!-- top nav -->
+  <rect width="1200" height="48" fill="#fafafa"/>
+  <line x1="0" y1="48" x2="1200" y2="48" stroke="#e5e7eb"/>
+  <circle cx="24" cy="24" r="8" fill="#4f46e5"/>
+  <text x="42" y="29" font-size="14" font-weight="600" fill="#111827">Artisyn Log Hub</text>
+  <text x="900" y="29" font-size="13" fill="#6b7280">admin@dataart.com</text>
+  <text x="1100" y="29" font-size="14" font-weight="600" fill="#111827">Sign out</text>
+  <!-- sidebar -->
+  <line x1="240" y1="49" x2="240" y2="640" stroke="#e5e7eb" stroke-width="3"/>
+  <text x="12" y="104" font-size="12" fill="#9ca3af">TEAMS</text>
+  <text x="34" y="215" font-size="13" fill="#4b5563">My API Keys</text>
+  <rect x="0" y="227" width="240" height="32" fill="#f3f4f6"/>
+  <text x="34" y="248" font-size="13" font-weight="600" fill="#111827">Admin Panel</text>
+  <!-- tabs -->
+  <text x="262" y="72" font-size="14" fill="#4b5563">System Info</text>
+  <text x="360" y="72" font-size="14" fill="#4b5563">Repos</text>
+  <text x="420" y="72" font-size="14" fill="#4b5563">Teams</text>
+  <text x="482" y="72" font-size="14" font-weight="600" fill="#111827">Users</text>
+  <rect x="480" y="80" width="42" height="2" fill="#111827"/>
+  <text x="540" y="72" font-size="14" fill="#4b5563">Error Logs</text>
+  <text x="630" y="72" font-size="14" fill="#4b5563">Upload Queue</text>
+  <text x="740" y="72" font-size="14" fill="#4b5563">Auth</text>
+  <line x1="244" y1="86" x2="1200" y2="86" stroke="#e5e7eb"/>
+
+  <!-- filter -->
+  <rect x="262" y="104" width="256" height="32" rx="6" fill="#ffffff" stroke="#e5e7eb"/>
+  <text x="275" y="125" font-size="13" fill="#9ca3af">Filter by email…</text>
+  <rect x="534" y="108" width="14" height="14" rx="3" fill="#4f46e5"/><path d="M537 115 l3 3 l5 -6" stroke="#fff" stroke-width="1.6" fill="none"/>
+  <text x="556" y="120" font-size="13" fill="#374151">Show disabled users</text>
+  <text x="700" y="120" font-size="11" fill="#b45309">NEW</text>
+
+  <!-- header -->
+  <text x="270" y="170" font-size="13" font-weight="600" fill="#111827">Email</text>
+  <text x="480" y="170" font-size="13" font-weight="600" fill="#111827">Role</text>
+  <text x="540" y="170" font-size="13" font-weight="600" fill="#111827">Status</text>
+  <text x="640" y="170" font-size="13" font-weight="600" fill="#111827">Last Activity</text>
+  <text x="790" y="170" font-size="13" font-weight="600" fill="#111827">Actions</text>
+  <line x1="262" y1="182" x2="1190" y2="182" stroke="#111827"/>
+
+  <!-- row 1 active -->
+  <text x="270" y="216" font-size="13" fill="#111827">alice@dataart.com</text>
+  <text x="480" y="216" font-size="13" fill="#111827">user</text>
+  <text x="540" y="216" font-size="13" fill="#15803d">active</text>
+  <text x="640" y="216" font-size="13" fill="#111827">2026.12.04 15:57</text>
+  <rect x="790" y="198" width="96" height="30" rx="5" fill="#fff" stroke="#111827"/><text x="802" y="218" font-size="13" fill="#111827">Make Admin</text>
+  <rect x="894" y="198" width="110" height="30" rx="5" fill="#fff" stroke="#111827"/><text x="906" y="218" font-size="13" fill="#111827">Rename Email</text>
+  <rect x="1012" y="198" width="72" height="30" rx="5" fill="#fff" stroke="#b45309"/><text x="1024" y="218" font-size="13" fill="#b45309">Disable</text>
+  <rect x="1092" y="198" width="64" height="30" rx="5" fill="#dc2626"/><text x="1102" y="218" font-size="13" font-weight="600" fill="#fff">Delete</text>
+  <line x1="262" y1="240" x2="1190" y2="240" stroke="#e5e7eb"/>
+
+  <!-- row 2 disabled -->
+  <rect x="262" y="241" width="928" height="58" fill="#f9fafb"/>
+  <text x="270" y="275" font-size="13" fill="#6b7280">bob@client.example</text>
+  <text x="480" y="275" font-size="13" fill="#6b7280">user</text>
+  <rect x="538" y="262" width="70" height="20" rx="10" fill="#f3f4f6" stroke="#9ca3af"/>
+  <text x="550" y="276" font-size="11" fill="#4b5563">disabled</text>
+  <text x="640" y="268" font-size="12" fill="#6b7280">since 2026.12.03</text>
+  <text x="640" y="285" font-size="11" fill="#9ca3af">by admin@dataart.com</text>
+  <rect x="790" y="257" width="70" height="30" rx="5" fill="#fff" stroke="#111827"/><text x="804" y="277" font-size="13" fill="#111827">Enable</text>
+  <rect x="868" y="257" width="64" height="30" rx="5" fill="#dc2626"/><text x="878" y="277" font-size="13" font-weight="600" fill="#fff">Delete</text>
+  <line x1="262" y1="299" x2="1190" y2="299" stroke="#e5e7eb"/>
+
+  <!-- row 3 self -->
+  <text x="270" y="333" font-size="13" fill="#111827">admin@dataart.com (you)</text>
+  <text x="480" y="333" font-size="13" fill="#111827">admin</text>
+  <text x="540" y="333" font-size="13" fill="#15803d">active</text>
+  <text x="640" y="333" font-size="13" fill="#111827">now</text>
+  <rect x="790" y="315" width="106" height="30" rx="5" fill="#fff" stroke="#d1d5db"/><text x="802" y="335" font-size="13" fill="#9ca3af">Revoke Admin</text>
+  <rect x="904" y="315" width="110" height="30" rx="5" fill="#fff" stroke="#d1d5db"/><text x="916" y="335" font-size="13" fill="#9ca3af">Rename Email</text>
+  <text x="1024" y="335" font-size="11" fill="#6b7280">self-rename blocked (FR-12)</text>
+  <line x1="262" y1="357" x2="1190" y2="357" stroke="#e5e7eb"/>
+
+  <!-- Disable confirm dialog -->
+  <rect x="300" y="380" width="520" height="240" rx="10" fill="#ffffff" stroke="#d1d5db"/>
+  <text x="324" y="414" font-size="16" font-weight="600" fill="#111827">Disable alice@dataart.com?</text>
+  <text x="324" y="444" font-size="13" fill="#374151">• Signs the user out of every browser now.</text>
+  <text x="324" y="466" font-size="13" fill="#374151">• Their API keys stop working (hooks get 401); keys are kept.</text>
+  <text x="324" y="488" font-size="13" fill="#374151">• Sign-in (Cognito or identify) is refused until you enable them.</text>
+  <text x="324" y="510" font-size="13" fill="#374151">• Sessions, logs and team memberships are kept.</text>
+  <text x="324" y="536" font-size="12" fill="#6b7280">Offboarding: also remove the user in Cognito.</text>
+  <rect x="628" y="568" width="74" height="32" rx="5" fill="#fff" stroke="#d1d5db"/><text x="642" y="589" font-size="13" fill="#111827">Cancel</text>
+  <rect x="710" y="568" width="90" height="32" rx="5" fill="#b45309"/><text x="724" y="589" font-size="13" font-weight="600" fill="#fff">Disable</text>
+
+  <!-- rename note -->
+  <rect x="850" y="380" width="330" height="150" rx="8" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="866" y="406" font-size="13" font-weight="600" fill="#1e3a8a">Rename Email in cognito-oauth mode</text>
+  <text x="866" y="430" font-size="12" fill="#1e3a8a">Disabled, or allowed only when it cannot</text>
+  <text x="866" y="448" font-size="12" fill="#1e3a8a">change who signs in (open question).</text>
+  <text x="866" y="472" font-size="12" fill="#1e3a8a">Blocked: self-rename, rename to your own email.</text>
+  <text x="866" y="496" font-size="12" fill="#1e3a8a">Every rename signs the user out and writes</text>
+  <text x="866" y="514" font-size="12" fill="#1e3a8a">a security event.</text>
+</svg>

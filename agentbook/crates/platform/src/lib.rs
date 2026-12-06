@@ -8,6 +8,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 pub mod docker;
+mod regular_file;
+
+pub use regular_file::open_regular_file;
 
 #[cfg(windows)]
 mod windows;
@@ -45,6 +48,13 @@ pub fn credential_target(
         Some(laptop) => format!("{prefix}{folder_id}/{laptop}/{name}"),
         None => format!("{prefix}{folder_id}/{name}"),
     }
+}
+
+/// How this OS names the file manager and the store for hidden values, for the UI text.
+#[derive(Debug, Clone, Copy)]
+pub struct HostWords {
+    pub file_manager: &'static str,
+    pub credential_store: &'static str,
 }
 
 /// The OpenSSH client version found on PATH (`ssh -V`).
@@ -265,6 +275,9 @@ pub trait Platform: Send + Sync {
 
     /// Shows a folder (or a file, selected in its folder) in the OS file manager.
     fn open_in_file_manager(&self, path: &Path) -> Result<(), PlatformError>;
+
+    /// The OS names shown in the UI.
+    fn host_words(&self) -> HostWords;
 
     /// The native folder picker; `None` when cancelled. Blocks until the dialog closes.
     fn pick_folder(&self) -> Option<PathBuf>;

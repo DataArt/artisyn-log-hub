@@ -132,8 +132,8 @@ test('@S-TEAM-02 restricted team: who sees what (member, owner, trainer, manager
     }
   });
 
-  await test.step('3. API (M1): another member’s logs, contexts, change-surface → 403; own → 200; analytics and reports → 403', async () => {
-    for (const path of perSession('m2')) expect(await status(m1, path), path).toBe(403);
+  await test.step('3. API (M1): another member’s logs, contexts, change-surface → 404 (FR-6); own → 200; analytics and reports → 403', async () => {
+    for (const path of perSession('m2')) expect(await status(m1, path), path).toBe(404);
     for (const path of perSession('m1')) expect(await status(m1, path), path).toBe(200);
     for (const path of teamWide) expect(await status(m1, path), path).toBe(403);
   });
@@ -206,13 +206,13 @@ test('@S-TEAM-02 restricted team: who sees what (member, owner, trainer, manager
     expect(await status(tm, logsOf('m2'))).toBe(200);
   });
 
-  await test.step('8. API (X, not a member): the team scope → 403 for the list and for analytics', async () => {
-    expect(await status(x, `${base}/sessions?teamId=${teamId}`)).toBe(403);
-    expect(await status(x, teamWide[0])).toBe(403);
+  await test.step('8. API (X, not a member): the team scope → 404 for the list and for analytics (FR-6)', async () => {
+    expect(await status(x, `${base}/sessions?teamId=${teamId}`)).toBe(404);
+    expect(await status(x, teamWide[0])).toBe(404);
   });
 
   await test.step('9. API: the trainer role given to M1 after the upload opens M2’s existing session at once', async () => {
-    expect(await status(m1, logsOf('m2'))).toBe(403);
+    expect(await status(m1, logsOf('m2'))).toBe(404);
     await setMemberRoles(owner, teamId, m1.id, { isAdlcTrainer: true });
     expect(await status(m1, logsOf('m2'))).toBe(200);
     expect((await list(m1)).map((r) => r.sessionId).sort()).toEqual(everyone);
@@ -245,7 +245,7 @@ test('@S-TEAM-02 restricted team: who sees what (member, owner, trainer, manager
   // The admin role grants no data access and no team powers (2026-10-21-private-repo-visibility).
   const admin = await users.user('admin', { label: 'rst-admin' });
 
-  await test.step('12. API (ADMIN, not a member): no team in GET /teams; team detail, members, repositories, sessions, logs → 403; invite, remove member, unlink → 403', async () => {
+  await test.step('12. API (ADMIN, not a member): no team in GET /teams; team detail, members, repositories, sessions, logs → 404; invite, remove member, unlink → 404 (FR-6)', async () => {
     const teams = (await (await admin.api.get('/api/v1/teams')).json()) as Array<{ id: number }>;
     expect(teams.map((t) => t.id)).not.toContain(teamId);
     for (const path of [
@@ -257,13 +257,13 @@ test('@S-TEAM-02 restricted team: who sees what (member, owner, trainer, manager
       teamWide[0],
     ]) {
       const res = await admin.api.get(path);
-      expect(res.status(), path).toBe(403);
+      expect(res.status(), path).toBe(404);
       expect(await res.text(), path).not.toContain(prompt('m2'));
     }
     const links = (await (await owner.api.get(`/api/v1/teams/${teamId}/repositories`)).json()) as Array<{ id: number }>;
-    expect((await admin.api.post(`/api/v1/teams/${teamId}/invitations`, { data: { email: x.email } })).status()).toBe(403);
-    expect((await admin.api.delete(`/api/v1/teams/${teamId}/members/${m2.id}`)).status()).toBe(403);
-    expect((await admin.api.delete(`/api/v1/teams/${teamId}/repositories/${links[0].id}/link`)).status()).toBe(403);
+    expect((await admin.api.post(`/api/v1/teams/${teamId}/invitations`, { data: { email: x.email } })).status()).toBe(404);
+    expect((await admin.api.delete(`/api/v1/teams/${teamId}/members/${m2.id}`)).status()).toBe(404);
+    expect((await admin.api.delete(`/api/v1/teams/${teamId}/repositories/${links[0].id}/link`)).status()).toBe(404);
     expect((await (await owner.api.get(`/api/v1/teams/${teamId}/repositories`)).json()) as unknown[]).toHaveLength(links.length);
   });
 
@@ -287,7 +287,7 @@ test('@S-TEAM-02 restricted team: who sees what (member, owner, trainer, manager
     expect(((await (await admin.api.get('/api/v1/teams')).json()) as Array<{ id: number }>).map((t) => t.id)).toContain(teamId);
     expect(await list(admin)).toEqual([]);
     expect((await list(m2)).map((r) => r.sessionId)).toEqual([sid('m2')]);
-    for (const path of perSession('m2')) expect(await status(admin, path), path).toBe(403);
+    for (const path of perSession('m2')) expect(await status(admin, path), path).toBe(404);
     for (const path of teamWide) expect(await status(admin, path), path).toBe(403);
     const members = (await (await admin.api.get(`/api/v1/teams/${teamId}/members`)).json()) as Array<{ disclosureAcknowledgedAt: string | null }>;
     expect(members.length).toBeGreaterThan(1);

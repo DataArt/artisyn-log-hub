@@ -121,8 +121,8 @@ test('@S-SLIFE-06 the owner removes a session from the UI, another user cannot, 
     expect((await api.delete(`/api/v1/sessions/${keep.sessionId}`)).status()).toBe(401);
   });
 
-  await test.step('5. NONOWNER (sees A through the team): DELETE «Keep me» → 403 and no «Remove» button in the UI', async () => {
-    expect((await nonowner.api.delete(`/api/v1/sessions/${keep.sessionId}`)).status()).toBe(403);
+  await test.step('5. NONOWNER (sees A through the team): DELETE «Keep me» → 404 and no «Remove» button in the UI', async () => {
+    expect((await nonowner.api.delete(`/api/v1/sessions/${keep.sessionId}`)).status()).toBe(404);
     expect(await listed()).toEqual([keep.sessionId]);
     const { context, page: other } = await browserAs(browser, stand.url, nonowner, `/#/teams/${teamId}/repos/${repoId}`);
     try {
@@ -134,8 +134,8 @@ test('@S-SLIFE-06 the owner removes a session from the UI, another user cannot, 
     }
   });
 
-  await test.step('6. ADMIN: DELETE «Keep me» → 403 (deleting is owner-only); REGULAR still has it', async () => {
-    expect((await admin.api.delete(`/api/v1/sessions/${keep.sessionId}`)).status()).toBe(403);
+  await test.step('6. ADMIN: DELETE «Keep me» → 404 (deleting is owner-only; FR-6); REGULAR still has it', async () => {
+    expect((await admin.api.delete(`/api/v1/sessions/${keep.sessionId}`)).status()).toBe(404);
     expect(await listed()).toEqual([keep.sessionId]);
   });
 });

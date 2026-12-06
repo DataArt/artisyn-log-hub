@@ -174,6 +174,18 @@ async function readApiError(res: Response): Promise<ApiError> {
   );
 }
 
+/**
+ * FR-6: the server answers 404 for both "no such id" and "exists but not yours" (it was 403 for
+ * the latter), and 403 still means a team role that is too low. Views that showed "No access" on
+ * 403 show the same for 404, so neither answer renders as a generic error.
+ */
+export function isNoAccessError(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.statusCode === 403 || error.statusCode === 404)
+  );
+}
+
 async function apiFetch(
   input: RequestInfo | URL,
   init?: RequestInit,
@@ -375,6 +387,11 @@ export interface ApiKey {
   slug: string;
   created_at: string;
   expires_at: string | null;
+  /**
+   * FR-29: 1 = the old single-part key, 2 = `<slug>-<partA>-<partB>`. Absent from older servers,
+   * whose keys are all format 1.
+   */
+  formatVersion?: 1 | 2;
 }
 
 export interface CreatedApiKey extends ApiKey {
@@ -2357,19 +2374,7 @@ export async function addTeamRepository(
   return res.json() as Promise<TeamRepository>;
 }
 
-export async function removeTeamRepository(
-  teamId: number,
-  repoId: number,
-): Promise<void> {
-  const res = await apiFetch(`/api/v1/teams/${teamId}/repositories/${repoId}`, {
-    method: 'DELETE',
-  });
-  if (!res.ok && res.status !== 204) {
-    const body = (await res.json().catch(() => ({}))) as { message?: string };
-    throw new ApiError(res.status, body.message ?? '');
-  }
-}
-
+/** FR-4: removes the team's link only; no repository, session or log of anyone is deleted. */
 export async function unlinkTeamRepository(
   teamId: number,
   repoId: number,
@@ -2724,6 +2729,35 @@ export async function renameAdminUserEmail(
     throw new ApiError(res.status, body.message ?? '');
   }
   return res.json() as Promise<AdminUser>;
+}
+
+/**
+ * FR-13: signs the user out everywhere, stops their API keys and refuses sign-in; data is kept.
+ * 409 for the caller's own account or the last active admin.
+ */
+export async function disableAdminUser(userId: number): Promise<void> {
+  const res = await apiFetch(`/api/v1/admin/users/${userId}/disable`, {
+    method: 'POST',
+  });
+  if (!res.ok && res.status !== 204) throw await readApiError(res);
+}
+
+export async function enableAdminUser(userId: number): Promise<void> {
+  const res = await apiFetch(`/api/v1/admin/users/${userId}/enable`, {
+    method: 'POST',
+  });
+  if (!res.ok && res.status !== 204) throw await readApiError(res);
+}
+
+/** FR-11 recovery: the user's next Cognito sign-in binds the account again. */
+export async function clearAdminUserIdentityBinding(
+  userId: number,
+): Promise<void> {
+  const res = await apiFetch(
+    `/api/v1/admin/users/${userId}/clear-identity-binding`,
+    { method: 'POST' },
+  );
+  if (!res.ok && res.status !== 204) throw await readApiError(res);
 }
 
 /**

@@ -10,7 +10,15 @@
  *  - there is no summed "total tool time" anywhere — parallel batches overlap in wall clock,
  *    and rows containing such calls are badged instead.
  */
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import {
+  DEFAULT_TOOL_SORT,
+  nextToolSort,
+  SortableToolHead,
+  sortToolRows,
+  type ToolSort,
+  type ToolSortKey,
+} from './ToolAnalyticsSort';
 import { Badge } from '@/ui/badge';
 import {
   Table,
@@ -75,7 +83,13 @@ function NoToolActivity({ scope }: { scope: AgentScope }) {
 
 export function ToolAnalyticsView({ data }: { data: ToolAnalyticsResponse }) {
   const [scope, setScope] = useState<AgentScope>('all');
+  const [sort, setSort] = useState<ToolSort>(DEFAULT_TOOL_SORT);
   const rows = rowsForScope(data, scope);
+  const sortedRows = useMemo(() => sortToolRows(rows, sort), [rows, sort]);
+  const sortProps = {
+    sort,
+    onSort: (key: ToolSortKey) => setSort((s) => nextToolSort(s, key)),
+  };
 
   return (
     <TooltipProvider>
@@ -119,53 +133,51 @@ export function ToolAnalyticsView({ data }: { data: ToolAnalyticsResponse }) {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Tool</TableHead>
-                  <TableHead className="text-right">Calls</TableHead>
-                  <TableHead className="text-right">Success rate</TableHead>
-                  <TableHead className="text-right">Failures</TableHead>
-                  <TableHead className="text-right">
-                    <Tooltip>
-                      <TooltipTrigger className="underline decoration-dotted">
-                        Unresolved
-                      </TooltipTrigger>
-                      <TooltipContent className="max-w-[320px]">
-                        No matching tool result, or the call was rejected /
-                        permission-denied / interrupted. Excluded from the
-                        success-rate denominator — these say nothing about the
-                        tool.
-                      </TooltipContent>
-                    </Tooltip>
-                  </TableHead>
-                  <TableHead className="text-right">
-                    <Tooltip>
-                      <TooltipTrigger className="underline decoration-dotted">
-                        Median
-                      </TooltipTrigger>
-                      <TooltipContent className="max-w-[320px]">
-                        Interpolated from fixed duration buckets at repository
-                        scope, so it is marked ≈. The session Usage tab shows an
-                        exact median.
-                      </TooltipContent>
-                    </Tooltip>
-                  </TableHead>
-                  <TableHead className="text-right">Max</TableHead>
-                  <TableHead>
-                    <Tooltip>
-                      <TooltipTrigger className="underline decoration-dotted">
-                        Duration coverage
-                      </TooltipTrigger>
-                      <TooltipContent className="max-w-[320px]">
-                        How many of this tool's calls had a measurable duration,
-                        out of its total calls — some call records carry no
-                        timing data, so the stats to the left may be based on
-                        only part of the total.
-                      </TooltipContent>
-                    </Tooltip>
-                  </TableHead>
+                  <SortableToolHead
+                    {...sortProps}
+                    sortKey="tool"
+                    label="Tool"
+                    align="left"
+                  />
+                  <SortableToolHead
+                    {...sortProps}
+                    sortKey="calls"
+                    label="Calls"
+                  />
+                  <SortableToolHead
+                    {...sortProps}
+                    sortKey="successRate"
+                    label="Success rate"
+                  />
+                  <SortableToolHead
+                    {...sortProps}
+                    sortKey="failures"
+                    label="Failures"
+                  />
+                  <SortableToolHead
+                    {...sortProps}
+                    sortKey="unresolved"
+                    label="Unresolved"
+                    tip="No matching tool result, or the call was rejected / permission-denied / interrupted. Excluded from the success-rate denominator — these say nothing about the tool."
+                  />
+                  <SortableToolHead
+                    {...sortProps}
+                    sortKey="median"
+                    label="Median"
+                    tip="Interpolated from fixed duration buckets at repository scope, so it is marked ≈. The session Usage tab shows an exact median."
+                  />
+                  <SortableToolHead {...sortProps} sortKey="max" label="Max" />
+                  <SortableToolHead
+                    {...sortProps}
+                    sortKey="coverage"
+                    label="Duration coverage"
+                    align="left"
+                    tip="How many of this tool's calls had a measurable duration, out of its total calls — some call records carry no timing data, so the stats to the left may be based on only part of the total."
+                  />
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {rows.map((row) => (
+                {sortedRows.map((row) => (
                   <TableRow key={row.tool}>
                     <TableCell className="font-mono text-xs">
                       <span className="flex flex-wrap items-center gap-1.5">

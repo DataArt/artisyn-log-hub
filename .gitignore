@@ -76,3 +76,5 @@ server/src/public/static/installer-version.json
 /client/public/help/
 # Third-party screenshots kept in a task folder for local reference only (copyrighted, not ours to publish)
 /docs/tasks/**/screenshots/
+# Security audit reports: list open vulnerabilities, never committed to this public repo
+/docs/security-audit/

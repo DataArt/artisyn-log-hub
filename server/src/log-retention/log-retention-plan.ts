@@ -23,7 +23,9 @@ export const DEFAULT_SQL_LOG_RETENTION_DAYS = 3;
 export const DEFAULT_LOG_RETENTION_MAX_MB = 100;
 export const DEFAULT_LOG_RETENTION_CHECK_INTERVAL_MS = 3_600_000;
 
-const LOG_FILE_PATTERN = /^(app|sql)-(\d{4})-(\d{2})-(\d{2})(?:-i\d+)?\.log$/;
+/** Day logs, including size rotations `app-<day>[-iN].<part>.log` (FR-32). */
+const LOG_FILE_PATTERN =
+  /^(app|sql)-(\d{4})-(\d{2})-(\d{2})(?:-i\d+)?(?:\.\d+)?\.log$/;
 const DAY_MS = 86_400_000;
 
 interface ParsedLogFile extends LogFileInfo {

@@ -7,10 +7,25 @@ import {
   Logger,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { AnonymousErrorLog, safeLogText } from './anonymous-error-log';
+import { requestSourceKey } from './bounded-counter';
+import { hasSessionCookie } from './session-cookie';
+
+/** Longest error message written to a log line. */
+const MAX_LOGGED_MESSAGE_LENGTH = 1024;
+
+/** True when no session user and no API-key user is attached to the request. */
+function isAnonymous(request: Request): boolean {
+  return request.user === undefined || request.user === null;
+}
 
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(HttpExceptionFilter.name);
+  /** FR-32: anonymous 401/404 are counted and logged once per window, not per request. */
+  private readonly anonymousErrors = new AnonymousErrorLog((line) =>
+    this.logger.warn(line),
+  );
 
   catch(exception: unknown, host: ArgumentsHost) {
     const ctx = host.switchToHttp();
@@ -24,6 +39,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
     let conflicts: unknown[] | undefined;
     let field: string | undefined;
     let code: string | undefined;
+    // The thrower logs these answers itself as one count per window (FR-29 failed-key 429s).
+    let aggregatedLog = false;
 
     if (exception instanceof HttpException) {
       status = exception.getStatus();
@@ -45,6 +62,9 @@ export class HttpExceptionFilter implements ExceptionFilter {
         }
         if (typeof resp['error'] === 'string') {
           error = resp['error'];
+        }
+        if (resp['aggregatedLog'] === true) {
+          aggregatedLog = true;
         }
         if (typeof resp['retryAfterSeconds'] === 'number') {
           retryAfterSeconds = resp['retryAfterSeconds'];
@@ -80,7 +100,9 @@ export class HttpExceptionFilter implements ExceptionFilter {
       }
     }
 
-    const label = `${request.method} ${request.url} → ${status}`;
+    // FR-32: the URL and message are caller-controlled — truncated, control characters escaped.
+    const label = `${safeLogText(request.method, 16)} ${safeLogText(request.url)} → ${status}`;
+    const logMessage = safeLogText(message, MAX_LOGGED_MESSAGE_LENGTH);
     if (status >= 500) {
       const stack =
         exception instanceof Error ? exception.stack : String(exception);
@@ -89,15 +111,21 @@ export class HttpExceptionFilter implements ExceptionFilter {
           ? exception.cause.message
           : undefined;
       const detail = cause ? ` | cause: ${cause}` : '';
-      this.logger.error(`${label}: ${message}${detail}`, stack);
+      this.logger.error(`${label}: ${logMessage}${detail}`, stack);
+    } else if ((status === 401 || status === 404) && isAnonymous(request)) {
+      this.anonymousErrors.record(
+        status,
+        requestSourceKey(request),
+        request.url,
+      );
     } else if (status === 401) {
       const rawCookie = request.headers.cookie ?? '';
-      const hasSid = rawCookie.includes('connect.sid=');
+      const hasSid = hasSessionCookie(rawCookie);
       this.logger.warn(
-        `${label}: ${message} [cookie=${hasSid ? 'present' : 'absent'}]`,
+        `${label}: ${logMessage} [cookie=${hasSid ? 'present' : 'absent'}]`,
       );
-    } else if (status >= 400) {
-      this.logger.warn(`${label}: ${message}`);
+    } else if (status >= 400 && !aggregatedLog) {
+      this.logger.warn(`${label}: ${logMessage}`);
     }
 
     if (retryAfterSeconds !== undefined) {

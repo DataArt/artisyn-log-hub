@@ -189,7 +189,7 @@ test('@S-TEAM-03 transparent team: everyone sees everyone, the switch locks @mod
 
   await test.step('10. UI+API (M1): back in restricted M1 sees only own sessions (others’ raw logs 403), with the notice', async () => {
     expect((await list(m1)).map((r) => r.sessionId)).toEqual([sid('m1')]);
-    expect((await m1.api.get(logsOf('owner'))).status()).toBe(403);
+    expect((await m1.api.get(logsOf('owner'))).status()).toBe(404);
     const { context, page: m1Page } = await browserAs(browser, stand.url, m1, `/#/teams/${openTeam}/repos/${repoId}`);
     try {
       await expect(m1Page.getByTestId('restricted-sessions-notice')).toHaveText(RESTRICTED_SESSIONS_NOTICE);

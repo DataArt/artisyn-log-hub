@@ -15,7 +15,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
-import { ApiError, fetchRepoOtelFacts } from '../../../api';
+import { fetchRepoOtelFacts, isNoAccessError } from '../../../api';
 import type {
   OtelReasonKey,
   RepoOtelFactsResponse,
@@ -189,7 +189,7 @@ export function RepoOtelTab({
     setSearchParams(next);
   };
 
-  if (error instanceof ApiError && error.statusCode === 403) {
+  if (isNoAccessError(error)) {
     return (
       <div
         className="flex h-full items-center justify-center"

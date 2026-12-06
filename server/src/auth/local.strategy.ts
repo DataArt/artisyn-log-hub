@@ -80,6 +80,14 @@ export class LocalStrategy extends PassportStrategy(Strategy) {
       );
       throw new ForbiddenException({ error: 'email_not_verified' });
     }
+    if (user.disabledAt !== null) {
+      // FR-13: checked only after a correct password, so it reveals nothing to a guesser. 403,
+      // not 401 — the client force-logs-out on any 401.
+      this.logger.warn(
+        `Login rejected, account disabled: email=${maskEmail(email)} ip=${ip} userId=${user.id}`,
+      );
+      throw new ForbiddenException({ message: 'account_disabled' });
+    }
     this.logger.log(
       `Login succeeded: email=${maskEmail(email)} ip=${ip} userId=${user.id}`,
     );

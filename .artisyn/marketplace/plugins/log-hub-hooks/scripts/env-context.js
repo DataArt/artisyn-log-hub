@@ -1,16 +1,17 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const {getGitRoot} = require('./git-context');
 const {hookLog} = require('./hook-log');
+const {resolveInstalledRoot, classifyServerUrl, checkTelemetryDir, isValidModelName} = require('./hook-guards');
 const {readPortFile} = require('./user-state');
 const {claimSessionWarning} = require('./throttle-state');
 const {claudeConfigDir} = require('./claude-config-dir');
 
 const HOOK_FILE = 'env-context.js';
 
-// Config files are anchored at the git repo root, not at the hook install dir,
-// so a repo checked out anywhere still resolves the same two files.
+// Config files are anchored at the installed project root (hook-guards.js `resolveInstalledRoot`,
+// hook 3.5.0 / FR-19), not at the payload cwd's git root: a session that `cd`s into a nested or
+// cloned repository never takes that repository's config.
 const CONFIG_DIR_SEGMENTS = ['.artisyn', 'config'];
 const BASE_CONFIG_NAME = 'log-hub.json';
 const LOCAL_CONFIG_NAME = 'log-hub.local.json';
@@ -85,6 +86,16 @@ const READ_RETRY_DELAY_MS = 50;
 // `apiKey` and any other key not listed above are not subject to this table:
 // they are merged through unchanged (no default, no type coercion).
 //
+// Hook 3.5.0 (FR-19/FR-20/FR-22 of the 2026-12-04 public-deploy hardening):
+//  - `serverUrl` and `apiKey` are merged like every other key: both files are read and the local
+//    file wins (a teammate's tracked `serverUrl` keeps working; new installs write it locally).
+//  - `requireHttps` (boolean, local file only — a value in the tracked file is ignored; written by
+//    the installer for an https server): a plain `http://` serverUrl to a non-loopback host is then
+//    refused (serverUrl treated as unset); without it such a URL only warns, once per session.
+//  - `telemetryDir` must resolve inside the installed root: a UNC path or a path outside it is
+//    rejected with a warning and the default directory is used.
+//  - the two model keys must match the allow-pattern `^[A-Za-z0-9._:\[\]-]{1,100}$` (type `model`).
+//
 // The numeric `otel*` keys accept `0` here (`matchesType` allows it), but `0` is only
 // meaningful for `otelReceiverPort` ("not yet allocated by the installer"). For
 // `otelReceiverIdleTimeoutMs`, `otelReceiverMaxBodyKb` and `otelRetentionDays` a `0`
@@ -131,11 +142,11 @@ const CONFIG_TYPES = {
   otelReceiverMaxBodyKb: 'number',
   otelRetentionDays: 'number',
   mcpProbeTimeoutMs: 'number',
-  turnEndCostAdvisorModel: 'string',
+  turnEndCostAdvisorModel: 'model',
   turnEndCostAdvisorLlmTimeoutMs: 'number',
   turnEndCostAdvisorMaxPromptSizeKb: 'number',
   sessionAttributionMaxPromptSizeKb: 'number',
-  sessionAttributionLlmModel: 'string',
+  sessionAttributionLlmModel: 'model',
   sessionAttributionLlmTimeoutMs: 'number',
   okf: 'object',
   toolWrap: 'boolean',
@@ -149,6 +160,8 @@ function matchesType(value, type) {
   switch (type) {
     case 'string':
       return typeof value === 'string';
+    case 'model':
+      return isValidModelName(value);
     case 'boolean':
       return typeof value === 'boolean';
     case 'array':
@@ -331,18 +344,42 @@ function localOwnsKey(local, key) {
   return Object.prototype.hasOwnProperty.call(local, key) && local[key] !== null;
 }
 
+// Per-process memo of warnings already written, so a caller without a session id (an OTEL sweep,
+// a queued job) does not repeat the same line on every `loadConfig`.
+const processWarnings = new Set();
+
+/**
+ * Write a hardening warning at most once per session (`throttle-state.js` marks) and once per
+ * process.
+ * @param {string|null} sessionId
+ * @param {string} key
+ * @param {string} message
+ * @param {string|null} cwd
+ */
+function warnOncePerSession(sessionId, key, message, cwd) {
+  const memo = `${sessionId || ''}\0${key}`;
+  if (processWarnings.has(memo)) return;
+  processWarnings.add(memo);
+  if (sessionId && !claimSessionWarning(sessionId, `config-${key}`, cwd)) return;
+  hookLog(HOOK_FILE, sessionId || null, 'warn', message, cwd);
+}
+
 /**
  * Load and merge `.artisyn/config/log-hub.json` + `.artisyn/config/log-hub.local.json`,
- * anchored at the git repo root for `cwd`. Returns one plain config object with every
- * documented key present (defaulted/coerced per `CONFIG_DEFAULTS`/`CONFIG_TYPES`) plus
- * any unrecognized keys (e.g. `apiKey`) passed through unchanged. No memoisation: each
- * call re-reads from disk.
+ * anchored at the installed project root (`resolveInstalledRoot(cwd)`). Returns one plain config
+ * object with every documented key present (defaulted/coerced per `CONFIG_DEFAULTS`/`CONFIG_TYPES`)
+ * plus any unrecognized keys passed through unchanged. The local file wins key by key;
+ * `requireHttps` comes from the local file only, and the FR-20 checks run here (see the table
+ * comment above).
+ * No memoisation: each call re-reads from disk.
  * @param {string|null} [cwd]
+ * @param {{ sessionId?: string|null }} [opts] - the session the one-per-session warnings are
+ *   counted against
  * @returns {Record<string, *>}
  */
-function loadConfig(cwd) {
-  const base = cwd || process.cwd();
-  const root = getGitRoot(base);
+function loadConfig(cwd, opts = {}) {
+  const sessionId = opts && typeof opts.sessionId === 'string' && opts.sessionId ? opts.sessionId : null;
+  const root = resolveInstalledRoot(cwd);
   const configDir = path.join(root, ...CONFIG_DIR_SEGMENTS);
   const baseFilePath = path.join(configDir, BASE_CONFIG_NAME);
   const localFilePath = path.join(configDir, LOCAL_CONFIG_NAME);
@@ -352,11 +389,16 @@ function loadConfig(cwd) {
 
   if (!baseResult.found && !localResult.found) {
     hookLog(HOOK_FILE, null, 'warn',
-      `neither ${BASE_CONFIG_LABEL} nor ${LOCAL_CONFIG_LABEL} was found under the git root — ` +
+      `neither ${BASE_CONFIG_LABEL} nor ${LOCAL_CONFIG_LABEL} was found under the project root — ` +
       'running on hook defaults; telemetryDir/serverUrl settings are unconfigured', cwd);
   }
 
-  const merged = shallowMergeConfigs(baseResult.data, localResult.data);
+  // `requireHttps` is local-only: a tracked file must not switch the http refusal on or off for
+  // every checkout.
+  const trackedData = {...baseResult.data};
+  delete trackedData.requireHttps;
+
+  const merged = shallowMergeConfigs(trackedData, localResult.data);
 
   const config = {};
   for (const key of Object.keys(CONFIG_DEFAULTS)) {
@@ -369,18 +411,51 @@ function loadConfig(cwd) {
       config[key] = merged[key];
     }
   }
+
+  // FR-20: telemetryDir must stay inside the installed root.
+  const dirCheck = checkTelemetryDir(config.telemetryDir, root);
+  if (!dirCheck.ok) {
+    const fileLabel = localOwnsKey(localResult.data, 'telemetryDir') ? LOCAL_CONFIG_LABEL : BASE_CONFIG_LABEL;
+    warnOncePerSession(sessionId, 'telemetry-dir',
+      `${fileLabel}: telemetryDir ${JSON.stringify(config.telemetryDir)} is rejected — ${dirCheck.reason}; ` +
+      'using the default .artisyn/ai_work_dir/telemetry. Fix: set telemetryDir to a path inside the project', cwd);
+    config.telemetryDir = '';
+  }
+
+  // FR-20: plain http to a non-loopback host warns, or is refused under `requireHttps`.
+  config.requireHttps = config.requireHttps === true;
+  if (classifyServerUrl(config.serverUrl) === 'insecure-http') {
+    const urlLabel = localOwnsKey(localResult.data, 'serverUrl') ? LOCAL_CONFIG_LABEL : BASE_CONFIG_LABEL;
+    if (config.requireHttps) {
+      warnOncePerSession(sessionId, 'http-refused',
+        `${urlLabel}: serverUrl ${config.serverUrl} is plain http and requireHttps is set — uploads are ` +
+        'refused. Fix: use an https:// serverUrl, or remove requireHttps from log-hub.local.json', cwd);
+      config.serverUrl = '';
+    } else {
+      warnOncePerSession(sessionId, 'http-insecure',
+        `${urlLabel}: serverUrl ${config.serverUrl} is plain http to a non-loopback host — session logs ` +
+        'and the API key travel unencrypted. Fix: use an https:// serverUrl', cwd);
+    }
+  }
   return config;
 }
 
 // ---------------------------------------------------------------------------
 // Telemetry directory resolution
 // ---------------------------------------------------------------------------
+
+/**
+ * `<installed root>/<telemetryDir>`, or the default `.artisyn/ai_work_dir/telemetry` there. A
+ * `telemetryDir` that fails the FR-20 check (UNC, outside the root) falls back to the default here
+ * too, silently — `loadConfig` already warned about it.
+ * @param {string|null} cwd
+ * @param {Record<string, *>|null} config
+ * @returns {string}
+ */
 function resolveTelemetryDir(cwd, config) {
-  const configVal = (config && typeof config.telemetryDir === 'string' ? config.telemetryDir : '').trim();
-  const root = getGitRoot(cwd || process.cwd());
-  if (configVal) {
-    return path.isAbsolute(configVal) ? configVal : path.resolve(root, configVal);
-  }
+  const root = resolveInstalledRoot(cwd);
+  const check = checkTelemetryDir(config ? config.telemetryDir : '', root);
+  if (check.ok && check.dir) return check.dir;
   return path.resolve(root, '.artisyn', 'ai_work_dir', 'telemetry');
 }
 

@@ -22,7 +22,9 @@ use agentbook_core::docker_endpoint::{Endpoint, EndpointKind};
 use crate::docker::{
     DockerEndpoint, DockerEndpointError, DockerEnv, Probed, resolve_docker_endpoint,
 };
-use crate::{FontFile, HostAutocrlf, OpensshVersion, Platform, PlatformError, ProxySettings};
+use crate::{
+    FontFile, HostAutocrlf, HostWords, OpensshVersion, Platform, PlatformError, ProxySettings,
+};
 
 /// Folders searched after PATH: an app started from the Finder or the Dock gets only
 /// `/usr/bin:/bin:/usr/sbin:/sbin`, while `docker` and a newer `git` live here.
@@ -42,7 +44,7 @@ impl MacPlatform {
         Self
     }
 
-    /// PATH followed by `~/.docker/bin`, `~/.orbstack/bin` and [`EXTRA_BIN_DIRS`], without
+    /// PATH followed by `~/.docker/bin`, `~/.rd/bin`, `~/.orbstack/bin` and [`EXTRA_BIN_DIRS`], without
     /// duplicates.
     fn search_path(&self) -> Vec<PathBuf> {
         let home = self.home_dir();
@@ -51,6 +53,7 @@ impl MacPlatform {
             .unwrap_or_default();
         let extra = [
             home.join(".docker").join("bin"),
+            home.join(".rd").join("bin"),
             home.join(".orbstack").join("bin"),
         ]
         .into_iter()
@@ -63,6 +66,26 @@ impl MacPlatform {
         }
         dirs.retain(|d| d.is_absolute());
         dirs
+    }
+}
+
+struct ThreadWaker(std::thread::Thread);
+
+impl std::task::Wake for ThreadWaker {
+    fn wake(self: std::sync::Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    let mut future = std::pin::pin!(future);
+    let waker = std::task::Waker::from(std::sync::Arc::new(ThreadWaker(std::thread::current())));
+    let mut cx = std::task::Context::from_waker(&waker);
+    loop {
+        if let std::task::Poll::Ready(out) = future.as_mut().poll(&mut cx) {
+            return out;
+        }
+        std::thread::park();
     }
 }
 
@@ -261,6 +284,13 @@ impl Platform for MacPlatform {
         open(&[url.as_ref()])
     }
 
+    fn host_words(&self) -> HostWords {
+        HostWords {
+            file_manager: "Finder",
+            credential_store: "the login Keychain",
+        }
+    }
+
     fn open_in_file_manager(&self, path: &Path) -> Result<(), PlatformError> {
         if path.is_dir() {
             open(&[path.as_os_str()])
@@ -271,8 +301,9 @@ impl Platform for MacPlatform {
     }
 
     fn pick_folder(&self) -> Option<PathBuf> {
-        // rfd runs the panel on the main thread itself when called from another one.
-        rfd::FileDialog::new().pick_folder()
+        // The sync call runs a modal loop inside winit's event loop, where clicks in the panel
+        // are lost. The async call shows a sheet on the app's window without nesting a loop.
+        block_on(rfd::AsyncFileDialog::new().pick_folder()).map(|h| h.path().to_path_buf())
     }
 
     fn ui_fonts(&self) -> Vec<FontFile> {

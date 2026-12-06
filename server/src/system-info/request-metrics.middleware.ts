@@ -1,12 +1,16 @@
 import { Injectable, NestMiddleware } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
+import { BoundedCounter } from '../common/bounded-counter';
 
 const WINDOW_MS = 1000;
+const BUCKET_MS = 100;
+const ALL_REQUESTS = '*';
 
 /**
  * Tracks two this-instance-only metrics for the System Info panel:
  * - a live in-flight request counter
- * - a rolling 1-second window of request timestamps, used to derive requests/sec
+ * - requests in the last second, from a bounded counter of ten 100 ms buckets (FR-33): memory
+ *   stays flat whatever the request rate, instead of one timestamp per request
  *
  * A plain singleton (not a NestJS provider) so it can be shared between the
  * middleware (writer, registered globally in AppModule.configure()) and
@@ -14,11 +18,15 @@ const WINDOW_MS = 1000;
  */
 export class RequestMetricsTracker {
   private activeCount = 0;
-  private timestamps: number[] = [];
+  private readonly rate = new BoundedCounter({
+    windowMs: WINDOW_MS,
+    bucketMs: BUCKET_MS,
+    capacity: 1,
+  });
 
   onRequestStart(): void {
     this.activeCount += 1;
-    this.timestamps.push(Date.now());
+    this.rate.hit(ALL_REQUESTS);
   }
 
   onRequestEnd(): void {
@@ -30,9 +38,7 @@ export class RequestMetricsTracker {
   }
 
   getRequestsPerSecond(): number {
-    const cutoff = Date.now() - WINDOW_MS;
-    this.timestamps = this.timestamps.filter((timestamp) => timestamp > cutoff);
-    return this.timestamps.length;
+    return this.rate.peek(ALL_REQUESTS)?.count ?? 0;
   }
 }
 

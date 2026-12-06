@@ -76,6 +76,7 @@ import {
   type ForwardSignals,
 } from './foreign-otel';
 import { stopReceiverAndWait } from './otel-restart';
+import { checkTelemetryDir, classifyServerUrl, escapeControlChars } from './hardening';
 
 export type CliFlags = {
   serverUrl?: string;
@@ -903,6 +904,8 @@ async function applyHooksUpdate(
   // Older installers wrote this checkout's port into the tracked file — drop it on every run so an
   // upgrade cleans the project up (the port now lives in `log-hub.local.json`).
   delete mergedBase['otelReceiverPort'];
+  // An existing tracked `serverUrl` is left exactly as it is: the hook still reads it (the local
+  // file wins per key), so a teammate's checkout keeps uploading after `install`/`upgrade`.
   writeJsonConfig(logHubJsonPath, mergedBase);
 
   const existingLocal = readJsonConfig(logHubLocalJsonPath);
@@ -911,6 +914,14 @@ async function applyHooksUpdate(
   // per key), so it is kept in agreement with the answer just given.
   if (Object.prototype.hasOwnProperty.call(localForMerge, 'otelTraces')) {
     overridesLocal['otelTraces'] = otelTraces;
+  }
+  // FR-20 (hook 3.5.0): installing from an https server pins the project to https — the hook then
+  // refuses a later plain-http, non-loopback serverUrl instead of only warning. An explicit value
+  // the user set (either way) is kept.
+  const effectiveUrl = overridesLocal['serverUrl'] ?? localForMerge['serverUrl'];
+  if (classifyServerUrl(effectiveUrl) === 'https' && !Object.prototype.hasOwnProperty.call(localForMerge, 'requireHttps')) {
+    overridesLocal['requireHttps'] = true;
+    console.log('requireHttps: true written to .artisyn/config/log-hub.local.json (the server is https; plain http will be refused).');
   }
   const mergedLocal = mergeConfigLocal(localForMerge, overridesLocal);
   writeJsonConfig(logHubLocalJsonPath, mergedLocal);
@@ -1027,6 +1038,8 @@ export async function runInstall(flags?: CliFlags): Promise<void> {
   // comments).
   const currentVersion = readPluginVersion(cwd) ?? installedHookVersion(claudeDir);
   const newVersion = peekBundledHookVersion();
+  // FR-20: refused before anything is written or any request is sent.
+  assertServerUrlAllowed(cwd, flags?.serverUrl?.replace(/\/+$/, '') ?? readInstalledServerUrl(cwd, claudeDir));
   await guardDowngrade(cwd, 'install', currentVersion, newVersion,
     flags?.serverUrl ?? readInstalledServerUrl(cwd, claudeDir) ?? null, flags?.allowDowngrade === true);
 
@@ -1037,7 +1050,8 @@ export async function runInstall(flags?: CliFlags): Promise<void> {
     console.log('checking server connection ...');
     try {
       const reply = await checkServerConnection(flags!.serverUrl!, flags!.apiKey!);
-      console.log(`server reply: ${reply.trim()}`);
+      // Control characters escaped: a server must not be able to drive the terminal (FR-20).
+      console.log(`server reply: ${escapeControlChars(reply.trim())}`);
     } catch (err) {
       console.error(`Error: Failed to connect to server at ${flags!.serverUrl}: ${err instanceof Error ? err.message : String(err)}`);
       process.exit(1);
@@ -1257,6 +1271,8 @@ export async function runUpgrade(flags?: Pick<CliFlags, 'otelExisting' | 'allowD
     process.exit(1);
   }
 
+  // FR-20: refused before anything is written or any request is sent.
+  assertServerUrlAllowed(cwd, serverUrl);
   // Named up front, not only in the failure branch below: an upgrade keeps whatever destination the
   // project already had, and a successful check against a stale server is otherwise invisible.
   console.log(`Telemetry destination: ${serverUrl}`);
@@ -1819,11 +1835,38 @@ function removeStoredOtelPort(cwd: string): void {
 // env-context.js): `<telemetryDir>/otel`, a relative `telemetryDir` taken from the repo root,
 // default `.artisyn/ai_work_dir/telemetry`.
 function resolveInstalledOtelDir(cwd: string, config: Record<string, unknown>): string {
-  const configured = typeof config['telemetryDir'] === 'string' ? config['telemetryDir'].trim() : '';
-  const telemetryDir = configured
-    ? (path.isAbsolute(configured) ? configured : path.resolve(cwd, configured))
-    : path.resolve(cwd, '.artisyn', 'ai_work_dir', 'telemetry');
+  // Hook 3.5.0 (FR-20): a UNC `telemetryDir` or one outside the project is rejected, as the hook
+  // rejects it, and the default directory is used.
+  const check = checkTelemetryDir(config['telemetryDir'], cwd);
+  if (!check.ok) {
+    console.warn(
+      `Warning: telemetryDir ${JSON.stringify(config['telemetryDir'])} in .artisyn/config/log-hub.json is rejected — ` +
+      `${check.reason}; the hook uses the default .artisyn/ai_work_dir/telemetry. Fix: set telemetryDir to a path inside the project.`,
+    );
+  }
+  const telemetryDir = check.ok && check.dir ? check.dir : path.resolve(cwd, '.artisyn', 'ai_work_dir', 'telemetry');
   return path.join(telemetryDir, 'otel');
+}
+
+/**
+ * FR-20 (hook 3.5.0): the server URL check shared with the hook. Plain `http://` to a non-loopback
+ * host warns; it is refused (exit 1, nothing written) when the project's `log-hub.local.json` has
+ * `requireHttps: true` — the installer writes that for an https server.
+ */
+function assertServerUrlAllowed(cwd: string, serverUrl: string | undefined): void {
+  if (classifyServerUrl(serverUrl) !== 'insecure-http') return;
+  const local = readJsonConfig(path.join(cwd, '.artisyn', 'config', 'log-hub.local.json'));
+  if (local['requireHttps'] === true) {
+    console.error(
+      `Error: ${serverUrl} is plain http, and requireHttps is set in .artisyn/config/log-hub.local.json. ` +
+      'Fix: use the https:// URL of the Log Hub server, or remove "requireHttps" from log-hub.local.json.',
+    );
+    process.exit(1);
+  }
+  console.warn(
+    `Warning: ${serverUrl} is plain http to a non-loopback host — session logs and the API key travel unencrypted. ` +
+    'Fix: use the https:// URL of the Log Hub server if it has one.',
+  );
 }
 
 // The files the installer keeps in `~/.artisyn/otel/bin/` (DD-4, DD-21): the receiver copy that

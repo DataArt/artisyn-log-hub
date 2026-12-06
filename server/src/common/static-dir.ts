@@ -17,8 +17,8 @@ import { join, sep } from 'path';
  *    prebuilt installer tarball there (only the ncc/Docker build's explicit
  *    `COPY` does that for the *bundled* case above); `scripts/build-hooks-installer.js`
  *    always writes it to the TS source tree. That directory can still *exist*
- *    (e.g. `AppModule.onApplicationBootstrap()` writes `installer-version.json`
- *    into it at runtime), so its mere existence is a false signal — this is
+ *    (e.g. a client build output or an older server's runtime write), so its
+ *    mere existence is a false signal — this is
  *    what made the installer download 404 again after a clean `nest start --watch`
  *    restart, even though the ncc-bundle fix above still worked correctly.
  *

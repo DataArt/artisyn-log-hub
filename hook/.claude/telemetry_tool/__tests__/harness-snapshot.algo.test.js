@@ -18,7 +18,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { loadExamples } = require('../../../../scripts/algo-docs/load-examples.cjs');
 const { buildSkillCatalog } = require('../skill-catalog');
-const { buildHarnessSnapshot, computeSnapshotId } = require('../harness-snapshot');
+const { buildHarnessSnapshot, computeSnapshotId, toMetadataOnlyUpload } = require('../harness-snapshot');
 
 let dirCounter = 0;
 function freshDir() {
@@ -227,9 +227,77 @@ function runGitRow(input, expected) {
   if (expected.snapshotId) assert.equal(result.snapshotId, expected.snapshotId);
 }
 
+/**
+ * One `upload` row (rule 12, FR-23): build the snapshot like a `git` row, give the listed context
+ * files their `content` (the hook attaches it later, at upload time), then compare what
+ * `toMetadataOnlyUpload` makes of each personal entry with `expected`.
+ */
+function runUploadRow(input, expected) {
+  const dirs = prepareDir(input);
+  try {
+    withIsolatedGit(dirs.root, () => {
+      const run = (args) => {
+        const r = spawnSync('git', args, { cwd: dirs.project, env: process.env });
+        assert.equal(r.status, 0, `git ${args.join(' ')} failed: ${r.stderr}`);
+      };
+      if (input.git !== false) {
+        run(['init', '-q']);
+        if (input.gitignore) writeFile(dirs.project, '.gitignore', input.gitignore.join('\n') + '\n');
+        if (input.gitAdd && input.gitAdd.length > 0) run(['add', '--', ...input.gitAdd]);
+      }
+      const snapshot = buildHarnessSnapshot({
+        projectRoot: dirs.project,
+        cwd: dirs.project,
+        env: dirs.env,
+        log: () => {},
+      });
+      const contents = input.contextContent || {};
+      const sections = {
+        skills: snapshot.skills,
+        agents: snapshot.agents,
+        mcpServers: snapshot.mcpServers,
+        systemContext: snapshot.systemContext
+          ? {
+            ...snapshot.systemContext,
+            files: snapshot.systemContext.files.map((f) =>
+              (f.path in contents ? { ...f, content: contents[f.path] } : f)),
+          }
+          : null,
+      };
+      const before = JSON.stringify(sections);
+      const uploaded = toMetadataOnlyUpload(sections);
+      assert.equal(JSON.stringify(sections), before, 'toMetadataOnlyUpload must not mutate its input');
+
+      for (const [p, body] of Object.entries(expected.bodies || {})) {
+        const entry = [...uploaded.skills, ...uploaded.agents].find((e) => e.path === p);
+        assert.ok(entry, `expected an entry at ${p}`);
+        assert.equal(entry.body, body, `body of ${p}`);
+      }
+      for (const [p, has] of Object.entries(expected.contextHasContent || {})) {
+        const file = (uploaded.systemContext ? uploaded.systemContext.files : []).find((f) => f.path === p);
+        assert.ok(file, `expected a context file at ${p}`);
+        assert.equal('content' in file, has, `content of ${p}`);
+      }
+      for (const [name, want] of Object.entries(expected.mcp || {})) {
+        const server = uploaded.mcpServers.find((m) => m.name === name);
+        assert.ok(server, `expected MCP server ${name}`);
+        assert.equal(server.command, want.command, `command of ${name}`);
+        assert.equal(server.args, want.args, `args of ${name}`);
+        assert.equal('url' in server, want.hasUrl, `url of ${name}`);
+      }
+      assert.equal(uploaded.skills.length, snapshot.skills.length, 'no entry is dropped');
+      assert.equal(uploaded.mcpServers.length, snapshot.mcpServers.length, 'no MCP server is dropped');
+    });
+  } finally {
+    fs.rmSync(dirs.root, { recursive: true, force: true });
+  }
+}
+
 for (const row of loadExamples('harness-snapshot')) {
   test(row.id, () => {
-    if (row.kind === 'compare') {
+    if (row.kind === 'upload') {
+      runUploadRow(row.input, row.expected);
+    } else if (row.kind === 'compare') {
       runCompareRow(row.input, row.expected);
     } else if (row.kind === 'probe') {
       runProbeRow(row.input, row.expected);

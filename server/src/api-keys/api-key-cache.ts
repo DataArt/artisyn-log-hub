@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto';
+import { resolveLimit } from '../common/secure-config';
 
 /** What a cache hit needs to authorize a request without re-running argon2. */
 export interface ApiKeyCacheEntry {
   keyId: number;
   userId: number;
   expiresAt: Date | null;
+  /** Epoch ms of the last DB check of the key row (full validation or FR-16 re-check). */
+  checkedAt: number;
 }
 
 export const API_KEY_CACHE_MAX_ENTRIES = 256;
@@ -20,8 +23,20 @@ export const API_KEY_CACHE_MAX_ENTRIES = 256;
  */
 export class ApiKeyCache {
   private readonly entries = new Map<string, ApiKeyCacheEntry>();
+  private ttlMs: number | null = null;
 
   constructor(private readonly maxEntries = API_KEY_CACHE_MAX_ENTRIES) {}
+
+  /**
+   * FR-16: an entry older than `API_KEY_CACHE_TTL_SECONDS` must have its key row re-checked
+   * (deleted, expiry, owner disabled) before it authorizes another request. This bounds how long
+   * a revocation made on another ECS task — which the per-task IPC cannot reach — keeps working.
+   * Resolved on first use (after the env is loaded) and then cached.
+   */
+  isStale(entry: ApiKeyCacheEntry, now = Date.now()): boolean {
+    this.ttlMs ??= resolveLimit('API_KEY_CACHE_TTL_SECONDS') * 1000;
+    return now - entry.checkedAt >= this.ttlMs;
+  }
 
   static hashKey(rawKey: string): string {
     return createHash('sha256').update(rawKey).digest('hex');

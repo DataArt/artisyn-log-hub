@@ -1,10 +1,10 @@
 ---
 type: "Overview"
 title: "Authorization and Authentication"
-description: "The six configurable auth modes (incl. strict-managed admin-provisioned accounts and cognito-oauth AWS Cognito OIDC sign-in), their env vars, per-mode route gating, the auth security hardening (TRUST_PROXY, brute-force login delay, self-service password change and account deletion), how Mode 1's localhost gate works inside a container, and the per-team access modes that decide whose sessions and prompts a caller may read."
+description: "The six configurable auth modes (incl. strict-managed admin-provisioned accounts and cognito-oauth AWS Cognito OIDC sign-in), their env vars, per-mode route gating, the auth security hardening (TRUST_PROXY, brute-force login delay, self-service password change and account deletion), how Mode 1's localhost gate works inside a container, the per-team access modes that decide whose sessions and prompts a caller may read, and the 2026-12-04 public-deploy hardening: Cognito provider policy and subject binding, session cookie name, user disable / admin rename rules, API-key format 2 and failed-key throttle, logged security events, team reads limited to current members' repository rows and 404-for-not-yours."
 tags:
   - auth
-generated: { by: "claude-code", at: "2026-12-03T00:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-05T02:00:00+04:00" }
 ---
 
 # Authorization and Authentication
@@ -15,6 +15,10 @@ generated: { by: "claude-code", at: "2026-12-03T00:00:00+04:00" }
   for another user's personal repo and gets only their team role's rights in a team. Never add a
   `role === 'admin'` branch to a data-access check. To view someone's sessions, sign in as the owner
   (2c2b2d2; [The admin role grants no data access](#the-admin-role-grants-no-data-access)).
+- A team view reads only repository rows owned by **current members**, never a caller-chosen
+  `repoId`, and "not yours" answers the same 404 as "does not exist" (FR-1 … FR-6 of
+  `2026-12-04-public-deploy-hardening`; [Team repository rows](#team-repository-rows-current-members-only)).
+  Never re-add a `[repoId]` fallback or a 403 that tells an outsider the object exists.
 
 Authentication is server-side session-based (`express-session` + `connect-pg-simple`, `auth_sessions`
 table), unchanged across all six modes — `SessionAuthGuard`/`SessionSerializer` don't vary by mode. What varies is
@@ -191,23 +195,44 @@ OIDC provider `tests/scenarios/helpers/mock-oidc.ts`. User setup: `user-docs/aut
   (`cognito-config.ts`) is the single source of every derived URL (authorize, token, discovery, logout) — the Cognito
   twin of `resolveAzureAuthority()`.
 - **Routes.** `GET /api/v1/auth/cognito` and `GET /api/v1/auth/cognito/callback` (`cognito.controller.ts`), public,
-  `@AllowedAuthModes('cognito-oauth')` (404 elsewhere). The start route stores `cognitoState`, `cognitoNonce` and the
-  PKCE verifier in the session, **saves the session before redirecting** (a provider that answers at once would
-  otherwise beat the store write) and 302s to `<COGNITO_DOMAIN>/oauth2/authorize`. The callback deletes the three
-  values (single use), exchanges the code with `client_secret_basic` + verifier, verifies the ID token and sets up the
-  session; it never calls userInfo and keeps no Cognito token. Failures 302 to `/#/login?oauthError=<code>` with
-  `state | token | email | domain | provider`; only `email` and `domain` have their own text on the login page
-  (`OAuthErrorBanner.tsx`), the detail is logged with the email masked.
+  `@AllowedAuthModes('cognito-oauth')` (404 elsewhere). The start route signs `state`, `nonce` and the PKCE
+  verifier into the `lh_cognito_tx` cookie (`cognito-tx-cookie.ts`: HMAC with the session secret, 10 min, `HttpOnly`,
+  `SameSite=Lax`, `Path=/api/v1/auth/cognito`, Secure on Secure requests) and 302s to
+  `<COGNITO_DOMAIN>/oauth2/authorize`. It writes **no** `auth_sessions` row and nothing to `req.session` (FR-30: an
+  anonymous `/cognito` burst cannot grow the session table). The callback reads and clears the cookie (single use),
+  refuses a missing / expired / forged one before any token call, exchanges the code with `client_secret_basic` +
+  verifier, verifies the ID token and sets up the session; it never calls userInfo and keeps no Cognito token. Failures
+  302 to `/#/login?oauthError=<code>` with `state | token | email | domain | provider | subject | disabled`; only
+  `email` and `domain` have their own text on the login page (`OAuthErrorBanner.tsx`), the detail is logged with the
+  email masked, and an OAuth `error` value is logged only through the OAuth error-code allow-list
+  (`oauthErrorForLog`, `other` otherwise).
+- **Provider policy** (`cognito-policy.ts`, FR-34, after the signature checks in `verifiedClaimsForCode`):
+  1. `COGNITO_ALLOWED_PROVIDERS` (comma list, case kept): the provider is `identities[].providerName`, or `COGNITO`
+     for a token without `identities` (a native pool user); unlisted → `provider` and a `cognito_provider_refused`
+     security event. Unset → no check, but `REQUIRE_SECURE_CONFIG=true` refuses to start without it.
+  2. `COGNITO_PROVIDER_EMAIL_DOMAINS` (`Provider:domain,…`): an email in a bound domain is accepted only from that
+     provider (`provider`).
+  3. The email must be printable ASCII (`email`).
+  4. The `email` claim is a fallback only with `COGNITO_EMAIL_FALLBACK=true` **and** `email_verified=true` (boolean
+     or `"true"`); the default `false` turned off the silent fallback of the first Cognito release.
 - **Token checks** (`CognitoAuthService`, `jose@6`): `RS256`, `issuer = COGNITO_ISSUER`, `audience =
   COGNITO_CLIENT_ID`, `clockTolerance: 60`, then `token_use === 'id'` and `nonce` equal to the session value. Discovery
   and the remote JWKS are fetched lazily on the first sign-in and cached per process (`AuthModule` builds every
   service in every mode, and startup must never call Cognito); `jose` refetches the JWKS on an unknown `kid`. `jose@6`
   is ESM-only: the server's base jest config has `transformIgnorePatterns: ["/node_modules/(?!jose/)"]`.
-- **Identity** (`cognito-claims.ts`). Email = the `COGNITO_EMAIL_CLAIM` claim, else `email`, trimmed + lower-cased,
-  must look like an email, else `oauthError=email`; `cognito:username` is never used. Then the domain allow-list is
-  checked with the non-throwing `isEmailDomainAllowed()` **before** `findOrCreateAutoProvisioned`, for new and existing
-  users alike (`oauthError=domain`, no row created). `findOrCreateAutoProvisioned` never assigns `admin` in this mode
-  (the first-user rule stays for Modes 1/4). Then `acceptGrantedInvitations`, as in Mode 4.
+- **Identity** (`cognito-claims.ts`). Email = the `COGNITO_EMAIL_CLAIM` claim (the `email` fallback per the policy
+  above), trimmed + lower-cased, must look like an email, else `oauthError=email`; `cognito:username` is never used.
+  Then the domain allow-list is checked with the non-throwing `isEmailDomainAllowed()` before any account is created
+  or used (`oauthError=domain`, no row created).
+- **Subject binding** (`UsersService.findOrBindIdpUser`, FR-11): accounts carry `users.idp_issuer` /
+  `users.idp_subject` (unique pair when not null). In order: (1) look up by `iss`+`sub`; (2) else by email — an
+  account bound to another subject is refused (`subject`, `cognito_subject_mismatch` event), an unbound one is bound
+  now; (3) else a new account is created already bound. A bound user whose email claim changes still signs in by
+  subject; the stored email is not rewritten. The bootstrap admin binds the same way on its first sign-in. Recovery
+  when the IdP re-creates a user with a new `sub`: `POST /api/v1/admin/users/:id/clear-identity-binding`
+  (`idp_binding_cleared`), and the next sign-in binds again. New accounts never get `admin` in this mode (the
+  first-user rule stays for Modes 1/4). A disabled account is refused after the binding (`disabled`). Then
+  `acceptGrantedInvitations`, as in Mode 4.
 - **Display name.** `custom:user.givenname` + `' '` + `custom:user.surname` (empty parts dropped), else `name`;
   written to `users.display_name` by `UsersService.updateDisplayName()` when non-empty and different — an empty
   result never clears a stored name. Only this mode writes the column (see [Cross-mode account identity](#cross-mode-account-identity)).
@@ -229,7 +254,10 @@ OIDC provider `tests/scenarios/helpers/mock-oidc.ts`. User setup: `user-docs/aut
 - **Work Hub** accepts the same `COGNITO_*` startup rules (shared rows in `auth-startup-config.json`) and then refuses
   the mode: `AUTH_MODE=cognito-oauth is not supported by Work Hub yet; use one of …`
   (`work-hub/server/src/auth/startup.rs`), as for strict-managed.
-- **Accepted risk.** Accounts are matched by email (`security-hardening.md` §11.1), as in Mode 4.
+- **Accepted risk.** Only the first sign-in of an unbound account (pre-upgrade accounts, the bootstrap admin) is
+  matched by email (`security-hardening.md` §11.1); Mode 4 still matches by email on every sign-in. Admin email rename
+  is refused in this mode and in Mode 4 (409, FR-12), because it would hand the account to whoever owns the new
+  address at the IdP.
 
 ## `TRUST_PROXY` — running behind a reverse proxy
 
@@ -247,7 +275,51 @@ TLS-terminating-proxy deployments it exists for. Off (the default), the secure e
 always was, so no existing install changes behaviour.
 
 The same flag is what makes `req.ip` report the real client instead of the proxy's socket peer — which is what the
-per-IP dimension of the login backoff below depends on.
+per-IP dimension of the login backoff below depends on, and every `bounded-counter` source key (`clientIp()`: the
+failed-key throttle, the request-rate tracker, the anonymous 401/404 counter, the `ip=` of a security event line).
+
+With `TRUST_PROXY` on, `X-Forwarded-Proto` also decides the session cookie's **name**: a Secure request gets
+`__Host-loghub.sid` (`Path=/`, no `Domain`), any other `connect.sid` (`common/session-cookie.ts`, FR-35). Both names
+share one store; the guard, logout, account deletion and the exception filter read and clear through that module's
+constants, and a Secure response that sees an old `connect.sid` clears it. Upgrading an HTTPS install therefore
+signs everyone out once. For the public AWS chain the value is a measured hop count, never `true` — see
+[deployment-auth-mode.md](deployment-auth-mode.md) § "Public AWS deployment: topology decisions".
+
+## Disabled accounts and admin rename
+
+A session has only the 1 h rolling idle expiry; there is no absolute lifetime (dropped from the 2026-12-04 hardening on
+2026-12-05).
+- **Disable / enable** (`users.disabled_at`, `users.disabled_by`; `POST /api/v1/admin/users/:id/disable|enable`):
+  disabling deletes the user's sessions (`deleteAllSessionsForUser`), drops their keys from the API-key cache on
+  every worker of the task (`apiKeyCache.deleteByUserId` + IPC; other tasks via the 60 s TTL re-check of the row),
+  and logs `user_disabled`. `deserializeUser` rejects sessions of disabled users; identify and password login
+  answer `403 {message: 'account_disabled'}` (a 403 because the client force-logs-out on any 401); the Cognito
+  callback redirects with `oauthError=disabled`, the Azure one with its generic `oauthError=1`. Data and keys are kept; enabling restores them. An admin
+  cannot disable themselves or the last active admin (409).
+- **Admin email rename** (FR-12, `AdminService.renameUserEmail`): refused with 409 and a reason in `azure-oauth` and
+  `cognito-oauth`; in every mode refused for the acting admin's own account and for a new email equal to the acting
+  admin's. Every rename deletes the renamed user's sessions and logs `email_renamed`.
+- **Password hashing**: Argon2id with the OWASP parameters (m = 19 456 KiB, t = 2, p = 1); a hash made with other
+  parameters is re-hashed on the next successful password login. API-key hashes keep their cheap parameters — see
+  [server-conventions.md](server-conventions.md) § "Password Hashing Strategy".
+
+## API keys: format 2, failed-key throttle, revocation
+
+- **Format 2** (FR-29, `api-keys/api-key.util.ts`): `<slug(6)>-<partA(26)>-<partB(26)>` from `[a-z0-9]` with
+  rejection sampling (134.4 bits per part). `api_keys.format_version` = 2, `part_b_hash` = salted SHA3-256 of partB
+  (`part_b_salt`), the existing argon2id hash covers partA. Validation looks up by slug, compares the SHA3 hash in
+  constant time, and runs argon2id only on a match, so a half-right key is refused and a guess costs no argon2.
+  Anything that is not three parts of those lengths takes the unchanged format-1 path. Format-1 keys are only
+  marked "old format" in My API Keys; there is no rotate route (dropped 2026-12-05 as redundant with Generate).
+  A server older than format 2 rejects format-2 keys (rollback limit in the release notes).
+- **Failed-key throttle** (FR-29, `api-keys/api-key-fail-throttle.ts`): only requests whose key failed validation are
+  counted, per source (`bounded-counter`, 10-minute window). Over `API_KEY_FAIL_LIMIT` (default 30) → 429 +
+  `Retry-After`; one summary log line per window (`… most from <source> (<n>)`). A valid key is never throttled.
+- **Revocation** (FR-16): cache entries expire after `API_KEY_CACHE_TTL_SECONDS` (default 60) and then re-check the
+  key row by id (revoked, expiry, owner `disabled_at`) — never with a hash compare. Same-task workers still get the
+  immediate IPC invalidation.
+- **Before the body** (FR-7): on the ingest and hook-API routes `ApiKeyPrecheckMiddleware` validates the key ahead of
+  the inflate and parser middleware; `ApiKeyAuthGuard` reuses its result.
 
 ## Brute-force login delay
 
@@ -357,6 +429,13 @@ issued vs. cooldown), reset-password and change-password lines from
 `AccountDeletionService`. All of them are structured as `key=value` pairs and carry **emails and user ids only** — never
 a password, a password hash, or a reset/confirmation token. Logs land in
 `server/logs/app-YYYY-MM-DD.log` (see `.claude/rules/server.md`).
+
+Account and sign-in security events are one warn line each from `logSecurityEvent()`
+(`server/src/common/security-event-log.ts`, logger context `SecurityEvents`):
+`security event <kind> actor=<id|-> target=<id|-> ip=<ip|-> detail=<json>`, with every email in `detail` masked.
+Kinds: `user_disabled`, `user_enabled`, `email_renamed`, `cognito_provider_refused`, `cognito_subject_mismatch`,
+`idp_binding_cleared`. Nothing is stored in the DB (the `security_events` table of migration 0101 was dropped by
+0102); operators search the app log, e.g. for `security event user_disabled`.
 
 ## Per-mode route gating
 
@@ -513,7 +592,8 @@ sharing the same cooldown as the user-facing resend endpoint.
 ## Cross-mode account identity
 
 `users.email` (unique) is the stable identity key across all six modes — switching `AUTH_MODE` never requires a data
-migration. `users.password_hash` is nullable (`NULL` = no local credentials, used by Mode 1/4 and `cognito-oauth`
+migration. The one addition is `cognito-oauth`'s binding columns `users.idp_issuer` / `users.idp_subject` (migration
+0101; NULL until the account's next Cognito sign-in), which only Cognito sign-in reads and writes. `users.password_hash` is nullable (`NULL` = no local credentials, used by Mode 1/4 and `cognito-oauth`
 auto-provisioned accounts); `users.display_name` (nullable `text`, migration 0100) is written only by Cognito sign-in
 and returned as `display_name` by `generatePublicProfile` (`/auth/me` etc.) and the admin users list — the client
 shows `display_name ?? email`, so every other mode looks unchanged; `AuthService.validateUser()` short-circuits on a null hash rather than crashing. An account created under
@@ -544,7 +624,7 @@ role grant can change what a transparent team exposes.
 | ADLC trainer only | every acknowledged member | yes | **no** (403) |
 | manager only | every acknowledged member | **no** (masked to `null`) | yes |
 | plain member | own sessions only | own only | **no** (403) |
-| non-member reaching in with a `?teamId` | own sessions only | own only | **no** (403) |
+| non-member reaching in with a `?teamId` | nothing — 404, as for an unknown team or repo (FR-6) | — | — |
 
 In a `transparent` team every caller sees every member with prompts and full analytics — raw session
 logs (`GET :repoId/sessions/:sessionId/logs?teamId=`) and the Raw Logs tab included; the
@@ -621,7 +701,7 @@ returns a `TeamScope` (`server/src/logs/team-scope.ts`) whose `visibility` is on
 
 | `visibility` | who resolves to it | `visibleUserIds` | `analyticsAllowed` |
 |---|---|---|---|
-| `own-only` | plain member or non-member in a `restricted` team; every caller in the personal (no `teamId`) view | `[caller]` | `false` in a team, `true` in the personal view |
+| `own-only` | plain member in a `restricted` team (a non-member resolves here too, but every team route refuses it with 404 before data is read); every caller in the personal (no `teamId`) view | `[caller]` | `false` in a team, `true` in the personal view |
 | `team-no-prompts` | `manager` (without the trainer flag) in a `restricted` team | acknowledged members + caller | `true` |
 | `team-with-prompts` | team owner or ADLC trainer in a `restricted` team; everyone in a `transparent` team | acknowledged members + caller (`restricted`); `null` (`transparent`) | owner/manager: `true`; trainer only: `false`; `transparent`: `true` |
 
@@ -640,10 +720,12 @@ returns a `TeamScope` (`server/src/logs/team-scope.ts`) whose `visibility` is on
 `repositories` has one row per `(user_id, repo_url)`, so the same Git repository is a different
 `repositories.id` for every member who uploaded to it. In team context a repository is therefore
 matched by URL, not by id: `resolveRepoIds(repoId, repoUrl, teamId)` expands the requested repository to
-every `repositories` row with the same `repo_url` owned by a member of that team (falling back to the
-requested id alone when none are found). `buildSessionListConditions()` combines that repo condition
-with the row filter `logs.user_id IN (visibleUserIds)`, which it adds only when a `teamId` is present
-and `visibleUserIds` is not `null`.
+the team's rows for that URL owned by current members (next section). There is no fallback to the requested id any
+more: before the 2026-12-04 hardening an empty expansion fell back to `[repoId]`, which let a caller
+read a non-member's repository through their own team (SEC-01). `buildSessionListConditions()`
+combines that repo condition with the row filter
+`logs.user_id IN (visibleUserIds)`, which it adds only when a `teamId` is present and
+`visibleUserIds` is not `null`.
 
 Without a `teamId` only the requested row is used. The row filter is not applied there either: the
 personal view is owner-only (`assertRepoAccess()` admits only the `repositories` row owner), so that
@@ -656,11 +738,43 @@ gate is the whole rule.
   cannot be determined is masked rather than leaked. `first_prompt IS NOT NULL` is the root-session
   discriminator in many queries, so filtering on it would delete whole sessions from a manager's lists
   instead of hiding their text.
-- **List and aggregate routes filter rows; single-session routes 403.** "You see only your own
+- **List and aggregate routes filter rows; single-session routes 404.** "You see only your own
   sessions" is a filtered list, but a request that names one session has no filtered form.
-  `assertSessionVisible(user, scope, sessionRowId)` throws `ForbiddenException` unless the session's
-  uploader is the caller or is in `visibleUserIds`, which also stops an owner or trainer from opening a
-  session of a member who has not acknowledged the disclosure.
+  `assertSessionVisible(user, scope, sessionRowId)` answers 404 `Session not found` (FR-6; it was a
+  403) unless, in a team view, the session tree is linked to one of the team's current-member rows
+  **and** the session's uploader is the caller or is in `visibleUserIds`.
+  That also stops an owner or trainer from opening a session of a member who has not acknowledged the
+  disclosure.
 - **Raw session logs stay owner-only outside the team grants.** The Raw Logs tab and
-  `GET .../sessions/:sessionId/logs` answer 403 to everyone except the session's owner and the
-  team-wide-with-prompts roles described above (no app-admin exception).
+  `GET .../sessions/:sessionId/logs` answer 404 to everyone except the session's owner and the
+  team-wide-with-prompts roles described above (no app-admin exception); a member whose role is
+  too low for a route keeps 403.
+- **Personal harness bodies are owner-only** (FR-23, `logs/harness-viewer-projection.ts`): for a
+  viewer who is not the session owner, the harness snapshot and system context lose the bodies of
+  user / plugin / org-synced skills, commands and workflows, untracked project skills and agents,
+  untracked rules and `CLAUDE.md` files, and the `command` / `args` / `url` of user-scope MCP servers.
+  Names, paths, sizes and hashes stay. It is a read projection over the session view, the parts and
+  the export, so sessions uploaded by old hooks are covered and stored data is unchanged.
+
+## Team repository rows (current members only)
+
+Since `2026-12-04-public-deploy-hardening` (FR-1 … FR-4) a team-context read sees a repository row only
+when **both** of these hold (`logs/team-member-repos.sql.ts`, `teamMemberRepoRowsSelect`):
+
+1. its URL is linked to the team (`team_repositories`);
+2. it is owned by a **current** member (`team_members`) — a member who leaves or is removed stops
+   exposing their rows at once, and in a `transparent` team their sessions disappear with them (FR-2).
+
+There is no per-member consent and no session-time window: every current member's whole history on a
+linked URL is visible to the team under its access mode. (A per-member consent per link — FR-5 — was
+built and then dropped from the task on 2026-12-05; migration 0102 drops its `team_repo_consents`
+table.)
+
+- linking needs data: `POST /api/v1/teams/:teamId/repositories` answers 409 unless a current member
+  owns a `repositories` row with that normalized URL (FR-3); the repository import is the one approved
+  path that links a URL without that check;
+- unlinking (both `DELETE` routes) removes only the link, its team-scoped config and budgets (FR-4);
+  no user's repositories, sessions or logs are deleted.
+
+Every refusal on these paths is the same 404 as an unknown id (FR-6): a team non-member, a repo outside
+the member rows, another user's export/import job, a non-numeric id.

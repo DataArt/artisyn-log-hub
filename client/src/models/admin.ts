@@ -49,6 +49,12 @@ export interface AdminUser {
   passwordLinkSentAt: string | null;
   /** Display name from the identity provider (`cognito-oauth`), else null. Absent from older servers. */
   display_name?: string | null;
+  /** FR-13: when the account was disabled, or null when active. Absent from older servers. */
+  disabledAt?: string | null;
+  /** FR-13: the admin who disabled the account, or null. Absent from older servers. */
+  disabledBy?: { id: number; email: string } | null;
+  /** FR-11: the account is bound to an identity-provider subject (Cognito). Absent from older servers. */
+  idpBound?: boolean;
 }
 
 /** `POST /api/v1/admin/users` (strict-managed only). */

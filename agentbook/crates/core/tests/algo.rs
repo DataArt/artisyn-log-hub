@@ -11,10 +11,12 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value, json};
 
+use agentbook_core::help_text::{HelpLine, Span};
 use agentbook_core::state::{Libc, VarOrigin, VarSetting, VarValue};
 use agentbook_core::{
-    autocrlf, broad_folder, claude_dir, docker_endpoint, equipment, host_exposure, openssh,
-    override_config, paths, ports, sessions, ssh_user, state, variables,
+    autocrlf, broad_folder, claude_dir, customization, docker_endpoint, equipment, help_text,
+    host_exposure, mcp_signin, openssh, override_config, paths, ports, sessions, ssh_host,
+    ssh_user, state, variables,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -268,7 +270,7 @@ fn agentbook_container_paths() {
         }
         "alias" => Ok(json!({"alias": paths::ssh_alias(str_field(input, "id")?)})),
         "link" => Ok(json!({
-            "link": paths::claude_link(str_field(input, "id")?, str_field(input, "folder")?)
+            "link": paths::claude_link(&paths::ssh_alias(str_field(input, "id")?), str_field(input, "folder")?)
         })),
         "wsl" => Ok(json!({
             "path": paths::wsl_path(
@@ -370,6 +372,24 @@ fn agentbook_variables() {
             Ok(json!({"vars": vars}))
         }
         "env-file" => Ok(json!({"text": variables::render_env_file(&pairs(input, "vars")?)})),
+        "needs-value" => Ok(json!({"needs": variables::needs_value(
+            bool_field(input, "set"),
+            opt_str(input, "default"),
+            bool_field(input, "inEnv"),
+        )})),
+        "session-env" => Ok(json!({"text": variables::session_env(
+            &pairs(input, "vars")?,
+            bool_field(input, "omitEmpty"),
+        )})),
+        "summary" => Ok(json!({"text": variables::needed_summary(
+            input["needed"].as_u64().ok_or("needed")? as usize,
+            input["total"].as_u64().ok_or("total")? as usize,
+            input["fromFile"].as_u64().unwrap_or(0) as usize,
+            opt_str(input, "file").unwrap_or("project.env"),
+        )})),
+        "changes-note" => Ok(json!({"text": variables::changes_note(
+            input["sessions"].as_u64().ok_or("sessions")? as usize,
+        )})),
         other => Err(format!("unknown op {other:?}")),
     });
 }
@@ -480,6 +500,7 @@ fn tool_run(v: &Value) -> Result<override_config::ToolRun, String> {
         image: str_field(v, "image")?.into(),
         shared_host_path: str_field(v, "shared")?.into(),
         config_dir: str_field(v, "configDir")?.into(),
+        subfolder: opt_str(v, "subfolder").unwrap_or_default().into(),
         port: v
             .get("port")
             .and_then(Value::as_u64)
@@ -647,6 +668,209 @@ fn agentbook_forward_ports() {
             Ok(()) => json!({"ok": true}),
             Err(e) => json!({"ok": false, "error": e}),
         }),
+        other => Err(format!("unknown op {other:?}")),
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// agentbook-customization
+// ---------------------------------------------------------------------------------------------
+
+/// The text of spans with the markers removed.
+fn plain(spans: &[Span]) -> String {
+    spans
+        .iter()
+        .map(|s| match s {
+            Span::Plain(t) | Span::Strong(t) | Span::Code(t) => t.as_str(),
+        })
+        .collect()
+}
+
+#[test]
+fn agentbook_customization() {
+    run_table("agentbook-customization", |input| match op(input) {
+        "parse" => {
+            let c = customization::parse(str_field(input, "text")?);
+            let variables: Map<String, Value> = c
+                .variables
+                .iter()
+                .map(|(name, v)| {
+                    let link = v.url.as_deref().and_then(customization::https_link);
+                    (
+                        name.clone(),
+                        json!({"help": v.help, "url": v.url, "link": link}),
+                    )
+                })
+                .collect();
+            Ok(json!({
+                "startFolder": c.start_folder,
+                "hostClaudeConfig": c.host_claude_config,
+                "variables": variables,
+                "variableOrder": c.variable_order,
+                "envFile": c.env_file,
+            }))
+        }
+        "help-lines" => {
+            let lines: Vec<Value> = help_text::help_lines(str_field(input, "help")?)
+                .into_iter()
+                .map(|l| match l {
+                    HelpLine::Text(s) => json!({"text": plain(&s)}),
+                    HelpLine::Step { marker, spans } => {
+                        json!({"step": marker, "text": plain(&spans)})
+                    }
+                    HelpLine::Sub(s) => json!({"sub": plain(&s)}),
+                    HelpLine::Caution(s) => json!({"caution": plain(&s)}),
+                    HelpLine::Gap => json!("gap"),
+                })
+                .collect();
+            Ok(json!({"lines": lines}))
+        }
+        "inline" => {
+            let spans: Vec<Value> = help_text::inline_spans(str_field(input, "text")?)
+                .into_iter()
+                .map(|s| match s {
+                    Span::Plain(t) => json!(["plain", t]),
+                    Span::Strong(t) => json!(["strong", t]),
+                    Span::Code(t) => json!(["code", t]),
+                })
+                .collect();
+            Ok(json!({"spans": spans}))
+        }
+        "link-host" => Ok(json!({"host": customization::link_host(str_field(input, "link")?)})),
+        "env-names" => {
+            Ok(json!({"names": customization::env_file_names(str_field(input, "text")?)}))
+        }
+        "env-path" => Ok(json!({"path": customization::env_file_path(
+            str_field(input, "shared")?,
+            str_field(input, "config")?,
+            str_field(input, "envFile")?,
+        )})),
+        "order" => {
+            let names: Vec<String> =
+                serde_json::from_value(input["names"].clone()).map_err(|e| e.to_string())?;
+            let declared: Vec<String> =
+                serde_json::from_value(input["declared"].clone()).map_err(|e| e.to_string())?;
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            Ok(json!({"order": customization::declared_first(&refs, &declared)}))
+        }
+        "holder" => {
+            Ok(json!({"holder": customization::config_holder(str_field(input, "config")?)}))
+        }
+        "question" => Ok(json!({"due": customization::question_due(
+            bool_field(input, "inUse"),
+            bool_field(input, "standard"),
+            bool_field(input, "offered"),
+        )})),
+        "host" => Ok(json!({"path": customization::host_subfolder(
+            str_field(input, "shared")?,
+            str_field(input, "subfolder")?,
+        )})),
+        "start" => {
+            let c = customization::parse(str_field(input, "text")?);
+            let start =
+                customization::derive_start(opt_str(input, "config"), &c, opt_str(input, "claude"));
+            Ok(match start {
+                Some(s) => json!({
+                    "dir": s.dir,
+                    "source": match s.source {
+                        customization::StartSource::Equipment => "equipment",
+                        customization::StartSource::Claude => "claude",
+                    },
+                }),
+                None => json!({"dir": null}),
+            })
+        }
+        other => Err(format!("unknown op {other:?}")),
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// agentbook-mcp-signin
+// ---------------------------------------------------------------------------------------------
+
+fn list_field(v: &Value, key: &str) -> Vec<String> {
+    str_list(v, key)
+}
+
+#[test]
+fn agentbook_mcp_signin() {
+    run_table("agentbook-mcp-signin", |input| match op(input) {
+        "candidates" => Ok(json!({"names": mcp_signin::mcp_candidates(str_field(input, "text")?)})),
+        "cli" => Ok(json!({"cli": mcp_signin::newest_cli(&list_field(input, "entries"))})),
+        "extract" => Ok(json!({"url": mcp_signin::extract_auth_url(str_field(input, "output")?)})),
+        "redirect" => Ok(match mcp_signin::redirect_of(str_field(input, "url")?) {
+            Ok(r) => json!({"redirect": {
+                "host": r.host, "port": r.port, "path": r.path, "state": r.state,
+            }}),
+            Err(e) => json!({"error": e}),
+        }),
+        "callback" => {
+            let redirect = mcp_signin::redirect_of(str_field(input, "auth")?)?;
+            Ok(
+                match mcp_signin::match_callback(str_field(input, "line")?, &redirect) {
+                    mcp_signin::Callback::Match(query) => json!({
+                        "result": "match",
+                        "query": query,
+                        "url": mcp_signin::redirect_url(&redirect, &query),
+                    }),
+                    mcp_signin::Callback::NotFound => json!({"result": "notFound"}),
+                },
+            )
+        }
+        "needing" => {
+            let signed: Vec<(String, u64)> = input
+                .get("signed")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|p| Some((p[0].as_str()?.to_string(), p[1].as_u64()?)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            Ok(json!({"names": mcp_signin::needing_sign_in(
+                &list_field(input, "candidates"),
+                opt_str(input, "cache"),
+                &signed,
+            )}))
+        }
+        "elide" => Ok(json!({"text": mcp_signin::elide_middle(
+            str_field(input, "text")?,
+            input["max"].as_u64().ok_or("max")? as usize,
+        )})),
+        "approval" => {
+            Ok(json!({"awaiting": mcp_signin::awaiting_approval(str_field(input, "output")?)}))
+        }
+        "split-probe" => {
+            let (before, file) = mcp_signin::split_probe(str_field(input, "output")?);
+            Ok(json!({"before": before, "file": file}))
+        }
+        "redact" => Ok(json!({"text": mcp_signin::redact(str_field(input, "text")?)})),
+        "last-lines" => Ok(json!({"text": mcp_signin::last_lines(
+            str_field(input, "text")?,
+            input["count"].as_u64().ok_or("count")? as usize,
+        )})),
+        other => Err(format!("unknown op {other:?}")),
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// agentbook-ssh-host
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn agentbook_ssh_host() {
+    run_table("agentbook-ssh-host", |input| match op(input) {
+        "slug" => Ok(json!({"slug": ssh_host::slug(
+            str_field(input, "text")?,
+            input["max"].as_u64().ok_or("max")? as usize,
+        )})),
+        "alias" => Ok(json!({"alias": ssh_host::friendly_alias(
+            str_field(input, "folder")?,
+            str_field(input, "laptop")?,
+            str_field(input, "id")?,
+            &str_list(input, "taken"),
+        )})),
+        "hosts" => Ok(json!({"hosts": ssh_host::config_hosts(str_field(input, "text")?)})),
         other => Err(format!("unknown op {other:?}")),
     });
 }

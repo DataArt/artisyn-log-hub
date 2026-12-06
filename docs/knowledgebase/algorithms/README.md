@@ -62,6 +62,7 @@ format where the two differ).
 | [login-backoff](login-backoff.md) | `server/src/auth/login-backoff.service.ts`; Work Hub twin `work-hub/server/src/auth/backoff.rs` | jest, `cargo test` |
 | [password-policy](password-policy.md) | `server/src/auth/utils/password-policy.ts`; Work Hub twin `work-hub/server/src/auth/password_policy.rs` | jest, `cargo test` |
 | [auth-startup-config](auth-startup-config.md) | `server/src/auth/config/auth-startup-validation.ts`; Work Hub twin `work-hub/server/src/auth/startup.rs` | jest, `cargo test` |
+| [secure-config-gate](secure-config-gate.md) | `server/src/auth/config/secure-config-gate.ts` (`checkSecureConfig`), `server/src/common/secure-config.ts` (`resolveLimit`, `isSecureMode`); Log Hub only | jest |
 | [local-request-detection](local-request-detection.md) | `server/src/auth/utils/localhost.util.ts`, `container-gateway.util.ts`; Work Hub twin `work-hub/server/src/auth/local_request.rs` | jest, `cargo test` |
 | [workhub-names](workhub-names.md) | `work-hub/server/src/names.rs` (`validate_display_name`, `name_key`, `derive_branch`) | `cargo test` (`work-hub/server/tests/algo.rs`) |
 | [workhub-repo-path](workhub-repo-path.md) | `work-hub/server/src/repo_path.rs` (`normalize`) | `cargo test` (`work-hub/server/tests/algo.rs`) |
@@ -75,6 +76,8 @@ format where the two differ).
 | [agentbook-container-paths](agentbook-container-paths.md) | `agentbook/crates/core/src/paths.rs` (`host_basename`, `shared_container_path`, `given_container_paths`, `ssh_alias`, `claude_link`) | `cargo test` (`agentbook/crates/core/tests/algo.rs`) |
 | [agentbook-broad-folder](agentbook-broad-folder.md) | `agentbook/crates/core/src/broad_folder.rs` (`classify`) | `cargo test` (`agentbook/crates/core/tests/algo.rs`) |
 | [agentbook-variables](agentbook-variables.md) | `agentbook/crates/core/src/variables.rs` (`starts_hidden`, `is_valid_name`, `credential_target`, `resolve_container_env_refs`, `resolve`, `render_env_file`) | `cargo test` (`agentbook/crates/core/tests/algo.rs`) |
+| [agentbook-mcp-signin](agentbook-mcp-signin.md) | `agentbook/crates/core/src/mcp_signin.rs` (`mcp_candidates`, `newest_cli`, `extract_auth_url`, `redirect_of`, `match_callback`, `redact`) | `cargo test` (`agentbook/crates/core/tests/algo.rs`) |
+| [agentbook-ssh-host](agentbook-ssh-host.md) | `agentbook/crates/core/src/ssh_host.rs` (`slug`, `friendly_alias`, `config_hosts`) | `cargo test` (`agentbook/crates/core/tests/algo.rs`) |
 | [agentbook-ssh-user](agentbook-ssh-user.md) | `agentbook/crates/core/src/ssh_user.rs` (`resolve`) | `cargo test` (`agentbook/crates/core/tests/algo.rs`) |
 | [agentbook-equipment](agentbook-equipment.md) | `agentbook/crates/core/src/equipment.rs` (`config_hash`, `equipment_state`, `clears_ccd_cli`) | `cargo test` (`agentbook/crates/core/tests/algo.rs`) |
 | [agentbook-host-exposure](agentbook-host-exposure.md) | `agentbook/crates/core/src/host_exposure.rs` (`detect`) | `cargo test` (`agentbook/crates/core/tests/algo.rs`) |

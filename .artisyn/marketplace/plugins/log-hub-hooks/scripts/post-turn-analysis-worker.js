@@ -2017,7 +2017,7 @@ async function main() {
     process.exit(0);
   }
 
-  const config = loadConfig(cwd);
+  const config = loadConfig(cwd, { sessionId });
   const serverUrl = (config.serverUrl || '').trim().replace(/\/$/, '');
   const apiKey = (config.apiKey || '').trim();
   if (!serverUrl || !apiKey) {

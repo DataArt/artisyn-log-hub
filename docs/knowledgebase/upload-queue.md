@@ -1,12 +1,12 @@
 ---
 type: "Architecture Guide"
 title: "Upload Queue (async log ingest, chunked upload, worker stats)"
-description: "How POST /api/v2/logs stages uploads and a cluster-safe scheduler ingests them: queue lifecycle and statuses, chunked upload and reassembly, malformed-line tolerance, coalescing, hash skip, ordering guard, content hash, failure feedback and transcript re-extraction, append rows (POST /api/v2/logs/append, start_line, upload-full), the admin Upload Queue tab and its worker statistics, and the hook-side upload order and unchanged-file skip."
+description: "How POST /api/v2/logs stages uploads and a cluster-safe scheduler ingests them: request-path guards (key before body, bounded inflate, metadata 400s, per-user contained staging paths), queue lifecycle and statuses (lost lease counts as an attempt, quarantine), chunked upload and reassembly, malformed-line tolerance, coalescing, hash skip, ordering guard, content hash, failure feedback and transcript re-extraction, append rows (POST /api/v2/logs/append, start_line, upload-full), the admin Upload Queue tab and its worker statistics, and the hook-side upload order and unchanged-file skip."
 tags:
   - server
   - hooks
   - upload
-generated: { by: "claude-code", at: "2026-11-24T20:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-04T20:00:00+04:00" }
 ---
 
 # Upload Queue
@@ -41,11 +41,12 @@ unlinks named files, and the admin disk-usage figure sizes only `logs/`. A new s
 
 ## Queue lifecycle
 
-1. **Stage.** `saveRawUpload()` writes the body to `<UPLOAD_QUEUE_DIR>/<epochMs>-<uuid>.raw`
+1. **Stage.** `saveRawUpload()` writes the body to `<UPLOAD_QUEUE_DIR>/u<userId>/<epochMs>-<uuid>.raw`
    (`UPLOAD_QUEUE_DIR` defaults to `upload-queue`, resolved against the process CWD and created
-   lazily) and inserts a `pending` `upload_queue` row. The epoch prefix keeps files in received
-   order; the UUID keeps them unique within one millisecond. A staging write failure is logged and
-   answered with `500`, and no row is inserted.
+   lazily; one subfolder per uploading user) and inserts a `pending` `upload_queue` row. The epoch
+   prefix keeps files in received order; the UUID keeps them unique within one millisecond. A
+   staging write failure is logged and answered with `500`, and no row is inserted; a failed row
+   insert unlinks the file it just staged.
 2. **Answer.** The `201` response carries `{ warnings: string[] }` — one message per `failed` row of
    the calling user, plus each `rejected_foreign_session` row exactly once
    (`getPendingWarnings`). The hook turns a non-empty list into its `broken-upload-file`
@@ -82,9 +83,13 @@ unlinks named files, and the admin disk-usage figure sizes only `logs/`. A new s
    session owned by another user is marked `rejected_foreign_session` instead, and its file is
    deleted.
 6. **Recover.** A `processing` row whose `updated_at` is older than
-   `UPLOAD_QUEUE_LEASE_TIMEOUT_MS` (default 3 min) goes back to `pending`. This runs at bootstrap and
-   at the start of every tick, and only touches lapsed leases, so a row another worker is still
-   processing is never disturbed.
+   `UPLOAD_QUEUE_LEASE_TIMEOUT_MS` (default 3 min) goes back to `pending` with `attempts + 1`
+   (`reclaimExpiredLeases`): a lost lease counts as an attempt (FR-10). A row that reaches
+   `UPLOAD_QUEUE_MAX_ATTEMPTS` this way is **quarantined** instead — `status = 'failed'`,
+   `error_kind = 'file'`, `error_message = 'quarantined: lease lost N times'`, one error log line —
+   so a body that keeps killing or stalling its worker is never claimed again (no new column or
+   status: `attempts` is the retry budget). This runs at bootstrap and at the start of every tick,
+   and only touches lapsed leases, so a row another worker is still processing is never disturbed.
 
 A tick-level DB error is logged and swallowed, and the next tick retries. On shutdown the
 scheduler stops the interval and awaits the in-flight tick before the DB pool closes.
@@ -122,6 +127,35 @@ reverse proxies, which the hook cannot detect — see [hook-api-versioning.md](h
 
 The hook can also gzip a request body (`uploadFileMaybeCompressed`); the server's gzip sniffer
 decompresses it before staging.
+
+## Request-path guards (2026-12-04 hardening)
+
+What runs before a body reaches staging, in order (`app.module.ts`; contract table in
+[hook-api-versioning.md](hook-api-versioning.md) § "Ingest contract enforced by the server"):
+
+1. **Key before body** (FR-7): `ApiKeyPrecheckMiddleware` validates `X-API-Key` before any inflate
+   or parser middleware. A missing or bad key gets 401 (or 429 + `Retry-After` for a source over
+   `API_KEY_FAIL_LIMIT` failed attempts per 10 min), body discarded unread (no `Connection: close`: closing the socket
+   mid-upload resets it and the client sees ECONNRESET instead of the 401). Session
+   and passport middleware do not run on these routes.
+2. **Encoding** (FR-8): a `Content-Encoding` other than `gzip` / `identity` / absent → 415.
+3. **Bounded inflate** (FR-8, `logs/gzip-sniff.middleware.ts`, `common/logs-body-limit.ts`): a
+   `createGunzip` stream with a running byte count replaces `gunzipSync`. Over `LOGS_MAX_BODY_MB`
+   inflated (default 2500, public 128) → 413; over `LOGS_MAX_GZIP_RATIO` (default 100) once past
+   16 MiB inflated → 413. Corrupt gzip stays `400 Malformed gzip request body`. Measured: the
+   highest real ratio was 36.6.
+4. **Metadata** (FR-10, `logs/upload-metadata.ts`): `type` in `artisyn`, `claude`,
+   `claude-subagent`, `claude-otel`, `tool-calls`; `sessionId` matching `^[A-Za-z0-9._:@-]{1,255}$`;
+   `uploadId` a UUID. Each 400 names the field. No released hook sends anything else, so the hook's
+   "unknown 400 ⇒ stop gzip" latch is never hit.
+5. **Contained staging paths** (FR-9, `logs/staging-path.ts`): every staging read, write, list and
+   unlink goes through `resolveStagingPath(stagingDir, userId, name)`, which allows only the staged
+   name alphabet and throws when the result would leave the staging dir. New files go to the
+   per-user `u<userId>/` subfolder; files staged flat by an older server are still read, listed and
+   unlinked through the helper's legacy branch (`userId = null`) until they drain — nothing is moved
+   or rewritten. Chunk files (`<uploadId>.chunk<N>`) and reassembled `<uploadId>.raw` live in the
+   same per-user folder. Staging must never be inside the served `dist/public` (the container's
+   `/app/dist/upload-queue` is outside it).
 
 ## Harness snapshot known-check
 

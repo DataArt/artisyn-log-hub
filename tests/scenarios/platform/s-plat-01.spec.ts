@@ -15,8 +15,10 @@
 //   - server/test/security-headers.e2e-spec.ts (4)
 //   - server/test/app.e2e-spec.ts (1)
 //   - server/src/common/http-exception.filter.spec.ts (4, through step 4)
-import type { APIResponse } from '@playwright/test';
-import { test, expect } from '../fixtures';
+import { request as pwRequest, type APIResponse } from '@playwright/test';
+import * as fs from 'fs';
+import * as path from 'path';
+import { test, expect, loginPastBackoff } from '../fixtures';
 
 // helmet joins CSP directives with ';' and no spaces (server/src/common/security-headers.ts).
 const EXPECTED_CSP =
@@ -32,7 +34,7 @@ function expectSecurityHeaders(res: APIResponse, what: string) {
   expect(h['content-security-policy'], `${what}: CSP`).toBe(EXPECTED_CSP);
 }
 
-test('@S-PLAT-01 health, build version and security headers everywhere @mode-a @mode-c', async ({ api, users }) => {
+test('@S-PLAT-01 health, build version and security headers everywhere @mode-a @mode-c', async ({ api, users, stand }) => {
   await test.step('1. GET /health without a session → 200, status ok, database up', async () => {
     const res = await api.get('/health');
     expect(res.status()).toBe(200);
@@ -113,5 +115,67 @@ test('@S-PLAT-01 health, build version and security headers everywhere @mode-a @
     const health = await api.get('/health', { headers: { Origin: 'https://evil.arrakis.test' } });
     expect(health.status()).toBe(200);
     expect(health.headers()['access-control-allow-origin']).toBeUndefined();
+  });
+  await test.step('7. FR-15: every /api and /health answer — 200, 401, 404 — carries Cache-Control: no-store; the SPA shell and the installer tarball do not need it', async () => {
+    const user = await users.user('user', { label: 'plat01-cache' });
+    const answers: Array<[string, APIResponse]> = [
+      ['GET /health', await api.get('/health')],
+      ['GET /api/v1/auth/config', await api.get('/api/v1/auth/config')],
+      ['GET /api/v1/repositories (401)', await api.get('/api/v1/repositories')],
+      ['GET /api/v1/nonexistent (404)', await api.get('/api/v1/nonexistent')],
+      ['GET /api/v1/repositories (signed in)', await user.api.get('/api/v1/repositories')],
+      ['GET /health/version', await api.get('/health/version')],
+    ];
+    for (const [what, res] of answers) expect(res.headers()['cache-control'], what).toContain('no-store');
+  });
+
+  await test.step('8. FR-35: a Secure request (X-Forwarded-Proto: https behind TRUST_PROXY=loopback) gets the __Host-loghub.sid cookie — Secure, Path=/, no Domain; a planted connect.sid next to it neither takes over the session nor survives', async () => {
+    const victim = await users.user('user', { label: 'plat01-host' });
+    const intruder = await users.user('user', { label: 'plat01-intruder' });
+    const https = { 'X-Forwarded-Proto': 'https' };
+    const ctx = await pwRequest.newContext({ baseURL: stand.url });
+    try {
+      const signIn = stand.authMode === 'none'
+        ? await ctx.post('/api/v1/auth/identify', { headers: https, data: { email: victim.email } })
+        : await loginPastBackoff(ctx, victim.email, victim.password, https);
+      expect(signIn.status()).toBe(200);
+      const setCookie = signIn.headersArray().filter((h) => h.name.toLowerCase() === 'set-cookie').map((h) => h.value);
+      const host = setCookie.find((c) => c.startsWith('__Host-loghub.sid='));
+      expect(host, `Set-Cookie: ${setCookie.join(' | ')}`).toBeTruthy();
+      expect(host!).toMatch(/;\s*Secure/i);
+      expect(host!).toMatch(/;\s*Path=\//i);
+      expect(host!).not.toMatch(/;\s*Domain=/i);
+      expect(setCookie.some((c) => c.startsWith('connect.sid=')), 'no legacy cookie on a Secure request').toBe(false);
+      const hostValue = host!.split(';')[0];
+
+      // The intruder's own (legacy-named) session cookie, as a parent domain could plant it.
+      const intruderCookie = (await intruder.api.storageState()).cookies.find((c) => c.name === 'connect.sid');
+      expect(intruderCookie, 'the intruder holds a connect.sid session').toBeTruthy();
+      const me = await ctx.get('/api/v1/auth/me', {
+        headers: { ...https, Cookie: `connect.sid=${intruderCookie!.value}; ${hostValue}` },
+      });
+      expect(me.status()).toBe(200);
+      expect(((await me.json()) as { id: number }).id, 'the session is the victim’s, not the planted one').toBe(victim.id);
+      const cleared = me.headersArray().filter((h) => h.name.toLowerCase() === 'set-cookie').map((h) => h.value);
+      expect(cleared.some((c) => /^connect\.sid=;/.test(c) || /^connect\.sid=.*Expires=Thu, 01 Jan 1970/i.test(c)), 'the leftover connect.sid is cleared').toBe(true);
+      // Without the Secure signal the plain-http stand keeps issuing connect.sid (unchanged dev behaviour).
+      expect((await api.get('/api/v1/auth/config')).status()).toBe(200);
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  await test.step('9. FR-32: a burst of 300 anonymous 404s adds a bounded number of log lines (aggregated per window), never one per request', async () => {
+    const logFile = path.join(stand.runDir, 'stand.log');
+    test.skip(!stand.runDir || !fs.existsSync(logFile), 'the stand log is written by the runner');
+    const marker = `plat01-burst-${Date.now()}`;
+    const count = () => fs.readFileSync(logFile, 'utf8').split('\n').filter((l) => l.includes(marker)).length;
+    const before = count();
+    for (let i = 0; i < 300; i += 1) {
+      const res = await api.get(`/api/v1/${marker}/${i}`);
+      expect(res.status()).toBe(404);
+    }
+    await new Promise((r) => setTimeout(r, 500));
+    expect(count() - before, 'log lines naming the burst').toBeLessThanOrEqual(5);
   });
 });

@@ -1,13 +1,12 @@
 /**
- * The error state of both OKF tabs: "No access" for a 403, one fixed line for anything else.
+ * The error state of both OKF tabs: "No access" for a 403 or 404 (FR-6), one fixed line for anything else.
  */
-import { ApiError } from '../../../../api';
+import { isNoAccessError } from '../../../../api';
 
 export function OkfLoadError({ error }: { error: Error }) {
-  const text =
-    error instanceof ApiError && error.statusCode === 403
-      ? 'No access'
-      : 'Error — KB usage could not be loaded.';
+  const text = isNoAccessError(error)
+    ? 'No access'
+    : 'Error — KB usage could not be loaded.';
   return (
     <div
       data-testid="okf-error"

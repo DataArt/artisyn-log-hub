@@ -13,6 +13,7 @@ import type {
   SessionLogPart,
   SessionLogPartsManifest,
 } from './dto/session-log-parts.dto';
+import { stripArtisynBodyText } from './harness-viewer-projection';
 import { partCacheCounters } from './part-cache/part-cache-counters';
 import { PartCacheService } from './part-cache/part-cache.service';
 import type { TreeLogRowMeta } from './session-tree-logs-meta';
@@ -29,16 +30,26 @@ export function partRev(meta: TreeLogRowMeta): string {
   return meta.bodyRev ?? `u${meta.updatedAtMicros}`;
 }
 
-/** DD-12: the part's strong ETag. */
-export function partETag(meta: TreeLogRowMeta): string {
-  return `"${partRev(meta)}"`;
+/**
+ * FR-23: the ETag suffix of an artisyn part served stripped to a viewer who is not the session
+ * owner — a different representation of the same revision, so it never matches the owner's tag.
+ */
+const STRIPPED_ETAG_SUFFIX = '-s';
+
+/** DD-12: the part's strong ETag (`stripped`: the FR-23 non-owner representation). */
+export function partETag(meta: TreeLogRowMeta, stripped = false): string {
+  return `"${partRev(meta)}${stripped ? STRIPPED_ETAG_SUFFIX : ''}"`;
 }
 
 /** True when `If-None-Match` names the part's current ETag (or is `*`). */
-export function partNotModified(req: Request, meta: TreeLogRowMeta): boolean {
+export function partNotModified(
+  req: Request,
+  meta: TreeLogRowMeta,
+  stripped = false,
+): boolean {
   const header = req.headers['if-none-match'];
   if (header === undefined) return false;
-  const etag = partETag(meta);
+  const etag = partETag(meta, stripped);
   const values = (Array.isArray(header) ? header.join(',') : header)
     .split(',')
     .map((v) => v.trim().replace(/^W\//, ''));
@@ -46,12 +57,18 @@ export function partNotModified(req: Request, meta: TreeLogRowMeta): boolean {
 }
 
 /** The headers every part answer carries (200 and 304), mirroring `precompressed-static.ts`. */
-export function setPartHeaders(res: Response, meta: TreeLogRowMeta): void {
+export function setPartHeaders(
+  res: Response,
+  meta: TreeLogRowMeta,
+  stripped = false,
+): void {
   // Set even when identity is served, so a shared cache never cross-serves encodings.
   res.setHeader('Vary', 'Accept-Encoding');
-  res.setHeader('ETag', partETag(meta));
-  // Revalidate every time: the ETag makes the revalidation a cheap 304.
-  res.setHeader('Cache-Control', 'private, no-cache');
+  res.setHeader('ETag', partETag(meta, stripped));
+  // `no-store` like every /api answer (FR-15, common/security-headers.ts): a part is a user's
+  // private data and must never sit in a shared or disk cache. The ETag still lets a caller that
+  // sends If-None-Match get a cheap 304.
+  res.setHeader('Cache-Control', 'no-store');
 }
 
 interface PartBodyRow {
@@ -200,7 +217,12 @@ export class SessionLogPartsService {
     req: Request,
     res: Response,
     meta: TreeLogRowMeta,
+    stripped = false,
   ): Promise<void> {
+    if (stripped) {
+      await this.sendStrippedPart(req, res, meta);
+      return;
+    }
     if (this.cache.enabled && meta.bodyRev !== null && meta.gzReady) {
       if (await this.streamFromCache(req, res, meta.logId, meta.bodyRev)) {
         partCacheCounters.hit();
@@ -228,7 +250,7 @@ export class SessionLogPartsService {
 
     res.setHeader('Vary', 'Accept-Encoding');
     res.setHeader('ETag', `"${row.rev}"`);
-    res.setHeader('Cache-Control', 'private, no-cache');
+    res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.status(200);
 
@@ -255,6 +277,47 @@ export class SessionLogPartsService {
     }
 
     if (row.t !== null) await writeChunk(res, row.t);
+    res.end();
+  }
+
+  /**
+   * FR-23: an artisyn part for a viewer who is not the session owner. The body is read as text
+   * (never from the gzip copy or the disk cache, which hold the owner's bytes), the personal
+   * harness bodies are stripped, and the result is sent gzipped when the client accepts it.
+   */
+  private async sendStrippedPart(
+    req: Request,
+    res: Response,
+    meta: TreeLogRowMeta,
+  ): Promise<void> {
+    const result = await this.db.execute(sql`
+      SELECT body::text AS t,
+             COALESCE(body_rev::text,
+                      'u' || ((extract(epoch from updated_at) * 1e6)::bigint)::text) AS rev
+        FROM logs
+       WHERE id = ${meta.logId}
+    `);
+    const row = (
+      result.rows as unknown as { t: string | null; rev: string }[]
+    )[0];
+    if (row === undefined || row.t === null) {
+      throw new NotFoundException('Session log part not found');
+    }
+    const text = stripArtisynBodyText(row.t);
+
+    res.setHeader('Vary', 'Accept-Encoding');
+    res.setHeader('ETag', `"${row.rev}${STRIPPED_ETAG_SUFFIX}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.status(200);
+    if (acceptsGzip(req)) {
+      const gz = zlib.gzipSync(Buffer.from(text, 'utf8'));
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Content-Length', String(gz.length));
+      await writeChunk(res, gz);
+    } else {
+      await writeChunk(res, text);
+    }
     res.end();
   }
 
@@ -310,7 +373,7 @@ export class SessionLogPartsService {
 
       res.setHeader('Vary', 'Accept-Encoding');
       res.setHeader('ETag', `"${bodyRev}"`);
-      res.setHeader('Cache-Control', 'private, no-cache');
+      res.setHeader('Cache-Control', 'no-store');
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.status(200);
 

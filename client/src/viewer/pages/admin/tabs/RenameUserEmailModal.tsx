@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { AdminUser } from '../../../../models/admin';
 import { renameAdminUserEmail } from '../../../api';
 import { useAuthConfig } from '../../../hooks/useAuthConfig';
+import { useAuth } from '../../../context/AuthContext';
 import {
   Dialog,
   DialogContent,
@@ -25,6 +26,7 @@ export function RenameUserEmailModal({ user, onClose, onRenamed }: Props) {
   const [error, setError] = useState('');
   const { data: authConfig } = useAuthConfig();
   const isStrictManaged = authConfig?.mode === 'strict-managed';
+  const { user: currentUser } = useAuth();
 
   const rename = useMutation({
     mutationFn: (email: string) => renameAdminUserEmail(user.id, email),
@@ -41,7 +43,17 @@ export function RenameUserEmailModal({ user, onClose, onRenamed }: Props) {
   function handleRename(e: React.FormEvent) {
     e.preventDefault();
     setError('');
-    if (newEmail.trim()) rename.mutate(newEmail.trim());
+    const email = newEmail.trim();
+    if (!email) return;
+    // FR-12: the server refuses this too; checked here so the reason shows without a round trip.
+    if (
+      currentUser &&
+      email.toLowerCase() === currentUser.email.toLowerCase()
+    ) {
+      setError('You cannot give another user your own email address');
+      return;
+    }
+    rename.mutate(email);
   }
 
   return (
@@ -85,6 +97,10 @@ export function RenameUserEmailModal({ user, onClose, onRenamed }: Props) {
               <span className="font-medium">Resend link</span> after the rename.
             </p>
           )}
+          <p className="text-xs text-muted-foreground">
+            The user is signed out of every browser, and the rename is logged as
+            a security event.
+          </p>
           {error && <p className="text-xs text-destructive">{error}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>

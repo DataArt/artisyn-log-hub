@@ -53,7 +53,7 @@ command to reproduce it, instead of `ready to use`.
 
 | Flag | Description |
 |---|---|
-| `--server-url <url>` | Writes `serverUrl` into the gitignored `.artisyn/config/log-hub.local.json` at install time (installer `1.0.75`+; a `serverUrl` in the tracked `log-hub.json` is left as is). Trailing slash is stripped automatically. Repointing an install that already has a different `serverUrl` prints a destination-change warning and asks `continue? [Y/n]` (see below). |
+| `--server-url <url>` | Writes `serverUrl` into the gitignored `.artisyn/config/log-hub.local.json` at install time (installer `1.0.75`+; a `serverUrl` already in the tracked `log-hub.json` is never moved or cleared — the local value simply wins; since hook `3.5.0` an https URL also writes `requireHttps: true`). Trailing slash is stripped automatically. Repointing an install that already has a different `serverUrl` prints a destination-change warning and asks `continue? [Y/n]` (see below). |
 | `--api-key <key>` | Writes `apiKey` into `.artisyn/config/log-hub.local.json` at install time (never into the tracked `log-hub.json`). Prints a warning that the key will be visible in shell history. |
 | `--otel-port <n>` | Pins the loopback port of the per-user OTEL receiver (integer `1`–`65535`; anything else exits 1). Since hook `2.30.0` one receiver serves every repo of this OS user, so this rewrites `~/.artisyn/otel/port.json`, the OTEL endpoints in `~/.claude/settings.json`, and the `.claude/settings.local.json` mirror and `otelReceiverPort` of **every** installed repo listed in `~/.artisyn/otel/repos.json`; restart Claude Code afterwards. Use it when another program already holds the port — see [Port allocation](#port-allocation). |
 | `--otel-existing=proxy\|keep\|replace` | What to do when Claude Code already exports OTEL to another collector (in `~/.claude/settings.json` or the process environment) — hook `2.30.0`+, accepted by `install` **and** `upgrade`. Omitted → the choice stored with an unchanged collector config, else a TTY prompt, else `keep`. See [An existing OTEL collector](#an-existing-otel-collector). Any other value exits 1. |
@@ -524,14 +524,35 @@ every update — this is why hook scripts resolve config/output paths from the g
 
 ## Configuration
 
-Config lives in two project-local JSON files, resolved from the **git repo root** — same anchor as
-`.artisyn/ai_work_dir/`:
+Config lives in two project-local JSON files under the **installed project root** (hook `3.5.0`+):
+`ARTISYN_PROJECT_ROOT` when it contains the hook's `cwd` (see below), else the git root of a repo-local install
+(the scripts under `<root>/.artisyn/marketplace/…`), else the git root of `CLAUDE_PROJECT_DIR` (set by Claude Code),
+else the git root of the hook's `cwd`. A nested or cloned repository the session `cd`s into never supplies config.
+Older hooks read the config at the git root of the payload `cwd`.
 
 - `.artisyn/config/log-hub.json` — tracked, non-secret settings shared by every checkout.
-- `.artisyn/config/log-hub.local.json` — gitignored per-developer settings: `apiKey`, `serverUrl` and
-  `otelReceiverPort`. Written by every install (installer `1.0.75`+). Older installers put `serverUrl` and
-  `otelReceiverPort` into `log-hub.json`; that still works, and a `serverUrl` already in the tracked file stays a
-  fallback.
+- `.artisyn/config/log-hub.local.json` — gitignored per-developer settings: `apiKey`, `serverUrl`,
+  `requireHttps` and `otelReceiverPort`. Written by every install (installer `1.0.75`+). Older installers put `serverUrl` and
+  `otelReceiverPort` into `log-hub.json`; that still works — `serverUrl` and `apiKey` may be in either file, the
+  local one wins — and `install` / `upgrade` leave a `serverUrl` already in the tracked file untouched. Only
+  `requireHttps` is read from `log-hub.local.json` alone (a value in the tracked file is ignored).
+
+Hardening checks (hook `3.5.0`+):
+
+- A plain `http://` `serverUrl` to a non-loopback host warns once per session (the installer warns too). With
+  `"requireHttps": true` in `log-hub.local.json` — the installer writes it when the server URL is https, and keeps
+  a value you set — such a URL is refused: the hook treats `serverUrl` as unset and the installer exits 1 before
+  writing anything. Fix: use the https URL, or remove `requireHttps`.
+- A `telemetryDir` that is a UNC path or resolves outside the project root is rejected with a `[warn]` line, and the
+  default `.artisyn/ai_work_dir/telemetry` is used.
+- The model keys must match `^[A-Za-z0-9._:\[\]-]{1,100}$`; anything else falls back to the default with a `[warn]`.
+- A project `.mcp.json` server is probed only when Claude Code itself would start it: approved by
+  `enableAllProjectMcpServers` / `enabledMcpjsonServers` in a settings scope Claude Code honours (managed, user
+  `settings.json`, the project's entry in `~/.claude.json`, `.claude/settings.json`, `.claude/settings.local.json`)
+  and listed in no `disabledMcpjsonServers`. Probes and `claude -p` run without a shell; probes get a minimal
+  environment.
+- Personal skills, commands and workflows (source `user` / `plugin` / `org-synced`), project files git does not
+  track, untracked rules and user-scope MCP servers are uploaded as metadata only (name, path, size, hash).
 
 `log-hub.local.json` overrides `log-hub.json` per top-level key (whole-value replacement, including arrays — no
 merge/concatenation). An explicit `null` in the local file means "absent", falling through to the base file's
@@ -563,9 +584,10 @@ It is read from the hook process's environment (inherited from Claude Code), not
 
 | Key | Default | Type | Description |
 |---|---|---|---|
-| `serverUrl` | `""` | string | Base URL of artisyn-log-hub, and the **only** thing deciding where logs are uploaded — no host is hardcoded anywhere in the hook. Empty → upload skipped. Every upload run records the origin it used as `target=<origin>` in `hook.log`. |
+| `serverUrl` | `""` | string | Either file; the local one wins (new installs write it to `log-hub.local.json`). Base URL of artisyn-log-hub, and the **only** thing deciding where logs are uploaded — no host is hardcoded anywhere in the hook. Empty → upload skipped. Every upload run records the origin it used as `target=<origin>` in `hook.log`. |
 | `apiKey` | _(absent)_ | string | `log-hub.local.json` only. Empty/absent → upload skipped. |
-| `telemetryDir` | `""` | string | Where JSONL event files are written; absolute or relative to repo root. Empty → `<repo-root>/.artisyn/ai_work_dir/telemetry`. |
+| `requireHttps` | _(absent)_ | boolean | `log-hub.local.json` only (hook `3.5.0`+, written by the installer for an https server). `true` refuses a plain `http://` non-loopback `serverUrl`; absent/`false` only warns. |
+| `telemetryDir` | `""` | string | Where JSONL event files are written; relative to the project root, or absolute inside it. A UNC path or a path outside the root is rejected (hook `3.5.0`+). Empty → `<repo-root>/.artisyn/ai_work_dir/telemetry`. |
 | `jsonCompact` | `false` | boolean | `true` writes each record as plain `JSON.stringify` output; `false` adds a space after every `:`/`,`. Either way one record per line. |
 | `sendLogsTimeoutMs` | `10000` | number | HTTP timeout for log upload requests. |
 | `sendLogsOnPromptEnabled` | `true` | boolean | Gates whether each `UserPromptSubmit` also spawns a detached, prompt-triggered background upload of the current session's files (in addition to the normal `Stop`-triggered upload). |

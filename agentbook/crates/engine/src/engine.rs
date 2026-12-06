@@ -219,6 +219,15 @@ impl From<StateError> for EngineError {
 
 pub type EngineResult<T> = Result<T, EngineError>;
 
+/// A folder's file-system facts: missing, devcontainer configs, git repos, the config's block,
+/// the env file's names.
+type FsFacts = (
+    bool,
+    Vec<String>,
+    Vec<crate::repos::RepoView>,
+    agentbook_core::customization::Customization,
+    Option<crate::snapshot::EnvFileView>,
+);
 type CachedDocker = (Docker, DockerEndpoint, Option<Arc<docker::bridge::Bridge>>);
 
 /// The shared engine state every task works with.
@@ -236,8 +245,10 @@ pub(crate) struct Ctx {
     next_action: AtomicU64,
     /// Folders whose `.claude/` question is open, with the choices.
     claude_choices: Mutex<HashMap<String, Vec<String>>>,
+    sub_configs: Mutex<HashMap<String, Vec<String>>>,
     /// The SSH tunnels of the forwarded ports.
     pub(crate) tunnels: crate::tunnels::Tunnels,
+    pub(crate) mcp_auth: crate::mcp_signin::McpAuth,
 }
 
 impl Ctx {
@@ -293,17 +304,19 @@ impl Ctx {
         Ok(())
     }
 
-    /// Re-derives the folder and laptop views from the state, keeping the known Equipment
-    /// results and the poller's run states, session counts and notes.
-    pub fn refresh_views(&self) {
-        let state = self.state();
-        // File-system facts first, outside the snapshot lock.
-        let fs_facts: HashMap<String, (bool, Vec<String>, Vec<crate::repos::RepoView>)> = state
+    /// Each folder's file-system facts: missing, configs, repos, the block and its env file.
+    fn fs_facts(&self, state: &State) -> HashMap<String, FsFacts> {
+        let subs = match self.sub_configs.lock() {
+            Ok(m) => m.clone(),
+            Err(p) => p.into_inner().clone(),
+        };
+        state
             .folders
             .iter()
             .map(|f| {
                 let root = Path::new(&f.path);
-                let configs = lifecycle::devcontainer_configs(root);
+                let mut configs = lifecycle::devcontainer_configs(root);
+                configs.extend(subs.get(&f.id).cloned().unwrap_or_default());
                 // A choice exists with several configs, or with one the folder does not use (a
                 // devcontainer added after the folder was, on the standard Equipment).
                 let configs =
@@ -312,12 +325,56 @@ impl Ctx {
                     } else {
                         Vec::new()
                     };
-                (
-                    f.id.clone(),
-                    (!root.is_dir(), configs, crate::repos::scan(root)),
-                )
+                (f.id.clone(), {
+                    let custom = crate::customization::of_folder(f);
+                    let env_file = crate::customization::env_file_of(f, &custom);
+                    (
+                        !root.is_dir(),
+                        configs,
+                        crate::repos::scan(root),
+                        custom,
+                        env_file,
+                    )
+                })
             })
-            .collect();
+            .collect()
+    }
+
+    /// Per laptop: the start folder's MCP servers that sign in through a browser, and those among
+    /// them Claude Code reports as needing a sign-in.
+    fn mcp_facts(&self, state: &State) -> HashMap<String, (Vec<String>, Vec<String>)> {
+        state
+            .laptops
+            .iter()
+            .filter_map(|l| {
+                let folder = state.folders.iter().find(|f| f.id == l.folder_id)?;
+                let servers = crate::mcp_signin::servers_of(folder);
+                let needing = crate::mcp_signin::needing(self, &servers, &l.id);
+                Some((l.id.clone(), (servers, needing)))
+            })
+            .collect()
+    }
+
+    /// Re-reads one folder's env file names; nothing else is scanned.
+    pub fn refresh_folder_env(&self, folder_id: &str) {
+        let state = self.state();
+        let Some(f) = state.folders.iter().find(|f| f.id == folder_id) else {
+            return;
+        };
+        let env_file = crate::customization::env_file_of(f, &crate::customization::of_folder(f));
+        self.update_snapshot(|s| {
+            if let Some(fv) = s.folders.iter_mut().find(|fv| fv.folder.id == folder_id) {
+                fv.env_file = env_file;
+            }
+        });
+    }
+
+    /// Re-derives the folder and laptop views from the state, keeping the known Equipment
+    /// results and the poller's run states, session counts and notes.
+    pub fn refresh_views(&self) {
+        let state = self.state();
+        // File-system facts first, outside the snapshot lock.
+        let fs_facts = self.fs_facts(&state);
         let missing: HashMap<String, Vec<String>> = state
             .laptops
             .iter()
@@ -326,6 +383,7 @@ impl Ctx {
                 Some((l.id.clone(), lifecycle::missing_sources(f, l)))
             })
             .collect();
+        let mcp = self.mcp_facts(&state);
         let choices = match self.claude_choices.lock() {
             Ok(m) => m.clone(),
             Err(p) => p.into_inner().clone(),
@@ -351,9 +409,18 @@ impl Ctx {
                 .iter()
                 .map(|f| {
                     let equipment = old.get(&f.id).cloned().unwrap_or_default();
-                    let (gone, configs, repos) = fs_facts.get(&f.id).cloned().unwrap_or_default();
+                    let (gone, configs, repos, customization, env_file) =
+                        fs_facts.get(&f.id).cloned().unwrap_or_default();
                     FolderView {
-                        variables: vars::folder_rows(&equipment.defaults, f, &state.laptops),
+                        variables: vars::folder_rows(
+                            &equipment.defaults,
+                            f,
+                            &state.laptops,
+                            env_file.as_ref(),
+                        ),
+                        env_file,
+                        start: crate::customization::start_of(f, &customization),
+                        customization,
                         folder: f.clone(),
                         equipment,
                         missing: gone,
@@ -374,7 +441,11 @@ impl Ctx {
                         .map(|f| {
                             vars::effective(&f.equipment.defaults, &f.folder, Some(l))
                                 .into_iter()
-                                .filter(|v| v.editable && v.needs_value)
+                                .filter(|v| {
+                                    v.editable
+                                        && v.needs_value
+                                        && !f.env_file.as_ref().is_some_and(|e| e.has(&v.name))
+                                })
                                 .map(|v| v.name)
                                 .collect()
                         })
@@ -387,6 +458,8 @@ impl Ctx {
                     let (run, sessions, note, claude_setup_kb) =
                         old_laptops.get(&l.id).cloned().unwrap_or_default();
                     LaptopView {
+                        mcp_servers: mcp.get(&l.id).map(|m| m.0.clone()).unwrap_or_default(),
+                        sign_in_needed: mcp.get(&l.id).map(|m| m.1.clone()).unwrap_or_default(),
                         laptop: l.clone(),
                         equipment: hash.map(|h| {
                             agentbook_core::equipment::equipment_state(
@@ -465,6 +538,15 @@ impl Ctx {
                 l.note = note;
             }
         });
+    }
+
+    /// The devcontainer configs found in a folder's subfolders (scanned at add, locate and start).
+    pub(crate) fn set_sub_configs(&self, folder: &str, configs: Vec<String>) {
+        let mut map = match self.sub_configs.lock() {
+            Ok(m) => m,
+            Err(p) => p.into_inner(),
+        };
+        map.insert(folder.to_string(), configs);
     }
 
     /// Opens (non-empty) or closes (empty) a folder's `.claude/` question.
@@ -609,7 +691,9 @@ impl Engine {
             laptop_locks: Mutex::new(HashMap::new()),
             next_action: AtomicU64::new(1),
             claude_choices: Mutex::new(HashMap::new()),
+            sub_configs: Mutex::new(HashMap::new()),
             tunnels: crate::tunnels::Tunnels::default(),
+            mcp_auth: crate::mcp_signin::McpAuth::default(),
         });
         ctx.refresh_views();
         let engine = Engine {
@@ -623,7 +707,7 @@ impl Engine {
             prerequisites(&ctx).await;
             tokio::spawn(poller::run(ctx.clone()));
             deps::refresh_status(&ctx).await;
-            lifecycle::scan_pending_claude_dirs(&ctx).await;
+            lifecycle::scan_at_start(&ctx).await;
             equipment::check_all(&ctx, None).await;
         });
         Ok(engine)
@@ -776,6 +860,20 @@ impl Engine {
     /// What "Another laptop like this" pre-fills for `laptop`.
     pub fn like_this(&self, laptop: &str) -> Option<LaptopDraft> {
         lifecycle::like_this(&self.ctx.state(), laptop)
+    }
+
+    /// Starts the browser sign-in of one of those servers.
+    pub fn mcp_sign_in(
+        &self,
+        laptop: &str,
+        server: &str,
+    ) -> EngineResult<crate::mcp_signin::McpSignIn> {
+        crate::mcp_signin::begin(&self.ctx, self.runtime.handle(), laptop, server)
+    }
+
+    /// Re-reads one folder's env file names into the snapshot (the Variables dialog opening).
+    pub fn refresh_folder_env(&self, folder: &str) {
+        self.ctx.refresh_folder_env(folder);
     }
 
     /// The latest snapshot.
