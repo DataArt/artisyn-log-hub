@@ -539,7 +539,8 @@ Older hooks read the config at the git root of the payload `cwd`.
 
 Hardening checks (hook `3.5.0`+):
 
-- A plain `http://` `serverUrl` to a non-loopback host warns once per session (the installer warns too). With
+- A plain `http://` `serverUrl` to a non-loopback host is allowed: the installer warns once at install time (hook
+  `3.5.0` also warned on every session; `3.5.1`+ stays quiet, a LAN server is often http only). With
   `"requireHttps": true` in `log-hub.local.json` — the installer writes it when the server URL is https, and keeps
   a value you set — such a URL is refused: the hook treats `serverUrl` as unset and the installer exits 1 before
   writing anything. Fix: use the https URL, or remove `requireHttps`.
@@ -586,7 +587,7 @@ It is read from the hook process's environment (inherited from Claude Code), not
 |---|---|---|---|
 | `serverUrl` | `""` | string | Either file; the local one wins (new installs write it to `log-hub.local.json`). Base URL of artisyn-log-hub, and the **only** thing deciding where logs are uploaded — no host is hardcoded anywhere in the hook. Empty → upload skipped. Every upload run records the origin it used as `target=<origin>` in `hook.log`. |
 | `apiKey` | _(absent)_ | string | `log-hub.local.json` only. Empty/absent → upload skipped. |
-| `requireHttps` | _(absent)_ | boolean | `log-hub.local.json` only (hook `3.5.0`+, written by the installer for an https server). `true` refuses a plain `http://` non-loopback `serverUrl`; absent/`false` only warns. |
+| `requireHttps` | _(absent)_ | boolean | `log-hub.local.json` only (hook `3.5.0`+, written by the installer for an https server). `true` refuses a plain `http://` non-loopback `serverUrl`; absent/`false` allows it (the installer warns once). |
 | `telemetryDir` | `""` | string | Where JSONL event files are written; relative to the project root, or absolute inside it. A UNC path or a path outside the root is rejected (hook `3.5.0`+). Empty → `<repo-root>/.artisyn/ai_work_dir/telemetry`. |
 | `jsonCompact` | `false` | boolean | `true` writes each record as plain `JSON.stringify` output; `false` adds a space after every `:`/`,`. Either way one record per line. |
 | `sendLogsTimeoutMs` | `10000` | number | HTTP timeout for log upload requests. |

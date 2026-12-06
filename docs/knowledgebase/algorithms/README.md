@@ -58,6 +58,7 @@ format where the two differ).
 | [ingest-append](ingest-append.md) | `server/src/logs/ingest-append.ts` (`decideIngestAppend`); caller `LogsService.upsert` (append mode, `UpsertIngestMeta.appendStartLine`) | jest |
 | [hook-upload-skip](hook-upload-skip.md) | hook `upload-skip.js` (`decideUploadSkip`, `canResumePending`, `paramsSha256`), `append-upload.js` (`planAppend`, `stateAfterFull`, `chooseAppendEncoding`); callers `send-logs-hook.js`, `prompt-upload-hook.js`, `upload-logs.js` | `node --test` |
 | [log-retention](log-retention.md) | `server/src/log-retention/log-retention-plan.ts` | jest |
+| [worker-count](worker-count.md) | `server/src/common/instance-count.ts` (`computeInstanceCount`, `parseWorkerOverride`) | jest |
 | [rebuild-load-governor](rebuild-load-governor.md) | `server/src/common/load-governor/rebuild-pace.ts` (`decideRebuildPace`), driven by `rebuild-governor.ts` | jest |
 | [login-backoff](login-backoff.md) | `server/src/auth/login-backoff.service.ts`; Work Hub twin `work-hub/server/src/auth/backoff.rs` | jest, `cargo test` |
 | [password-policy](password-policy.md) | `server/src/auth/utils/password-policy.ts`; Work Hub twin `work-hub/server/src/auth/password_policy.rs` | jest, `cargo test` |

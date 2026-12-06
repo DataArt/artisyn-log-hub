@@ -1,9 +1,8 @@
 import cluster from 'node:cluster';
 import type { Worker } from 'node:cluster';
-import * as os from 'os';
 import type { AppLogger } from '../common/app-logger';
 import {
-  computeInstanceCount,
+  resolveInstanceCount,
   computeWorkerPoolMax,
 } from '../common/instance-count';
 import {
@@ -33,7 +32,7 @@ const CONTEXT = 'ClusterPrimary';
  * `cluster.isWorker`.
  */
 export function runClusterPrimary(logger: AppLogger): void {
-  const instances = computeInstanceCount(os.availableParallelism());
+  const instances = resolveInstanceCount();
   const poolMax = computeWorkerPoolMax(instances);
   const registry = new WorkerSlotRegistry(instances);
 

@@ -40,13 +40,25 @@ export function throwMiddlewareErrors(
   };
 }
 
+/**
+ * body-parser's `entity.parse.failed` carries the JSON parser's own message
+ * (`Expected property name or '}' in JSON at position 1`) — answer a fixed text instead, so
+ * parser internals do not reach the caller.
+ */
+const MALFORMED_JSON_MESSAGE = 'Malformed JSON body';
+
 function toHttpException(err: unknown): unknown {
   if (err instanceof HttpException) return err;
   const status =
     (err as { status?: unknown }).status ??
     (err as { statusCode?: unknown }).statusCode;
   if (typeof status === 'number' && status >= 400 && status < 500) {
-    const message = err instanceof Error ? err.message : 'Request error';
+    const message =
+      (err as { type?: unknown }).type === 'entity.parse.failed'
+        ? MALFORMED_JSON_MESSAGE
+        : err instanceof Error
+          ? err.message
+          : 'Request error';
     return new HttpException(message, status, { cause: err });
   }
   return err;

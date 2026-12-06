@@ -7,7 +7,7 @@ import { monitorEventLoopDelay } from 'perf_hooks';
 import { Pool } from 'pg';
 import type { BuildInfo } from '../common/build-info';
 import { readBuildInfo } from '../common/build-info';
-import { computeInstanceCount } from '../common/instance-count';
+import { resolveInstanceCount } from '../common/instance-count';
 import { workerStatsReporter } from '../cluster/worker-stats-reporter';
 import { PG_POOL } from '../database/database.constants';
 import {
@@ -63,7 +63,7 @@ export class SystemInfoService implements OnModuleDestroy {
 
     return {
       instances: {
-        expected: computeInstanceCount(cpusVisible),
+        expected: resolveInstanceCount(),
         actual: supervisor.processes.length,
       },
       cpus: { visible: cpusVisible, raw: os.cpus().length },

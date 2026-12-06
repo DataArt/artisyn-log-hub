@@ -422,20 +422,17 @@ function loadConfig(cwd, opts = {}) {
     config.telemetryDir = '';
   }
 
-  // FR-20: plain http to a non-loopback host warns, or is refused under `requireHttps`.
+  // FR-20: plain http to a non-loopback host is refused only under `requireHttps`. Without it,
+  // plain http is a deliberate choice (a LAN server is often http only): the installer says so
+  // once at install time, and the hook stays quiet — a warning on every session that the user
+  // cannot clear would teach them to ignore the hook's real warnings.
   config.requireHttps = config.requireHttps === true;
-  if (classifyServerUrl(config.serverUrl) === 'insecure-http') {
+  if (config.requireHttps && classifyServerUrl(config.serverUrl) === 'insecure-http') {
     const urlLabel = localOwnsKey(localResult.data, 'serverUrl') ? LOCAL_CONFIG_LABEL : BASE_CONFIG_LABEL;
-    if (config.requireHttps) {
-      warnOncePerSession(sessionId, 'http-refused',
-        `${urlLabel}: serverUrl ${config.serverUrl} is plain http and requireHttps is set — uploads are ` +
-        'refused. Fix: use an https:// serverUrl, or remove requireHttps from log-hub.local.json', cwd);
-      config.serverUrl = '';
-    } else {
-      warnOncePerSession(sessionId, 'http-insecure',
-        `${urlLabel}: serverUrl ${config.serverUrl} is plain http to a non-loopback host — session logs ` +
-        'and the API key travel unencrypted. Fix: use an https:// serverUrl', cwd);
-    }
+    warnOncePerSession(sessionId, 'http-refused',
+      `${urlLabel}: serverUrl ${config.serverUrl} is plain http and requireHttps is set — uploads are ` +
+      'refused. Fix: use an https:// serverUrl, or remove requireHttps from log-hub.local.json', cwd);
+    config.serverUrl = '';
   }
   return config;
 }

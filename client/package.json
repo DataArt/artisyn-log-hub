@@ -70,7 +70,8 @@
     "lightningcss-win32-x64-msvc": "^1.32.0"
   },
   "overrides": {
-    "postcss-selector-parser": "^6.1.5",
+    "postcss-selector-parser": "^6.1.6",
+    "es-toolkit": "^1.53.1",
     "parse5": "^8.1.1",
     "cross-spawn": "^7.1.2",
     "ws": "^8.23.1"

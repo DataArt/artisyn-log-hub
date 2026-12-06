@@ -729,6 +729,23 @@ export class UploadQueueSchedulerService
         }`,
       );
     }
+    // An older failed upload of the same file is healed by this one: drop it, so its warning
+    // (the hook's broken-upload-file recommendation) clears instead of repeating forever.
+    try {
+      await this.uploadQueueService.deleteHealedFailedRows({
+        id: row.id,
+        userId: row.user_id,
+        sessionId: row.session_id,
+        logType: row.log_type,
+        receivedAt: new Date(row.received_at),
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Failed to delete healed failed upload queue rows after id=${row.id} sessionId=${row.session_id} logType=${row.log_type}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
   }
 
   /**

@@ -288,8 +288,21 @@ test('@S-INGEST-04 a big session over v2 in chunks: retry, foreign parameters, b
     // reaches an old hook through the existing `warnings`).
     const plain = await postLogs(api, key, { sessionId: S, type: 'artisyn' }, artisyn);
     expect(plain.status()).toBe(201);
-    expect(await plain.json()).not.toHaveProperty('failedUploads');
-    await db.query('DELETE FROM upload_queue WHERE id = $1', [failed.rows[0].id]);
+    const warned = (await plain.json()) as { warnings: string[] };
+    expect(warned.warnings.join(' '), 'an old hook still sees the warning').toContain('content-hash-mismatch');
+    // The hook's whole-file re-send lands: the failed row of the same file is healed (deleted),
+    // so the warning — the hook's never-ending "broken-upload-file" recommendation — is gone.
+    const resend = splitOnLines(file2, 2);
+    const idResend = subId('v3-resend');
+    for (const [i, part] of resend.entries()) {
+      const params = { uploadId: idResend, chunkIndex: i, totalChunks: 2, ...(i === 0 ? { totalSize: file2.length, contentSha256: sha256(file2) } : {}) };
+      expect((await chunk(key, params, part)).status()).toBe(201);
+    }
+    await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000, allowFailed: true });
+    const left = await db.query("SELECT id FROM upload_queue WHERE session_id = $1 AND status = 'failed'", [S]);
+    expect(left.rows, 'healed by the re-send').toHaveLength(0);
+    const after = await postLogs(api, key, { sessionId: S, type: 'artisyn' }, artisyn);
+    expect(((await after.json()) as { warnings: string[] }).warnings).toEqual([]);
     await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000 });
   });
 
