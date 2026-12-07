@@ -6,7 +6,8 @@ description: "Team secret aggregates move to a Team › Secrets tab, the repo Se
 
 # 2026-12-08: Secret Audit: One Logical Place per Scope (Team, Repo, Personal Repo)
 
-**Status:** todo
+**Status:** done
+**Archived:** 2026-12-08
 **Priority:** high
 **Type:** bug
 **Module(s):** client, server
