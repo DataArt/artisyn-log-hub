@@ -19,9 +19,10 @@ export type CognitoEmailResult = { email: string } | { refused: string };
 
 /**
  * The account email of a verified Cognito ID token: the claim named by
- * `COGNITO_EMAIL_CLAIM` (default `custom:user.mail`), trimmed and lower-cased.
- * The standard `email` claim is a fallback only when `emailFallback`
- * (`COGNITO_EMAIL_FALLBACK=true`) and the token says `email_verified=true`.
+ * `COGNITO_EMAIL_CLAIM` (default `email`), trimmed and lower-cased.
+ * The standard `email` claim counts only when the token says `email_verified=true` —
+ * whether it is the configured claim or the fallback for a custom one
+ * (`emailFallback`, `COGNITO_EMAIL_FALLBACK=true`).
  * A missing, non-string, empty, malformed or non-ASCII value is refused
  * (sign-in refused with `oauthError=email`).
  * `cognito:username` is never consulted: it is a provider subject, not an email.
@@ -31,6 +32,13 @@ export function extractCognitoEmail(
   emailClaim: string,
   emailFallback: boolean,
 ): CognitoEmailResult {
+  if (
+    emailClaim === 'email' &&
+    claimString(claims, 'email') !== '' &&
+    !isEmailVerified(claims)
+  ) {
+    return { refused: 'ID token email is not verified' };
+  }
   let candidate = claimString(claims, emailClaim);
   if (candidate === '') {
     if (!emailFallback) {
@@ -58,18 +66,18 @@ export function extractCognitoEmail(
 }
 
 /**
- * The display name of a verified Cognito ID token:
- * `custom:user.givenname` + ' ' + `custom:user.surname` (each trimmed, empty
- * parts dropped), else `name`. Empty string when the token carries neither —
- * the caller then keeps whatever name is stored.
+ * The display name of a verified Cognito ID token: the values of `nameClaims`
+ * (`COGNITO_NAME_CLAIMS`, default the standard OIDC `given_name`, `family_name`),
+ * each trimmed, empty ones dropped, joined with ' '; else `name`. Empty string
+ * when the token carries neither — the caller then keeps whatever name is stored.
  */
 export function extractCognitoDisplayName(
   claims: Record<string, unknown>,
+  nameClaims: readonly string[],
 ): string {
-  const parts = [
-    claimString(claims, 'custom:user.givenname'),
-    claimString(claims, 'custom:user.surname'),
-  ].filter(Boolean);
+  const parts = nameClaims
+    .map((claim) => claimString(claims, claim))
+    .filter(Boolean);
   if (parts.length > 0) return parts.join(' ');
   return claimString(claims, 'name');
 }

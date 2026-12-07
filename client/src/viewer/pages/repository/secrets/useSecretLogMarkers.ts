@@ -25,6 +25,25 @@ interface Input {
 /** Wait for the `tu` deep link's turn scroll before scrolling to the marker itself. */
 const AFTER_TURN_SCROLL_MS = 60;
 
+/**
+ * Scroll only the log container so `el` sits at its top or centre. `scrollIntoView` would also
+ * scroll every scrollable ancestor — the page shell included — and shift the whole UI up.
+ */
+function scrollWithin(
+  container: HTMLDivElement,
+  el: Element,
+  align: 'start' | 'center',
+): void {
+  const offset =
+    el.getBoundingClientRect().top - container.getBoundingClientRect().top;
+  const shift =
+    align === 'center'
+      ? offset -
+        (container.clientHeight - el.getBoundingClientRect().height) / 2
+      : offset;
+  container.scrollTop += shift;
+}
+
 function scrollToFinding(
   container: HTMLDivElement | null,
   findingKey: string,
@@ -35,13 +54,14 @@ function scrollToFinding(
     `[data-secret-finding="${CSS.escape(findingKey)}"]`,
   );
   if (marker) {
-    marker.scrollIntoView({ block: 'center' });
+    scrollWithin(container, marker, 'center');
     return;
   }
-  if (turn !== undefined)
-    container
-      .querySelector(`[data-turn-index="${turn}"]`)
-      ?.scrollIntoView({ block: 'start' });
+  const turnEl =
+    turn === undefined
+      ? null
+      : container.querySelector(`[data-turn-index="${turn}"]`);
+  if (turnEl) scrollWithin(container, turnEl, 'start');
 }
 
 /**

@@ -581,6 +581,10 @@ test('@S-SECRETS-01 secret leak audit: findings, linking, OK marks, team views, 
           expect(ids[ids.length - 1], ids.join(',')).toBe('secrets');
         }).toPass({ timeout: 20_000 });
         expect(leakedValues(await page.locator('body').innerText(), [K2]), 'the Secrets tab never shows the value').toEqual([]);
+        // Nothing open any more: Logs still marks the (grey) line, but shows no secret strip.
+        await selectSessionTab(page, 'logs');
+        await expect(page.getByTestId('secret-line-marker').first()).toBeAttached({ timeout: 20_000 });
+        await expect(page.getByTestId('secret-log-strip')).toHaveCount(0);
       } finally {
         await context.close();
       }

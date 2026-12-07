@@ -1,0 +1,236 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1000" viewBox="0 0 1200 1000">
+<title>Data inventory of a Log Hub install</title>
+<desc>Table of every kind of data Log Hub handles: session transcripts, OTEL event records, usage and cost metrics, git and project context, personal file metadata, secret-audit findings, account data, server operational logs, staging and cache files, and session exports. For each: sensitivity (high, medium, low), where it is stored (developer machine, server disk, PostgreSQL, browser), how long it is kept and which setting controls that, and who can see it: the session owner, team members by access mode and role after accepting the disclosure notice, the admin role, and the server operator, who can reach everything at database and disk level.</desc>
+<style>
+  text { font-family: Inter, 'Segoe UI', system-ui, sans-serif; }
+  .t { font-size: 20px; font-weight: 600; fill: #111827; }
+  .h { font-size: 14px; font-weight: 600; fill: #111827; }
+  .s { font-size: 12px; fill: #4b5563; }
+  .hs { font-size: 12px; font-weight: 600; fill: #374151; }
+  .v { font-size: 12px; fill: #111827; text-anchor: middle; }
+  .vn { font-size: 12px; fill: #9ca3af; text-anchor: middle; }
+  .chip { font-size: 11px; font-weight: 600; text-anchor: middle; letter-spacing: 0.4px; }
+  .grid { stroke: #e5e7eb; stroke-width: 1; }
+</style>
+<rect x="0" y="0" width="1200" height="1000" fill="#ffffff"/>
+<text class="t" x="32" y="44">Data inventory: what is stored, where, how long, who can see it</text>
+<text class="s" x="32" y="68">Retention values are server settings with their defaults; every purge is a hard delete. Log Hub does not encrypt data at rest itself.</text>
+<text class="hs" x="32" y="96">Sensitivity:</text>
+<rect x="116" y="82" width="46" height="20" rx="10" fill="#fef2f2" stroke="#dc2626" stroke-width="1"/><text class="chip" x="139" y="96" fill="#dc2626">HIGH</text>
+<text class="s" x="168" y="96">prompts, code, secrets</text>
+<rect x="326.4" y="82" width="61" height="20" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1"/><text class="chip" x="356.9" y="96" fill="#d97706">MEDIUM</text>
+<text class="s" x="393.4" y="96">identifying, describes work</text>
+<rect x="582.8" y="82" width="38.5" height="20" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1"/><text class="chip" x="602.05" y="96" fill="#059669">LOW</text>
+<text class="s" x="627.3" y="96">counts, metadata</text>
+<text class="s" x="752.5" y="96"><tspan font-weight="600" fill="#c2410c">Dev</tspan> developer machine</text>
+<text class="s" x="909.1" y="96"><tspan font-weight="600" fill="#3b4fd8">Disk</tspan> server disk</text>
+<text class="s" x="1034.7" y="96"><tspan font-weight="600" fill="#047857">DB</tspan> PostgreSQL</text>
+<rect x="32" y="114" width="1136" height="44" fill="#f9fafb"/>
+<text class="h" x="44" y="141">Data category</text>
+<text class="h" x="330" y="141">Where it is stored</text>
+<text class="h" x="622" y="141">How long it is kept (setting)</text>
+<text class="h" x="1030" y="132" text-anchor="middle">Who can see it</text>
+<text class="hs" x="926.5" y="151" text-anchor="middle">Owner</text>
+<text class="hs" x="995.5" y="151" text-anchor="middle">Team</text>
+<text class="hs" x="1064.5" y="151" text-anchor="middle">Admin</text>
+<text class="hs" x="1133.5" y="151" text-anchor="middle">Operator</text>
+<line class="grid" x1="892" y1="138" x2="1168" y2="138"/>
+<line x1="32" y1="158" x2="1168" y2="158" stroke="#d1d5db" stroke-width="1"/>
+<rect x="32" y="158" width="4" height="72" fill="#dc2626"/>
+<rect x="46" y="169" width="46" height="20" rx="10" fill="#fef2f2" stroke="#dc2626" stroke-width="1"/><text class="chip" x="69" y="183" fill="#dc2626">HIGH</text>
+<text class="h" x="100" y="183">Session transcripts</text>
+<text class="s" x="46" y="203">Prompts, replies, tool calls and results,</text>
+<text class="s" x="46" y="218">incl. files Claude read, command output.</text>
+<text class="s" x="330" y="183"><tspan font-weight="600" fill="#c2410c">Dev</tspan> ~/.claude/projects (Claude Code's own)</text>
+<text class="s" x="330" y="198"><tspan font-weight="600" fill="#047857">DB</tspan> stored as uploaded, not redacted</text>
+<text class="s" x="330" y="213"><tspan font-weight="600" fill="#4b5563">Browser</tspan> page memory while viewed</text>
+<text class="s" x="622" y="183">SESSION_RETENTION_DAYS (default 30),</text>
+<text class="s" x="622" y="198">from first upload; or deleted by the user</text>
+<text class="s" x="622" y="213"><tspan font-weight="600" fill="#c2410c">Dev</tspan> Claude Code's own cleanup period</text>
+<rect x="906.1" y="183" width="40.8" height="22" rx="11" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1"/>
+<text class="v" x="926.5" y="198">full</text>
+<rect x="965.8" y="183" width="59.4" height="22" rx="11" fill="#f3f4f6" stroke="#d1d5db" stroke-width="1"/>
+<text class="v" x="995.5" y="198">by role</text>
+<text class="vn" x="1064.5" y="198">—</text>
+<rect x="1113.1" y="183" width="40.8" height="22" rx="11" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1"/>
+<text class="v" x="1133.5" y="198">full</text>
+<line class="grid" x1="32" y1="230" x2="1168" y2="230"/>
+<rect x="32" y="230" width="1136" height="72" fill="#fcfcfd"/>
+<rect x="32" y="230" width="4" height="72" fill="#dc2626"/>
+<rect x="46" y="241" width="46" height="20" rx="10" fill="#fef2f2" stroke="#dc2626" stroke-width="1"/><text class="chip" x="69" y="255" fill="#dc2626">HIGH</text>
+<text class="h" x="100" y="255">OTEL event records</text>
+<text class="s" x="46" y="275">Claude Code telemetry incl. tool names</text>
+<text class="s" x="46" y="290">and tool parameters (commands, paths).</text>
+<text class="s" x="330" y="262.5"><tspan font-weight="600" fill="#c2410c">Dev</tspan> .artisyn/ai_work_dir/telemetry/otel/</text>
+<text class="s" x="330" y="277.5"><tspan font-weight="600" fill="#047857">DB</tspan> raw chunks + projected OTEL tables</text>
+<text class="s" x="622" y="255"><tspan font-weight="600" fill="#3b4fd8">Server</tspan> same 30-day session purge</text>
+<text class="s" x="622" y="270"><tspan font-weight="600" fill="#c2410c">Dev</tspan> deleted after upload, else after</text>
+<text class="s" x="622" y="285">otelRetentionDays (hook, default 7 days)</text>
+<rect x="906.1" y="255" width="40.8" height="22" rx="11" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1"/>
+<text class="v" x="926.5" y="270">full</text>
+<rect x="965.8" y="255" width="59.4" height="22" rx="11" fill="#f3f4f6" stroke="#d1d5db" stroke-width="1"/>
+<text class="v" x="995.5" y="270">by role</text>
+<text class="vn" x="1064.5" y="270">—</text>
+<rect x="1113.1" y="255" width="40.8" height="22" rx="11" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1"/>
+<text class="v" x="1133.5" y="270">full</text>
+<line class="grid" x1="32" y1="302" x2="1168" y2="302"/>
+<rect x="32" y="302" width="4" height="72" fill="#059669"/>
+<rect x="46" y="313" width="38.5" height="20" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1"/><text class="chip" x="65.25" y="327" fill="#059669">LOW</text>
+<text class="h" x="92.5" y="327">Usage &amp; cost metrics</text>
+<text class="s" x="46" y="347">Tokens, cost, model, timings, tool and</text>
+<text class="s" x="46" y="362">file counts derived from the above.</text>
+<text class="s" x="330" y="334.5"><tspan font-weight="600" fill="#047857">DB</tspan> per-session stats and cost tables</text>
+<text class="s" x="330" y="349.5"><tspan font-weight="600" fill="#4b5563">Browser</tspan> charts while viewed</text>
+<text class="s" x="622" y="342">Purged with their session (30 days)</text>
+<rect x="906.1" y="327" width="40.8" height="22" rx="11" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1"/>
+<text class="v" x="926.5" y="342">full</text>
+<rect x="965.8" y="327" width="59.4" height="22" rx="11" fill="#f3f4f6" stroke="#d1d5db" stroke-width="1"/>
+<text class="v" x="995.5" y="342">by role</text>
+<rect x="1037.9" y="327" width="53.2" height="22" rx="11" fill="#f3f4f6" stroke="#d1d5db" stroke-width="1"/>
+<text class="v" x="1064.5" y="342">totals</text>
+<rect x="1113.1" y="327" width="40.8" height="22" rx="11" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1"/>
+<text class="v" x="1133.5" y="342">full</text>
+<line class="grid" x1="32" y1="374" x2="1168" y2="374"/>
+<rect x="32" y="374" width="1136" height="72" fill="#fcfcfd"/>
+<rect x="32" y="374" width="4" height="72" fill="#d97706"/>
+<rect x="46" y="385" width="61" height="20" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1"/><text class="chip" x="76.5" y="399" fill="#d97706">MEDIUM</text>
+<text class="h" x="115" y="399">Git &amp; project context</text>
+<text class="s" x="46" y="419">Remote URL, branch, git user.name, paths</text>
+<text class="s" x="46" y="434">(OS user name), hook.log tail.</text>
+<text class="s" x="330" y="399"><tspan font-weight="600" fill="#047857">DB</tspan> sessions, repositories, environment</text>
+<text class="s" x="330" y="414">snapshot (CLAUDE.md, rules, skills, MCP</text>
+<text class="s" x="330" y="429">config with credentials removed)</text>
+<text class="s" x="622" y="399">Purged with their session (30 days)</text>
+<text class="s" x="622" y="414">Repository entry: until its owner or an</text>
+<text class="s" x="622" y="429">admin removes it</text>
+<rect x="906.1" y="399" width="40.8" height="22" rx="11" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1"/>
+<text class="v" x="926.5" y="414">full</text>
+<rect x="965.8" y="399" width="59.4" height="22" rx="11" fill="#f3f4f6" stroke="#d1d5db" stroke-width="1"/>
+<text class="v" x="995.5" y="414">by role</text>
+<rect x="1041" y="399" width="47" height="22" rx="11" fill="#f3f4f6" stroke="#d1d5db" stroke-width="1"/>
+<text class="v" x="1064.5" y="414">repos</text>
+<rect x="1113.1" y="399" width="40.8" height="22" rx="11" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1"/>
+<text class="v" x="1133.5" y="414">full</text>
+<line class="grid" x1="32" y1="446" x2="1168" y2="446"/>
+<rect x="32" y="446" width="4" height="72" fill="#059669"/>
+<rect x="46" y="457" width="38.5" height="20" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1"/><text class="chip" x="65.25" y="471" fill="#059669">LOW</text>
+<text class="h" x="92.5" y="471">Personal file metadata</text>
+<text class="s" x="46" y="491">User/local config files: name, relative</text>
+<text class="s" x="46" y="506">path, size, dates, hash, git status.</text>
+<text class="s" x="330" y="471"><tspan font-weight="600" fill="#047857">DB</tspan> environment snapshot, metadata only;</text>
+<text class="s" x="330" y="486">hook 3.5+ never uploads the content (a</text>
+<text class="s" x="330" y="501">transcript holds any file Claude read)</text>
+<text class="s" x="622" y="478.5">Deleted when no session references</text>
+<text class="s" x="622" y="493.5">the snapshot any more</text>
+<rect x="906.1" y="471" width="40.8" height="22" rx="11" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1"/>
+<text class="v" x="926.5" y="486">full</text>
+<rect x="972" y="471" width="47" height="22" rx="11" fill="#f3f4f6" stroke="#d1d5db" stroke-width="1"/>
+<text class="v" x="995.5" y="486">names</text>
+<text class="vn" x="1064.5" y="486">—</text>
+<rect x="1113.1" y="471" width="40.8" height="22" rx="11" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1"/>
+<text class="v" x="1133.5" y="486">full</text>
+<line class="grid" x1="32" y1="518" x2="1168" y2="518"/>
+<rect x="32" y="518" width="1136" height="72" fill="#fcfcfd"/>
+<rect x="32" y="518" width="4" height="72" fill="#d97706"/>
+<rect x="46" y="529" width="61" height="20" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1"/><text class="chip" x="76.5" y="543" fill="#d97706">MEDIUM</text>
+<text class="h" x="115" y="543">Secret-audit findings</text>
+<text class="s" x="46" y="563">Rule, mask, HMAC fingerprint and safe</text>
+<text class="s" x="46" y="578">context of a secret, never its value.</text>
+<text class="s" x="330" y="550.5"><tspan font-weight="600" fill="#047857">DB</tspan> derived from transcripts in the</text>
+<text class="s" x="330" y="565.5">background; not included in exports</text>
+<text class="s" x="622" y="550.5">Rebuilt on every re-scan; removed with</text>
+<text class="s" x="622" y="565.5">the session (30 days)</text>
+<rect x="906.1" y="543" width="40.8" height="22" rx="11" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1"/>
+<text class="v" x="926.5" y="558">full</text>
+<rect x="968.9" y="543" width="53.2" height="22" rx="11" fill="#f3f4f6" stroke="#d1d5db" stroke-width="1"/>
+<text class="v" x="995.5" y="558">totals</text>
+<text class="vn" x="1064.5" y="558">—</text>
+<rect x="1113.1" y="543" width="40.8" height="22" rx="11" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1"/>
+<text class="v" x="1133.5" y="558">full</text>
+<line class="grid" x1="32" y1="590" x2="1168" y2="590"/>
+<rect x="32" y="590" width="4" height="72" fill="#d97706"/>
+<rect x="46" y="601" width="61" height="20" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1"/><text class="chip" x="76.5" y="615" fill="#d97706">MEDIUM</text>
+<text class="h" x="115" y="615">Account data</text>
+<text class="s" x="46" y="635">Email, display name, role; password and</text>
+<text class="s" x="46" y="650">API keys stored only as hashes.</text>
+<text class="s" x="330" y="615"><tspan font-weight="600" fill="#047857">DB</tspan> users, API key hashes, login sessions</text>
+<text class="s" x="330" y="630"><tspan font-weight="600" fill="#4b5563">Browser</tspan> httpOnly session cookie</text>
+<text class="s" x="330" y="645"><tspan font-weight="600" fill="#c2410c">Dev</tspan> API key in gitignored local config</text>
+<text class="s" x="622" y="615">Until the account is deleted (by the</text>
+<text class="s" x="622" y="630">user or an admin); web login expires</text>
+<text class="s" x="622" y="645">after 1 h idle</text>
+<rect x="906.1" y="615" width="40.8" height="22" rx="11" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1"/>
+<text class="v" x="926.5" y="630">full</text>
+<rect x="972" y="615" width="47" height="22" rx="11" fill="#f3f4f6" stroke="#d1d5db" stroke-width="1"/>
+<text class="v" x="995.5" y="630">email</text>
+<rect x="1041" y="615" width="47" height="22" rx="11" fill="#f3f4f6" stroke="#d1d5db" stroke-width="1"/>
+<text class="v" x="1064.5" y="630">users</text>
+<rect x="1113.1" y="615" width="40.8" height="22" rx="11" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1"/>
+<text class="v" x="1133.5" y="630">full</text>
+<line class="grid" x1="32" y1="662" x2="1168" y2="662"/>
+<rect x="32" y="662" width="1136" height="72" fill="#fcfcfd"/>
+<rect x="32" y="662" width="4" height="72" fill="#d97706"/>
+<rect x="46" y="673" width="61" height="20" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1"/><text class="chip" x="76.5" y="687" fill="#d97706">MEDIUM</text>
+<text class="h" x="115" y="687">Server operational logs</text>
+<text class="s" x="46" y="707">Errors, SQL text (no bound values),</text>
+<text class="s" x="46" y="722">emails, user ids, client IPs.</text>
+<text class="s" x="330" y="694.5"><tspan font-weight="600" fill="#3b4fd8">Disk</tspan> $LOG_HUB_DATA_DIR/logs</text>
+<text class="s" x="330" y="709.5">(app-*.log, sql-*.log)</text>
+<text class="s" x="622" y="687">App logs: LOG_RETENTION_DAYS (5)</text>
+<text class="s" x="622" y="702">SQL logs: SQL_LOG_RETENTION_DAYS (3)</text>
+<text class="s" x="622" y="717">All logs: LOG_RETENTION_MAX_MB (100)</text>
+<text class="vn" x="926.5" y="702">—</text>
+<text class="vn" x="995.5" y="702">—</text>
+<rect x="1044.1" y="687" width="40.8" height="22" rx="11" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1"/>
+<text class="v" x="1064.5" y="702">full</text>
+<rect x="1113.1" y="687" width="40.8" height="22" rx="11" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1"/>
+<text class="v" x="1133.5" y="702">full</text>
+<line class="grid" x1="32" y1="734" x2="1168" y2="734"/>
+<rect x="32" y="734" width="4" height="72" fill="#dc2626"/>
+<rect x="46" y="745" width="46" height="20" rx="10" fill="#fef2f2" stroke="#dc2626" stroke-width="1"/><text class="chip" x="69" y="759" fill="#dc2626">HIGH</text>
+<text class="h" x="100" y="759">Staging &amp; cache files</text>
+<text class="s" x="46" y="779">Raw uploads waiting for ingest; cached</text>
+<text class="s" x="46" y="794">gzip copies of transcript parts.</text>
+<text class="s" x="330" y="759"><tspan font-weight="600" fill="#3b4fd8">Disk</tspan> upload-queue/ (staged uploads)</text>
+<text class="s" x="330" y="774"><tspan font-weight="600" fill="#3b4fd8">Disk</tspan> upload-queue/part-cache/</text>
+<text class="s" x="330" y="789"><tspan font-weight="600" fill="#c2410c">Dev</tspan> ~/.artisyn/upload/ jobs (no API key)</text>
+<text class="s" x="622" y="759">Staged: until ingested; failed ones until</text>
+<text class="s" x="622" y="774">an admin clears them. Cache: 14 days</text>
+<text class="s" x="622" y="789">unread, 1 GiB cap (SESSION_PART_CACHE_*)</text>
+<text class="vn" x="926.5" y="774">—</text>
+<text class="vn" x="995.5" y="774">—</text>
+<rect x="1037.9" y="759" width="53.2" height="22" rx="11" fill="#f3f4f6" stroke="#d1d5db" stroke-width="1"/>
+<text class="v" x="1064.5" y="774">failed</text>
+<rect x="1113.1" y="759" width="40.8" height="22" rx="11" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1"/>
+<text class="v" x="1133.5" y="774">full</text>
+<line class="grid" x1="32" y1="806" x2="1168" y2="806"/>
+<rect x="32" y="806" width="1136" height="72" fill="#fcfcfd"/>
+<rect x="32" y="806" width="4" height="72" fill="#dc2626"/>
+<rect x="46" y="817" width="46" height="20" rx="10" fill="#fef2f2" stroke="#dc2626" stroke-width="1"/><text class="chip" x="69" y="831" fill="#dc2626">HIGH</text>
+<text class="h" x="100" y="831">Session exports (ZIP)</text>
+<text class="s" x="46" y="851">Full transcripts and session data of</text>
+<text class="s" x="46" y="866">the exported sessions.</text>
+<text class="s" x="330" y="831"><tspan font-weight="600" fill="#3b4fd8">Disk</tspan> export-import/ while the job runs</text>
+<text class="s" x="330" y="846"><tspan font-weight="600" fill="#c2410c">User</tspan> the downloaded ZIP on the</text>
+<text class="s" x="330" y="861">exporter's own machine</text>
+<text class="s" x="622" y="838.5"><tspan font-weight="600" fill="#3b4fd8">Server</tspan> EXPORT_IMPORT_JOB_TTL_MS (30 min)</text>
+<text class="s" x="622" y="853.5">Downloaded ZIP: outside Log Hub control</text>
+<rect x="906.1" y="831" width="40.8" height="22" rx="11" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1"/>
+<text class="v" x="926.5" y="846">full</text>
+<rect x="972" y="831" width="47" height="22" rx="11" fill="#f3f4f6" stroke="#d1d5db" stroke-width="1"/>
+<text class="v" x="995.5" y="846">owner</text>
+<text class="vn" x="1064.5" y="846">—</text>
+<rect x="1106.9" y="831" width="53.2" height="22" rx="11" fill="#f3f4f6" stroke="#d1d5db" stroke-width="1"/>
+<text class="v" x="1133.5" y="846">staged</text>
+<line class="grid" x1="318" y1="114" x2="318" y2="878"/>
+<line class="grid" x1="610" y1="114" x2="610" y2="878"/>
+<line class="grid" x1="892" y1="114" x2="892" y2="878"/>
+<line class="grid" x1="961" y1="138" x2="961" y2="878"/>
+<line class="grid" x1="1030" y1="138" x2="1030" y2="878"/>
+<line class="grid" x1="1099" y1="138" x2="1099" y2="878"/>
+<rect x="32" y="114" width="1136" height="764" fill="none" stroke="#d1d5db" stroke-width="1"/>
+<text class="s" x="32" y="906"><tspan font-weight="600" fill="#111827">Team:</tspan> only members who accepted the disclosure notice. "by role": a transparent team shows all members; a restricted one the team owner, managers (no prompt text) and trainers.</text>
+<text class="s" x="74" y="926">"names": names of personal skills, rules and MCP servers only. "owner": the team owner can export sessions of the team's members. "email": fellow members' emails.</text>
+<text class="s" x="32" y="946"><tspan font-weight="600" fill="#111827">Admin:</tspan> the role grants no session data in the app. "totals": counts, tokens, cost; "repos", "users": lists; "failed": a failed upload's staged file; "full": Error Logs, log archive.</text>
+<text class="s" x="32" y="966"><tspan font-weight="600" fill="#111827">Operator:</tspan> whoever runs the server, PostgreSQL and its backups can read everything at database and disk level; backups follow the operator's own retention.</text>
+</svg>

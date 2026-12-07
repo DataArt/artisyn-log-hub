@@ -69,10 +69,6 @@ RUN mkdir -p dist/public/static \
  && if [ "$OFFICIAL_RELEASE" = "true" ]; then official=true; else official=false; fi \
  && printf '{"branch":"%s","version":"%s","builtAt":"%s","officialRelease":%s}' \
       "$GIT_BRANCH" "$VERSION" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$official" > dist/build.origin.json
-# Amazon RDS CA bundle, for `sslrootcert=/app/certs/rds-global-bundle.pem` in DATABASE_URL. Vendored
-# in the repo (docker/certs/) so the build needs no network; refresh it from
-# https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem when AWS rotates its CAs.
-COPY --chmod=0644 docker/certs/rds-global-bundle.crt /app/certs/rds-global-bundle.pem
 # The container keeps running as root, as in 1.5: switching to a non-root user would leave existing
 # root-owned data dirs unwritable after an upgrade (decided 2026-12-05). A deployment that wants a
 # non-root, read-only container sets `user:` / `read_only:` itself and owns the data dirs to match.

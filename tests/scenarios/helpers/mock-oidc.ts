@@ -32,7 +32,7 @@ export type MockOidcFault = (typeof MOCK_OIDC_FAULTS)[number];
 export const MOCK_POOL_ID = 'eu-scn-1_MockPool';
 
 export interface MockLogin {
-  /** ID-token claims over the defaults, e.g. `{ 'custom:user.mail': 'x@arrakis.test' }`. */
+  /** ID-token claims over the defaults, e.g. `{ 'custom:work_email': 'x@arrakis.test' }`. */
   claims?: Record<string, unknown>;
   fault?: MockOidcFault;
 }
@@ -74,7 +74,7 @@ const TOKEN_TTL_S = 3600;
 /**
  * The `sub` of a login that does not set one: stable per email (like a real pool, where one user
  * keeps one `sub`), so the server's subject binding (FR-11) sees repeated sign-ins of an email as
- * the same identity. Keyed on the trimmed, lower-cased `custom:user.mail`, else `email`; a login
+ * the same identity. Keyed on the trimmed, lower-cased `custom:work_email`, else `email`; a login
  * with neither gets a fresh random subject.
  */
 function defaultSubject(claims: Record<string, unknown> | undefined): string {
@@ -82,7 +82,7 @@ function defaultSubject(claims: Record<string, unknown> | undefined): string {
     const value = claims?.[name];
     return typeof value === 'string' ? value.trim().toLowerCase() : '';
   };
-  const email = pick('custom:user.mail') || pick('email');
+  const email = pick('custom:work_email') || pick('email');
   if (email === '') return randomUUID();
   const hex = createHash('sha256').update(`mock-sub:${email}`).digest('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;

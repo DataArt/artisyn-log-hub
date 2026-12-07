@@ -12,7 +12,8 @@
   Bitbucket repositories is checked in the background (can be turned off, or set by hand).
 - New Secrets tab for the repository (findings, "marked OK", key files) and for each session
   (owner only, right after Summary with a red dot while a leak is open); findings are marked at
-  their line in Logs, and a secret sent to an MCP server shows as a red card.
+  their line in Logs, with a strip above the log while a finding is open, and a secret sent to an
+  MCP server shows as a red card.
 - Per-repository list of secret files (defaults to the project's `permissions.deny` `Read(...)`
   rules), team secret patterns with a test-on-save check, per-team aggregates for transparent
   teams, and a Secret scan status card on Admin › System.

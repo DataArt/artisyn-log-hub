@@ -401,7 +401,8 @@ gates the first deploy.
 
 **RDS**
 
-- `sslmode=verify-full`, with the RDS CA bundle in the image, and `rds.force_ssl=1`.
+- `sslmode=verify-full` and `rds.force_ssl=1`. (2026-12-07: the image ships no CA certificates of
+  its own; the vendored RDS CA bundle was removed.)
 - The app connects with a runtime role that is not the master user. Migrations use a separate role.
 - Multi-AZ, automated backups and point-in-time recovery on, with an agreed retention.
 - Encryption at rest with KMS.

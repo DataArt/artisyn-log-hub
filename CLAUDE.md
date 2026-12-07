@@ -110,6 +110,7 @@ skills and workflows); this table is human documentation and must be kept in syn
 | Server typecheck (tsc) | `npm run typecheck` | `server/` |
 | Server algorithm tests (jest, `*.algo.spec.ts` only, no DB) | `npm run test` | `server/` |
 | Build-script tests (`node --test`) | `npm run test:scripts` | repo root |
+| No company / client / people specifics in shipped content (terms from gitignored `tmp/docs-sensitive-terms.json`) | `npm run scan:shipped` | repo root |
 | Touched scenarios while iterating, on the warm dev stand (not a health check) | `npm run test:scenarios -- --dev --mode <a\|b\|c\|d> --only scenarios --grep "<@S-TAG>"` | repo root |
 | Stop the warm dev stand supervisor | `node scripts/scenarios/dev-stand.mjs --stop` | repo root |
 | Tests typecheck (tsc over `tests/`) | `npm run typecheck:tests` | repo root |

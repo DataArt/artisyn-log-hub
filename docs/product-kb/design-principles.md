@@ -1,11 +1,11 @@
 ---
 type: "Reference"
 title: "Product Design Principles"
-description: "Cross-cutting product rules every feature follows; first one: show, don't limit — non-breaking anti-patterns are surfaced to the user, not silently capped."
-tags: ["principles", "product", "ux", "limits"]
+description: "Cross-cutting product rules every feature follows: show, don't limit — non-breaking anti-patterns are surfaced, not silently capped; observe, don't block — Log Hub never blocks the agent, containment is a sandbox outside it."
+tags: ["principles", "product", "ux", "limits", "sandbox"]
 generated:
   by: "claude-opus-5-5"
-  at: "2026-11-25T12:00:00Z"
+  at: "2026-12-07T13:30:00+04:00"
 ---
 
 # Product Design Principles
@@ -40,3 +40,30 @@ How to apply:
 Example: session tags (task `2026-11-24-otel-session-tags`) — the per-session cap is 500 pairs as a
 runaway guard; a key with many values in one session is flagged as noisy in the session header and
 the pickers, instead of the originally proposed cap of 20.
+
+## 2. Observe, don't block
+
+Log Hub **never blocks, denies or rewrites** what an agent does. The hook only observes: no
+`PreToolUse` deny, no `permissionDecision`, no masking of tool arguments before a call runs. Budgets
+follow the same rule — crossing one sends a notice, never a stop.
+
+Why (owner decision, 2026-12-07): a guard that runs **inside** the agent's own loop is advisory at
+best. It sees the call the agent chose to show it — a script launch, not the commands inside the
+script; `echo … | bash`, an alias, a variable or a generated file all slip past a pattern rule. An
+agent that "wants" to get around it, or simply finds another route to the same goal, will. Real
+containment has to sit **outside** the agent: a sandbox / container, an isolated workspace, scoped
+credentials and least-privilege access, network policy — and Claude Code's own permission system for
+what it can enforce. Log Hub's job is to make what happened visible and analysable, so those outer
+boundaries can be designed and tuned from evidence.
+
+How to apply:
+
+- **Do not add blocking guards to the hook** (deny packs, pre-execution secret masking, "dangerous
+  command" interception), not even opt-in, without an explicit owner decision that revisits this
+  principle.
+- **Detect and report instead.** Risky actions, leaked secrets, destructive commands are found and
+  shown after the fact (e.g. the transcript secret audit), with a pointer to the outer control that
+  would prevent them.
+- **In competitive analysis, a competitor's blocking feature is "out of scope by design", not a
+  gap** (example: Grafana agento11y guards, 2026-12-07).
+- User-facing wording: the site's Questions page, "Does it stop anything?".

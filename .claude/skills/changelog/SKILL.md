@@ -17,6 +17,12 @@ and the text are what release readers see.
 
 Do it **before** the push, so the entry goes into the same push as the change.
 
+Before the push also run `npm run scan:shipped` (repo root) and get zero findings: nothing
+specific to the publishing company, its clients or its people may ship — not in defaults,
+examples, comments, help pages, screenshots or the changelog entry itself. Fix a finding by
+making the text neutral (`MyIdP`, `example.com`, standard OIDC claims); never allowlist a real
+leak. Exit 2 (terms file missing) blocks the push: tell the user.
+
 ## File name
 
 `docs/changelog/<timestamp>-<task-slug>.md`

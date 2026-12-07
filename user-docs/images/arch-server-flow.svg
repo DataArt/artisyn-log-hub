@@ -1,0 +1,173 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="890" viewBox="0 0 1200 890" font-family="Inter, 'Segoe UI', system-ui, sans-serif">
+<title>Inside the Log Hub server: from upload to screen</title>
+<desc>Data flow inside a Log Hub server. The hook uploads to three API-key routes; transcript and OTEL chunk uploads are staged on disk and ingested by queue workers into PostgreSQL, while realtime OTEL batches are written directly. Background jobs derive further rows in the database. The read API applies ownership and team access checks before the web app shows data; it also uses a disposable part cache on disk and stages export and import zips on disk. Server logs are kept on disk and read through the admin API.</desc>
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+<path d="M0 0 L10 5 L0 10 z" fill="#374151"/>
+</marker>
+</defs>
+<rect x="0" y="0" width="1200" height="890" fill="#ffffff"/>
+
+<!-- Title -->
+<text x="32" y="44" font-size="20" font-weight="600" fill="#111827">Inside the Log Hub server: from upload to screen</text>
+<text x="32" y="68" font-size="12" fill="#4b5563">What is stored where on the server host, and which checks stand between the data and a browser</text>
+
+<!-- Zones -->
+<rect x="32" y="88" width="196" height="196" rx="8" fill="#fcfcfd" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="48" y="108" font-size="12" font-weight="600" fill="#6b7280">DEVELOPER MACHINE</text>
+<rect x="32" y="600" width="196" height="190" rx="8" fill="#fcfcfd" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="48" y="620" font-size="12" font-weight="600" fill="#6b7280">USER'S BROWSER</text>
+<rect x="248" y="88" width="920" height="748" rx="8" fill="#fcfcfd" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="264" y="108" font-size="12" font-weight="600" fill="#6b7280">LOG HUB SERVER HOST (CONTAINER + DATA DIRECTORY)</text>
+
+<!-- Hook -->
+<rect x="48" y="124" width="164" height="146" rx="8" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1.5"/>
+<text x="64" y="150" font-size="14" font-weight="600" fill="#111827">Log Hub hook</text>
+<text x="64" y="172" font-size="12" fill="#4b5563">transcripts, OTEL</text>
+<text x="64" y="190" font-size="12" fill="#4b5563">chunks, realtime</text>
+<text x="64" y="208" font-size="12" fill="#4b5563">OTEL batches</text>
+<text x="64" y="236" font-size="12" fill="#4b5563">x-api-key header,</text>
+<text x="64" y="254" font-size="12" fill="#4b5563">HTTP(S)</text>
+
+<!-- Ingest routes -->
+<rect x="268" y="124" width="272" height="146" rx="8" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1.5"/>
+<text x="284" y="150" font-size="14" font-weight="600" fill="#111827">Ingest routes (API key)</text>
+<text x="284" y="172" font-size="12" fill="#4b5563">POST /api/v2/logs</text>
+<text x="284" y="189" font-size="12" fill="#4b5563">POST /api/v2/logs/append</text>
+<text x="284" y="206" font-size="12" fill="#4b5563">POST /api/v2/otel-realtime</text>
+<text x="284" y="226" font-size="12" fill="#4b5563">Key checked before the body is read</text>
+<text x="284" y="243" font-size="12" fill="#4b5563">Caps: logs 2,500 MB inflated, gzip</text>
+<text x="284" y="260" font-size="12" fill="#4b5563">ratio ≤ 100; realtime 1 MiB</text>
+
+<!-- Upload staging (disk) -->
+<rect x="576" y="124" width="232" height="146" rx="8" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5"/>
+<text x="592" y="150" font-size="14" font-weight="600" fill="#111827">Upload staging (disk)</text>
+<text x="592" y="172" font-size="12" fill="#4b5563">upload-queue/u&lt;userId&gt;/</text>
+<text x="592" y="189" font-size="12" fill="#4b5563">&lt;time&gt;-&lt;uuid&gt;.raw, chunks</text>
+<text x="592" y="215" font-size="12" fill="#4b5563">201 answered before parsing</text>
+<text x="592" y="232" font-size="12" fill="#4b5563">file deleted after ingest</text>
+
+<!-- Ingest workers -->
+<rect x="844" y="124" width="304" height="146" rx="8" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1.5"/>
+<text x="860" y="150" font-size="14" font-weight="600" fill="#111827">Ingest workers (upload queue)</text>
+<text x="860" y="172" font-size="12" fill="#4b5563">claim oldest row (SKIP LOCKED, lease)</text>
+<text x="860" y="189" font-size="12" fill="#4b5563">parse NDJSON, store the log body</text>
+<text x="860" y="206" font-size="12" fill="#4b5563">extract session stats in the same tx</text>
+<text x="860" y="223" font-size="12" fill="#4b5563">mark rows for the background jobs</text>
+<text x="860" y="240" font-size="12" fill="#4b5563">retry transient errors, then fail</text>
+<text x="860" y="257" font-size="12" fill="#4b5563">runs in every cluster worker</text>
+
+<!-- PostgreSQL cylinder -->
+<path d="M480 334 L480 538 A170 18 0 0 0 820 538 L820 334" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5"/>
+<ellipse cx="650" cy="334" rx="170" ry="18" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5"/>
+<text x="500" y="378" font-size="14" font-weight="600" fill="#111827">PostgreSQL</text>
+<text x="500" y="398" font-size="12" fill="#4b5563">source of truth for all application data</text>
+<text x="500" y="420" font-size="12" fill="#4b5563">logs: raw transcript bodies (+ gzip copy)</text>
+<text x="500" y="438" font-size="12" fill="#4b5563">session_stats and other derived facts</text>
+<text x="500" y="456" font-size="12" fill="#4b5563">logs_otel chunks, otel_* calls and spans</text>
+<text x="500" y="474" font-size="12" fill="#4b5563">upload_queue rows, export/import jobs</text>
+<text x="500" y="492" font-size="12" fill="#4b5563">budgets, secret findings (masks only)</text>
+<text x="500" y="510" font-size="12" fill="#4b5563">users, teams, API key hashes, settings</text>
+
+<!-- Background jobs -->
+<rect x="880" y="316" width="268" height="240" rx="8" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1.5"/>
+<text x="896" y="342" font-size="14" font-weight="600" fill="#111827">Background jobs</text>
+<text x="896" y="364" font-size="12" fill="#4b5563">every cluster worker; read the DB,</text>
+<text x="896" y="381" font-size="12" fill="#4b5563">write derived rows, never block upload</text>
+<text x="896" y="405" font-size="12" fill="#4b5563">• OTEL projection</text>
+<text x="896" y="424" font-size="12" fill="#4b5563">• transcript re-extract, tool usage</text>
+<text x="896" y="443" font-size="12" fill="#4b5563">• secret scan (stores masks only)</text>
+<text x="896" y="462" font-size="12" fill="#4b5563">• budget threshold checks</text>
+<text x="896" y="481" font-size="12" fill="#4b5563">• retention purge (default 30 days)</text>
+<text x="896" y="500" font-size="12" fill="#4b5563">• part-cache sweep, job cleanup</text>
+<text x="896" y="519" font-size="12" fill="#4b5563">• stale chunk and queue cleanup</text>
+
+<!-- Read API -->
+<rect x="268" y="600" width="280" height="190" rx="8" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1.5"/>
+<text x="284" y="626" font-size="14" font-weight="600" fill="#111827">Read API (session cookie)</text>
+<text x="284" y="646" font-size="12" fill="#4b5563">/api/v1/* routes, same origin</text>
+<text x="284" y="668" font-size="12" fill="#4b5563">own repositories and sessions</text>
+<text x="284" y="686" font-size="12" fill="#4b5563">team view: current members' rows,</text>
+<text x="284" y="704" font-size="12" fill="#4b5563">filtered by the team's access mode</text>
+<text x="284" y="722" font-size="12" fill="#4b5563">raw conversation: owner only</text>
+<text x="284" y="740" font-size="12" fill="#4b5563">(narrow team-owner exceptions)</text>
+<text x="284" y="758" font-size="12" fill="#4b5563">admin role: no session-data access</text>
+<text x="284" y="776" font-size="12" fill="#4b5563">not yours = same 404 as unknown</text>
+
+<!-- Part cache -->
+<rect x="588" y="600" width="220" height="96" rx="8" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5"/>
+<text x="604" y="626" font-size="14" font-weight="600" fill="#111827">Part cache (disk)</text>
+<text x="604" y="646" font-size="12" fill="#4b5563">upload-queue/part-cache/</text>
+<text x="604" y="664" font-size="12" fill="#4b5563">gzip copies of viewed parts</text>
+<text x="604" y="682" font-size="12" fill="#4b5563">disposable: 1 GB, 14 days</text>
+
+<!-- Export / import zips -->
+<rect x="588" y="718" width="220" height="98" rx="8" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5"/>
+<text x="604" y="744" font-size="14" font-weight="600" fill="#111827">Export / import (disk)</text>
+<text x="604" y="764" font-size="12" fill="#4b5563">export-import/ staging zips</text>
+<text x="604" y="782" font-size="12" fill="#4b5563">owner or team owner only</text>
+<text x="604" y="800" font-size="12" fill="#4b5563">deleted after the job TTL</text>
+
+<!-- Admin API -->
+<rect x="848" y="600" width="300" height="96" rx="8" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1.5"/>
+<text x="864" y="626" font-size="14" font-weight="600" fill="#111827">Admin API (admin role)</text>
+<text x="864" y="646" font-size="12" fill="#4b5563">upload queue, error logs, system info</text>
+<text x="864" y="664" font-size="12" fill="#4b5563">can download one staged upload file</text>
+<text x="864" y="682" font-size="12" fill="#4b5563">and the server logs archive</text>
+
+<!-- Server logs -->
+<rect x="848" y="718" width="300" height="98" rx="8" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5"/>
+<text x="864" y="744" font-size="14" font-weight="600" fill="#111827">Server logs (disk)</text>
+<text x="864" y="764" font-size="12" fill="#4b5563">logs/app-*.log and sql-*.log</text>
+<text x="864" y="782" font-size="12" fill="#4b5563">may hold fragments of session data</text>
+<text x="864" y="800" font-size="12" fill="#4b5563">5 / 3 days kept, 100 MB cap</text>
+
+<!-- Web app -->
+<rect x="48" y="636" width="164" height="124" rx="8" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1.5"/>
+<text x="64" y="662" font-size="14" font-weight="600" fill="#111827">Log Hub web app</text>
+<text x="64" y="684" font-size="12" fill="#4b5563">React SPA served by</text>
+<text x="64" y="702" font-size="12" fill="#4b5563">the same server</text>
+<text x="64" y="724" font-size="12" fill="#4b5563">httpOnly session</text>
+<text x="64" y="742" font-size="12" fill="#4b5563">cookie</text>
+
+<!-- Arrows -->
+<g stroke="#374151" stroke-width="1.6" fill="none">
+<line x1="212" y1="197" x2="266" y2="197" marker-end="url(#arrow)"/>
+<line x1="540" y1="197" x2="574" y2="197" marker-end="url(#arrow)"/>
+<line x1="520" y1="270" x2="520" y2="320" marker-end="url(#arrow)"/>
+<line x1="808" y1="197" x2="842" y2="197" marker-end="url(#arrow)"/>
+<line x1="900" y1="270" x2="794" y2="321" marker-end="url(#arrow)"/>
+<line x1="822" y1="436" x2="878" y2="436" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+<line x1="520" y1="553" x2="520" y2="598" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+<line x1="550" y1="648" x2="586" y2="648" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+<line x1="550" y1="767" x2="586" y2="767" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+<line x1="214" y1="698" x2="266" y2="698" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+<line x1="998" y1="698" x2="998" y2="716" marker-start="url(#arrow)"/>
+</g>
+<text x="506" y="300" font-size="12" fill="#4b5563" text-anchor="end">realtime OTEL: written directly</text>
+
+<!-- Badges -->
+<g font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">
+<circle cx="240" cy="180" r="11" fill="#3b4fd8"/><text x="240" y="184">1</text>
+<circle cx="558" cy="180" r="11" fill="#3b4fd8"/><text x="558" y="184">2</text>
+<circle cx="536" cy="296" r="11" fill="#3b4fd8"/><text x="536" y="300">3</text>
+<circle cx="826" cy="180" r="11" fill="#3b4fd8"/><text x="826" y="184">4</text>
+<circle cx="860" cy="300" r="11" fill="#3b4fd8"/><text x="860" y="304">5</text>
+<circle cx="850" cy="418" r="11" fill="#3b4fd8"/><text x="850" y="422">6</text>
+<circle cx="538" cy="576" r="11" fill="#3b4fd8"/><text x="538" y="580">7</text>
+<circle cx="568" cy="630" r="11" fill="#3b4fd8"/><text x="568" y="634">8</text>
+<circle cx="568" cy="749" r="11" fill="#3b4fd8"/><text x="568" y="753">9</text>
+<circle cx="240" cy="680" r="11" fill="#3b4fd8"/><text x="240" y="684">10</text>
+<circle cx="1016" cy="707" r="11" fill="#3b4fd8"/><text x="1016" y="711">11</text>
+</g>
+
+<!-- Key -->
+<rect x="32" y="856" width="18" height="14" rx="3" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1.5"/>
+<text x="58" y="868" font-size="12" fill="#4b5563">Log Hub component</text>
+<rect x="196" y="856" width="18" height="14" rx="3" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5"/>
+<text x="222" y="868" font-size="12" fill="#4b5563">Storage (database or disk)</text>
+<rect x="400" y="856" width="18" height="14" rx="3" fill="none" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="426" y="868" font-size="12" fill="#4b5563">Machine / trust boundary</text>
+<circle cx="606" cy="863" r="9" fill="#3b4fd8"/>
+<text x="622" y="868" font-size="12" fill="#4b5563">Numbered data flow, see the legend below the picture</text>
+</svg>

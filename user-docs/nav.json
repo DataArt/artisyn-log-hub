@@ -152,6 +152,11 @@
         "description": "Who and what you trust when you run Log Hub and install its hook: the server, your API key, the installer, the hook's user rights and the local OTEL receiver."
       },
       {
+        "slug": "deployment-architecture",
+        "title": "Deployment architecture & data flow",
+        "description": "Diagrams for a security review: deployment, every port and outbound call, the developer machine, one session over time, server data flow and who sees what."
+      },
+      {
         "slug": "component-reference",
         "title": "Component reference",
         "downloadable": true,

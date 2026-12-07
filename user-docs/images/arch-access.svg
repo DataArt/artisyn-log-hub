@@ -1,0 +1,187 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="880" viewBox="0 0 1200 880" font-family="Inter, 'Segoe UI', system-ui, sans-serif">
+  <title>Who can see what in Log Hub</title>
+  <desc>Authentication and access control: the hook authenticates with a per-user API key, people in the browser with a server-side session cookie from the sign-in that AUTH_MODE selects. A developer sees their own repositories and sessions; a team member sees teammates' sessions only for current members who accepted the disclosure notice, as the team's access mode and role allow; the admin role manages users and settings and has no session-data bypass; anonymous callers and anyone who is not the owner get 401 or the same 404 as an unknown id. Server operators with direct database, disk and log access are outside the application's access control.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#374151"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1200" height="880" fill="#ffffff"/>
+
+  <!-- Title and legend -->
+  <text x="32" y="44" font-size="20" font-weight="600" fill="#111827">Who can see what: authentication and access control</text>
+  <line x1="640" y1="40" x2="672" y2="40" stroke="#059669" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <text x="680" y="44" font-size="12" fill="#4b5563">allowed</text>
+  <line x1="752" y1="40" x2="784" y2="40" stroke="#dc2626" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <text x="792" y="44" font-size="12" fill="#4b5563">refused (401 / 404)</text>
+  <line x1="928" y1="40" x2="960" y2="40" stroke="#9ca3af" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arrow)"/>
+  <text x="968" y="44" font-size="12" fill="#4b5563">outside the app's control</text>
+
+  <!-- Zones -->
+  <rect x="20" y="80" width="292" height="520" rx="8" fill="none" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="36" y="102" font-size="12" font-weight="600" fill="#6b7280">PEOPLE AND CLIENTS</text>
+  <rect x="336" y="80" width="508" height="520" rx="8" fill="none" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="352" y="102" font-size="12" font-weight="600" fill="#6b7280">LOG HUB SERVER</text>
+  <rect x="868" y="80" width="312" height="520" rx="8" fill="none" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="884" y="102" font-size="12" font-weight="600" fill="#6b7280">DATA ON THE SERVER HOST</text>
+
+  <!-- Actors -->
+  <rect x="36" y="120" width="260" height="70" rx="8" fill="#f9fafb" stroke="#d1d5db" stroke-width="1.5"/>
+  <text x="52" y="144" font-size="14" font-weight="600" fill="#111827">Developer's hook (plugin)</text>
+  <text x="52" y="164" font-size="12" fill="#4b5563">per-user API key in X-API-Key</text>
+  <text x="52" y="180" font-size="12" fill="#4b5563">uploads into own sessions only</text>
+
+  <rect x="36" y="210" width="260" height="70" rx="8" fill="#f9fafb" stroke="#d1d5db" stroke-width="1.5"/>
+  <text x="52" y="234" font-size="14" font-weight="600" fill="#111827">Developer in the browser</text>
+  <text x="52" y="254" font-size="12" fill="#4b5563">session cookie after sign-in</text>
+  <text x="52" y="270" font-size="12" fill="#4b5563">sees own repositories, sessions</text>
+
+  <rect x="36" y="300" width="260" height="90" rx="8" fill="#f9fafb" stroke="#d1d5db" stroke-width="1.5"/>
+  <text x="52" y="324" font-size="14" font-weight="600" fill="#111827">Team member, owner, roles</text>
+  <text x="52" y="344" font-size="12" fill="#4b5563">session cookie after sign-in</text>
+  <text x="52" y="360" font-size="12" fill="#4b5563">sees teammates as the team's</text>
+  <text x="52" y="376" font-size="12" fill="#4b5563">access mode and role allow</text>
+
+  <rect x="36" y="410" width="260" height="70" rx="8" fill="#f9fafb" stroke="#d1d5db" stroke-width="1.5"/>
+  <text x="52" y="434" font-size="14" font-weight="600" fill="#111827">Admin role</text>
+  <text x="52" y="454" font-size="12" fill="#4b5563">session cookie, admin role</text>
+  <text x="52" y="470" font-size="12" fill="#4b5563">manages users and settings</text>
+
+  <rect x="36" y="500" width="260" height="70" rx="8" fill="#f9fafb" stroke="#d1d5db" stroke-width="1.5"/>
+  <text x="52" y="524" font-size="14" font-weight="600" fill="#111827">Anonymous or not the owner</text>
+  <text x="52" y="544" font-size="12" fill="#4b5563">no session, or someone else's id</text>
+  <text x="52" y="560" font-size="12" fill="#4b5563">gets 401 / 404, never data</text>
+
+  <!-- Gates -->
+  <rect x="360" y="120" width="200" height="70" rx="8" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1.5"/>
+  <text x="376" y="144" font-size="14" font-weight="600" fill="#111827">API-key check</text>
+  <text x="376" y="164" font-size="12" fill="#4b5563">hashed key, revocable</text>
+  <text x="376" y="180" font-size="12" fill="#4b5563">caller = the key's owner</text>
+
+  <rect x="360" y="210" width="200" height="374" rx="8" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1.5"/>
+  <text x="376" y="234" font-size="14" font-weight="600" fill="#111827">Session-cookie check</text>
+  <text x="376" y="256" font-size="12" fill="#4b5563">server-side session</text>
+  <text x="376" y="272" font-size="12" fill="#4b5563">1 h rolling cookie</text>
+  <text x="376" y="288" font-size="12" fill="#4b5563">disabled user rejected</text>
+  <text x="376" y="304" font-size="12" fill="#4b5563">no session: 401</text>
+  <text x="376" y="336" font-size="12" fill="#4b5563">The cookie is issued at</text>
+  <text x="376" y="352" font-size="12" fill="#4b5563">sign-in, in the way the</text>
+  <text x="376" y="368" font-size="12" fill="#4b5563">server's AUTH_MODE sets</text>
+  <text x="376" y="384" font-size="12" fill="#4b5563">(panel below).</text>
+
+  <!-- Access checks -->
+  <rect x="610" y="120" width="210" height="70" rx="8" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1.5"/>
+  <text x="626" y="144" font-size="14" font-weight="600" fill="#111827">Hook routes</text>
+  <text x="626" y="164" font-size="12" fill="#4b5563">key owner's data only</text>
+  <text x="626" y="180" font-size="12" fill="#4b5563">other's session: 404</text>
+
+  <rect x="610" y="210" width="210" height="70" rx="8" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1.5"/>
+  <text x="626" y="234" font-size="14" font-weight="600" fill="#111827">Personal view</text>
+  <text x="626" y="254" font-size="12" fill="#4b5563">repository owner only</text>
+  <text x="626" y="270" font-size="12" fill="#4b5563">(any role, admin too)</text>
+
+  <rect x="610" y="296" width="210" height="124" rx="8" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1.5"/>
+  <text x="626" y="320" font-size="14" font-weight="600" fill="#111827">Team view</text>
+  <text x="626" y="340" font-size="12" fill="#4b5563">caller is a team member</text>
+  <text x="626" y="356" font-size="12" fill="#4b5563">current members' rows only</text>
+  <text x="626" y="372" font-size="12" fill="#4b5563">disclosure accepted</text>
+  <text x="626" y="388" font-size="12" fill="#4b5563">access mode + role decide</text>
+  <text x="626" y="404" font-size="12" fill="#4b5563">prompts and analytics</text>
+
+  <rect x="610" y="436" width="210" height="90" rx="8" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1.5"/>
+  <text x="626" y="460" font-size="14" font-weight="600" fill="#111827">Admin panel</text>
+  <text x="626" y="480" font-size="12" fill="#4b5563">users, settings, aggregates</text>
+  <text x="626" y="496" font-size="12" fill="#4b5563">no session-data bypass</text>
+  <text x="626" y="512" font-size="12" fill="#4b5563">debug: staged uploads, logs</text>
+
+  <rect x="610" y="540" width="210" height="44" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.5"/>
+  <text x="626" y="559" font-size="14" font-weight="600" fill="#111827">Not yours: 404</text>
+  <text x="626" y="575" font-size="12" fill="#4b5563">same answer as an unknown id</text>
+
+  <!-- Storage -->
+  <path d="M900 136 V400 A125 14 0 0 0 1150 400 V136 Z" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5"/>
+  <ellipse cx="1025" cy="136" rx="125" ry="14" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5"/>
+  <text x="1025" y="240" font-size="14" font-weight="600" fill="#111827" text-anchor="middle">PostgreSQL</text>
+  <text x="1025" y="262" font-size="12" fill="#4b5563" text-anchor="middle">sessions, prompts, transcripts</text>
+  <text x="1025" y="278" font-size="12" fill="#4b5563" text-anchor="middle">users, teams, API-key hashes</text>
+  <text x="1025" y="294" font-size="12" fill="#4b5563" text-anchor="middle">no per-row access control</text>
+
+  <rect x="900" y="440" width="250" height="90" rx="8" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5"/>
+  <text x="916" y="464" font-size="14" font-weight="600" fill="#111827">Server disk</text>
+  <text x="916" y="484" font-size="12" fill="#4b5563">staged uploads (upload queue)</text>
+  <text x="916" y="500" font-size="12" fill="#4b5563">server and error logs</text>
+  <text x="916" y="516" font-size="12" fill="#4b5563">export / import files</text>
+
+  <!-- Arrows: actors to gates -->
+  <line x1="296" y1="155" x2="358" y2="155" stroke="#059669" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="296" y1="245" x2="358" y2="245" stroke="#059669" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="296" y1="345" x2="358" y2="345" stroke="#059669" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="296" y1="445" x2="358" y2="445" stroke="#059669" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="296" y1="535" x2="358" y2="535" stroke="#dc2626" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <circle cx="324" cy="535" r="9" fill="#ffffff" stroke="#dc2626" stroke-width="1.5"/>
+  <text x="324" y="540" font-size="12" font-weight="700" fill="#dc2626" text-anchor="middle">✕</text>
+
+  <!-- Arrows: gates to checks -->
+  <line x1="560" y1="155" x2="608" y2="155" stroke="#059669" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="560" y1="245" x2="608" y2="245" stroke="#059669" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="560" y1="358" x2="608" y2="358" stroke="#059669" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="560" y1="481" x2="608" y2="481" stroke="#059669" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="560" y1="562" x2="608" y2="562" stroke="#dc2626" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+  <!-- Arrows: checks to storage -->
+  <line x1="820" y1="155" x2="898" y2="155" stroke="#059669" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="820" y1="245" x2="898" y2="245" stroke="#059669" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="820" y1="358" x2="898" y2="358" stroke="#059669" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="820" y1="481" x2="898" y2="481" stroke="#059669" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+  <!-- Operator -->
+  <rect x="884" y="624" width="280" height="90" rx="8" fill="#f9fafb" stroke="#d1d5db" stroke-width="1.5"/>
+  <text x="900" y="648" font-size="14" font-weight="600" fill="#111827">Server operator / DBA</text>
+  <text x="900" y="668" font-size="12" fill="#4b5563">direct database, disk, log access:</text>
+  <text x="900" y="684" font-size="12" fill="#4b5563">can read everything stored</text>
+  <text x="900" y="700" font-size="12" fill="#4b5563">outside the app's access control</text>
+  <line x1="1024" y1="624" x2="1024" y2="533" stroke="#9ca3af" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arrow)"/>
+  <path d="M1166 624 V300 H1153" fill="none" stroke="#9ca3af" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arrow)"/>
+  <text x="900" y="740" font-size="12" fill="#4b5563">Limit it with host, database and</text>
+  <text x="900" y="756" font-size="12" fill="#4b5563">backup access controls.</text>
+
+  <!-- AUTH_MODE panel -->
+  <rect x="20" y="624" width="824" height="236" rx="8" fill="#f9fafb" stroke="#d1d5db" stroke-width="1.5"/>
+  <text x="36" y="648" font-size="12" font-weight="600" fill="#6b7280">AUTH_MODE: HOW A BROWSER SESSION STARTS (ONE MODE PER SERVER)</text>
+  <text x="36" y="674" font-size="12" font-weight="600" fill="#6b7280">Value</text>
+  <text x="200" y="674" font-size="12" font-weight="600" fill="#6b7280">Sign-in</text>
+  <text x="560" y="674" font-size="12" font-weight="600" fill="#6b7280">Suitable for</text>
+  <line x1="36" y1="682" x2="828" y2="682" stroke="#d1d5db" stroke-width="1"/>
+
+  <text x="36" y="702" font-size="12" font-weight="600" fill="#111827">none</text>
+  <text x="200" y="702" font-size="12" fill="#4b5563">email only, no password; local callers only</text>
+  <circle cx="566" cy="698" r="5" fill="#dc2626"/>
+  <text x="578" y="702" font-size="12" fill="#4b5563">one user on own machine, never shared</text>
+
+  <text x="36" y="726" font-size="12" font-weight="600" fill="#111827">password</text>
+  <text x="200" y="726" font-size="12" fill="#4b5563">email + password, self sign-up</text>
+  <circle cx="566" cy="722" r="5" fill="#ea8c2c"/>
+  <text x="578" y="726" font-size="12" fill="#4b5563">small team on a trusted network</text>
+
+  <text x="36" y="750" font-size="12" font-weight="600" fill="#111827">password-confirm</text>
+  <text x="200" y="750" font-size="12" fill="#4b5563">email + password + emailed confirmation</text>
+  <circle cx="566" cy="746" r="5" fill="#059669"/>
+  <text x="578" y="750" font-size="12" fill="#4b5563">production, internet-reachable</text>
+
+  <text x="36" y="774" font-size="12" font-weight="600" fill="#111827">azure-oauth</text>
+  <text x="200" y="774" font-size="12" fill="#4b5563">Microsoft Entra ID, single tenant</text>
+  <circle cx="566" cy="770" r="5" fill="#059669"/>
+  <text x="578" y="774" font-size="12" fill="#4b5563">production, Entra ID organizations</text>
+
+  <text x="36" y="798" font-size="12" font-weight="600" fill="#111827">strict-managed</text>
+  <text x="200" y="798" font-size="12" fill="#4b5563">password; only the admin creates accounts</text>
+  <circle cx="566" cy="794" r="5" fill="#059669"/>
+  <text x="578" y="798" font-size="12" fill="#4b5563">production, admin-controlled access</text>
+
+  <text x="36" y="822" font-size="12" font-weight="600" fill="#111827">cognito-oauth</text>
+  <text x="200" y="822" font-size="12" fill="#4b5563">AWS Cognito (OIDC), optionally federated</text>
+  <circle cx="566" cy="818" r="5" fill="#059669"/>
+  <text x="578" y="822" font-size="12" fill="#4b5563">production, organizations on an AWS Cognito user pool</text>
+
+  <text x="36" y="848" font-size="12" fill="#4b5563">Hook API keys work the same in every mode. Access rules above do not change with the mode.</text>
+</svg>

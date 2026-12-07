@@ -1120,6 +1120,7 @@ const HELP_ARTICLES: Array<[string, string]> = [
   ['authentication-modes', 'Authentication modes'],
   ['server-configuration', 'Server settings'],
   ['trust-model', 'Trust model'],
+  ['deployment-architecture', 'Deployment architecture & data flow'],
   ['how-hook-works', 'How the Telemetry Hook Works'],
   ['data-collection-notice', 'Data Collection Notice'],
   ['secret-audit', 'Secret audit'],

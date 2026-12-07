@@ -21,7 +21,7 @@ import {
  * and its sub-agents are one item (×N). The counts are those of the Secrets tab (open · marked
  * OK). At most about three rows show until "Show all"; a click scrolls to and highlights the
  * marker. Prev / next step through the markers. Owner only — it is rendered only when
- * `useSecretLogMarkers` returned markers.
+ * `useSecretLogMarkers` returned markers, and hidden when no finding is open (all marked OK).
  */
 export function SecretLogStrip({ markers }: { markers: SecretLogMarkers }) {
   const scope = useSessionSecretsScope();
@@ -56,6 +56,9 @@ export function SecretLogStrip({ markers }: { markers: SecretLogMarkers }) {
     const next = (from + delta + groups.length) % groups.length;
     focus(groups[next].finding.findingKey);
   };
+
+  // Nothing open: no strip. Marked-OK findings stay greyed at their lines and on the Secrets tab.
+  if (summary.open === 0) return null;
 
   return (
     <div

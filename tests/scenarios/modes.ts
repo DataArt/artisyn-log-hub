@@ -43,7 +43,7 @@ export const MODES: Readonly<Record<StandMode, ModeSpec>> = {
 };
 
 /** Mode E: the provider label / `identity_provider` the stand configures (COGNITO_IDENTITY_PROVIDER). */
-export const MODE_E_IDENTITY_PROVIDER = 'DataArt';
+export const MODE_E_IDENTITY_PROVIDER = 'MyIdP';
 /** Mode E: ALLOWED_EMAIL_DOMAINS — the scenario domain only, so another domain is refused (AC11). */
 export const MODE_E_ALLOWED_EMAIL_DOMAINS = 'arrakis.test';
 /** Mode E: COGNITO_ALLOWED_PROVIDERS — the configured provider plus a second federated one (FR-34). */
@@ -233,8 +233,10 @@ export function standEnv(input: StandEnvInput): Record<string, string> {
   }
   // Mode E (cognito-oauth): production without SMTP; every COGNITO_* URL points at the stand's mock
   // OIDC provider (loopback http, which startup validation accepts) or back at the stand itself.
-  // ADMIN_CONTACT_EMAIL is the per-run bootstrap admin; COGNITO_SCOPES / COGNITO_EMAIL_CLAIM stay
-  // unset so the defaults (`openid email profile`, `custom:user.mail`) are what the scenarios see.
+  // ADMIN_CONTACT_EMAIL is the per-run bootstrap admin; COGNITO_SCOPES stays unset (default
+  // `openid email profile`). COGNITO_EMAIL_CLAIM names a custom claim, so the scenarios cover a
+  // custom claim winning over `email` and the off-by-default fallback; the default `email` claim
+  // is covered by the cognito-claims algorithm rows.
   if (input.mode === 'e') {
     if (!input.sessionSecret || !/^[0-9a-f]{96}$/.test(input.sessionSecret)) {
       throw new Error('Mode e needs sessionSecret: 48 random bytes as hex');
@@ -254,9 +256,10 @@ export function standEnv(input: StandEnvInput): Record<string, string> {
     env.COGNITO_REDIRECT_URI = `${base}/api/v1/auth/cognito/callback`;
     env.COGNITO_LOGOUT_URI = `${base}/`;
     env.COGNITO_IDENTITY_PROVIDER = MODE_E_IDENTITY_PROVIDER;
+    env.COGNITO_EMAIL_CLAIM = 'custom:work_email';
     // FR-34 (2026-12-04 public-deploy-hardening): only the two federated providers sign in, and
     // Partner may only vouch for partner.test — a Partner user with an arrakis.test address is
-    // refused, while a DataArt user still meets ALLOWED_EMAIL_DOMAINS first (S-AUTH-10 step 12).
+    // refused, while a MyIdP user still meets ALLOWED_EMAIL_DOMAINS first (S-AUTH-10 step 12).
     env.COGNITO_ALLOWED_PROVIDERS = MODE_E_ALLOWED_PROVIDERS.join(',');
     env.COGNITO_PROVIDER_EMAIL_DOMAINS = 'Partner:partner.test';
   }

@@ -100,6 +100,7 @@ article itself holds the details. Keep new lines to one or two sentences.
 * [Upload Error Classify](algorithms/upload-error-classify.md) - Read before touching how ingest errors are classified (`upload-error.ts`)
 * [Secure Config Gate](algorithms/secure-config-gate.md) - Read before touching `REQUIRE_SECURE_CONFIG` (public mode), its startup refusals (`secure-config-gate.ts`) or any hardening limit resolved by `resolveLimit` in `common/secure-config.ts`
 * [Password Policy](algorithms/password-policy.md) - Read before touching `PASSWORD_POLICY` (`any` / `mid` / `long`), its limits and where it is enforced
+* [Cognito Claims](algorithms/cognito-claims.md) - Read before touching which email and display name a Cognito sign-in takes from the ID token (`COGNITO_EMAIL_CLAIM`, `COGNITO_EMAIL_FALLBACK`, `email_verified`)
 * [Secret Detection](algorithms/secret-detection.md) - Read before touching `server/src/secrets/` detection: secretlint preset, Groups 0–3 custom rules, private keys, placeholder filter, most-specific-rule merge, mask / secretId / HMAC fingerprint, transcript line attribution (FR-5 sources, open-call map), key files in git status, team-pattern save check and vm runner, secret-file list
 * [Anthropic Pricing Page Parse](algorithms/anthropic-pricing-parse.md) - Read before touching `parseAnthropicPricing` (model table, web-search price, prompt-length tiers)
 * [Harness Snapshot](algorithms/harness-snapshot.md) - Read before touching the hook's harness catalog build or its `snapshotId` hash
