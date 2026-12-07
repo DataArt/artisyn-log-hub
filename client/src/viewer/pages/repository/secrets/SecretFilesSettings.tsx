@@ -10,6 +10,7 @@ import {
 import type { SecretFilesResponse } from '../../../../models/secrets';
 import { Button } from '../../../ui/button';
 import { ConfirmDialog } from '../../../ui/confirm-dialog';
+import { RepoSecretPatternsSection } from './RepoSecretPatternsSection';
 import { SecretVisibilitySetting } from './SecretVisibilitySetting';
 import { secretQueryKeys, sessionLabelText } from './secret-ui';
 
@@ -84,10 +85,12 @@ function Heading({ data }: { data: SecretFilesResponse }) {
 }
 
 /**
- * Settings › Secret files (FR-12, wireframe `secret-audit-settings.svg`): path patterns whose read
- * is reported as an informational "secret file read". With no saved list the default is the
- * permissions.deny Read(...) rules the hook reported; editing saves an explicit list and "Reset
- * to default" drops it. Saving is for the repository owner (the personal repository view).
+ * Settings › Secrets (tab id `secret-files`; FR-12, wireframe `secret-audit-settings.svg`): the
+ * repository visibility, the path patterns whose read is reported as an informational "secret
+ * file read" (with no saved list the default is the permissions.deny Read(...) rules the hook
+ * reported; editing saves an explicit list and "Reset to default" drops it) and the repository's
+ * own key formats with the team ones that also apply. The repository owner edits all of it from
+ * any view, personal or team (`canEdit` from the server, 2026-12-08 secret-settings-layout).
  */
 export function SecretFilesSettings({ repoId, teamId }: Props) {
   const queryClient = useQueryClient();
@@ -98,7 +101,9 @@ export function SecretFilesSettings({ repoId, teamId }: Props) {
   });
   const [draft, setDraft] = useState<string[] | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
-  const canEdit = teamId === undefined;
+  // The server says whether the caller owns this repository row (personal or team view alike);
+  // an older server without the field keeps the old rule (personal view only).
+  const canEdit = query.data?.canEdit ?? teamId === undefined;
 
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: secretQueryKeys.all });
@@ -207,7 +212,7 @@ export function SecretFilesSettings({ repoId, teamId }: Props) {
             </div>
           ) : (
             <p className="text-xs text-muted-foreground">
-              Managed by the repository owner from their own repository view.
+              Read-only: the repository owner edits this list.
             </p>
           )}
         </>
@@ -280,6 +285,10 @@ export function SecretFilesSettings({ repoId, teamId }: Props) {
         onConfirm={() => reset.mutate()}
         onCancel={() => setConfirmReset(false)}
       />
+
+      <div className="border-t border-border pt-4">
+        <RepoSecretPatternsSection repoId={repoId} teamId={teamId} />
+      </div>
     </div>
   );
 }

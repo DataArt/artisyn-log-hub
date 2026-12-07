@@ -119,7 +119,7 @@ export function parseTeamPatternBody(body: unknown): TeamPatternBody {
  * 400 of a pattern that fails the save check: `{ message, error, results }` (the global
  * exception filter passes `results` through; they carry masks, never values).
  */
-function patternRejected(
+export function patternRejected(
   error: TeamPatternError | 'duplicate-name',
   results: TeamPatternExampleResult[],
 ): BadRequestException {
@@ -130,8 +130,28 @@ function patternRejected(
   });
 }
 
-function patternNotFound(): NotFoundException {
+export function patternNotFound(): NotFoundException {
   return new NotFoundException('Pattern not found');
+}
+
+/** The save check of a team or repository pattern; 400 `{ error, results }` when it fails. */
+export function checkSecretPatternOrThrow(input: TeamPatternBody): void {
+  if (input.regex.length > TEAM_PATTERN_MAX_LENGTH) {
+    throw patternRejected('too-long', []);
+  }
+  const result = validateTeamPattern(input);
+  if (!result.ok) {
+    throw patternRejected(result.error ?? 'example-failed', result.results);
+  }
+}
+
+/** Dry run of the save check: safety check plus every example; saves nothing. */
+export function testSecretPattern(body: unknown): TeamPatternTestResponse {
+  const input = parseTeamPatternBody(body);
+  const result = validateTeamPattern(input);
+  return result.error === undefined
+    ? { ok: result.ok, results: result.results }
+    : { ok: result.ok, error: result.error, results: result.results };
 }
 
 /**
@@ -284,22 +304,12 @@ export class SecretTeamService {
 
   /** Dry run of the save check: safety check plus every example; saves nothing. */
   testPattern(body: unknown): TeamPatternTestResponse {
-    const input = parseTeamPatternBody(body);
-    const result = validateTeamPattern(input);
-    return result.error === undefined
-      ? { ok: result.ok, results: result.results }
-      : { ok: result.ok, error: result.error, results: result.results };
+    return testSecretPattern(body);
   }
 
   /** The save check; 400 `{ error, results }` when it fails. */
   private checkOrThrow(input: TeamPatternBody): void {
-    if (input.regex.length > TEAM_PATTERN_MAX_LENGTH) {
-      throw patternRejected('too-long', []);
-    }
-    const result = validateTeamPattern(input);
-    if (!result.ok) {
-      throw patternRejected(result.error ?? 'example-failed', result.results);
-    }
+    checkSecretPatternOrThrow(input);
   }
 
   private async assertNameFree(

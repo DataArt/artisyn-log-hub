@@ -750,6 +750,13 @@
       "when": 1792627920000,
       "tag": "0106_repo_visibility_retry",
       "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1792627980000,
+      "tag": "0107_repo_secret_patterns",
+      "breakpoints": true
     }
   ]
 }

@@ -263,6 +263,8 @@ export interface SecretFilesResponse {
   fromSession?: SessionLabel;
   hookVersion?: string;
   visibility?: RepoExposure;
+  /** The caller owns the repository: the owner-only writes accept it from any view. */
+  canEdit?: boolean;
 }
 
 export interface SessionSecretFinding extends SecretOccurrence {
@@ -320,6 +322,23 @@ export interface TeamSecretPatternsResponse {
   version: number;
   rescan: { done: number; total: number };
   patterns: TeamSecretPatternRow[];
+}
+
+/** A team pattern that also applies to a repository (read-only there). */
+export interface InheritedTeamPatternRow {
+  teamId: number;
+  teamName: string;
+  name: string;
+  regex: string;
+  severity: string;
+  disabledReason: string | null;
+}
+
+/** `GET /repositories/:id/secret-patterns` (2026-12-08 secret-settings-layout). */
+export interface RepoSecretPatternsResponse {
+  canEdit: boolean;
+  patterns: TeamSecretPatternRow[];
+  teamPatterns: InheritedTeamPatternRow[];
 }
 
 export interface TeamSecretPatternInput {

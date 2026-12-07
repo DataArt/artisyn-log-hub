@@ -17,6 +17,12 @@ export interface ScanConfigInputs {
   teamVersions: readonly (readonly [number, number])[];
   /** Union of the secret-file lists of the transcript's linked repos. */
   secretFileGlobs: readonly string[];
+  /**
+   * Enabled repository patterns of the transcript's linked repos (2026-12-08
+   * secret-settings-layout). Absent or empty leaves the key exactly as before they existed, so
+   * an upgrade re-scans nothing.
+   */
+  repoPatterns?: readonly TeamPatternSpec[];
 }
 
 /**
@@ -28,6 +34,9 @@ export function computeScanConfigKey(inputs: ScanConfigInputs): string {
     .map(([t, v]) => [t, v] as const)
     .sort((a, b) => a[0] - b[0]);
   const globs = [...new Set(inputs.secretFileGlobs)].sort();
+  const repo = [...(inputs.repoPatterns ?? [])]
+    .sort((a, b) => a.id - b.id)
+    .map((p) => [p.id, p.regex, p.severity] as const);
   return createHash('sha256')
     .update(
       JSON.stringify({
@@ -35,6 +44,7 @@ export function computeScanConfigKey(inputs: ScanConfigInputs): string {
         k: inputs.fpKeyId,
         t: teams,
         g: globs,
+        ...(repo.length > 0 ? { r: repo } : {}),
       }),
     )
     .digest('hex');
@@ -44,6 +54,8 @@ export interface TranscriptScanConfig {
   teamVersions: [number, number][];
   teamPatterns: TeamPatternSpec[];
   secretFileGlobs: string[];
+  /** Enabled repository patterns of the linked repos (`scope: 'repo'`). */
+  repoPatterns: TeamPatternSpec[];
 }
 
 const SEVERITIES: readonly string[] = [
@@ -64,6 +76,7 @@ function isSeverity(value: string): value is SecretSeverity {
  * - its repos: the `log_repositories` links of the artisyn log of the session itself or of its
  *   tree's top session;
  * - its secret-file globs: the union of those repos' lists;
+ * - its repository patterns: the enabled patterns of those repos (owner and URL);
  * - its team patterns: the enabled patterns of every team that has one of those repo URLs and
  *   whose current members include the owner.
  */
@@ -95,9 +108,15 @@ export async function loadTranscriptScanConfig(
     for (const p of files.patterns) if (!globs.includes(p)) globs.push(p);
   }
 
+  const repoPatterns = await loadRepoPatterns(db, repoRows);
   const urls = [...new Set(repoRows.map((r) => r.repo_url))];
   if (urls.length === 0) {
-    return { teamVersions: [], teamPatterns: [], secretFileGlobs: globs };
+    return {
+      teamVersions: [],
+      teamPatterns: [],
+      secretFileGlobs: globs,
+      repoPatterns,
+    };
   }
   const teamRows = (
     await db.execute(sql`
@@ -113,7 +132,12 @@ export async function loadTranscriptScanConfig(
     (r) => [Number(r.team_id), Number(r.version)] as [number, number],
   );
   if (teamVersions.length === 0) {
-    return { teamVersions, teamPatterns: [], secretFileGlobs: globs };
+    return {
+      teamVersions,
+      teamPatterns: [],
+      secretFileGlobs: globs,
+      repoPatterns,
+    };
   }
   const teamIds = teamVersions.map(([t]) => t);
   const patternRows = (
@@ -136,5 +160,38 @@ export async function loadTranscriptScanConfig(
     regex: p.regex,
     severity: isSeverity(p.severity) ? p.severity : 'high',
   }));
-  return { teamVersions, teamPatterns, secretFileGlobs: globs };
+  return { teamVersions, teamPatterns, secretFileGlobs: globs, repoPatterns };
+}
+
+/** Enabled `repo_secret_patterns` of the given `(user_id, repo_url)` pairs, by id. */
+async function loadRepoPatterns(
+  db: DrizzleDb,
+  repoRows: readonly { user_id: number | string; repo_url: string }[],
+): Promise<TeamPatternSpec[]> {
+  if (repoRows.length === 0) return [];
+  const pairs = sql.join(
+    repoRows.map((r) => sql`(${Number(r.user_id)}::int, ${r.repo_url}::text)`),
+    sql`, `,
+  );
+  const rows = (
+    await db.execute(sql`
+      SELECT id, name, regex, severity
+        FROM repo_secret_patterns
+       WHERE (user_id, repo_url) IN (${pairs})
+         AND disabled_reason IS NULL
+       ORDER BY id
+    `)
+  ).rows as {
+    id: number | string;
+    name: string;
+    regex: string;
+    severity: string;
+  }[];
+  return rows.map((p) => ({
+    id: Number(p.id),
+    name: p.name,
+    regex: p.regex,
+    severity: isSeverity(p.severity) ? p.severity : 'high',
+    scope: 'repo' as const,
+  }));
 }

@@ -263,6 +263,8 @@ export const WORLD_V1_SECRETS = {
   ),
   patternActive: { id: 1, name: 'Fremen token' },
   patternDisabled: { id: 2, name: 'Sietch code' },
+  /** The owner's repository pattern on Rdesert (no scan state there, so no re-scan on change). */
+  repoPattern: { id: 1, name: 'Spice permit' },
 } as const;
 
 /**
@@ -308,7 +310,11 @@ export const WORLD_V1_REFS: Readonly<Record<string, string | number>> = (() => {
   WORLD_V1_SECRETS.findingKeys.forEach((key, i) => {
     refs[`secrets.key${i + 1}`] = key;
   });
-  for (const name of ['patternActive', 'patternDisabled'] as const) {
+  for (const name of [
+    'patternActive',
+    'patternDisabled',
+    'repoPattern',
+  ] as const) {
     refs[`${name}.id`] = WORLD_V1_SECRETS[name].id;
     refs[`${name}.name`] = WORLD_V1_SECRETS[name].name;
   }
@@ -3654,6 +3660,37 @@ function secretAuditStatements(): WorldStatement[] {
           ['Read(./config/*.properties)'],
           U.owner.id,
           '2026-01-20T12:00:00.000Z',
+        ],
+      ],
+    ),
+  );
+  out.push(
+    insert(
+      'repo_secret_patterns',
+      [
+        'id',
+        'user_id',
+        'repo_url',
+        'name',
+        'regex',
+        'severity',
+        'examples_match',
+        'examples_no_match',
+        'disabled_reason',
+        'updated_at',
+      ],
+      [
+        [
+          X.repoPattern.id,
+          U.owner.id,
+          R.Rdesert.url,
+          X.repoPattern.name,
+          'SPX-[0-9]{8}',
+          'medium',
+          ['permit SPX-20260120'],
+          [],
+          null,
+          '2026-01-20T12:10:00.000Z',
         ],
       ],
     ),

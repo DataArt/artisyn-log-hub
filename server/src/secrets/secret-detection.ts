@@ -244,27 +244,30 @@ export async function detectSecrets(
 
   const perField: RuleHit[][] = fields.map(() => []);
   const teamPerField: RuleHit[][] = fields.map(() => []);
-  // Team patterns (FR-2b): each runs once per call in a time-limited vm; rank with Group 1.
+  // Team and repository patterns (FR-2b): each runs once per call in a time-limited vm; rank
+  // with Group 1. A repository pattern is rule `repo.<id>` and carries no team pattern id.
   for (const pattern of ctx.teamPatterns ?? []) {
+    const isRepo = pattern.scope === 'repo';
     const run = runTeamPattern(
       pattern.regex,
       fields.map((f) => f.text),
     );
     if (run.status === 'time-limit') {
-      ctx.onTeamPatternTimeout?.(pattern.id);
+      if (isRepo) ctx.onRepoPatternTimeout?.(pattern.id);
+      else ctx.onTeamPatternTimeout?.(pattern.id);
       continue;
     }
     if (run.status !== 'ok') continue;
     for (const m of run.matches) {
       teamPerField[m.textIndex].push({
-        ruleId: `team.${pattern.id}`,
+        ruleId: `${isRepo ? 'repo' : 'team'}.${pattern.id}`,
         category: 'team',
         rank: RANK.precise,
         start: m.start,
         end: m.end,
         severityDrop: 0,
         severity: pattern.severity,
-        teamPatternId: pattern.id,
+        ...(isRepo ? {} : { teamPatternId: pattern.id }),
       });
     }
   }

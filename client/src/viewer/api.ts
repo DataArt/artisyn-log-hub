@@ -131,6 +131,7 @@ import type {
   TeamSecretAggregatesResponse,
   TeamSecretPatternInput,
   TeamSecretPatternsResponse,
+  RepoSecretPatternsResponse,
 } from '../models/secrets';
 import {
   tagFiltersToParams,
@@ -3360,6 +3361,66 @@ export async function deleteTeamSecretPattern(
 ): Promise<void> {
   const res = await apiFetch(
     `/api/v1/teams/${teamId}/secret-patterns/${patternId}`,
+    { method: 'DELETE' },
+  );
+  if (!res.ok) throw await readApiError(res);
+}
+
+/**
+ * Where a pattern form sends its dry run and save: the team routes or the repository routes
+ * (2026-12-08 secret-settings-layout). `key` tells the dry-run queries apart.
+ */
+export interface SecretPatternApi {
+  key: string;
+  /** Whose pattern it is, for the form's wording. */
+  scope: 'team' | 'repo';
+  test: (input: TeamSecretPatternInput) => Promise<TeamPatternTestResponse>;
+  save: (
+    input: TeamSecretPatternInput,
+    patternId?: number,
+  ) => Promise<{ id: number }>;
+}
+
+export function teamSecretPatternApi(teamId: number): SecretPatternApi {
+  return {
+    key: `team:${teamId}`,
+    scope: 'team',
+    test: (input) => testTeamSecretPattern(teamId, input),
+    save: (input, patternId) =>
+      patternId === undefined
+        ? createTeamSecretPattern(teamId, input)
+        : updateTeamSecretPattern(teamId, patternId, input),
+  };
+}
+
+/** A repository's own secret patterns and the team ones that also apply (read-only). */
+export function fetchRepoSecretPatterns(
+  repoId: number,
+  teamId?: number,
+): Promise<RepoSecretPatternsResponse> {
+  return getJson(repoSecretsUrl(repoId, 'secret-patterns', teamId));
+}
+
+/** Owner-only: the routes resolve the repository without a team. */
+export function repoSecretPatternApi(repoId: number): SecretPatternApi {
+  const base = `/api/v1/repositories/${repoId}/secret-patterns`;
+  return {
+    key: `repo:${repoId}`,
+    scope: 'repo',
+    test: (input) => sendTeamPattern(`${base}/test`, 'POST', input),
+    save: (input, patternId) =>
+      patternId === undefined
+        ? sendTeamPattern(base, 'POST', input)
+        : sendTeamPattern(`${base}/${patternId}`, 'PUT', input),
+  };
+}
+
+export async function deleteRepoSecretPattern(
+  repoId: number,
+  patternId: number,
+): Promise<void> {
+  const res = await apiFetch(
+    `/api/v1/repositories/${repoId}/secret-patterns/${patternId}`,
     { method: 'DELETE' },
   );
   if (!res.ok) throw await readApiError(res);
