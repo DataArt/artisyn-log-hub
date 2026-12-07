@@ -300,7 +300,12 @@ export class SecretScanService implements OnModuleInit, OnModuleDestroy {
     if (idRows.length < size) this.backfillDone = true;
   }
 
-  /** Claims up to `batch` pending rows whose lease is free or expired; returns them. */
+  /**
+   * Claims up to `batch` pending rows whose lease is free or expired; returns them. Order: free
+   * rows before expired retries, then already-scanned transcripts with new lines (live sessions)
+   * before never-scanned ones, then newest log first — so a fresh upload is not stuck behind the
+   * whole start-up backfill.
+   */
   private async claim(batch: number): Promise<ClaimedRow[]> {
     const rows = (
       await this.db.execute(sql`
@@ -309,7 +314,7 @@ export class SecretScanService implements OnModuleInit, OnModuleDestroy {
          WHERE st.log_id IN (
            SELECT c.log_id FROM secret_scan_state c
             WHERE c.pending AND (c.lease_until IS NULL OR c.lease_until < now())
-            ORDER BY c.lease_until NULLS FIRST, c.log_id
+            ORDER BY c.lease_until NULLS FIRST, (c.config_key IS NULL), c.log_id DESC
             LIMIT ${batch}
             FOR UPDATE SKIP LOCKED
          )

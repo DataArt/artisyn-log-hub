@@ -62,6 +62,8 @@ export function secretsPlacementOf(
   data: SessionSecretsResponse | undefined,
 ): SecretsPlacement {
   if (data === undefined) return 'pending';
-  if (data.openCount > 0) return 'open';
+  // Only an open finding that needs attention puts the tab up front with the red dot; an open
+  // 'info' one (an expired token, a GitHub image link) is neutral.
+  if (data.findings.some((f) => !f.ok && f.severity !== 'info')) return 'open';
   return data.status === 'pending' ? 'pending' : 'clean';
 }

@@ -9,6 +9,7 @@ import {
 } from '../../../api';
 import { cn } from '../../../lib/cn';
 import { SecretFindingsView } from './SecretFindingsView';
+import { SecretKeyFileBanner } from './SecretKeyFileBanner';
 import { SecretKeyFilesView } from './SecretKeyFilesView';
 import { SecretMarkedOkView } from './SecretMarkedOkView';
 import { TeamSecretAggregates } from './TeamSecretAggregates';
@@ -119,6 +120,8 @@ export function RepoSecretsTab({ repoId, teamId }: Props) {
           </span>
         ) : null}
       </div>
+
+      <SecretKeyFileBanner data={kf} onOpen={() => setSubTab('key-files')} />
 
       {team && <TeamSecretAggregates team={team} />}
 

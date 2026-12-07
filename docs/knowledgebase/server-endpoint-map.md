@@ -306,8 +306,9 @@ controller itself. Several controllers share the `api/v1/repositories` prefix �
 | `logs/tool-monitoring/tool-monitoring.controller.ts` | `/api/v1/repositories` | Tools/MCP tab config, summary, calls | `tool-monitoring.types.ts` · `f24` |
 | `logs/repository-export-import.controller.ts` | `/api/v1/repositories` | Export, import, bootstrap import (background jobs) | inline + `logs/export-import-zip.ts`, client `models/export-import.ts` · `f23` |
 | `sessions/sessions.controller.ts` | `/api/v1/sessions` | Retention days, session delete | — · `f18` |
-| `secrets/secret-audit.controller.ts` (`SecretRepoController`) | `/api/v1/repositories` | `:repoId/secrets/{report,key-files,ok-marks}` (+ `ok-marks/:markId`), `:repoId/secret-files` (GET / PUT / DELETE) | `secrets/secret-audit.types.ts`; [secret-audit.md](secret-audit.md) · `f27` |
+| `secrets/secret-audit.controller.ts` (`SecretRepoController`) | `/api/v1/repositories` | `:repoId/secrets/{report,key-files,ok-marks}` (+ `ok-marks/:markId`), `:repoId/secret-files` (GET / PUT / DELETE), `:repoId/secret-visibility` (PUT, owner only) | `secrets/secret-audit.types.ts`; [secret-audit.md](secret-audit.md) · `f27` |
 | `secrets/secret-audit.controller.ts` (`SecretSessionController`) | `/api/v1/sessions` | `:sessionId/secrets` (session owner only) | `secrets/secret-audit.types.ts` · `f27` |
+| `secrets/secret-scan-admin.ts` (`SecretScanAdminController`) | `/api/v1/admin` | `secret-scan` (admin only, counts only) | `SecretScanAdminStatus` in the same file; [secret-audit.md](secret-audit.md) § Admin status · `f27` |
 | `secrets/secret-audit.controller.ts` (`SecretTeamController`) | `/api/v1/teams` | `:teamId/secrets/aggregates`, `:teamId/secret-patterns*` (incl. `test`) | `secrets/secret-audit.types.ts` · `f27` |
 | `sessions/session-retention.controller.ts` | `/api/v1/admin/retention` | Retention window + age/size series | `RetentionResponse` in the controller · `f18` |
 | `teams/teams.controller.ts` | `/api/v1/teams` | Teams, members, disclosure, team repos, invitations sent | `teams/dto/`, client `models/teams.ts` · `f10`–`f12` |

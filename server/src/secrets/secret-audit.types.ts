@@ -4,10 +4,42 @@
  * stored location with the value already replaced.
  */
 import type { SecretFilesSource } from './secret-file-settings';
+import type { KeyFileLevel, RepoExposure } from './repo-visibility';
+import type { SecretValueContext } from './secret-types';
 import type {
   TeamPatternError,
   TeamPatternExampleResult,
 } from './team-patterns';
+
+/**
+ * How a session is named, the same source the Sessions list uses: the root session's first prompt
+ * (its `artisyn` log's `first_prompt`), branch and start time; `subAgent` when the finding is in
+ * one of its sub-agents. The client trims the title.
+ */
+export interface SessionLabel {
+  title: string | null;
+  branch: string | null;
+  startedAt: string | null;
+  subAgent: boolean;
+  /**
+   * The sub-agent the finding is in (`subAgent`): its own session id, its Task description /
+   * workflow phase (what the Agent Tree shows) and its transcript's start; null otherwise.
+   */
+  agent: {
+    sessionId: string;
+    description: string | null;
+    phase: string | null;
+    startedAt: string | null;
+  } | null;
+}
+
+/** Where a repeated value was first seen: time, root session and the owner's repository row. */
+export interface FirstSeenElsewhere {
+  at: string | null;
+  sessionId: string | null;
+  repoId: number | null;
+  repoUrl: string | null;
+}
 
 /** One finding as its owner sees it. */
 export interface SecretOccurrence {
@@ -27,8 +59,23 @@ export interface SecretOccurrence {
   severity: string;
   /** Command or file path with every found value replaced by `[SECRET]`. */
   location: string | null;
+  /** Key, container, shape and keyword of the value; null for a finding scanned before rule set 2 or with no value. */
+  context: SecretValueContext | null;
+  /** The file the finding is about (key file, file read or write), value replaced. */
+  filePath: string | null;
   at: string | null;
   ok: boolean;
+  /**
+   * The same value (fingerprint) was in an earlier finding of the caller's in another session
+   * tree: a re-exposure. Computed at read time.
+   */
+  seenAgain: boolean;
+  /** The session as people recognise it (`sessionId` stays the link target). */
+  session: SessionLabel;
+  /** With `seenAgain`: where the value was first seen; null otherwise. */
+  firstSeenElsewhere: FirstSeenElsewhere | null;
+  /** A key file of another repository already marked OK there: that repository's folder. */
+  okElsewhere?: string;
 }
 
 export interface SecretReportSecret {
@@ -39,6 +86,8 @@ export interface SecretReportSecret {
   /** The highest severity of its occurrences. */
   severity: string;
   mask: string;
+  /** The origin occurrence's context. */
+  context: SecretValueContext | null;
   origin: {
     source: string;
     sessionId: string;
@@ -79,13 +128,22 @@ export interface KeyFileRow {
   /** git status letters of the latest occurrence (`A`, `M`, `AM`, `R`). */
   status: string;
   looksLike: string;
-  firstSeen: { sessionId: string; at: string | null };
-  stillInGitIn: { sessionId: string; at: string | null };
+  firstSeen: { sessionId: string; at: string | null; session: SessionLabel };
+  stillInGitIn: { sessionId: string; at: string | null; session: SessionLabel };
   sessions: number;
   /** Every occurrence is OK. */
   ok: boolean;
   /** Latest open occurrence (latest overall when all are OK): target of "OK, this time". */
   findingKey: string;
+  /** Marked OK in the other repository it belongs to (`repoDir` case): that folder. */
+  okElsewhere?: string;
+  /** Base name of another repository's directory when git status came from there, else null. */
+  repoDir: string | null;
+  /** A `.pem` named like a certificate bundle (probably public). */
+  certBundle: boolean;
+  /** How loud the file is for this repository, computed at read time. */
+  level: KeyFileLevel;
+  severity: string;
 }
 
 export interface KeyFilesResponse {
@@ -93,6 +151,8 @@ export interface KeyFilesResponse {
   totalSessions: number;
   patterns: string[];
   files: KeyFileRow[];
+  /** Local-only or remote, and whether it is public (manual setting, else the probe). */
+  repo: RepoExposure;
 }
 
 export interface OkMarkRow {
@@ -101,6 +161,8 @@ export interface OkMarkRow {
   ruleId: string | null;
   mask: string | null;
   filePath: string | null;
+  /** The file of the finding the mark covers (a key file's path, a read file), when it has one. */
+  findingFilePath: string | null;
   /** Sessions of this repository with findings the mark covers. */
   sessions: number;
   createdAt: string;
@@ -110,8 +172,12 @@ export interface SecretFilesResponse {
   patterns: string[];
   source: SecretFilesSource;
   fromSessionId?: string;
+  /** How `fromSessionId` is named (its first prompt, branch, start). */
+  fromSession?: SessionLabel;
   /** The repository's last reported hook version. */
   hookVersion?: string;
+  /** The repository's visibility: manual setting, probe answer and its reason. */
+  visibility: RepoExposure;
 }
 
 export interface SessionSecretFinding extends SecretOccurrence {
@@ -119,6 +185,8 @@ export interface SessionSecretFinding extends SecretOccurrence {
   ruleId: string;
   category: string;
   mask: string;
+  /** A key file's read-time level (its `severity` follows it); null for other findings. */
+  keyFileLevel: KeyFileLevel | null;
 }
 
 export interface SessionSecretsResponse {
@@ -127,6 +195,8 @@ export interface SessionSecretsResponse {
   openCount: number;
   okCount: number;
   findings: SessionSecretFinding[];
+  /** The loudest of the session's repositories (key-file levels), null when it has none. */
+  repo: RepoExposure | null;
 }
 
 export interface TeamSecretAggregateRow {

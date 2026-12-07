@@ -25,6 +25,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import type { UploadQueueMeasurementOutcome } from '../../logs/upload-queue-stats.constants';
 import type { PricingTier } from '../../model-pricing/model-pricing.types';
+import type { SecretValueContext as SecretValueContextColumn } from '../../secrets/secret-types';
 
 // drizzle-orm 0.45 has no built-in bytea column; node-postgres returns bytea as a Buffer.
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
@@ -2848,6 +2849,8 @@ export const secretFindings = pgTable(
     filePath: text('file_path'),
     mask: varchar('mask', { length: 120 }).notNull(),
     fingerprint: char('fingerprint', { length: 64 }),
+    /** Safe context of the value (key, container, shape, keyword); never the value. */
+    context: jsonb('context').$type<SecretValueContextColumn>(),
     teamPatternId: integer('team_pattern_id').references(
       () => teamSecretPatterns.id,
       { onDelete: 'set null' },
@@ -2902,6 +2905,35 @@ export const secretOkMarks = pgTable(
  * natural key of a `repositories` row, so a repo merge keeps it). No row = default from the
  * owner's `denyReadRules` in harness snapshots.
  */
+export const repoVisibilityProbes = pgTable('repo_visibility_probes', {
+  repoUrl: text('repo_url').primaryKey(),
+  visibility: varchar('visibility', { length: 8 }).notNull(),
+  reason: varchar('reason', { length: 16 }).notNull(),
+  checkedAt: timestamp('checked_at', { withTimezone: true }).notNull(),
+  failures: integer('failures').notNull().default(0),
+  nextCheckAt: timestamp('next_check_at', { withTimezone: true }),
+});
+
+export const repoVisibilitySettings = pgTable(
+  'repo_visibility_settings',
+  {
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    repoUrl: text('repo_url').notNull(),
+    isPublic: boolean('is_public').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'repo_visibility_settings_pkey',
+      columns: [table.userId, table.repoUrl],
+    }),
+  ],
+);
+
 export const repoSecretFiles = pgTable(
   'repo_secret_files',
   {

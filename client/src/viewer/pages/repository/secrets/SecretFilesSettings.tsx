@@ -10,7 +10,8 @@ import {
 import type { SecretFilesResponse } from '../../../../models/secrets';
 import { Button } from '../../../ui/button';
 import { ConfirmDialog } from '../../../ui/confirm-dialog';
-import { secretQueryKeys, shortSessionId } from './secret-ui';
+import { SecretVisibilitySetting } from './SecretVisibilitySetting';
+import { secretQueryKeys, sessionLabelText } from './secret-ui';
 
 const MAX_PATTERNS = 200;
 const MAX_PATTERN_LENGTH = 500;
@@ -18,6 +19,25 @@ const MAX_PATTERN_LENGTH = 500;
 interface Props {
   repoId: number;
   teamId?: number;
+}
+
+/** The first hook version that reports the project's permissions.deny Read(...) rules. */
+const DENY_RULES_HOOK_VERSION = [3, 6, 0];
+
+/** "3.6.0 — reports deny rules" / "3.4.0 — too old, update the hook to get the default list". */
+function hookVersionNote(version: string): string {
+  const parts = version.split(/[.-]/).map((p) => Number.parseInt(p, 10));
+  let newEnough = true;
+  for (let i = 0; i < DENY_RULES_HOOK_VERSION.length; i++) {
+    const v = Number.isFinite(parts[i]) ? parts[i] : 0;
+    if (v !== DENY_RULES_HOOK_VERSION[i]) {
+      newEnough = v > DENY_RULES_HOOK_VERSION[i];
+      break;
+    }
+  }
+  return newEnough
+    ? `hook ${version} — reports deny rules`
+    : `hook ${version} — too old, update the hook to get the default list`;
 }
 
 function Heading({ data }: { data: SecretFilesResponse }) {
@@ -38,12 +58,12 @@ function Heading({ data }: { data: SecretFilesResponse }) {
           {data.fromSessionId && (
             <>
               from session{' '}
-              <span className="font-mono">
-                {shortSessionId(data.fromSessionId)}
+              <span title={`session ${data.fromSessionId}`}>
+                {sessionLabelText(data.fromSessionId, data.fromSession)}
               </span>
             </>
           )}
-          {data.hookVersion && ` · hook ${data.hookVersion}`}
+          {data.hookVersion && ` · ${hookVersionNote(data.hookVersion)}`}
         </p>
       </div>
     );
@@ -56,7 +76,8 @@ function Heading({ data }: { data: SecretFilesResponse }) {
         permissions.deny Read(...) rules. Hooks before the deny-rules release do
         not send them — update the hook, or the repository simply has no deny
         rules.
-        {data.hookVersion && ` Last reported hook: ${data.hookVersion}.`}
+        {data.hookVersion &&
+          ` Last reported hook: ${hookVersionNote(data.hookVersion)}.`}
       </p>
     </div>
   );
@@ -115,12 +136,28 @@ export function SecretFilesSettings({ repoId, teamId }: Props) {
 
   return (
     <div className="flex flex-col gap-4" data-testid="secret-files-settings">
-      <p className="text-xs text-muted-foreground">
-        A read of a matching file is listed as "secret file read" (info).
-        Reading a file is never a finding by itself unless a secret shows up in
-        the transcript.
-      </p>
+      {data.visibility && (
+        <SecretVisibilitySetting
+          repoId={repoId}
+          teamId={teamId}
+          visibility={data.visibility}
+          canEdit={canEdit}
+        />
+      )}
 
+      <div>
+        <h3
+          className="text-sm font-semibold"
+          data-testid="secret-files-heading"
+        >
+          Files Claude must not read
+        </h3>
+        <p className="text-xs text-muted-foreground">
+          A read of a matching file is listed as "secret file read" (info).
+          Reading a file is never a finding by itself unless a secret shows up
+          in the transcript.
+        </p>
+      </div>
       <Heading data={data} />
 
       {draft === null ? (

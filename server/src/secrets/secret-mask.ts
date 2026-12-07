@@ -53,7 +53,8 @@ const PLACEHOLDER_PATTERNS: readonly RegExp[] = [
   /^</,
   /your[_-]/i,
   /example/i,
-  /changeme/i,
+  /change[-_]?me/i,
+  /(?:^|[^a-z])(?:fake|dummy|bogus|invalid)(?:[^a-z]|$)/i,
   /\$\{/,
   /^\$[A-Za-z_]/,
   /^%[A-Za-z_]\w*%$/,
@@ -66,6 +67,56 @@ export function isPlaceholder(value: string): boolean {
   if (DOC_EXAMPLE_VALUES.has(value)) return true;
   if (/^(.)\1*$/s.test(value)) return true;
   return PLACEHOLDER_PATTERNS.some((re) => re.test(value));
+}
+
+/** Whole URL passwords that are dummies, never a finding (case-insensitive exact match). */
+export const WEAK_URL_PASSWORDS: ReadonlySet<string> = new Set([
+  'secret',
+  'password',
+  'pass',
+  'pw',
+  'test',
+]);
+
+/** True when a URL's password part is one of the {@link WEAK_URL_PASSWORDS} dummies. */
+export function isWeakUrlPassword(value: string): boolean {
+  return WEAK_URL_PASSWORDS.has(value.toLowerCase());
+}
+
+/**
+ * Words that stand for a value in documentation and examples (`-u user:password`,
+ * `Authorization: Bearer token`, `api_key=YOUR_API_KEY`): never a secret for a name / context /
+ * keyword rule. Compared case-insensitively against the whole value, with `-` / `_` / spaces
+ * ignored and an optional `your` / `my` prefix.
+ */
+const DOC_WORDS: ReadonlySet<string> = new Set([
+  'password',
+  'passwd',
+  'pass',
+  'pw',
+  'pwd',
+  'secret',
+  'token',
+  'apikey',
+  'apitoken',
+  'accesstoken',
+  'authtoken',
+  'key',
+  'value',
+  'placeholder',
+  'redacted',
+  'hidden',
+  'test',
+  'username',
+  'userpassword',
+]);
+
+export function isDocWord(value: string): boolean {
+  const norm = value
+    .toLowerCase()
+    .replace(/[\s_:-]+/g, '')
+    .replace(/^(?:your|my)/, '');
+  return DOC_WORDS.has(norm);
 }
 
 /** Shannon entropy in bits per character. */

@@ -9,10 +9,31 @@
  *   `appendAt` as the scan state does), then `detectSecrets` over the fields of the lines from
  *   `appendAt` on, and `detectKeyFiles` over their git-status texts;
  * - `gitStatus`: `detectKeyFiles` alone;
- * - `teamPattern`: `validateTeamPattern`.
+ * - `teamPattern`: `validateTeamPattern`;
+ * - `repoUrl`: `visibilityProbeTarget` (the anonymous endpoint, or null);
+ * - `probe`: `visibilityFromResponse` (an answer → public / private / unknown + reason);
+ * - `keyFile`: `repoExposureOf` + `keyFileLevel` (the read-time level of a key file);
+ * - `backoff`: `nextCheckDelayMinutes` (when the visibility check runs again);
+ * - `ruleCatalog`: every rule id the engine can emit has an entry in the client's rule
+ *   explanation catalog (`client/…/secrets/secret-rule-info.json`).
  */
+import { readFileSync } from 'fs';
+import { join as joinPath } from 'path';
+import { creator as presetRecommend } from '@secretlint/secretlint-rule-preset-recommend';
+import { CUSTOM_RULES } from './secret-rules';
 import { loadExamples } from '../../../scripts/algo-docs/load-examples.cjs';
 import { detectKeyFiles, type KeyFile } from './key-files';
+import {
+  keyFileLevel,
+  matchOtherRepo,
+  nextCheckDelayMinutes,
+  repoExposureOf,
+  visibilityFromResponse,
+  visibilityProbeTarget,
+  type ProbeHost,
+  type ProbeResponse,
+  type RepoExposure,
+} from './repo-visibility';
 import { detectSecrets } from './secret-detection';
 import type { ScanField, SecretSource, TeamPatternSpec } from './secret-types';
 import { validateTeamPattern } from './team-patterns';
@@ -46,6 +67,18 @@ interface DetectInput {
   secretFileGlobs?: string[];
   /** Hex HMAC key; rows without it use 32 zero bytes. */
   fpKey?: string;
+  repoUrl?: string;
+  ruleCatalog?: true;
+  backoff?: { visibility: 'public' | 'private' | 'unknown'; failures: number };
+  probe?: { host: ProbeHost; response: ProbeResponse };
+  keyFile?: {
+    context: { repoDir?: string; certBundle?: boolean } | null;
+    repoUrl: string;
+    manual?: boolean | null;
+    probe?: RepoExposure['probe'];
+    /** The owner's repository URLs, to map `context.repoDir` (`matchOtherRepo`). */
+    ownerRepoUrls?: string[];
+  };
 }
 
 interface DetectExpected {
@@ -54,6 +87,39 @@ interface DetectExpected {
   keyFiles?: KeyFile[];
   openToolUseIds?: string[];
   validation?: Record<string, unknown>;
+  /** The line's git-status texts with their repository directory (`extractFields`). */
+  gitStatus?: Record<string, unknown>[];
+  probe?: unknown;
+  visibility?: Record<string, unknown>;
+  level?: Record<string, unknown>;
+  /** Rule ids with no catalog entry. */
+  missing?: string[];
+  delayMinutes?: number;
+}
+
+/** Ids the engine emits besides `CUSTOM_RULES` and the preset (`team.<id>` is one entry `team`). */
+const FIXED_RULE_IDS = [
+  'private-key',
+  'key-file',
+  'secret-file-read',
+  'context.credential-file-read',
+  'team',
+];
+const PRESET_PREFIX = '@secretlint/secretlint-rule-';
+const PRESET_SKIPPED = new Set(['filter-comments']);
+
+/** Every rule id the engine can emit. */
+function emittableRuleIds(): string[] {
+  const ids = new Set<string>(FIXED_RULE_IDS);
+  for (const r of CUSTOM_RULES) ids.add(r.id);
+  for (const rule of presetRecommend.rules) {
+    const short = rule.meta.id.replace(PRESET_PREFIX, '');
+    if (PRESET_SKIPPED.has(short)) continue;
+    for (const messageId of Object.keys(rule.messages ?? {})) {
+      ids.add(`preset.${short}.${messageId}`);
+    }
+  }
+  return [...ids].sort();
 }
 
 const join = (t: Text): string => (Array.isArray(t) ? t.join('') : t);
@@ -95,6 +161,7 @@ function toField(f: FieldInput): ScanField {
 function fromLines(input: DetectInput): {
   fields: ScanField[];
   gitStatusTexts: string[];
+  gitStatus: Record<string, unknown>[];
   open: OpenToolUseMap;
 } {
   const lines = (input.lines ?? []).map(joinDeep);
@@ -102,6 +169,7 @@ function fromLines(input: DetectInput): {
   let open: OpenToolUseMap = {};
   const fields: ScanField[] = [];
   const gitStatusTexts: string[] = [];
+  const gitStatus: Record<string, unknown>[] = [];
   lines.forEach((line, i) => {
     if (i === appendAt && appendAt > 0) {
       // The scan state stores the map as jsonb between appends.
@@ -112,15 +180,62 @@ function fromLines(input: DetectInput): {
     if (i >= appendAt) {
       fields.push(...r.fields);
       gitStatusTexts.push(...r.gitStatusTexts);
+      gitStatus.push(...r.gitStatus.map((g) => ({ ...g })));
     }
   });
-  return { fields, gitStatusTexts, open };
+  return { fields, gitStatusTexts, gitStatus, open };
 }
 
 const rows = loadExamples<DetectInput, DetectExpected>('secret-detection');
 
 describe('secret-detection', () => {
   it.each(rows)('$id', async ({ input, expected }) => {
+    if (input.backoff) {
+      expect(
+        nextCheckDelayMinutes(input.backoff.visibility, input.backoff.failures),
+      ).toBe(expected.delayMinutes);
+      return;
+    }
+    if (input.ruleCatalog) {
+      const catalog = JSON.parse(
+        readFileSync(
+          joinPath(
+            __dirname,
+            '../../../client/src/viewer/pages/repository/secrets/secret-rule-info.json',
+          ),
+          'utf8',
+        ),
+      ) as Record<string, { title?: string; about?: string }>;
+      const missing = emittableRuleIds().filter(
+        (id) => !catalog[id]?.title || !catalog[id]?.about,
+      );
+      expect(missing).toEqual(expected.missing ?? []);
+      return;
+    }
+    if (input.repoUrl !== undefined) {
+      expect(visibilityProbeTarget(input.repoUrl)).toEqual(expected.probe);
+      return;
+    }
+    if (input.probe) {
+      expect(
+        visibilityFromResponse(input.probe.host, input.probe.response),
+      ).toEqual(expected.visibility);
+      return;
+    }
+    if (input.keyFile) {
+      const k = input.keyFile;
+      const repo = repoExposureOf(k.repoUrl, k.manual ?? null, k.probe ?? null);
+      const otherUrl =
+        k.context?.repoDir && k.ownerRepoUrls
+          ? matchOtherRepo(k.context.repoDir, k.ownerRepoUrls)
+          : null;
+      const other = otherUrl ? repoExposureOf(otherUrl, null, null) : null;
+      expect({
+        ...keyFileLevel(k.context, repo, other),
+        isPublic: repo.isPublic,
+      }).toEqual(expected.level);
+      return;
+    }
     if (input.teamPattern) {
       const v = validateTeamPattern({
         regex: input.teamPattern.regex,
@@ -151,6 +266,17 @@ describe('secret-detection', () => {
       if (expected.keyFiles) {
         expect(r.gitStatusTexts.flatMap((t) => detectKeyFiles(t))).toEqual(
           expected.keyFiles,
+        );
+      }
+      if (expected.gitStatus) {
+        expect(
+          r.gitStatus.map((g) => ({ repoDir: null, ...g, text: undefined })),
+        ).toEqual(
+          expected.gitStatus.map((g) => ({
+            repoDir: null,
+            ...g,
+            text: undefined,
+          })),
         );
       }
       if (expected.openToolUseIds) {

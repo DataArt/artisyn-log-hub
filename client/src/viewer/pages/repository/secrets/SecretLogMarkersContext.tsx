@@ -1,5 +1,8 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import type { SessionSecretFinding } from '../../../../models/secrets';
+import type {
+  RepoExposure,
+  SessionSecretFinding,
+} from '../../../../models/secrets';
 import type { SecretOkApi } from './SecretFindingActions';
 
 /**
@@ -20,6 +23,8 @@ export interface SecretLogMarkers {
   ok: SecretOkApi;
   repoId: number;
   teamId?: number;
+  /** The session's loudest repository (key-file wording). */
+  repo: RepoExposure | null;
 }
 
 const Ctx = createContext<SecretLogMarkers | null>(null);

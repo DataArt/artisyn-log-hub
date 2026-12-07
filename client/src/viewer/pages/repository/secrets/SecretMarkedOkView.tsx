@@ -1,7 +1,8 @@
 import { RotateCcw } from 'lucide-react';
 import type { SecretOkMarkRow } from '../../../../models/secrets';
 import { MaskText } from './SecretChips';
-import { formatSecretTime } from './secret-ui';
+import { formatSecretTime, stripLocalPaths } from './secret-ui';
+import { ruleInfo } from './secret-rule-info';
 import type { useSecretOkActions } from './useSecretOkActions';
 
 const SCOPE_LABEL: Record<SecretOkMarkRow['scope'], string> = {
@@ -33,7 +34,7 @@ export function SecretMarkedOkView({
             <thead className="text-left text-xs text-muted-foreground">
               <tr>
                 <th className="py-1 pr-2 font-normal">Rule</th>
-                <th className="py-1 pr-2 font-normal">Secret (mask) / file</th>
+                <th className="py-1 pr-2 font-normal">Which value / file</th>
                 <th className="py-1 pr-2 font-normal">Scope</th>
                 <th className="py-1 pr-2 font-normal">Marked</th>
                 <th className="py-1 pr-2 text-right font-normal">Sessions</th>
@@ -49,13 +50,23 @@ export function SecretMarkedOkView({
                   data-scope={m.scope}
                 >
                   <td className="py-1.5 pr-2">
-                    {m.ruleId ?? (
+                    {m.ruleId ? (
+                      <span title={`rule ${m.ruleId}`}>
+                        {ruleInfo(m.ruleId).title}
+                      </span>
+                    ) : (
                       <span className="text-muted-foreground">—</span>
                     )}
                   </td>
                   <td className="py-1.5 pr-2">
                     {m.scope === 'file' && m.filePath ? (
-                      <span className="font-mono text-xs">{m.filePath}</span>
+                      <span className="font-mono text-xs">
+                        {stripLocalPaths(m.filePath)}
+                      </span>
+                    ) : m.findingFilePath && m.ruleId === 'key-file' ? (
+                      <span className="font-mono text-xs">
+                        {stripLocalPaths(m.findingFilePath)}
+                      </span>
                     ) : m.mask ? (
                       <MaskText mask={m.mask} />
                     ) : (
@@ -93,10 +104,9 @@ export function SecretMarkedOkView({
         <p className="text-xs text-destructive">Error: the undo failed.</p>
       )}
       <p className="max-w-4xl text-[11px] text-muted-foreground">
-        "This secret" = every finding of the fingerprint, also future ones in
-        the same sources (matched by HMAC, no value kept); "this finding" = one
-        finding. A new source for an OK secret re-opens it on Findings. Undo
-        puts the item back immediately.
+        "This secret" = every place this same value appears, also future ones in
+        the same sources; "this finding" = one place. A new source for an OK
+        secret re-opens it on Findings. Undo puts the item back immediately.
       </p>
     </div>
   );

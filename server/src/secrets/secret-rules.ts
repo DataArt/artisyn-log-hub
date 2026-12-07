@@ -9,6 +9,7 @@
  */
 import { crc32 } from 'zlib';
 import type { ScanField, SecretCategory, SecretSeverity } from './secret-types';
+import { assignedNameBefore, isIdLikeName } from './secret-context';
 import { shannonEntropy } from './secret-mask';
 
 /**
@@ -41,6 +42,8 @@ export interface RuleHit {
   severity?: SecretSeverity;
   /** The team pattern of a `team` hit. */
   teamPatternId?: number;
+  /** The keyword that let a Group 3 keyword hit through. */
+  keyword?: string;
 }
 
 export interface FieldRule {
@@ -70,6 +73,26 @@ interface RegexRuleSpec {
   severityDrop?: number;
 }
 
+/**
+ * `name = value` rules: their value must be at least {@link ASSIGNMENT_MIN_LENGTH} chars and hold
+ * no quote or comma (those matched JSON-array fragments and JS code, not a value).
+ */
+export const ASSIGNMENT_RULES: ReadonlySet<string> = new Set([
+  'npmrc-auth',
+  'nuget-cleartext-password',
+  'pypirc-password',
+  'context.pkcs12-password',
+  'context.db-password',
+  'context.cli-credential-write',
+  'context.shell-assignment',
+  'context.env-dump',
+]);
+export const ASSIGNMENT_MIN_LENGTH = 8;
+
+export function assignmentValueOk(value: string): boolean {
+  return value.length >= ASSIGNMENT_MIN_LENGTH && !/["',]/.test(value);
+}
+
 /** Chars before a keyword rule's value in which the keyword must appear. */
 export const KEYWORD_WINDOW = 40;
 /** Length floor of a Group 2 value. */
@@ -83,6 +106,12 @@ const RB = String.raw`(?![\w-])`;
 const Q = String.raw`\\?["']`;
 /** A line start: text start, a real line break or a literal `\n`. */
 const LS = String.raw`(?:^|\n|\\n)`;
+/**
+ * The rest of the same command line, lazily: stops at a real line break and at a literal `\n`
+ * (a `tool_use` input is JSON-encoded), so a context rule's command word must be on the value's
+ * own line.
+ */
+const SAME_LINE = String.raw`(?:(?!\\n)[^\n])*?`;
 /** A shell value: stops at whitespace, quotes, a backslash and shell metacharacters. */
 const SHV = String.raw`[^\s'"\`;&|\\$<>(){}]+`;
 
@@ -123,12 +152,15 @@ function regexRule(spec: RegexRuleSpec): FieldRule {
           continue;
         if (spec.mixed && !(/[A-Za-z]/.test(value) && /\d/.test(value)))
           continue;
+        if (ASSIGNMENT_RULES.has(spec.id) && !assignmentValueOk(value))
+          continue;
+        let keyword: string | undefined;
         if (spec.keywords) {
           const before = text
             .slice(Math.max(0, start - KEYWORD_WINDOW), start)
             .toLowerCase();
-          if (!spec.keywords.some((k) => before.includes(k.toLowerCase())))
-            continue;
+          keyword = spec.keywords.find((k) => before.includes(k.toLowerCase()));
+          if (keyword === undefined) continue;
         }
         if (spec.check && !spec.check(value, field)) continue;
         hits.push({
@@ -138,6 +170,7 @@ function regexRule(spec: RegexRuleSpec): FieldRule {
           start,
           end,
           severityDrop,
+          ...(keyword !== undefined ? { keyword } : {}),
         });
       }
       return hits;
@@ -509,9 +542,11 @@ function kubernetesSecretRule(): FieldRule {
   const kind = /kind:\s*Secret\b/;
   const data = /(?:^|\n|\\n)data:/;
   const line = new RegExp(
-    String.raw`(?:\n|\\n)[ \t]+[\w.-]+:[ \t]*(?<v>[A-Za-z0-9+/]{8,}={0,2})[ \t]*(?=\r?\n|\\n|$)`,
+    String.raw`(?:\n|\\n)[ \t]+(?<name>[\w.-]+):[ \t]*(?<v>[A-Za-z0-9+/]{8,}={0,2})[ \t]*(?=\r?\n|\\n|$)`,
     'gd',
   );
+  /** The end of the `data:` block: the next line that is not indented. */
+  const blockEnd = /(?:\r?\n|\\n)(?=[^ \t\r\n\\])/;
   return {
     id: 'kubernetes-secret-manifest',
     scan(field) {
@@ -520,9 +555,16 @@ function kubernetesSecretRule(): FieldRule {
       const d = data.exec(text);
       if (!d) return [];
       const hits: RuleHit[] = [];
-      for (const m of text.slice(d.index).matchAll(line)) {
+      const after = text.slice(d.index + d[0].length);
+      const end = blockEnd.exec(after);
+      const block = text.slice(
+        d.index,
+        end ? d.index + d[0].length + end.index : text.length,
+      );
+      for (const m of block.matchAll(line)) {
         const idx = m.indices?.groups?.v;
         if (!idx) continue;
+        if (isIdLikeName(m.groups?.name ?? '')) continue;
         hits.push({
           ruleId: 'kubernetes-secret-manifest',
           category: 'precise',
@@ -563,7 +605,7 @@ const GROUP2: FieldRule[] = [
   regexRule({
     id: 'context.curl-auth',
     category: 'context',
-    re: String.raw`-H\s*(?:\\?["'])?\s*(?:Authorization:\s*(?:Bearer|Basic|Token)\s+|X-Api-Key:\s*)(?<v>[A-Za-z0-9._~+/=:-]+)`,
+    re: String.raw`\b(?:curl|wget|http|https|xh|Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b${SAME_LINE}-H\s*(?:\\?["'])?\s*(?:Authorization:\s*(?:Bearer|Basic|Token)\s+|X-Api-Key:\s*)(?<v>[A-Za-z0-9._~+/=:-]+)`,
     flags: 'i',
     hintCi: ['curl'],
     minLength: CONTEXT_MIN_LENGTH,
@@ -571,7 +613,7 @@ const GROUP2: FieldRule[] = [
   regexRule({
     id: 'context.curl-auth',
     category: 'context',
-    re: String.raw`\s(?:-u|--user)\s+(?:\\?["'])?[^\s:'"\\]+:(?<v>[^\s'"\\]+)`,
+    re: String.raw`\b(?:curl|wget)\b${SAME_LINE}\s(?:-u|--user)\s+(?:\\?["'])?[^\s:'"\\]+:(?<v>[^\s'"\\]+)`,
     hintCi: ['curl'],
     minLength: CONTEXT_MIN_LENGTH,
   }),
@@ -656,7 +698,7 @@ const GROUP2: FieldRule[] = [
   regexRule({
     id: 'context.pkcs12-password',
     category: 'context',
-    re: String.raw`-pass(?:in|out|word)?\s+pass:(?<v>${SHV})`,
+    re: String.raw`\bopenssl\b${SAME_LINE}-pass(?:in|out|word)?\s+pass:(?<v>${SHV})`,
     hintCi: ['.pfx', '.p12'],
     minLength: CONTEXT_MIN_LENGTH,
   }),
@@ -672,6 +714,7 @@ function keyword(
   keywords: readonly string[],
   value: string,
   mixed = true,
+  check?: (value: string) => boolean,
 ): FieldRule {
   return regexRule({
     id: `keyword.${id}`,
@@ -680,6 +723,7 @@ function keyword(
     hintCi: keywords.map((k) => k.toLowerCase()),
     keywords,
     mixed,
+    ...(check ? { check } : {}),
   });
 }
 
@@ -716,6 +760,10 @@ const GROUP3: FieldRule[] = [
     'atlassian',
     ['jira', 'confluence', 'atlassian'],
     '[a-z0-9]{20}[a-f0-9]{4}',
+    true,
+    // An all-hex value is an id (a Jira accountId is 24 hex); a random token of this shape is
+    // all-hex with p ≈ 3e-9.
+    (v) => /[g-z]/.test(v),
   ),
   keyword(
     'discord-bot',
@@ -743,7 +791,8 @@ export function scanCustomRules(field: ScanField): RuleHit[] {
     for (const hit of rule.scan(field)) {
       if (
         NAMED_RULES.has(hit.ruleId) &&
-        !nameBeforeIsSecret(field.text, hit.start)
+        (!nameBeforeIsSecret(field.text, hit.start) ||
+          isPathValue(field.text.slice(hit.start, hit.end)))
       )
         continue;
       hits.push(hit);
@@ -752,12 +801,18 @@ export function scanCustomRules(field: ScanField): RuleHit[] {
   return hits;
 }
 
-/** The identifier that ends right before `= / : / spaces / quote` in front of `start`. */
+/**
+ * The identifier that ends right before `= / : / spaces / quote` in front of `start` is
+ * secret-like and does not name a file or directory (`*_FILE`, `*_PATH`, `*_DIR`).
+ */
 function nameBeforeIsSecret(text: string, start: number): boolean {
-  const before = text.slice(Math.max(0, start - 200), start);
-  const m =
-    /([A-Za-z_][A-Za-z0-9_]*)(?:\s*=\s*|:[ \t]+|[ \t]+)(?:\\?["'])?$/.exec(
-      before,
-    );
-  return !!m && isSecretName(m[1]);
+  const name = assignedNameBefore(text, start);
+  return (
+    name !== null && isSecretName(name) && !/_(?:FILE|PATH|DIR)$/i.test(name)
+  );
+}
+
+/** A value that is a path: `~/`, `/`, `./`, `../`, or a drive letter `X:\` / `X:/`. */
+export function isPathValue(value: string): boolean {
+  return /^(?:~\/|\/|\.\.?\/|[A-Za-z]:[\\/])/.test(value);
 }

@@ -164,6 +164,18 @@ export class SecretRepoController {
     return this.secretAudit.putSecretFiles(user.id, repo, body);
   }
 
+  /** Owner-only: `{ isPublic: true | false | null }` (null = use the automatic check). */
+  @Put(':repoId/secret-visibility')
+  async putVisibility(
+    @Req() req: Request,
+    @Param('repoId', ParseIntPipe) repoId: number,
+    @Body() body: unknown,
+  ): Promise<SecretFilesResponse> {
+    const user = req.user as AuthUser;
+    const repo = await this.repositoriesService.assertRepoAccess(user, repoId);
+    return this.secretAudit.putVisibility(user.id, repo, body);
+  }
+
   @Delete(':repoId/secret-files')
   @HttpCode(204)
   async deleteSecretFiles(

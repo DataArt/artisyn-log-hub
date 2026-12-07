@@ -9,7 +9,10 @@
  * 2. a message id found in the root transcript → the last rendered turn starting at or before
  *    that line;
  * 3. a message id found in a sub-agent transcript → the turn that activated that agent or one
- *    of its ancestors.
+ *    of its ancestors;
+ * 4. the finding's sub-agent session id (`session.agent.sessionId`) → the turn that activated it
+ *    or whose workflow ran it (a workflow's agents are not loaded as sub-agent logs).
+ * Such a finding's marker sits on the turn and says it is inside a collapsed agent / workflow row.
  * A finding none of these places stays in the strip only (it has no marker).
  */
 import type { SessionSecretFinding } from '../../../../models/secrets';
@@ -102,6 +105,17 @@ export function resolveFindingTurns(
           if (turn !== null) break;
         }
       }
+    }
+    // 4. A sub-agent the root transcript does not show as such (a workflow's agents): its own
+    //    session id, against the agents and workflows each turn started (any nesting).
+    const agentId = f.session?.agent?.sessionId;
+    if (turn === null && agentId) {
+      turn =
+        turnActivating(turns, agentId, agentParentMap) ??
+        turns.find((t) =>
+          (t.workflows ?? []).some((w) => w.agentSessionIds.includes(agentId)),
+        )?.index ??
+        null;
     }
     if (turn !== null) out.set(f.findingKey, turn);
   }

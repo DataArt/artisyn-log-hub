@@ -1,10 +1,19 @@
 import { Check } from 'lucide-react';
 import { cn } from '../../../lib/cn';
 import { severityClass, sourceClass } from './secret-ui';
+import { sourceWords } from './secret-rule-info';
 
-export function SeverityChip({ severity }: { severity: string }) {
+export function SeverityChip({
+  severity,
+  reason,
+}: {
+  severity: string;
+  /** Why this level (`severityReason`), as the tooltip. */
+  reason?: string;
+}) {
   return (
     <span
+      title={reason}
       className={cn(
         'inline-block rounded px-1.5 py-0.5 text-[11px] font-medium',
         severityClass(severity),
@@ -26,11 +35,13 @@ export function SourceChip({
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px]',
+        'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px]',
         sourceClass(source),
       )}
+      title={`source ${source}${detail ? ` · ${detail}` : ''}`}
+      data-source={source}
     >
-      {source}
+      {sourceWords(source)}
       {detail ? <span className="opacity-75">{detail}</span> : null}
     </span>
   );

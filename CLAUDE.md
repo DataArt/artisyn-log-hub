@@ -407,6 +407,14 @@ link to GitHub/a website as the only place a fact is documented. Shipped READMEs
 `hook/README.md`) stay self-contained. Online material (GitHub Pages site, deck) is an extra, never
 the only home of user documentation.
 
+**Owner-approved exception (2026-12-07): the secret audit's public-repository check.** For every
+repository whose remote is on github.com / gitlab.com / bitbucket.org, the server may make an
+anonymous HTTPS request to that host's public API to learn whether the repository is public
+(cached per repository and re-checked at most once a day, paced, background only, never on the
+request path, no credentials). Offline or on error the answer is "unknown" and everything else keeps working; an env
+var turns it off and a manual "this repository is public" toggle overrides it. Details:
+`docs/knowledgebase/secret-audit.md`. No other outbound call gets this exception.
+
 ## Show, don't limit
 
 If a user does something that is an anti-pattern but does not break Log Hub (too many tags, a

@@ -11,7 +11,7 @@
  * a filter or the merge order changes: the scan job re-scans every transcript whose stored
  * `rule_set_version` differs.
  */
-export const SECRET_RULE_SET_VERSION = 1;
+export const SECRET_RULE_SET_VERSION = 4;
 
 /** Tool families of FR-5. `other` is a tool that fits none of them. */
 export type ToolFamily =
@@ -71,6 +71,8 @@ export interface ScanField {
   line?: number;
   /** The line's `timestamp`, when it has one (set by `extractFields`). */
   occurredAt?: string;
+  /** The line's `cwd` (the session's repository root): paths under it are stored relative. */
+  cwd?: string;
 }
 
 /** A team secret pattern as the scan runs it (FR-2b). */
@@ -93,8 +95,59 @@ export interface DetectContext {
    * `secret-file-read` finding.
    */
   secretFileGlobs?: readonly string[];
+  /** "Now" for time checks (an expired JWT); defaults to the clock. */
+  nowMs?: number;
   /** Called once per team pattern that hit the per-transcript time limit in this call. */
   onTeamPatternTimeout?: (patternId: number) => void;
+}
+
+/** Kind of text a value was assigned in (`secret-context.ts`). */
+export type SecretContainer =
+  | 'json'
+  | 'url-query'
+  | 'env'
+  | 'cli-flag'
+  | 'header'
+  | 'yaml'
+  | 'text';
+
+/** Character class of a value, narrowest first. */
+export type SecretCharset =
+  | 'uuid'
+  | 'hex'
+  | 'alnum-lower'
+  | 'alnum'
+  | 'base64url'
+  | 'base64'
+  | 'mixed';
+
+/**
+ * Safe context of a found value (stored in `secret_findings.context`): never the value or a text
+ * snippet.
+ */
+export interface SecretValueContext {
+  /** Sanitised identifier the value is assigned to (`[A-Za-z_][\w.-]{0,63}`). */
+  key?: string;
+  container?: SecretContainer;
+  shape?: { len: number; charset: SecretCharset };
+  /** The keyword that triggered a Group 3 keyword rule. */
+  keyword?: string;
+  /** A JWT finding: its decoded header and short scalar claims (never the token). */
+  jwt?: SecretJwtContext;
+  /** A key file: git status came from another repository (`cd <dir> && git status`). */
+  repoDir?: string;
+  /** A key-named `.pem` whose name says certificate / CA bundle / chain. */
+  certBundle?: boolean;
+  /** A JWT that needs no action (`info`): expired at scan time, or a GitHub image-link token. */
+  noAction?: 'expired' | 'github-image-link';
+  /** An AWS access key ID with no secret access key in the same text (the public half alone). */
+  alone?: boolean;
+}
+
+/** Decoded JWT parts kept in a finding's context. */
+export interface SecretJwtContext {
+  header: { alg?: string; typ?: string; kid?: string };
+  claims: Record<string, string | number | boolean | string[]>;
 }
 
 /** One finding. Holds no secret value. */
@@ -117,4 +170,6 @@ export interface Detection {
   filePath?: string;
   /** The team pattern that found the value (category `team`). */
   teamPatternId?: number;
+  /** Key, container, shape and keyword of the value; absent for a finding with no value. */
+  context?: SecretValueContext;
 }

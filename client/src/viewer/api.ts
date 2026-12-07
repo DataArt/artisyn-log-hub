@@ -124,6 +124,7 @@ import type {
   SecretOkMarkInput,
   SecretOkMarkRow,
   SecretReportResponse,
+  SecretScanAdminStatus,
   SessionSecretsResponse,
   TeamPatternExampleResult,
   TeamPatternTestResponse,
@@ -3237,12 +3238,31 @@ export async function saveSecretFiles(
   return res.json() as Promise<SecretFilesResponse>;
 }
 
+/** The repo owner's manual visibility: true / false, or null for the automatic check. */
+export async function saveSecretVisibility(
+  repoId: number,
+  isPublic: boolean | null,
+): Promise<SecretFilesResponse> {
+  const res = await apiFetch(repoSecretsUrl(repoId, 'secret-visibility'), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ isPublic }),
+  });
+  if (!res.ok) throw await readApiError(res);
+  return res.json() as Promise<SecretFilesResponse>;
+}
+
 /** Drops the explicit list: back to the default from deny rules. */
 export async function resetSecretFiles(repoId: number): Promise<void> {
   const res = await apiFetch(repoSecretsUrl(repoId, 'secret-files'), {
     method: 'DELETE',
   });
   if (!res.ok) throw await readApiError(res);
+}
+
+/** Admin only — counts of the background secret scan (403 for a non-admin). */
+export function fetchSecretScanStatus(): Promise<SecretScanAdminStatus> {
+  return getJson('/api/v1/admin/secret-scan');
 }
 
 /** The findings of one session tree (the session owner only; 404 for anyone else). */

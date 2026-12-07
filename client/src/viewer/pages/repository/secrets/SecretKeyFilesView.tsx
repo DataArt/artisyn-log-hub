@@ -1,11 +1,15 @@
 import { Link } from 'react-router-dom';
 import { ExternalLink } from 'lucide-react';
 import type { SecretKeyFilesResponse } from '../../../../models/secrets';
-import { OkButton } from './SecretChips';
+import { OkButton, SeverityChip } from './SecretChips';
+import { SecretDiagnosisLine } from './SecretDiagnosis';
+import { RuleExplainer } from './SecretExplain';
+import { KEY_FILE_LEVEL_LABEL, keyFileSentence } from './secret-exposure-ui';
 import {
   formatSecretTime,
   sessionHref,
-  shortSessionId,
+  sessionLabelText,
+  severityReason,
   type SecretSubTab,
 } from './secret-ui';
 import type { useSecretOkActions } from './useSecretOkActions';
@@ -13,7 +17,7 @@ import type { useSecretOkActions } from './useSecretOkActions';
 const STATUS_LABEL: Record<string, string> = {
   A: 'staged (A)',
   M: 'changed (M)',
-  AM: 'staged, edited after (AM)',
+  AM: 'added to the index, then modified again (AM)',
   R: 'renamed (R)',
 };
 
@@ -52,36 +56,87 @@ export function SecretKeyFilesView({
         </p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[52rem] text-sm">
+          <table className="w-full min-w-[52rem] table-fixed text-sm">
             <thead className="text-left text-xs text-muted-foreground">
               <tr>
+                <th className="w-[4.5rem] py-1 pr-2 font-normal">Severity</th>
                 <th className="py-1 pr-2 font-normal">File</th>
-                <th className="py-1 pr-2 font-normal">In git</th>
-                <th className="py-1 pr-2 font-normal">Looks like</th>
-                <th className="py-1 pr-2 font-normal">First seen in session</th>
-                <th className="py-1 pr-2 font-normal">Still in git in</th>
-                <th />
+                <th className="w-[11rem] py-1 pr-2 font-normal">In git</th>
+                <th className="w-[5.5rem] py-1 pr-2 font-normal">Looks like</th>
+                <th className="w-[15%] py-1 pr-2 font-normal">
+                  First seen in session
+                </th>
+                <th className="w-[8rem] py-1 pr-2 font-normal">
+                  Still in git in
+                </th>
+                <th className="w-[9.5rem]" />
               </tr>
             </thead>
             <tbody>
               {open.map((f) => (
                 <tr
-                  key={f.path}
+                  key={`${f.repoDir ?? ''}|${f.path}`}
                   className="border-t border-border align-top"
                   data-testid="secret-key-file"
+                  data-level={f.level}
                 >
-                  <td className="py-1.5 pr-2 font-mono text-xs">{f.path}</td>
-                  <td className="py-1.5 pr-2 text-xs">
+                  <td className="py-1.5 pr-2">
+                    <SeverityChip
+                      severity={f.severity ?? 'high'}
+                      reason={severityReason({
+                        severity: f.severity ?? 'high',
+                        source: '',
+                        category: 'key-file',
+                      })}
+                    />
+                  </td>
+                  <td className="min-w-[22rem] py-1.5 pr-4 text-xs">
+                    <div className="font-mono">{f.path}</div>
+                    <div className="mt-0.5">
+                      <SecretDiagnosisLine
+                        text={keyFileSentence({
+                          path: f.path,
+                          status: f.status,
+                          level: f.level,
+                          repo: data.repo,
+                          repoDir: f.repoDir,
+                        })}
+                      />
+                    </div>
+                    <RuleExplainer
+                      ruleId="key-file"
+                      raw={`git status ${f.status}`}
+                    />
+                  </td>
+                  <td
+                    className="py-1.5 pr-2 text-xs"
+                    data-testid="secret-key-file-in-git"
+                  >
                     {STATUS_LABEL[f.status] ?? f.status}
+                    {f.level && (
+                      <div
+                        className={
+                          f.level === 'public' || f.level === 'remote'
+                            ? 'font-medium text-red-700'
+                            : 'text-muted-foreground'
+                        }
+                      >
+                        {KEY_FILE_LEVEL_LABEL[f.level]}
+                      </div>
+                    )}
                   </td>
                   <td className="py-1.5 pr-2 text-xs">{f.looksLike}</td>
-                  <td className="py-1.5 pr-2 text-xs whitespace-nowrap">
+                  <td className="py-1.5 pr-2 text-xs [overflow-wrap:anywhere]">
                     {formatSecretTime(f.firstSeen.at).slice(0, 10)} ·{' '}
                     <Link
                       to={sessionHref(repoId, teamId, f.firstSeen.sessionId)}
-                      className="inline-flex items-center gap-0.5 font-mono text-primary hover:underline"
+                      className="inline-flex items-center gap-0.5 text-primary hover:underline"
+                      title={`session ${f.firstSeen.sessionId}`}
                     >
-                      {shortSessionId(f.firstSeen.sessionId)}
+                      {sessionLabelText(
+                        f.firstSeen.sessionId,
+                        f.firstSeen.session,
+                      )}
                       <ExternalLink className="size-3" />
                     </Link>
                   </td>
@@ -90,7 +145,7 @@ export function SecretKeyFilesView({
                     last {formatSecretTime(f.stillInGitIn.at).slice(0, 10)}
                   </td>
                   <td className="py-1.5 pr-1">
-                    <div className="flex justify-end gap-1.5">
+                    <div className="flex flex-col items-end gap-1.5">
                       <OkButton
                         label="OK, this time"
                         testId="secret-key-file-ok-time"
@@ -127,7 +182,15 @@ export function SecretKeyFilesView({
           <span>
             {okFiles.length} key {okFiles.length === 1 ? 'file' : 'files'}{' '}
             marked OK by you {okFiles.length === 1 ? 'is' : 'are'} not listed
-            here ({okFiles.map((f) => f.path).join(', ')}).
+            here (
+            {okFiles
+              .map((f) =>
+                f.okElsewhere
+                  ? `${f.path} — already marked OK in ${f.okElsewhere}`
+                  : f.path,
+              )
+              .join(', ')}
+            ).
           </span>
           <button
             type="button"
@@ -144,16 +207,18 @@ export function SecretKeyFilesView({
           Patterns: <span className="font-mono">{data.patterns.join(' ')}</span>
         </p>
         <p>
-          "In git" = the git status letters: A staged new, M / AM committed
-          earlier and changed or staged again. Untracked and ignored files are
-          not listed. A key file committed long ago and not changed since does
-          not appear in git status, so it cannot be seen here.
+          "In git" = the git status letters: A = added to the index, not
+          committed yet; M = committed earlier and modified; AM = added to the
+          index, then modified again; R = renamed. Untracked and ignored files
+          are not listed. A key file committed long ago and not changed since
+          does not appear in git status, so it cannot be seen here.
         </p>
         <p>
           "OK, this time" = this one finding; it comes back if the file shows up
           in git again in a later session. "OK, this file always" = this path in
           this repository, now and in future sessions. Only the path and the git
-          state are stored; the file content is never read.
+          state are stored. Log Hub never opens the file; what Claude read in
+          the session is still scanned.
         </p>
       </div>
     </div>

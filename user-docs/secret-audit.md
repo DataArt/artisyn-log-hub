@@ -6,7 +6,8 @@ files staged in git. You see **where a secret came from and where it went**, and
 is fine and what needs a rotated key.
 
 The audit runs on the Log Hub server, in the background, over the transcripts the hook has
-already uploaded. It makes no network request and calls no language model. It stores only a
+already uploaded. The scan makes no network request and calls no language model (the one
+outbound request is the repository visibility check described under Key files in git). It stores only a
 **finding**: the rule, the source, the line, a **mask** such as `AKIA…7Q (len 20)` and a
 fingerprint (an HMAC of the value under a key that never leaves the server). The value itself is
 never copied into the audit, its API answers or the server log.
@@ -40,6 +41,71 @@ passes through the conversation, and the audit has nothing to report.
 
 Everyone sees only their **own** findings. Nobody else — not a team member, not the team owner,
 not an administrator — sees your masks, file paths, commands or session links.
+
+## How to read a finding
+
+Each row starts with one plain sentence: **what** was found, **what happened** to it and, after
+the arrow, **what to do**. For example:
+
+- *GitHub token came back from file `.env` Claude read. It is now in the transcript and the
+  model's context. → Rotate it if it is real; next time let a script use it without printing
+  it.*
+- *Key file `certs/pat.key` is staged in git. → Unstage it (`git rm --cached certs/pat.key`),
+  add it to .gitignore, rotate the key if it was pushed.*
+- *A 24-character hex value under `accountId` in the JSON output of `node atl.mjs get …` — looks
+  like an ID, most likely not a secret. → Mark OK if so.*
+
+The sentence describes the **origin** (the first time the value showed up); when a later
+occurrence carried it further — into a shell command, an MCP server or a web request — it adds
+*Later also: …* and the advice follows the worse case. Precise formats (a GitHub, AWS or
+Atlassian token, a private key) are reported with confidence. A value found only because of a
+**keyword** (*jira*, *datadog*, …) or a **secret-like name** (`password=`, `--token`) is a guess:
+the sentence says what the value looked like and what it was assigned to, so a false positive
+— an id, a hash — is easy to recognise and mark OK. Findings scanned by an older rule set have no
+such details and say *Possibly a … (guessed from a keyword)*.
+
+Under each sentence **What is this?** opens a short explanation of the rule: what such a secret
+is, what it is used for and what someone holding it could do (the (i) icon shows the same as a
+tooltip). The key itself is described in words — *value starts with `ATAT`, ends with `5B`, 192
+characters* — never shown, and **key ID** `b8fd0c2c` tells keys apart: the same key always has the
+same ID, and *also seen in N other places* lists where else it appeared. A key file's sentence
+says where git status came from (for example *the git status Claude Code put into the session
+context at start*) and what its letters mean (*AM = added to the index and modified since*).
+
+Next to the mask a small chip such as `accountId · 24 hex` shows **what the value was assigned
+to** and **what it looks like** (length and kind of characters). The rule id is shown small under
+the sentence, for reference.
+
+**Seen again.** When the same value was already in an earlier session of yours, the sentence
+starts with *First seen elsewhere … — this is a repeat* and the occurrence is marked *seen again*
+(or *first seen elsewhere* when the earlier sighting is outside this list).
+
+**No action needed.** An expired token, and a short-lived GitHub image-link token, are listed as
+*info* with "no action needed". An AWS access key ID on its own is the public half of a key pair:
+it is *medium* at most and the sentence asks you to check whether its secret key leaked too.
+
+**The tiles** above the Findings table count the rows below: *Critical* includes key files in git
+rated critical; *Guessed by name or word* are values found only because of a nearby name
+(`password=`, `--token`) or word — check those first for false alarms. In a session, identical
+key-file findings of the session and its sub-agents are one row (*×N*).
+
+**Decoding a token.** A JSON Web Token (JWT) finding has a **Decode** button. It shows who issued
+the token to whom (issuer → audience, subject), when it was issued and expires — and whether it
+has already expired — and its other claims. For this, the decoded header and the short claims are
+stored with the finding (never the token itself or its signature), and only you, the session's
+owner, see them.
+
+**Found in** names the place without a full path: *output of `<command>`* (the whole command is
+behind *whole command*), *sent in `<command>`*, *file `<name>`* (the file name only, never its
+folder on your machine) or *your prompt*. **Open** jumps to the line in the session's Logs tab.
+
+**What Log Hub keeps.** Log Hub never stores the secret itself — only a masked preview. For each
+finding it keeps the rule, the source, the location with every found value replaced by
+`[SECRET]`, the mask, the safe context above (a name, a kind of text, a length and a character
+class — never a part of the value) and an HMAC **fingerprint**: a one-way code computed from the
+value with a key that never leaves the server. Two findings with the same fingerprint are the same
+value, which is how one row groups every occurrence of a secret and how "OK, this secret" and
+**Others** work, without the value ever being stored.
 
 ## Sources
 
@@ -96,6 +162,30 @@ the session context, or the output of a `git status` command Claude ran — and 
 or changed in git whose name looks like a key: `pat.*`, `id_rsa`, `id_ed25519` and the other SSH
 key names, and `*.key`, `*.pem`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.ppk`.
 
+How loud a key file is depends on where it can go:
+
+| The repository | Severity | What the row says |
+|---|---|---|
+| has **no remote** (a local-only repository) | low | in git, local repository only (no remote), not pushed anywhere |
+| has a **remote** | critical | the next push sends it there — also a red banner on top of the Secrets tab |
+| has a remote and is **public** | critical | a red **PUBLIC repository** banner: once pushed, anyone can read it — remove it from the index now and rotate the key |
+| git status came from **another repository** (`cd ../other && git status`) | high | staged in git in another repository, not in this one |
+| a `.pem` named like a certificate bundle (`ca-bundle.pem`, `fullchain.pem`) | low | probably a public certificate bundle — check it |
+
+A key file is listed once per session and repository, however often its git status was shown.
+
+**Is the repository public?** For a repository on github.com, gitlab.com or bitbucket.org, the
+Log Hub server asks the host's public API anonymously — no credentials, in the background, about once a day per
+repository (a failed check is retried after 10 minutes, 1 hour, 6 hours, then daily) — whether it
+is public. This is the **only request the Log Hub
+server makes to the internet**; an administrator turns it off with
+`SECRET_REPO_VISIBILITY_CHECK=off` (for example in an offline installation). When the check fails
+(offline, a timeout, a rate limit) nothing breaks: the visibility shows as *unknown* with the
+reason, and a key file in such a repository asks "Is this repository public?". In **Settings →
+Secret files → Repository visibility** you see the answer and can set the repository to *public*
+or *private* yourself (the repository owner); your choice wins over the check — use it for
+self-hosted Git servers, which are never checked.
+
 Limits worth knowing:
 
 - Only the **name** is checked. The file content is never read, so a key file with an innocent
@@ -150,5 +240,13 @@ The audit uses the open-source [secretlint](third-party-components.md) recommend
 Log Hub's own rules for formats it does not cover (Jira and Azure DevOps tokens, cloud connection
 strings, kubeconfig and package-manager credentials, private keys including PuTTY files, and
 values next to names such as `password` or `api_key`). Placeholders (`${TOKEN}`, `your_key_here`,
-`xxxx…`) and published documentation examples are ignored. When the rule set changes, every
+`xxxx…`) and published documentation examples are ignored, and so is an all-hex value next to
+*jira* / *confluence* / *atlassian* (an Atlassian account id, not a token). Also ignored: values
+containing *change-me*, *fake*, *dummy*, *bogus* or *invalid*; a URL password that is just
+`secret`, `password`, `pass`, `pw` or `test`; a `name = value` setting whose value is shorter
+than 8 characters or contains a quote or comma; a variable named `…_FILE`, `…_PATH` or `…_DIR`
+or whose value is a path; an AWS account id; and a GitHub token whose built-in checksum does not
+match (a made-up token). A value Claude read from a `.env`, a key file, a credential file or a
+file on the secret-file list — or printed from one with `cat`, `grep` and the like — is at
+least *high*. When the rule set changes, every
 session is scanned again in the background; the report header names the rule set version.

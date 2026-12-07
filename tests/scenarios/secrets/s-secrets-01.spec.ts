@@ -307,9 +307,10 @@ test('@S-SECRETS-01 secret leak audit: findings, linking, OK marks, team views, 
       const shell = of('into:shell');
       const read = of('out-of:file-read');
       const mcp = of('into:mcp');
-      expect(prompt.map((f) => [f.ruleId, f.severity])).toEqual([['preset.aws.AWSAccessKeyID', 'critical']]);
-      expect(shell.map((f) => [f.ruleId, f.severity])).toEqual([['preset.aws.AWSAccessKeyID', 'high']]);
-      expect(read.map((f) => [f.ruleId, f.severity])).toEqual([['preset.github.GITHUB_TOKEN', 'medium']]);
+      // An AWS key id alone (no secret key next to it) is the public half: medium at most.
+      expect(prompt.map((f) => [f.ruleId, f.severity])).toEqual([['preset.aws.AWSAccessKeyID', 'medium']]);
+      expect(shell.map((f) => [f.ruleId, f.severity])).toEqual([['preset.aws.AWSAccessKeyID', 'medium']]);
+      expect(read.map((f) => [f.ruleId, f.severity])).toEqual([['preset.github.GITHUB_TOKEN', 'high']]); // read from .env: a sensitive file, at least high
       expect(mcp.map((f) => [f.ruleId, f.severity, f.mcpServer, f.toolName])).toEqual([
         ['preset.github.GITHUB_TOKEN', 'high', 'github', 'mcp__github__create_issue'],
       ]);
@@ -540,6 +541,10 @@ test('@S-SECRETS-01 secret leak audit: findings, linking, OK marks, team views, 
         await expect(page.getByTestId('session-secret-row')).toHaveCount(s1.findings.filter((f) => !f.ok).length);
         await expect(page.locator('[data-testid="session-secret-row"][data-source="into:mcp"]')).toHaveCount(1);
         await expect(page.getByTestId('secret-mcp-explanation').first()).toContainText('“github”');
+        // The plain-language diagnosis names the read file by its base name only, never its local path.
+        await expect(
+          page.locator('[data-testid="session-secret-row"][data-source="out-of:file-read"]').getByTestId('secret-diagnosis'),
+        ).toContainText(/GitHub token \(ghp_…\w{2}, 40 chars\) came back from the Read of \.env\./);
 
         // AC-12 / AC-12b: Logs marks the findings at their lines; the MCP call is a red card with
         // server and tool, the mask only.
@@ -592,9 +597,9 @@ test('@S-SECRETS-01 secret leak audit: findings, linking, OK marks, team views, 
         await expect(page.getByTestId('repo-secrets-tab')).toBeVisible({ timeout: 15_000 });
         await expect(page.getByTestId('secrets-scan-status')).toContainText('Rule set v');
         const k1Row = await openReportRow(page, k1Mask);
-        await occurrencesOf(k1Row).filter({ hasText: 'into:shell' }).getByTestId('secret-ok-finding').click();
-        await expect(occurrencesOf(k1Row).filter({ hasText: 'into:shell' })).toHaveAttribute('data-ok', 'true');
-        await expect(occurrencesOf(k1Row).filter({ hasText: 'prompt' })).toHaveAttribute('data-ok', 'false');
+        await occurrencesOf(k1Row).filter({ has: page.locator('[data-source="into:shell"]') }).getByTestId('secret-ok-finding').click();
+        await expect(occurrencesOf(k1Row).filter({ has: page.locator('[data-source="into:shell"]') })).toHaveAttribute('data-ok', 'true');
+        await expect(occurrencesOf(k1Row).filter({ has: page.locator('[data-source="prompt"]') })).toHaveAttribute('data-ok', 'false');
 
         const t1Row = page.getByTestId('secret-row').filter({ hasText: t1Mask });
         await t1Row.getByTestId('secret-ok-secret').click();
@@ -624,6 +629,22 @@ test('@S-SECRETS-01 secret leak audit: findings, linking, OK marks, team views, 
       try {
         await expect(page.getByTestId('secrets-git-status-known')).toBeVisible({ timeout: 15_000 });
         const row = page.getByTestId('secret-key-file').filter({ hasText: 'pat.key' });
+        // A repository with a remote on a host the visibility check does not cover: critical,
+        // visibility unknown, with the hint to set it; marked public by hand → the red PUBLIC banner.
+        await expect(row).toHaveAttribute('data-level', 'remote');
+        await expect(row.getByTestId('secret-key-file-in-git')).toContainText('the next push sends it there');
+        await expect(page.getByTestId('secrets-visibility-hint')).toContainText('Is this repository public?');
+        const setPublic = async (isPublic: boolean | null) => {
+          const res = await owner.api.put(`/api/v1/repositories/${repoId}/secret-visibility`, { data: { isPublic } });
+          expect(res.status(), await res.text()).toBe(200);
+        };
+        await setPublic(true);
+        await page.reload();
+        await expect(page.getByTestId('secrets-public-key-file-banner')).toContainText('PUBLIC repository', { timeout: 15_000 });
+        await expect(row).toHaveAttribute('data-level', 'public');
+        await setPublic(null);
+        await page.reload();
+        await expect(page.getByTestId('secrets-remote-key-file-banner')).toBeVisible({ timeout: 15_000 });
         await row.getByTestId('secret-key-file-ok-always').click();
         await expect.poll(async () => (await keyFiles(owner.api, repoId)).files.find((f) => f.path === 'pat.key')?.ok).toBe(true);
         await page.getByTestId('secrets-subtab-ok').click();
@@ -731,7 +752,57 @@ test('@S-SECRETS-01 secret leak audit: findings, linking, OK marks, team views, 
       expect(Number(left.rows[0].n)).toBe(0);
     });
 
-    await test.step('16. AC-5: no secret value in the secret tables, in any secret API answer or in the server log', async () => {
+    await test.step('16. Admin › System: the Secret scan card counts transcripts, the queue and findings (counts only); a non-admin gets 403', async () => {
+      expect((await owner.api.get('/api/v1/admin/secret-scan')).status(), 'admin only').toBe(403);
+      type ScanStatus = {
+        ruleSetVersion: number;
+        transcripts: { total: number; scanned: number; pending: number; notQueued: number; failing: number };
+        findings: { total: number; sessions: number };
+        lastScannedAt: string | null;
+        errors: unknown[];
+      };
+      let status: ScanStatus | undefined;
+      await expect
+        .poll(
+          async () => {
+            const res = await admin.api.get('/api/v1/admin/secret-scan');
+            expect(res.status()).toBe(200);
+            status = (await res.json()) as ScanStatus;
+            return status.transcripts.pending + status.transcripts.notQueued;
+          },
+          { message: 'the scan drains the queue', timeout: 30_000 },
+        )
+        .toBe(0);
+      remember(status);
+      const { rows } = await db.query<{ total: string; scanned: string; findings: string; sessions: string }>(
+        `SELECT (SELECT count(*) FROM logs l JOIN sessions s ON s.id = l.session_id AND NOT s.deleted
+                  WHERE l.log_type IN ('claude', 'claude-subagent')) AS total,
+                (SELECT count(*) FROM secret_scan_state WHERE NOT pending) AS scanned,
+                (SELECT count(*) FROM secret_findings) AS findings,
+                (SELECT count(DISTINCT session_id) FROM secret_findings) AS sessions`,
+      );
+      expect(status!.ruleSetVersion).toBe(4);
+      expect(status!.transcripts.total).toBe(Number(rows[0].total));
+      expect(status!.transcripts.scanned).toBe(Number(rows[0].scanned));
+      expect(status!.transcripts.failing).toBe(0);
+      expect(status!.findings).toEqual({ total: Number(rows[0].findings), sessions: Number(rows[0].sessions) });
+      expect(status!.findings.total).toBeGreaterThan(0);
+      expect(status!.lastScannedAt).not.toBeNull();
+
+      const { context, page } = await browserAs(browser, stand.url, admin, '/#/admin?tab=system-info');
+      try {
+        const card = page.getByTestId('secret-scan-card');
+        await expect(card).toBeVisible({ timeout: 15_000 });
+        await expect(card.getByTestId('secret-scan-progress')).toContainText('Up to date');
+        await expect(card.getByTestId('secret-scan-findings')).toContainText(
+          `${status!.findings.total.toLocaleString('en-US')} findings`,
+        );
+      } finally {
+        await context.close();
+      }
+    });
+
+    await test.step('17. AC-5: no secret value in the secret tables, in any secret API answer or in the server log', async () => {
       const tables = ['secret_findings', 'secret_ok_marks', 'secret_scan_state', 'team_secret_patterns'];
       for (const table of tables) {
         const { rows } = await db.query<{ t: string }>(`SELECT row_to_json(x)::text AS t FROM ${table} x`);

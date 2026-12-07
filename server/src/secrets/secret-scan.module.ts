@@ -1,4 +1,5 @@
 import { Global, Module } from '@nestjs/common';
+import { RepoVisibilityService } from './repo-visibility.service';
 import { SecretScanService } from './secret-scan.service';
 
 /**
@@ -9,7 +10,7 @@ import { SecretScanService } from './secret-scan.service';
  */
 @Global()
 @Module({
-  providers: [SecretScanService],
+  providers: [SecretScanService, RepoVisibilityService],
   exports: [SecretScanService],
 })
 export class SecretScanModule {}

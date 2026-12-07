@@ -1,15 +1,20 @@
-import { Fragment } from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle2, Hourglass, Loader2, Trash2 } from 'lucide-react';
-import type { SessionSecretFinding } from '../../../../models/secrets';
-import { MaskText, SeverityChip, SourceChip } from './SecretChips';
-import { SecretFindingActions, type SecretOkApi } from './SecretFindingActions';
-import { isMcpLeak, McpLeakExplanation } from './SecretMcpCallCard';
 import {
   useSessionSecretsQuery,
   useSessionSecretsScope,
 } from './SessionSecretsContext';
-import { repoSecretsHref, secretLineHref } from './secret-ui';
+import {
+  SESSION_SECRET_COLUMN_CLASS,
+  SESSION_SECRET_COLUMNS,
+  SessionSecretRow,
+} from './SessionSecretRow';
+import {
+  groupSessionFindings,
+  openCountText,
+  openOkSummary,
+  repoSecretsHref,
+} from './secret-ui';
 import { useSecretOkActions } from './useSecretOkActions';
 
 function MarkedOkLink({
@@ -30,66 +35,6 @@ function MarkedOkLink({
     >
       {count} marked OK ↗
     </Link>
-  );
-}
-
-function FindingRow({
-  f,
-  repoId,
-  teamId,
-  ok,
-}: {
-  f: SessionSecretFinding;
-  repoId: number;
-  teamId?: number;
-  ok: SecretOkApi;
-}) {
-  const mcp = isMcpLeak(f);
-  const rowCls = mcp ? 'bg-red-50 text-red-900' : '';
-  return (
-    <Fragment>
-      {mcp && (
-        <tr className="border-t border-red-200 bg-red-50 text-red-800">
-          <td colSpan={6} className="px-2 pt-2">
-            <McpLeakExplanation finding={f} />
-          </td>
-        </tr>
-      )}
-      <tr
-        className={`border-t border-border align-top ${rowCls}`}
-        data-testid="session-secret-row"
-        data-source={f.source}
-        data-rule={f.ruleId}
-      >
-        <td className="px-2 py-1.5">
-          <SeverityChip severity={f.severity} />
-        </td>
-        <td className="py-1.5 pr-2 text-sm">{f.ruleId}</td>
-        <td className="py-1.5 pr-2">
-          <SourceChip source={f.source} detail={f.mcpServer ?? f.toolName} />
-        </td>
-        <td className="py-1.5 pr-2">
-          <MaskText mask={f.mask} />
-        </td>
-        <td className="py-1.5 pr-2 text-xs">
-          <Link
-            to={secretLineHref(repoId, teamId, f)}
-            data-testid="session-secret-line-link"
-            className="text-primary hover:underline"
-          >
-            Logs · line {f.line} ↗
-          </Link>
-          {f.location && (
-            <div className="mt-0.5 break-all font-mono text-muted-foreground">
-              {f.location}
-            </div>
-          )}
-        </td>
-        <td className="py-1.5 pr-2">
-          <SecretFindingActions finding={f} ok={ok} />
-        </td>
-      </tr>
-    </Fragment>
   );
 }
 
@@ -122,7 +67,9 @@ export function SessionSecretsTab() {
   }
   const data = query.data;
   const { repoId, teamId } = scope;
-  const open = data.findings.filter((f) => !f.ok);
+  const groups = groupSessionFindings(data.findings);
+  const summary = openOkSummary(groups);
+  const open = groups.filter((g) => !g.finding.ok);
 
   if (open.length === 0) {
     return (
@@ -142,14 +89,8 @@ export function SessionSecretsTab() {
           >
             <CheckCircle2 className="size-4 text-emerald-600" />
             <span className="font-medium">No leaks found</span>
-            {data.okCount > 0 && (
-              <span className="text-muted-foreground">·</span>
-            )}
-            <MarkedOkLink
-              count={data.okCount}
-              repoId={repoId}
-              teamId={teamId}
-            />
+            {summary.ok > 0 && <span className="text-muted-foreground">·</span>}
+            <MarkedOkLink count={summary.ok} repoId={repoId} teamId={teamId} />
           </p>
         )}
         {data.status === 'scanned' && (
@@ -164,33 +105,48 @@ export function SessionSecretsTab() {
   return (
     <div className="space-y-3 p-4" data-testid="session-secrets">
       <div>
-        <h3 className="text-sm font-semibold">
-          {open.length} secret {open.length === 1 ? 'finding' : 'findings'} in
-          this session
+        <h3
+          className="text-sm font-semibold"
+          data-testid="session-secrets-heading"
+        >
+          {openCountText(open.map((g) => g.finding))} in this session
+          {summary.ok > 0 && ` · ${summary.ok} marked OK`}
         </h3>
         <p className="text-xs text-muted-foreground">
-          Only rule, source, location, mask and an HMAC fingerprint are stored —
-          never the value.
+          Log Hub never stores the secret itself — only a masked preview.
           {data.status === 'pending' &&
             ' Part of this session is not scanned yet.'}
         </p>
       </div>
-      <table className="w-full max-w-5xl text-left">
+      <table className="w-full table-fixed text-left">
         <thead className="text-xs text-muted-foreground">
           <tr>
-            <th className="px-2 py-1 font-normal">Severity</th>
-            <th className="py-1 pr-2 font-normal">Rule</th>
-            <th className="py-1 pr-2 font-normal">Source</th>
-            <th className="py-1 pr-2 font-normal">Mask</th>
-            <th className="py-1 pr-2 font-normal">Where</th>
-            <th className="py-1 pr-2 font-normal">Actions</th>
+            {SESSION_SECRET_COLUMNS.map((c, i) => (
+              <th
+                key={c}
+                className={`${i === 0 ? 'px-2 py-1 font-normal' : 'py-1 pr-2 font-normal'} ${SESSION_SECRET_COLUMN_CLASS[i]}`}
+              >
+                {c}
+              </th>
+            ))}
           </tr>
         </thead>
         <tbody>
-          {open.map((f) => (
-            <FindingRow
+          {open.map(({ finding: f, note }) => (
+            <SessionSecretRow
               key={f.findingKey}
               f={f}
+              groupNote={note}
+              repo={data.repo ?? null}
+              sameKeyElsewhere={
+                f.secretId === null
+                  ? 0
+                  : data.findings.filter(
+                      (g) =>
+                        g.secretId === f.secretId &&
+                        g.findingKey !== f.findingKey,
+                    ).length
+              }
               repoId={repoId}
               teamId={teamId}
               ok={ok}
@@ -199,7 +155,7 @@ export function SessionSecretsTab() {
         </tbody>
       </table>
       <div className="flex flex-wrap items-center gap-3 text-xs">
-        <MarkedOkLink count={data.okCount} repoId={repoId} teamId={teamId} />
+        <MarkedOkLink count={summary.ok} repoId={repoId} teamId={teamId} />
         <button
           type="button"
           onClick={scope.onDeleteSession}
@@ -209,10 +165,12 @@ export function SessionSecretsTab() {
           <Trash2 className="size-3" />
           Delete session…
         </button>
-        <span className="text-muted-foreground">
-          The only way to remove the value from the server — asks for
-          confirmation.
-        </span>
+        {open.some((g) => g.finding.secretId !== null) && (
+          <span className="text-muted-foreground">
+            The only way to remove the value from the server — asks for
+            confirmation.
+          </span>
+        )}
         <Link
           to={repoSecretsHref(repoId, teamId)}
           className="text-primary hover:underline"

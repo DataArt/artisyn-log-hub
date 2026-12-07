@@ -1050,6 +1050,36 @@
         "dff99db554b122cad4f66d7076e4d0e5e559ef65df4234aacf95201275a5f520",
         "f0ed4471378a9017f6dc91839ed940f4475785951039dca1749d8bb9b42db380"
       ]
+    },
+    {
+      "idx": 104,
+      "tag": "0104_secret_findings_context",
+      "when": 1792627800000,
+      "sha256": "c579ee6c5056e4c09e99933fc6985e5bd5efb62511dbb9ce756cbdac504d2e87",
+      "acceptedHashes": [
+        "b86e777b933a605f06da9e5f5c289baadc6c7107b60d4c227dac9a88d506bb45",
+        "c579ee6c5056e4c09e99933fc6985e5bd5efb62511dbb9ce756cbdac504d2e87"
+      ]
+    },
+    {
+      "idx": 105,
+      "tag": "0105_repo_visibility",
+      "when": 1792627860000,
+      "sha256": "4c0c684aa99b59fdb9070c7e0affe8f066ffaf28809bc282fd4cecf454229825",
+      "acceptedHashes": [
+        "3b871f6396d396c40731c536eb41cf26e4d2fe4d7e255a193180e82e88daece7",
+        "4c0c684aa99b59fdb9070c7e0affe8f066ffaf28809bc282fd4cecf454229825"
+      ]
+    },
+    {
+      "idx": 106,
+      "tag": "0106_repo_visibility_retry",
+      "when": 1792627920000,
+      "sha256": "3dd07438fff850e38e6cf8a1a1796cf48e83cd68ec4fee277af08fbf976ec94d",
+      "acceptedHashes": [
+        "3dd07438fff850e38e6cf8a1a1796cf48e83cd68ec4fee277af08fbf976ec94d",
+        "f71df177018f772f04114fbdfa08294f5ff03625e2ae141eb126f7b5235c043a"
+      ]
     }
   ]
 }

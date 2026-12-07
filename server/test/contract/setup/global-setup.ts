@@ -131,6 +131,9 @@ export default async function globalSetup(): Promise<void> {
   // the same reason: a tick writes budget_notices / recipients / events no row made. The F26
   // rows read world-v1's hand-written notice; what the job writes is the scenarios' job.
   process.env.BUDGET_CHECK_ENABLED = 'false';
+  // The secret audit's repository visibility check is the server's one outbound request; the
+  // contract app never reaches the internet.
+  process.env.SECRET_REPO_VISIBILITY_CHECK = 'off';
   // The drains of 2026-11-23 session-logs-streaming (DD-10, DD-6, DD-22, DD-28) are parked for
   // the same reason: the gzip builder writes `logs.body_rev` / `body_gz` for every world log,
   // the workflows backfill writes `session_stats.workflows`, the re-extract drain rewrites

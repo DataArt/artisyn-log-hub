@@ -8,6 +8,10 @@ import {
   SecretTeamController,
 } from './secret-audit.controller';
 import { SecretAuditService } from './secret-audit.service';
+import {
+  SecretScanAdminController,
+  SecretScanAdminService,
+} from './secret-scan-admin';
 import { SecretTeamService } from './secret-team.service';
 
 /**
@@ -21,9 +25,11 @@ import { SecretTeamService } from './secret-team.service';
     SecretRepoController,
     SecretSessionController,
     SecretTeamController,
+    SecretScanAdminController,
   ],
   providers: [
     SecretAuditService,
+    SecretScanAdminService,
     SecretTeamService,
     TeamAccessGuard,
     SecretPatternOwnerGuard,

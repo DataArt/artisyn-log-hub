@@ -5,7 +5,7 @@ description: "Core ER diagram and the cross-table rules the DDL cannot show: ses
 tags:
   - database
   - schema
-generated: { by: "ai:claude", at: "2026-12-07T01:30:00+04:00" }
+generated: { by: "ai:claude", at: "2026-12-07T18:00:00+04:00" }
 ---
 
 # Database Structure — current state
@@ -674,6 +674,15 @@ transcripts. None stores a secret value: findings hold a mask and an HMAC finger
   time, so a transcript linked to two repos shows in both and a repo merge needs nothing.
   `occurrence_key` holds no secret-derived part, so it survives a re-scan and a key change.
   `user_id` (session owner) has no FK; the session / log cascade removes the row.
+  `context` (jsonb, migration 0104) is the safe context of the value — key, container, shape,
+  keyword, never the value; NULL on rows written before rule-set version 2 (re-filled by the
+  re-scan the version bump triggers) and on value-less findings.
+- **`repo_visibility_probes`** (per `repo_url`, no FK: a cache of a public fact) and
+  **`repo_visibility_settings`** (per owner and `repo_url`, user cascade; migrations 0105, 0106 adds
+  the probe's `failures` / `next_check_at` retry schedule) — the
+  background visibility check's answer and the owner's manual override for the key-file levels
+  ([secret-audit.md](secret-audit.md) § Key-file levels). Neither is exported; both are re-derived
+  or re-entered.
 - **`secret_ok_marks`** — per user, never per session: a CHECK makes exactly one target match
   `scope` (`finding` → `occurrence_key`, `secret` → `fingerprint` + `sources`, `file` →
   `repo_url` + `file_path`). Open vs OK is computed at read time, so no write follows a re-scan.

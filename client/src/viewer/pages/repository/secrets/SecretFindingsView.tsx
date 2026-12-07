@@ -6,6 +6,8 @@ import type {
 } from '../../../../models/secrets';
 import { cn } from '../../../lib/cn';
 import { SecretRow } from './SecretRow';
+import { SecretTiles } from './SecretTiles';
+import { ruleInfo, sourceWords } from './secret-rule-info';
 import { SECRET_SEVERITIES, type SecretSubTab } from './secret-ui';
 import type { useSecretOkActions } from './useSecretOkActions';
 
@@ -16,54 +18,6 @@ interface Props {
   teamId?: number;
   ok: ReturnType<typeof useSecretOkActions>;
   onSubTab: (tab: SecretSubTab) => void;
-}
-
-function Tile({
-  label,
-  value,
-  hint,
-  tone,
-  onClick,
-  testId,
-}: {
-  label: string;
-  value: number | string;
-  hint: string;
-  tone: 'red' | 'amber' | 'slate' | 'sky';
-  onClick?: () => void;
-  testId: string;
-}) {
-  const toneClass = {
-    red: 'text-red-700',
-    amber: 'text-amber-700',
-    slate: 'text-slate-700',
-    sky: 'text-sky-700',
-  }[tone];
-  const body = (
-    <>
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <div className={cn('text-xl font-semibold tabular-nums', toneClass)}>
-        {value}
-      </div>
-      <div className="text-[11px] text-muted-foreground">{hint}</div>
-    </>
-  );
-  const cls =
-    'min-w-36 rounded-md border border-border bg-background px-3 py-2 text-left';
-  return onClick ? (
-    <button
-      type="button"
-      className={cn(cls, 'hover:bg-accent/40')}
-      onClick={onClick}
-      data-testid={testId}
-    >
-      {body}
-    </button>
-  ) : (
-    <div className={cls} data-testid={testId}>
-      {body}
-    </div>
-  );
 }
 
 const selectCls =
@@ -100,55 +54,14 @@ export function SecretFindingsView({
       (source === 'all' || s.sources.includes(source)) &&
       (rule === 'all' || s.ruleId === rule),
   );
-  const openKeyFiles = keyFiles?.files.filter((f) => !f.ok).length;
 
   return (
     <div className="flex flex-col gap-4" data-testid="secrets-findings">
-      <div className="flex flex-wrap gap-2">
-        <Tile
-          label="Critical"
-          value={report.tiles.critical}
-          hint="open findings · critical"
-          tone="red"
-          testId="secrets-tile-critical"
-        />
-        <Tile
-          label="Sent into a tool"
-          value={report.tiles.sentIntoTool}
-          hint="shell · MCP · file write · web"
-          tone="red"
-          testId="secrets-tile-into"
-        />
-        <Tile
-          label="Tool output"
-          value={report.tiles.outOfTool}
-          hint="came back from a tool"
-          tone="amber"
-          testId="secrets-tile-out"
-        />
-        <Tile
-          label="Keyword / context"
-          value={report.tiles.keyword}
-          hint="a value next to a secret-like name"
-          tone="slate"
-          testId="secrets-tile-keyword"
-        />
-        <Tile
-          label="Secret file read"
-          value={report.tiles.info}
-          hint="info — seen in a file read"
-          tone="sky"
-          testId="secrets-tile-info"
-        />
-        <Tile
-          label="Key files in git"
-          value={openKeyFiles ?? '…'}
-          hint="see the tab"
-          tone="amber"
-          testId="secrets-tile-key-files"
-          onClick={() => onSubTab('key-files')}
-        />
-      </div>
+      <SecretTiles
+        secrets={report.secrets}
+        keyFiles={keyFiles}
+        onSubTab={onSubTab}
+      />
 
       <div className="flex flex-wrap items-center gap-3 text-xs">
         <span className="text-muted-foreground">Severity</span>
@@ -178,7 +91,7 @@ export function SecretFindingsView({
             <option value="all">Any source</option>
             {allSources.map((s) => (
               <option key={s} value={s}>
-                {s}
+                {sourceWords(s)}
               </option>
             ))}
           </select>
@@ -193,7 +106,7 @@ export function SecretFindingsView({
             <option value="all">Any rule</option>
             {allRules.map((r) => (
               <option key={r} value={r}>
-                {r}
+                {ruleInfo(r).title}
               </option>
             ))}
           </select>
@@ -215,8 +128,10 @@ export function SecretFindingsView({
               <tr>
                 <th className="w-6" />
                 <th className="py-1 pr-2 font-normal">Severity</th>
-                <th className="py-1 pr-2 font-normal">Rule</th>
-                <th className="py-1 pr-2 font-normal">Secret (mask)</th>
+                <th className="py-1 pr-2 font-normal">Finding</th>
+                <th className="py-1 pr-2 font-normal">
+                  Which key (never the value)
+                </th>
                 <th className="py-1 pr-2 font-normal">
                   Travel: origin → where it went
                 </th>
@@ -289,13 +204,11 @@ export function SecretFindingsView({
         <p className="text-xs text-destructive">Error: the OK mark failed.</p>
       )}
 
-      <p className="max-w-4xl text-[11px] text-muted-foreground">
-        One row = one secret (HMAC fingerprint) = one or more findings. "OK,
-        this secret" covers all its findings, also future ones in the same
-        sources; "OK, this finding" covers one. "Others" counts the same secret
-        in other people's sessions of a team you share — counts only, never
-        their details. "Delete session…" is the only way to remove a secret from
-        the server copy.
+      <p
+        className="text-[11px] text-muted-foreground"
+        data-testid="secrets-footer"
+      >
+        Log Hub never stores the secret itself — only a masked preview.
       </p>
     </div>
   );

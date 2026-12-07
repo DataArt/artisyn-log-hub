@@ -55,6 +55,59 @@ const OK_IN_REPO = `(
             AND m.repo_url = $2 AND m.file_path = f.file_path
             AND f.category IN ('key-file', 'secret-file-read')))`;
 
+/**
+ * `seen_again` of finding alias `a` (with `root_id`): the same user had the same fingerprint
+ * earlier in a session that is not in `a`'s tree (another root, or outside the read's trees).
+ */
+const SEEN_AGAIN = (a: string) => `EXISTS (
+  SELECT 1 FROM secret_findings g LEFT JOIN tree tg ON tg.id = g.session_id
+   WHERE ${a}.fingerprint IS NOT NULL AND g.fingerprint = ${a}.fingerprint
+     AND g.user_id = ${a}.user_id AND g.occurred_at < ${a}.occurred_at
+     AND tg.root_id IS DISTINCT FROM ${a}.root_id)`;
+
+/** The sub-agent part of a session label (null unless the finding is in a sub-agent). */
+const AGENT = (a: string) => `CASE WHEN ${a}.session_id <> ${a}.root_id THEN (
+    SELECT jsonb_build_object('sessionId', s2.session_id, 'description', s2.agent_description,
+             'phase', s2.workflow_phase,
+             'startedAt', (SELECT to_char(l2.start_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+                             FROM logs l2 WHERE l2.id = ${a}.log_id))
+      FROM sessions s2 WHERE s2.id = ${a}.session_id) END`;
+
+/**
+ * Where a repeated value was first seen (`firstSeenElsewhere`): the earliest earlier finding of
+ * the same user and fingerprint outside `a`'s tree — time, its root session and the owner's
+ * repository row of that session; null when there is none.
+ */
+const FIRST_SEEN = (a: string, sameTree: string) => `(
+    SELECT jsonb_build_object(
+             'at', to_char(g.occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+             'sessionId', rs.session_id, 'repoId', rr.id, 'repoUrl', rr.repo_url)
+      FROM secret_findings g
+      JOIN sessions gs ON gs.id = g.session_id
+      LEFT JOIN sessions rs ON rs.session_id = COALESCE(gs.parent_session_id, gs.session_id)
+      LEFT JOIN LATERAL (
+        SELECT r.id, r.repo_url FROM logs al
+          JOIN log_repositories lr ON lr.log_id = al.id
+          JOIN repositories r ON r.id = lr.repo_id AND r.user_id = g.user_id
+         WHERE al.session_id = rs.id AND al.log_type = 'artisyn'
+         ORDER BY r.id LIMIT 1) rr ON true
+     WHERE ${a}.fingerprint IS NOT NULL AND g.fingerprint = ${a}.fingerprint
+       AND g.user_id = ${a}.user_id AND g.occurred_at < ${a}.occurred_at
+       AND ${sameTree}
+     ORDER BY g.occurred_at, g.id LIMIT 1)`;
+
+/**
+ * The session label of finding alias `a` (with `root_id`): the root session's artisyn log —
+ * first prompt, branch, start — and whether the finding is in a sub-agent.
+ */
+const SESSION_LABEL = (
+  a: string,
+) => `(SELECT jsonb_build_object('title', al.first_prompt, 'branch', al.git_branch,
+            'startedAt', to_char(al.start_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'subAgent', ${a}.session_id <> ${a}.root_id,
+            'agent', ${AGENT(a)})
+           FROM logs al WHERE al.session_id = ${a}.root_id AND al.log_type = 'artisyn'
+          ORDER BY al.id LIMIT 1)`;
+
 /** The caller's findings in the repository, with `ok` and the root session id. */
 const MINE = `${OWN_TREE},
   mine AS (
@@ -76,6 +129,8 @@ const REPORT_SECRETS_SQL = `${MINE}
            ORDER BY x.occurred_at, x.line LIMIT 1) AS category,
          (SELECT x.mask FROM mine x WHERE x.fingerprint = g.fingerprint
            ORDER BY x.occurred_at, x.line LIMIT 1) AS mask,
+         (SELECT x.context FROM mine x WHERE x.fingerprint = g.fingerprint
+           ORDER BY x.occurred_at, x.line LIMIT 1) AS context,
          (SELECT x.severity FROM mine x WHERE x.fingerprint = g.fingerprint
            ORDER BY array_position(ARRAY['critical','high','medium','low','info'], x.severity::text)
            LIMIT 1) AS severity,
@@ -105,6 +160,7 @@ const REPORT_SECRETS_FIELDS: Record<string, FieldMap> = {
   category: 'category',
   severity: 'severity',
   mask: 'mask',
+  context: { col: 'context', as: 'json' },
   sources: { col: 'sources', as: 'json' },
   others: { col: 'others', as: 'json' },
 };
@@ -112,8 +168,10 @@ const REPORT_SECRETS_FIELDS: Record<string, FieldMap> = {
 /** The occurrences of fingerprint `$3`, oldest first. */
 const OCCURRENCES_SQL = `${MINE}
   SELECT occurrence_key, root_sid, log_id, line, message_id, tool_use_id, tool_name,
-         mcp_server, source, severity, location, occurred_at, ok
-    FROM mine WHERE fingerprint = $3
+         mcp_server, source, severity, location, file_path, context, occurred_at, ok,
+         ${SEEN_AGAIN('x')} AS seen_again, ${SESSION_LABEL('x')} AS session,
+         ${FIRST_SEEN('x', 'NOT EXISTS (SELECT 1 FROM tree tg WHERE tg.id = g.session_id AND tg.root_id = x.root_id)')} AS first_seen_elsewhere
+    FROM mine x WHERE fingerprint = $3
    ORDER BY occurred_at, root_sid, log_id, line`;
 
 const OCCURRENCE_FIELDS: Record<string, FieldMap> = {
@@ -128,13 +186,18 @@ const OCCURRENCE_FIELDS: Record<string, FieldMap> = {
   source: 'source',
   severity: 'severity',
   location: 'location',
+  context: { col: 'context', as: 'json' },
+  filePath: 'file_path',
   at: { col: 'occurred_at', as: 'iso?' },
   ok: 'ok',
+  seenAgain: 'seen_again',
+  session: { col: 'session', as: 'json' },
+  firstSeenElsewhere: { col: 'first_seen_elsewhere', as: 'json' },
 };
 
 /** Root counts of the caller's trees: total, pending (a transcript unscanned or pending). */
 const SCAN_SQL = `${OWN_TREE}
-  SELECT 1 AS rule_set_version,
+  SELECT 4 AS rule_set_version,
          count(DISTINCT root_id) AS total,
          count(DISTINCT root_id) FILTER (WHERE pending) AS pending,
          count(DISTINCT root_id) - count(DISTINCT root_id) FILTER (WHERE pending) AS scanned
@@ -152,15 +215,23 @@ const KEY_FILES_SQL = `${MINE}
            ORDER BY x.occurred_at DESC LIMIT 1) AS status,
          (SELECT x.mask FROM mine x WHERE x.category = 'key-file' AND x.file_path = k.file_path
            ORDER BY x.occurred_at DESC LIMIT 1) AS looks_like,
-         (SELECT jsonb_build_object('sessionId', x.root_sid, 'at', to_char(x.occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+         (SELECT jsonb_build_object('sessionId', x.root_sid, 'at', to_char(x.occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'session', ${SESSION_LABEL('x')})
             FROM mine x WHERE x.category = 'key-file' AND x.file_path = k.file_path
            ORDER BY x.occurred_at LIMIT 1) AS first_seen,
-         (SELECT jsonb_build_object('sessionId', x.root_sid, 'at', to_char(x.occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+         (SELECT jsonb_build_object('sessionId', x.root_sid, 'at', to_char(x.occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'session', ${SESSION_LABEL('x')})
             FROM mine x WHERE x.category = 'key-file' AND x.file_path = k.file_path
            ORDER BY x.occurred_at DESC LIMIT 1) AS still_in_git_in,
          (SELECT count(DISTINCT x.root_id) FROM mine x
            WHERE x.category = 'key-file' AND x.file_path = k.file_path) AS sessions,
          bool_and(k.ok) AS ok,
+         (array_agg(k.context->>'repoDir'))[1] AS repo_dir,
+         coalesce((array_agg((k.context->>'certBundle')::boolean))[1], false) AS cert_bundle,
+         CASE WHEN (array_agg((k.context->>'certBundle')::boolean))[1] THEN 'cert-bundle'
+              WHEN (array_agg(k.context->>'repoDir'))[1] IS NOT NULL THEN 'other-repo'
+              ELSE 'remote' END AS level,
+         CASE WHEN (array_agg((k.context->>'certBundle')::boolean))[1] THEN 'low'
+              WHEN (array_agg(k.context->>'repoDir'))[1] IS NOT NULL THEN 'high'
+              ELSE 'critical' END AS severity,
          (SELECT x.occurrence_key FROM mine x
            WHERE x.category = 'key-file' AND x.file_path = k.file_path AND NOT x.ok
            ORDER BY x.occurred_at DESC LIMIT 1) AS finding_key
@@ -186,6 +257,12 @@ const OK_MARKS_SQL = `${MINE}
               OR (m.scope = 'file' AND m.repo_url = $2 AND x.file_path = m.file_path
                   AND x.category IN ('key-file', 'secret-file-read'))
            ORDER BY x.id DESC LIMIT 1) AS mask,
+         (SELECT x.file_path FROM mine x
+           WHERE (m.scope = 'finding' AND x.occurrence_key = m.occurrence_key)
+              OR (m.scope = 'secret' AND x.fingerprint = m.fingerprint)
+              OR (m.scope = 'file' AND m.repo_url = $2 AND x.file_path = m.file_path
+                  AND x.category IN ('key-file', 'secret-file-read'))
+           ORDER BY x.id DESC LIMIT 1) AS finding_file_path,
          (SELECT count(DISTINCT x.root_id) FROM mine x
            WHERE (m.scope = 'finding' AND x.occurrence_key = m.occurrence_key)
               OR (m.scope = 'secret' AND x.fingerprint = m.fingerprint AND x.source = ANY(m.sources))
@@ -209,6 +286,7 @@ const OK_MARK_FIELDS: Record<string, FieldMap> = {
   ruleId: 'rule_id',
   mask: 'mask',
   filePath: 'file_path',
+  findingFilePath: 'finding_file_path',
   sessions: { col: 'sessions', as: 'number' },
   createdAt: { col: 'created_at', as: 'iso' },
 };
@@ -225,7 +303,23 @@ const SESSION_FINDINGS_SQL = `
       FROM sessions c JOIN tree t ON c.parent_session_id = t.session_id WHERE NOT c.deleted
   )
   SELECT f.occurrence_key, t.root_sid, f.log_id, f.line, f.message_id, f.tool_use_id, f.tool_name,
-         f.mcp_server, f.source, f.severity, f.location, f.occurred_at,
+         f.mcp_server, f.source,
+         CASE WHEN f.category = 'key-file' THEN 'critical' ELSE f.severity END AS severity,
+         CASE WHEN f.category = 'key-file' THEN 'remote' END AS key_file_level,
+         EXISTS (SELECT 1 FROM secret_findings g LEFT JOIN tree tg ON tg.id = g.session_id
+                  WHERE f.fingerprint IS NOT NULL AND g.fingerprint = f.fingerprint
+                    AND g.user_id = f.user_id AND g.occurred_at < f.occurred_at
+                    AND tg.id IS NULL) AS seen_again,
+         ${FIRST_SEEN('f', 'NOT EXISTS (SELECT 1 FROM tree tg WHERE tg.id = g.session_id)')} AS first_seen_elsewhere,
+         f.location, f.file_path, f.context, f.occurred_at,
+         (SELECT jsonb_build_object('title', al.first_prompt, 'branch', al.git_branch,
+            'startedAt', to_char(al.start_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'subAgent', f.session_id <> $2,
+            'agent', CASE WHEN f.session_id <> $2 THEN (SELECT jsonb_build_object('sessionId', s2.session_id,
+              'description', s2.agent_description, 'phase', s2.workflow_phase,
+              'startedAt', (SELECT to_char(l2.start_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') FROM logs l2 WHERE l2.id = f.log_id))
+              FROM sessions s2 WHERE s2.id = f.session_id) END)
+           FROM logs al WHERE al.session_id = $2 AND al.log_type = 'artisyn'
+          ORDER BY al.id LIMIT 1) AS session,
          left(f.fingerprint, 16) AS secret_id, f.rule_id, f.category, f.mask,
          (EXISTS (SELECT 1 FROM secret_ok_marks m WHERE m.user_id = f.user_id AND m.scope = 'finding'
                     AND m.occurrence_key = f.occurrence_key)
@@ -247,6 +341,7 @@ const SESSION_FINDING_FIELDS: Record<string, FieldMap> = {
   ruleId: 'rule_id',
   category: 'category',
   mask: 'mask',
+  keyFileLevel: 'key_file_level',
 };
 
 /**
@@ -372,6 +467,7 @@ export const f27SecretAudit: ContractFamily = {
               category: 'preset',
               severity: 'critical',
               mask: 'ghp_…5A (len 40)',
+              context: null,
               origin: {
                 source: 'prompt',
                 sessionId: WORLD_V1.sessions.s01.sessionId,
@@ -392,8 +488,19 @@ export const f27SecretAudit: ContractFamily = {
                   source: 'prompt',
                   severity: 'critical',
                   location: null,
+                  context: null,
+                  filePath: null,
                   at: '2026-01-10T10:00:00.000Z',
                   ok: true,
+                  seenAgain: false,
+                  firstSeenElsewhere: null,
+                  session: {
+                    title: 'Add a spice-yield endpoint',
+                    branch: 'main',
+                    startedAt: '2026-01-10T10:00:00.000Z',
+                    subAgent: false,
+                    agent: null,
+                  },
                 },
                 {
                   findingKey: WORLD_V1_SECRETS.findingKeys[1],
@@ -407,8 +514,23 @@ export const f27SecretAudit: ContractFamily = {
                   source: 'into:shell',
                   severity: 'high',
                   location: 'gh auth login --with-token [SECRET]',
+                  context: {
+                    key: 'with-token',
+                    container: 'cli-flag',
+                    shape: { len: 40, charset: 'base64url' },
+                  },
+                  filePath: null,
                   at: '2026-01-10T10:05:00.000Z',
                   ok: true,
+                  seenAgain: false,
+                  firstSeenElsewhere: null,
+                  session: {
+                    title: 'Add a spice-yield endpoint',
+                    branch: 'main',
+                    startedAt: '2026-01-10T10:00:00.000Z',
+                    subAgent: false,
+                    agent: null,
+                  },
                 },
                 {
                   findingKey: WORLD_V1_SECRETS.findingKeys[2],
@@ -422,8 +544,24 @@ export const f27SecretAudit: ContractFamily = {
                   source: 'into:mcp',
                   severity: 'high',
                   location: null,
+                  context: null,
+                  filePath: null,
                   at: '2026-01-11T09:05:00.000Z',
                   ok: false,
+                  seenAgain: true,
+                  firstSeenElsewhere: {
+                    at: '2026-01-10T10:00:00.000Z',
+                    sessionId: WORLD_V1.sessions.s01.sessionId,
+                    repoId: WORLD_V1.repos.R1.id,
+                    repoUrl: R1_URL,
+                  },
+                  session: {
+                    title: 'Refactor the harvester scheduler',
+                    branch: 'main',
+                    startedAt: '2026-01-11T09:00:00.000Z',
+                    subAgent: false,
+                    agent: null,
+                  },
                 },
               ],
               others: { people: 1, sessions: 1 },
@@ -537,6 +675,47 @@ export const f27SecretAudit: ContractFamily = {
           sessions: { col: 'sessions', as: 'number' },
           ok: 'ok',
           findingKey: 'finding_key',
+          repoDir: 'repo_dir',
+          certBundle: 'cert_bundle',
+          level: 'level',
+          severity: 'severity',
+        },
+        strict: true,
+      },
+    },
+    {
+      // R1 has a remote and its visibility check failed: the key file is critical (PANIC), the
+      // failure reason is shown, no manual setting.
+      id: 'F27-key-files-repo',
+      route: 'GET /api/v1/repositories/:repoId/secrets/key-files',
+      actor: 'owner',
+      params: { repoId: '@R1.id' },
+      expect: {
+        status: 200,
+        bodyMatches: {
+          repo: {
+            kind: 'remote',
+            display: 'github.com/arrakis/spice-harvester',
+            isPublic: null,
+            source: null,
+            probe: {
+              visibility: 'unknown',
+              reason: 'timeout',
+              checkedAt: '2026-01-20T09:00:00.000Z',
+            },
+          },
+        },
+      },
+      read: {
+        sql: `SELECT visibility, reason, checked_at FROM repo_visibility_probes
+               WHERE repo_url = $1`,
+        args: [R1_URL],
+        path: 'repo.probe',
+        shape: 'object',
+        fields: {
+          visibility: 'visibility',
+          reason: 'reason',
+          checkedAt: { col: 'checked_at', as: 'iso' },
         },
         strict: true,
       },
@@ -710,6 +889,17 @@ export const f27SecretAudit: ContractFamily = {
           source: 'deny-rules',
           fromSessionId: WORLD_V1.sessions.s04.sessionId,
           hookVersion: '2.20.0',
+          visibility: {
+            kind: 'remote',
+            display: 'github.com/arrakis/spice-harvester',
+            isPublic: null,
+            source: null,
+            probe: {
+              visibility: 'unknown',
+              reason: 'timeout',
+              checkedAt: '2026-01-20T09:00:00.000Z',
+            },
+          },
         },
       },
       read: {
@@ -718,7 +908,13 @@ export const f27SecretAudit: ContractFamily = {
         args: ['@harnessSnapshotId'],
         shape: 'object',
         fields: { patterns: { col: 'patterns', as: 'json' } },
-        ignore: ['source', 'fromSessionId', 'hookVersion'],
+        ignore: [
+          'source',
+          'fromSessionId',
+          'fromSession',
+          'hookVersion',
+          'visibility',
+        ],
         strict: true,
       },
     },
@@ -737,7 +933,13 @@ export const f27SecretAudit: ContractFamily = {
         args: ['@harnessSnapshotId'],
         shape: 'object',
         fields: { patterns: { col: 'patterns', as: 'json' } },
-        ignore: ['source', 'fromSessionId', 'hookVersion'],
+        ignore: [
+          'source',
+          'fromSessionId',
+          'fromSession',
+          'hookVersion',
+          'visibility',
+        ],
         strict: true,
       },
     },
@@ -748,7 +950,17 @@ export const f27SecretAudit: ContractFamily = {
       params: { repoId: '@Rdesert.id' },
       expect: {
         status: 200,
-        bodyMatches: { source: 'custom', fromSessionId: undefined },
+        bodyMatches: {
+          source: 'custom',
+          fromSessionId: undefined,
+          visibility: {
+            kind: 'remote',
+            display: 'github.com/arrakis/deep-desert',
+            isPublic: true,
+            source: 'manual',
+            probe: null,
+          },
+        },
       },
       read: {
         sql: `SELECT to_jsonb(patterns) AS patterns FROM repo_secret_files
@@ -756,7 +968,7 @@ export const f27SecretAudit: ContractFamily = {
         args: ['@owner.id', RDESERT_URL],
         shape: 'object',
         fields: { patterns: { col: 'patterns', as: 'json' } },
-        ignore: ['source', 'hookVersion'],
+        ignore: ['source', 'hookVersion', 'visibility', 'fromSession'],
         strict: true,
       },
     },
@@ -836,6 +1048,90 @@ export const f27SecretAudit: ContractFamily = {
       },
     },
     {
+      // The owner marks R1 public by hand: wins over the probe (unknown / timeout).
+      id: 'F27-secret-visibility-put',
+      route: 'PUT /api/v1/repositories/:repoId/secret-visibility',
+      actor: 'owner',
+      params: { repoId: '@R1.id' },
+      body: { isPublic: true },
+      expect: {
+        status: 200,
+        bodyMatches: {
+          visibility: {
+            kind: 'remote',
+            display: 'github.com/arrakis/spice-harvester',
+            isPublic: true,
+            source: 'manual',
+            probe: {
+              visibility: 'unknown',
+              reason: 'timeout',
+              checkedAt: '2026-01-20T09:00:00.000Z',
+            },
+          },
+        },
+      },
+      write: {
+        watch: ['repo_visibility_settings'],
+        delta: {
+          inserted: [
+            {
+              table: 'repo_visibility_settings',
+              where: `user_id = @owner.id AND repo_url = '${R1_URL}'`,
+              check: ['is_public = true'],
+            },
+          ],
+        },
+      },
+    },
+    {
+      // null clears the manual setting: back to the automatic check.
+      id: 'F27-secret-visibility-clear',
+      route: 'PUT /api/v1/repositories/:repoId/secret-visibility',
+      actor: 'owner',
+      params: { repoId: '@Rdesert.id' },
+      body: { isPublic: null },
+      expect: {
+        status: 200,
+        bodyMatches: {
+          visibility: {
+            kind: 'remote',
+            display: 'github.com/arrakis/deep-desert',
+            isPublic: null,
+            source: null,
+            probe: null,
+          },
+        },
+      },
+      write: {
+        watch: ['repo_visibility_settings'],
+        delta: {
+          deleted: [
+            {
+              table: 'repo_visibility_settings',
+              where: `user_id = @owner.id AND repo_url = '${RDESERT_URL}'`,
+            },
+          ],
+        },
+      },
+    },
+    {
+      id: 'F27-secret-visibility-put-invalid',
+      route: 'PUT /api/v1/repositories/:repoId/secret-visibility',
+      actor: 'owner',
+      params: { repoId: '@R1.id' },
+      body: { isPublic: 'yes' },
+      expect: { status: 400 },
+    },
+    {
+      // Without a team the member does not own R1.
+      id: 'F27-secret-visibility-put-member',
+      route: 'PUT /api/v1/repositories/:repoId/secret-visibility',
+      actor: 'member',
+      params: { repoId: '@R1.id' },
+      body: { isPublic: true },
+      expect: { status: 404 },
+    },
+    {
       id: 'F27-secret-files-delete-outsider',
       route: 'DELETE /api/v1/repositories/:repoId/secret-files',
       actor: 'outsider',
@@ -855,9 +1151,20 @@ export const f27SecretAudit: ContractFamily = {
         minRows: 4,
         bodyMatches: {
           status: 'scanned',
-          ruleSetVersion: 1,
+          ruleSetVersion: 4,
           openCount: 1,
           okCount: 3,
+          repo: {
+            kind: 'remote',
+            display: 'github.com/arrakis/spice-harvester',
+            isPublic: null,
+            source: null,
+            probe: {
+              visibility: 'unknown',
+              reason: 'timeout',
+              checkedAt: '2026-01-20T09:00:00.000Z',
+            },
+          },
         },
       },
       read: {
@@ -888,6 +1195,22 @@ export const f27SecretAudit: ContractFamily = {
         fields: SESSION_FINDING_FIELDS,
         strict: true,
       },
+    },
+    {
+      // Admin › System › Secret scan card: counts only, no user / session / mask data.
+      // The totals move while the drain runs, so only the stable part is matched here; the
+      // counts are checked against the stand's DB in @S-SECRETS-01 step 16.
+      id: 'F27-admin-secret-scan',
+      route: 'GET /api/v1/admin/secret-scan',
+      actor: 'admin',
+      expect: { status: 200, bodyMatches: { ruleSetVersion: 4 } },
+      noDb: true,
+    },
+    {
+      id: 'F27-admin-secret-scan-member',
+      route: 'GET /api/v1/admin/secret-scan',
+      actor: 'member',
+      expect: { status: 403 },
     },
     {
       // s04's transcript was never scanned.

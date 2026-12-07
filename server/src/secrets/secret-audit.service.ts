@@ -42,6 +42,17 @@ import type {
   SessionSecretsResponse,
 } from './secret-audit.types';
 import { resolveRepoSecretFiles } from './secret-file-settings';
+import {
+  keyFileLevel,
+  matchOtherRepo,
+  type RepoExposure,
+  worstExposure,
+} from './repo-visibility';
+import {
+  loadRepoExposure,
+  parseVisibilityInput,
+  saveRepoVisibility,
+} from './secret-repo-exposure.sql';
 import { SecretScanService } from './secret-scan.service';
 import { SECRET_RULE_SET_VERSION } from './secret-types';
 import { KEY_FILE_PATTERNS } from './key-files';
@@ -66,8 +77,56 @@ type OkMarkInput =
 const FINDING_COLUMNS =
   sql.raw(`f.id, f.log_id, f.occurrence_key, f.rule_id, f.category,
   f.severity, f.source, f.tool_name, f.mcp_server, f.tool_use_id, f.message_id, f.line,
-  f.occurred_at, f.location, f.file_path, f.mask, f.fingerprint::text AS fingerprint,
-  t.root_id, t.root_sid`);
+  f.occurred_at, f.location, f.file_path, f.mask, f.fingerprint::text AS fingerprint, f.context,
+  t.root_id, t.root_sid,
+  (SELECT al.first_prompt FROM logs al WHERE al.session_id = t.root_id AND al.log_type = 'artisyn'
+    ORDER BY al.id LIMIT 1) AS session_title,
+  (SELECT al.git_branch FROM logs al WHERE al.session_id = t.root_id AND al.log_type = 'artisyn'
+    ORDER BY al.id LIMIT 1) AS session_branch,
+  (SELECT al.start_time FROM logs al WHERE al.session_id = t.root_id AND al.log_type = 'artisyn'
+    ORDER BY al.id LIMIT 1) AS session_start,
+  (f.session_id <> t.root_id) AS sub_agent,
+  (SELECT s2.session_id FROM sessions s2 WHERE s2.id = f.session_id) AS agent_session_id,
+  (SELECT s2.agent_description FROM sessions s2 WHERE s2.id = f.session_id) AS agent_description,
+  (SELECT s2.workflow_phase FROM sessions s2 WHERE s2.id = f.session_id) AS agent_phase,
+  (SELECT l2.start_time FROM logs l2 WHERE l2.id = f.log_id) AS agent_start`);
+
+/**
+ * The finding's value was in an earlier finding of the same user in another session tree
+ * (`tree` = the CTE of the read with `id`, `root_id`; the row alias `t` is the finding's).
+ */
+function seenAgainSql(tree: string): SQL {
+  return sql.raw(`EXISTS (
+    SELECT 1 FROM secret_findings g
+     WHERE f.fingerprint IS NOT NULL AND g.fingerprint = f.fingerprint
+       AND g.user_id = f.user_id AND g.occurred_at < f.occurred_at
+       AND NOT EXISTS (SELECT 1 FROM ${tree} t2 WHERE t2.id = g.session_id AND t2.root_id = t.root_id))`);
+}
+
+/**
+ * Where the finding's value was first seen outside the finding's session tree (same user, same
+ * fingerprint, earlier): time, root session id and the owner's repository row of that session,
+ * as one jsonb; null when it was not (the pair of {@link seenAgainSql}).
+ */
+function firstSeenElsewhereSql(tree: string): SQL {
+  return sql.raw(`(
+    SELECT jsonb_build_object(
+             'at', to_char(g.occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+             'sessionId', rs.session_id, 'repoId', rr.id, 'repoUrl', rr.repo_url)
+      FROM secret_findings g
+      JOIN sessions gs ON gs.id = g.session_id
+      LEFT JOIN sessions rs ON rs.session_id = COALESCE(gs.parent_session_id, gs.session_id)
+      LEFT JOIN LATERAL (
+        SELECT r.id, r.repo_url FROM logs al
+          JOIN log_repositories lr ON lr.log_id = al.id
+          JOIN repositories r ON r.id = lr.repo_id AND r.user_id = g.user_id
+         WHERE al.session_id = rs.id AND al.log_type = 'artisyn'
+         ORDER BY r.id LIMIT 1) rr ON true
+     WHERE f.fingerprint IS NOT NULL AND g.fingerprint = f.fingerprint
+       AND g.user_id = f.user_id AND g.occurred_at < f.occurred_at
+       AND NOT EXISTS (SELECT 1 FROM ${tree} t2 WHERE t2.id = g.session_id AND t2.root_id = t.root_id)
+     ORDER BY g.occurred_at, g.id LIMIT 1)`);
+}
 
 function nonEmptyString(value: unknown, max: number): string | null {
   if (typeof value !== 'string') return null;
@@ -156,7 +215,9 @@ export class SecretAuditService {
     const rows = await this.db.execute(sql`
       WITH RECURSIVE ${ownRepoTreeCte(userId, repoUrl)}
       SELECT ${FINDING_COLUMNS},
-             ${findingOkSql(sql`m.repo_url = ${repoUrl}`)} AS ok
+             ${findingOkSql(sql`m.repo_url = ${repoUrl}`)} AS ok,
+             ${seenAgainSql('own_tree')} AS seen_again,
+             ${firstSeenElsewhereSql('own_tree')} AS first_seen_elsewhere
         FROM secret_findings f
         JOIN own_tree t ON t.id = f.session_id
        WHERE f.user_id = ${userId} ${filter}
@@ -310,12 +371,70 @@ export class SecretAuditService {
       sql`AND f.category = 'key-file'`,
     );
     const counts = await this.ownRepoSessionCounts(userId, repo.repoUrl);
+    const exposure = await loadRepoExposure(this.db, repo.userId, repo.repoUrl);
+    const otherRepos = await this.otherRepoExposures(userId, rows);
     return {
       sessionsWithGitStatus: counts.withGitStatus,
       totalSessions: counts.total,
       patterns: [...KEY_FILE_PATTERNS],
-      files: groupKeyFiles(rows),
+      files: groupKeyFiles(rows, exposure, otherRepos),
+      repo: exposure,
     };
+  }
+
+  /**
+   * For key files seen in another repository's git status (`context.repoDir`): the exposure of
+   * the caller's repository that folder name maps to (`matchOtherRepo`), when exactly one does.
+   */
+  private async otherRepoExposures(
+    userId: number,
+    rows: readonly FindingRow[],
+  ): Promise<Map<string, RepoExposure>> {
+    const out = new Map<string, RepoExposure>();
+    const dirs = [
+      ...new Set(
+        rows
+          .filter((r) => r.category === 'key-file' && r.context?.repoDir)
+          .map((r) => r.context?.repoDir ?? ''),
+      ),
+    ];
+    if (dirs.length === 0) return out;
+    const urls = (
+      (
+        await this.db.execute(
+          sql`SELECT DISTINCT repo_url FROM repositories WHERE user_id = ${userId}`,
+        )
+      ).rows as { repo_url: string }[]
+    ).map((r) => r.repo_url);
+    const matched = new Map<string, string>();
+    for (const dir of dirs) {
+      const url = matchOtherRepo(dir, urls);
+      if (url === null) continue;
+      matched.set(dir, url);
+      out.set(dir, await loadRepoExposure(this.db, userId, url));
+    }
+    // A `file` OK mark is per repository: a key file of another repository that is already
+    // marked OK there is OK here too (mutates `ok` / `ok_elsewhere` of those rows).
+    if (matched.size > 0) {
+      const marks = (
+        await this.db.execute(sql`
+          SELECT repo_url, file_path FROM secret_ok_marks
+           WHERE user_id = ${userId} AND scope = 'file'
+             AND repo_url IN ${[...new Set(matched.values())]}`)
+      ).rows as { repo_url: string; file_path: string | null }[];
+      for (const r of rows) {
+        const dir = r.category === 'key-file' ? r.context?.repoDir : undefined;
+        const url = dir ? matched.get(dir) : undefined;
+        if (!dir || !url) continue;
+        if (
+          marks.some((m) => m.repo_url === url && m.file_path === r.file_path)
+        ) {
+          r.ok = true;
+          r.ok_elsewhere = dir;
+        }
+      }
+    }
+    return out;
   }
 
   /**
@@ -342,13 +461,13 @@ export class SecretAuditService {
            WHERE f.user_id = ${userId}
         )
         SELECT m.id, m.scope, m.file_path, m.repo_url, m.created_at,
-               rm.rule_id, rm.mask,
+               rm.rule_id, rm.mask, rm.file_path AS finding_file_path,
                COALESCE(cov.sessions, 0) AS sessions,
                (rm.rule_id IS NOT NULL) AS in_repo,
                COALESCE(anyw.hit, false) AS anywhere
           FROM secret_ok_marks m
           LEFT JOIN LATERAL (
-            SELECT f.rule_id, f.mask FROM fx f WHERE ${loose} ORDER BY f.id DESC LIMIT 1
+            SELECT f.rule_id, f.mask, f.file_path FROM fx f WHERE ${loose} ORDER BY f.id DESC LIMIT 1
           ) rm ON true
           LEFT JOIN LATERAL (
             SELECT count(DISTINCT f.root_id) AS sessions FROM fx f
@@ -370,6 +489,7 @@ export class SecretAuditService {
       created_at: Date | string;
       rule_id: string | null;
       mask: string | null;
+      finding_file_path: string | null;
       sessions: number | string;
       in_repo: boolean;
       anywhere: boolean;
@@ -386,6 +506,7 @@ export class SecretAuditService {
         ruleId: r.rule_id,
         mask: r.mask,
         filePath: r.file_path,
+        findingFilePath: r.finding_file_path,
         sessions: Number(r.sessions),
         createdAt: isoOrNull(r.created_at) ?? '',
       }));
@@ -521,9 +642,33 @@ export class SecretAuditService {
     const out: SecretFilesResponse = {
       patterns: files.patterns,
       source: files.source,
+      visibility: await loadRepoExposure(this.db, repo.userId, repo.repoUrl),
     };
-    if (files.fromSessionId !== undefined)
+    if (files.fromSessionId !== undefined) {
       out.fromSessionId = files.fromSessionId;
+      const label = (
+        await this.db.execute(sql`
+          SELECT l.first_prompt, l.git_branch, l.start_time
+            FROM sessions s JOIN logs l ON l.session_id = s.id AND l.log_type = 'artisyn'
+           WHERE s.session_id = ${files.fromSessionId}
+           ORDER BY l.id LIMIT 1`)
+      ).rows[0] as
+        | {
+            first_prompt: string | null;
+            git_branch: string | null;
+            start_time: Date | string | null;
+          }
+        | undefined;
+      if (label) {
+        out.fromSession = {
+          title: label.first_prompt,
+          branch: label.git_branch,
+          startedAt: isoOrNull(label.start_time),
+          subAgent: false,
+          agent: null,
+        };
+      }
+    }
     if (repo.hookVersion) out.hookVersion = repo.hookVersion;
     return out;
   }
@@ -541,6 +686,17 @@ export class SecretAuditService {
         SET patterns = excluded.patterns, updated_by = excluded.updated_by, updated_at = now()
     `);
     await this.secretScan.invalidateRepoSecretFiles(repo.userId, repo.repoUrl);
+    return this.getSecretFiles(userId, repo);
+  }
+
+  /** The owner's manual visibility (true / false), or null to fall back to the probe. */
+  async putVisibility(
+    userId: number,
+    repo: RepositoryRow,
+    body: unknown,
+  ): Promise<SecretFilesResponse> {
+    const isPublic = parseVisibilityInput(body);
+    await saveRepoVisibility(this.db, repo.userId, repo.repoUrl, isPublic);
     return this.getSecretFiles(userId, repo);
   }
 
@@ -599,6 +755,11 @@ export class SecretAuditService {
     ).map((r) => r.repo_url);
     const fileRepoCond =
       urls.length > 0 ? sql`m.repo_url IN ${urls}` : sql`false`;
+    const repo = worstExposure(
+      await Promise.all(
+        urls.map((url) => loadRepoExposure(this.db, userId, url)),
+      ),
+    );
 
     const state = (
       await this.db.execute(sql`
@@ -617,13 +778,16 @@ export class SecretAuditService {
       await this.db.execute(sql`
         WITH RECURSIVE ${descendantSessionsCte(idArr)},
         t AS (SELECT d.id, d.root_id, ${sessionIdStr}::text AS root_sid FROM descendant_sessions d)
-        SELECT ${FINDING_COLUMNS}, ${findingOkSql(fileRepoCond)} AS ok
+        SELECT ${FINDING_COLUMNS}, ${findingOkSql(fileRepoCond)} AS ok,
+               ${seenAgainSql('t')} AS seen_again,
+               ${firstSeenElsewhereSql('t')} AS first_seen_elsewhere
           FROM secret_findings f
           JOIN t ON t.id = f.session_id
          WHERE f.user_id = ${userId}
       `)
     ).rows as unknown as FindingRow[];
     rows.sort(compareFindings);
+    const otherRepos = await this.otherRepoExposures(userId, rows);
 
     const okCount = rows.filter((r) => r.ok === true).length;
     return {
@@ -635,13 +799,28 @@ export class SecretAuditService {
           : SECRET_RULE_SET_VERSION,
       openCount: rows.length - okCount,
       okCount,
-      findings: rows.map((r) => ({
-        ...toOccurrence(r),
-        secretId: secretIdOfFingerprint(r.fingerprint),
-        ruleId: r.rule_id,
-        category: r.category,
-        mask: r.mask,
-      })),
+      findings: rows.map((r) => {
+        const kf =
+          r.category === 'key-file' && repo !== null
+            ? keyFileLevel(
+                r.context,
+                repo,
+                r.context?.repoDir
+                  ? (otherRepos.get(r.context.repoDir) ?? null)
+                  : null,
+              )
+            : null;
+        return {
+          ...toOccurrence(r),
+          ...(kf !== null ? { severity: kf.severity } : {}),
+          secretId: secretIdOfFingerprint(r.fingerprint),
+          ruleId: r.rule_id,
+          category: r.category,
+          mask: r.mask,
+          keyFileLevel: kf?.level ?? null,
+        };
+      }),
+      repo,
     };
   }
 }

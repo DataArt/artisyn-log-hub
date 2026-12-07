@@ -729,6 +729,27 @@
       "when": 1792627740000,
       "tag": "0103_secret_audit",
       "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1792627800000,
+      "tag": "0104_secret_findings_context",
+      "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1792627860000,
+      "tag": "0105_repo_visibility",
+      "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1792627920000,
+      "tag": "0106_repo_visibility_retry",
+      "breakpoints": true
     }
   ]
 }

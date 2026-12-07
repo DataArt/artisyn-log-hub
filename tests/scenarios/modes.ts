@@ -195,6 +195,8 @@ export function standEnv(input: StandEnvInput): Record<string, string> {
     // The secret scan drain (2026-12-06-transcript-secret-audit) polls every second (default
     // 30 s); an upload already nudges it, this covers re-scans after a team or setting change.
     SECRET_SCAN_INTERVAL_MS: '1000',
+    // The repository visibility check is an outbound request: never from the stand.
+    SECRET_REPO_VISIBILITY_CHECK: 'off',
     // The rebuild governor (DD-15) paces every drain and the upload queue by CPU load. A
     // parallel suite on a busy host would otherwise pause them for up to 5 min; on the stand the
     // pause is capped at 2 s and the slowdown at 200 ms, so scenarios never wait on it.

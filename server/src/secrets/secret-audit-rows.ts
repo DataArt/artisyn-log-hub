@@ -3,12 +3,16 @@
  * functions over the rows the SQL returns, so the services stay thin.
  */
 import type {
+  FirstSeenElsewhere,
   KeyFileRow,
+  SessionLabel,
   SecretOccurrence,
   SecretReportResponse,
   SecretReportSecret,
 } from './secret-audit.types';
 import { SECRET_ID_LENGTH } from './secret-mask';
+import type { SecretValueContext } from './secret-types';
+import { keyFileLevel, type RepoExposure } from './repo-visibility';
 
 /** One `secret_findings` row as the read queries select it. */
 export interface FindingRow {
@@ -29,9 +33,43 @@ export interface FindingRow {
   file_path: string | null;
   mask: string;
   fingerprint: string | null;
+  context: SecretValueContext | null;
   root_id: number | string;
   root_sid: string;
   ok: boolean;
+  seen_again?: boolean | null;
+  /** The root session's label, as the Sessions list shows it (its artisyn log). */
+  session_title?: string | null;
+  session_branch?: string | null;
+  session_start?: Date | string | null;
+  /** The finding is in a sub-agent transcript of the root session. */
+  sub_agent?: boolean | null;
+  agent_session_id?: string | null;
+  agent_description?: string | null;
+  agent_phase?: string | null;
+  agent_start?: Date | string | null;
+  first_seen_elsewhere?: FirstSeenElsewhere | null;
+  /** A key file of another repository already marked OK there (that repository's folder). */
+  ok_elsewhere?: string | null;
+}
+
+/** The session label of a finding row (`SessionLabel`). */
+export function sessionLabelOf(r: FindingRow): SessionLabel {
+  return {
+    title: r.session_title ?? null,
+    branch: r.session_branch ?? null,
+    startedAt: isoOrNull(r.session_start),
+    subAgent: r.sub_agent === true,
+    agent:
+      r.sub_agent === true
+        ? {
+            sessionId: r.agent_session_id ?? '',
+            description: r.agent_description ?? null,
+            phase: r.agent_phase ?? null,
+            startedAt: isoOrNull(r.agent_start),
+          }
+        : null,
+  };
 }
 
 const SEVERITY_RANK: Record<string, number> = {
@@ -73,8 +111,15 @@ export function toOccurrence(r: FindingRow): SecretOccurrence {
     source: r.source,
     severity: r.severity,
     location: r.location,
+    context: r.context ?? null,
+    filePath: r.file_path,
     at: isoOrNull(r.occurred_at),
     ok: r.ok === true,
+    seenAgain: r.seen_again === true,
+    session: sessionLabelOf(r),
+    firstSeenElsewhere:
+      r.seen_again === true ? (r.first_seen_elsewhere ?? null) : null,
+    ...(r.ok_elsewhere ? { okElsewhere: r.ok_elsewhere } : {}),
   };
 }
 
@@ -130,6 +175,7 @@ export function groupReportSecrets(
       category: origin.category,
       severity: top.severity,
       mask: origin.mask,
+      context: origin.context ?? null,
       origin: {
         source: origin.source,
         sessionId: origin.root_sid,
@@ -172,17 +218,29 @@ export function reportTiles(
   return tiles;
 }
 
-/** Key-file findings grouped per path, in path order. */
-export function groupKeyFiles(rows: readonly FindingRow[]): KeyFileRow[] {
+/** Key-file findings grouped per repository directory and path, in path order. */
+export function groupKeyFiles(
+  rows: readonly FindingRow[],
+  repo: RepoExposure,
+  /** Exposure of the repository each `repoDir` maps to (`matchOtherRepo`), when known. */
+  otherRepos: ReadonlyMap<string, RepoExposure> = new Map(),
+): KeyFileRow[] {
   const groups = new Map<string, FindingRow[]>();
   for (const r of [...rows].sort(compareFindings)) {
-    const path = r.file_path ?? '';
-    const list = groups.get(path);
+    const key = `${r.context?.repoDir ?? ''}\u0000${r.file_path ?? ''}`;
+    const list = groups.get(key);
     if (list) list.push(r);
-    else groups.set(path, [r]);
+    else groups.set(key, [r]);
   }
   const out: KeyFileRow[] = [];
-  for (const [path, list] of groups) {
+  for (const list of groups.values()) {
+    const path = list[0].file_path ?? '';
+    const context = list[0].context ?? null;
+    const { level, severity } = keyFileLevel(
+      context,
+      repo,
+      context?.repoDir ? (otherRepos.get(context.repoDir) ?? null) : null,
+    );
     const first = list[0];
     const last = list[list.length - 1];
     const open = list.filter((r) => r.ok !== true);
@@ -194,15 +252,26 @@ export function groupKeyFiles(rows: readonly FindingRow[]): KeyFileRow[] {
       firstSeen: {
         sessionId: first.root_sid,
         at: isoOrNull(first.occurred_at),
+        session: sessionLabelOf(first),
       },
       stillInGitIn: {
         sessionId: last.root_sid,
         at: isoOrNull(last.occurred_at),
+        session: sessionLabelOf(last),
       },
       sessions: new Set(list.map((r) => String(r.root_id))).size,
       ok: open.length === 0,
       findingKey: target.occurrence_key,
+      ...(first.ok_elsewhere ? { okElsewhere: first.ok_elsewhere } : {}),
+      repoDir: context?.repoDir ?? null,
+      certBundle: context?.certBundle === true,
+      level,
+      severity,
     });
   }
-  return out.sort((a, b) => a.path.localeCompare(b.path));
+  return out.sort(
+    (a, b) =>
+      severityRank(b.severity) - severityRank(a.severity) ||
+      a.path.localeCompare(b.path),
+  );
 }

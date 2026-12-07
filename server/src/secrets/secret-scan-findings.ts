@@ -72,6 +72,8 @@ export async function scanTranscriptLines(
   const findings: SecretFindingInsert[] = [];
   let open = openToolUses;
   let hasGitStatus = false;
+  /** One key-file finding per transcript, repository and path (git status repeats per line). */
+  const keyFilesSeen = new Set<string>();
 
   const base = {
     logId: meta.logId,
@@ -88,23 +90,33 @@ export async function scanTranscriptLines(
       fields.push(f);
       localIndex.push(k);
     });
-    if (extracted.gitStatusTexts.length === 0) return;
+    if (extracted.gitStatus.length === 0) return;
     hasGitStatus = true;
     const first = extracted.fields[0];
     const source = keyFileSource(extracted.fields);
-    for (const text of extracted.gitStatusTexts) {
-      for (const kf of detectKeyFiles(text)) {
+    for (const gs of extracted.gitStatus) {
+      for (const kf of detectKeyFiles(gs.text)) {
+        // The key has no line: a later line (or a later append) repeating the same git status
+        // hits ON CONFLICT DO NOTHING instead of adding a row.
+        const keyParts = [
+          meta.logId,
+          KEY_FILE_RULE_ID,
+          gs.repoDir ?? '',
+          kf.path,
+        ];
+        const seenKey = keyParts.join('|');
+        if (keyFilesSeen.has(seenKey)) continue;
+        keyFilesSeen.add(seenKey);
+        const context = {
+          ...(gs.repoDir ? { repoDir: gs.repoDir } : {}),
+          ...(kf.certBundle ? { certBundle: true } : {}),
+        };
         findings.push({
           ...base,
-          occurrenceKey: occurrenceKeyOf([
-            meta.logId,
-            lineIndex,
-            KEY_FILE_RULE_ID,
-            kf.path,
-          ]),
+          occurrenceKey: occurrenceKeyOf(keyParts),
           ruleId: KEY_FILE_RULE_ID,
           category: 'key-file',
-          severity: 'high',
+          severity: kf.certBundle ? 'low' : 'high',
           source,
           messageId: cut(first?.messageId, 120),
           line: lineIndex,
@@ -113,6 +125,7 @@ export async function scanTranscriptLines(
           filePath: kf.path,
           mask: cut(kf.looksLike, 120) ?? '',
           fingerprint: null,
+          context: Object.keys(context).length > 0 ? context : null,
         });
       }
     }
@@ -146,6 +159,7 @@ export async function scanTranscriptLines(
       mask: cut(d.mask, 120) ?? '',
       fingerprint: d.fingerprint,
       teamPatternId: d.teamPatternId ?? null,
+      context: d.context ?? null,
     });
   }
   return { findings, openToolUses: open, hasGitStatus };

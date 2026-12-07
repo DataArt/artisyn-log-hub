@@ -3335,7 +3335,7 @@ function secretAuditStatements(): WorldStatement[] {
     sql: `INSERT INTO secret_scan_state
             (log_id, session_id, pending, config_key, scanned_body_rev, rule_set_version,
              fp_key_id, lines_scanned, has_git_status, scanned_at)
-          SELECT l.id, l.session_id, false, $3, l.id, 1, $4,
+          SELECT l.id, l.session_id, false, $3, l.id, 4, $4,
                  jsonb_array_length(l.body), l.session_id = $2, '2026-01-20T09:00:00.000Z'
             FROM logs l
            WHERE l.session_id = ANY($1::int[]) AND l.log_type IN ('claude', 'claude-subagent')`,
@@ -3365,6 +3365,7 @@ function secretAuditStatements(): WorldStatement[] {
       toolUseId?: string;
       location?: string;
       filePath?: string;
+      context?: Record<string, unknown>;
     },
   ): unknown[] => [
     id,
@@ -3386,6 +3387,7 @@ function secretAuditStatements(): WorldStatement[] {
     v.filePath ?? null,
     v.mask,
     v.fp,
+    v.context === undefined ? null : json(v.context),
     '2026-01-20T09:00:00.000Z',
   ];
   const GH = 'ghp_…5A (len 40)';
@@ -3412,6 +3414,7 @@ function secretAuditStatements(): WorldStatement[] {
         'file_path',
         'mask',
         'fingerprint',
+        'context',
         'created_at',
       ],
       [
@@ -3437,6 +3440,11 @@ function secretAuditStatements(): WorldStatement[] {
           tool: 'Bash',
           toolUseId: 'toolu_w1_bash',
           location: 'gh auth login --with-token [SECRET]',
+          context: {
+            key: 'with-token',
+            container: 'cli-flag',
+            shape: { len: 40, charset: 'base64url' },
+          },
         }),
         f(3, 's02', 's02', U.owner.id, {
           rule: 'github-pat',
@@ -3648,6 +3656,22 @@ function secretAuditStatements(): WorldStatement[] {
           '2026-01-20T12:00:00.000Z',
         ],
       ],
+    ),
+  );
+  // Repository visibility: R1's background check failed (timeout) → unknown; the owner marked
+  // Rdesert public by hand.
+  out.push(
+    insert(
+      'repo_visibility_probes',
+      ['repo_url', 'visibility', 'reason', 'checked_at'],
+      [[R.R1.url, 'unknown', 'timeout', '2026-01-20T09:00:00.000Z']],
+    ),
+  );
+  out.push(
+    insert(
+      'repo_visibility_settings',
+      ['user_id', 'repo_url', 'is_public', 'updated_at'],
+      [[U.owner.id, R.Rdesert.url, true, '2026-01-20T12:00:00.000Z']],
     ),
   );
   return out;

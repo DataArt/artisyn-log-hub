@@ -13,6 +13,8 @@ import { findPrivateKeys } from './private-keys';
 import {
   fingerprintValue,
   isPlaceholder,
+  isDocWord,
+  isWeakUrlPassword,
   maskPrivateKey,
   maskValue,
   secretIdOf,
@@ -24,6 +26,9 @@ import {
   scanCustomRules,
   type RuleHit,
 } from './secret-rules';
+import { JWT_RULES, jwtContext, jwtNoAction } from './jwt-claims';
+import { relativeToCwd, valueContext } from './secret-context';
+import { fieldFromSensitiveFile } from './sensitive-files';
 import { matchesSecretFileGlobs } from './secret-file-globs';
 import { runTeamPattern } from './team-patterns';
 import type {
@@ -82,6 +87,19 @@ export function sourceSeverity(source: SecretSource): SecretSeverity {
   return 'medium';
 }
 
+const AWS_KEY_ID_RULE = 'preset.aws.AWSAccessKeyID';
+const AWS_SECRET_KEY_RULE = 'preset.aws.AWSSecretAccessKey';
+
+/** Lowers `critical` / `high` to `medium`. */
+export function atMostMedium(severity: SecretSeverity): SecretSeverity {
+  return severity === 'critical' || severity === 'high' ? 'medium' : severity;
+}
+
+/** Raises `medium` / `low` to `high` (a value shown from a sensitive file, rule 4). */
+export function atLeastHigh(severity: SecretSeverity): SecretSeverity {
+  return severity === 'medium' || severity === 'low' ? 'high' : severity;
+}
+
 /** Lowers a severity by `drop` levels, never below `low`. */
 export function lowerSeverity(
   severity: SecretSeverity,
@@ -132,10 +150,22 @@ function fieldAt(starts: readonly number[], offset: number): number {
   return lo;
 }
 
-function presetToHit(hit: PresetHit, text: string, base: number): RuleHit {
+/** Preset messages that are no secret: an AWS account id is an identifier. */
+const DROPPED_PRESET_MESSAGES = new Set(['aws.AWSAccountID']);
+
+/**
+ * A preset hit as a rule hit, or null when it is dropped: a disabled message, a GitHub token
+ * whose CRC32 checksum fails (a made-up token), or a URL password that holds a quote.
+ */
+function presetToHit(
+  hit: PresetHit,
+  text: string,
+  base: number,
+): RuleHit | null {
   const short = hit.ruleId.startsWith(RULE_PREFIX)
     ? hit.ruleId.slice(RULE_PREFIX.length)
     : hit.ruleId;
+  if (DROPPED_PRESET_MESSAGES.has(`${short}.${hit.messageId}`)) return null;
   let start = hit.range[0] - base;
   let end = Math.min(hit.range[1] - base, text.length);
   if (URL_PASSWORD_RULES.has(short)) {
@@ -147,8 +177,13 @@ function presetToHit(hit: PresetHit, text: string, base: number): RuleHit {
     }
   }
   const value = text.slice(start, end);
+  if (
+    URL_PASSWORD_RULES.has(short) &&
+    (value.includes('"') || isWeakUrlPassword(value))
+  )
+    return null;
+  if (short === 'github' && githubChecksumOk(value) === false) return null;
   let severityDrop = 0;
-  if (short === 'github' && githubChecksumOk(value) === false) severityDrop = 1;
   if (short === 'stripe' && /TEST/i.test(hit.messageId)) severityDrop = 1;
   const isKey = short === 'privatekey';
   return {
@@ -237,10 +272,12 @@ export async function detectSecrets(
     const i = fieldAt(starts, hit.range[0]);
     const text = fields[i].text;
     if (hit.range[0] - starts[i] >= text.length) continue;
-    perField[i].push(presetToHit(hit, text, starts[i]));
+    const ruleHit = presetToHit(hit, text, starts[i]);
+    if (ruleHit !== null) perField[i].push(ruleHit);
   }
 
   const out: Detection[] = [];
+  const seen = new Set<string>();
   fields.forEach((field, fieldIndex) => {
     const text = field.text;
     const hits = perField[fieldIndex];
@@ -263,23 +300,53 @@ export async function detectSecrets(
         (h) =>
           h.end > h.start &&
           (h.category === 'private-key' ||
-            !isPlaceholder(text.slice(h.start, h.end))),
+            !isPlaceholder(text.slice(h.start, h.end))) &&
+          !(
+            h.ruleId === 'context.git-credentials-url' &&
+            isWeakUrlPassword(text.slice(h.start, h.end))
+          ) &&
+          // A name / context / keyword rule whose value is a documentation word
+          // (`-u user:password`, `Bearer token`) is an example, not a secret.
+          !(
+            (h.category === 'context' || h.category === 'keyword') &&
+            isDocWord(text.slice(h.start, h.end))
+          ),
       ),
     );
     const values = kept.map((h) => text.slice(h.start, h.end));
+    const rel = (s: string | undefined) =>
+      s === undefined ? undefined : relativeToCwd(s, field.cwd);
     const location =
-      replaceValues(field.command, values) ??
-      replaceValues(field.filePath, values) ??
+      rel(replaceValues(field.command, values)) ??
+      rel(replaceValues(field.filePath, values)) ??
       null;
-    const filePath = replaceValues(field.filePath, values);
+    const filePath = rel(replaceValues(field.filePath, values));
     const base = sourceSeverity(field.source);
+    const fromSensitiveFile = fieldFromSensitiveFile(
+      field,
+      ctx.secretFileGlobs ?? [],
+    );
 
     kept.forEach((h, k) => {
       const fingerprint = fingerprintValue(h.fpValue ?? values[k], ctx.fpKey);
+      // One finding per (line, source, rule, value): the same value repeated in a line is noise.
+      const dupKey = `${field.line !== undefined ? `L${field.line}` : `F${fieldIndex}`}|${field.source}|${h.ruleId}|${fingerprint}`;
+      if (seen.has(dupKey)) return;
+      seen.add(dupKey);
+      const jwt = JWT_RULES.has(h.ruleId) ? jwtContext(values[k]) : null;
+      const noAction = jwt ? jwtNoAction(jwt, ctx.nowMs ?? Date.now()) : null;
+      // An AWS key id with no secret key next to it is the public half alone: at most medium.
+      const alone =
+        h.ruleId === AWS_KEY_ID_RULE &&
+        !kept.some((o) => o.ruleId === AWS_SECRET_KEY_RULE);
+      let severity = h.severity ?? lowerSeverity(base, h.severityDrop);
+      if (fromSensitiveFile) severity = atLeastHigh(severity);
+      if (alone) severity = atMostMedium(severity);
+      if (noAction) severity = 'info';
       out.push({
         ruleId: h.ruleId,
         category: h.category,
-        severity: h.severity ?? lowerSeverity(base, h.severityDrop),
+        severity,
         source: field.source,
         fieldIndex,
         range: [h.start, h.end],
@@ -291,6 +358,13 @@ export async function detectSecrets(
         ...(h.teamPatternId !== undefined
           ? { teamPatternId: h.teamPatternId }
           : {}),
+        context: {
+          ...valueContext(text, h.start, h.end),
+          ...(h.keyword !== undefined ? { keyword: h.keyword } : {}),
+          ...(jwt !== null ? { jwt } : {}),
+          ...(noAction ? { noAction } : {}),
+          ...(alone ? { alone: true } : {}),
+        },
       });
     });
 
@@ -319,8 +393,11 @@ export async function detectSecrets(
         mask: name,
         secretId: null,
         fingerprint: null,
-        location: field.filePath.slice(0, LOCATION_MAX),
-        filePath: field.filePath,
+        location: relativeToCwd(field.filePath, field.cwd).slice(
+          0,
+          LOCATION_MAX,
+        ),
+        filePath: relativeToCwd(field.filePath, field.cwd),
       });
     }
   });

@@ -30,7 +30,8 @@ export function SecretFindingActions({
 }) {
   if (finding.ok) return <SecretOkChip />;
   const secretId = finding.secretId;
-  const filePath = secretId === null ? finding.location : null;
+  const filePath =
+    secretId === null ? (finding.filePath ?? finding.location) : null;
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       <OkButton

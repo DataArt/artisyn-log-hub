@@ -1,22 +1,28 @@
 import { KeyRound } from 'lucide-react';
-import type { SessionSecretFinding } from '../../../../models/secrets';
+import type {
+  RepoExposure,
+  SessionSecretFinding,
+} from '../../../../models/secrets';
 import { cn } from '../../../lib/cn';
-import { MaskText, SourceChip } from './SecretChips';
+import { SecretDiagnosisLine } from './SecretDiagnosis';
+import { KeyCell, RuleExplainer } from './SecretExplain';
+import { secretDiagnosis, transcriptLabelText } from './secret-ui';
 import { SecretFindingActions, type SecretOkApi } from './SecretFindingActions';
 import { useSecretLogMarkersContext } from './SecretLogMarkersContext';
 import { isMcpLeak, SecretMcpCallCard } from './SecretMcpCallCard';
 
-function toolDetail(f: SessionSecretFinding): string | null {
-  return f.mcpServer ?? f.toolName;
-}
-
-/** One finding's marker: `#line`, source, rule and mask chip, both OK actions; grey once OK. */
+/**
+ * One finding's marker: the diagnosis sentence first, "What is this?", the key in words (or the
+ * key-file pattern) and both OK actions; `#line` and the raw ids only small and muted. Grey once OK.
+ */
 function SecretLineMarker({
   finding,
+  repo,
   ok,
   focused,
 }: {
   finding: SessionSecretFinding;
+  repo: RepoExposure | null;
   ok: SecretOkApi;
   focused: boolean;
 }) {
@@ -26,28 +32,50 @@ function SecretLineMarker({
       data-secret-finding={finding.findingKey}
       data-ok={finding.ok ? 'true' : 'false'}
       className={cn(
-        'flex flex-wrap items-center gap-2 rounded-r border-l-4 px-2 py-1 text-xs',
+        'flex items-start gap-2 rounded-r border-l-4 px-2 py-1.5 text-xs',
         finding.ok
           ? 'border-l-slate-300 bg-slate-50 text-slate-600'
-          : 'border-l-red-500 bg-red-50/70 text-red-800',
+          : finding.severity === 'info' || finding.severity === 'low'
+            ? 'border-l-sky-400 bg-sky-50/60 text-slate-800'
+            : 'border-l-red-500 bg-red-50/70 text-red-900',
         focused && 'ring-2 ring-primary',
       )}
     >
-      <KeyRound className="size-3.5 shrink-0" />
-      <span className="font-mono">#{finding.line}</span>
-      <SourceChip source={finding.source} detail={toolDetail(finding)} />
-      <span>{finding.ruleId}</span>
-      <span
-        className="rounded bg-background px-1.5 py-0.5 ring-1 ring-border"
-        data-testid="secret-mask-chip"
-      >
-        <MaskText mask={finding.mask} />
-      </span>
-      {finding.location && (
-        <span className="break-all font-mono opacity-75">
-          {finding.location}
-        </span>
-      )}
+      <KeyRound className="mt-0.5 size-3.5 shrink-0" />
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <SecretDiagnosisLine text={secretDiagnosis({ ...finding, repo })} />
+        {finding.session?.subAgent && (
+          <p
+            className="text-[11px] font-medium"
+            data-testid="secret-marker-inside"
+          >
+            Inside {transcriptLabelText(finding.session)} — expand its agent or
+            workflow row in this turn to see the line.
+          </p>
+        )}
+        <div
+          className="flex flex-wrap items-center gap-x-2"
+          data-testid="secret-mask-chip"
+        >
+          {finding.category === 'key-file' ? (
+            <span>
+              file name matches{' '}
+              <code className="font-mono">{finding.mask}</code>
+            </span>
+          ) : finding.secretId !== null ? (
+            <KeyCell
+              mask={finding.mask}
+              secretId={finding.secretId}
+              places={1}
+              context={finding.context}
+            />
+          ) : null}
+        </div>
+        <RuleExplainer
+          ruleId={finding.ruleId}
+          raw={`transcript line ${finding.line} · source ${finding.source}`}
+        />
+      </div>
       <SecretFindingActions finding={finding} ok={ok} />
     </div>
   );
@@ -83,6 +111,7 @@ export function SecretTurnMarkers({ turnIndex }: { turnIndex: number }) {
             key={f.findingKey}
             finding={f}
             ok={markers.ok}
+            repo={markers.repo}
             focused={markers.focusedKey === f.findingKey}
           />
         ),

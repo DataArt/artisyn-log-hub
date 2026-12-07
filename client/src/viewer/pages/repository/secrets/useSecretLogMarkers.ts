@@ -161,5 +161,6 @@ export function useSecretLogMarkers({
     ok,
     repoId: scope.repoId,
     teamId: scope.teamId,
+    repo: query.data?.repo ?? null,
   };
 }

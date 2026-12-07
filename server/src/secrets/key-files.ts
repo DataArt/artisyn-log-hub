@@ -32,6 +32,19 @@ export interface KeyFile {
   status: KeyFileStatus;
   /** What the name looks like: the matching pattern, or `SSH private key` for `id_*`. */
   looksLike: string;
+  /** A `.pem` named like a certificate / CA bundle / chain: probably public. */
+  certBundle?: true;
+}
+
+/** A `*.pem` whose name says bundle, CA, chain or cert: probably a public certificate file. */
+export function isCertBundleName(path: string): boolean {
+  const name = (path.replace(/\\/g, '/').split('/').pop() ?? '').toLowerCase();
+  if (!name.endsWith('.pem')) return false;
+  const stem = name.slice(0, -4);
+  return (
+    /bundle|chain|cert/.test(stem) ||
+    /(?:^|[^a-z])ca(?:[^a-z]|$)|^ca/.test(stem)
+  );
 }
 
 const SSH_KEY_NAMES = new Set(['id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519']);
@@ -102,7 +115,12 @@ export function detectKeyFiles(gitStatusText: string): KeyFile[] {
     if (looksLike === null) return;
     const prev = byPath.get(path);
     if (prev === undefined) {
-      byPath.set(path, { path, status, looksLike });
+      byPath.set(path, {
+        path,
+        status,
+        looksLike,
+        ...(isCertBundleName(path) ? { certBundle: true as const } : {}),
+      });
     } else if (
       (prev.status === 'A' && status === 'M') ||
       (prev.status === 'M' && status === 'A')
@@ -111,6 +129,8 @@ export function detectKeyFiles(gitStatusText: string): KeyFile[] {
     }
   };
   for (const line of lines) {
+    // git warnings (`warning: in the working copy of '…'`) name files but are no status line.
+    if (/^\s*(?:warning|hint|error|fatal):/i.test(line)) continue;
     const long = LONG_LINE.exec(line);
     if (long) {
       const kind = long[1];

@@ -205,7 +205,17 @@ export interface SecretReport {
 export interface KeyFiles {
   sessionsWithGitStatus: number;
   totalSessions: number;
-  files: Array<{ path: string; status: string; looksLike: string; sessions: number; ok: boolean; findingKey: string }>;
+  files: Array<{
+    path: string;
+    status: string;
+    looksLike: string;
+    sessions: number;
+    ok: boolean;
+    findingKey: string;
+    level?: string;
+    severity?: string;
+  }>;
+  repo?: { kind: 'local' | 'remote'; display: string; isPublic: boolean | null; source: string | null };
 }
 
 export interface OkMark {
