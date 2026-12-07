@@ -498,6 +498,9 @@ card/tile layout is in the component itself.
 - Secondary tiles strip: Build (`build.version` + short git commit), Node/Env, Event Loop lag, DB Pool
   (active/max), Disk (logs dir / filesystem total), Requests (per-second + active), plus the Logs Archive
   download tile. `build.version` is the release version (`X.Y.Z`) of a published image.
+- Storage row (always rendered): DB Space, Part cache and the **Secret scan** card
+  (`SecretScanCard.tsx`, its own query of `GET /api/v1/admin/secret-scan`, see
+  [secret-audit.md](secret-audit.md) § Admin status; "Not available" on an older server).
 - DB Space card: rendered only when `dbSpace.available` is true **and** `logsTableRowEstimate`,
   `logsTableBytes`, and `databaseTotalBytes` are all non-null.
 - Per-worker breakdown table, 5 columns: PID, Memory, Restarts, Last Restart, Status (with a colored

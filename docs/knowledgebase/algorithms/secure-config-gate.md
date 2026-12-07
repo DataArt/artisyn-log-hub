@@ -58,7 +58,7 @@ Gate (rows `SG-*`). "Blank" means unset, `""` or only whitespace.
    else `PUBLIC_BASE_URL must be an absolute https URL, got: <trimmed value or <unset>>`.
 6. `AUTH_MODE` trimmed is `cognito-oauth` and `COGNITO_ALLOWED_PROVIDERS`, split on `,` with
    entries trimmed and empty entries dropped, has zero entries → `COGNITO_ALLOWED_PROVIDERS must
-   list the Cognito identity providers allowed to sign in (e.g. DataArt) for
+   list the Cognito identity providers allowed to sign in (e.g. MyIdP) for
    AUTH_MODE=cognito-oauth` (FR-34).
 
 Rules 2-6 are all evaluated; the messages come in rule order.

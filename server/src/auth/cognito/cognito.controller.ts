@@ -25,6 +25,7 @@ import {
   type CognitoVerifiedIdentity,
 } from './cognito-auth.service';
 import { extractCognitoDisplayName } from './cognito-claims';
+import { resolveCognitoSettings } from './cognito-config';
 import { oauthErrorForLog } from './cognito-policy';
 import {
   clearCognitoTxCookie,
@@ -169,7 +170,10 @@ export class CognitoController {
       return fail('disabled', `account id=${user.id} is disabled`);
     }
 
-    const displayName = extractCognitoDisplayName(claims);
+    const displayName = extractCognitoDisplayName(
+      claims,
+      resolveCognitoSettings(this.configService).nameClaims,
+    );
     if (displayName !== '' && displayName !== user.displayName) {
       await this.usersService.updateDisplayName(user.id, displayName);
       user.displayName = displayName;

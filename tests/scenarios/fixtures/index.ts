@@ -179,10 +179,10 @@ async function openSession(stand: Stand, db: Pool, ctx: APIRequestContext, email
 
   if (stand.authMode === 'cognito-oauth') {
     // Mode E: no passwords; the mock OIDC provider vouches for the email (default claim
-    // COGNITO_EMAIL_CLAIM = custom:user.mail) and the stand auto-provisions the account.
+    // COGNITO_EMAIL_CLAIM = custom:work_email) and the stand auto-provisions the account.
     if (!stand.oidc) throw new Error('Mode e stand has no mock OIDC provider (STAND_OIDC_URL)');
     await signInThroughMock(ctx, stand.url, stand.oidc.url, {
-      claims: { 'custom:user.mail': email, email, 'cognito:username': `scn_${email.split('@')[0]}` },
+      claims: { 'custom:work_email': email, email, 'cognito:username': `scn_${email.split('@')[0]}` },
     });
     return;
   }

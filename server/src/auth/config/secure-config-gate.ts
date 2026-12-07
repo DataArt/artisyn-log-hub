@@ -87,7 +87,7 @@ export function checkSecureConfig(env: Env): string[] {
     parseCognitoAllowedProviders(env.COGNITO_ALLOWED_PROVIDERS).length === 0
   ) {
     errors.push(
-      'COGNITO_ALLOWED_PROVIDERS must list the Cognito identity providers allowed to sign in (e.g. DataArt) for AUTH_MODE=cognito-oauth',
+      'COGNITO_ALLOWED_PROVIDERS must list the Cognito identity providers allowed to sign in (e.g. MyIdP) for AUTH_MODE=cognito-oauth',
     );
   }
 

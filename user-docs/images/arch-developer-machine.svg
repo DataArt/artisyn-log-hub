@@ -1,0 +1,178 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900" font-family="Inter, 'Segoe UI', system-ui, sans-serif">
+  <title>Developer machine: what the hook reads and where it goes</title>
+  <desc>Claude Code writes transcripts, fires hook events and exports OTLP to a loopback receiver. The Log Hub hook records its own events, reads transcripts, git metadata and an environment snapshot, and queues upload jobs. The per-user receiver runs each job as the repository's uploader, which sends data over HTTPS with the per-user API key to the Log Hub server. Optional post-turn analysis runs claude -p locally. The content of personal and local files is never uploaded by the hook; transcripts are uploaded as they are, unredacted.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#374151"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1200" height="900" fill="#ffffff"/>
+
+  <!-- Title -->
+  <text x="32" y="44" font-size="20" font-weight="600" fill="#111827">Developer machine: what the hook reads and where it goes</text>
+  <text x="32" y="66" font-size="12" fill="#4b5563">One OS user, any number of repositories with the hook installed. Numbers match the legend.</text>
+
+  <!-- Developer machine zone -->
+  <rect x="24" y="90" width="880" height="794" rx="8" fill="#fcfcfd" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="40" y="110" font-size="12" font-weight="600" fill="#6b7280">DEVELOPER MACHINE · ONE OS USER</text>
+
+  <!-- Claude Code -->
+  <rect x="48" y="128" width="260" height="88" rx="8" fill="#fff7ed" stroke="#ea8c2c" stroke-width="1.5"/>
+  <text x="64" y="154" font-size="14" font-weight="600" fill="#111827">Claude Code</text>
+  <text x="64" y="176" font-size="12" fill="#4b5563">runs the session, calls tools</text>
+  <text x="64" y="194" font-size="12" fill="#4b5563">fires hook events, exports OTLP</text>
+
+  <!-- Transcripts -->
+  <rect x="48" y="280" width="260" height="124" rx="8" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5"/>
+  <text x="64" y="306" font-size="14" font-weight="600" fill="#111827">Transcripts (JSONL)</text>
+  <text x="64" y="328" font-size="12" fill="#4b5563">~/.claude/projects/&lt;project&gt;/</text>
+  <text x="64" y="346" font-size="12" fill="#4b5563">sessions, subagents, older sessions</text>
+  <text x="64" y="364" font-size="12" fill="#4b5563">every prompt, reply, tool input</text>
+  <text x="64" y="382" font-size="12" fill="#4b5563">and output, file text Claude read</text>
+
+  <!-- Repository and local files -->
+  <rect x="48" y="460" width="260" height="180" rx="8" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5"/>
+  <text x="64" y="486" font-size="14" font-weight="600" fill="#111827">Repository and local files</text>
+  <text x="64" y="508" font-size="12" fill="#4b5563">tracked: CLAUDE.md, .claude/rules,</text>
+  <text x="64" y="526" font-size="12" fill="#4b5563">skills, agents, .mcp.json</text>
+  <text x="64" y="544" font-size="12" fill="#4b5563">git: remote, branch, user.name</text>
+  <text x="64" y="562" font-size="12" fill="#4b5563">personal: ~/.claude/…, *.local.*,</text>
+  <text x="64" y="580" font-size="12" fill="#4b5563">untracked and ignored files</text>
+  <text x="64" y="598" font-size="12" fill="#4b5563">source code: counted, not read</text>
+
+  <!-- Hook scripts -->
+  <rect x="360" y="260" width="250" height="160" rx="8" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1.5"/>
+  <text x="376" y="286" font-size="14" font-weight="600" fill="#111827">Log Hub hook (plugin)</text>
+  <text x="376" y="308" font-size="12" fill="#4b5563">Node.js scripts, always exit 0</text>
+  <text x="376" y="326" font-size="12" fill="#4b5563">records own events: prompt text,</text>
+  <text x="376" y="344" font-size="12" fill="#4b5563">tool name + input, timings, git</text>
+  <text x="376" y="362" font-size="12" fill="#4b5563">builds environment snapshot</text>
+  <text x="376" y="380" font-size="12" fill="#4b5563">Stop / SessionEnd: queue upload</text>
+
+  <!-- .artisyn work dir + config -->
+  <rect x="360" y="470" width="250" height="140" rx="8" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5"/>
+  <text x="376" y="496" font-size="14" font-weight="600" fill="#111827">.artisyn/ in the repository</text>
+  <text x="376" y="518" font-size="12" fill="#4b5563">ai_work_dir/telemetry/: hook</text>
+  <text x="376" y="536" font-size="12" fill="#4b5563">events, OTEL chunks, manifests</text>
+  <text x="376" y="554" font-size="12" fill="#4b5563">ai_work_dir/hook.log, state files</text>
+  <text x="376" y="572" font-size="12" font-weight="600" fill="#111827">config/log-hub.local.json</text>
+  <text x="376" y="590" font-size="12" fill="#4b5563">gitignored: serverUrl, apiKey</text>
+
+  <!-- Shared receiver -->
+  <rect x="660" y="128" width="230" height="120" rx="8" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1.5"/>
+  <text x="676" y="154" font-size="14" font-weight="600" fill="#111827">Shared receiver</text>
+  <text x="676" y="176" font-size="12" fill="#4b5563">OTLP/JSON on 127.0.0.1 only</text>
+  <text x="676" y="194" font-size="12" fill="#4b5563">one process per OS user</text>
+  <text x="676" y="212" font-size="12" fill="#4b5563">writes OTEL chunks per repo</text>
+  <text x="676" y="230" font-size="12" fill="#4b5563">runs queued upload jobs</text>
+
+  <!-- Upload queue -->
+  <rect x="660" y="290" width="230" height="80" rx="8" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5"/>
+  <text x="676" y="316" font-size="14" font-weight="600" fill="#111827">~/.artisyn/upload/</text>
+  <text x="676" y="338" font-size="12" fill="#4b5563">queue/&lt;job&gt;.json, no API key</text>
+  <text x="676" y="356" font-size="12" fill="#4b5563">failed/ when retries give up</text>
+
+  <!-- Uploader -->
+  <rect x="660" y="410" width="230" height="120" rx="8" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1.5"/>
+  <text x="676" y="436" font-size="14" font-weight="600" fill="#111827">Uploader</text>
+  <text x="676" y="458" font-size="12" fill="#4b5563">the repository's hook script</text>
+  <text x="676" y="476" font-size="12" fill="#4b5563">reads transcripts, telemetry/,</text>
+  <text x="676" y="494" font-size="12" fill="#4b5563">log-hub.local.json</text>
+  <text x="676" y="512" font-size="12" fill="#4b5563">gzip, ≤ 900 KB chunks, append</text>
+
+  <!-- claude -p -->
+  <rect x="660" y="600" width="230" height="100" rx="8" fill="#fff7ed" stroke="#ea8c2c" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="676" y="626" font-size="14" font-weight="600" fill="#111827">claude -p (optional)</text>
+  <text x="676" y="648" font-size="12" fill="#4b5563">advisor + session attribution</text>
+  <text x="676" y="666" font-size="12" fill="#4b5563">runs on your Claude account</text>
+  <text x="676" y="684" font-size="12" fill="#4b5563">off until enabled per repo</text>
+
+  <!-- Not uploaded -->
+  <rect x="48" y="730" width="832" height="136" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.5"/>
+  <text x="64" y="756" font-size="14" font-weight="600" fill="#dc2626">Not uploaded by the hook</text>
+  <g font-size="12" font-weight="600" fill="#dc2626">
+    <text x="64" y="780">✕</text><text x="64" y="816">✕</text><text x="64" y="834">✕</text>
+  </g>
+  <text x="80" y="780" font-size="12" fill="#4b5563">Content of personal files: ~/.claude/ settings, user and plugin skills and agents, CLAUDE.local.md, settings.local.json,</text>
+  <text x="80" y="798" font-size="12" fill="#4b5563">untracked and ignored files. Only name, relative path, size, content hash and git status are sent.</text>
+  <text x="80" y="816" font-size="12" fill="#4b5563">Source files Claude did not open. The hook sends only the count of git-tracked files and lines.</text>
+  <text x="80" y="834" font-size="12" fill="#4b5563">Credentials in the git remote URL and MCP server arguments (stripped); user-scope MCP commands, arguments and URLs.</text>
+  <text x="66" y="852" font-size="12" font-weight="600" fill="#111827">!</text>
+  <text x="80" y="852" font-size="12" font-weight="600" fill="#111827">Not filtered: anything Claude read, was told or ran is in the transcript, which is uploaded as is, unredacted.</text>
+
+  <!-- Outside the machine -->
+  <rect x="936" y="128" width="240" height="86" rx="8" fill="#fff7ed" stroke="#ea8c2c" stroke-width="1.5"/>
+  <text x="952" y="154" font-size="14" font-weight="600" fill="#111827">Anthropic API</text>
+  <text x="952" y="176" font-size="12" fill="#4b5563">model calls of Claude Code</text>
+  <text x="952" y="194" font-size="12" fill="#4b5563">third party, not part of Log Hub</text>
+
+  <rect x="936" y="406" width="204" height="158" rx="8" fill="#eef0fd" stroke="#3b4fd8" stroke-width="1.5"/>
+  <text x="952" y="432" font-size="14" font-weight="600" fill="#111827">Log Hub server</text>
+  <text x="952" y="454" font-size="12" fill="#4b5563">run by your organisation</text>
+  <text x="952" y="472" font-size="12" fill="#4b5563">HTTPS, X-API-Key header</text>
+  <text x="952" y="490" font-size="12" fill="#4b5563">POST /api/v2/logs</text>
+  <text x="952" y="508" font-size="12" fill="#4b5563">POST /api/v2/logs/append</text>
+  <text x="952" y="526" font-size="12" fill="#4b5563">POST /api/v2/otel-realtime</text>
+  <text x="952" y="544" font-size="12" fill="#4b5563">analysis results, config</text>
+
+  <!-- Unnumbered: Claude Code's own model traffic -->
+  <path d="M290 128 V80 H1056 V124" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <text x="640" y="74" font-size="12" fill="#4b5563">Claude Code's own model traffic (not part of Log Hub)</text>
+
+  <!-- 1 Claude Code -> transcripts -->
+  <path d="M178 216 V276" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <!-- 2 Claude Code -> hook (events) -->
+  <path d="M308 196 H485 V256" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <!-- 3 Claude Code -> receiver (OTLP) -->
+  <path d="M308 150 H656" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <!-- 4 transcripts -> hook -->
+  <path d="M308 330 H356" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <!-- 5 files -> hook -->
+  <path d="M308 520 H334 V400 H356" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <!-- 6 hook -> work dir -->
+  <path d="M485 420 V466" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <!-- 7 hook -> queue -->
+  <path d="M610 330 H656" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <!-- receiver watches queue -->
+  <path d="M775 290 V252" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <text x="785" y="275" font-size="12" fill="#4b5563">watches</text>
+  <!-- 8 queue -> uploader -->
+  <path d="M775 370 V406" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <!-- 9 uploader -> server -->
+  <path d="M890 470 H932" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <!-- 10 receiver -> server realtime -->
+  <path d="M890 236 H1000 V402" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <!-- 11 hook -> claude -p (optional) -->
+  <path d="M610 400 H636 V650 H656" fill="none" stroke="#9ca3af" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arrow)"/>
+  <!-- 12 claude -p -> Anthropic (optional) -->
+  <path d="M890 690 H1160 V218" fill="none" stroke="#9ca3af" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arrow)"/>
+  <!-- 13 claude -p -> server (optional) -->
+  <path d="M890 630 H1040 V568" fill="none" stroke="#9ca3af" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arrow)"/>
+  <!-- never sent -->
+  <path d="M880 800 H926" fill="none" stroke="#dc2626" stroke-width="1.6"/>
+  <path d="M928 794 L940 806 M940 794 L928 806" fill="none" stroke="#dc2626" stroke-width="2"/>
+  <text x="950" y="804" font-size="12" font-weight="600" fill="#dc2626">never sent by the hook</text>
+
+  <!-- Key -->
+  <path d="M936 728 H976" fill="none" stroke="#374151" stroke-width="1.6"/>
+  <text x="986" y="732" font-size="12" fill="#4b5563">always on</text>
+  <path d="M936 752 H976" fill="none" stroke="#9ca3af" stroke-width="1.6" stroke-dasharray="6 4"/>
+  <text x="986" y="756" font-size="12" fill="#4b5563">optional, off by default</text>
+
+  <!-- Badges -->
+  <g font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">
+    <circle cx="178" cy="246" r="11" fill="#3b4fd8"/><text x="178" y="250">1</text>
+    <circle cx="400" cy="196" r="11" fill="#3b4fd8"/><text x="400" y="200">2</text>
+    <circle cx="480" cy="150" r="11" fill="#3b4fd8"/><text x="480" y="154">3</text>
+    <circle cx="332" cy="330" r="11" fill="#3b4fd8"/><text x="332" y="334">4</text>
+    <circle cx="334" cy="460" r="11" fill="#3b4fd8"/><text x="334" y="464">5</text>
+    <circle cx="485" cy="443" r="11" fill="#3b4fd8"/><text x="485" y="447">6</text>
+    <circle cx="634" cy="330" r="11" fill="#3b4fd8"/><text x="634" y="334">7</text>
+    <circle cx="775" cy="388" r="11" fill="#3b4fd8"/><text x="775" y="392">8</text>
+    <circle cx="913" cy="470" r="11" fill="#3b4fd8"/><text x="913" y="474">9</text>
+    <circle cx="1000" cy="320" r="11" fill="#3b4fd8"/><text x="1000" y="324">10</text>
+    <circle cx="636" cy="560" r="11" fill="#3b4fd8"/><text x="636" y="564">11</text>
+    <circle cx="1160" cy="450" r="11" fill="#3b4fd8"/><text x="1160" y="454">12</text>
+    <circle cx="965" cy="630" r="11" fill="#3b4fd8"/><text x="965" y="634">13</text>
+  </g>
+</svg>

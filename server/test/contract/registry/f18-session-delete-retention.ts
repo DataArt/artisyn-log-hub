@@ -31,6 +31,9 @@ const SURVIVOR_TABLES = [
   'session_prompt_watermark',
 ];
 
+/** The secret audit's per-transcript tables, keyed by `sessions.id`. */
+const SECRET_TABLES = ['secret_findings', 'secret_scan_state'];
+
 /** Every table a session deletion may touch. */
 const SESSION_TABLES = [
   'sessions',
@@ -52,6 +55,10 @@ const SESSION_TABLES = [
   'session_tool_usage',
   // 2026-10-30 OTEL tabs (DD-25): the purge deletes the root's projected OTEL rows.
   ...OTEL_TABLES,
+  // 2026-12-06 transcript-secret-audit: the purge deletes the session's findings and scan
+  // state (s01 holds both in world-v1); the caller's OK marks are not session data and stay.
+  ...SECRET_TABLES,
+  'secret_ok_marks',
 ];
 
 function deleteSession(
@@ -109,6 +116,11 @@ function deleteSession(
           count: 'all',
         },
         ...OTEL_TABLES.map((table) => ({
+          table,
+          where: `session_id = ${pk}`,
+          count: 'all' as const,
+        })),
+        ...SECRET_TABLES.map((table) => ({
           table,
           where: `session_id = ${pk}`,
           count: 'all' as const,

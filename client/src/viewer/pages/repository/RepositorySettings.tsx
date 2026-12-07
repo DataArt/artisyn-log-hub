@@ -1,4 +1,5 @@
-import { useRef, useState, useMemo } from 'react';
+import { lazy, Suspense, useRef, useState, useMemo } from 'react';
+import { LazyFallback } from '../../components/LazyFallback';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import type { RepoConfig } from '../../../models/repositories';
@@ -29,6 +30,13 @@ import {
   useRepositorySettingsTabState,
   type SettingsTab,
 } from './useRepositorySettingsTabState';
+
+// Settings › Secret files loads through the repository tabs barrel (shares their chunk).
+const SecretFilesSettings = lazy(() =>
+  import('./repository-tabs-lazy-group').then((m) => ({
+    default: m.SecretFilesSettings,
+  })),
+);
 
 const SETTINGS_PAGE_TABS = tabsOf('settings').map((r) => ({
   value: r.id,
@@ -379,6 +387,19 @@ export function RepositorySettings({
                 isSaving={sessionAttributionMutation.isPending}
                 onSave={(value) => sessionAttributionMutation.mutate(value)}
               />
+            )}
+          </div>
+        </PageTabsContent>
+
+        <PageTabsContent
+          value="secret-files"
+          className="flex-1 min-h-0 overflow-auto p-6"
+        >
+          <div className="max-w-3xl">
+            {tab === 'secret-files' && (
+              <Suspense fallback={<LazyFallback />}>
+                <SecretFilesSettings repoId={repoId} teamId={teamId} />
+              </Suspense>
             )}
           </div>
         </PageTabsContent>

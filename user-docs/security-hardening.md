@@ -41,7 +41,7 @@ Use this list before exposing an installation to anyone other than the local use
 | 12 | Review admin accounts — the first registered user becomes admin (in `strict-managed` and `cognito-oauth`: the `ADMIN_CONTACT_EMAIL` account) | Admin panel → Users |
 | 13 | Keep the image up to date | Re-run `install.sh` / `install.ps1` to pull the new release image; migrations run on startup |
 | 14 | Read the accepted risks | §11 Known limitations and accepted risks |
-| 15 | Internet-facing server: turn on public mode and apply the must-have settings | `REQUIRE_SECURE_CONFIG=true`; §12 Public deployment on AWS: must-have settings |
+| 15 | Internet-facing server: turn on public mode | `REQUIRE_SECURE_CONFIG=true` |
 
 ## 3. Authentication
 
@@ -87,15 +87,15 @@ optionally `COGNITO_SCOPES`, `COGNITO_IDENTITY_PROVIDER`, `COGNITO_EMAIL_CLAIM`,
   `token_use = id` and the `nonce`; anything else is refused. Cognito's tokens are discarded once
   the Log Hub session exists.
 - **Which identity providers may sign in.** `COGNITO_ALLOWED_PROVIDERS` is a comma-separated list
-  of Cognito identity provider names (for example `DataArt`). A token from a provider that is not
+  of Cognito identity provider names (for example `MyIdP`). A token from a provider that is not
   listed is refused, and so is a user created directly in the pool unless the list contains
   `COGNITO`. `COGNITO_PROVIDER_EMAIL_DOMAINS` (`Provider:domain,…`, for example
-  `DataArt:dataart.com`) binds an email domain to one provider: an address in that domain is
+  `MyIdP:example.com`) binds an email domain to one provider: an address in that domain is
   accepted only from that provider, so another provider in the same pool cannot sign in as a
-  `dataart.com` user. Unset, neither check runs. With `REQUIRE_SECURE_CONFIG=true` the server does
+  `example.com` user. Unset, neither check runs. With `REQUIRE_SECURE_CONFIG=true` the server does
   not start without `COGNITO_ALLOWED_PROVIDERS`.
-- **Email address.** The email comes from the `COGNITO_EMAIL_CLAIM` claim. It must be plain ASCII.
-  When that claim is missing, the sign-in is refused, unless `COGNITO_EMAIL_FALLBACK=true`: then
+- **Email address.** The email comes from the `COGNITO_EMAIL_CLAIM` claim (default `email`, which
+  counts only with `email_verified=true`). It must be plain ASCII. When that claim is missing, the sign-in is refused, unless `COGNITO_EMAIL_FALLBACK=true`: then
   the standard `email` claim is used, and only when the token says `email_verified=true`.
 - **Accounts are bound to the Cognito subject.** On the first sign-in an account is bound to the
   token's issuer and subject (`iss` + `sub`), and later sign-ins find the account by that binding.
@@ -396,10 +396,14 @@ The web client loads no external resources (fonts, CDNs, analytics).
 | `platform.claude.com` (HTTPS) | Daily model pricing fetch: reads Anthropic's public pricing page, at most once per 24 h cluster-wide | `MODEL_PRICING_FETCH_ENABLED=false` disables it |
 | `openrouter.ai` (HTTPS) | Only when an admin clicks **Import from OpenRouter** on the Model Pricing tab | Not scheduled; don't click the button |
 | `api.github.com` (HTTPS) | New Log Hub release check: reads the latest release of the Log Hub GitHub repository so admins see a "new release" badge. Official release images only, at most one call per 24 h cluster-wide | `LOG_HUB_RELEASE_CHECK_ENABLED=false` disables it |
+| `api.github.com`, `gitlab.com`, `api.bitbucket.org` (HTTPS) | Secret audit's public-repository check: an anonymous request with the repository's owner and name, only for repositories hosted there; background, each repository at most once a day | `SECRET_REPO_VISIBILITY_CHECK=off` disables it; the manual "this repository is public" setting still works |
 
 On air-gapped installs set `AI_TOOL_VERSION_CHECK_ENABLED=false`,
-`MODEL_PRICING_FETCH_ENABLED=false` and `LOG_HUB_RELEASE_CHECK_ENABLED=false`. No telemetry is sent to the project maintainers or any other
-third party.
+`MODEL_PRICING_FETCH_ENABLED=false`, `LOG_HUB_RELEASE_CHECK_ENABLED=false` and
+`SECRET_REPO_VISIBILITY_CHECK=off`. An admin's **Fetch now** click on the Model Pricing tab still
+fetches the pricing page even with the scheduled fetch off. No telemetry is sent to the project
+maintainers or any other third party. A diagram of every port and outbound call is in
+[Deployment architecture & data flow](deployment-architecture.md#network-connections-every-port-and-every-outbound-call).
 
 ## 5. Authorization and data visibility
 
@@ -462,7 +466,13 @@ data; there is no recovery.
 ### 6.3 Reducing sensitive data at the source (hook side)
 
 The hook only monitors and logs — it never blocks a tool call (its optional file-access guardrail
-was removed in hook 2.19.0). To stop Claude Code from reading files that should never reach a
+was removed in hook 2.19.0). This is deliberate: a rule that runs inside the agent's own loop sees
+only what the agent shows it — a script launch, not the commands inside the script — so an agent
+can easily get around it. Containment belongs outside the agent: a sandbox or container, scoped
+credentials, least-privilege access, network policy, and Claude Code's own permissions. Log Hub
+shows what actually happened, so you can see where those outer boundaries need tightening.
+
+To stop Claude Code from reading files that should never reach a
 transcript, use Claude Code's own permission rules in `.claude/settings.json`:
 
 ```json
@@ -509,8 +519,6 @@ A value that is not a positive integer falls back to the default.
   `/app/dist/logs` and `/tmp`, so you can run it as a non-root user (for example the image's
   `node`, uid 1000) with a read-only root filesystem: set `user:` and `read_only: true` plus a
   tmpfs on `/tmp` in a compose override, and give those three data folders to that user.
-- The image contains the Amazon RDS CA bundle at `/app/certs/rds-global-bundle.pem` for a
-  verified TLS connection to Amazon RDS (§12.5).
 - Before an upgrade, verify that the database lives on the host bind mount (see `INSTALL.md`,
   "Update to the latest version").
 
@@ -574,7 +582,7 @@ Protect backups with the same controls as the live data (§6.1) and apply the sa
 | `SMTP_*`, `ADMIN_CONTACT_EMAIL` | — | Email settings (§3.4): required in Mode 3 and `strict-managed` (where `ADMIN_CONTACT_EMAIL` is also the first admin), optional in Mode 2 (no password reset without `SMTP_HOST`), unused in Modes 1/4. `cognito-oauth` uses no SMTP but requires `ADMIN_CONTACT_EMAIL` as its admin account. |
 | `SESSION_RETENTION_DAYS` | `30` | Data retention (§6.2). |
 | `LOGS_MAX_BODY_MB` | `2500` (`128` in public mode) | Maximum unpacked log upload size (`POST /api/v2/logs`), §4.1. |
-| `REQUIRE_SECURE_CONFIG` | `false` | Public mode: refuses unsafe settings at startup and switches the limits below to their public values (§12.1). |
+| `REQUIRE_SECURE_CONFIG` | `false` | Public mode: refuses unsafe settings at startup and switches the limits below to their public values. |
 | `LOGS_MAX_GZIP_RATIO` | `100` | Largest unpacked/packed ratio of a gzip upload, checked past 16 MiB unpacked (§4.1). |
 | `API_KEY_FAIL_LIMIT` | `30` | Failed API-key attempts per client address per 10 minutes before `429` (§3.6). |
 | `API_KEY_CACHE_TTL_SECONDS` | `60` | How long a validated key is trusted before its row is checked again (§3.6). |
@@ -599,10 +607,10 @@ what an administrator can do about it.
 | Risk | When it applies | What an admin can do |
 |---|---|---|
 | **Azure accounts are matched by email.** A user is identified by the token's `email` / `preferred_username` within your tenant. An Entra admin who sets another user's `mail` attribute, a guest account with an unverified email, or a re-used UPN can sign in as an existing Log Hub user. | Mode 4 | Restrict who may sign in (user assignment on the enterprise application); do not re-use UPNs; review guest accounts; restrict who can edit user attributes in Entra ID. |
-| **A Cognito account is matched by email until its first sign-in.** Since 1.6.0 an account is bound to its Cognito subject (`iss` + `sub`) and later sign-ins use that binding (§3.2a). An account that has not signed in through Cognito yet — an account from before the upgrade, or the `ADMIN_CONTACT_EMAIL` admin on a new install — is bound by whoever signs in first with its email. Whoever can make the pool, or an identity provider it trusts, issue a token with that email before the real owner signs in — a pool admin editing an attribute, a self-service sign-up with a writable email attribute, a re-used address — takes that account. After the binding, such a token is refused and recorded. | `cognito-oauth` | Set `COGNITO_ALLOWED_PROVIDERS` and `COGNITO_PROVIDER_EMAIL_DOMAINS`; keep self sign-up off and make sure no app client can write the email attributes (§12.6); have the admin sign in right after the install or upgrade; in **Admin panel → Users** a bound account offers **Clear sign-in binding**, an unbound one does not; disable accounts that should not sign in. |
+| **A Cognito account is matched by email until its first sign-in.** Since 1.6.0 an account is bound to its Cognito subject (`iss` + `sub`) and later sign-ins use that binding (§3.2a). An account that has not signed in through Cognito yet — an account from before the upgrade, or the `ADMIN_CONTACT_EMAIL` admin on a new install — is bound by whoever signs in first with its email. Whoever can make the pool, or an identity provider it trusts, issue a token with that email before the real owner signs in — a pool admin editing an attribute, a self-service sign-up with a writable email attribute, a re-used address — takes that account. After the binding, such a token is refused and recorded. | `cognito-oauth` | Set `COGNITO_ALLOWED_PROVIDERS` and `COGNITO_PROVIDER_EMAIL_DOMAINS`; keep self sign-up off and make sure no app client can write the email attributes; have the admin sign in right after the install or upgrade; in **Admin panel → Users** a bound account offers **Clear sign-in binding**, an unbound one does not; disable accounts that should not sign in. |
 | **The first registered user becomes admin.** | Modes 2 and 3 on a fresh database (and the first identify in Mode 1); not `strict-managed` or `cognito-oauth`, where the admin is `ADMIN_CONTACT_EMAIL` | Register your own admin account before exposing the server; review **Admin panel → Users** afterwards. |
 | **CSRF protection is `SameSite=Lax` only** (§3.7). A sibling subdomain, or a browser without `SameSite` support, can make cross-site requests that carry the session cookie. | All modes with a browser session | Host Log Hub where every sibling subdomain is trusted (or on its own domain); require current browsers. |
-| **Valid API keys are not rate-limited, and the counters are per worker.** Only failed key attempts are throttled (§3.6); a holder of a valid key can upload as fast as the server accepts. The failed-key throttle, the auth rate limits (§3.3) and the login delay are counted per worker process (the `strict-managed` email limits are not: they are counted in the database), so the effective limit is about N × the setting with N workers. | All modes; multi-worker servers | Rate-limit at the reverse proxy or WAF (§12.3); revoke abused API keys or disable the user; lower `AUTH_RATE_LIMIT_POINTS` and `API_KEY_FAIL_LIMIT` to compensate for the worker count. |
+| **Valid API keys are not rate-limited, and the counters are per worker.** Only failed key attempts are throttled (§3.6); a holder of a valid key can upload as fast as the server accepts. The failed-key throttle, the auth rate limits (§3.3) and the login delay are counted per worker process (the `strict-managed` email limits are not: they are counted in the database), so the effective limit is about N × the setting with N workers. | All modes; multi-worker servers | Rate-limit at the reverse proxy or WAF; revoke abused API keys or disable the user; lower `AUTH_RATE_LIMIT_POINTS` and `API_KEY_FAIL_LIMIT` to compensate for the worker count. |
 | **Known insecure secrets only produce a warning** unless public mode is on. Without `REQUIRE_SECURE_CONFIG=true` the server starts with a well-known `SESSION_SECRET` or database password and logs `security: known insecure … in use`. | Modes 2, 3, 4 and `cognito-oauth` without public mode | Check the startup log; set unique values (or leave `SESSION_SECRET` unset so one is generated); on an internet-facing server set `REQUIRE_SECURE_CONFIG=true`, which refuses a known or short `SESSION_SECRET`. |
 | **Account enumeration.** The responses of sign-up, forgot-password and resend-confirmation can reveal whether an email has an account. | Modes 2 and 3 | Keep the auth rate limits on; monitor the security log for bursts; prefer Mode 4 for public-facing servers. |
 | **Account deletion needs no password.** A signed-in user deletes their account by typing the confirmation word `delete`; anyone with access to an unlocked session can do it. | All modes | Keep the session lifetime short; back up the database (§9) so a deleted account can be restored manually. |
@@ -616,7 +624,7 @@ what an administrator can do about it.
 
 | Risk | When it applies | What an admin can do |
 |---|---|---|
-| **Plain `http://` to another host is allowed with a warning.** The hook sends transcripts and the API key unencrypted when `serverUrl` is `http://` and not local. The installer warns about it once at install time (hook 3.5.0 also warned on every session; 3.5.1 no longer does, so the warning does not drown out the hook's other warnings); it is refused only when `requireHttps: true` is in `log-hub.local.json`, which the installer writes when it installs from an `https://` server. | A non-local `http://` `serverUrl` | Serve Log Hub over HTTPS only (an HTTPS-only edge refuses plain HTTP, §12.3) and install from the `https://` address. |
+| **Plain `http://` to another host is allowed with a warning.** The hook sends transcripts and the API key unencrypted when `serverUrl` is `http://` and not local. The installer warns about it once at install time (hook 3.5.0 also warned on every session; 3.5.1 no longer does, so the warning does not drown out the hook's other warnings); it is refused only when `requireHttps: true` is in `log-hub.local.json`, which the installer writes when it installs from an `https://` server. | A non-local `http://` `serverUrl` | Serve Log Hub over HTTPS only (an HTTPS-only edge refuses plain HTTP) and install from the `https://` address. |
 | **Hooks older than 3.5.0 trust the repository they run in.** They read `serverUrl`, `apiKey` and `telemetryDir` from the git root of the session's current folder (a nested or cloned repository can redirect uploads), start every MCP server of a project `.mcp.json` to probe it, pass the configured model name to a shell on Windows, and upload the content of personal skills and MCP configs (the server hides that content from teammates). | Developer machines with an old hook | Upgrade the hook (the **Upgrade Hooks** card or **Copy upgrade cmd**, see [Connect a repository](connect-repository.md)); 3.5.0 reads config only from the installed project, probes only MCP servers Claude Code itself approved, validates model names, never uses a shell for them and keeps `telemetryDir` inside the project. |
 | **Telemetry files get default permissions.** Local telemetry and OTEL files are created with the user's default file mode. | Shared or multi-user machines | Use single-user machines; restrict the project directory; keep `otelRetentionDays` low. |
 | **`--api-key` on the installer command line.** The key can end up in shell history or the process list. | Full Auto Install one-liner | Use the interactive install on shared machines; rotate the key afterwards. |
@@ -624,136 +632,3 @@ what an administrator can do about it.
 | **Data from outside the project folder is sent**: the parent folder name, the names, paths and sizes of the user's own skills, plugins and MCP configs (hook 3.5.0 sends their content only for files git tracks in the project), and the absolute `projectRoot`. | Every upload | Inform users (see the data-collection notice); keep secrets out of user-level Claude Code configuration. |
 | **The installer is fetched via `npx` with no checksum or signature**, possibly over `http://`. | Installing the hook | Serve Log Hub over HTTPS; pin and review the installer version in your internal registry. |
 | **The OTEL loopback receiver has no token.** Any local process of the same user can post OTEL records to it. Browsers cannot (it accepts only `application/json` and sends no CORS headers). | Developer machines with OTEL export enabled | Use single-user machines; disable OTEL export where not needed. |
-
-## 12. Public deployment on AWS: must-have settings
-
-This section lists the settings an **internet-facing** Log Hub needs, in the reference topology:
-CloudFront + AWS WAF → API Gateway HTTP API → VPC Link → internal Application Load Balancer → one
-ECS Fargate task → Amazon RDS for PostgreSQL, with sign-in through an Amazon Cognito user pool
-(`AUTH_MODE=cognito-oauth`). Each item says why it is needed and what goes wrong without it. The
-infrastructure team applies the list; a security reviewer can check it item by item. Items that
-are not specific to AWS apply to any public deployment.
-
-The variable names are the ones in §10 and in the install kit's `.env.example`. "Public value"
-means the value a limit takes when `REQUIRE_SECURE_CONFIG=true` and the variable itself is not set.
-
-### 12.1 Application configuration (ECS task definition and Secrets Manager)
-
-| Setting | Why | What it prevents |
-|---|---|---|
-| `AUTH_MODE=cognito-oauth`, set explicitly; the deploy pipeline fails when it is missing or different | An unset `AUTH_MODE` falls back to `password` with open sign-up | Anyone on the internet creating an account |
-| `REQUIRE_SECURE_CONFIG=true` | Public mode. The server refuses to start when `AUTH_MODE` is unset or `none`, `COOKIE_SECURE=false`, `SESSION_SECRET` is set but shorter than 32 characters or a known placeholder, `PUBLIC_BASE_URL` is not `https`, or `COGNITO_ALLOWED_PROVIDERS` is missing in `cognito-oauth`. It prints one line per broken rule. It also switches the limits in §10 to their public values | A typo or a lost secret in the task definition silently running an open or weakened server |
-| `ALLOWED_EMAIL_DOMAINS` set explicitly (e.g. `dataart.com`), and reviewed whenever a client domain is added | Second gate after Cognito: a sign-in from any other domain is refused before an account is created | A mistake in the pool or a federated provider letting in outside addresses |
-| `COGNITO_ALLOWED_PROVIDERS=DataArt` | Only the listed Cognito identity providers may sign in; users created directly in the pool are refused unless `COGNITO` is listed (§3.2a) | A personal, trial or misconfigured identity provider in the shared pool signing people in |
-| `COGNITO_PROVIDER_EMAIL_DOMAINS=DataArt:dataart.com` | An address in a bound domain is accepted only from its own provider | Another provider in the same pool issuing a `dataart.com` address and taking that account |
-| `COGNITO_IDENTITY_PROVIDER=DataArt` | Users go straight to the company sign-in and skip the Cognito chooser | Users signing in through a provider that is not meant for them |
-| Adding a client's identity provider | Add it to `COGNITO_ALLOWED_PROVIDERS` and its own email domain to `COGNITO_PROVIDER_EMAIL_DOMAINS` and `ALLOWED_EMAIL_DOMAINS` together, only after review | A new provider able to sign in as users of another domain |
-| `COGNITO_EMAIL_FALLBACK` unset (`false`) | The email is read only from `COGNITO_EMAIL_CLAIM`; with the fallback on, the `email` claim is used and must be verified | An unverified or user-editable `email` attribute deciding the account |
-| `SESSION_SECRET` of at least 32 random characters, and the database credentials, from AWS Secrets Manager (the task definition's `secrets`, never plain `environment`) | Anyone who can read the task definition or the console sees plain environment values | Forged session cookies and direct database access |
-| `COOKIE_SECURE` not set to `false` | The session cookie must never travel over plain HTTP | Session theft on the network |
-| `PUBLIC_BASE_URL=https://<public host>` | The canonical address for links; public mode requires `https` | Links pointing at an attacker-controlled `Host` header |
-| `NODE_ENV=production` | Turns on the production startup checks and production error answers | Development defaults and verbose errors in production |
-| `TRUST_PROXY` set to the **measured** hop count (or the trusted CIDRs) of the CloudFront → API Gateway → ALB chain; never `true` | The app takes the client address from `X-Forwarded-For` only as far as it trusts the proxies. With `true`, any client can write a fake address into the header. With a value that is too low, every request seems to come from the proxy. How to measure it: §12.8 | Login delay, failed-key throttle and rate counters keyed on a spoofed address (anyone escapes them) or on the proxy's address (everyone is throttled together) |
-| `X-Forwarded-Proto` set by the ALB, and the ALB listener that API Gateway uses is `https` | With `TRUST_PROXY` on, the app decides from `X-Forwarded-Proto` whether the session cookie is `Secure` and named `__Host-loghub.sid` | Sessions on a non-`Secure` `connect.sid` cookie that a parent-domain cookie can shadow |
-| `LOGS_MAX_BODY_MB` at the public value `128` (keep it at 64 or more) | The limit is per request, not per session: hooks 2.6.1 and later split an upload into pieces of at most 16 MB unpacked, so a 200 MB session is many small requests. 128 leaves room for hooks older than 2.6.1, which send the whole transcript in one request | One upload unpacking into gigabytes of memory |
-| `LOGS_MAX_GZIP_RATIO` left at `100` | Refuses gzip bodies that unpack more than 100 times past 16 MiB; the highest ratio seen in real uploads is about 37 | Compression bombs |
-| Import limits lowered: `IMPORT_MAX_ENTRY_BYTES` 32–64 MB (e.g. `67108864`), `IMPORT_MAX_UNCOMPRESSED_BYTES` about 1 GB (`1073741824`) | The defaults (400 MiB per file, 20 GiB in total) are sized for a private server | An admin's import upload exhausting memory or the task's disk |
-| `API_KEY_FAIL_LIMIT` (`30`), `API_KEY_CACHE_TTL_SECONDS` (`60`), `RATE_TRACKER_MAX_SOURCES` (`10000`), `LOG_FILE_MAX_MB` (`50`) | Keep the defaults unless you have measured a reason. They bound key guessing, the revocation delay, the memory of the rate counters and the size of one log file | Key guessing, memory growth from many client addresses, a disk filled by one log file |
-| Session store: keep the PostgreSQL `auth_sessions` store (the default) | All workers of the task share it; nothing else is needed | — |
-| Outbound calls: allow only the needed hosts — Cognito (`COGNITO_ISSUER` and `COGNITO_DOMAIN`), `registry.npmjs.org`, `platform.claude.com`, `api.github.com` — or turn the calls off with `AI_TOOL_VERSION_CHECK_ENABLED=false`, `MODEL_PRICING_FETCH_ENABLED=false` and `LOG_HUB_RELEASE_CHECK_ENABLED=false` (§4.4) | The server needs no other outbound access | A compromised process reaching anything on the internet |
-
-### 12.2 Container and ECS
-
-| Setting | Why | What it prevents |
-|---|---|---|
-| Recommended, not required: run as a non-root user (the image's `node`, uid 1000, set as the task definition's `user`), `readonlyRootFilesystem=true`, all Linux capabilities dropped, no privileged mode. The image itself starts as root and works without this | The app writes only the paths in the next row (§7); a new deployment starts with empty volumes, so nothing old is root-owned | A bug in the app writing code or config into the container, or gaining more from a breakout |
-| Writable volumes only for `/app/dist/upload-queue`, `/app/dist/export-import`, `/app/dist/logs` and a small `/tmp`, owned by uid 1000 | These are the only paths the app writes. They are outside the served `dist/public`, so nothing the app writes can be downloaded as a static file | Writes into the served folder; a read-only filesystem that blocks the app |
-| The image comes from the release pipeline, is referenced **by digest** (`…@sha256:…`), and `gh attestation verify` passes for it before the service is updated | A tag can be moved; a digest cannot. The attestation proves the image was built by the project's release workflow | Running an image someone swapped under the same tag |
-| Exactly **one** task: `desiredCount=1`, and deployments stop the old task before the new one serves (`minimumHealthyPercent=0`, `maximumPercent=100`) | Staged uploads, export files and the part cache are on the task's own storage, not shared. The worker processes inside the task share key revocation and the session store | An upload staged on one task and processed on another; a revoked key still working on a second task |
-| Logs go to stdout and CloudWatch Logs, with a retention policy on the log group | The task's own log folder is lost when the task is replaced | Losing the evidence of an incident |
-| Egress restricted by security groups and a NAT or egress allow-list to the hosts in §12.1 | Same reason as the outbound-call item | Data leaving through an unexpected host |
-
-### 12.3 CloudFront and AWS WAF
-
-| Setting | Why | What it prevents |
-|---|---|---|
-| `/api/*` and `/health*` use the **CachingDisabled** policy; the origin request policy forwards `Cookie` and `X-API-Key`; only `/assets/*` is cached | The app marks every API answer `Cache-Control: no-store`, but the edge must not cache by its own rules either | One user's data served from the cache to another user; sign-in or uploads failing because a header was dropped |
-| HTTPS only: plain HTTP gets `403`, not a redirect | A redirect still lets the first request, with its API key or cookie, cross the network in clear text | API keys and cookies sent unencrypted by a misconfigured hook or bookmark |
-| Keep the app's security headers: it already sends HSTS (with `includeSubDomains`), CSP and `X-Frame-Options` (§4.3). CloudFront adds only `Permissions-Policy` | A response-headers policy that overrides them can weaken them or send two different values | Weaker or conflicting browser protections |
-| WAF per-IP rate rules on `/api/v2/logs*`, `/api/v1/auth/cognito*` and `/static/*`, plus an overall per-IP rule | The app's own counters are per worker and reset on restart (§11.1); the edge sees every request | Upload and sign-in floods, scraping of the installer download |
-| On `/api/v2/logs*`, block a `Content-Encoding` header with any value other than `gzip` or `identity`; allow requests without the header (the hook omits it when it does not compress) | The app answers `415` too, but blocking at the edge saves the request from reaching the task | Compression formats the app does not bound |
-| AWS managed rule groups on: `AWSManagedRulesCommonRuleSet` (including its LFI rules), `AWSManagedRulesKnownBadInputsRuleSet` and `AWSManagedRulesAmazonIpReputationList` | Generic protection against common probes | Known attack payloads and known bad sources |
-| `/health*` blocked at the edge; the ALB health check calls `GET /health` on the task directly | The health answer is for the load balancer, not for the internet | Free probing of the database state |
-| The origin is reachable only through CloudFront: a secret origin header checked by API Gateway, and the ALB internal only | Otherwise the WAF can be bypassed by calling API Gateway or the ALB directly | Every edge rule above being skipped |
-| A host name of its own, with no untrusted sibling subdomains | Cross-site request protection is `SameSite=Lax` (§3.7), which treats sibling subdomains as same-site; HSTS `includeSubDomains` also covers subdomains of the host | A page on a sibling subdomain sending requests with the user's session |
-
-### 12.4 API Gateway HTTP API: limits to know
-
-- **10 MB request limit.** A repository import zip larger than 10 MB cannot pass API Gateway.
-  Hook uploads are unaffected (900 KB chunks). Either import only smaller archives through the
-  public address, or route the import upload paths
-  (`/api/v1/repositories/*/import/upload`, `/api/v1/repositories/bootstrap-import/upload`)
-  around API Gateway.
-- **30-second timeout.** API Gateway answers `504` after 30 s, while the server keeps working on
-  the request. Long recomputes and long-range analytics can hit it; pick shorter date ranges
-  through the public address. Exports and imports already run as background jobs that the page
-  polls.
-
-### 12.5 Amazon RDS for PostgreSQL
-
-| Setting | Why | What it prevents |
-|---|---|---|
-| Verified TLS: `DATABASE_URL=postgresql://…?sslmode=verify-full&sslrootcert=/app/certs/rds-global-bundle.pem` (the image ships the bundle), and `rds.force_ssl=1` on the instance | Without certificate verification, encryption does not prove the server is your database | A network attacker reading or changing data between the task and the database |
-| The app connects as a runtime role that is not the master user; migrations run as a separate role | The master user can change roles and drop databases | A flaw in the app becoming full control of the database |
-| Multi-AZ, automated backups and point-in-time recovery on, with an agreed retention | The database is the only copy of all session data | Data loss after a failure or a mistaken delete |
-| Encryption at rest with AWS KMS | Snapshots and storage are protected if they leak | Data exposure from a copied snapshot or volume |
-
-### 12.6 Amazon Cognito (the shared user pool and Log Hub's app client)
-
-| Setting | Why | What it prevents |
-|---|---|---|
-| Log Hub has its **own app client**: authorization code flow with PKCE, `WriteAttributes` empty, the callback URL only on the Log Hub host, and only the company identity provider enabled (another provider only together with its email-domain binding, §12.1) | Sharing another application's client shares its callbacks and permissions | Tokens for Log Hub issued to, or redirected through, another application |
-| **No** app client of the pool may write `email` or the attribute in `COGNITO_EMAIL_CLAIM` (`custom:user.mail` by default). Set `WriteAttributes` explicitly on every client: unset means "every mutable attribute" | A user who can change their own email attribute can claim another person's address | Account takeover by editing one's own email |
-| "Keep original attribute value active when an update is pending" is on | A changed email stays unverified, and the old value stays in tokens, until the new one is verified | An unverified address appearing in tokens |
-| Self sign-up is **off**. Log Hub trusts only a pool where users cannot register themselves | With self sign-up anyone becomes a pool user | Strangers getting tokens Log Hub accepts |
-| Federated identity providers are reviewed: personal or trial tenants are removed, and users of removed providers are cleaned up | Every provider in the pool can issue tokens for it | A forgotten test provider signing people in |
-| Log Hub admins use MFA at their identity provider, and the admin list is limited to named staff | An admin manages users and keys | A phished admin password becoming control of the server |
-
-### 12.7 Operations
-
-- **Offboarding.** Disable the user in Log Hub (**Admin panel → Users → Disable**, §3.5) as well
-  as removing them in Cognito and the identity provider. Disabling ends their sessions and stops
-  their API keys at once; removing them only in Cognito leaves a running session and the keys
-  working. Delete the account later, when its data is no longer needed.
-- **Incident contact.** Name who receives security reports and who can disable accounts and
-  revoke keys out of hours.
-- **Security events.** Review the `security event` lines (§8) in the CloudWatch logs for
-  disabled accounts, renames, refused providers and subject mismatches, and the failed-key
-  summaries.
-- **Before client users are onboarded:** re-test the fixed findings of the pre-launch review, then
-  run an external penetration test.
-
-### 12.8 Topology decisions and how to measure `TRUST_PROXY`
-
-- **One task.** The server keeps staged uploads, export files and the part cache on the task's
-  local storage, and a revoked API key is dropped from the cache of every worker inside the task
-  at once (other tasks would see it only after `API_KEY_CACHE_TTL_SECONDS`). So the service runs
-  exactly one task (§12.2). Scaling out needs shared storage first.
-- **Local storage.** The three data folders are storage of that one task, not shared storage.
-  With task storage that does not outlive the task, uploads that are staged but not yet processed
-  are lost when the task is replaced and show up as failed rows on **Admin panel → Upload Queue**.
-  Export files are short-lived anyway (`EXPORT_IMPORT_JOB_TTL_MS`).
-- **Measuring `TRUST_PROXY`.** The right value is the number of proxies in front of the task that
-  add an entry to `X-Forwarded-For` (CloudFront, API Gateway and the ALB each may add one). Measure
-  it once on the deployed chain, because the count depends on how each hop is configured:
-  1. Start with the expected value (for CloudFront → API Gateway → ALB, try `3`).
-  2. From a machine whose public address you know, send a few uploads with a wrong key, for
-     example
-     `curl -s -o /dev/null -w "%{http_code}\n" -X POST -H "X-API-Key: wrong" https://<public host>/api/v2/logs`
-     (each answers `401`).
-  3. Within 10 minutes the server logs one line
-     `Failed API keys in the last 10 min: … most from <address> (<count>)`.
-  4. The value is right when `<address>` is your public address (for IPv6, your /64 prefix). An
-     address of AWS means the value is too low; increase it by one and repeat. Never use `true`.
-  5. Record the measured value with the deployment's configuration, and measure again after any
-     change to the proxy chain.

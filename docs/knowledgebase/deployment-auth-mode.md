@@ -68,7 +68,7 @@ Decisions recorded for that deployment:
 | `TRUST_PROXY` | A hop count, **measured** on the deployed chain — expected `3` (CloudFront, API Gateway, ALB), never `true`. **Measured value: to be filled in at deploy.** | Every per-source counter (failed-key throttle, login delay, `bounded-counter`, the `ip=` of a security event log line) keys on `clientIp()` resolved through it. Too low → every request looks like the proxy; `true` → `X-Forwarded-For` is caller-controlled. |
 | How `TRUST_PROXY` is measured | Send a few `POST /api/v2/logs` with a wrong `X-API-Key` from a known public address; within 10 minutes the `ApiKeyThrottle` summary line reads `… most from <address> (<n>)`. The value is right when `<address>` is the caller's public address (IPv6: its /64) | The throttle summary is the one log line that prints the resolved client address; no diagnostic route is needed. Steps: `security-hardening.md` §12.8. |
 | `X-Forwarded-Proto` | Set by the ALB, whose listener behind the VPC Link is https | With `TRUST_PROXY` on, it decides `Secure` and the `__Host-loghub.sid` cookie name per request (`common/session-cookie.ts`). |
-| DB TLS | `sslmode=verify-full&sslrootcert=/app/certs/rds-global-bundle.pem` | The image ships the RDS CA bundle (`docker/certs/`). |
+| DB TLS | `sslmode=verify-full` | The image ships no CA certificates of its own (decided 2026-12-07); trust comes from the OS. |
 
 ## How the `COGNITO_*` variables reach the container
 
@@ -77,7 +77,7 @@ reads them through `env_file: .env` only — there are **no** `environment:` ent
 unset optional variable stays unset (the app default applies) instead of becoming the empty string,
 which `validateModeCognito()` refuses for `COGNITO_SCOPES` / `COGNITO_EMAIL_CLAIM`. A deploy overlay
 that does pass them through `environment:` must substitute the defaults (`openid email profile`,
-`custom:user.mail`) for unset values, as the Azure note below describes. Register
+`email`) for unset values, as the Azure note below describes. Register
 `https://<public host>/api/v1/auth/cognito/callback` as the app client's callback URL and
 `https://<public host>/` as its sign-out URL. `GET /api/v1/auth/config` reports
 `{"mode":"cognito-oauth","cognito":{"signInUrl":…,"logoutUrl":…,"providerLabel":…}}`.

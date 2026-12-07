@@ -3,6 +3,7 @@ import {
   bigint,
   bigserial,
   boolean,
+  char,
   customType,
   date,
   doublePrecision,
@@ -24,6 +25,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import type { UploadQueueMeasurementOutcome } from '../../logs/upload-queue-stats.constants';
 import type { PricingTier } from '../../model-pricing/model-pricing.types';
+import type { SecretValueContext as SecretValueContextColumn } from '../../secrets/secret-types';
 
 // drizzle-orm 0.45 has no built-in bytea column; node-postgres returns bytea as a Buffer.
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
@@ -2720,5 +2722,237 @@ export const budgetEvents = pgTable(
   (table) => [
     index('idx_budget_events_team').on(table.teamId, table.id.desc()),
     index('idx_budget_events_user').on(table.userId, table.id.desc()),
+  ],
+);
+
+// ---------------------------------------------------------------------------------------------
+// Secret leak audit (migration 0103). The partial index on `lease_until`, the partial index on
+// `secret_findings.team_pattern_id`, the regex length CHECK and the `secret_ok_marks` scope /
+// target CHECKs are defined in the SQL migration only.
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Scan progress of one `claude` / `claude-subagent` transcript (logs row). Inserted as pending
+ * on ingest and by the backfill, claimed with a lease and updated by `SecretScanService`.
+ * `configKey` NULL = never scanned; `openToolUses` maps tool_use ids of calls whose result was
+ * not seen yet, for append-scan attribution.
+ */
+export const secretScanState = pgTable(
+  'secret_scan_state',
+  {
+    logId: integer('log_id')
+      .primaryKey()
+      .references(() => logs.id, { onDelete: 'cascade' }),
+    sessionId: integer('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    pending: boolean('pending').notNull().default(true),
+    configKey: varchar('config_key', { length: 64 }),
+    scannedBodyRev: bigint('scanned_body_rev', { mode: 'number' }),
+    ruleSetVersion: integer('rule_set_version'),
+    fpKeyId: varchar('fp_key_id', { length: 16 }),
+    linesScanned: integer('lines_scanned').notNull().default(0),
+    openToolUses: jsonb('open_tool_uses')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    hasGitStatus: boolean('has_git_status').notNull().default(false),
+    leaseUntil: timestamp('lease_until', { withTimezone: true }),
+    attempts: integer('attempts').notNull().default(0),
+    lastError: text('last_error'),
+    scannedAt: timestamp('scanned_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('idx_secret_scan_state_pending_lease')
+      .on(table.leaseUntil)
+      .where(sql`${table.pending}`),
+    index('idx_secret_scan_state_session_id').on(table.sessionId),
+  ],
+);
+
+/** A team's custom secret regex pattern, managed by the team owner. */
+export const teamSecretPatterns = pgTable(
+  'team_secret_patterns',
+  {
+    id: serial('id').primaryKey(),
+    teamId: integer('team_id')
+      .notNull()
+      .references(() => teams.id, { onDelete: 'cascade' }),
+    name: varchar('name', { length: 120 }).notNull(),
+    regex: text('regex').notNull(),
+    severity: varchar('severity', { length: 12 }).notNull(),
+    examplesMatch: text('examples_match').array().notNull(),
+    examplesNoMatch: text('examples_no_match')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    disabledReason: varchar('disabled_reason', { length: 40 }),
+    createdBy: integer('created_by').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('team_secret_patterns_team_name_unique').on(
+      table.teamId,
+      table.name,
+    ),
+  ],
+);
+
+/**
+ * Pattern-set version counter of one team, bumped on every pattern change. Kept apart from
+ * `team_secret_patterns` because a deleted pattern leaves no row to count.
+ */
+export const teamSecretPatternVersions = pgTable(
+  'team_secret_pattern_versions',
+  {
+    teamId: integer('team_id')
+      .primaryKey()
+      .references(() => teams.id, { onDelete: 'cascade' }),
+    version: integer('version').notNull().default(0),
+  },
+);
+
+/**
+ * One detected secret occurrence in a transcript line (derived data, rebuilt by the scan, never
+ * exported). Holds a mask and a keyed HMAC fingerprint, never the value; the repository comes
+ * from `log_repositories` at read time. `userId` is the session owner (no FK: the session
+ * cascade removes the row). `fingerprint` is NULL for key-file / secret-file-read findings.
+ */
+export const secretFindings = pgTable(
+  'secret_findings',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    logId: integer('log_id')
+      .notNull()
+      .references(() => logs.id, { onDelete: 'cascade' }),
+    sessionId: integer('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    userId: integer('user_id').notNull(),
+    occurrenceKey: varchar('occurrence_key', { length: 64 }).notNull(),
+    ruleId: varchar('rule_id', { length: 120 }).notNull(),
+    category: varchar('category', { length: 24 }).notNull(),
+    severity: varchar('severity', { length: 12 }).notNull(),
+    source: varchar('source', { length: 40 }).notNull(),
+    toolName: text('tool_name'),
+    mcpServer: text('mcp_server'),
+    toolUseId: varchar('tool_use_id', { length: 120 }),
+    messageId: varchar('message_id', { length: 120 }),
+    subAgentId: varchar('sub_agent_id', { length: 120 }),
+    line: integer('line').notNull(),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }),
+    location: text('location'),
+    filePath: text('file_path'),
+    mask: varchar('mask', { length: 120 }).notNull(),
+    fingerprint: char('fingerprint', { length: 64 }),
+    /** Safe context of the value (key, container, shape, keyword); never the value. */
+    context: jsonb('context').$type<SecretValueContextColumn>(),
+    teamPatternId: integer('team_pattern_id').references(
+      () => teamSecretPatterns.id,
+      { onDelete: 'set null' },
+    ),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('secret_findings_log_occurrence_unique').on(
+      table.logId,
+      table.occurrenceKey,
+    ),
+    index('idx_secret_findings_fingerprint').on(table.fingerprint),
+    index('idx_secret_findings_session_id').on(table.sessionId),
+    index('idx_secret_findings_user_id').on(table.userId),
+    index('idx_secret_findings_team_pattern_id')
+      .on(table.teamPatternId)
+      .where(sql`${table.teamPatternId} IS NOT NULL`),
+  ],
+);
+
+/**
+ * A user's "OK" mark on secret audit findings of their own sessions. Exactly one target is set,
+ * matching `scope`: `finding` → `occurrenceKey`, `secret` → `fingerprint` (+ `sources`), `file` →
+ * `repoUrl` + `filePath` (CHECKs in the migration).
+ */
+export const secretOkMarks = pgTable(
+  'secret_ok_marks',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    scope: varchar('scope', { length: 8 })
+      .$type<'finding' | 'secret' | 'file'>()
+      .notNull(),
+    occurrenceKey: varchar('occurrence_key', { length: 64 }),
+    fingerprint: char('fingerprint', { length: 64 }),
+    repoUrl: text('repo_url'),
+    filePath: text('file_path'),
+    sources: text('sources').array(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index('idx_secret_ok_marks_user_id').on(table.userId)],
+);
+
+/**
+ * A user's custom secret-file glob list for one repository, keyed by `(user_id, repo_url)` (the
+ * natural key of a `repositories` row, so a repo merge keeps it). No row = default from the
+ * owner's `denyReadRules` in harness snapshots.
+ */
+export const repoVisibilityProbes = pgTable('repo_visibility_probes', {
+  repoUrl: text('repo_url').primaryKey(),
+  visibility: varchar('visibility', { length: 8 }).notNull(),
+  reason: varchar('reason', { length: 16 }).notNull(),
+  checkedAt: timestamp('checked_at', { withTimezone: true }).notNull(),
+  failures: integer('failures').notNull().default(0),
+  nextCheckAt: timestamp('next_check_at', { withTimezone: true }),
+});
+
+export const repoVisibilitySettings = pgTable(
+  'repo_visibility_settings',
+  {
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    repoUrl: text('repo_url').notNull(),
+    isPublic: boolean('is_public').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'repo_visibility_settings_pkey',
+      columns: [table.userId, table.repoUrl],
+    }),
+  ],
+);
+
+export const repoSecretFiles = pgTable(
+  'repo_secret_files',
+  {
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    repoUrl: text('repo_url').notNull(),
+    patterns: text('patterns').array().notNull(),
+    updatedBy: integer('updated_by').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'repo_secret_files_pkey',
+      columns: [table.userId, table.repoUrl],
+    }),
   ],
 );

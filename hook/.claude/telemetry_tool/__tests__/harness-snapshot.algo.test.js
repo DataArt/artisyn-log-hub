@@ -4,7 +4,7 @@
  * Table test for docs/knowledgebase/algorithms/harness-snapshot.md against the hook's catalog
  * scanner (`buildSkillCatalog`) and snapshot id (`computeSnapshotId` via `buildHarnessSnapshot`).
  *
- * Each row's `kind` ("catalog" | "compare" | "probe" | "git") picks which of four input shapes the
+ * Each row's `kind` ("catalog" | "compare" | "probe" | "git" | "upload" | "deny") picks which input shape the
  * doc describes (see its "Examples" prose). This file only materialises the virtual file tree on
  * disk (for `git` rows also a `git init` repo, as in okf-snapshot.algo.test.js) and dispatches;
  * the doc is the only place the numbers live.
@@ -293,9 +293,34 @@ function runUploadRow(input, expected) {
   }
 }
 
+/**
+ * One `deny` row (rule 13, hook 3.6.0): build the snapshot from `{tree, settings}` and compare its
+ * `denyReadRules` with `expected.collected`, and what `toMetadataOnlyUpload` keeps with
+ * `expected.uploaded`.
+ */
+function runDenyRow(input, expected) {
+  const dirs = prepareDir(input);
+  try {
+    const snapshot = buildHarnessSnapshot({ projectRoot: dirs.project, cwd: dirs.project, env: dirs.env, log: () => {} });
+    assert.deepEqual(snapshot.denyReadRules, expected.collected);
+    const uploaded = toMetadataOnlyUpload({
+      skills: snapshot.skills,
+      agents: snapshot.agents,
+      mcpServers: snapshot.mcpServers,
+      systemContext: snapshot.systemContext,
+      denyReadRules: snapshot.denyReadRules,
+    });
+    assert.deepEqual(uploaded.denyReadRules, expected.uploaded);
+  } finally {
+    fs.rmSync(dirs.root, { recursive: true, force: true });
+  }
+}
+
 for (const row of loadExamples('harness-snapshot')) {
   test(row.id, () => {
-    if (row.kind === 'upload') {
+    if (row.kind === 'deny') {
+      runDenyRow(row.input, row.expected);
+    } else if (row.kind === 'upload') {
       runUploadRow(row.input, row.expected);
     } else if (row.kind === 'compare') {
       runCompareRow(row.input, row.expected);

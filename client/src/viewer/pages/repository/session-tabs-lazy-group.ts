@@ -12,3 +12,4 @@ export { SessionSysctxAnatomyTab } from './session-log/sysctx-anatomy/SessionSys
 export { SessionOtelTab } from './session-log/otel/SessionOtelTab';
 export { SessionBashTab } from './session-log/bash-tab/SessionBashTab';
 export { SessionMapTab } from './session-log/session-map/SessionMapTab';
+export { SessionSecretsTab } from './secrets/SessionSecretsTab';

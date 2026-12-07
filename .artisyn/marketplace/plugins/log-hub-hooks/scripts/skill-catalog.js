@@ -303,21 +303,48 @@ function makeEntry(kind, read, source, entryPath, pluginMeta) {
 }
 
 /**
+ * Read one settings file as a plain object. Fail-open: a missing file, malformed JSON, an
+ * unreadable file or a non-object top level all read as `null` (contributes nothing).
+ * @param {string} filePath
+ * @returns {Record<string, *>|null}
+ */
+function readSettingsObject(filePath) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+  } catch {
+    // missing file, malformed JSON, or unreadable — contributes nothing
+  }
+  return null;
+}
+
+/**
  * Read one settings file's `enabledPlugins` block. Fail-open: a missing file, malformed JSON, or
  * a missing/non-object block all read as contributing nothing.
  * @param {string} filePath
  * @returns {Record<string, boolean>}
  */
 function readSettingsEnabledPlugins(filePath) {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    if (parsed && typeof parsed === 'object' && parsed.enabledPlugins && typeof parsed.enabledPlugins === 'object') {
-      return parsed.enabledPlugins;
-    }
-  } catch {
-    // missing file, malformed JSON, or unreadable — contributes nothing
+  const parsed = readSettingsObject(filePath);
+  if (parsed && parsed.enabledPlugins && typeof parsed.enabledPlugins === 'object') {
+    return parsed.enabledPlugins;
   }
   return {};
+}
+
+/**
+ * The user, project and project-local settings files, in that order (later wins where a merge
+ * applies), each with the scope it belongs to.
+ * @param {string} projectRoot
+ * @param {Record<string, string|undefined>} env
+ * @returns {Array<{ source: 'user'|'project'|'local', file: string }>}
+ */
+function settingsFiles(projectRoot, env) {
+  return [
+    { source: 'user', file: path.join(claudeConfigDir(env), 'settings.json') },
+    { source: 'project', file: path.join(projectRoot, '.claude', 'settings.json') },
+    { source: 'local', file: path.join(projectRoot, '.claude', 'settings.local.json') },
+  ];
 }
 
 /**
@@ -330,12 +357,7 @@ function readSettingsEnabledPlugins(filePath) {
  */
 function readEnabledPlugins(projectRoot, env) {
   const merged = {};
-  const files = [
-    path.join(claudeConfigDir(env), 'settings.json'),
-    path.join(projectRoot, '.claude', 'settings.json'),
-    path.join(projectRoot, '.claude', 'settings.local.json'),
-  ];
-  for (const file of files) {
+  for (const { file } of settingsFiles(projectRoot, env)) {
     Object.assign(merged, readSettingsEnabledPlugins(file));
   }
   return merged;
@@ -526,4 +548,4 @@ function buildSkillCatalog({ projectRoot, cwd, env = process.env, log } = {}) {
   return entries;
 }
 
-module.exports = { parseFrontmatter, buildSkillCatalog };
+module.exports = { parseFrontmatter, buildSkillCatalog, readSettingsObject, settingsFiles };

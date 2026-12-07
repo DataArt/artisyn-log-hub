@@ -7,8 +7,13 @@ import {
 
 /** `COGNITO_SCOPES` when unset. */
 export const COGNITO_DEFAULT_SCOPES = 'openid email profile';
-/** `COGNITO_EMAIL_CLAIM` when unset (the DataArt pool's mapped Entra `mail`). */
-export const COGNITO_DEFAULT_EMAIL_CLAIM = 'custom:user.mail';
+/** `COGNITO_EMAIL_CLAIM` when unset: the standard OIDC claim (counted only when `email_verified`). */
+export const COGNITO_DEFAULT_EMAIL_CLAIM = 'email';
+/** `COGNITO_NAME_CLAIMS` when unset or blank: the standard OIDC name parts. */
+export const COGNITO_DEFAULT_NAME_CLAIMS: readonly string[] = [
+  'given_name',
+  'family_name',
+];
 /** Sign-in button label when `COGNITO_IDENTITY_PROVIDER` is not set. */
 export const COGNITO_DEFAULT_PROVIDER_LABEL = 'AWS Cognito';
 /** The start route the login page's button points at. */
@@ -30,6 +35,8 @@ export interface CognitoSettings {
   emailClaim: string;
   /** `COGNITO_EMAIL_FALLBACK=true`: use `email` (only when `email_verified`) if `emailClaim` is missing. */
   emailFallback: boolean;
+  /** `COGNITO_NAME_CLAIMS`: claims joined with ' ' for the display name (`name` is the fallback). */
+  nameClaims: readonly string[];
   /** `COGNITO_ALLOWED_PROVIDERS`; empty = no provider check. */
   allowedProviders: string[];
   /** `COGNITO_PROVIDER_EMAIL_DOMAINS`; empty = no domain binding. */
@@ -40,6 +47,18 @@ export interface CognitoSettings {
   discoveryUrl: string;
   /** Hosted-UI sign-out, with `client_id` and `logout_uri`. */
   logoutUrl: string;
+}
+
+/**
+ * `COGNITO_NAME_CLAIMS`: comma-separated claim names, each trimmed, empty
+ * entries dropped. Unset, blank or only commas = the standard default.
+ */
+export function parseNameClaims(raw: string | undefined): readonly string[] {
+  const claims = (raw ?? '')
+    .split(',')
+    .map((claim) => claim.trim())
+    .filter(Boolean);
+  return claims.length > 0 ? claims : COGNITO_DEFAULT_NAME_CLAIMS;
 }
 
 function readOptional(config: ConfigService, name: string): string | null {
@@ -67,6 +86,7 @@ export function resolveCognitoSettings(config: ConfigService): CognitoSettings {
   const identityProvider = readOptional(config, 'COGNITO_IDENTITY_PROVIDER');
   const emailClaim =
     readOptional(config, 'COGNITO_EMAIL_CLAIM') ?? COGNITO_DEFAULT_EMAIL_CLAIM;
+  const nameClaims = parseNameClaims(config.get<string>('COGNITO_NAME_CLAIMS'));
 
   const logoutQuery = new URLSearchParams({
     client_id: clientId,
@@ -81,6 +101,7 @@ export function resolveCognitoSettings(config: ConfigService): CognitoSettings {
     scopes,
     identityProvider,
     emailClaim,
+    nameClaims,
     emailFallback:
       (config.get<string>('COGNITO_EMAIL_FALLBACK') ?? '')
         .trim()

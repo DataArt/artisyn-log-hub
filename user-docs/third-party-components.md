@@ -47,6 +47,7 @@ scheduled jobs.
 | `archiver` | 7.0.1 | MIT | Creates the zip archives for session export and log download. |
 | `yauzl` | 3.4.0 | MIT | Reads the zip archives on session import. |
 | `multer` | 2.4.0 | MIT | Receives the uploaded zip file on repository import. |
+| `@secretlint/core`, `@secretlint/secretlint-rule-preset-recommend` | 14.1.0, 13.1.0 | MIT | Finds secrets (keys, tokens, private keys) in stored session transcripts for the secret audit; runs in-process, no network calls. |
 | `nodemailer` | 10.1.1 | MIT-0 | Sends confirmation and password-reset email. |
 | `pino` | 10.3.1 | MIT | Structured application and SQL logging. |
 | `pino-pretty` | 13.1.3 | MIT | Human-readable log formatting. |

@@ -9,6 +9,8 @@ import type { FileAccess, SubAgentNode, ToolCallDetail } from '../types';
 import { BashCommandView } from './BashCommandView';
 import { StatusBadge } from './StatusBadge';
 import { AgentToolBody, FileToolBody, GenericToolBody } from './tool-bodies';
+import { useSecretLogMarkersContext } from '../../secrets/SecretLogMarkersContext';
+import { isMcpLeak, SecretMcpCallCard } from '../../secrets/SecretMcpCallCard';
 
 export interface ToolCallViewProps {
   call: ToolCallDetail;
@@ -75,6 +77,14 @@ export function ToolCallView({
       ? Math.round(call.result.length / charsPerToken)
       : undefined;
   const isShell = call.name === 'Bash' || call.name === 'PowerShell';
+  // FR-17c: an MCP call whose input carried a secret is drawn red (grey once marked OK); the
+  // markers exist only in the session owner's Logs tab.
+  const secretMarkers = useSecretLogMarkersContext();
+  const mcpLeaks =
+    call.id !== undefined
+      ? (secretMarkers?.byToolUse.get(call.id) ?? []).filter(isMcpLeak)
+      : [];
+  const leakOpen = mcpLeaks.some((f) => !f.ok);
   const showDuration = isShell || call.name.startsWith('mcp__');
 
   const header = (
@@ -112,9 +122,18 @@ export function ToolCallView({
 
   return (
     <div
-      className="flex min-w-0 flex-col gap-3"
+      className={cn(
+        'flex min-w-0 flex-col gap-3',
+        mcpLeaks.length > 0 &&
+          (leakOpen
+            ? 'rounded-md border-2 border-red-400 p-2'
+            : 'rounded-md border border-slate-300 p-2'),
+      )}
       data-testid="tool-call-view"
       data-call-id={call.id}
+      data-secret-leak={
+        mcpLeaks.length === 0 ? undefined : leakOpen ? 'open' : 'ok'
+      }
     >
       {collapsible ? (
         <button
@@ -128,6 +147,14 @@ export function ToolCallView({
       ) : (
         <div className="flex flex-wrap items-center gap-2">{header}</div>
       )}
+      {secretMarkers !== null &&
+        mcpLeaks.map((f) => (
+          <SecretMcpCallCard
+            key={f.findingKey}
+            finding={f}
+            ok={secretMarkers.ok}
+          />
+        ))}
       {open && (
         <ToolCallBody
           call={call}

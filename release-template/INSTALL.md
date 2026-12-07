@@ -111,10 +111,9 @@ Read this before the upgrade:
 - **One-time sign-out.** When the session cookie is `Secure` (HTTPS behind a proxy with
   `TRUST_PROXY`, or `COOKIE_SECURE` not `false`), it is now named `__Host-loghub.sid`, so every
   user signs in once more after the upgrade. Plain-HTTP installs keep `connect.sid`.
-- **Cognito email fallback.** With `AUTH_MODE=cognito-oauth`, the fallback from
-  `COGNITO_EMAIL_CLAIM` to the standard `email` claim is off by default. If your user pool does not
-  map the `COGNITO_EMAIL_CLAIM` attribute, set `COGNITO_EMAIL_FALLBACK=true` in `.env`. The
-  fallback is then used only for tokens with `email_verified=true`.
+- **Cognito email claim.** With `AUTH_MODE=cognito-oauth`, `COGNITO_EMAIL_CLAIM` defaults to the
+  standard `email` claim, accepted only for tokens with `email_verified=true`. If your user pool
+  keeps the email in a custom attribute, set `COGNITO_EMAIL_CLAIM` to that claim in `.env`.
 
 ## Install manually
 
@@ -258,8 +257,8 @@ grant, scopes `openid email profile`) register the callback URL
 (no email is sent: that person just signs in through Cognito with that address); everyone else who
 signs in becomes a regular user. `ALLOWED_EMAIL_DOMAINS`, when set, refuses sign-ins from other
 domains. Optional: `COGNITO_IDENTITY_PROVIDER` (the federated provider name — skips the Cognito
-chooser and labels the sign-in button), `COGNITO_EMAIL_CLAIM` (default `custom:user.mail`, falling
-back to `email`), `COGNITO_SCOPES` (default `openid email profile`). The step-by-step setup is in the in-app
+chooser and labels the sign-in button), `COGNITO_EMAIL_CLAIM` (default: the verified
+`email` claim), `COGNITO_SCOPES` (default `openid email profile`). The step-by-step setup is in the in-app
 help, "Setup with AWS Cognito sign-in"; every setting is in "Authentication modes".
 
 **`strict-managed` in short.** On the first start the app creates the admin account for
@@ -361,7 +360,7 @@ that file on every upgrade. A setting that is not in `.env` keeps the app's buil
 | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_REDIRECT_URI` | **Required for `AUTH_MODE=azure-oauth`** (sign-in with Azure Entra ID), from your Azure App Registration. The tenant must be a single tenant GUID. `AZURE_REDIRECT_URI` is `<the URL users open>/api/auth/callback` (with the default port mapping `http://localhost:5003/api/auth/callback`) and must be registered on the App Registration under the *Web* platform. The first user who signs in becomes the admin, as in the other modes. |
 | `AZURE_SCOPES`, `AZURE_AUTHORITY` | Optional for `azure-oauth`: scopes (default `openid profile email`) and a custom authority URL for the same tenant (default `https://login.microsoftonline.com/<tenant>/v2.0`). |
 | `COGNITO_ISSUER`, `COGNITO_DOMAIN`, `COGNITO_CLIENT_ID`, `COGNITO_CLIENT_SECRET`, `COGNITO_REDIRECT_URI`, `COGNITO_LOGOUT_URI` | **Required for `AUTH_MODE=cognito-oauth`** (sign-in through an AWS Cognito user pool), from the pool and its app client. URLs must be `https` (`http` only for `localhost` / `127.0.0.1`). `COGNITO_REDIRECT_URI` is `<the URL users open>/api/v1/auth/cognito/callback` and `COGNITO_LOGOUT_URI` is `<the URL users open>/`; both must be registered on the app client. |
-| `COGNITO_SCOPES`, `COGNITO_IDENTITY_PROVIDER`, `COGNITO_EMAIL_CLAIM` | Optional for `cognito-oauth`: scopes (default `openid email profile`, must include `openid`), the federated identity provider sent as `identity_provider` and shown on the sign-in button (default: none, button says "AWS Cognito"), and the ID-token claim holding the email (default `custom:user.mail`, falling back to `email`). Leave them out rather than empty: an empty value stops the app at startup. |
+| `COGNITO_SCOPES`, `COGNITO_IDENTITY_PROVIDER`, `COGNITO_EMAIL_CLAIM` | Optional for `cognito-oauth`: scopes (default `openid email profile`, must include `openid`), the federated identity provider sent as `identity_provider` and shown on the sign-in button (default: none, button says "AWS Cognito"), and the ID-token claim holding the email (default: the verified `email` claim). Leave them out rather than empty: an empty value stops the app at startup. |
 | `AUTH_RATE_LIMIT_POINTS`, `AUTH_RATE_LIMIT_WINDOW_SEC` | Rate limit on sign-up, forgot password, resend confirmation and reset password, per client IP and per email. Defaults: 5 requests per 900 seconds; `0` points turns it off. In `strict-managed` there are fixed extra limits, not configurable: 20 "Forgot password?" requests per client IP per hour and 100 create-user / resend-link emails per admin per hour, shared by all worker processes. |
 | `IMPORT_MAX_UPLOAD_BYTES`, `IMPORT_MAX_ENTRIES`, `IMPORT_MAX_UNCOMPRESSED_BYTES`, `IMPORT_MAX_ENTRY_BYTES` | Limits for repository zip imports. Defaults: 5 GiB upload, 20000 entries, 20 GiB uncompressed, 400 MiB per entry. An import over a limit is rejected with a message naming the setting to raise. |
 | `SESSION_RETENTION_DAYS` | How long session data is kept. Root sessions whose first log is older than this many days are deleted for good. Default: 30. `SESSION_RETENTION_CHECK_INTERVAL_MS` and `SESSION_RETENTION_PURGE_BATCH_SIZE` tune how often the job runs (30 min) and how many sessions one run deletes (200). |

@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import type { TabVisibilityContext } from '../../tab-ids';
 import { TooltipProvider } from '../../ui/tooltip';
-import type { LensId } from './session-lenses';
+import type { LensId, SecretsPlacement } from './session-lenses';
 import { visibleSessionRows } from './session-tab-groups';
 import { SessionLensRow } from './SessionLensRow';
 import { SessionLensSwitcher } from './SessionLensSwitcher';
@@ -20,6 +20,8 @@ interface Props {
   bashCount?: number;
   /** Transcript-derived MCP failures exist → the Tools/MCP failure dot (DD-9). */
   toolsFailure: boolean;
+  /** Where the owner-only Secrets tab sits; `open` also draws its red dot (FR-17b). */
+  secretsPlacement: SecretsPlacement;
 }
 
 /**
@@ -37,10 +39,15 @@ export function SessionTabBar({
   ctx,
   bashCount,
   toolsFailure,
+  secretsPlacement,
 }: Props) {
   const decorations: SessionTabDecorations = useMemo(
-    () => ({ bashCount, toolsFailure }),
-    [bashCount, toolsFailure],
+    () => ({
+      bashCount,
+      toolsFailure,
+      secretsOpen: secretsPlacement === 'open',
+    }),
+    [bashCount, toolsFailure, secretsPlacement],
   );
   const rows = useMemo(() => visibleSessionRows(ctx), [ctx]);
   return (
@@ -52,6 +59,7 @@ export function SessionTabBar({
         onSessionTabChange={onSessionTabChange}
         rows={rows}
         decorations={decorations}
+        secretsPlacement={secretsPlacement}
       />
     </TooltipProvider>
   );

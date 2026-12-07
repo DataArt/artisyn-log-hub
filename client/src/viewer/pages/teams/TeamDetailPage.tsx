@@ -25,6 +25,13 @@ const SpendTab = lazy(() =>
   })),
 );
 
+// Team › Settings › Secret patterns, through the same barrel (2026-12-06 transcript-secret-audit).
+const TeamSecretPatternsSection = lazy(() =>
+  import('../repository/repository-tabs-lazy-group').then((m) => ({
+    default: m.TeamSecretPatternsSection,
+  })),
+);
+
 type Tab = TeamTab;
 
 const DEFAULT_TEAM_TAB: Tab = 'members';
@@ -194,19 +201,23 @@ export function TeamDetailPage() {
         </PageTabsContent>
 
         <PageTabsContent value="settings">
-          {tab === 'settings' &&
-            (canSeeOtel ? (
-              <div className="max-w-4xl" data-testid="team-settings-tab">
-                <BudgetsSection scope={{ teamId }} />
-              </div>
-            ) : (
-              <div
-                className="p-6 text-sm text-muted-foreground"
-                data-testid="team-settings-tab"
-              >
-                No access
-              </div>
-            ))}
+          {/* Every member: Secret patterns (read-only unless owner); Budgets keeps the
+              analytics rule. */}
+          {tab === 'settings' && (
+            <div
+              className="flex max-w-5xl flex-col gap-8"
+              data-testid="team-settings-tab"
+            >
+              <Suspense fallback={<LazyFallback />}>
+                <TeamSecretPatternsSection teamId={teamId} isOwner={isOwner} />
+              </Suspense>
+              {canSeeOtel && (
+                <div className="max-w-4xl border-t border-border pt-6">
+                  <BudgetsSection scope={{ teamId }} />
+                </div>
+              )}
+            </div>
+          )}
         </PageTabsContent>
       </PageTabs>
     </div>

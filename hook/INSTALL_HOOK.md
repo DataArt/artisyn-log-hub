@@ -554,6 +554,10 @@ Hardening checks (hook `3.5.0`+):
   environment.
 - Personal skills, commands and workflows (source `user` / `plugin` / `org-synced`), project files git does not
   track, untracked rules and user-scope MCP servers are uploaded as metadata only (name, path, size, hash).
+- Since hook `3.6.0` the harness snapshot also carries the `Read(...)` entries of `permissions.deny`
+  (`denyReadRules`), used by Log Hub as the repo's default "secret files" list. Only the entries of the project's
+  `.claude/settings.json` are uploaded; those in `~/.claude/settings.json` and `.claude/settings.local.json` are
+  personal and stay on the machine (they only affect the snapshot id).
 
 `log-hub.local.json` overrides `log-hub.json` per top-level key (whole-value replacement, including arrays — no
 merge/concatenation). An explicit `null` in the local file means "absent", falling through to the base file's

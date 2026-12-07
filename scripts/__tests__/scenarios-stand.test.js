@@ -170,8 +170,9 @@ describe('mode env', () => {
     assert.equal(env.COGNITO_CLIENT_SECRET, COGNITO.clientSecret);
     assert.equal(env.COGNITO_REDIRECT_URI, 'http://127.0.0.1:41234/api/v1/auth/cognito/callback');
     assert.equal(env.COGNITO_LOGOUT_URI, 'http://127.0.0.1:41234/');
-    assert.equal(env.COGNITO_IDENTITY_PROVIDER, 'DataArt');
-    for (const k of ['SMTP_HOST', 'SMTP_PORT', 'PASSWORD_POLICY', 'COGNITO_SCOPES', 'COGNITO_EMAIL_CLAIM']) {
+    assert.equal(env.COGNITO_IDENTITY_PROVIDER, 'MyIdP');
+    assert.equal(env.COGNITO_EMAIL_CLAIM, 'custom:work_email');
+    for (const k of ['SMTP_HOST', 'SMTP_PORT', 'PASSWORD_POLICY', 'COGNITO_SCOPES']) {
       assert.equal(env[k], undefined, `e ${k}`);
     }
     assert.equal(stand.modeAdminEmail('a', 'x'), null);

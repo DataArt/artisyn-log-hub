@@ -30,12 +30,13 @@ The tabs on the map:
 | Page | Tabs |
 |---|---|
 | Team | Members, Repositories, Invitations, OTEL, **Spend**, Settings |
-| Repository | Sessions, Analytics, **Spend**, Reports, Tools/MCP, OKF, OTEL, Settings |
-| Repository settings | Display, File Categories, Analysis, Monitored Tools, Session Attributes, **Budgets**, Maintenance, Import/Export |
+| Repository | Sessions, Analytics, **Spend**, Reports, Tools/MCP, OKF, OTEL, **Secrets**, Settings |
+| Repository settings | Display, File Categories, Analysis, Monitored Tools, Session Attributes, **Secret files**, **Budgets**, Maintenance, Import/Export |
 
-The team OTEL and Settings tabs, and the repository tabs other than Sessions and Spend of a
-restricted team, are listed only for those who may open them. **Spend** is listed for every
-member.
+The team OTEL tab, and the repository tabs other than Sessions, Spend and Secrets of a
+restricted team, are listed only for those who may open them. **Spend**, **Secrets** and the
+team **Settings** tab are listed for every member. A session's **Secrets** tab, like Raw Logs, is
+not on the map: only the session's owner has it (see [Secret audit](secret-audit.md)).
 
 ### Spend and budgets on the map
 

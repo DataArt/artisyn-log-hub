@@ -6,7 +6,7 @@ tags:
   - server
   - api
   - auth
-generated: { by: "ai:claude", at: "2026-12-05T02:00:00+04:00" }
+generated: { by: "ai:claude", at: "2026-12-07T13:00:00+04:00" }
 ---
 
 # Server HTTP API map
@@ -306,6 +306,10 @@ controller itself. Several controllers share the `api/v1/repositories` prefix �
 | `logs/tool-monitoring/tool-monitoring.controller.ts` | `/api/v1/repositories` | Tools/MCP tab config, summary, calls | `tool-monitoring.types.ts` · `f24` |
 | `logs/repository-export-import.controller.ts` | `/api/v1/repositories` | Export, import, bootstrap import (background jobs) | inline + `logs/export-import-zip.ts`, client `models/export-import.ts` · `f23` |
 | `sessions/sessions.controller.ts` | `/api/v1/sessions` | Retention days, session delete | — · `f18` |
+| `secrets/secret-audit.controller.ts` (`SecretRepoController`) | `/api/v1/repositories` | `:repoId/secrets/{report,key-files,ok-marks}` (+ `ok-marks/:markId`), `:repoId/secret-files` (GET / PUT / DELETE), `:repoId/secret-visibility` (PUT, owner only) | `secrets/secret-audit.types.ts`; [secret-audit.md](secret-audit.md) · `f27` |
+| `secrets/secret-audit.controller.ts` (`SecretSessionController`) | `/api/v1/sessions` | `:sessionId/secrets` (session owner only) | `secrets/secret-audit.types.ts` · `f27` |
+| `secrets/secret-scan-admin.ts` (`SecretScanAdminController`) | `/api/v1/admin` | `secret-scan` (admin only, counts only) | `SecretScanAdminStatus` in the same file; [secret-audit.md](secret-audit.md) § Admin status · `f27` |
+| `secrets/secret-audit.controller.ts` (`SecretTeamController`) | `/api/v1/teams` | `:teamId/secrets/aggregates`, `:teamId/secret-patterns*` (incl. `test`) | `secrets/secret-audit.types.ts` · `f27` |
 | `sessions/session-retention.controller.ts` | `/api/v1/admin/retention` | Retention window + age/size series | `RetentionResponse` in the controller · `f18` |
 | `teams/teams.controller.ts` | `/api/v1/teams` | Teams, members, disclosure, team repos, invitations sent | `teams/dto/`, client `models/teams.ts` · `f10`–`f12` |
 | `logs/otel/otel-team-facts.controller.ts` | `/api/v1/teams` | Team OTEL tab | `otel-facts.types.ts` · `f25` |
@@ -484,6 +488,32 @@ grep the controller.
   `{ids: number[]}` (≤ 100 positive integers) or `{all: true}`, 200 `{unreadCount}`; ids of other
   users' notices match nothing. The notices themselves are written by the background threshold
   job (`BudgetThresholdScheduler`), never by a request.
+
+**Secret audit** (`session`; [secret-audit.md](secret-audit.md) § API)
+
+- The repository routes take `?teamId` (`assertRepoAccess`, 404), but every detail — masks,
+  locations, session links, OK marks — comes only from the **caller's own** sessions of the
+  repository URL. Other people appear only as `others: {people, sessions}` per secret, and only
+  people who share a team (any access mode) with the caller that links the URL. Admin gets no
+  bypass anywhere.
+- `GET …/secrets/report` lists only secrets with an open occurrence; OK findings are counted in
+  `okCount`. OK is computed at read time from `secret_ok_marks`: a `secret` mark covers its
+  fingerprint only in the sources it was marked for, so a new source re-opens it.
+- `POST …/secrets/ok-marks` → 404 when the finding / secret / path is not in the caller's own
+  sessions of the repo; re-marking a secret widens the existing mark's sources (no second row).
+- `PUT` / `DELETE …/secret-files` are owner-only (like `settings/user`) and mark the repo's
+  transcripts for re-scan. `GET` answers the custom list or the default from the owner's newest
+  `denyReadRules` (`source`); a non-owner team member sees only the `project` entries.
+- `GET /api/v1/sessions/:sessionId/secrets` covers the session tree (sub-agents included) and
+  answers 404 to anyone but the session owner.
+- `GET /api/v1/teams/:teamId/secrets/aggregates` → 404 unless the team is `transparent`
+  (`TeamAccessGuard` first: non-member / admin 404); `perPerson` only for the team owner.
+- Team pattern writes (`SecretPatternOwnerGuard`: `TeamOwnerGuard` whose member 403 becomes the
+  same 404 an outsider gets — the secret audit never answers 403) answer `400 {message, error, results}` when
+  the safety check or an example fails (the global exception filter passes `results` through);
+  every change bumps the team's pattern version and marks the team's transcripts for re-scan.
+  `secret-patterns/test` is a dry run (200 `{ok, error?, results}`) declared before
+  `:patternId`.
 
 **OTEL Live** (`session`; [otel-tabs.md](otel-tabs.md) § "Live view")
 

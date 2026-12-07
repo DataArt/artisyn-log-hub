@@ -45,6 +45,14 @@ output (`tool_response`) is not shipped, because the metric needs four derived n
 contents or command output (see `hook-system-overview.md`, "Scripts worth knowing about", `edit-result-counts.js`). That narrowing is a
 product/metric decision, not a privacy measure.
 
+## Hard exception: user and local files are sent as metadata only
+
+Owner decision, 2026-12-07, not negotiable: the hook **never uploads the content** of the user-scope
+(`~/.claude/`, `~/.claude.json`) or local (`*.local.*`, git-untracked) files it reads itself — only
+their characteristics (name, scope, relative path, size, dates, content hash, git status). Full capture
+above applies to Claude Code's transcripts, not to these files. The exact list and rules are in
+`docs/knowledgebase/hook-system-overview.md` → Design rules.
+
 ## Implications for testing and review
 
 - Tests about privacy should verify **who can see the data** (owner-only raw logs, restricted team mode,

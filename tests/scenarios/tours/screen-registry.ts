@@ -374,6 +374,9 @@ const SETTINGS_ANCHORS: Array<[string, string, string, string]> = [
   ['monitored-tools', 'Monitored Tools', 'Pause all wrapping', 'Monitored Tools'],
   // A personal repository has no team to configure session attributes for: that notice is the screen.
   ['session-attribution', 'Session Attribution', 'Session attributes are a team-level setting', 'Session Attribution'],
+  // Secret audit: the tour's sessions come through the API with no harness snapshot, so the tab
+  // shows «No rules reported»; its intro line is there in every state. S-SECRETS-01 walks the rest.
+  ['secret-files', 'Secret files', 'A read of a matching file is listed as', 'Secret files'],
   // The tour's repository has no budget: the section's empty table is the screen.
   ['budgets', 'Budgets', 'No budgets yet.', 'Budgets'],
   ['maintenance', 'Maintenance', 'Recompute all sessions', 'Maintenance and Import/Export'],
@@ -436,6 +439,17 @@ const OWNER_REPO_ROWS: ScreenRow[] = (
       title: 'Repository: Reports (report tree)',
       expectText: 'Executive Summary',
       docRef: { file: `${HELP}/analytics-reports.md`, heading: 'Reports tab' },
+    },
+    {
+      // Secret audit (2026-12-06-transcript-secret-audit): the tour's sessions hold no secret, so
+      // the tab frame with «No open findings» is the screen; S-SECRETS-01 walks the filled report.
+      id: 'repo.secrets',
+      route: '/repos/:repoId',
+      query: '?mtab=secrets',
+      tab: { group: 'repo', id: 'secrets' },
+      title: 'Repository: Secrets (secret leak audit of your own sessions)',
+      expectTestId: 'repo-secrets-tab',
+      docRef: { file: `${HELP}/secret-audit.md`, heading: 'Where you see it' },
     },
     {
       id: 'repo.settings',
@@ -778,6 +792,16 @@ const SESSION_TAB_ROWS: Array<Omit<ScreenRow, 'story' | 'role' | 'modes' | 'rout
     expectTestId: 'session-tools-tab',
   },
   {
+    // The session owner only. Its frame is there whether the golden session is scanned yet
+    // («Not scanned yet»), clean («No leaks found») or has findings; S-SECRETS-01 walks the states.
+    id: 'session.secrets',
+    query: `${SESSION_QUERY}&tab=secrets`,
+    tab: { group: 'session', id: 'secrets' },
+    title: 'Session: Secrets (secret findings of this session, owner only)',
+    expectTestId: 'session-secrets',
+    docRef: { file: `${HELP}/secret-audit.md`, heading: 'Where you see it' },
+  },
+  {
     id: 'session.raw-logs',
     query: `${SESSION_QUERY}&tab=raw-logs`,
     tab: { group: 'session', id: 'raw-logs' },
@@ -1096,8 +1120,10 @@ const HELP_ARTICLES: Array<[string, string]> = [
   ['authentication-modes', 'Authentication modes'],
   ['server-configuration', 'Server settings'],
   ['trust-model', 'Trust model'],
+  ['deployment-architecture', 'Deployment architecture & data flow'],
   ['how-hook-works', 'How the Telemetry Hook Works'],
   ['data-collection-notice', 'Data Collection Notice'],
+  ['secret-audit', 'Secret audit'],
   ['connect-repository', 'Connecting a Repository'],
   ['all-views', 'All views'],
   ['session-list', 'Working with the Session List'],

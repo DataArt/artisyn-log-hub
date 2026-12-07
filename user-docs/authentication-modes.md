@@ -74,10 +74,11 @@ The URL settings must be `https`; `http` is accepted only for `localhost` and `1
 | Variable | Default | What it does |
 |---|---|---|
 | `COGNITO_IDENTITY_PROVIDER` | none | The federated provider name. It is sent to Cognito as `identity_provider`, so people go straight to that provider instead of the Cognito chooser page, and it labels the login button ("Sign in with (name)"). Without it the button says "Sign in with AWS Cognito" and Cognito shows its own page. |
-| `COGNITO_EMAIL_CLAIM` | `custom:user.mail` | The sign-in token claim that holds the person's email. When that claim is missing the sign-in is refused, unless `COGNITO_EMAIL_FALLBACK` is on. |
+| `COGNITO_EMAIL_CLAIM` | `email` | The sign-in token claim that holds the person's email. The standard `email` claim counts only when the token says `email_verified=true`. When the claim is missing the sign-in is refused, unless `COGNITO_EMAIL_FALLBACK` is on. |
+| `COGNITO_NAME_CLAIMS` | `given_name,family_name` | Comma-separated token claims whose values, joined with a space, make the display name, for a pool that keeps names in custom attributes (for example `custom:first_name,custom:last_name`). When none of them is in the token, `name` is used. |
 | `COGNITO_EMAIL_FALLBACK` | `false` | `true` uses the standard `email` claim when `COGNITO_EMAIL_CLAIM` is missing, and only when the token says `email_verified=true`. |
-| `COGNITO_ALLOWED_PROVIDERS` | none (no check) | Comma-separated Cognito identity provider names allowed to sign in, for example `DataArt`. A user created directly in the pool passes only when the list contains `COGNITO`. Required with `REQUIRE_SECURE_CONFIG=true`. |
-| `COGNITO_PROVIDER_EMAIL_DOMAINS` | none | `Provider:domain,…`, for example `DataArt:dataart.com`: an email in that domain is accepted only from that provider. |
+| `COGNITO_ALLOWED_PROVIDERS` | none (no check) | Comma-separated Cognito identity provider names allowed to sign in, for example `MyIdP`. A user created directly in the pool passes only when the list contains `COGNITO`. Required with `REQUIRE_SECURE_CONFIG=true`. |
+| `COGNITO_PROVIDER_EMAIL_DOMAINS` | none | `Provider:domain,…`, for example `MyIdP:example.com`: an email in that domain is accepted only from that provider. |
 | `COGNITO_SCOPES` | `openid email profile` | Space-separated scopes; must include `openid`. |
 | `ALLOWED_EMAIL_DOMAINS` | any | Comma-separated domains. A sign-in with an email outside them is refused, for new and existing accounts alike; the `ADMIN_CONTACT_EMAIL` domain must be in the list. |
 
@@ -90,7 +91,7 @@ issuer and subject), and later sign-ins use the binding: a token with the same e
 Cognito identity is refused. If the identity provider re-creates a person with a new identity, an
 admin uses **Admin Panel → Users → Clear sign-in binding** and the next sign-in binds again. An
 admin cannot rename a user's email in this mode. The Cognito user name is never used. The name shown in the user menu and
-in **Admin Panel → Users** comes from the token (`custom:user.givenname` and `custom:user.surname`,
+in **Admin Panel → Users** comes from the token (the `COGNITO_NAME_CLAIMS` claims, `given_name` and `family_name` by default,
 otherwise `name`) and is refreshed on each sign-in; without one the email is shown.
 
 **The admin.** On every start the app makes the `ADMIN_CONTACT_EMAIL` account the admin. If it
