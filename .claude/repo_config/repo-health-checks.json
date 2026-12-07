@@ -170,6 +170,15 @@
       "instructions": "Node's built-in test runner over scripts/__tests__/*.test.js and client/scripts/__tests__/*.test.cjs. Pure helper coverage for the build/release scripts — it never shells out to docker, never touches the DB and never touches the running dev app."
     },
     {
+      "name": "shipped-company-scan",
+      "dir": ".",
+      "module": "No company / client / people specifics in what ships (image, release kit, in-app help, hook, installer)",
+      "command": "npm run scan:shipped",
+      "group": "static",
+      "timeoutSeconds": 60,
+      "instructions": "Zero findings. Scans the shipped paths for the terms in the gitignored tmp/docs-sensitive-terms.json (the project's own <org>/artisyn-log-hub addresses are allowed). Fix a finding by making the default, example or comment neutral (MyIdP, example.com, standard OIDC claims) — never by allowlisting a real leak and never by editing the terms file. Exit 2 = the terms file is missing: report it as blocked, do not skip the check."
+    },
+    {
       "name": "hook-tests",
       "dir": "hook",
       "module": "Hook algorithm tests (node:test)",

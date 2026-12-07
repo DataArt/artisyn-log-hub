@@ -1,0 +1,140 @@
+/**
+ * The per-transcript scan configuration of the secret audit (KB `secret-audit.md`): the inputs
+ * a scan depends on besides the body, and the `config_key` hashed from them. A transcript whose
+ * stored key differs from the current one is re-scanned in full.
+ */
+import { createHash } from 'crypto';
+import { sql } from 'drizzle-orm';
+import type { DrizzleDb } from '../database/database.module';
+import { topAncestorIdsSql } from '../logs/session-tree.sql';
+import { resolveRepoSecretFiles } from './secret-file-settings';
+import type { SecretSeverity, TeamPatternSpec } from './secret-types';
+
+export interface ScanConfigInputs {
+  ruleSetVersion: number;
+  fpKeyId: string;
+  /** `[teamId, version]` of every applicable team with a pattern version above 0. */
+  teamVersions: readonly (readonly [number, number])[];
+  /** Union of the secret-file lists of the transcript's linked repos. */
+  secretFileGlobs: readonly string[];
+}
+
+/**
+ * sha256 hex (64 chars, `secret_scan_state.config_key`) over the inputs in a canonical order:
+ * teams sorted by id, globs de-duplicated and sorted.
+ */
+export function computeScanConfigKey(inputs: ScanConfigInputs): string {
+  const teams = [...inputs.teamVersions]
+    .map(([t, v]) => [t, v] as const)
+    .sort((a, b) => a[0] - b[0]);
+  const globs = [...new Set(inputs.secretFileGlobs)].sort();
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        v: inputs.ruleSetVersion,
+        k: inputs.fpKeyId,
+        t: teams,
+        g: globs,
+      }),
+    )
+    .digest('hex');
+}
+
+export interface TranscriptScanConfig {
+  teamVersions: [number, number][];
+  teamPatterns: TeamPatternSpec[];
+  secretFileGlobs: string[];
+}
+
+const SEVERITIES: readonly string[] = [
+  'critical',
+  'high',
+  'medium',
+  'low',
+  'info',
+];
+
+function isSeverity(value: string): value is SecretSeverity {
+  return SEVERITIES.includes(value);
+}
+
+/**
+ * Loads the scan configuration of the transcript of `sessionRowId` owned by `ownerId`:
+ *
+ * - its repos: the `log_repositories` links of the artisyn log of the session itself or of its
+ *   tree's top session;
+ * - its secret-file globs: the union of those repos' lists;
+ * - its team patterns: the enabled patterns of every team that has one of those repo URLs and
+ *   whose current members include the owner.
+ */
+export async function loadTranscriptScanConfig(
+  db: DrizzleDb,
+  sessionRowId: number,
+  ownerId: number,
+): Promise<TranscriptScanConfig> {
+  const idArr = sql`${`{${sessionRowId}}`}::bigint[]`;
+  const repoRows = (
+    await db.execute(sql`
+      WITH RECURSIVE ${topAncestorIdsSql(idArr)}
+      SELECT DISTINCT r.user_id, r.repo_url
+        FROM top_ancestors ta
+        JOIN logs al ON al.session_id IN (ta.id, ta.top_id) AND al.log_type = 'artisyn'
+        JOIN log_repositories lr ON lr.log_id = al.id
+        JOIN repositories r ON r.id = lr.repo_id
+       ORDER BY r.repo_url, r.user_id
+    `)
+  ).rows as { user_id: number | string; repo_url: string }[];
+
+  const globs: string[] = [];
+  for (const repo of repoRows) {
+    const files = await resolveRepoSecretFiles(
+      db,
+      Number(repo.user_id),
+      repo.repo_url,
+    );
+    for (const p of files.patterns) if (!globs.includes(p)) globs.push(p);
+  }
+
+  const urls = [...new Set(repoRows.map((r) => r.repo_url))];
+  if (urls.length === 0) {
+    return { teamVersions: [], teamPatterns: [], secretFileGlobs: globs };
+  }
+  const teamRows = (
+    await db.execute(sql`
+      SELECT DISTINCT v.team_id, v.version
+        FROM team_repositories tr
+        JOIN team_members tm ON tm.team_id = tr.team_id AND tm.user_id = ${ownerId}
+        JOIN team_secret_pattern_versions v ON v.team_id = tr.team_id AND v.version > 0
+       WHERE tr.repo_url IN ${urls}
+       ORDER BY v.team_id
+    `)
+  ).rows as { team_id: number | string; version: number | string }[];
+  const teamVersions = teamRows.map(
+    (r) => [Number(r.team_id), Number(r.version)] as [number, number],
+  );
+  if (teamVersions.length === 0) {
+    return { teamVersions, teamPatterns: [], secretFileGlobs: globs };
+  }
+  const teamIds = teamVersions.map(([t]) => t);
+  const patternRows = (
+    await db.execute(sql`
+      SELECT id, name, regex, severity
+        FROM team_secret_patterns
+       WHERE team_id = ANY(${`{${teamIds.join(',')}}`}::int[])
+         AND disabled_reason IS NULL
+       ORDER BY id
+    `)
+  ).rows as {
+    id: number | string;
+    name: string;
+    regex: string;
+    severity: string;
+  }[];
+  const teamPatterns: TeamPatternSpec[] = patternRows.map((p) => ({
+    id: Number(p.id),
+    name: p.name,
+    regex: p.regex,
+    severity: isSeverity(p.severity) ? p.severity : 'high',
+  }));
+  return { teamVersions, teamPatterns, secretFileGlobs: globs };
+}

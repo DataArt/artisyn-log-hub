@@ -114,7 +114,7 @@ given below (`<v>` is the offending value as it was read, untrimmed, except for
         absolute https URL (http only for localhost or 127.0.0.1), got: <v>` (`<v>` trimmed);
      4. `COGNITO_SCOPES`, then `COGNITO_EMAIL_CLAIM`: set but empty or whitespace-only fails with
         `<NAME> environment variable must not be set to an empty or blank value (unset it to use
-        the default)` (unset is fine: defaults `openid email profile` and `custom:user.mail`);
+        the default)` (unset is fine: defaults `openid email profile` and `email`);
      5. `COGNITO_SCOPES`, if set, split on whitespace, must contain the exact token `openid`
         (case matters), else `COGNITO_SCOPES environment variable must include openid, got: <v>`;
      6. `ALLOWED_EMAIL_DOMAINS` exactly as `password-confirm` step 2; if the list is not empty,

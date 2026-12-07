@@ -29,6 +29,7 @@
     "build:perf": "tsc --project server/perf-tests/tsconfig.json",
     "perf": "npm run build:perf && node server/perf-tests/dist/run.js",
     "test:scripts": "node --test scripts/__tests__/*.test.js client/scripts/__tests__/*.test.cjs",
+    "scan:shipped": "node scripts/shipped-company-scan.js",
     "test:scenarios": "node scripts/scenarios/run.mjs",
     "typecheck:tests": "tsc -p tests/tsconfig.json",
     "corpus:generate": "node scripts/corpus/generate.mjs",

@@ -11,6 +11,8 @@ tmp
 /server/perf-tests/dist/
 server/perf-tests/*.js
 .claude/settings.local.json
+# Claude Code's temporary settings backups (.settings.local.json.bak.tmp-<pid>-<ts>)
+.claude/.*.bak.tmp-*
 *.stackdump
 .vite/
 .mcp.json.tmp

@@ -18,6 +18,7 @@ import {
 } from '../../../ui/table';
 import { Card } from './system-card';
 import { PartCacheCard } from './PartCacheCard';
+import { SecretScanCard } from './SecretScanCard';
 
 type DotColor = 'green' | 'gray' | 'red';
 
@@ -347,24 +348,23 @@ export function AdminSystemTab() {
       {/* Storage row: DB Space and Part cache cards in the same 3-column grid as the core
           cards, so each takes one card's width instead of stretching full-page-wide.
           DB Space is omitted when the DB role lacks size-inspection rights; Part cache is
-          omitted only for an older server that does not send `partCache`. The row renders
-          when either card has content. */}
-      {(dbSpaceCard || partCache) && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {dbSpaceCard && (
-            <Card label="DB Space">
-              <div className="mt-2 text-sm font-bold text-foreground">
-                Logs table: {dbSpaceCard.rows.toLocaleString()} rows ·{' '}
-                {formatBytes(dbSpaceCard.tableBytes)}
-              </div>
-              <div className="mt-1 text-sm font-bold text-foreground">
-                Database total: {formatBytes(dbSpaceCard.totalBytes)}
-              </div>
-            </Card>
-          )}
-          {partCache && <PartCacheCard partCache={partCache} />}
-        </div>
-      )}
+          omitted only for an older server that does not send `partCache`. The Secret scan
+          card fetches its own route and is always there, so the row always renders. */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {dbSpaceCard && (
+          <Card label="DB Space">
+            <div className="mt-2 text-sm font-bold text-foreground">
+              Logs table: {dbSpaceCard.rows.toLocaleString()} rows ·{' '}
+              {formatBytes(dbSpaceCard.tableBytes)}
+            </div>
+            <div className="mt-1 text-sm font-bold text-foreground">
+              Database total: {formatBytes(dbSpaceCard.totalBytes)}
+            </div>
+          </Card>
+        )}
+        {partCache && <PartCacheCard partCache={partCache} />}
+        <SecretScanCard />
+      </div>
 
       {/* Per-instance breakdown table */}
       <div>

@@ -51,6 +51,8 @@ export const DISCLOSURE_RESTRICTED_BULLETS = [
 export const DISCLOSURE_TRANSPARENT_BULLETS = [
   'Every member of this team can read all of your sessions, including your prompts.',
   'You can read every other member’s sessions and prompts on the same terms.',
+  // FR-14a (secret audit): transparent teams only — restricted teams show no per-person counts.
+  'Secret findings: the team owner sees per-person counts of secret findings in this team’s repositories, including yours. Nobody but you sees masks, file paths, commands or session links of your findings.',
 ];
 
 export const DISCLOSURE_ALWAYS_VISIBLE_LINE =

@@ -355,12 +355,32 @@ top-level `perToolDetailSupported: true` flag is what tells a server-side reader
 attempted the probe" apart from "old hook, never tried" — see
 `docs/knowledgebase/hook-api-versioning.md`'s `perToolDetailSupported` section in the main repo.
 
+### Deny-read rules (`denyReadRules`, hook `3.6.0`+)
+
+The hook reads the `Read(...)` entries of `permissions.deny` from the same three settings files as
+the plugin scan — `<claudeConfigDir>/settings.json` (`source: "user"`), `.claude/settings.json`
+(`"project"`) and `.claude/settings.local.json` (`"local"`), in that order, de-duplicated per file.
+The entry text is kept as written (e.g. `"Read(./.env)"`); the bare `Read`, other tools' rules and
+`allow`/`ask` rules are skipped. A missing or broken file adds nothing. The uploaded body carries
+only the `project` entries — user and local ones are personal and may hold absolute local paths —
+as an optional top-level field, and omits it when there are none:
+
+```json
+"denyReadRules": [{ "rule": "Read(./.env)", "source": "project" }]
+```
+
+Log Hub uses these globs as a repo's default "secret files" list (reads of those files are
+reported by the secret audit). Backward compatible both ways: an older hook sends no field, and an
+older server stores the body as sent and ignores it.
+
 ### `snapshotId` (DD-2) and known-state (DD-6)
 
 `snapshotId = sha256Hex(JSON.stringify(canon))`, where `canon` is a fixed, sorted projection of
 `skills`/`agents`/`mcpServers`/`systemContext.files` built from each entry's `contentHash` (never
 the raw body text) and, from hook `2.28.0`, its `gitStatus` when set (appended to the entry's tuple
-only then, so a snapshot without it keeps its old id; the first `2.28.0` run changes the id once) — deliberately excluding the MCP probe's `connected`/`tools` and
+only then, so a snapshot without it keeps its old id; the first `2.28.0` run changes the id once)
+and, from hook `3.6.0`, the deny-read rules of all three files (added only when there is at least
+one, so a snapshot without them keeps its old id) — deliberately excluding the MCP probe's `connected`/`tools` and
 `perToolDetailSupported`, so probing or getting a different probe result never changes the id. The
 server **never recomputes** this id; it only format-validates it. `harness-state.json` (v2) tracks
 `knownSnapshotIds` (most-recent-first, capped at 20) and `sessionSnapshots` (per-session last-sent

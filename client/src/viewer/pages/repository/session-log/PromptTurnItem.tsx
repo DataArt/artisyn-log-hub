@@ -31,6 +31,7 @@ import { PromptTurnTokenMetrics } from './PromptTurnTokenMetrics';
 import { PromptTurnSkillsSection } from './PromptTurnSkillsSection';
 import { PromptTurnRulesSection } from './PromptTurnRulesSection';
 import { PromptTurnFilesSection } from './PromptTurnFilesSection';
+import { SecretTurnMarkers } from '../secrets/SecretTurnMarkers';
 
 interface Props {
   turn: PromptTurn;
@@ -44,6 +45,8 @@ interface Props {
   costPerToken?: number | null;
   /** Token totals from session_stats for child sessions, keyed by sessionId (e.g. "agent-abc123"). */
   subagentStats?: Record<string, SubagentStatEntry>;
+  /** A root turn of the Logs list: draws the owner's secret markers of this turn (FR-17). */
+  showSecretMarkers?: boolean;
 }
 
 export function PromptTurnItem({
@@ -55,6 +58,7 @@ export function PromptTurnItem({
   sessionModel,
   costPerToken,
   subagentStats,
+  showSecretMarkers = false,
 }: Props) {
   const [toolsOpen, setToolsOpen] = useState(false);
   const [imagesOpen, setImagesOpen] = useState(false);
@@ -156,6 +160,9 @@ export function PromptTurnItem({
         displayText={displayText}
         isEmpty={isEmpty}
       />
+
+      {/* Secret findings of this turn's lines (owner only) */}
+      {showSecretMarkers && <SecretTurnMarkers turnIndex={turn.index} />}
 
       {/* Token metrics */}
       <PromptTurnTokenMetrics

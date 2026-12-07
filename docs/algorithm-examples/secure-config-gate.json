@@ -101,18 +101,18 @@
   {
     "id": "SG-17",
     "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "true", "AUTH_MODE": "cognito-oauth", "PUBLIC_BASE_URL": "https://log-hub.example.com"}},
-    "expected": {"errors": ["COGNITO_ALLOWED_PROVIDERS must list the Cognito identity providers allowed to sign in (e.g. DataArt) for AUTH_MODE=cognito-oauth"]},
+    "expected": {"errors": ["COGNITO_ALLOWED_PROVIDERS must list the Cognito identity providers allowed to sign in (e.g. MyIdP) for AUTH_MODE=cognito-oauth"]},
     "note": "Rule 6: cognito-oauth with the list unset (zero entries)."
   },
   {
     "id": "SG-18",
     "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "true", "AUTH_MODE": "cognito-oauth", "COGNITO_ALLOWED_PROVIDERS": " , ,", "PUBLIC_BASE_URL": "https://log-hub.example.com"}},
-    "expected": {"errors": ["COGNITO_ALLOWED_PROVIDERS must list the Cognito identity providers allowed to sign in (e.g. DataArt) for AUTH_MODE=cognito-oauth"]},
+    "expected": {"errors": ["COGNITO_ALLOWED_PROVIDERS must list the Cognito identity providers allowed to sign in (e.g. MyIdP) for AUTH_MODE=cognito-oauth"]},
     "note": "Rule 6: split on ',' gives ' ', ' ', ''; all empty after trimming, so zero entries."
   },
   {
     "id": "SG-19",
-    "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "true", "AUTH_MODE": "cognito-oauth", "COGNITO_ALLOWED_PROVIDERS": "DataArt", "PUBLIC_BASE_URL": "https://log-hub.example.com"}},
+    "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "true", "AUTH_MODE": "cognito-oauth", "COGNITO_ALLOWED_PROVIDERS": "MyIdP", "PUBLIC_BASE_URL": "https://log-hub.example.com"}},
     "expected": {"errors": []},
     "note": "Rule 6: one entry, passes."
   },
@@ -138,7 +138,7 @@
     "input": {"check": "gate", "env": {"REQUIRE_SECURE_CONFIG": "true", "AUTH_MODE": "cognito-oauth", "COOKIE_SECURE": "false", "PUBLIC_BASE_URL": "https://log-hub.example.com"}},
     "expected": {"errors": [
       "COOKIE_SECURE=false sends the session cookie over plain http; unset it or set it to true",
-      "COGNITO_ALLOWED_PROVIDERS must list the Cognito identity providers allowed to sign in (e.g. DataArt) for AUTH_MODE=cognito-oauth"
+      "COGNITO_ALLOWED_PROVIDERS must list the Cognito identity providers allowed to sign in (e.g. MyIdP) for AUTH_MODE=cognito-oauth"
     ]},
     "note": "Rules 3 and 6 fail; rule 6 comes last."
   },

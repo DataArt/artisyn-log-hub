@@ -191,7 +191,7 @@ OIDC provider `tests/scenarios/helpers/mock-oidc.ts`. User setup: `user-docs/aut
   (hosted UI), `COGNITO_CLIENT_ID`, `COGNITO_CLIENT_SECRET`, `COGNITO_REDIRECT_URI`, `COGNITO_LOGOUT_URI`,
   `ADMIN_CONTACT_EMAIL`. Optional: `COGNITO_SCOPES` (default `openid email profile`), `COGNITO_IDENTITY_PROVIDER`
   (sent as `identity_provider`, skips the Cognito chooser; also the button label, else `AWS Cognito`),
-  `COGNITO_EMAIL_CLAIM` (default `custom:user.mail`), `ALLOWED_EMAIL_DOMAINS`. `resolveCognitoSettings()`
+  `COGNITO_EMAIL_CLAIM` (default `email`, verified only; rules: [algorithms/cognito-claims.md](algorithms/cognito-claims.md)), `ALLOWED_EMAIL_DOMAINS`. `resolveCognitoSettings()`
   (`cognito-config.ts`) is the single source of every derived URL (authorize, token, discovery, logout) — the Cognito
   twin of `resolveAzureAuthority()`.
 - **Routes.** `GET /api/v1/auth/cognito` and `GET /api/v1/auth/cognito/callback` (`cognito.controller.ts`), public,
@@ -233,7 +233,7 @@ OIDC provider `tests/scenarios/helpers/mock-oidc.ts`. User setup: `user-docs/aut
   (`idp_binding_cleared`), and the next sign-in binds again. New accounts never get `admin` in this mode (the
   first-user rule stays for Modes 1/4). A disabled account is refused after the binding (`disabled`). Then
   `acceptGrantedInvitations`, as in Mode 4.
-- **Display name.** `custom:user.givenname` + `' '` + `custom:user.surname` (empty parts dropped), else `name`;
+- **Display name.** The `COGNITO_NAME_CLAIMS` claims (default `given_name`, `family_name`) joined with `' '` (empty parts dropped), else `name`;
   written to `users.display_name` by `UsersService.updateDisplayName()` when non-empty and different — an empty
   result never clears a stored name. Only this mode writes the column (see [Cross-mode account identity](#cross-mode-account-identity)).
 - **First admin — bootstrap at startup.** `initializeDatabase({ bootstrapAdmin: true })` runs

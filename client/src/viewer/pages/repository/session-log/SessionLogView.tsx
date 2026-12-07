@@ -15,6 +15,9 @@ import { getSessionLogsErrorMessage } from './session-logs-error';
 import { resolveTurnAnchor } from './turn-anchor';
 import { findTurnIndexForToolUse } from './tool-use-turn';
 import { useSessionParts } from '../session-parts/SessionPartsContext';
+import { useSecretLogMarkers } from '../secrets/useSecretLogMarkers';
+import { SecretLogMarkersProvider } from '../secrets/SecretLogMarkersContext';
+import { SecretLogStrip } from '../secrets/SecretLogStrip';
 
 interface Props {
   logsData: SessionLogsData | undefined;
@@ -109,6 +112,15 @@ export function SessionLogView({
     () => (parsed ? parsed.turns.filter((t) => !isSystemOnlyTurn(t)) : []),
     [parsed],
   );
+
+  // The owner's secret findings at their lines (FR-17): strip, turn markers, red MCP cards.
+  const secretMarkers = useSecretLogMarkers({
+    turns: visibleTurns,
+    mainLogs: logsData?.main,
+    subagentLogsMap,
+    agentParentMap,
+    scrollContainerRef,
+  });
 
   // Deep link to one tool call (DD-19): resolve the turn holding the `tool_use` id and hand it
   // to the target-turn state, which the scroll effect below then acts on. The call may sit in
@@ -219,33 +231,36 @@ export function SessionLogView({
   }
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-auto">
-        {unpricedModel != null && (
-          <div className="flex flex-wrap items-center gap-2 border-b border-warning/40 bg-warning/5 px-4 py-1.5 text-xs text-muted-foreground">
-            <NoPricingBadge modelId={unpricedModel} />
-            <span>
-              Session and turn costs cannot be computed for this model.
-            </span>
-          </div>
-        )}
-        <StartupContextLine
-          main={logsData?.main}
-          onOpenAnatomy={onOpenAnatomy}
-        />
-        <PromptTurnList
-          turns={parsed.turns}
-          compactBoundaries={parsed.compactBoundaries}
-          subagentLogsMap={subagentLogsMap}
-          agentParentMap={agentParentMap}
-          subagentMeta={subagentMeta}
-          pricing={pricing}
-          sessionModel={parsed?.summary.model}
-          costPerToken={costPerToken}
-          hasStopFailure={parsed.hasStopFailure}
-          subagentStats={logsData?.subagentStats}
-        />
+    <SecretLogMarkersProvider value={secretMarkers}>
+      <div className="flex h-full flex-col overflow-hidden">
+        {secretMarkers !== null && <SecretLogStrip markers={secretMarkers} />}
+        <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-auto">
+          {unpricedModel != null && (
+            <div className="flex flex-wrap items-center gap-2 border-b border-warning/40 bg-warning/5 px-4 py-1.5 text-xs text-muted-foreground">
+              <NoPricingBadge modelId={unpricedModel} />
+              <span>
+                Session and turn costs cannot be computed for this model.
+              </span>
+            </div>
+          )}
+          <StartupContextLine
+            main={logsData?.main}
+            onOpenAnatomy={onOpenAnatomy}
+          />
+          <PromptTurnList
+            turns={parsed.turns}
+            compactBoundaries={parsed.compactBoundaries}
+            subagentLogsMap={subagentLogsMap}
+            agentParentMap={agentParentMap}
+            subagentMeta={subagentMeta}
+            pricing={pricing}
+            sessionModel={parsed?.summary.model}
+            costPerToken={costPerToken}
+            hasStopFailure={parsed.hasStopFailure}
+            subagentStats={logsData?.subagentStats}
+          />
+        </div>
       </div>
-    </div>
+    </SecretLogMarkersProvider>
   );
 }

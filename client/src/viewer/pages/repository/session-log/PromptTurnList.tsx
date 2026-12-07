@@ -141,6 +141,7 @@ export function PromptTurnList({
               sessionModel={sessionModel}
               costPerToken={costPerToken}
               subagentStats={subagentStats}
+              showSecretMarkers
             />
             {compactsAfter.map((cb) => (
               <CompactBoundaryDivider key={cb.timestamp} compact={cb} />

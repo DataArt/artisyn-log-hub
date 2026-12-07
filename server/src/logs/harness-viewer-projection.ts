@@ -11,7 +11,9 @@
 // - system-context files (rules, CLAUDE.md) unless `gitStatus` is `tracked` — `content` is
 //   dropped. An absent `gitStatus` (old hooks, no git answer) is treated as untracked: fail closed;
 // - MCP servers with `configSource: 'user'` — `command`, `args` and `url` are emptied (they can
-//   carry tokens and local paths); name, source, connection state and tool list stay.
+//   carry tokens and local paths); name, source, connection state and tool list stay;
+// - `denyReadRules` entries (hook 3.6.0) of source `user` or `local` — dropped, only `project`
+//   entries stay.
 // Names, descriptions, paths, sizes and hashes stay: they are the metadata the views show.
 import type { HarnessSnapshotBody } from './harness-snapshot';
 
@@ -84,15 +86,29 @@ function stripContextBlock(v: unknown): unknown {
   return { ...rec, files: mapArray(rec['files'], stripContextFile) };
 }
 
+/**
+ * 2026-12-06 transcript-secret-audit (hook 3.6.0 `denyReadRules`): only the `project` entries
+ * stay; `user` and `local` entries come from the owner's personal settings files and may hold
+ * absolute local paths. An absent field stays absent.
+ */
+function stripDenyReadRules(v: unknown): unknown {
+  if (!Array.isArray(v)) return v;
+  return v.filter((entry) => asRecord(entry)?.['source'] === 'project');
+}
+
 /** Works on a snapshot body with or without its `type` discriminant. */
 function stripSnapshotRecord(rec: AnyRecord): AnyRecord {
-  return {
+  const out: AnyRecord = {
     ...rec,
     skills: mapArray(rec['skills'], stripSkillOrAgent),
     agents: mapArray(rec['agents'], stripSkillOrAgent),
     mcpServers: mapArray(rec['mcpServers'], stripMcpServer),
     systemContext: stripContextBlock(rec['systemContext']),
   };
+  if ('denyReadRules' in rec) {
+    out['denyReadRules'] = stripDenyReadRules(rec['denyReadRules']);
+  }
+  return out;
 }
 
 /** The stored harness snapshot as one viewer may see it. */

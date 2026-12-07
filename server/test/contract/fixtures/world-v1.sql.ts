@@ -249,6 +249,23 @@ export const WORLD_V1 = {
 } as const;
 
 /**
+ * Secret audit data (2026-12-06 transcript-secret-audit, F27); see `secretAuditStatements`.
+ * Fingerprints and occurrence keys are made-up 64-hex values (no secret behind them); a
+ * `secretId` is the first 16 chars of a fingerprint.
+ */
+export const WORLD_V1_SECRETS = {
+  fpA: 'a1'.repeat(32),
+  fpB: 'b2'.repeat(32),
+  fpC: 'c3'.repeat(32),
+  /** `secret_findings.occurrence_key` of finding id n is `findingKeys[n - 1]`. */
+  findingKeys: Array.from({ length: 9 }, (_, i) =>
+    (i + 1).toString(16).padStart(2, '0').repeat(32),
+  ),
+  patternActive: { id: 1, name: 'Fremen token' },
+  patternDisabled: { id: 2, name: 'Sietch code' },
+} as const;
+
+/**
  * Flat `name.field` -> value map for `@ref` placeholders in registry rows: `@owner.id`,
  * `@owner.email`, `@ownerKey.key`, `@R1.id`, `@T1.id`, `@s01.sessionId`, `@models.a`, ...
  */
@@ -283,6 +300,18 @@ export const WORLD_V1_REFS: Readonly<Record<string, string | number>> = (() => {
   refs['harnessSnapshotId'] = WORLD_V1.harnessSnapshotId;
   refs['harnessSnapshotIdOrphan'] = WORLD_V1.harnessSnapshotIdOrphan;
   refs['okfSnapshotId'] = WORLD_V1.okfSnapshotId;
+  // F27: `@secrets.fpA`, `@secrets.secretIdA`, `@secrets.key3`, `@patternActive.id`, ...
+  for (const k of ['fpA', 'fpB', 'fpC'] as const) {
+    refs[`secrets.${k}`] = WORLD_V1_SECRETS[k];
+    refs[`secrets.secretId${k.slice(2)}`] = WORLD_V1_SECRETS[k].slice(0, 16);
+  }
+  WORLD_V1_SECRETS.findingKeys.forEach((key, i) => {
+    refs[`secrets.key${i + 1}`] = key;
+  });
+  for (const name of ['patternActive', 'patternDisabled'] as const) {
+    refs[`${name}.id`] = WORLD_V1_SECRETS[name].id;
+    refs[`${name}.name`] = WORLD_V1_SECRETS[name].name;
+  }
   // Every world user's password hash, so a row can prove a password-changing call replaced it.
   refs['worldPasswordHash'] = PASSWORD_HASH;
   return refs;
@@ -493,6 +522,14 @@ const HARNESS_SNAPSHOT_BODY = {
   agents: [] as unknown[],
   mcpServers: [] as unknown[],
   systemContext: null,
+  // Hook 3.6.0 (2026-12-06 transcript-secret-audit): the `Read(...)` deny rules of the three
+  // settings files. R1 has no custom secret-file list, so F27 reads them back as its default
+  // (all three for the owner, only the `project` one for a team member).
+  denyReadRules: [
+    { rule: 'Read(./.env)', source: 'project' },
+    { rule: 'Read(~/.aws/**)', source: 'user' },
+    { rule: 'Read(./secrets/**)', source: 'local' },
+  ],
 };
 
 /** Minimal DD-1 body bound only to the orphan session s09 (05 §F12 chunk 13). */
@@ -3263,7 +3300,380 @@ function buildStatements(): WorldStatement[] {
 
   out.push(...otelStatements());
   out.push(...budgetStatements());
+  out.push(...secretAuditStatements());
 
+  return out;
+}
+
+/**
+ * The secret audit (2026-12-06 transcript-secret-audit, F27); see `WORLD_V1_SECRETS`.
+ *
+ * - Scan state: the transcripts (`claude` / `claude-subagent`) of s01, s02, s03 and the member's
+ *   s06 are scanned (`pending = false`, s01 saw a git status); s04 has no state row, so R1's
+ *   owner view counts 3 sessions, 1 of them pending. No row is pending, so no drain nudge ever
+ *   finds work in the world.
+ * - Findings: the owner's `fpA` travels prompt (s01) → into:shell (s01) → into:mcp (s02); `fpB`
+ *   is tool output in s02's sub-agent s03; s01 also holds a key file `certs/pat.key` and a
+ *   secret-file read of `.env`. The member holds `fpA` (s06, they share T1 and T2 with the
+ *   owner, both linking R1's URL: one person / one session in `others`) and `fpC`; the author
+ *   holds `fpA` too (s07) but shares no team with the owner, so it is never counted.
+ * - OK marks: the owner marked `fpA` for its `prompt` source only (its `into:mcp` occurrence
+ *   stays open: a new source), one `into:shell` finding, `fpB` and the `.env` path in R1; the
+ *   member marked `fpC`.
+ * - Team patterns: T1 has two (one disabled by the time limit) but NO version row (version 0):
+ *   a team with version 0 never invalidates a scan, so the team membership / repository rows
+ *   of F10-F13 write no scan state. A pattern write bumps it to 1.
+ * - Secret-file setting: the owner's custom list for Rdesert; R1 has none, so it defaults to the
+ *   `denyReadRules` of the snapshot s04 is bound to (HARNESS_SNAPSHOT_BODY).
+ */
+function secretAuditStatements(): WorldStatement[] {
+  const X = WORLD_V1_SECRETS;
+  const S = WORLD_V1.sessions;
+  const L = WORLD_V1_LOG_IDS;
+  const out: WorldStatement[] = [];
+  out.push({
+    sql: `INSERT INTO secret_scan_state
+            (log_id, session_id, pending, config_key, scanned_body_rev, rule_set_version,
+             fp_key_id, lines_scanned, has_git_status, scanned_at)
+          SELECT l.id, l.session_id, false, $3, l.id, 4, $4,
+                 jsonb_array_length(l.body), l.session_id = $2, '2026-01-20T09:00:00.000Z'
+            FROM logs l
+           WHERE l.session_id = ANY($1::int[]) AND l.log_type IN ('claude', 'claude-subagent')`,
+    params: [
+      [S.s01.id, S.s02.id, S.s03.id, S.s06.id],
+      S.s01.id,
+      'f'.repeat(64),
+      '0'.repeat(16),
+    ],
+  });
+  const f = (
+    id: number,
+    logKey: keyof typeof WORLD_V1.sessions,
+    sessionKey: keyof typeof WORLD_V1.sessions,
+    userId: number,
+    v: {
+      rule: string;
+      category: string;
+      severity: string;
+      source: string;
+      line: number;
+      at: string;
+      mask: string;
+      fp: string | null;
+      tool?: string;
+      mcp?: string;
+      toolUseId?: string;
+      location?: string;
+      filePath?: string;
+      context?: Record<string, unknown>;
+    },
+  ): unknown[] => [
+    id,
+    L[logKey].claude,
+    S[sessionKey].id,
+    userId,
+    X.findingKeys[id - 1],
+    v.rule,
+    v.category,
+    v.severity,
+    v.source,
+    v.tool ?? null,
+    v.mcp ?? null,
+    v.toolUseId ?? null,
+    null,
+    v.line,
+    v.at,
+    v.location ?? null,
+    v.filePath ?? null,
+    v.mask,
+    v.fp,
+    v.context === undefined ? null : json(v.context),
+    '2026-01-20T09:00:00.000Z',
+  ];
+  const GH = 'ghp_…5A (len 40)';
+  out.push(
+    insert(
+      'secret_findings',
+      [
+        'id',
+        'log_id',
+        'session_id',
+        'user_id',
+        'occurrence_key',
+        'rule_id',
+        'category',
+        'severity',
+        'source',
+        'tool_name',
+        'mcp_server',
+        'tool_use_id',
+        'message_id',
+        'line',
+        'occurred_at',
+        'location',
+        'file_path',
+        'mask',
+        'fingerprint',
+        'context',
+        'created_at',
+      ],
+      [
+        f(1, 's01', 's01', U.owner.id, {
+          rule: 'github-pat',
+          category: 'preset',
+          severity: 'critical',
+          source: 'prompt',
+          line: 0,
+          at: '2026-01-10T10:00:00.000Z',
+          mask: GH,
+          fp: X.fpA,
+        }),
+        f(2, 's01', 's01', U.owner.id, {
+          rule: 'github-pat',
+          category: 'preset',
+          severity: 'high',
+          source: 'into:shell',
+          line: 1,
+          at: '2026-01-10T10:05:00.000Z',
+          mask: GH,
+          fp: X.fpA,
+          tool: 'Bash',
+          toolUseId: 'toolu_w1_bash',
+          location: 'gh auth login --with-token [SECRET]',
+          context: {
+            key: 'with-token',
+            container: 'cli-flag',
+            shape: { len: 40, charset: 'base64url' },
+          },
+        }),
+        f(3, 's02', 's02', U.owner.id, {
+          rule: 'github-pat',
+          category: 'preset',
+          severity: 'high',
+          source: 'into:mcp',
+          line: 1,
+          at: '2026-01-11T09:05:00.000Z',
+          mask: GH,
+          fp: X.fpA,
+          tool: 'mcp__github__create_pr',
+          mcp: 'github',
+          toolUseId: 'toolu_w1_mcp',
+        }),
+        f(4, 's03', 's03', U.owner.id, {
+          rule: 'slack-token',
+          category: 'keyword',
+          severity: 'medium',
+          source: 'out-of:shell',
+          line: 0,
+          at: '2026-01-11T09:12:00.000Z',
+          mask: 'xoxb…9Q (len 56)',
+          fp: X.fpB,
+          tool: 'Bash',
+        }),
+        f(5, 's01', 's01', U.owner.id, {
+          rule: 'key-file',
+          category: 'key-file',
+          severity: 'high',
+          source: 'attachment',
+          line: 0,
+          at: '2026-01-10T10:00:00.000Z',
+          mask: 'pat.*',
+          fp: null,
+          location: 'A',
+          filePath: 'certs/pat.key',
+        }),
+        f(6, 's01', 's01', U.owner.id, {
+          rule: 'secret-file-read',
+          category: 'secret-file-read',
+          severity: 'info',
+          source: 'file-read',
+          line: 1,
+          at: '2026-01-10T10:05:00.000Z',
+          mask: '.env',
+          fp: null,
+          tool: 'Read',
+          filePath: '.env',
+        }),
+        f(7, 's06', 's06', U.member.id, {
+          rule: 'github-pat',
+          category: 'preset',
+          severity: 'critical',
+          source: 'prompt',
+          line: 0,
+          at: '2026-01-13T08:00:00.000Z',
+          mask: GH,
+          fp: X.fpA,
+        }),
+        f(8, 's06', 's06', U.member.id, {
+          rule: 'aws-access-key-id',
+          category: 'precise',
+          severity: 'critical',
+          source: 'prompt',
+          line: 0,
+          at: '2026-01-13T08:00:00.000Z',
+          mask: 'AKIA…7Q (len 20)',
+          fp: X.fpC,
+        }),
+        f(9, 's07', 's07', U.author.id, {
+          rule: 'github-pat',
+          category: 'preset',
+          severity: 'critical',
+          source: 'prompt',
+          line: 0,
+          at: '2026-01-13T11:00:00.000Z',
+          mask: GH,
+          fp: X.fpA,
+        }),
+      ],
+    ),
+  );
+  out.push(
+    insert(
+      'secret_ok_marks',
+      [
+        'id',
+        'user_id',
+        'scope',
+        'occurrence_key',
+        'fingerprint',
+        'repo_url',
+        'file_path',
+        'sources',
+        'created_at',
+      ],
+      [
+        [
+          1,
+          U.owner.id,
+          'secret',
+          null,
+          X.fpA,
+          null,
+          null,
+          ['prompt'],
+          '2026-01-20T10:00:00.000Z',
+        ],
+        [
+          2,
+          U.owner.id,
+          'finding',
+          X.findingKeys[1],
+          null,
+          null,
+          null,
+          null,
+          '2026-01-20T10:01:00.000Z',
+        ],
+        [
+          3,
+          U.owner.id,
+          'secret',
+          null,
+          X.fpB,
+          null,
+          null,
+          ['out-of:shell'],
+          '2026-01-20T10:02:00.000Z',
+        ],
+        [
+          4,
+          U.owner.id,
+          'file',
+          null,
+          null,
+          R.R1.url,
+          '.env',
+          null,
+          '2026-01-20T10:03:00.000Z',
+        ],
+        [
+          5,
+          U.member.id,
+          'secret',
+          null,
+          X.fpC,
+          null,
+          null,
+          ['prompt'],
+          '2026-01-20T10:04:00.000Z',
+        ],
+      ],
+    ),
+  );
+  out.push(
+    insert(
+      'team_secret_patterns',
+      [
+        'id',
+        'team_id',
+        'name',
+        'regex',
+        'severity',
+        'examples_match',
+        'examples_no_match',
+        'disabled_reason',
+        'created_by',
+        'updated_at',
+      ],
+      [
+        [
+          X.patternActive.id,
+          WORLD_V1.teams.T1.id,
+          X.patternActive.name,
+          'FRM-[0-9]{6}',
+          'high',
+          ['id FRM-482913 here'],
+          ['FRM-12'],
+          null,
+          U.owner.id,
+          '2026-01-20T11:00:00.000Z',
+        ],
+        [
+          X.patternDisabled.id,
+          WORLD_V1.teams.T1.id,
+          X.patternDisabled.name,
+          'SCH-[a-z]{8}',
+          'medium',
+          ['SCH-qwrtzpld'],
+          [],
+          'time-limit',
+          U.owner.id,
+          '2026-01-20T11:05:00.000Z',
+        ],
+      ],
+    ),
+  );
+  out.push(
+    insert(
+      'repo_secret_files',
+      ['user_id', 'repo_url', 'patterns', 'updated_by', 'updated_at'],
+      [
+        [
+          U.owner.id,
+          R.Rdesert.url,
+          ['Read(./config/*.properties)'],
+          U.owner.id,
+          '2026-01-20T12:00:00.000Z',
+        ],
+      ],
+    ),
+  );
+  // Repository visibility: R1's background check failed (timeout) → unknown; the owner marked
+  // Rdesert public by hand.
+  out.push(
+    insert(
+      'repo_visibility_probes',
+      ['repo_url', 'visibility', 'reason', 'checked_at'],
+      [[R.R1.url, 'unknown', 'timeout', '2026-01-20T09:00:00.000Z']],
+    ),
+  );
+  out.push(
+    insert(
+      'repo_visibility_settings',
+      ['user_id', 'repo_url', 'is_public', 'updated_at'],
+      [[U.owner.id, R.Rdesert.url, true, '2026-01-20T12:00:00.000Z']],
+    ),
+  );
   return out;
 }
 

@@ -259,8 +259,8 @@ function sessionNodes(
     for (const row of tabsOf('session')) {
       if (row.group !== g.id) continue;
       // Raw Logs needs the viewer's own session: a team viewer's server-side permission is
-      // unknown without fetching the logs, so the node is omitted.
-      if (row.id === 'raw-logs') {
+      // unknown without fetching the logs, so the node is omitted. Secrets is owner-only too.
+      if (row.id === 'raw-logs' || row.id === 'secrets') {
         if (!ownSession) continue;
       } else if (row.gate === 'permission' && !isVisible(row, sessionCtx)) {
         continue;

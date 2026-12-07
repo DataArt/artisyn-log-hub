@@ -2134,6 +2134,7 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
       agents: snapshot.agents || [],
       mcpServers,
       systemContext: snapshot.systemContext,
+      denyReadRules: snapshot.denyReadRules,
     });
     parts.push(Buffer.from(JSON.stringify({
       type: 'harness-snapshot',
@@ -2147,6 +2148,9 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
       agents: uploaded.agents,
       mcpServers: uploaded.mcpServers,
       systemContext: uploaded.systemContext,
+      // hook 3.6.0: the `Read(...)` deny rules (project entries only, FR-23). Absent when there
+      // are none, so an older server and an older body look the same.
+      ...(uploaded.denyReadRules.length > 0 ? { denyReadRules: uploaded.denyReadRules } : {}),
     }) + '\n', 'utf8'));
 
     sentFullSnapshot = true;

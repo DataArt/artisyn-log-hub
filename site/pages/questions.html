@@ -85,8 +85,13 @@
   <h2 id="scope">Scope</h2>
   <dl class="qa">
     <dt>Does it stop anything?</dt>
-    <dd>No. The hook only observes; it never blocks a tool call. Prevention stays in Claude Code
-      permissions. A budget is a reference amount too: crossing it sends a notice, never a stop.
+    <dd>No, by design. The hook only observes; it never blocks, denies or rewrites a tool call.
+      A rule that runs inside the agent's own loop sees only what the agent shows it — a script
+      launch, not the commands inside the script — so an agent can easily get around it.
+      Containment belongs outside the agent: a sandbox or container, scoped credentials,
+      least-privilege access, network policy, and Claude Code's own permissions. Log Hub shows what
+      actually happened, so you can see where those outer boundaries need tightening.
+      A budget is a reference amount too: crossing it sends a notice, never a stop.
       <a href="docs/budgets.html">Budgets</a></dd>
 
     <dt>Which assistants are supported?</dt>

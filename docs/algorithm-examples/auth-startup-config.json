@@ -709,7 +709,7 @@
   },
   {
     "id": "AS-119",
-    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"Admin@ARRAKIS.test","COGNITO_SCOPES":"openid email profile","COGNITO_EMAIL_CLAIM":"custom:user.mail","ALLOWED_EMAIL_DOMAINS":"Arrakis.test, caladan.test"}},
+    "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"Admin@ARRAKIS.test","COGNITO_SCOPES":"openid email profile","COGNITO_EMAIL_CLAIM":"custom:work_email","ALLOWED_EMAIL_DOMAINS":"Arrakis.test, caladan.test"}},
     "expected": {"ok":true,"AUTH_MODE":"cognito-oauth","PASSWORD_POLICY":"long"},
     "note": "Mode cognito-oauth: full valid config; the admin e-mail domain is matched against the list ignoring case."
   },
@@ -807,7 +807,7 @@
     "id": "AS-135",
     "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":"admin@arrakis.test","COGNITO_EMAIL_CLAIM":" "}},
     "expected": {"ok":false,"error":"COGNITO_EMAIL_CLAIM environment variable must not be set to an empty or blank value"},
-    "note": "Mode cognito-oauth: a blank COGNITO_EMAIL_CLAIM is refused (unset uses custom:user.mail)."
+    "note": "Mode cognito-oauth: a blank COGNITO_EMAIL_CLAIM is refused (unset uses email)."
   },
   {
     "id": "AS-136",

@@ -37,8 +37,9 @@ import { f23ExportImport } from './f23-export-import';
 import { f24ToolMonitoring } from './f24-tool-monitoring';
 import { f25Otel } from './f25-otel';
 import { f26Budgets } from './f26-budgets';
+import { f27SecretAudit } from './f27-secret-audit';
 
-/** Every family, in F01..F26 order. */
+/** Every family, in F01..F27 order. */
 export const FAMILIES: readonly ContractFamily[] = [
   f01Infra,
   f02Account,
@@ -66,6 +67,7 @@ export const FAMILIES: readonly ContractFamily[] = [
   f24ToolMonitoring,
   f25Otel,
   f26Budgets,
+  f27SecretAudit,
 ];
 
 /** All rows of all families. */

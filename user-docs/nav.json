@@ -137,6 +137,11 @@
         "description": "Read before you start: which prompts and transcripts Log Hub stores, who can see them, and how to avoid handing secrets to your AI coding assistant."
       },
       {
+        "slug": "secret-audit",
+        "title": "Secret audit",
+        "description": "Find keys and tokens that reached your sessions: where each came from and went, severities, marking OK, key files in git, team patterns and removal."
+      },
+      {
         "slug": "data-collection",
         "title": "Data collection & upload",
         "description": "What the hook collects from your Claude Code sessions, when and how it uploads the data in the background, and how the post-turn analysis works."
@@ -145,6 +150,11 @@
         "slug": "trust-model",
         "title": "Trust model",
         "description": "Who and what you trust when you run Log Hub and install its hook: the server, your API key, the installer, the hook's user rights and the local OTEL receiver."
+      },
+      {
+        "slug": "deployment-architecture",
+        "title": "Deployment architecture & data flow",
+        "description": "Diagrams for a security review: deployment, every port and outbound call, the developer machine, one session over time, server data flow and who sees what."
       },
       {
         "slug": "component-reference",

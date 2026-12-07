@@ -6,7 +6,7 @@
 // start → mock authorize → callback → `/` or `/#/login?oauthError=<code>` (helpers/cognito-login.ts).
 // Requirements of 2026-12-03-cognito-sso-auth: AC1, AC3, AC4, AC5, AC6, AC11, AC12.
 //
-// The stand runs one env: COGNITO_IDENTITY_PROVIDER=DataArt and ALLOWED_EMAIL_DOMAINS=arrakis.test
+// The stand runs one env: COGNITO_IDENTITY_PROVIDER=MyIdP and ALLOWED_EMAIL_DOMAINS=arrakis.test
 // (modes.ts). AC3 "without identity_provider" and AC11 "allow-list unset → any domain" are the
 // algorithm/default side of the same code (`buildCognitoAuthorizeUrl`, `isEmailDomainAllowed`) and
 // are not staged on a second stand. AC12's startup refusals are algorithm rows of
@@ -102,14 +102,14 @@ test('@S-AUTH-10 Cognito sign-in: tokens, email and name claims, logout, config,
     });
 
     await test.step('2. AC12: signing in as ADMIN_CONTACT_EMAIL (other case) gives an admin session; a new email gives user', async () => {
-      const admin = await signedIn({ claims: { 'custom:user.mail': stand.adminEmail.toUpperCase() } });
+      const admin = await signedIn({ claims: { 'custom:work_email': stand.adminEmail.toUpperCase() } });
       expect(admin.me).toMatchObject({ email: stand.adminEmail.toLowerCase(), role: 'admin' });
-      const fresh = await signedIn({ claims: { 'custom:user.mail': addr('first') } });
+      const fresh = await signedIn({ claims: { 'custom:work_email': addr('first') } });
       expect(fresh.me).toMatchObject({ email: addr('first'), role: 'user' });
     });
 
     await test.step('3. AC1 + AC3: the authorize request carries PKCE, nonce, the default scopes and identity_provider', async () => {
-      const a = await signedIn({ claims: { 'custom:user.mail': addr('pkce') } });
+      const a = await signedIn({ claims: { 'custom:work_email': addr('pkce') } });
       expect(a.result.hops[0]).toBe(`${stand.url}/api/v1/auth/cognito`);
       const authorize = (await readMockLog(oidc.url)).authorize.at(-1);
       expect(authorize).toMatchObject({
@@ -128,7 +128,7 @@ test('@S-AUTH-10 Cognito sign-in: tokens, email and name claims, logout, config,
     await test.step('4. AC1: tampered signature, wrong aud, wrong iss, expired and wrong nonce are each refused', async () => {
       for (const fault of MOCK_OIDC_FAULTS) {
         const email = addr(`fault-${fault}`);
-        await refused({ claims: { 'custom:user.mail': email }, fault }, 'token');
+        await refused({ claims: { 'custom:work_email': email }, fault }, 'token');
         expect(await userCount(email), `${fault}: no account is created`).toBe(0);
       }
       // A callback that no sign-in of this session started (forged or replayed): state refusal.
@@ -143,15 +143,15 @@ test('@S-AUTH-10 Cognito sign-in: tokens, email and name claims, logout, config,
     });
 
     await test.step('5. AC4: email claim order and case; no email → refused; cognito:username is never an email', async () => {
-      const existing = await signedIn({ claims: { 'custom:user.mail': addr('case') } });
+      const existing = await signedIn({ claims: { 'custom:work_email': addr('case') } });
       const again = await signedIn({
-        claims: { 'custom:user.mail': `  ${addr('case').toUpperCase()} `, 'cognito:username': username('case') },
+        claims: { 'custom:work_email': `  ${addr('case').toUpperCase()} `, 'cognito:username': username('case') },
       });
       expect(again.me?.id).toBe(existing.me?.id);
       expect(again.me?.email).toBe(addr('case'));
 
       const preferred = await signedIn({
-        claims: { 'custom:user.mail': addr('custom'), email: addr('std'), 'cognito:username': username('custom') },
+        claims: { 'custom:work_email': addr('custom'), email: addr('std'), 'cognito:username': username('custom') },
       });
       expect(preferred.me?.email).toBe(addr('custom'));
       expect(await userCount(addr('std'))).toBe(0);
@@ -164,7 +164,7 @@ test('@S-AUTH-10 Cognito sign-in: tokens, email and name claims, logout, config,
       expect(await userCount(addr('fallback'))).toBe(0);
 
       await refused({ claims: { 'cognito:username': `${username('noemail')}@${SCENARIO_EMAIL_DOMAIN}` } }, 'email');
-      await refused({ claims: { 'custom:user.mail': '   ', email: 42, 'cognito:username': username('blank') } }, 'email');
+      await refused({ claims: { 'custom:work_email': '   ', email: 42, 'cognito:username': username('blank') } }, 'email');
 
       const { rows } = await db.query<{ n: string }>(
         `SELECT count(*)::text AS n FROM users WHERE email LIKE ANY($1::text[])`,
@@ -177,16 +177,16 @@ test('@S-AUTH-10 Cognito sign-in: tokens, email and name claims, logout, config,
     const namedSession = await test.step('6. AC4: the display name comes from given+surname, falls back to name, is kept when absent', async () => {
       const first = await signedIn({
         claims: {
-          'custom:user.mail': named,
-          'custom:user.givenname': ' Paul ',
-          'custom:user.surname': 'Atreides',
+          'custom:work_email': named,
+          given_name: ' Paul ',
+          family_name: 'Atreides',
           name: 'Ignored Name',
         },
       });
       expect(first.me?.display_name).toBe('Paul Atreides');
-      const second = await signedIn({ claims: { 'custom:user.mail': named, name: 'Muad Dib' } });
+      const second = await signedIn({ claims: { 'custom:work_email': named, name: 'Muad Dib' } });
       expect(second.me?.display_name).toBe('Muad Dib');
-      const third = await signedIn({ claims: { 'custom:user.mail': named } });
+      const third = await signedIn({ claims: { 'custom:work_email': named } });
       expect(third.me?.display_name).toBe('Muad Dib');
       const { rows } = await db.query<{ display_name: string | null }>(
         'SELECT display_name FROM users WHERE email = $1',
@@ -241,7 +241,7 @@ test('@S-AUTH-10 Cognito sign-in: tokens, email and name claims, logout, config,
       });
       expect(text.includes(oidc.clientSecret)).toBe(false);
 
-      const admin = await signedIn({ claims: { 'custom:user.mail': stand.adminEmail } });
+      const admin = await signedIn({ claims: { 'custom:work_email': stand.adminEmail } });
       const adminRes = await admin.ctx.get('/api/v1/admin/auth');
       expect(adminRes.status()).toBe(200);
       const adminText = await adminRes.text();
@@ -255,7 +255,7 @@ test('@S-AUTH-10 Cognito sign-in: tokens, email and name claims, logout, config,
           logoutUri: `${stand.url}/`,
           scopes: 'openid email profile',
           identityProvider: MODE_E_IDENTITY_PROVIDER,
-          emailClaim: 'custom:user.mail',
+          emailClaim: 'custom:work_email',
         },
       });
       expect(adminText.includes(oidc.clientSecret)).toBe(false);
@@ -267,7 +267,7 @@ test('@S-AUTH-10 Cognito sign-in: tokens, email and name claims, logout, config,
       await expect(button).toBeVisible();
       await expect(page.getByPlaceholder('Password', { exact: true })).toHaveCount(0);
       await expect(page.getByPlaceholder('Email', { exact: true })).toHaveCount(0);
-      await queueMockLogin(oidc.url, { claims: { 'custom:user.mail': named } });
+      await queueMockLogin(oidc.url, { claims: { 'custom:work_email': named } });
       await button.click();
       await page.waitForURL((url) => url.origin === standOrigin && !url.hash.startsWith('#/login'));
       const me = await page.request.get('/api/v1/auth/me');
@@ -296,17 +296,17 @@ test('@S-AUTH-10 Cognito sign-in: tokens, email and name claims, logout, config,
 
     await test.step('12. AC11: an unlisted domain is refused for a new and an existing user; no row is created', async () => {
       const outsider = addr('outsider', 'caladan.test');
-      await refused({ claims: { 'custom:user.mail': outsider } }, 'domain');
+      await refused({ claims: { 'custom:work_email': outsider } }, 'domain');
       expect(await userCount(outsider)).toBe(0);
 
       const existing = addr('legacy', 'caladan.test');
       await db.query(`INSERT INTO users (email, password_hash, role) VALUES ($1, NULL, 'user')`, [existing]);
-      await refused({ claims: { 'custom:user.mail': existing } }, 'domain');
+      await refused({ claims: { 'custom:work_email': existing } }, 'domain');
       expect(await userCount(existing)).toBe(1);
 
       // A listed domain in another case still signs in (the allow-list is case-insensitive).
       const listed = `listed-${runId}@${SCENARIO_EMAIL_DOMAIN.toUpperCase()}`;
-      const ok = await signedIn({ claims: { 'custom:user.mail': listed } });
+      const ok = await signedIn({ claims: { 'custom:work_email': listed } });
       expect(ok.me?.email).toBe(listed.toLowerCase());
     });
     // --- 2026-12-04 public-deploy-hardening: FR-11, FR-12, FR-13, FR-34, FR-35 ---
@@ -322,20 +322,20 @@ test('@S-AUTH-10 Cognito sign-in: tokens, email and name claims, logout, config,
       await expect.poll(() => securityEvents(kind), { timeout: 10_000, message: `${kind} logged` }).toBe(count);
     };
     const admin = await test.step('setup: the bootstrap admin signs in through the mock', async () =>
-      signedIn({ claims: { 'custom:user.mail': stand.adminEmail } }));
+      signedIn({ claims: { 'custom:work_email': stand.adminEmail } }));
 
     await test.step('13. FR-34: an IdP outside COGNITO_ALLOWED_PROVIDERS and a pool-native user are refused («provider»); a Partner user with an address Partner may not vouch for is refused too; no account is created', async () => {
       const before = securityEvents('cognito_provider_refused');
       const foreign = addr('foreign-idp');
       await refused(
-        { claims: { 'custom:user.mail': foreign, identities: [{ providerName: 'EvilCorp', providerType: 'OIDC', primary: 'true' }] } },
+        { claims: { 'custom:work_email': foreign, identities: [{ providerName: 'EvilCorp', providerType: 'OIDC', primary: 'true' }] } },
         'provider',
       );
       const native = addr('native');
-      await refused({ claims: { 'custom:user.mail': native, identities: [] } }, 'provider');
+      await refused({ claims: { 'custom:work_email': native, identities: [] } }, 'provider');
       const partner = addr('partner');
       await refused(
-        { claims: { 'custom:user.mail': partner, identities: [{ providerName: 'Partner', providerType: 'SAML', primary: 'true' }] } },
+        { claims: { 'custom:work_email': partner, identities: [{ providerName: 'Partner', providerType: 'SAML', primary: 'true' }] } },
         'provider',
       );
       for (const email of [foreign, native, partner]) expect(await userCount(email), email).toBe(0);
@@ -344,7 +344,7 @@ test('@S-AUTH-10 Cognito sign-in: tokens, email and name claims, logout, config,
 
     await test.step('14. FR-11: the first sign-in binds the account to (iss, sub); the same email with another sub is refused («subject»); after the admin clears the binding it signs in and binds again', async () => {
       const email = addr('bound');
-      const first = await signedIn({ claims: { 'custom:user.mail': email } });
+      const first = await signedIn({ claims: { 'custom:work_email': email } });
       const bound = await db.query<{ idp_issuer: string | null; idp_subject: string | null }>(
         'SELECT idp_issuer, idp_subject FROM users WHERE id = $1',
         [first.me!.id],
@@ -352,12 +352,12 @@ test('@S-AUTH-10 Cognito sign-in: tokens, email and name claims, logout, config,
       expect(bound.rows[0].idp_issuer).toBe(oidc.issuer);
       expect(bound.rows[0].idp_subject).toBeTruthy();
       const mismatches = securityEvents('cognito_subject_mismatch');
-      await refused({ claims: { 'custom:user.mail': email, sub: `recreated-${runId}` } }, 'subject');
+      await refused({ claims: { 'custom:work_email': email, sub: `recreated-${runId}` } }, 'subject');
       await expectSecurityEvents('cognito_subject_mismatch', mismatches + 1);
       expect((await first.ctx.get('/api/v1/auth/me')).status(), 'the bound user’s own session is untouched').toBe(200);
 
       expect((await admin.ctx.post(`/api/v1/admin/users/${first.me!.id}/clear-identity-binding`)).status()).toBe(204);
-      const again = await signedIn({ claims: { 'custom:user.mail': email, sub: `recreated-${runId}` } });
+      const again = await signedIn({ claims: { 'custom:work_email': email, sub: `recreated-${runId}` } });
       expect(again.me?.id).toBe(first.me!.id);
       const rebound = await db.query<{ idp_subject: string | null }>('SELECT idp_subject FROM users WHERE id = $1', [first.me!.id]);
       expect(rebound.rows[0].idp_subject).toBe(`recreated-${runId}`);
@@ -365,7 +365,7 @@ test('@S-AUTH-10 Cognito sign-in: tokens, email and name claims, logout, config,
 
     await test.step('15. FR-12: in cognito-oauth the identity provider owns the address — an admin rename → 409, the row keeps its email', async () => {
       const email = addr('renamed');
-      const target = await signedIn({ claims: { 'custom:user.mail': email } });
+      const target = await signedIn({ claims: { 'custom:work_email': email } });
       const res = await admin.ctx.patch(`/api/v1/admin/users/${target.me!.id}/email`, { data: { email: addr('takeover') } });
       expect(res.status()).toBe(409);
       expect(await userCount(email)).toBe(1);
@@ -374,10 +374,10 @@ test('@S-AUTH-10 Cognito sign-in: tokens, email and name claims, logout, config,
 
     await test.step('16. FR-30: a disabled account is refused at sign-in («disabled») and its open session ends', async () => {
       const email = addr('disabled');
-      const target = await signedIn({ claims: { 'custom:user.mail': email } });
+      const target = await signedIn({ claims: { 'custom:work_email': email } });
       expect((await admin.ctx.post(`/api/v1/admin/users/${target.me!.id}/disable`)).status()).toBe(204);
       expect((await target.ctx.get('/api/v1/auth/me')).status()).toBe(401);
-      await refused({ claims: { 'custom:user.mail': email } }, 'disabled');
+      await refused({ claims: { 'custom:work_email': email } }, 'disabled');
     });
 
     await test.step('17. FR-35: the sign-in state lives in the signed lh_cognito_tx cookie — a callback without it, or with a state that does not match it, lands on «state»; a burst of /cognito starts writes no auth_sessions rows', async () => {

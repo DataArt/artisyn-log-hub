@@ -125,7 +125,7 @@ export function isProviderAllowed(
 /**
  * Step 2: domains bound to providers. A provider with bound domains may only sign in emails of
  * those domains, and a bound domain may only arrive through the providers it is bound to — so an
- * outside IdP cannot assert `someone@dataart.com`. Domains and providers named nowhere in the
+ * outside IdP cannot assert `someone@example.com`. Domains and providers named nowhere in the
  * list are not restricted by this step.
  */
 export function isEmailDomainBoundToProvider(

@@ -36,6 +36,7 @@ import {
   seedTeamRepoConfig,
 } from '../logs/team-repo-config';
 import { UsersService } from '../users/users.service';
+import { SecretScanService } from '../secrets/secret-scan.service';
 import { TeamRepoRecomputeService } from './team-repo-recompute.service';
 
 const TEAM_CREATION_DEFAULT_CONFIG: RepoConfigJson = {
@@ -55,6 +56,7 @@ export class TeamsService {
     private readonly usersService: UsersService,
     private readonly teamRepoRecompute: TeamRepoRecomputeService,
     private readonly configService: ConfigService,
+    private readonly secretScan: SecretScanService,
   ) {}
 
   async createTeam(ownerId: number, name: string) {
@@ -211,6 +213,9 @@ export class TeamsService {
         ),
       );
 
+    // Secret audit: the team's patterns stop applying (marked before the cascade removes them).
+    await this.secretScan.invalidateTeam(teamId);
+
     // The team's links (and their team_repo_config rows) go by FK cascade.
     await this.db.delete(schema.teams).where(eq(schema.teams.id, teamId));
   }
@@ -311,6 +316,7 @@ export class TeamsService {
       )
       .returning();
     if (!rows[0]) throw new NotFoundException('Member not found');
+    await this.secretScan.invalidateTeamMember(teamId, targetUserId);
   }
 
   async leaveTeam(teamId: number, userId: number) {
@@ -332,6 +338,7 @@ export class TeamsService {
       .returning();
     // FR-6: a non-member gets the same answer as an unknown team.
     if (!rows[0]) throw new NotFoundException('Team not found');
+    await this.secretScan.invalidateTeamMember(teamId, userId);
   }
 
   async transferOwnership(
@@ -482,6 +489,7 @@ export class TeamsService {
       TEAM_CREATION_DEFAULT_CONFIG;
     await seedTeamRepoConfig(this.db, teamRepo.id, initialConfig);
     await this.teamRepoRecompute.enqueue(teamRepo.id);
+    await this.secretScan.invalidateTeamRepo(teamId, repoUrl);
 
     return teamRepo;
   }
@@ -582,10 +590,14 @@ export class TeamsService {
     // never been shown the access-mode disclosure. Until they acknowledge it at
     // login their sessions stay invisible to the team owner and to trainers.
     // Do NOT stamp a timestamp here.
-    await this.db
+    const added = await this.db
       .insert(schema.teamMembers)
       .values({ teamId, userId, canInvite: false })
-      .onConflictDoNothing();
+      .onConflictDoNothing()
+      .returning({ userId: schema.teamMembers.userId });
+    if (added.length > 0) {
+      await this.secretScan.invalidateTeamMember(teamId, userId);
+    }
   }
 
   /**
@@ -596,7 +608,7 @@ export class TeamsService {
    * the admin repo tools.
    */
   async unlinkTeamRepository(teamId: number, repoId: number): Promise<void> {
-    await this.db.transaction(async (tx) => {
+    const unlinkedUrl = await this.db.transaction(async (tx) => {
       const rows = await tx
         .delete(schema.teamRepositories)
         .where(
@@ -608,7 +620,9 @@ export class TeamsService {
         .returning();
       if (!rows[0]) throw new NotFoundException('Repository not found');
       await deleteTeamRepo(tx, teamId, rows[0].repoUrl);
+      return rows[0].repoUrl;
     });
+    await this.secretScan.invalidateTeamRepo(teamId, unlinkedUrl);
   }
 
   /**
@@ -679,7 +693,7 @@ export class TeamsService {
     if (existing[0]) throw new ConflictException('User is already a member');
 
     if (autoProvisioned) {
-      return this.db.transaction(async (tx) => {
+      const granted = await this.db.transaction(async (tx) => {
         // `disclosureAcknowledgedAt` is deliberately left unset. The
         // force-invite branch grants membership without an "Accept" step, so
         // the auto-provisioned user has never read the access-mode disclosure.
@@ -708,6 +722,8 @@ export class TeamsService {
           .returning();
         return rows[0];
       });
+      await this.secretScan.invalidateTeamMember(teamId, invitee.id);
+      return granted;
     }
 
     // Insert invitation (partial unique index handles duplicate pending)
@@ -857,6 +873,7 @@ export class TeamsService {
           disclosureAcknowledgedAt: acknowledgedAt,
         });
       });
+      await this.secretScan.invalidateTeamMember(invitation.teamId, inviteeId);
     } else {
       await this.db
         .update(schema.invitations)

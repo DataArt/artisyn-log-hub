@@ -91,6 +91,12 @@ export function groupOf(tab: SessionTab): SessionGroup {
   return tabRow('session', tab)?.group ?? 'overview';
 }
 
+/**
+ * Where the owner-only Secrets tab goes (FR-17b): `open` (open findings) right after Summary,
+ * `clean` (none open) and `pending` (not scanned yet) at the end of the row.
+ */
+export type SecretsPlacement = 'open' | 'clean' | 'pending';
+
 export interface LensRowResult {
   /** The promoted tabs that are visible, in lens order (every visible tab for `all`). */
   row: SessionTab[];
@@ -101,17 +107,39 @@ export interface LensRowResult {
 }
 
 /**
+ * Puts `secrets` into a row (FR-17b): right after `summary` (first when the row has no
+ * `summary`) for `open`, last otherwise. Any earlier position in `row` is dropped first.
+ */
+function placeSecrets(
+  row: readonly SessionTab[],
+  placement: SecretsPlacement,
+): SessionTab[] {
+  const rest = row.filter((t) => t !== 'secrets');
+  if (placement !== 'open') return [...rest, 'secrets'];
+  const at = rest.indexOf('summary') + 1;
+  return [...rest.slice(0, at), 'secrets', ...rest.slice(at)];
+}
+
+/**
  * The tab row of `lens` for the `visible` tabs (in registry order). For `all` every visible tab
  * is in `row`, so nothing is extra or in More (tabs that do not fit the width still overflow
- * into More at render time).
+ * into More at render time). A visible `secrets` tab is always in the row, placed by
+ * `secrets` (absent = `pending`): never extra, never in More.
  */
 export function lensRow(
   lens: LensId,
   activeTab: SessionTab,
   visible: readonly SessionTab[],
+  secrets: SecretsPlacement = 'pending',
 ): LensRowResult {
-  if (lens === 'all') return { row: [...visible], extra: null, more: [] };
-  const row = lensDef(lens).promoted.filter((t) => visible.includes(t));
+  const hasSecrets = visible.includes('secrets');
+  const withSecrets = (row: readonly SessionTab[]): SessionTab[] =>
+    hasSecrets ? placeSecrets(row, secrets) : [...row];
+  if (lens === 'all')
+    return { row: withSecrets(visible), extra: null, more: [] };
+  const row = withSecrets(
+    lensDef(lens).promoted.filter((t) => visible.includes(t)),
+  );
   const extra =
     visible.includes(activeTab) && !row.includes(activeTab) ? activeTab : null;
   const rest = visible.filter((t) => !row.includes(t) && t !== extra);

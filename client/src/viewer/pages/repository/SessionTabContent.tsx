@@ -32,6 +32,7 @@ import {
   SessionMapTab,
   SessionOkfTab,
   SessionOtelTab,
+  SessionSecretsTab,
   SessionSysctxAnatomyTab,
   SessionToolsTab,
 } from './session-lazy-tabs';
@@ -284,6 +285,10 @@ export function SessionTabContent({
         />
       </Suspense>
     </AllSessionPartsGate>
+  ) : sessionTab === 'secrets' ? (
+    <Suspense fallback={<LazyFallback />}>
+      <SessionSecretsTab />
+    </Suspense>
   ) : sessionTab === 'raw-logs' ? (
     <RawLogsTab
       rawLogs={logsQuery.data?.main ?? []}

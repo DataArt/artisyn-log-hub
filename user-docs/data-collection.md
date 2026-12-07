@@ -7,6 +7,9 @@ Everything happens in the background and is designed to never slow down or block
 session. If an upload fails, your work is unaffected — the data stays on your machine and is
 retried later.
 
+Diagrams of where the data goes — the deployment, the developer machine, the server and every
+network connection — are in [Deployment architecture & data flow](deployment-architecture.md).
+
 ---
 
 ## What is collected

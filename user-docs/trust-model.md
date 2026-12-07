@@ -20,5 +20,8 @@ Who and what you trust when you run Log Hub and install its hook.
 - **The OTEL receiver listens on `127.0.0.1` only** and has no token, so another local process
   running as you could post to it.
 
+Diagrams of the deployment, every network connection, the data flow and who can see what are in
+[Deployment architecture & data flow](deployment-architecture.md).
+
 The known limitations and accepted risks are listed in
 [Security Hardening & Configuration](security-hardening.md#11-known-limitations-and-accepted-risks).

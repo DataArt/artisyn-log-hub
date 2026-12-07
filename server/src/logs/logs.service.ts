@@ -56,6 +56,13 @@ import { readTreeEditSha } from './tree-edit-sha';
 import { SessionTombstoneService } from '../sessions/session-tombstone.service';
 import { ToolUsageRebuildService } from './tool-monitoring/tool-usage-rebuild.service';
 import { markTreeStale } from './tool-monitoring/tool-usage-writer';
+import { SecretScanService } from '../secrets/secret-scan.service';
+import {
+  isSecretScanLogType,
+  markSessionScanRestart,
+  markTranscriptScanPending,
+  markTreeScanPending,
+} from '../secrets/secret-scan-state.sql';
 import {
   upsertSessionClaudeVersionOtel,
   upsertSessionOtelStatus,
@@ -338,6 +345,7 @@ export class LogsService {
     private readonly logBodyGz: LogBodyGzService,
     private readonly sessionReextract: SessionReextractService,
     private readonly tombstones: SessionTombstoneService,
+    private readonly secretScan: SecretScanService,
   ) {}
 
   /** Lock-free `findSessionOwnerId` for callers outside this service (zip import). */
@@ -765,6 +773,14 @@ export class LogsService {
             lines,
             userId,
           });
+          // Step 3c — secret audit: the transcript is pending for the background scan. A full
+          // replace restarts it at line 0; an append keeps the lines already scanned.
+          await markTranscriptScanPending(
+            tx,
+            logResult.id,
+            sessionRowId,
+            ingest?.appendStartLine !== undefined,
+          );
         }
 
         // Step 3d — Tools/MCP tab (DD-7): a transcript or wrapper-records upload only marks the
@@ -849,6 +865,8 @@ export class LogsService {
         // A newly linked repository makes the tree's owner and monitored tools known (DD-7).
         if (linksInserted > 0) {
           await markTreeStale(tx, sessionRowId);
+          // ...and its repos decide the secret scan's team patterns and secret-file list.
+          await markTreeScanPending(tx, sessionRowId);
         }
 
         // Step 5b — Update max_upload_bytes on all repos linked to this artisyn log.
@@ -1087,6 +1105,7 @@ export class LogsService {
     if (superseded) return { status: 'superseded' };
     this.toolUsageRebuild.notify();
     this.logBodyGz.notify();
+    this.secretScan.notify();
     if (reextractQueued) this.sessionReextract.notify();
     return { status: 'ok' };
   }
@@ -1302,6 +1321,8 @@ export class LogsService {
                 ne(logsOtel.userId, targetUserId),
               ),
             );
+          // Secret audit: findings carry the session owner, so the transcripts are re-scanned.
+          await markSessionScanRestart(tx, sessionRowId);
         }
 
         return { status: 'ok' };
@@ -1312,6 +1333,7 @@ export class LogsService {
     if (result.status === 'ok') {
       this.toolUsageRebuild.notify();
       this.logBodyGz.notify();
+      this.secretScan.notify();
     }
     return result;
   }
@@ -1417,6 +1439,10 @@ export class LogsService {
         userId: effectiveUserId,
       });
     }
+    // Secret audit: a written transcript body is scanned again from line 0 after commit.
+    if (wrote && isSecretScanLogType(logType)) {
+      await markTranscriptScanPending(tx, logId, sessionRowId, false);
+    }
 
     // Repo-link mechanics (artisyn logs only), targeting the fixed importing
     // user + current repo's repoUrl rather than extracting git.repo from body
@@ -1459,10 +1485,13 @@ export class LogsService {
       );
 
     if (repoRow) {
-      await tx
+      const linked = await tx
         .insert(logRepositories)
         .values({ logId, repoId: repoRow.id })
-        .onConflictDoNothing();
+        .onConflictDoNothing()
+        .returning({ repoId: logRepositories.repoId });
+      // A new repo link can change the secret scan's team patterns and secret-file list.
+      if (linked.length > 0) await markTreeScanPending(tx, sessionRowId);
     }
   }
 

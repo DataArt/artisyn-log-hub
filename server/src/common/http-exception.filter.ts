@@ -37,6 +37,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
     let error: string | undefined;
     let retryAfterSeconds: number | undefined;
     let conflicts: unknown[] | undefined;
+    let results: unknown[] | undefined;
     let field: string | undefined;
     let code: string | undefined;
     // The thrower logs these answers itself as one count per window (FR-29 failed-key 429s).
@@ -72,6 +73,10 @@ export class HttpExceptionFilter implements ExceptionFilter {
         // Zip import 409: the per-session conflict list travels in the body.
         if (Array.isArray(resp['conflicts'])) {
           conflicts = resp['conflicts'];
+        }
+        // Team secret pattern 400: the per-example check results (masks only) travel too.
+        if (Array.isArray(resp['results'])) {
+          results = resp['results'];
         }
         // Field-level validation errors (tool-monitoring config PUT): the offending field
         // (`tools[2].name`) and a machine-readable code travel in the body.
@@ -136,6 +141,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
       message,
       ...(error ? { error } : {}),
       ...(conflicts ? { conflicts } : {}),
+      ...(results ? { results } : {}),
       ...(field !== undefined ? { field } : {}),
       ...(code !== undefined ? { code } : {}),
     });

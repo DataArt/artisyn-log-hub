@@ -64,13 +64,10 @@ Below, `<base>` is the address people open, without a trailing slash, for exampl
 
 4. **The pool ID and region** are on the pool's overview page, for example `eu-west-1_AbCdEf123`
    in `eu-west-1`.
-5. **Where the email is.** Log Hub reads the email from the token claim `custom:user.mail`
-   (`COGNITO_EMAIL_CLAIM`). If your pool keeps the email in another attribute, note its claim
-   name (for example `custom:work_email`) for `COGNITO_EMAIL_CLAIM`. A plain pool whose users
-   have only the standard `email` attribute needs `COGNITO_EMAIL_FALLBACK=true`: then the
-   `email` claim is used when `COGNITO_EMAIL_CLAIM` is missing, and only when the token says
-   `email_verified=true`. Make sure no app client can write the attribute that holds the email
-   ([Security hardening](security-hardening.md) §12.6).
+5. **Where the email is.** Log Hub reads the email from the standard `email` claim and accepts
+   it only when the token says `email_verified=true`. If your pool keeps the email in another
+   attribute, note its claim name (for example `custom:work_email`) for `COGNITO_EMAIL_CLAIM`.
+   Make sure no app client can write the attribute that holds the email.
 
 **Or with the AWS CLI** — the same app client in one command (replace the placeholders; the
 answer holds `ClientId` and `ClientSecret`):
@@ -125,7 +122,7 @@ ADMIN_CONTACT_EMAIL=you@example.com
 #ALLOWED_EMAIL_DOMAINS=example.com
 # The federated provider name: people go straight to it, and the button says "Sign in with <name>".
 #COGNITO_IDENTITY_PROVIDER=<provider name>
-# The token claim that holds the email (default custom:user.mail, then email).
+# The token claim that holds the email (default: the verified standard `email` claim).
 #COGNITO_EMAIL_CLAIM=custom:work_email
 ```
 
