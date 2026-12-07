@@ -25,6 +25,7 @@ import { SecretAuditService } from './secret-audit.service';
 import type {
   KeyFilesResponse,
   OkMarkRow,
+  RepoSecretPatternsResponse,
   SecretFilesResponse,
   SecretReportResponse,
   SessionSecretsResponse,
@@ -33,7 +34,8 @@ import type {
   TeamSecretPatternsResponse,
 } from './secret-audit.types';
 import { SecretPatternOwnerGuard } from './secret-pattern-owner.guard';
-import { SecretTeamService } from './secret-team.service';
+import { SecretRepoPatternsService } from './secret-repo-patterns.service';
+import { SecretTeamService, testSecretPattern } from './secret-team.service';
 
 type TeamRow = typeof teams.$inferSelect;
 
@@ -55,6 +57,7 @@ export class SecretRepoController {
   constructor(
     private readonly repositoriesService: RepositoriesService,
     private readonly secretAudit: SecretAuditService,
+    private readonly repoPatterns: SecretRepoPatternsService,
   ) {}
 
   @Get(':repoId/secrets/report')
@@ -185,6 +188,74 @@ export class SecretRepoController {
     const user = req.user as AuthUser;
     const repo = await this.repositoriesService.assertRepoAccess(user, repoId);
     await this.secretAudit.deleteSecretFiles(repo);
+  }
+
+  // --- repository secret patterns (2026-12-08 secret-settings-layout) ---
+  // GET: anyone with repository access (team members read-only); writes: the owner only.
+  // `secret-patterns/test` is declared before `:patternId`.
+
+  @Get(':repoId/secret-patterns')
+  async listRepoPatterns(
+    @Req() req: Request,
+    @Param('repoId', ParseIntPipe) repoId: number,
+    @Query('teamId', new ParseIntPipe({ optional: true })) teamId?: number,
+  ): Promise<RepoSecretPatternsResponse> {
+    checkTeamId(teamId);
+    const user = req.user as AuthUser;
+    const repo = await this.repositoriesService.assertRepoAccess(
+      user,
+      repoId,
+      teamId,
+    );
+    return this.repoPatterns.list(user.id, repo);
+  }
+
+  @Post(':repoId/secret-patterns/test')
+  @HttpCode(200)
+  async testRepoPattern(
+    @Req() req: Request,
+    @Param('repoId', ParseIntPipe) repoId: number,
+    @Body() body: unknown,
+  ): Promise<TeamPatternTestResponse> {
+    const user = req.user as AuthUser;
+    await this.repositoriesService.assertRepoAccess(user, repoId);
+    return testSecretPattern(body);
+  }
+
+  @Post(':repoId/secret-patterns')
+  @HttpCode(201)
+  async createRepoPattern(
+    @Req() req: Request,
+    @Param('repoId', ParseIntPipe) repoId: number,
+    @Body() body: unknown,
+  ): Promise<{ id: number }> {
+    const user = req.user as AuthUser;
+    const repo = await this.repositoriesService.assertRepoAccess(user, repoId);
+    return this.repoPatterns.create(repo, body);
+  }
+
+  @Put(':repoId/secret-patterns/:patternId')
+  async updateRepoPattern(
+    @Req() req: Request,
+    @Param('repoId', ParseIntPipe) repoId: number,
+    @Param('patternId', ParseIntPipe) patternId: number,
+    @Body() body: unknown,
+  ): Promise<{ id: number }> {
+    const user = req.user as AuthUser;
+    const repo = await this.repositoriesService.assertRepoAccess(user, repoId);
+    return this.repoPatterns.update(repo, patternId, body);
+  }
+
+  @Delete(':repoId/secret-patterns/:patternId')
+  @HttpCode(204)
+  async deleteRepoPattern(
+    @Req() req: Request,
+    @Param('repoId', ParseIntPipe) repoId: number,
+    @Param('patternId', ParseIntPipe) patternId: number,
+  ): Promise<void> {
+    const user = req.user as AuthUser;
+    const repo = await this.repositoriesService.assertRepoAccess(user, repoId);
+    await this.repoPatterns.remove(repo, patternId);
   }
 }
 

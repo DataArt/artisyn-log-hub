@@ -32,6 +32,13 @@ const TeamSecretPatternsSection = lazy(() =>
   })),
 );
 
+// Team › Secrets: aggregates over every team repository (2026-12-08 secret-settings-layout).
+const TeamSecretAggregates = lazy(() =>
+  import('../repository/repository-tabs-lazy-group').then((m) => ({
+    default: m.TeamSecretAggregates,
+  })),
+);
+
 type Tab = TeamTab;
 
 const DEFAULT_TEAM_TAB: Tab = 'members';
@@ -197,6 +204,16 @@ export function TeamDetailPage() {
             <Suspense fallback={<LazyFallback />}>
               <SpendTab scope={{ teamId }} />
             </Suspense>
+          )}
+        </PageTabsContent>
+
+        <PageTabsContent value="secrets">
+          {tab === 'secrets' && (
+            <div className="max-w-5xl" data-testid="team-secrets-tab">
+              <Suspense fallback={<LazyFallback />}>
+                <TeamSecretAggregates team={team} />
+              </Suspense>
+            </div>
           )}
         </PageTabsContent>
 

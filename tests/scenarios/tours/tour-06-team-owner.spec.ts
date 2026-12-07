@@ -65,7 +65,7 @@ test('@TOUR-06 team owner: teams tour @mode-a', async ({ stand, api, db, users, 
     },
     check: () => expectTabsOnScreen(page, 'team', registryTabIds(walker, 'team')),
   });
-  for (const id of ['repositories', 'invitations', 'otel', 'spend', 'settings']) {
+  for (const id of ['repositories', 'invitations', 'otel', 'spend', 'secrets', 'settings']) {
     await walker.screen(page, `team.${id}`, {
       go: async () => {
         await page.getByTestId(`tab-team-${id}`).click();

@@ -23,6 +23,7 @@ import {
   isoOrNull,
   reportTiles,
   secretIdOfFingerprint,
+  sessionTitleOf,
   toOccurrence,
   type FindingRow,
 } from './secret-audit-rows';
@@ -643,6 +644,7 @@ export class SecretAuditService {
       patterns: files.patterns,
       source: files.source,
       visibility: await loadRepoExposure(this.db, repo.userId, repo.repoUrl),
+      canEdit: repo.userId === userId,
     };
     if (files.fromSessionId !== undefined) {
       out.fromSessionId = files.fromSessionId;
@@ -661,7 +663,7 @@ export class SecretAuditService {
         | undefined;
       if (label) {
         out.fromSession = {
-          title: label.first_prompt,
+          title: sessionTitleOf(label.first_prompt),
           branch: label.git_branch,
           startedAt: isoOrNull(label.start_time),
           subAgent: false,

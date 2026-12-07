@@ -12,6 +12,7 @@ import {
   SecretScanAdminController,
   SecretScanAdminService,
 } from './secret-scan-admin';
+import { SecretRepoPatternsService } from './secret-repo-patterns.service';
 import { SecretTeamService } from './secret-team.service';
 
 /**
@@ -31,6 +32,7 @@ import { SecretTeamService } from './secret-team.service';
     SecretAuditService,
     SecretScanAdminService,
     SecretTeamService,
+    SecretRepoPatternsService,
     TeamAccessGuard,
     SecretPatternOwnerGuard,
   ],

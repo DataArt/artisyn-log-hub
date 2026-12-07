@@ -11,6 +11,7 @@ import type {
   SecretReportSecret,
 } from './secret-audit.types';
 import { SECRET_ID_LENGTH } from './secret-mask';
+import { redactCommand } from './transcript-fields';
 import type { SecretValueContext } from './secret-types';
 import { keyFileLevel, type RepoExposure } from './repo-visibility';
 
@@ -53,10 +54,21 @@ export interface FindingRow {
   ok_elsewhere?: string | null;
 }
 
+/**
+ * A session title (its first prompt) for a secret audit answer: long high-entropy tokens and
+ * every value the synchronous detectors find are replaced, since a first prompt can carry the very
+ * secret the finding is about (AC-5: no value in any secret API answer).
+ */
+export function sessionTitleOf(
+  title: string | null | undefined,
+): string | null {
+  return title == null ? null : redactCommand(title);
+}
+
 /** The session label of a finding row (`SessionLabel`). */
 export function sessionLabelOf(r: FindingRow): SessionLabel {
   return {
-    title: r.session_title ?? null,
+    title: sessionTitleOf(r.session_title),
     branch: r.session_branch ?? null,
     startedAt: isoOrNull(r.session_start),
     subAgent: r.sub_agent === true,

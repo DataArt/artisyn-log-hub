@@ -1080,6 +1080,16 @@
         "3dd07438fff850e38e6cf8a1a1796cf48e83cd68ec4fee277af08fbf976ec94d",
         "f71df177018f772f04114fbdfa08294f5ff03625e2ae141eb126f7b5235c043a"
       ]
+    },
+    {
+      "idx": 107,
+      "tag": "0107_repo_secret_patterns",
+      "when": 1792627980000,
+      "sha256": "dd235907faf058bc44b341bf1c63ba13789f63e4c31634e8d3dbb9baa04b5137",
+      "acceptedHashes": [
+        "67c0f5dc5c59d591ea374587df91bafc43bda1873d26d68d7eb7c0a530f06fd1",
+        "dd235907faf058bc44b341bf1c63ba13789f63e4c31634e8d3dbb9baa04b5137"
+      ]
     }
   ]
 }

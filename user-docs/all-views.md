@@ -31,7 +31,7 @@ The tabs on the map:
 |---|---|
 | Team | Members, Repositories, Invitations, OTEL, **Spend**, Settings |
 | Repository | Sessions, Analytics, **Spend**, Reports, Tools/MCP, OKF, OTEL, **Secrets**, Settings |
-| Repository settings | Display, File Categories, Analysis, Monitored Tools, Session Attributes, **Secret files**, **Budgets**, Maintenance, Import/Export |
+| Repository settings | Display, File Categories, Analysis, Monitored Tools, Session Attributes, **Secrets**, **Budgets**, Maintenance, Import/Export |
 
 The team OTEL tab, and the repository tabs other than Sessions, Spend and Secrets of a
 restricted team, are listed only for those who may open them. **Spend**, **Secrets** and the

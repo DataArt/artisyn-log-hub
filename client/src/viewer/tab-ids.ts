@@ -113,6 +113,9 @@ export const TEAM_TABS = [
   'otel',
   // Team spend against budgets; visible to every member (DD-16).
   'spend',
+  // Secret audit of the team: aggregates over all team repositories (transparent teams; a
+  // privacy note in restricted ones). Visible to every member.
+  'secrets',
   // Team settings: Secret patterns for every member (read-only unless owner), and the Budgets
   // section only for callers passing the analytics rule.
   'settings',
@@ -645,10 +648,19 @@ export const TAB_REGISTRY: readonly TabRow[] = [
   {
     scope: 'settings',
     id: 'secret-files',
-    label: 'Secret files',
+    label: 'Secrets',
     description:
-      'Files whose read is reported as a secret file read; defaults to permissions.deny rules.',
-    synonyms: ['secrets', 'deny', 'env', 'credentials'],
+      "Repository visibility, files Claude must not read, this repository's key formats and the team ones that also apply.",
+    synonyms: [
+      'secrets',
+      'deny',
+      'env',
+      'credentials',
+      'secret files',
+      'secret patterns',
+      'regex',
+      'visibility',
+    ],
   },
   {
     scope: 'settings',
@@ -710,6 +722,14 @@ export const TAB_REGISTRY: readonly TabRow[] = [
     description:
       'Team spend against the budget, forecast, burn rate and what the cost went on.',
     synonyms: ['budget', 'spend', 'forecast', 'burn rate', 'limit'],
+  },
+  {
+    scope: 'team',
+    id: 'secrets',
+    label: 'Secrets',
+    description:
+      'Secret findings over every team repository: by rule and source, per person for the owner.',
+    synonyms: ['secrets', 'leaks', 'keys', 'tokens', 'credentials', 'audit'],
   },
   {
     scope: 'team',

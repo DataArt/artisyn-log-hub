@@ -382,6 +382,7 @@ export class SecretScanService implements OnModuleInit, OnModuleDestroy {
       fpKeyId: fpKey.keyId,
       teamVersions: config.teamVersions,
       secretFileGlobs: config.secretFileGlobs,
+      repoPatterns: config.repoPatterns,
     });
 
     let full = row.configKey !== configKey || row.linesScanned <= 0;
@@ -428,15 +429,17 @@ export class SecretScanService implements OnModuleInit, OnModuleDestroy {
     }
 
     const timedOut = new Set<number>();
+    const repoTimedOut = new Set<number>();
     const result = await scanTranscriptLines(
       lines,
       startIndex,
       full ? {} : row.openToolUses,
       {
         fpKey: fpKey.key,
-        teamPatterns: config.teamPatterns,
+        teamPatterns: [...config.teamPatterns, ...config.repoPatterns],
         secretFileGlobs: config.secretFileGlobs,
         onTeamPatternTimeout: (id) => timedOut.add(id),
+        onRepoPatternTimeout: (id) => repoTimedOut.add(id),
       },
       {
         logId: row.logId,
@@ -447,6 +450,7 @@ export class SecretScanService implements OnModuleInit, OnModuleDestroy {
     );
 
     const disabledTeams: number[] = [];
+    const disabledRepos: string[] = [];
     const written = await this.db.transaction(async (tx) => {
       const locked = await tx.execute(sql`
         SELECT log_id FROM secret_scan_state
@@ -504,9 +508,35 @@ export class SecretScanService implements OnModuleInit, OnModuleDestroy {
           disabledTeams.push(teamId);
         }
       }
+      // The same for a repository pattern: disabled, and its repository's transcripts re-scanned.
+      if (repoTimedOut.size > 0) {
+        const repos = (
+          await tx.execute(sql`
+            UPDATE repo_secret_patterns
+               SET disabled_reason = ${TEAM_PATTERN_TIME_LIMIT_REASON}, updated_at = now()
+             WHERE id = ANY(${`{${[...repoTimedOut].join(',')}}`}::int[])
+               AND disabled_reason IS NULL
+            RETURNING user_id, repo_url
+          `)
+        ).rows as { user_id: number | string; repo_url: string }[];
+        for (const r of repos) {
+          await invalidateRepoSecretFilesScan(
+            tx,
+            Number(r.user_id),
+            r.repo_url,
+          );
+          disabledRepos.push(r.repo_url);
+        }
+      }
       return true;
     });
     if (!written) return 'lost-lease';
+    if (disabledRepos.length > 0) {
+      this.logger.warn(
+        `${disabledRepos.length} repository secret pattern(s) hit the time limit and were disabled`,
+      );
+    }
+    if (disabledRepos.length > 0) this.rerunRequested = true;
     for (const teamId of disabledTeams) {
       this.logger.warn(
         `Team ${teamId}: a secret pattern hit the time limit and was disabled`,

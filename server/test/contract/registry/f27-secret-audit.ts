@@ -407,6 +407,14 @@ const SCAN_SETTLED: SettleSpec = {
 /** What the drain rewrites after a call marked transcripts pending. */
 const SCAN_TABLES = ['secret_scan_state', 'secret_findings'];
 
+/** `$1` user, `$2` repo URL: that repository's own patterns, as the list route returns them. */
+const REPO_PATTERNS_SQL = `
+  SELECT id, name, regex, severity, to_jsonb(examples_match) AS examples_match,
+         to_jsonb(examples_no_match) AS examples_no_match, disabled_reason, updated_at
+    FROM repo_secret_patterns
+   WHERE user_id = $1 AND repo_url = $2
+   ORDER BY id`;
+
 const VALID_PATTERN = {
   name: 'Dune key',
   regex: 'DUNE-[A-Z0-9]{10}',
@@ -887,6 +895,7 @@ export const f27SecretAudit: ContractFamily = {
         status: 200,
         bodyMatches: {
           source: 'deny-rules',
+          canEdit: true,
           fromSessionId: WORLD_V1.sessions.s04.sessionId,
           hookVersion: '2.20.0',
           visibility: {
@@ -914,6 +923,7 @@ export const f27SecretAudit: ContractFamily = {
           'fromSession',
           'hookVersion',
           'visibility',
+          'canEdit',
         ],
         strict: true,
       },
@@ -925,7 +935,10 @@ export const f27SecretAudit: ContractFamily = {
       actor: 'member',
       params: { repoId: '@R1.id' },
       query: { teamId: '@T1.id' },
-      expect: { status: 200, bodyMatches: { source: 'deny-rules' } },
+      expect: {
+        status: 200,
+        bodyMatches: { source: 'deny-rules', canEdit: false },
+      },
       read: {
         sql: `SELECT jsonb_path_query_array(body, '$.denyReadRules[*] ? (@.source == "project").rule')
                      AS patterns
@@ -939,6 +952,7 @@ export const f27SecretAudit: ContractFamily = {
           'fromSession',
           'hookVersion',
           'visibility',
+          'canEdit',
         ],
         strict: true,
       },
@@ -968,7 +982,13 @@ export const f27SecretAudit: ContractFamily = {
         args: ['@owner.id', RDESERT_URL],
         shape: 'object',
         fields: { patterns: { col: 'patterns', as: 'json' } },
-        ignore: ['source', 'hookVersion', 'visibility', 'fromSession'],
+        ignore: [
+          'source',
+          'hookVersion',
+          'visibility',
+          'fromSession',
+          'canEdit',
+        ],
         strict: true,
       },
     },
@@ -1538,6 +1558,188 @@ export const f27SecretAudit: ContractFamily = {
       route: 'DELETE /api/v1/teams/:teamId/secret-patterns/:patternId',
       actor: 'member',
       params: { teamId: '@T1.id', patternId: '@patternActive.id' },
+      expect: { status: 404 },
+    },
+
+    // --- repository patterns (2026-12-08 secret-settings-layout) ---
+    {
+      // The owner's own pattern on Rdesert; no team holds Rdesert, so no team patterns apply.
+      id: 'F27-repo-patterns-list',
+      route: 'GET /api/v1/repositories/:repoId/secret-patterns',
+      actor: 'owner',
+      params: { repoId: '@Rdesert.id' },
+      expect: { status: 200, bodyMatches: { canEdit: true } },
+      read: {
+        sql: REPO_PATTERNS_SQL,
+        args: ['@owner.id', RDESERT_URL],
+        path: 'patterns',
+        shape: 'array',
+        fields: {
+          id: { col: 'id', as: 'number' },
+          name: 'name',
+          regex: 'regex',
+          severity: 'severity',
+          examplesMatch: { col: 'examples_match', as: 'json' },
+          examplesNoMatch: { col: 'examples_no_match', as: 'json' },
+          disabledReason: 'disabled_reason',
+          updatedAt: { col: 'updated_at', as: 'iso' },
+        },
+        strict: true,
+      },
+    },
+    {
+      // R1 in T1: the owner has no R1 patterns; T1's two patterns apply (the owner is a member).
+      id: 'F27-repo-patterns-team-inherited',
+      route: 'GET /api/v1/repositories/:repoId/secret-patterns',
+      actor: 'member',
+      params: { repoId: '@R1.id' },
+      query: { teamId: '@T1.id' },
+      expect: { status: 200, bodyMatches: { canEdit: false, patterns: [] } },
+      read: {
+        sql: `SELECT p.team_id, t.name AS team_name, p.name, p.regex, p.severity,
+                     p.disabled_reason
+                FROM team_secret_patterns p JOIN teams t ON t.id = p.team_id
+               WHERE p.team_id = $1
+               ORDER BY p.id`,
+        args: ['@T1.id'],
+        path: 'teamPatterns',
+        shape: 'array',
+        fields: {
+          teamId: { col: 'team_id', as: 'number' },
+          teamName: 'team_name',
+          name: 'name',
+          regex: 'regex',
+          severity: 'severity',
+          disabledReason: 'disabled_reason',
+        },
+        strict: true,
+      },
+    },
+    {
+      id: 'F27-repo-patterns-outsider',
+      route: 'GET /api/v1/repositories/:repoId/secret-patterns',
+      actor: 'outsider',
+      params: { repoId: '@R1.id' },
+      expect: { status: 404 },
+    },
+    {
+      id: 'F27-repo-pattern-test',
+      route: 'POST /api/v1/repositories/:repoId/secret-patterns/test',
+      actor: 'owner',
+      params: { repoId: '@R1.id' },
+      body: VALID_PATTERN,
+      expect: { status: 200, bodyMatches: { ok: true } },
+      noDb: true,
+    },
+    {
+      // Without a team the member does not own R1.
+      id: 'F27-repo-pattern-test-member',
+      route: 'POST /api/v1/repositories/:repoId/secret-patterns/test',
+      actor: 'member',
+      params: { repoId: '@R1.id' },
+      body: VALID_PATTERN,
+      expect: { status: 404 },
+    },
+    {
+      // A pattern for R1; the owner's scanned R1 transcripts are re-scanned.
+      id: 'F27-repo-pattern-create',
+      route: 'POST /api/v1/repositories/:repoId/secret-patterns',
+      actor: 'owner',
+      params: { repoId: '@R1.id' },
+      body: VALID_PATTERN,
+      expect: { status: 201 },
+      settle: SCAN_SETTLED,
+      write: {
+        watch: ['repo_secret_patterns'],
+        derived: SCAN_TABLES,
+        delta: {
+          inserted: [
+            {
+              table: 'repo_secret_patterns',
+              where: `name = 'Dune key'`,
+              check: [
+                'id = $id',
+                'user_id = @owner.id',
+                `repo_url = '${R1_URL}'`,
+                `severity = 'high'`,
+                'disabled_reason IS NULL',
+              ],
+            },
+          ],
+        },
+      },
+    },
+    {
+      id: 'F27-repo-pattern-create-duplicate',
+      route: 'POST /api/v1/repositories/:repoId/secret-patterns',
+      actor: 'owner',
+      params: { repoId: '@Rdesert.id' },
+      body: { ...VALID_PATTERN, name: WORLD_V1_SECRETS.repoPattern.name },
+      expect: { status: 400, bodyMatches: { error: 'duplicate-name' } },
+    },
+    {
+      id: 'F27-repo-pattern-create-member',
+      route: 'POST /api/v1/repositories/:repoId/secret-patterns',
+      actor: 'member',
+      params: { repoId: '@R1.id' },
+      body: VALID_PATTERN,
+      expect: { status: 404 },
+    },
+    {
+      // Rdesert's sessions hold no scan state, so nothing is re-scanned.
+      id: 'F27-repo-pattern-update',
+      route: 'PUT /api/v1/repositories/:repoId/secret-patterns/:patternId',
+      actor: 'owner',
+      params: { repoId: '@Rdesert.id', patternId: '@repoPattern.id' },
+      body: {
+        name: WORLD_V1_SECRETS.repoPattern.name,
+        regex: 'SPX-[0-9]{8}',
+        severity: 'critical',
+        examplesMatch: ['permit SPX-20260120'],
+      },
+      expect: { status: 200, bodyMatches: { id: 1 } },
+      write: {
+        watch: ['repo_secret_patterns', 'secret_scan_state'],
+        delta: {
+          updated: [
+            {
+              table: 'repo_secret_patterns',
+              where: 'id = @repoPattern.id',
+              changed: { severity: 'critical' },
+              anyChange: ['updated_at'],
+            },
+          ],
+        },
+      },
+    },
+    {
+      id: 'F27-repo-pattern-update-unknown',
+      route: 'PUT /api/v1/repositories/:repoId/secret-patterns/:patternId',
+      actor: 'owner',
+      params: { repoId: '@R1.id', patternId: '@repoPattern.id' },
+      body: VALID_PATTERN,
+      expect: { status: 404 },
+    },
+    {
+      id: 'F27-repo-pattern-delete',
+      route: 'DELETE /api/v1/repositories/:repoId/secret-patterns/:patternId',
+      actor: 'owner',
+      params: { repoId: '@Rdesert.id', patternId: '@repoPattern.id' },
+      expect: { status: 204 },
+      write: {
+        watch: ['repo_secret_patterns', 'secret_scan_state'],
+        delta: {
+          deleted: [
+            { table: 'repo_secret_patterns', where: 'id = @repoPattern.id' },
+          ],
+        },
+      },
+    },
+    {
+      id: 'F27-repo-pattern-delete-member',
+      route: 'DELETE /api/v1/repositories/:repoId/secret-patterns/:patternId',
+      actor: 'member',
+      params: { repoId: '@Rdesert.id', patternId: '@repoPattern.id' },
       expect: { status: 404 },
     },
   ],

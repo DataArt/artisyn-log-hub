@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
-import { Loader2 } from 'lucide-react';
+import { Loader2, Users } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import {
   fetchSecretKeyFiles,
   fetchSecretOkMarks,
@@ -7,12 +8,12 @@ import {
   fetchTeams,
   isNoAccessError,
 } from '../../../api';
+import { routes } from '../../../hooks/useHashRoute';
 import { cn } from '../../../lib/cn';
 import { SecretFindingsView } from './SecretFindingsView';
 import { SecretKeyFileBanner } from './SecretKeyFileBanner';
 import { SecretKeyFilesView } from './SecretKeyFilesView';
 import { SecretMarkedOkView } from './SecretMarkedOkView';
-import { TeamSecretAggregates } from './TeamSecretAggregates';
 import {
   secretQueryKeys,
   useSecretSubTab,
@@ -35,11 +36,13 @@ function QueryState({ error }: { error: unknown }) {
 
 /**
  * Repository › Secrets (FR-13 – FR-16): the secret leak audit of the caller's own sessions of this
- * repository. Sub-tabs Findings / Marked OK / Key files in git live in the `stab` URL param. In a
- * team context the team aggregates (FR-14) come first.
+ * repository. Sub-tabs Findings / Marked OK / Key files in git live in the `stab` URL param. It
+ * shows only this repository in every context; the team aggregates (FR-14) live on the team page's
+ * Secrets tab, which a team context links to (2026-12-08 secret-settings-layout).
  */
 export function RepoSecretsTab({ repoId, teamId }: Props) {
   const { subTab, setSubTab } = useSecretSubTab();
+  const navigate = useNavigate();
   const ok = useSecretOkActions(repoId, teamId);
 
   const report = useQuery({
@@ -119,11 +122,30 @@ export function RepoSecretsTab({ repoId, teamId }: Props) {
             {scan.pendingSessions > 0 && ` · ${scan.pendingSessions} pending`}
           </span>
         ) : null}
+        <span
+          className="flex items-center gap-2 text-xs text-muted-foreground"
+          data-testid="secrets-repo-scope"
+        >
+          This repository · your own sessions
+          {team && (
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 text-primary hover:underline"
+              data-testid="secrets-open-team"
+              onClick={() => {
+                void navigate(routes.team(team.id), {
+                  state: { teamTab: 'secrets' },
+                });
+              }}
+            >
+              <Users className="size-3" />
+              Team “{team.name}” totals
+            </button>
+          )}
+        </span>
       </div>
 
       <SecretKeyFileBanner data={kf} onOpen={() => setSubTab('key-files')} />
-
-      {team && <TeamSecretAggregates team={team} />}
 
       {subTab === 'findings' &&
         (report.isLoading ? (

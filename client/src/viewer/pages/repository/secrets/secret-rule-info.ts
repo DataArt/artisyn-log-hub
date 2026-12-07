@@ -14,10 +14,15 @@ export interface RuleInfo {
 
 const RULES: Record<string, RuleInfo> = catalog;
 
-/** The catalog entry of a rule id (`team.<id>` → `team`), or a plain fallback. */
+/** The catalog entry of a rule id (`team.<id>` → `team`, `repo.<id>` → `repo`), or a fallback. */
 export function ruleInfo(ruleId: string): RuleInfo {
   const hit =
-    RULES[ruleId] ?? (ruleId.startsWith('team.') ? RULES['team'] : undefined);
+    RULES[ruleId] ??
+    (ruleId.startsWith('team.')
+      ? RULES['team']
+      : ruleId.startsWith('repo.')
+        ? RULES['repo']
+        : undefined);
   if (hit) return hit;
   return {
     title: `A value matching rule ${ruleId}`,

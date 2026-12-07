@@ -367,6 +367,11 @@ matches per call. On a timeout the pattern yields nothing for this call and
 becomes a candidate with rule `team.<id>`, category `team`, rank 2, the pattern's own severity and
 `teamPatternId`, and then goes through the filters and the merge like any other candidate.
 
+**Repository patterns** (2026-12-08 secret-settings-layout) are passed in the same `teamPatterns`
+list with `scope: 'repo'`: the same save check, runner and time limit, but the candidate's rule is
+`repo.<id>`, it carries no `teamPatternId`, and a timeout calls `onRepoPatternTimeout(id)`. Row:
+SD-341.
+
 ### 9. Secret-file list (FR-12)
 
 A file read (`out-of:file-read` or `file-read`) with no kept value whose `filePath` matches one of

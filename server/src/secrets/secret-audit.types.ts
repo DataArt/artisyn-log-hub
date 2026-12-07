@@ -178,6 +178,32 @@ export interface SecretFilesResponse {
   hookVersion?: string;
   /** The repository's visibility: manual setting, probe answer and its reason. */
   visibility: RepoExposure;
+  /**
+   * The caller owns this repository row, so the owner-only PUT / DELETE routes accept it — in the
+   * personal view and in a team view alike (2026-12-08 secret-settings-layout).
+   */
+  canEdit: boolean;
+}
+
+/** One repository secret pattern (2026-12-08 secret-settings-layout); same shape as a team one. */
+export type RepoSecretPatternRow = TeamSecretPatternRow;
+
+/** A team pattern that also applies to the repository (read-only here). */
+export interface InheritedTeamPatternRow {
+  teamId: number;
+  teamName: string;
+  name: string;
+  regex: string;
+  severity: string;
+  disabledReason: string | null;
+}
+
+export interface RepoSecretPatternsResponse {
+  /** The caller owns the repository row: the write routes accept it. */
+  canEdit: boolean;
+  patterns: RepoSecretPatternRow[];
+  /** Enabled and disabled patterns of the teams that hold this repository URL and its owner. */
+  teamPatterns: InheritedTeamPatternRow[];
 }
 
 export interface SessionSecretFinding extends SecretOccurrence {
