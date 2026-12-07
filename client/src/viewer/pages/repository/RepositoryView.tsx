@@ -41,6 +41,12 @@ const SpendTab = lazy(() =>
     default: m.SpendTab,
   })),
 );
+// The Secrets tab: every member sees it, always about their own sessions only (FR-13).
+const RepoSecretsTab = lazy(() =>
+  import('./repository-tabs-lazy-group').then((m) => ({
+    default: m.RepoSecretsTab,
+  })),
+);
 
 function getHttpStatusCode(error: unknown): number | null {
   if (error && typeof error === 'object' && 'statusCode' in error) {
@@ -344,10 +350,13 @@ export function RepositoryView() {
   /**
    * `mainTab` is URL state, so a hand-typed `?tab=settings` would otherwise render
    * a panel whose trigger is not on screen. Fall back to Sessions — Sessions and Spend are the
-   * tabs every caller keeps (Spend: DD-16).
+   * tabs every caller keeps (Spend: DD-16), as is Secrets (own sessions only).
    */
   const visibleMainTab: MainTab =
-    canSeeTeamWideTabs || mainTab === 'sessions' || mainTab === 'spend'
+    canSeeTeamWideTabs ||
+    mainTab === 'sessions' ||
+    mainTab === 'spend' ||
+    mainTab === 'secrets'
       ? mainTab
       : 'sessions';
 
@@ -458,6 +467,15 @@ export function RepositoryView() {
               <SpendTab
                 scope={teamId !== undefined ? { repoId, teamId } : { repoId }}
               />
+            </Suspense>
+          )}
+        </PageTabsContent>
+
+        {/* Outside the team-wide wrapper too: it shows only the caller's own findings. */}
+        <PageTabsContent value="secrets" className="flex-1 min-h-0">
+          {visibleMainTab === 'secrets' && (
+            <Suspense fallback={<LazyFallback />}>
+              <RepoSecretsTab repoId={repoId} teamId={teamId} />
             </Suspense>
           )}
         </PageTabsContent>

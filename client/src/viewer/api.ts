@@ -118,6 +118,19 @@ import type {
   ExportScopeSummary,
   ImportUploadSummary,
 } from '../models/export-import';
+import type {
+  SecretFilesResponse,
+  SecretKeyFilesResponse,
+  SecretOkMarkInput,
+  SecretOkMarkRow,
+  SecretReportResponse,
+  SessionSecretsResponse,
+  TeamPatternExampleResult,
+  TeamPatternTestResponse,
+  TeamSecretAggregatesResponse,
+  TeamSecretPatternInput,
+  TeamSecretPatternsResponse,
+} from '../models/secrets';
 import {
   tagFiltersToParams,
   tagGroupLabel,
@@ -3130,4 +3143,204 @@ export async function markBudgetNoticesRead(
   });
   if (!res.ok) throw await readApiError(res);
   return res.json() as Promise<{ unreadCount: number }>;
+}
+
+// ---------------------------------------------------------------------------
+// Secret audit (KB `secret-audit.md` › API)
+// ---------------------------------------------------------------------------
+
+function repoSecretsUrl(repoId: number, path: string, teamId?: number) {
+  const qs = teamQuery(teamId).toString();
+  const base = `/api/v1/repositories/${repoId}/${path}`;
+  return qs ? `${base}?${qs}` : base;
+}
+
+async function getJson<T>(url: string): Promise<T> {
+  const res = await apiFetch(url);
+  if (!res.ok) throw await readApiError(res);
+  return res.json() as Promise<T>;
+}
+
+/** The repository audit report: the caller's own findings, grouped per secret. */
+export function fetchSecretReport(
+  repoId: number,
+  teamId?: number,
+): Promise<SecretReportResponse> {
+  return getJson(repoSecretsUrl(repoId, 'secrets/report', teamId));
+}
+
+/** Key-looking files seen staged / changed in git in the caller's sessions. */
+export function fetchSecretKeyFiles(
+  repoId: number,
+  teamId?: number,
+): Promise<SecretKeyFilesResponse> {
+  return getJson(repoSecretsUrl(repoId, 'secrets/key-files', teamId));
+}
+
+/** The caller's OK marks that cover findings of this repository. */
+export function fetchSecretOkMarks(
+  repoId: number,
+  teamId?: number,
+): Promise<SecretOkMarkRow[]> {
+  return getJson(repoSecretsUrl(repoId, 'secrets/ok-marks', teamId));
+}
+
+export async function addSecretOkMark(
+  repoId: number,
+  body: SecretOkMarkInput,
+  teamId?: number,
+): Promise<{ id: number }> {
+  const res = await apiFetch(
+    repoSecretsUrl(repoId, 'secrets/ok-marks', teamId),
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+  );
+  if (!res.ok) throw await readApiError(res);
+  return res.json() as Promise<{ id: number }>;
+}
+
+/** Undo of an OK mark. */
+export async function deleteSecretOkMark(
+  repoId: number,
+  markId: number,
+  teamId?: number,
+): Promise<void> {
+  const res = await apiFetch(
+    repoSecretsUrl(repoId, `secrets/ok-marks/${markId}`, teamId),
+    { method: 'DELETE' },
+  );
+  if (!res.ok) throw await readApiError(res);
+}
+
+/** The repository's secret-file list: custom, or the default from deny rules. */
+export function fetchSecretFiles(
+  repoId: number,
+  teamId?: number,
+): Promise<SecretFilesResponse> {
+  return getJson(repoSecretsUrl(repoId, 'secret-files', teamId));
+}
+
+/** Saves an explicit secret-file list (the repo owner only, like the repo Settings PUT). */
+export async function saveSecretFiles(
+  repoId: number,
+  patterns: string[],
+): Promise<SecretFilesResponse> {
+  const res = await apiFetch(repoSecretsUrl(repoId, 'secret-files'), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ patterns }),
+  });
+  if (!res.ok) throw await readApiError(res);
+  return res.json() as Promise<SecretFilesResponse>;
+}
+
+/** Drops the explicit list: back to the default from deny rules. */
+export async function resetSecretFiles(repoId: number): Promise<void> {
+  const res = await apiFetch(repoSecretsUrl(repoId, 'secret-files'), {
+    method: 'DELETE',
+  });
+  if (!res.ok) throw await readApiError(res);
+}
+
+/** The findings of one session tree (the session owner only; 404 for anyone else). */
+export function fetchSessionSecrets(
+  sessionId: string,
+): Promise<SessionSecretsResponse> {
+  return getJson(`/api/v1/sessions/${encodeURIComponent(sessionId)}/secrets`);
+}
+
+/** Team aggregates: current members of a `transparent` team; `perPerson` for the owner. */
+export function fetchTeamSecretAggregates(
+  teamId: number,
+): Promise<TeamSecretAggregatesResponse> {
+  return getJson(`/api/v1/teams/${teamId}/secrets/aggregates`);
+}
+
+/** The team's secret patterns (every member reads them). */
+export function fetchTeamSecretPatterns(
+  teamId: number,
+): Promise<TeamSecretPatternsResponse> {
+  return getJson(`/api/v1/teams/${teamId}/secret-patterns`);
+}
+
+/** A pattern save rejected by the safety check or a failing example (400 with `results`). */
+export class SecretPatternRejectedError extends ApiError {
+  results: TeamPatternExampleResult[];
+  constructor(
+    statusCode: number,
+    body: {
+      message?: string;
+      error?: string;
+      results?: TeamPatternExampleResult[];
+    },
+  ) {
+    super(statusCode, body.message ?? '', body.error);
+    this.results = Array.isArray(body.results) ? body.results : [];
+  }
+}
+
+async function sendTeamPattern<T>(url: string, method: string, body: unknown) {
+  const res = await apiFetch(url, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as {
+      message?: string;
+      error?: string;
+      results?: TeamPatternExampleResult[];
+    };
+    throw new SecretPatternRejectedError(res.status, err);
+  }
+  return res.json() as Promise<T>;
+}
+
+/** Dry run of a pattern: the safety check and every example, masks only. */
+export function testTeamSecretPattern(
+  teamId: number,
+  input: TeamSecretPatternInput,
+): Promise<TeamPatternTestResponse> {
+  return sendTeamPattern(
+    `/api/v1/teams/${teamId}/secret-patterns/test`,
+    'POST',
+    input,
+  );
+}
+
+export function createTeamSecretPattern(
+  teamId: number,
+  input: TeamSecretPatternInput,
+): Promise<{ id: number; version: number }> {
+  return sendTeamPattern(
+    `/api/v1/teams/${teamId}/secret-patterns`,
+    'POST',
+    input,
+  );
+}
+
+export function updateTeamSecretPattern(
+  teamId: number,
+  patternId: number,
+  input: TeamSecretPatternInput,
+): Promise<{ id: number; version: number }> {
+  return sendTeamPattern(
+    `/api/v1/teams/${teamId}/secret-patterns/${patternId}`,
+    'PUT',
+    input,
+  );
+}
+
+export async function deleteTeamSecretPattern(
+  teamId: number,
+  patternId: number,
+): Promise<void> {
+  const res = await apiFetch(
+    `/api/v1/teams/${teamId}/secret-patterns/${patternId}`,
+    { method: 'DELETE' },
+  );
+  if (!res.ok) throw await readApiError(res);
 }

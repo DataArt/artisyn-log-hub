@@ -52,6 +52,11 @@ export const SessionBashTab = lazy(() =>
   loadTabs().then((m) => ({ default: m.SessionBashTab })),
 );
 
+// The owner's secret findings of this session (its query is shared with the tab bar).
+export const SessionSecretsTab = lazy(() =>
+  loadTabs().then((m) => ({ default: m.SessionSecretsTab })),
+);
+
 // The Session Map builds its own model from the session's log parts.
 export const SessionMapTab = lazy(() =>
   loadTabs().then((m) => ({ default: m.SessionMapTab })),

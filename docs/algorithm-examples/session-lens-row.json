@@ -143,6 +143,91 @@
     "note": "Rule 3: the chart timeline is visible and not in the Harness row, so extra = timeline. Rule 4: it leaves rest, so cost-context in More keeps the other charts and otel."
   },
   {
+    "id": "LR-11",
+    "input": {"lensRow": {"lens": "cost", "active": "summary", "visible": ["summary", "info", "usage", "logs", "bash", "raw-logs", "dashboard", "context-growth", "context-usage", "agent-tree", "timeline", "tool-heatmap", "call-tree", "sysctx", "harness-usage", "otel", "change-surface", "tools", "okf", "secrets"], "secrets": "open"}},
+    "expected": {
+      "row": ["summary", "secrets", "usage", "call-tree", "context-growth", "dashboard", "otel"],
+      "extra": null,
+      "more": [
+        {"group": "overview", "tabs": ["info"]},
+        {"group": "transcript", "tabs": ["logs", "bash", "raw-logs"]},
+        {"group": "cost-context", "tabs": ["context-usage", "agent-tree", "timeline", "tool-heatmap", "sysctx", "harness-usage"]},
+        {"group": "effects", "tabs": ["change-surface", "tools", "okf"]}
+      ]
+    },
+    "note": "The session owner (Raw Logs and Secrets visible), no advisor result, open findings. Rule 2a: secrets goes right after summary, before the lens's own tabs, although it is last in registry order; it is not in More under effects."
+  },
+  {
+    "id": "LR-12",
+    "input": {"lensRow": {"lens": "cost", "active": "summary", "visible": ["summary", "info", "usage", "logs", "bash", "raw-logs", "dashboard", "context-growth", "context-usage", "agent-tree", "timeline", "tool-heatmap", "call-tree", "sysctx", "harness-usage", "otel", "change-surface", "tools", "okf", "secrets"], "secrets": "clean"}},
+    "expected": {
+      "row": ["summary", "usage", "call-tree", "context-growth", "dashboard", "otel", "secrets"],
+      "extra": null,
+      "more": [
+        {"group": "overview", "tabs": ["info"]},
+        {"group": "transcript", "tabs": ["logs", "bash", "raw-logs"]},
+        {"group": "cost-context", "tabs": ["context-usage", "agent-tree", "timeline", "tool-heatmap", "sysctx", "harness-usage"]},
+        {"group": "effects", "tabs": ["change-surface", "tools", "okf"]}
+      ]
+    },
+    "note": "As LR-11 but no open finding (clean). Rule 2a: secrets is the last tab of the row; More is unchanged."
+  },
+  {
+    "id": "LR-13",
+    "input": {"lensRow": {"lens": "harness", "active": "sysctx", "visible": ["summary", "info", "usage", "logs", "bash", "raw-logs", "dashboard", "context-growth", "context-usage", "agent-tree", "timeline", "tool-heatmap", "call-tree", "sysctx", "harness-usage", "otel", "change-surface", "tools", "okf", "secrets"], "secrets": "pending"}},
+    "expected": {
+      "row": ["sysctx", "context-usage", "harness-usage", "okf", "info", "secrets"],
+      "extra": null,
+      "more": [
+        {"group": "overview", "tabs": ["summary", "usage"]},
+        {"group": "transcript", "tabs": ["logs", "bash", "raw-logs"]},
+        {"group": "cost-context", "tabs": ["dashboard", "context-growth", "agent-tree", "timeline", "tool-heatmap", "call-tree", "otel"]},
+        {"group": "effects", "tabs": ["change-surface", "tools"]}
+      ]
+    },
+    "note": "Not scanned yet (pending). Rule 2a: secrets is last in the Harness row, as for clean."
+  },
+  {
+    "id": "LR-14",
+    "input": {"lensRow": {"lens": "harness", "active": "secrets", "visible": ["summary", "info", "usage", "logs", "bash", "raw-logs", "dashboard", "context-growth", "context-usage", "agent-tree", "timeline", "tool-heatmap", "call-tree", "sysctx", "harness-usage", "otel", "change-surface", "tools", "okf", "secrets"], "secrets": "open"}},
+    "expected": {
+      "row": ["secrets", "sysctx", "context-usage", "harness-usage", "okf", "info"],
+      "extra": null,
+      "more": [
+        {"group": "overview", "tabs": ["summary", "usage"]},
+        {"group": "transcript", "tabs": ["logs", "bash", "raw-logs"]},
+        {"group": "cost-context", "tabs": ["dashboard", "context-growth", "agent-tree", "timeline", "tool-heatmap", "call-tree", "otel"]},
+        {"group": "effects", "tabs": ["change-surface", "tools"]}
+      ]
+    },
+    "note": "Open findings under a lens with no summary in its row. Rule 2a: secrets comes first. The active tab secrets is in row, so extra = null (rule 3)."
+  },
+  {
+    "id": "LR-15",
+    "input": {"lensRow": {"lens": "cost", "active": "summary", "visible": ["summary", "info", "usage", "logs", "bash", "dashboard", "context-growth", "context-usage", "agent-tree", "timeline", "tool-heatmap", "call-tree", "sysctx", "harness-usage", "otel", "change-surface", "tools", "okf"], "secrets": "open"}},
+    "expected": {
+      "row": ["summary", "usage", "call-tree", "context-growth", "dashboard", "otel"],
+      "extra": null,
+      "more": [
+        {"group": "overview", "tabs": ["info"]},
+        {"group": "transcript", "tabs": ["logs", "bash"]},
+        {"group": "cost-context", "tabs": ["context-usage", "agent-tree", "timeline", "tool-heatmap", "sysctx", "harness-usage"]},
+        {"group": "effects", "tabs": ["change-surface", "tools", "okf"]}
+      ]
+    },
+    "note": "A viewer who is not the session owner: Secrets (and Raw Logs) are not visible. Rule 2a does nothing even with placement open: secrets appears nowhere. Same result as LR-02."
+  },
+  {
+    "id": "LR-16",
+    "input": {"lensRow": {"lens": "all", "active": "logs", "visible": ["summary", "info", "usage", "logs", "bash", "raw-logs", "dashboard", "context-growth", "context-usage", "agent-tree", "timeline", "tool-heatmap", "call-tree", "sysctx", "harness-usage", "otel", "change-surface", "tools", "okf", "secrets"], "secrets": "open"}},
+    "expected": {
+      "row": ["summary", "secrets", "info", "usage", "logs", "bash", "raw-logs", "dashboard", "context-growth", "context-usage", "agent-tree", "timeline", "tool-heatmap", "call-tree", "sysctx", "harness-usage", "otel", "change-surface", "tools", "okf"],
+      "extra": null,
+      "more": []
+    },
+    "note": "The All tabs lens with open findings. Rules 1 and 2a: every visible tab is in row, and secrets moves from the end to right after summary."
+  },
+  {
     "id": "LD-01",
     "input": {"lensDefaultTab": {"lens": "cost", "visible": ["summary", "info", "usage", "logs", "bash", "dashboard", "call-tree", "sysctx", "harness-usage", "otel", "change-surface", "tools", "okf"]}},
     "expected": {"tab": "usage"},

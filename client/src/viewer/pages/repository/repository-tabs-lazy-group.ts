@@ -16,3 +16,8 @@ export { RepoOtelTab } from './otel/RepoOtelTab';
 export { LiveModal } from '../../live/LiveModal';
 // The Spend tab (2026-11-05 budgets-threshold-alerts, DD-16); also the team page's Spend tab.
 export { SpendTab } from '../spend/SpendTab';
+// The secret audit (2026-12-06 transcript-secret-audit): the repo Secrets tab, Settings › Secret
+// files and the team Settings › Secret patterns section.
+export { RepoSecretsTab } from './secrets/RepoSecretsTab';
+export { SecretFilesSettings } from './secrets/SecretFilesSettings';
+export { TeamSecretPatternsSection } from '../teams/secret-patterns/TeamSecretPatternsSection';

@@ -11,6 +11,7 @@ import { invalidateApiKeyCache } from '../cluster/api-key-cache-ipc';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
 import { deleteTeamRepo } from '../logs/budgets/budgets-cleanup';
+import { invalidateTeamSecretScan } from '../secrets/secret-scan-state.sql';
 import { clearSessionTombstones } from '../sessions/session-tombstone.service';
 import { PartCacheService } from '../logs/part-cache/part-cache.service';
 import {
@@ -167,7 +168,15 @@ export class AccountDeletionService {
           ),
         );
 
-      // (2) owned teams — `teams.owner_id` is ON DELETE RESTRICT.
+      // (2) owned teams — `teams.owner_id` is ON DELETE RESTRICT. Their secret patterns stop
+      //     applying, so the other members' transcripts are marked for a re-scan first.
+      const ownedTeams = await tx
+        .select({ id: teams.id })
+        .from(teams)
+        .where(eq(teams.ownerId, userId));
+      for (const team of ownedTeams) {
+        await invalidateTeamSecretScan(tx, team.id);
+      }
       await tx.delete(teams).where(eq(teams.ownerId, userId));
 
       // (3) team_repositories rows for urls nobody else owns (their team_repo_config

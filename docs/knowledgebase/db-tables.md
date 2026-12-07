@@ -5,7 +5,7 @@ description: "Core ER diagram and the cross-table rules the DDL cannot show: ses
 tags:
   - database
   - schema
-generated: { by: "ai:claude", at: "2026-11-25T18:00:00+04:00" }
+generated: { by: "ai:claude", at: "2026-12-07T01:30:00+04:00" }
 ---
 
 # Database Structure — current state
@@ -13,7 +13,7 @@ generated: { by: "ai:claude", at: "2026-11-25T18:00:00+04:00" }
 **Current columns, keys, indexes and per-table comments: [`db_state.sql`](db_state.sql)** (generated
 by `npm run db:state` after every migration from a freshly migrated database; every table and every
 non-obvious column carries a `COMMENT ON`, rendered there as a `-- ` line). The Drizzle mirror is
-`server/src/database/schema/index.ts` (57 tables); how it is wired and how to add a table:
+`server/src/database/schema/index.ts` (73 tables); how it is wired and how to add a table:
 [db-schema-code.md](db-schema-code.md).
 
 - **Indexes** are declared next to each table in `server/src/database/schema/index.ts`, except the
@@ -102,7 +102,8 @@ table stores the integer `sessions.id`.
 **Soft delete** (`deleted = true`, by the owner): `SessionsService.purgeSessionChildData` deletes
 the OTEL facts (state row first, so a running writer finishes), `session_stats`,
 `session_call_tokens`, `session_costs`, `user_favorite_sessions`, `session_file_stats`,
-`session_okf_access`, `session_okf_event`, `session_okf_pointer`, `session_tool_usage`, `session_tags`
+`session_okf_access`, `session_okf_event`, `session_okf_pointer`, `session_tool_usage`, `session_tags`,
+`secret_scan_state` (before `secret_findings`, so a running scan finds no row), `secret_findings`
 (explicitly — the kept `sessions` row means the FK cascade never fires), `logs` (cascading `log_repositories`),
 queued `upload_queue` rows, then clears the snapshot ids (and
 resets the OKF marker) and sweeps orphan `harness_snapshots` / `okf_snapshots`. The `sessions` row stays, so a re-upload of
@@ -650,3 +651,40 @@ those tables. Reads dedupe a pair stored under both sources (reported as `otel`)
 values of one key in a session) is derived at read time, never stored. Soft delete and the team
 cleanup delete the rows explicitly; hard delete cascades. Rules:
 [algorithms/otel-facts.md](algorithms/otel-facts.md) rule 13.
+
+## Secret audit
+
+Six tables (migration 0103) back the secret leak audit of `claude` / `claude-subagent`
+transcripts. None stores a secret value: findings hold a mask and an HMAC fingerprint keyed by the
+`server_secrets` row `secret_fp_key` (created on first use, not configurable; a DB backup carries it).
+
+- **`secret_scan_state`** — one row per scanned transcript (`log_id` PK). The **scan-state /
+  config-key pattern**: ingest marks the row `pending` in the ingest transaction (resetting
+  `lines_scanned = 0` on a full replace), and the background scan claims pending rows with
+  `FOR UPDATE SKIP LOCKED` and a `lease_until` lease (partial index `WHERE pending`). The scan
+  computes a `config_key` (rule set version, fingerprint key id, team pattern versions, secret-file
+  globs); a different key or `lines_scanned = 0` means a full re-scan (delete the transcript's
+  findings, insert new ones), otherwise only the body elements from `lines_scanned` on are scanned
+  (append). `scanned_body_rev` vs `logs.body_rev` catches every other body write path.
+  `open_tool_uses` carries unresolved tool calls between append scans. Invalidation (team pattern,
+  team membership, team repo, secret-file setting changes) is one `UPDATE … SET pending = true`.
+- **`secret_findings`** — **derived data**: rebuilt by the scan, never written by a user, and
+  **not exported** (session export/import does not carry findings; an imported session has no
+  state row and is scanned again). No `repo_id`: the repo comes from `log_repositories` at read
+  time, so a transcript linked to two repos shows in both and a repo merge needs nothing.
+  `occurrence_key` holds no secret-derived part, so it survives a re-scan and a key change.
+  `user_id` (session owner) has no FK; the session / log cascade removes the row.
+- **`secret_ok_marks`** — per user, never per session: a CHECK makes exactly one target match
+  `scope` (`finding` → `occurrence_key`, `secret` → `fingerprint` + `sources`, `file` →
+  `repo_url` + `file_path`). Open vs OK is computed at read time, so no write follows a re-scan.
+  User deletion cascades; a session delete leaves marks (they match nothing afterwards).
+- **`repo_secret_files`** — keyed by `(user_id, repo_url)`, the natural key of a `repositories`
+  row, so a repo merge keeps it; no row = the default from `denyReadRules` in the owner's harness
+  snapshots. Kept outside `repo_config` because a settings PUT replaces that jsonb whole.
+- **`team_secret_patterns`** / **`team_secret_pattern_versions`** — a team's regex patterns and a
+  one-row-per-team counter bumped on every change (a deleted pattern leaves no row to count; no
+  `teams` column changes). Team deletion cascades both; `secret_findings.team_pattern_id` goes
+  NULL when its pattern is deleted.
+
+Soft delete purges `secret_scan_state` and `secret_findings` explicitly (§ "Sessions, ownership
+and deletion"); hard delete cascades.

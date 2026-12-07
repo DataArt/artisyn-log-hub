@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { SESSION_GROUPS, type SessionTab } from '../../tab-ids';
 import { OverflowRow, type OverflowItem } from '../../ui/overflow-row';
-import { lensRow, type LensId } from './session-lenses';
+import { lensRow, type LensId, type SecretsPlacement } from './session-lenses';
 import type { VisibleSessionRow } from './session-tab-groups';
 import {
   SessionTabTrigger,
@@ -16,6 +16,8 @@ interface Props {
   /** The visible session rows, in registry order. */
   rows: readonly VisibleSessionRow[];
   decorations: SessionTabDecorations;
+  /** Where the owner-only Secrets tab sits (FR-17b); ignored when it is not visible. */
+  secretsPlacement: SecretsPlacement;
 }
 
 /**
@@ -31,11 +33,12 @@ export function SessionLensRow({
   onSessionTabChange,
   rows,
   decorations,
+  secretsPlacement,
 }: Props) {
   const visible = useMemo(() => rows.map((r) => r.tab), [rows]);
   const { row, extra, more } = useMemo(
-    () => lensRow(lens, sessionTab, visible),
-    [lens, sessionTab, visible],
+    () => lensRow(lens, sessionTab, visible, secretsPlacement),
+    [lens, sessionTab, visible, secretsPlacement],
   );
 
   const toItem = (tab: SessionTab, section?: string): OverflowItem[] => {
@@ -65,7 +68,7 @@ export function SessionLensRow({
   const extraRow =
     extra === null ? undefined : rows.find((r) => r.tab === extra);
 
-  const decorationKey = `${decorations.bashCount ?? ''}|${decorations.toolsFailure === true ? 1 : 0}`;
+  const decorationKey = `${decorations.bashCount ?? ''}|${decorations.toolsFailure === true ? 1 : 0}|${decorations.secretsOpen === true ? 1 : 0}|${secretsPlacement}`;
 
   return (
     <div className="flex min-w-0 flex-1 flex-col">

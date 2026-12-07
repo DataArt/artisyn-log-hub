@@ -1040,6 +1040,16 @@
         "15ad63565da6e5ce9e782a8d420a5f678a6f67fdbf9f59d2886afcf4ea91e861",
         "5c8b92ee2e7046224e773edfdd75500d6a0c1a1a8a1c5496cbff283343762412"
       ]
+    },
+    {
+      "idx": 103,
+      "tag": "0103_secret_audit",
+      "when": 1792627740000,
+      "sha256": "dff99db554b122cad4f66d7076e4d0e5e559ef65df4234aacf95201275a5f520",
+      "acceptedHashes": [
+        "dff99db554b122cad4f66d7076e4d0e5e559ef65df4234aacf95201275a5f520",
+        "f0ed4471378a9017f6dc91839ed940f4475785951039dca1749d8bb9b42db380"
+      ]
     }
   ]
 }

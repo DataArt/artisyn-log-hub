@@ -74,12 +74,18 @@
  * @property {HarnessSnapshotAgentEntry[]} agents
  * @property {HarnessSnapshotMcpServerEntry[]} mcpServers
  * @property {HarnessSnapshotSystemContext|null} systemContext
+ * @property {HarnessSnapshotDenyReadRule[]} [denyReadRules] - hook 3.6.0+; absent when no settings
+ *   file has a `Read(...)` deny rule (and on every older hook)
+ *
+ * @typedef {Object} HarnessSnapshotDenyReadRule
+ * @property {string} rule - the raw `Read(...)` entry of `permissions.deny`
+ * @property {'user'|'project'|'local'} source - which settings file it came from
  */
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { claudeConfigDir } = require('./claude-config-dir');
-const { buildSkillCatalog, parseFrontmatter } = require('./skill-catalog');
+const { buildSkillCatalog, parseFrontmatter, readSettingsObject, settingsFiles } = require('./skill-catalog');
 const { annotateGitStatus } = require('./harness-git-status');
 
 /** DD-16: bumped only on an incompatible change to the DD-1 body shape. */
@@ -325,6 +331,43 @@ function readMcpServersStatic(projectRoot, env) {
 }
 
 // ---------------------------------------------------------------------------
+// permissions.deny Read(...) rules (hook 3.6.0)
+// ---------------------------------------------------------------------------
+
+/** A `Read(<pattern>)` entry of `permissions.deny` — the bare `Read` (deny every read) has no pattern. */
+const DENY_READ_RULE_RE = /^Read\(.+\)$/s;
+
+/** Source order of the three settings files — also the order `computeSnapshotId` sorts by. */
+const DENY_SOURCE_ORDER = { user: 0, project: 1, local: 2 };
+
+/**
+ * The `Read(...)` entries of `permissions.deny` in the user, project and local settings files, in
+ * that order, each with the file it came from, de-duplicated per source (the same rule in two files
+ * is two entries). The raw entry text is kept as written. Fail-open: a missing or broken file, or a
+ * missing/malformed `permissions.deny`, adds nothing.
+ * @param {string} projectRoot
+ * @param {Record<string, string|undefined>} [env]
+ * @returns {HarnessSnapshotDenyReadRule[]}
+ */
+function readDenyReadRules(projectRoot, env) {
+  const out = [];
+  for (const { source, file } of settingsFiles(projectRoot, env)) {
+    const settings = readSettingsObject(file);
+    const permissions = settings && settings.permissions;
+    const deny = permissions && typeof permissions === 'object' && Array.isArray(permissions.deny)
+      ? permissions.deny
+      : [];
+    const seen = new Set();
+    for (const rule of deny) {
+      if (typeof rule !== 'string' || !DENY_READ_RULE_RE.test(rule) || seen.has(rule)) continue;
+      seen.add(rule);
+      out.push({ rule, source });
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // DD-2 snapshot id
 // ---------------------------------------------------------------------------
 
@@ -352,11 +395,15 @@ function cmpStr(a, b) {
  * (`connected`, `tools`) and `perToolDetailSupported`, so running the probe or getting a different
  * answer from it never changes the id.
  *
+ * `denyReadRules` (hook 3.6.0) joins the canon as a trailing `deny` key only when non-empty, so the
+ * id of a snapshot without deny rules is byte-for-byte the id an older hook computed.
+ *
  * @param {{
  *   skills?: HarnessSnapshotSkillEntry[],
  *   agents?: HarnessSnapshotAgentEntry[],
  *   mcpServers?: HarnessSnapshotMcpServerEntry[],
  *   systemContext?: HarnessSnapshotSystemContext|null,
+ *   denyReadRules?: HarnessSnapshotDenyReadRule[]|null,
  * }} sections
  * @returns {string} 64-char lowercase hex digest
  */
@@ -390,6 +437,16 @@ function computeSnapshotId(sections) {
       .map((f) => withGitStatus([f.path, f.contentHash], f)),
   };
 
+  const denyReadRules = Array.isArray(sections.denyReadRules)
+    ? sections.denyReadRules.filter((d) => d && typeof d.rule === 'string' && typeof d.source === 'string')
+    : [];
+  if (denyReadRules.length > 0) {
+    canon.deny = [...denyReadRules]
+      .sort((a, b) => ((DENY_SOURCE_ORDER[a.source] ?? 9) - (DENY_SOURCE_ORDER[b.source] ?? 9))
+        || cmpStr(a.source, b.source) || cmpStr(a.rule, b.rule))
+      .map((d) => [d.rule, d.source]);
+  }
+
   return sha256Hex(JSON.stringify(canon));
 }
 
@@ -409,6 +466,7 @@ function computeSnapshotId(sections) {
  *   agents: HarnessSnapshotAgentEntry[]|null,
  *   mcpServers: Array<{ name: string, command: string, args: string, configSource: string, url?: string }>,
  *   systemContext: HarnessSnapshotSystemContext|null,
+ *   denyReadRules: HarnessSnapshotDenyReadRule[],
  *   rawConfigByName: Map<string, object>,
  * }}
  */
@@ -420,13 +478,14 @@ function buildHarnessSnapshot({ projectRoot, cwd, env = process.env, log } = {})
   const agents = buildAgentDefinitions(resolvedCwd, resolvedProjectRoot);
   const systemContext = buildSystemContext(resolvedCwd, resolvedProjectRoot, env);
   const { servers: mcpServers, rawConfigByName } = readMcpServersStatic(resolvedProjectRoot, env);
+  const denyReadRules = readDenyReadRules(resolvedProjectRoot, env);
 
   // Before the id: `gitStatus` is part of the skill/agent/context tuples.
   annotateGitStatus({ projectRoot: resolvedProjectRoot, skills, agents, systemContext });
 
-  const snapshotId = computeSnapshotId({ skills, agents, mcpServers, systemContext });
+  const snapshotId = computeSnapshotId({ skills, agents, mcpServers, systemContext, denyReadRules });
 
-  return { snapshotId, skills, agents, mcpServers, systemContext, rawConfigByName };
+  return { snapshotId, skills, agents, mcpServers, systemContext, denyReadRules, rawConfigByName };
 }
 
 // ---------------------------------------------------------------------------
@@ -447,12 +506,17 @@ const NOT_IN_REPO_STATUSES = new Set(['untracked', 'ignored', 'outside-repo']);
  *  - a system-context file (rules) that is not `tracked` → no `content`;
  *  - a `configSource: 'user'` MCP server → `command: ''`, `args: ''`, no `url` (they can carry
  *    tokens and local paths); name, source and the probe result stay.
+ *  - `denyReadRules` (hook 3.6.0) keeps only its `project` entries: `user` and `local` ones are
+ *    personal and may hold absolute local paths.
  * Called after the DD-2 id is computed: the id hashes content, never the uploaded bodies, so it is
  * the same as before 3.5.0. Pure; the input is not mutated.
  * @param {{ skills?: HarnessSnapshotSkillEntry[], agents?: HarnessSnapshotAgentEntry[]|null,
- *   mcpServers?: HarnessSnapshotMcpServerEntry[], systemContext?: HarnessSnapshotSystemContext|null }} sections
+ *   mcpServers?: HarnessSnapshotMcpServerEntry[], systemContext?: HarnessSnapshotSystemContext|null,
+ *   denyReadRules?: HarnessSnapshotDenyReadRule[]|null }} sections
  * @returns {{ skills: HarnessSnapshotSkillEntry[], agents: HarnessSnapshotAgentEntry[],
- *   mcpServers: HarnessSnapshotMcpServerEntry[], systemContext: HarnessSnapshotSystemContext|null }}
+ *   mcpServers: HarnessSnapshotMcpServerEntry[], systemContext: HarnessSnapshotSystemContext|null,
+ *   denyReadRules: HarnessSnapshotDenyReadRule[] }} - the caller omits an empty `denyReadRules`
+ *   from the body
  */
 function toMetadataOnlyUpload(sections) {
   const personal = (e) => (typeof e.source === 'string' && PERSONAL_SKILL_SOURCES.has(e.source))
@@ -480,12 +544,16 @@ function toMetadataOnlyUpload(sections) {
       return out;
     }),
     systemContext,
+    denyReadRules: (Array.isArray(sections.denyReadRules) ? sections.denyReadRules : [])
+      .filter((d) => d && typeof d === 'object' && d.source === 'project')
+      .map((d) => ({ rule: d.rule, source: d.source })),
   };
 }
 
 module.exports = {
   HARNESS_SNAPSHOT_SCHEMA_VERSION,
   toMetadataOnlyUpload,
+  readDenyReadRules,
   buildAgentDefinitions,
   buildSystemContext,
   readMcpServersStatic,

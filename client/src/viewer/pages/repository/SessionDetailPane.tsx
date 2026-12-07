@@ -26,6 +26,12 @@ import { collectBashCalls } from './session-log/bash-tab/collect-bash-calls';
 import { readChartTab, rememberChartTab } from './session-log/charts/chart-tab';
 import type { LensId } from './session-lenses';
 import { useSessionLens } from './useSessionLens';
+import {
+  SessionSecretsProvider,
+  secretsPlacementOf,
+  useSessionSecretsQuery,
+  type SessionSecretsScope,
+} from './secrets/SessionSecretsContext';
 
 import type { SessionTab } from './useRepositoryViewState';
 
@@ -130,6 +136,37 @@ export function SessionDetailPane({
     }
   }, [sessionTab, canSeeRawLogs, onSessionTabChange]);
 
+  // Secret findings (FR-17b): the owner only — the route answers 404 to anyone else. The same
+  // query feeds the tab's place and dot, the Secrets tab and the Logs markers.
+  const isSessionOwner =
+    user?.id !== undefined && user.id === selectedSession.userId;
+  const secretsQuery = useSessionSecretsQuery(
+    selectedSession.sessionId,
+    isSessionOwner,
+  );
+  const secretsPlacement = secretsPlacementOf(secretsQuery.data);
+  const secretsScope: SessionSecretsScope = useMemo(
+    () => ({
+      sessionId: selectedSession.sessionId,
+      repoId,
+      teamId,
+      isOwner: isSessionOwner,
+      onDeleteSession: onDeleteRequest,
+    }),
+    [
+      selectedSession.sessionId,
+      repoId,
+      teamId,
+      isSessionOwner,
+      onDeleteRequest,
+    ],
+  );
+  useEffect(() => {
+    if (sessionTab === 'secrets' && user !== null && !isSessionOwner) {
+      onSessionTabChange('summary');
+    }
+  }, [sessionTab, user, isSessionOwner, onSessionTabChange]);
+
   // The transcript walk and the own/tree code-impact pair are
   // derived once here, at the session-detail level, and handed to every tab that needs them.
   // Previously the Summary and Statistics tabs each ran their own `deriveSessionUsage` walk
@@ -201,8 +238,12 @@ export function SessionDetailPane({
 
   // What the tab registry's session predicates look at (Advisor, Raw Logs).
   const tabVisibility: TabVisibilityContext = useMemo(
-    () => ({ hasAdvisorResult: turnEndAdvisor != null, canSeeRawLogs }),
-    [turnEndAdvisor, canSeeRawLogs],
+    () => ({
+      hasAdvisorResult: turnEndAdvisor != null,
+      canSeeRawLogs,
+      isSessionOwner,
+    }),
+    [turnEndAdvisor, canSeeRawLogs, isSessionOwner],
   );
 
   // The effective lens (DD-7): URL → remembered `session-lens` → `DEFAULT_LENS`; never written
@@ -259,6 +300,7 @@ export function SessionDetailPane({
           ctx={tabVisibility}
           bashCount={bashCount}
           toolsFailure={toolsFailure}
+          secretsPlacement={secretsPlacement}
         />
         {user?.id === selectedSession.userId && (
           // Icon-only, so the one row of session tabs keeps its width; the label is the
@@ -291,41 +333,43 @@ export function SessionDetailPane({
       />
 
       <div className="flex-1 min-h-0 overflow-auto">
-        <SessionPartsProvider value={sessionParts}>
-          <ToolViewProvider
-            repoRoot={parsedLogs?.repoRoot ?? ''}
-            parsedLogs={parsedLogs}
-            subagentLogsMap={subagentLogsMap}
-            pricing={pricing ?? undefined}
-            sessionModel={parsedLogs?.summary.model}
-          >
-            <SessionTabContent
-              selectedSession={selectedSession}
-              sessionTab={sessionTab}
-              onSessionTabChange={onSessionTabChange}
-              onLensSwitch={handleLensChange}
-              repoId={repoId}
-              teamId={teamId}
-              logsQuery={logsQuery}
+        <SessionSecretsProvider value={secretsScope}>
+          <SessionPartsProvider value={sessionParts}>
+            <ToolViewProvider
+              repoRoot={parsedLogs?.repoRoot ?? ''}
               parsedLogs={parsedLogs}
               subagentLogsMap={subagentLogsMap}
-              agentParentMap={agentParentMap}
-              subagentMeta={subagentMeta}
-              knownAgentIds={knownAgentIds}
-              pricing={pricing}
-              repoConfig={repoConfig}
-              topN={topN}
-              onTopNChange={onTopNChange}
-              repoUrl={repoUrl}
-              sessionCost={sessionCost}
-              usage={usage}
-              codeImpact={codeImpact}
-              bashCount={bashCount}
-              targetToolUseId={targetToolUseId}
-              onTargetToolUseConsumed={onTargetToolUseConsumed}
-            />
-          </ToolViewProvider>
-        </SessionPartsProvider>
+              pricing={pricing ?? undefined}
+              sessionModel={parsedLogs?.summary.model}
+            >
+              <SessionTabContent
+                selectedSession={selectedSession}
+                sessionTab={sessionTab}
+                onSessionTabChange={onSessionTabChange}
+                onLensSwitch={handleLensChange}
+                repoId={repoId}
+                teamId={teamId}
+                logsQuery={logsQuery}
+                parsedLogs={parsedLogs}
+                subagentLogsMap={subagentLogsMap}
+                agentParentMap={agentParentMap}
+                subagentMeta={subagentMeta}
+                knownAgentIds={knownAgentIds}
+                pricing={pricing}
+                repoConfig={repoConfig}
+                topN={topN}
+                onTopNChange={onTopNChange}
+                repoUrl={repoUrl}
+                sessionCost={sessionCost}
+                usage={usage}
+                codeImpact={codeImpact}
+                bashCount={bashCount}
+                targetToolUseId={targetToolUseId}
+                onTargetToolUseConsumed={onTargetToolUseConsumed}
+              />
+            </ToolViewProvider>
+          </SessionPartsProvider>
+        </SessionSecretsProvider>
       </div>
     </>
   );

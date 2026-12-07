@@ -192,6 +192,9 @@ export function standEnv(input: StandEnvInput): Record<string, string> {
     // The session part cache sweep (DD-14) runs every second (default 60 s), so S-SESS-03 sees
     // TTL and cap evictions within a step.
     SESSION_PART_CACHE_SWEEP_INTERVAL_MS: '1000',
+    // The secret scan drain (2026-12-06-transcript-secret-audit) polls every second (default
+    // 30 s); an upload already nudges it, this covers re-scans after a team or setting change.
+    SECRET_SCAN_INTERVAL_MS: '1000',
     // The rebuild governor (DD-15) paces every drain and the upload queue by CPU load. A
     // parallel suite on a busy host would otherwise pause them for up to 5 min; on the stand the
     // pause is capped at 2 s and the slowdown at 200 ms, so scenarios never wait on it.

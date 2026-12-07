@@ -50,6 +50,8 @@ import { LogsModule } from './logs/logs.module';
 import { PartCacheModule } from './logs/part-cache/part-cache.module';
 import { PostTurnAnalysisModule } from './logs/post-turn-analysis/post-turn-analysis.module';
 import { RequestMetricsMiddleware } from './system-info/request-metrics.middleware';
+import { SecretAuditModule } from './secrets/secret-audit.module';
+import { SecretScanModule } from './secrets/secret-scan.module';
 import { SessionsModule } from './sessions/sessions.module';
 import { SystemInfoModule } from './system-info/system-info.module';
 import { TeamsModule } from './teams/teams.module';
@@ -119,6 +121,7 @@ function requireSessionSecret(): string {
     }),
     DatabaseModule,
     LoadGovernorModule,
+    SecretScanModule,
     PartCacheModule,
     HealthModule,
     UsersModule,
@@ -128,6 +131,7 @@ function requireSessionSecret(): string {
     PostTurnAnalysisModule,
     SessionsModule,
     TeamsModule,
+    SecretAuditModule,
     AdminModule,
     SystemInfoModule,
     InstallerModule,

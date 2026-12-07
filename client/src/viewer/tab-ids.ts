@@ -52,6 +52,9 @@ export const SESSION_TABS = [
   'tools',
   // How the session tree read the repo's OKF knowledge bases.
   'okf',
+  // Secret findings of this session tree; the session owner only. The lens row moves it right
+  // after Summary while it has open findings (`lensRow` secrets placement).
+  'secrets',
 ] as const;
 
 /** Repository view main tabs, mirrored into the `mtab` URL param (group `repo`). */
@@ -67,6 +70,8 @@ export const REPO_MAIN_TABS = [
   'okf',
   // OTEL cost over time, cost structure and hidden calls over a period.
   'otel',
+  // Secret leak audit of the caller's own sessions (sub-tabs in `stab`); visible to every member.
+  'secrets',
   'settings',
 ] as const;
 
@@ -91,6 +96,8 @@ export const SETTINGS_TABS = [
   // The CLI tools the hook wraps (the Tools/MCP tab's "Monitored tools" button opens it).
   'monitored-tools',
   'session-attribution',
+  // Path patterns whose read is reported as an informational "secret file read".
+  'secret-files',
   // Spend budgets of the repository and their event log.
   'budgets',
   'maintenance',
@@ -106,7 +113,8 @@ export const TEAM_TABS = [
   'otel',
   // Team spend against budgets; visible to every member (DD-16).
   'spend',
-  // Team settings (the Budgets section); shown only to callers passing the analytics rule.
+  // Team settings: Secret patterns for every member (read-only unless owner), and the Budgets
+  // section only for callers passing the analytics rule.
   'settings',
 ] as const;
 
@@ -178,6 +186,8 @@ export interface TabVisibilityContext {
   canSeeTeamWideTabs?: boolean;
   canSeeOtel?: boolean;
   isAdmin?: boolean;
+  /** The viewer owns the session (the session Secrets tab). */
+  isSessionOwner?: boolean;
 }
 
 export interface TabRow {
@@ -207,6 +217,8 @@ const canSeeTeamWideTabs = (ctx: TabVisibilityContext): boolean =>
 const canSeeOtel = (ctx: TabVisibilityContext): boolean =>
   ctx.canSeeOtel === true;
 const isAdmin = (ctx: TabVisibilityContext): boolean => ctx.isAdmin === true;
+const isSessionOwner = (ctx: TabVisibilityContext): boolean =>
+  ctx.isSessionOwner === true;
 
 /** Every tab of every scope. Within a scope, rows are in tab-bar order. */
 export const TAB_REGISTRY: readonly TabRow[] = [
@@ -418,6 +430,17 @@ export const TAB_REGISTRY: readonly TabRow[] = [
     description: "How the session tree read the repository's knowledge bases.",
     synonyms: ['knowledge base', 'kb', 'docs', 'okf'],
   },
+  {
+    scope: 'session',
+    id: 'secrets',
+    label: 'Secrets',
+    group: 'effects',
+    description:
+      'Keys and tokens found in this session: where they came from and where they went (only visible to you).',
+    synonyms: ['secrets', 'leaks', 'keys', 'tokens', 'credentials', 'audit'],
+    visible: isSessionOwner,
+    gate: 'permission',
+  },
 
   // --- repo ---
   {
@@ -482,6 +505,14 @@ export const TAB_REGISTRY: readonly TabRow[] = [
     synonyms: ['telemetry', 'cost', 'traces'],
     visible: canSeeTeamWideTabs,
     gate: 'permission',
+  },
+  {
+    scope: 'repo',
+    id: 'secrets',
+    label: 'Secrets',
+    description:
+      'Keys and tokens that leaked into your sessions: where they came from and where they went.',
+    synonyms: ['secrets', 'leaks', 'keys', 'tokens', 'credentials', 'audit'],
   },
   {
     scope: 'repo',
@@ -613,6 +644,14 @@ export const TAB_REGISTRY: readonly TabRow[] = [
   },
   {
     scope: 'settings',
+    id: 'secret-files',
+    label: 'Secret files',
+    description:
+      'Files whose read is reported as a secret file read; defaults to permissions.deny rules.',
+    synonyms: ['secrets', 'deny', 'env', 'credentials'],
+  },
+  {
+    scope: 'settings',
     id: 'budgets',
     label: 'Budgets',
     description: 'Spend budgets, alert thresholds and their event log.',
@@ -676,10 +715,8 @@ export const TAB_REGISTRY: readonly TabRow[] = [
     scope: 'team',
     id: 'settings',
     label: 'Settings',
-    description: 'Team budgets and alert thresholds.',
-    synonyms: ['settings', 'budgets'],
-    visible: canSeeOtel,
-    gate: 'permission',
+    description: 'Team secret patterns, budgets and alert thresholds.',
+    synonyms: ['settings', 'budgets', 'secret patterns', 'regex'],
   },
 
   // --- apikeys ---
@@ -728,7 +765,7 @@ export interface TeamAccessFacts {
 
 /**
  * Whether `userId` reaches a team's team-wide tabs (repo Analytics / Reports / Tools/MCP / OKF /
- * OTEL / Settings, the team OTEL and Settings tabs): everyone in a non-`restricted` team, only the owner and
+ * OTEL / Settings, the team OTEL tab and the Budgets section of team Settings): everyone in a non-`restricted` team, only the owner and
  * managers in a `restricted` one. The app admin role grants nothing here. A cosmetic layer over
  * the server's 403s, never the enforcement itself.
  */

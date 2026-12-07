@@ -722,6 +722,13 @@
       "when": 1792627680000,
       "tag": "0102_drop_team_repo_consents_and_security_events",
       "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1792627740000,
+      "tag": "0103_secret_audit",
+      "breakpoints": true
     }
   ]
 }

@@ -141,6 +141,11 @@ export default async function globalSetup(): Promise<void> {
   process.env.WORKFLOWS_BACKFILL_INTERVAL_MS = '3600000';
   process.env.SESSION_REEXTRACT_INTERVAL_MS = '3600000';
   process.env.DELETED_SESSION_CLEANUP_INTERVAL_MS = '3600000';
+  // The secret scan drain (2026-12-06 transcript-secret-audit) is parked for the same reason:
+  // its start-up backfill scans every world transcript, which `settleStartupDrains` waits out.
+  // world-v1 holds no pending scan state, so a post-commit nudge finds nothing to do; the F27
+  // pattern writes that do mark transcripts pending settle on the drain themselves.
+  process.env.SECRET_SCAN_INTERVAL_MS = '3600000';
   // 2026-11-24 traffic-optimization (DD-10): every `/api` JSON answer to a gzip-accepting
   // client is gzipped whatever the fixture size, so the `expect.headers` rows of F17 / F25 see
   // `Content-Encoding: gzip`. superagent decodes it, so no other row notices. The 8192-byte

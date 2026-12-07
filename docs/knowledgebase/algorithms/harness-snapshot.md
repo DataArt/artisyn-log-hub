@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "Harness snapshot: skill/workflow/command catalog and its id"
 description: "System Context (Skills, Agents, MCP, Files, Rules) is built from one `harness-snapshot` line the hook uploads, never from older per-tab events; the Files and Rules tabs additionally merge the Claude log's own `instructions` / `nested_memory` attachments (log wins per path — see…"
 tags: [algorithm]
-generated: { by: "claude-code", at: "2026-12-04T20:45:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-07T12:00:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -36,6 +36,9 @@ Context).
   - `hook/.claude/telemetry_tool/harness-git-status.js`, `annotateGitStatus({projectRoot, skills,
     agents, systemContext})` — the per-entry `gitStatus`, set in place by `buildHarnessSnapshot`
     before the id is computed.
+  - `hook/.claude/telemetry_tool/harness-snapshot.js`, `readDenyReadRules(projectRoot, env)` — the
+    `permissions.deny` `Read(...)` rules (hook 3.6.0), and `toMetadataOnlyUpload(sections)` — the
+    upload shape.
 - Twins: none. The server never recomputes `snapshotId` — it only validates the `^[0-9a-f]{64}$`
   shape and trusts the hook's value (design decision, `2026-10-16-sysctx-skill-source` plan, DD-2)
   — so there is nothing on the server side to test against this doc.
@@ -98,7 +101,11 @@ Context).
    configSource]`; `context` (the `systemContext` files) sorted by `path` as `[path, contentHash,
    gitStatus?]`. `gitStatus?` is appended **only** when the entry's `gitStatus` is a non-empty
    string, so a snapshot without the field (an older hook, or git gave no answer) keeps exactly the
-   id it had before the field existed; a changed status changes the id.
+   id it had before the field existed; a changed status changes the id. A trailing `deny` key —
+   the `denyReadRules` of rule 13 as `[rule, source]`, sorted by source (`user`, `project`,
+   `local`) then rule — is added **only** when that list is non-empty, so a snapshot with no
+   `Read(...)` deny rule keeps the id an older hook computed; adding, removing or changing such a
+   rule (any source, uploaded or not) changes the id, reordering rules inside a file does not.
 8. Everything not in that projection is invisible to the id: an MCP server's probe results
    (`connected`, `tools`) and the body-level `perToolDetailSupported` flag never affect it, and
    neither does any file's mtime — only `contentHash`, which is itself a pure function of text.
@@ -130,7 +137,26 @@ Context).
     status and probe results stay; no entry is dropped and the input is not mutated. An entry with
     no `gitStatus` (not a git repository) is personal only by its source. The server's read-side
     projection strips the same categories for non-owners, which also covers data uploaded by an
-    older hook.
+    older hook. `denyReadRules` (rule 13) keeps only its `source: 'project'` entries — `user` and
+    `local` ones are personal and may hold absolute local paths — and the body carries the field
+    only when what is left is non-empty.
+
+**Deny-read rules** (`readDenyReadRules`, hook 3.6.0+, FR-12a of 2026-12-06
+transcript-secret-audit):
+
+13. **`denyReadRules: {rule, source}[]`.** The same three settings files as rule 2 are read, in the
+    same order — `<claudeConfigDir>/settings.json` (`source: 'user'`), `<projectRoot>/.claude/
+    settings.json` (`'project'`), `<projectRoot>/.claude/settings.local.json` (`'local'`) — with
+    the same fail-open reader: a missing file, bad JSON, a non-object top level, or a missing /
+    non-array `permissions.deny` adds nothing and never throws. From each file's
+    `permissions.deny` only string entries of the form `Read(<pattern>)` are kept, as the raw text;
+    the bare `Read` (no pattern), other tools' rules and `allow` / `ask` rules are skipped. Entries
+    are de-duplicated per source (the same rule in two files is two entries). The server uses the
+    `Read(...)` globs as the default secret-file list of a repo (secret-detection).
+    **Backward compatibility:** the field is optional both ways — an older hook never sends it (the
+    server's secret-file setting then has no default and says why), an older server stores the body
+    as sent and ignores the field, and with no rules the body and the id are exactly what an older
+    hook produced.
 
 ## Edge cases
 
@@ -159,6 +185,11 @@ Context).
 - The upload shape: tracked project entries keep their content, untracked/ignored/user entries and
   user-scope MCP servers are metadata only: HS-18. Outside a git repository only the source
   decides: HS-19.
+- Deny-read rules from all three files, with per-source de-dup, skipped non-`Read(...)` / bare
+  `Read` / `allow` / non-string entries, and only the project entries uploaded: HS-20. Broken or
+  mis-shaped settings files add nothing: HS-21.
+- A settings file with no `Read(...)` deny rule keeps the literal pre-3.6.0 id: HS-22. Adding a
+  (local) deny rule changes the id: HS-23. Reordering rules in one file does not: HS-24.
 
 ## Examples
 
@@ -171,9 +202,11 @@ temp directory before the call:
   `CLAUDE_CONFIG_DIR` (so `user:settings.json` is that directory's `settings.json`, `user:skills/
   x/SKILL.md` a user-level skill). A `plugin:<key>/<rel>` key is written under its own temp
   directory named `<key>`, referenced from `installedPlugins` by that same `<key>`.
-- `settings.user` / `.project` / `.local` are objects written as the `enabledPlugins` of,
+- `settings.user` / `.project` / `.local` are objects written as the whole content of,
   respectively, `<CLAUDE_CONFIG_DIR>/settings.json`, `<project>/.claude/settings.json` and
-  `<project>/.claude/settings.local.json`.
+  `<project>/.claude/settings.local.json` (e.g. `{"enabledPlugins": {...}}` or
+  `{"permissions": {"deny": [...]}}`); any row kind may carry them. A broken file is written as a
+  raw `tree` key instead.
 - `installedPlugins` is the `plugins` map of `<CLAUDE_CONFIG_DIR>/plugins/installed_plugins.json`
   (v2): `{"<id>": [{scope, projectPath, installPath, version, gitCommitSha}]}`. `projectPath` is
   the literal string `"self"` (the temp project root) or `"foreign"` (an unrelated temp
@@ -181,7 +214,7 @@ temp directory before the call:
 - `mtimeOverride` (`before`/`after` rows only) re-stamps a tree file's mtime to a fixed value after
   it is written, so content and mtime can be varied independently.
 
-Five `kind`s:
+Six `kind`s:
 
 - **`catalog`**: one `{tree, settings?, installedPlugins?}`. `expected.present` lists partial
   entries (`name`, `kind`, `source`, `path`) that must be found in `buildSkillCatalog(...)`;
@@ -208,8 +241,11 @@ Five `kind`s:
   at upload time), then `toMetadataOnlyUpload` runs. `expected.bodies` maps a skill/agent `path` to
   its uploaded `body`; `expected.contextHasContent` maps a context file `path` to whether
   `content` is still present; `expected.mcp` maps a server name to `{command, args, hasUrl}`.
+- **`deny`**: one `{tree?, settings}`; `buildHarnessSnapshot` runs once. `expected.collected` is
+  the exact `denyReadRules` list it returns, `expected.uploaded` the exact list
+  `toMetadataOnlyUpload` keeps.
 
-Rows (19): [`docs/algorithm-examples/harness-snapshot.json`](../../algorithm-examples/harness-snapshot.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (24): [`docs/algorithm-examples/harness-snapshot.json`](../../algorithm-examples/harness-snapshot.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 
@@ -235,6 +271,12 @@ Rows (19): [`docs/algorithm-examples/harness-snapshot.json`](../../algorithm-exa
 - No repo probe when there are no candidates (user skills left without a status) -> HS-16.
 - The org-synced body kept, the real org folder name in the path, the name namespaced, or a
   project/user collision not skipped -> HS-17.
+- The bare `Read` or non-`Read` deny rules collected, de-dup across sources instead of per source,
+  or user/local entries uploaded -> HS-20. A broken settings file throwing or a non-array `deny`
+  iterated -> HS-21.
+- The `deny` key always added to the canon (even as `[]`) -> HS-22 (the literal id would differ).
+  Deny rules left out of the id -> HS-23 (would match). Deny tuples hashed in file order -> HS-24
+  (would differ).
 
 ## Where the result is visible
 

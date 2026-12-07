@@ -11,6 +11,30 @@ export interface SessionTabDecorations {
   bashCount?: number;
   /** Transcript-derived MCP failures exist → a red dot on Tools/MCP (DD-9). */
   toolsFailure?: boolean;
+  /** The session has open (not marked OK) secret findings → a red dot on Secrets (FR-17b). */
+  secretsOpen?: boolean;
+}
+
+/** A red status dot after a tab label; a same-size blank in the measuring copy. */
+function RedDot({
+  placement,
+  testId,
+  label,
+}: {
+  placement: OverflowPlacement;
+  testId: string;
+  label: string;
+}) {
+  return placement === 'measure' ? (
+    <span aria-hidden="true" className="size-2" />
+  ) : (
+    <span
+      data-testid={testId}
+      role="img"
+      aria-label={label}
+      className="size-2 shrink-0 rounded-full bg-red-600"
+    />
+  );
 }
 
 /** The trigger content of a row: its label plus the per-id decoration. */
@@ -49,16 +73,23 @@ function tabLabel(
       // The dot sits after the label (inline), so it never covers the text.
       <span className="inline-flex items-center gap-1.5">
         {row.label}
-        {placement === 'measure' ? (
-          <span aria-hidden="true" className="size-2" />
-        ) : (
-          <span
-            data-testid="session-tools-failure-dot"
-            role="img"
-            aria-label="Failed MCP tool calls in this session"
-            className="size-2 shrink-0 rounded-full bg-red-600"
-          />
-        )}
+        <RedDot
+          placement={placement}
+          testId="session-tools-failure-dot"
+          label="Failed MCP tool calls in this session"
+        />
+      </span>
+    );
+  }
+  if (row.id === 'secrets' && deco.secretsOpen === true) {
+    return (
+      <span className="inline-flex items-center gap-1.5">
+        {row.label}
+        <RedDot
+          placement={placement}
+          testId="session-secrets-dot"
+          label="Open secret findings in this session"
+        />
       </span>
     );
   }

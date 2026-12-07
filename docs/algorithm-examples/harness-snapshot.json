@@ -287,5 +287,80 @@
       }
     },
     "note": "Rule 12 outside a git repository: no entry has a gitStatus (rule 11), so a project skill is not personal and keeps its body, while the user skill is personal by its source and is still sent as metadata only."
+  },
+  {
+    "id": "HS-20",
+    "kind": "deny",
+    "input": {
+      "settings": {
+        "user": { "permissions": { "deny": ["Read(~/.ssh/**)", "Bash(rm:*)", "Read(~/.ssh/**)", "Read(./.env)"] } },
+        "project": { "permissions": { "allow": ["Read(./docs/**)"], "deny": ["Read(./.env)", "Read(./secrets/**)", "Read", "WebFetch", 42] } },
+        "local": { "permissions": { "deny": ["Read(//c/Users/x/keys/*.pem)"] } }
+      }
+    },
+    "expected": {
+      "collected": [
+        { "rule": "Read(~/.ssh/**)", "source": "user" },
+        { "rule": "Read(./.env)", "source": "user" },
+        { "rule": "Read(./.env)", "source": "project" },
+        { "rule": "Read(./secrets/**)", "source": "project" },
+        { "rule": "Read(//c/Users/x/keys/*.pem)", "source": "local" }
+      ],
+      "uploaded": [
+        { "rule": "Read(./.env)", "source": "project" },
+        { "rule": "Read(./secrets/**)", "source": "project" }
+      ]
+    },
+    "note": "Rule 13: only Read(...) entries of permissions.deny are collected, user then project then local, raw text kept. The duplicate user Read(~/.ssh/**) is dropped (de-dup per source), but Read(./.env) stays once per source. The bare Read, non-Read rules, allow rules and a non-string entry are skipped. Rule 12: the upload keeps only the project entries."
+  },
+  {
+    "id": "HS-21",
+    "kind": "deny",
+    "input": {
+      "tree": {
+        ".claude/settings.local.json": "{ \"permissions\": { \"deny\": [\"Read(./x)\" ",
+        "user:settings.json": "[\"Read(./y)\"]"
+      },
+      "settings": { "project": { "permissions": { "deny": "Read(./z)" } } }
+    },
+    "expected": { "collected": [], "uploaded": [] },
+    "note": "Rule 13 fail-open: a broken local file (bad JSON), a user file whose top level is an array, and a project deny that is not an array all add nothing and never throw."
+  },
+  {
+    "id": "HS-22",
+    "kind": "git",
+    "input": {
+      "git": false,
+      "tree": {
+        "CLAUDE.md": "# Hi\n",
+        ".claude/skills/hello/SKILL.md": "---\nname: hello\n---\nHello"
+      },
+      "settings": { "project": { "permissions": { "deny": ["Bash(rm:*)", "Read"], "allow": ["Read(./src/**)"] } } }
+    },
+    "expected": {
+      "statuses": { "CLAUDE.md": null, ".claude/skills/hello/SKILL.md": null },
+      "snapshotId": "57a1bdff8f18063521ee9a0936ac389fcc877ac41a87aee893e0aa838bebf223"
+    },
+    "note": "Rule 7/13: the same files as HS-14 plus a settings file with no Read(...) deny rule give no denyReadRules, so canon has no deny key and the id is the literal HS-14 id an older hook computed."
+  },
+  {
+    "id": "HS-23",
+    "kind": "compare",
+    "input": {
+      "before": { "tree": { "CLAUDE.md": "# Hi\n" } },
+      "after": { "tree": { "CLAUDE.md": "# Hi\n" }, "settings": { "local": { "permissions": { "deny": ["Read(./.env)"] } } } }
+    },
+    "expected": { "sameId": false },
+    "note": "Rule 7/13: a Read(...) deny rule, even a local one that is not uploaded, joins the id, so adding one makes the hook resend the full snapshot."
+  },
+  {
+    "id": "HS-24",
+    "kind": "compare",
+    "input": {
+      "before": { "tree": { "CLAUDE.md": "# Hi\n" }, "settings": { "project": { "permissions": { "deny": ["Read(./a)", "Read(./b)"] } } } },
+      "after": { "tree": { "CLAUDE.md": "# Hi\n" }, "settings": { "project": { "permissions": { "deny": ["Read(./b)", "Read(./a)"] } } } }
+    },
+    "expected": { "sameId": true },
+    "note": "Rule 7: the deny tuples are sorted by (source, rule), so reordering the same rules inside one file leaves the id unchanged."
   }
 ]

@@ -173,6 +173,7 @@ Every spec imports `test`/`expect` from here.
 | `export-import.ts` | repository export/import jobs through the API: `exportRepo(api, repoId, body)` → `{ jobId, zip }` (start, poll, download), `startExport` / `stageImport` (raw responses for refusal checks), `importZip(api, repoId, zip)` (stage, confirm, poll to `done`), `stageBootstrap` / `confirmBootstrap` / `bootstrapImport` (the no-target-repo import), `waitForJob(api, statusPath)` |
 | `hook-process.ts` | the hook as child processes, for the S-HOOK scenarios (ported from `hook/.claude/telemetry_tool/__tests__/test-helpers.js`): `tempDirs()` (every sandbox under `os.tmpdir()`, never in this repo — a non-git cwd under the repo would resolve its git root), `copyToolDir`, `makeFakeGitRepo({ remote, branch, userName })`, `makeFakeHome`, `writeConfig` / `writeStandConfig` (the `ARTISYN` config: `serverUrl` in `log-hub.json`, the key only in `log-hub.local.json`, OTEL and prompt uploads off by default — `QUIET_HOOK_CONFIG`), `runScript` / `runHook` / `runPromptUpload` / `runNodeScript` (exit code, stdout, elapsed ms), `startFakeLogHub` (records method, path, query, headers, raw body; answers 201 `{warnings: []}`, a scripted status, `hang` or `drop`), readers `readHookLog`, `readManifest`, `readRecommendations`; the OTEL receiver: `freeLoopbackPort`, `spawnReceiver`, `startReceiver`, `waitForExit`, `stopReceiver`, `rawRequest` (one fresh connection per request); `writeFakeMcpServer`, `writeFakeClaude(behavior)` + `pathWith(dir)`; the built plugin: `installBuiltPlugin(standUrl, repo)` (the plugin archive from the stand's own installer tarball), `runPluginEvent` (every command `hooks/hooks.json` registers for an event); `[win]` process probes; `normalizePath` (DD SC6: `realpathSync.native` + forward slashes) |
 | `installer.ts` | the hooks installer CLI for the S-INST scenarios: `unpackInstaller(standUrl, dirs)` unpacks the stand's own `GET /static/artisyn-hooks-installer.tgz` (what `npx <server>/static/…tgz` runs), `runInstaller(cli, cwd, args, { home, fakeClaudeDir, stdin, env })` runs `node package/dist/index.js` with a fake HOME, a PATH stripped of every real `claude` (optionally a fake one first), `CLAUDECODE` blanked and stdin a pipe (never a TTY); `patchedPluginArchive(cli, dirs, { entry: content })` → a modified `hooks.tar.gz` for `ARTISYN_HOOKS_ARCHIVE_PATH`; `treeHashes(root)`, `filesContaining(root, needle)`, `fakeClaudeCalls(callsLog)`, `readJson`, `writeClaudeSettings`, `USER_SETTINGS` (the design's user `.claude/settings.json`) |
+| `secrets.ts` | the secret audit for S-SECRETS-01: fake values generated at run time (`fakeAwsKeyId`, `fakeGithubToken` with a valid CRC32 checksum, `fakeTeamToken(prefix)`) so no literal key is in the repo; transcript line builders (`promptLine`, `toolUseLine`, `toolResultLine`, `answerLine`, `transcriptClock`); `sessionSecrets`, `secretReport`, `keyFiles`, `okMarks` and `waitForSessionSecrets(api, sessionId, until)` (polls until the background scan reports `scanned`); `leakedValues(text, values)` for the no-value checks |
 
 The first four were copied from `tests/e2e/helpers/` without the hard-coded dev-server URL.
 
@@ -234,6 +235,18 @@ and an Explore chip, the All views map (rail from a team session, Back, greyed s
 the picker with an empty Recent, the filter, the tree keyboard), the member's visibility, a pin
 seen in another browser, Recent kept per user across an identity switch, and the old `tab=` /
 `mtab=` / `stab=` / admin `tab=` deep links.
+
+The secret audit scenario S-SECRETS-01 (`tests/scenarios/secrets/s-secrets-01.spec.ts`, mode A;
+helpers in `helpers/secrets.ts`) uploads the owner's sessions through the current source hook
+(UserPromptSubmit + Stop, project `permissions.deny` rules) and a peer's session through the frozen
+3.4.0 hook, then walks AC-5 – AC-13 of `2026-12-06-transcript-secret-audit`: sources and
+severities, the staged key file, the deny-rules default vs an older hook, cross-user linking and
+«others», the join warning, team patterns (save check, re-scan, the time-limit disable),
+aggregates per access mode, the session Secrets tab placement and dot, Logs markers and the red MCP
+card, the three OK scopes and Undo, an explicit secret-file list, an append scan that keeps the
+earlier finding rows, delete from an occurrence row, and no value in the secret tables, API
+answers or the stand log. The stand polls the scan every second (`SECRET_SCAN_INTERVAL_MS`,
+`modes.ts`).
 
 The ingest and platform scenarios (`tests/scenarios/ingest/s-ingest-0[1-4].spec.ts`,
 `tests/scenarios/platform/s-plat-01.spec.ts`; modes A and C) talk to the

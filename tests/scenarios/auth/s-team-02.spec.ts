@@ -120,8 +120,10 @@ test('@S-TEAM-02 restricted team: who sees what (member, owner, trainer, manager
       await expect(page.getByText(prompt('m1'))).toBeVisible();
       await expect(page.getByText(prompt('m2'))).toHaveCount(0);
       // The Spend tab is open to every member (budgets task DD-16); it shows only the member's own spend.
-      await expect(page.locator('[data-testid^="tab-repo-"]')).toHaveCount(2);
+      // Secrets too: it only ever shows the member's own findings (secret audit FR-13).
+      await expect(page.locator('[data-testid^="tab-repo-"]')).toHaveCount(3);
       await expect(page.getByTestId('tab-repo-spend')).toBeVisible();
+      await expect(page.getByTestId('tab-repo-secrets')).toBeVisible();
       await expect(page.getByTestId('tab-repo-sessions')).toHaveAttribute('data-state', 'active');
       await expect(page.getByTestId('access-mode-badge')).toContainText('Restricted');
       await page.goto(`/#/teams/${teamId}/repos/${repoId}?mtab=analytics`);
@@ -330,7 +332,11 @@ test('@S-TEAM-02 restricted team: who sees what (member, owner, trainer, manager
       await expect(page.getByTestId('spend-restricted')).toBeVisible({ timeout: 15_000 });
       await expect(page.getByTestId('budget-card')).toHaveCount(0);
       await expect(page.getByTestId('spend-slices')).toHaveCount(0);
-      await expect(page.getByTestId('tab-team-settings')).toHaveCount(0);
+      // Team › Settings is visible to every member (its Secret patterns section, read-only);
+      // the Budgets section inside it keeps the analytics gate.
+      await page.getByTestId('tab-team-settings').click();
+      await expect(page.getByTestId('team-secret-patterns')).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId('budgets-section')).toHaveCount(0);
     } finally {
       await context.close();
     }

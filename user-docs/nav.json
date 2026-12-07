@@ -137,6 +137,11 @@
         "description": "Read before you start: which prompts and transcripts Log Hub stores, who can see them, and how to avoid handing secrets to your AI coding assistant."
       },
       {
+        "slug": "secret-audit",
+        "title": "Secret audit",
+        "description": "Find keys and tokens that reached your sessions: where each came from and went, severities, marking OK, key files in git, team patterns and removal."
+      },
+      {
         "slug": "data-collection",
         "title": "Data collection & upload",
         "description": "What the hook collects from your Claude Code sessions, when and how it uploads the data in the background, and how the post-turn analysis works."

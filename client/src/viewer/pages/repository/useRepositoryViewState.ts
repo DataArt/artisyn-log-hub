@@ -152,6 +152,7 @@ export function useRepositoryViewState({
       tab === 'tools' ||
       tab === 'okf' ||
       tab === 'otel' ||
+      tab === 'secrets' ||
       tab === 'settings'
     ) {
       next.set('mtab', tab);
@@ -159,6 +160,7 @@ export function useRepositoryViewState({
       next.delete('tab');
       next.delete('lens');
       next.delete('tu');
+      next.delete('sline');
     } else {
       next.delete('mtab');
     }
@@ -177,6 +179,9 @@ export function useRepositoryViewState({
     if (tab !== 'otel') {
       for (const key of OTEL_PARAM_KEYS) next.delete(key);
     }
+    // Settings and Secrets both keep their sub-tab in `stab`; a main-tab switch drops it, so one
+    // tab's sub-tab never lands on the other's.
+    if (tab !== mainTab) next.delete('stab');
     // The Spend tab owns its period / offset / slice params (DD-15); drop them likewise.
     if (tab !== 'spend') {
       for (const key of ['sp', 'so', 'ssl']) next.delete(key);
@@ -254,6 +259,7 @@ export function useRepositoryViewState({
     next.set('session', session.sessionId);
     next.delete('mtab');
     next.delete('tu');
+    next.delete('sline');
     // A selected call or scope of the previous session's Tools/MCP tab means nothing here.
     for (const key of TOOLS_PARAM_KEYS) next.delete(key);
     // Only a direct click on the Advisor lightbulb badge jumps straight to the
@@ -270,6 +276,7 @@ export function useRepositoryViewState({
     next.delete('tab');
     next.delete('lens');
     next.delete('tu');
+    next.delete('sline');
     for (const key of TOOLS_PARAM_KEYS) next.delete(key);
     setSearchParams(next, { replace: true });
   }

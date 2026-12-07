@@ -5,7 +5,7 @@ description: "Current behaviour of the Claude Code hook: where its source lives 
 tags:
   - hooks
   - otel
-generated: { by: "claude-code", at: "2026-11-24T20:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-07T04:30:00+04:00" }
 ---
 
 # Hook System Overview
@@ -385,7 +385,9 @@ snapshot is pinned per session, so a backlog session without one would otherwise
   an `unknownSnapshotId` response. **The MCP `tools/list` probe runs at most once per run**, only
   when the id is unknown: it spawns each stdio server sequentially with a per-server timeout, and
   the old per-file design turned a backlog into a multi-hour run that never finished. Catalog
-  rules (enabled-plugin gates, project-wins collisions) and the shape: `hook/HOW_HOOK_WORKS.md`
+  rules (enabled-plugin gates, project-wins collisions) and the shape — since hook 3.6.0 including
+  the optional `denyReadRules` (`permissions.deny` `Read(...)` entries, project ones uploaded,
+  joined to the id only when non-empty): `hook/HOW_HOOK_WORKS.md`
   § "Harness snapshot" and [algorithms/harness-snapshot.md](algorithms/harness-snapshot.md).
 - **OKF snapshot** — same ref/full pattern: [okf-usage.md](okf-usage.md),
   [algorithms/okf-snapshot.md](algorithms/okf-snapshot.md).
@@ -448,6 +450,32 @@ Debugging procedure: the `hook-debugging` skill.
   minified or bundled blobs. Performance-motivated native code belongs on the server.
 - **Never augment Claude Code's transcripts** — upload them as is; the hook's own knowledge goes
   into `artisyn` lines (`.claude/rules/hook.md`).
+- **HARD PRIVACY CONSTRAINT — never upload the content of user or local files.** Owner decision
+  (2026-12-07); no feature, option or debug mode may relax it. Files in scope are those the hook
+  reads itself that are personal to the developer:
+  - **user scope** — anything under `~/.claude/` and `~/.claude.json` (user `settings.json`, user
+    `CLAUDE.md`, user skills / agents / commands / rules, user-scope MCP servers);
+  - **local scope** — the project's `*.local.*` files (`.claude/settings.local.json`,
+    `CLAUDE.local.md`, `log-hub.local.json`) and project files git does not track
+    (`untracked` / `ignored` / `outside-repo`).
+
+  The hook may, and should, send their **characteristics**: name, kind, scope / source, a
+  repo-relative or `~`-relative path (never an absolute local path), size, created / modified
+  dates, content hash, git status. It must **not** send their content or anything taken out of
+  it: no body, no settings values, no rule strings (e.g. a `permissions.deny` `Read(...)` entry),
+  no MCP command, args or URL. Content may feed a local hash (`snapshotId`) but never leaves the
+  machine in readable form. This is why `toMetadataOnlyUpload` (FR-23, hook 3.5.0) strips personal
+  bodies and why `denyReadRules` (hook 3.6.0) uploads only `project` entries. A new field built
+  from such a file must go through the same rule, and the server must not need it. Out of scope:
+  Claude Code's own transcripts, which are uploaded as is (rule above) — the model may quote these
+  files there; that data is protected by access control
+  ([product-purpose-and-data-capture.md](../product-kb/product-purpose-and-data-capture.md)).
+  The asymmetry is deliberate: a secret that reaches the transcript (typed into a prompt, or read
+  into the context) is already a leak by the developer, and the secret audit
+  ([secret-audit.md](secret-audit.md)) exists to report it. The right practice is to keep the value
+  in a file and have the agent use it through a script, so it never enters the conversation. Files
+  the developer never put in the conversation stay private, and the hook must not leak them on its
+  own.
 - **Secrets stay in `log-hub.local.json`** (gitignored); `log-hub.json` is safe to commit.
 - **Backward compatible** — installed hooks upgrade late; a missing route on an older server reads
   as "feature off". See [hook-api-versioning.md](hook-api-versioning.md).
