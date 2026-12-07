@@ -1,6 +1,25 @@
 {
   "snyk-oss/prod": [],
-  "snyk-oss/dev": [],
+  "snyk-oss/dev": [
+    {
+      "severity": "high",
+      "id": "SNYK-JS-FORMIDABLE-23787326",
+      "title": "Regular Expression Denial of Service (ReDoS)",
+      "package": "formidable",
+      "version": "3.5.4",
+      "fixedIn": [],
+      "project": "server/package-lock.json"
+    },
+    {
+      "severity": "high",
+      "id": "SNYK-JS-SUPERAGENT-23787350",
+      "title": "Improper Removal of Sensitive Information Before Storage or Transfer",
+      "package": "superagent",
+      "version": "10.3.0",
+      "fixedIn": [],
+      "project": "server/package-lock.json"
+    }
+  ],
   "snyk-oss/kit": [],
   "snyk-container/image": []
 }
