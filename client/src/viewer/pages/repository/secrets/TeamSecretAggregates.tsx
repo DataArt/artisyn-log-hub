@@ -5,17 +5,19 @@ import type { Team } from '../../../../models/teams';
 import type { TeamSecretAggregateRow } from '../../../../models/secrets';
 import { useAuth } from '../../../context/AuthContext';
 import { SourceChip } from './SecretChips';
+import { ruleInfo } from './secret-rule-info';
 import { secretQueryKeys } from './secret-ui';
 
 const thCls = 'py-1 pr-3 font-normal';
 const numCls = 'py-1 pr-3 text-right tabular-nums';
 
 /**
- * Team view of secret findings (FR-14, wireframe `secret-audit-team-view.svg`), shown in a
- * repository opened inside a team. In a `transparent` team every current member sees aggregates
+ * Team view of secret findings (FR-14, wireframe `secret-audit-team-view.svg`), the team page's
+ * Secrets tab (2026-12-08 secret-settings-layout; it used to sit on top of every repository's
+ * Secrets tab inside a team). In a `transparent` team every current member sees aggregates
  * (rule, source, counts — no masks, paths, commands or session links) over the team's
  * repositories; the team owner also sees them per person. A `restricted` team shows nothing per
- * person, only the caller's own findings below.
+ * person.
  */
 export function TeamSecretAggregates({ team }: { team: Team }) {
   const { user } = useAuth();
@@ -36,8 +38,8 @@ export function TeamSecretAggregates({ team }: { team: Team }) {
       >
         <Lock className="mt-0.5 size-3.5 shrink-0" />
         <span>
-          Secrets of other members are private in this team. Only your own
-          findings are listed.
+          Secrets of other members are private in this team. Your own findings
+          are on each repository's Secrets tab.
         </span>
       </div>
     );
@@ -122,7 +124,9 @@ export function TeamSecretAggregates({ team }: { team: Team }) {
                   className="border-t border-border"
                   data-testid="secrets-team-aggregate-row"
                 >
-                  <td className="py-1 pr-3">{r.ruleId}</td>
+                  <td className="py-1 pr-3" title={r.ruleId}>
+                    {ruleInfo(r.ruleId).title}
+                  </td>
                   <td className="py-1 pr-3">
                     <SourceChip source={r.source} />
                   </td>

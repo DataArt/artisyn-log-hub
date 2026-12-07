@@ -2,10 +2,8 @@ import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { CheckCircle2, Loader2, Plus, X, XCircle } from 'lucide-react';
 import {
-  createTeamSecretPattern,
   SecretPatternRejectedError,
-  testTeamSecretPattern,
-  updateTeamSecretPattern,
+  type SecretPatternApi,
 } from '../../../api';
 import type {
   SecretSeverity,
@@ -23,7 +21,8 @@ const inputCls =
   'rounded border border-border bg-background px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-ring';
 
 interface Props {
-  teamId: number;
+  /** The team or repository routes the dry run and save go to. */
+  api: SecretPatternApi;
   /** The pattern being edited; absent for a new one. */
   pattern?: TeamSecretPatternRow;
   onDone: () => void;
@@ -93,11 +92,12 @@ function ExampleList({
 }
 
 /**
- * Add / edit form of a team secret pattern (FR-2b, wireframe `secret-audit-team-patterns.svg`):
- * name, regex, severity and examples. Every edit runs the server's dry-run check (safety check +
- * examples, masks only); Save is blocked while it fails, and the server checks again on save.
+ * Add / edit form of a team or repository secret pattern (FR-2b, wireframe
+ * `secret-audit-team-patterns.svg`): name, regex, severity and examples. Every edit runs the
+ * server's dry-run check (safety check + examples, masks only); Save is blocked while it fails,
+ * and the server checks again on save.
  */
-export function TeamSecretPatternForm({ teamId, pattern, onDone }: Props) {
+export function TeamSecretPatternForm({ api, pattern, onDone }: Props) {
   const [name, setName] = useState(pattern?.name ?? '');
   const [regex, setRegex] = useState(pattern?.regex ?? '');
   const [severity, setSeverity] = useState<SecretSeverity>(
@@ -119,10 +119,10 @@ export function TeamSecretPatternForm({ teamId, pattern, onDone }: Props) {
   };
   const debounced = useDebounce(input, 400);
   const test = useQuery({
-    queryKey: ['secrets', 'pattern-test', teamId, JSON.stringify(debounced)],
+    queryKey: ['secrets', 'pattern-test', api.key, JSON.stringify(debounced)],
     // The dry run needs a name; the real one is checked on save.
     queryFn: () =>
-      testTeamSecretPattern(teamId, {
+      api.test({
         ...debounced,
         name: debounced.name || 'test',
       }),
@@ -132,10 +132,7 @@ export function TeamSecretPatternForm({ teamId, pattern, onDone }: Props) {
   });
 
   const save = useMutation({
-    mutationFn: () =>
-      pattern
-        ? updateTeamSecretPattern(teamId, pattern.id, input)
-        : createTeamSecretPattern(teamId, input),
+    mutationFn: () => api.save(input, pattern?.id),
     onSuccess: onDone,
   });
 
@@ -227,8 +224,10 @@ export function TeamSecretPatternForm({ teamId, pattern, onDone }: Props) {
 
       <div className="flex flex-col gap-1">
         <div className="text-xs text-muted-foreground">
-          Examples (made-up fakes, never real keys) — checked on every edit.
-          Members of the team see them.
+          Examples (made-up fakes, never real keys) — checked on every edit.{' '}
+          {api.scope === 'team'
+            ? 'Members of the team see them.'
+            : "Team members who open this repository's settings see them."}
         </div>
         <ExampleList
           label="must match"
@@ -297,7 +296,9 @@ export function TeamSecretPatternForm({ teamId, pattern, onDone }: Props) {
           data-testid="secret-pattern-save"
           onClick={() => save.mutate()}
         >
-          Save &amp; re-scan team sessions
+          {api.scope === 'team'
+            ? 'Save & re-scan team sessions'
+            : 'Save & re-scan this repository'}
         </Button>
         <Button size="sm" variant="outline" onClick={onDone}>
           Cancel

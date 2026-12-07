@@ -306,7 +306,7 @@ controller itself. Several controllers share the `api/v1/repositories` prefix �
 | `logs/tool-monitoring/tool-monitoring.controller.ts` | `/api/v1/repositories` | Tools/MCP tab config, summary, calls | `tool-monitoring.types.ts` · `f24` |
 | `logs/repository-export-import.controller.ts` | `/api/v1/repositories` | Export, import, bootstrap import (background jobs) | inline + `logs/export-import-zip.ts`, client `models/export-import.ts` · `f23` |
 | `sessions/sessions.controller.ts` | `/api/v1/sessions` | Retention days, session delete | — · `f18` |
-| `secrets/secret-audit.controller.ts` (`SecretRepoController`) | `/api/v1/repositories` | `:repoId/secrets/{report,key-files,ok-marks}` (+ `ok-marks/:markId`), `:repoId/secret-files` (GET / PUT / DELETE), `:repoId/secret-visibility` (PUT, owner only) | `secrets/secret-audit.types.ts`; [secret-audit.md](secret-audit.md) · `f27` |
+| `secrets/secret-audit.controller.ts` (`SecretRepoController`) | `/api/v1/repositories` | `:repoId/secrets/{report,key-files,ok-marks}` (+ `ok-marks/:markId`), `:repoId/secret-files` (GET / PUT / DELETE), `:repoId/secret-visibility` (PUT, owner only), `:repoId/secret-patterns*` (incl. `test`; writes owner only) | `secrets/secret-audit.types.ts`; [secret-audit.md](secret-audit.md) · `f27` |
 | `secrets/secret-audit.controller.ts` (`SecretSessionController`) | `/api/v1/sessions` | `:sessionId/secrets` (session owner only) | `secrets/secret-audit.types.ts` · `f27` |
 | `secrets/secret-scan-admin.ts` (`SecretScanAdminController`) | `/api/v1/admin` | `secret-scan` (admin only, counts only) | `SecretScanAdminStatus` in the same file; [secret-audit.md](secret-audit.md) § Admin status · `f27` |
 | `secrets/secret-audit.controller.ts` (`SecretTeamController`) | `/api/v1/teams` | `:teamId/secrets/aggregates`, `:teamId/secret-patterns*` (incl. `test`) | `secrets/secret-audit.types.ts` · `f27` |
@@ -504,6 +504,8 @@ grep the controller.
 - `PUT` / `DELETE …/secret-files` are owner-only (like `settings/user`) and mark the repo's
   transcripts for re-scan. `GET` answers the custom list or the default from the owner's newest
   `denyReadRules` (`source`); a non-owner team member sees only the `project` entries.
+- `…/secret-patterns` (repository key formats): `GET` for anyone with repository access, with
+  `canEdit`; the writes and `test` are owner-only (the repository is resolved without `teamId`).
 - `GET /api/v1/sessions/:sessionId/secrets` covers the session tree (sub-agents included) and
   answers 404 to anyone but the session owner.
 - `GET /api/v1/teams/:teamId/secrets/aggregates` → 404 unless the team is `transparent`

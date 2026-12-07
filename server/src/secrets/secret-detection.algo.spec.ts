@@ -104,6 +104,7 @@ const FIXED_RULE_IDS = [
   'secret-file-read',
   'context.credential-file-read',
   'team',
+  'repo',
 ];
 const PRESET_PREFIX = '@secretlint/secretlint-rule-';
 const PRESET_SKIPPED = new Set(['filter-comments']);

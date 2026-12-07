@@ -492,23 +492,76 @@ test('@S-SECRETS-01 secret leak audit: findings, linking, OK marks, team views, 
       expect((await aggregates(admin, teamId)).status(), 'the admin role grants nothing').toBe(404);
       expect((await aggregates(outsider, teamId)).status()).toBe(404);
 
-      const asOwner = await browserAs(browser, stand.url, owner, `/#/teams/${teamId}/repos/${repoId}?mtab=secrets`);
+      // The aggregates live on the team page's Secrets tab (2026-12-08 secret-settings-layout); the
+      // repository's Secrets tab inside the team shows only that repository and links there.
+      const asOwner = await browserAs(browser, stand.url, owner, `/#/teams/${teamId}?ttab=secrets`);
       try {
         await expect(asOwner.page.getByTestId('secrets-team-aggregates')).toBeVisible({ timeout: 15_000 });
         await expect(asOwner.page.getByTestId('secrets-team-per-person')).toBeVisible();
       } finally {
         await asOwner.context.close();
       }
+      const peerTeam = await browserAs(browser, stand.url, peer, `/#/teams/${teamId}?ttab=secrets`);
+      try {
+        await expect(peerTeam.page.getByTestId('secrets-team-aggregates')).toBeVisible({ timeout: 15_000 });
+        await expect(peerTeam.page.getByTestId('secrets-team-per-person')).toHaveCount(0);
+      } finally {
+        await peerTeam.context.close();
+      }
       const asPeer = await browserAs(browser, stand.url, peer, `/#/teams/${teamId}/repos/${repoId}?mtab=secrets`);
       try {
-        await expect(asPeer.page.getByTestId('secrets-team-aggregates')).toBeVisible({ timeout: 15_000 });
-        await expect(asPeer.page.getByTestId('secrets-team-per-person')).toHaveCount(0);
+        await expect(asPeer.page.getByTestId('secrets-repo-scope')).toBeVisible({ timeout: 15_000 });
+        await expect(asPeer.page.getByTestId('secrets-team-aggregates'), 'no team block in a repository').toHaveCount(0);
         // The member's own findings only: K1 from SB, never the owner's T1.
         await expect(asPeer.page.getByTestId('secret-row').filter({ hasText: 'AKIA' })).toHaveCount(1);
         await expect(asPeer.page.getByTestId('secret-row').filter({ hasText: 'ghp_' }), 'no detail of the owner’s findings').toHaveCount(0);
+        await asPeer.page.getByTestId('secrets-open-team').click();
+        await expect(asPeer.page.getByTestId('secrets-team-aggregates')).toBeVisible({ timeout: 15_000 });
       } finally {
         await asPeer.context.close();
       }
+    });
+
+    await test.step('8b. repository key formats: a personal repository outside any team gets its own pattern, only its owner writes it, it finds TT_OUTSIDER as repo.<id>; the owner edits secret settings from a team view too', async () => {
+      const outsiderRepoId = await ownRepoId(outsider.api, repoUrl);
+      const base = `/api/v1/repositories/${outsiderRepoId}/secret-patterns`;
+      const body = {
+        name: `Repo token ${run}`,
+        regex: `${teamPrefix}_live_[a-z0-9]{24}`,
+        severity: 'medium',
+        examplesMatch: [fakeTeamToken(teamPrefix)],
+      };
+      expect((await peer.api.post(base, { data: body })).status(), 'only the repository owner (404, never 403)').toBe(404);
+      const created = await outsider.api.post(base, { data: body });
+      expect(created.status(), await created.text()).toBe(201);
+      const { id } = (await created.json()) as { id: number };
+      const sn = remember(await waitForSessionSecrets(outsider.api, SN, (s) => s.findings.some((f) => f.ruleId === `repo.${id}`)));
+      expect(sn.findings.find((f) => f.ruleId === `repo.${id}`)).toMatchObject({ category: 'team', severity: 'medium', source: 'prompt' });
+      const list = (await (await outsider.api.get(base)).json()) as { canEdit: boolean; patterns: { id: number }[]; teamPatterns: unknown[] };
+      expect(list).toMatchObject({ canEdit: true, teamPatterns: [] });
+      expect(list.patterns.map((p) => p.id)).toEqual([id]);
+
+      const settings = await browserAs(browser, stand.url, outsider, `/#/repos/${outsiderRepoId}?mtab=settings&stab=secret-files`);
+      try {
+        await expect(settings.page.getByTestId('repo-secret-pattern-row')).toHaveCount(1, { timeout: 15_000 });
+        await expect(settings.page.getByTestId('repo-secret-pattern-add')).toBeVisible();
+      } finally {
+        await settings.context.close();
+      }
+      // The team repository's owner edits its secret settings from the team's view of it, and
+      // sees the team pattern of step 6 there read-only.
+      const ownerTeamView = await browserAs(browser, stand.url, owner, `/#/teams/${teamId}/repos/${repoId}?mtab=settings&stab=secret-files`);
+      try {
+        await expect(ownerTeamView.page.getByTestId('secret-files-edit')).toBeVisible({ timeout: 15_000 });
+        await expect(ownerTeamView.page.getByTestId('repo-secret-pattern-add')).toBeVisible();
+        await expect(ownerTeamView.page.getByTestId('repo-secret-team-pattern')).not.toHaveCount(0);
+      } finally {
+        await ownerTeamView.context.close();
+      }
+
+      expect((await outsider.api.delete(`${base}/${id}`)).status()).toBe(204);
+      const after = await waitForSessionSecrets(outsider.api, SN, (s) => !s.findings.some((f) => f.ruleId === `repo.${id}`));
+      expect(after.findings.filter((f) => f.ruleId.startsWith('repo.')), 'the pattern is gone, so is its finding').toEqual([]);
     });
 
     await test.step('9. AC-12a: a non-owner sees no Secrets tab and gets 404 for the session’s findings', async () => {

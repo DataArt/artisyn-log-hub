@@ -175,6 +175,8 @@ export const secretQueryKeys = {
     ['secrets', 'team-aggregates', teamId] as const,
   teamPatterns: (teamId: number) =>
     ['secrets', 'team-patterns', teamId] as const,
+  repoPatterns: (repoId: number, teamId?: number) =>
+    ['secrets', 'repo-patterns', repoId, teamId ?? null] as const,
 };
 
 // ---- Plain-language diagnosis of a finding (no value: rule, category, source, context) --------

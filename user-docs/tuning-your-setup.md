@@ -72,14 +72,17 @@ review outcomes. Keep the extraction prompts specific; the AI only sees your pro
 changed-file list, so ask for things visible there. Each evaluation is a small extra LLM call
 (typically 1–5¢) — the **Attribution Usage** report tracks that spend.
 
-### Secret files
+### Secrets
 
-The files whose read the secret audit lists as an informational **secret file read** — a session
+The repository's visibility (public or private, for how loud a key file in git is), its own key
+formats (regexes scanned on top of the built-in rules and team patterns; only the regex is
+stored) with the team patterns that also apply, and the files whose read the secret audit lists as an informational **secret file read** — a session
 that opened one, even when no recognisable secret showed up in the transcript. By default the list
 is the `Read(...)` rules of `permissions.deny` in the project's `.claude/settings.json`, as the
 hook (3.6.0 and later) reports them; older hooks do not send them, and the tab says so. **Edit
 list** saves your own list in Claude Code `Read(...)` glob syntax, and **Reset to default** goes
-back to the deny rules. Either change re-scans the repository's sessions. See
+back to the deny rules. Either change re-scans the repository's sessions. The repository owner
+edits this tab from any view of the repository, personal or team. See
 [Secret audit](secret-audit.md).
 
 ### Budgets

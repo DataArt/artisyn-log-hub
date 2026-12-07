@@ -36,8 +36,12 @@ passes through the conversation, and the audit has nothing to report.
 - **Session → Logs**: a strip above the log lists the findings with previous / next buttons, and
   each finding is marked at its line. A call that sent a secret to an MCP server is a **red
   card** naming the server and the tool.
-- **Team → Settings → Secret patterns** and the team view of a repository (see
-  [Teams](#teams)).
+- **Team → Secrets**: the team's counts over all its repositories, and **Team → Settings →
+  Secret patterns** (see [Teams](#teams)). A repository's **Secrets** tab shows only that
+  repository, also inside a team.
+- **Repository → Settings → Secrets**: the repository's visibility, the files Claude must not
+  read, its own key formats and the team ones that also apply (see [Secret files](#secret-files)
+  and [Key formats of a repository](#key-formats-of-a-repository)).
 
 Everyone sees only their **own** findings. Nobody else — not a team member, not the team owner,
 not an administrator — sees your masks, file paths, commands or session links.
@@ -182,7 +186,7 @@ server makes to the internet**; an administrator turns it off with
 `SECRET_REPO_VISIBILITY_CHECK=off` (for example in an offline installation). When the check fails
 (offline, a timeout, a rate limit) nothing breaks: the visibility shows as *unknown* with the
 reason, and a key file in such a repository asks "Is this repository public?". In **Settings →
-Secret files → Repository visibility** you see the answer and can set the repository to *public*
+Secrets → Repository visibility** you see the answer and can set the repository to *public*
 or *private* yourself (the repository owner); your choice wins over the check — use it for
 self-hosted Git servers, which are never checked.
 
@@ -198,11 +202,25 @@ Limits worth knowing:
 
 Reading a sensitive file is not a finding by itself; a value found in it is. To get an
 informational **secret file read** for files you consider sensitive even when no value was
-recognised, the repository has a list in **Settings → Secret files**. By default it is the
+recognised, the repository has a list in **Settings → Secrets**. By default it is the
 `Read(...)` rules of `permissions.deny` in the project's `.claude/settings.json`, as the hook
 (3.6.0 and later) reports them; personal and local settings are not used. Older hooks do not send
 the rules, so the list stays empty and the tab says why. You can save your own list or reset it
-to the default; both re-scan the repository. See [Tuning your setup](tuning-your-setup.md).
+to the default; both re-scan the repository. The repository owner edits it from the personal
+view and from a team's view of the repository alike; everyone else sees it read-only. See
+[Tuning your setup](tuning-your-setup.md).
+
+## Key formats of a repository
+
+A repository can have its own key formats, on top of the built-in rules and the team patterns:
+**Settings → Secrets → Key formats of this repository**. They work like team patterns (a name, a
+regex, a severity, examples, the same safety check and time limit) but belong to the repository
+owner and apply to the owner's sessions of that repository — in a team or not, so a personal
+repository outside any team can have them too. Only the regex is stored, never a key; a regex
+that spells out one literal key is allowed, it is your choice. Adding, changing or removing one
+re-scans the repository's sessions. Its findings read **Repository secret pattern**. Below the
+list, the section shows the team patterns that also apply to the repository (read-only; the team
+owner edits them).
 
 ## Teams
 
@@ -216,8 +234,8 @@ changing or removing one re-scans those sessions, and the page shows the re-scan
 pattern that takes too long on a transcript (50 ms) is switched off with the reason
 *time-limit*; edit it to switch it back on. Members see the list read-only.
 
-**What the team sees.** In a **transparent** team, the team view of a repository shows counts
-only: findings per rule and source, how many distinct secrets, how many marked OK and how many
+**What the team sees.** In a **transparent** team, the team page's **Secrets** tab shows counts
+over all the team's repositories, and only counts: findings per rule and source, how many distinct secrets, how many marked OK and how many
 people. The team owner also sees those counts **per person**. A **restricted** team shows no
 counts at all, and an administrator who is not a member sees nothing. When you accept an
 invitation to a transparent team, the invitation says so.

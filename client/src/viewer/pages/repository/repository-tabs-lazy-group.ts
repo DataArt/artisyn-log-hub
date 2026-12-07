@@ -21,3 +21,6 @@ export { SpendTab } from '../spend/SpendTab';
 export { RepoSecretsTab } from './secrets/RepoSecretsTab';
 export { SecretFilesSettings } from './secrets/SecretFilesSettings';
 export { TeamSecretPatternsSection } from '../teams/secret-patterns/TeamSecretPatternsSection';
+// Team › Secrets (2026-12-08 secret-settings-layout): the team aggregates, moved out of the repo
+// Secrets tab.
+export { TeamSecretAggregates } from './secrets/TeamSecretAggregates';

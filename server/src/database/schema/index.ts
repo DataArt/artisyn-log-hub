@@ -2934,6 +2934,41 @@ export const repoVisibilitySettings = pgTable(
   ],
 );
 
+/**
+ * A repository owner's own secret regex patterns (2026-12-08 secret-settings-layout), keyed like
+ * `repo_secret_files` by `(user_id, repo_url)`. Findings carry rule id `repo.<id>`. The regex
+ * length CHECK is in the SQL migration only.
+ */
+export const repoSecretPatterns = pgTable(
+  'repo_secret_patterns',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    repoUrl: text('repo_url').notNull(),
+    name: varchar('name', { length: 120 }).notNull(),
+    regex: text('regex').notNull(),
+    severity: varchar('severity', { length: 12 }).notNull(),
+    examplesMatch: text('examples_match').array().notNull(),
+    examplesNoMatch: text('examples_no_match')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    disabledReason: varchar('disabled_reason', { length: 40 }),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('repo_secret_patterns_repo_name_unique').on(
+      table.userId,
+      table.repoUrl,
+      table.name,
+    ),
+  ],
+);
+
 export const repoSecretFiles = pgTable(
   'repo_secret_files',
   {

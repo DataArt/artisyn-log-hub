@@ -376,7 +376,7 @@ const SETTINGS_ANCHORS: Array<[string, string, string, string]> = [
   ['session-attribution', 'Session Attribution', 'Session attributes are a team-level setting', 'Session Attribution'],
   // Secret audit: the tour's sessions come through the API with no harness snapshot, so the tab
   // shows «No rules reported»; its intro line is there in every state. S-SECRETS-01 walks the rest.
-  ['secret-files', 'Secret files', 'A read of a matching file is listed as', 'Secret files'],
+  ['secret-files', 'Secrets', 'A read of a matching file is listed as', 'Secrets'],
   // The tour's repository has no budget: the section's empty table is the screen.
   ['budgets', 'Budgets', 'No budgets yet.', 'Budgets'],
   ['maintenance', 'Maintenance', 'Recompute all sessions', 'Maintenance and Import/Export'],
@@ -945,6 +945,15 @@ const TEAM_OWNER_ROWS: ScreenRow[] = (
       title: 'Team: Spend (team spend against the budget)',
       expectTestId: 'budget-card',
       docRef: { file: `${HELP}/budgets.md`, heading: 'The Spend tab' },
+    },
+    {
+      // Every member; the tour's team is restricted, so the tab shows the privacy note.
+      id: 'team.secrets',
+      route: '/teams/:teamId',
+      tab: { group: 'team', id: 'secrets' },
+      title: 'Team: Secrets (secret findings over every team repository)',
+      expectTestId: 'team-secrets-tab',
+      docRef: { file: `${HELP}/secret-audit.md`, heading: 'Teams' },
     },
     {
       // The team owner passes the analytics rule; the team has no budget yet.

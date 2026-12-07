@@ -7,7 +7,7 @@ tags:
   - security
   - background-jobs
   - ingest
-generated: { by: "claude-code", at: "2026-12-08T01:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-08T03:00:00+04:00" }
 ---
 
 # Secret Audit
@@ -26,14 +26,15 @@ covers everything around it: the background job, its data flow and its triggers.
 | `secret-detection.ts`, `secret-rules.ts`, `private-keys.ts`, `secret-mask.ts`, `secret-context.ts`, `jwt-claims.ts`, `sensitive-files.ts`, `repo-visibility.ts`, `team-patterns.ts`, `key-files.ts`, `transcript-fields.ts`, `secret-file-globs.ts`, `secret-types.ts` | The pure engine (algorithm doc). `SECRET_RULE_SET_VERSION` (now 3) lives in `secret-types.ts`. |
 | `secret-fp-key.ts` | `resolveSecretFpKey`: the `server_secrets` row `secret_fp_key` (32 random bytes, created on first use with `ON CONFLICT DO NOTHING`, kept across restarts, no env override) and its 16-hex `keyId`. |
 | `secret-scan-findings.ts` | `scanTranscriptLines`: lines → `extractFields` → `detectSecrets` + `detectKeyFiles` → `secret_findings` insert rows. |
-| `secret-scan-config.ts` | `loadTranscriptScanConfig` (repos, secret-file globs, team patterns of one transcript) and `computeScanConfigKey`. |
+| `secret-scan-config.ts` | `loadTranscriptScanConfig` (repos, secret-file globs, team and repository patterns of one transcript) and `computeScanConfigKey`. |
 | `secret-file-settings.ts` | `resolveRepoSecretFiles`: a repo's secret-file list (`custom` row, else the owner's newest `denyReadRules`, else `none`). Shared with the secret-files routes. |
 | `secret-scan-state.sql.ts` | Writes made outside the job: the ingest mark, the tree / session marks and the invalidation helpers, plus `bumpTeamSecretPatternVersion`. |
 | `secret-scan.service.ts` | `SecretScanService`, the drain. |
 | `secret-scan.module.ts` | `SecretScanModule` (`@Global`), so ingest and team code inject the service without imports. |
 | `secret-audit.controller.ts`, `secret-audit.module.ts` | The API (`SecretAuditModule`): repository, session and team controllers. |
 | `secret-audit.service.ts` | Report, key files, OK marks, secret-file setting, session findings. |
-| `secret-team.service.ts` | Team aggregates and team patterns (CRUD, dry-run test). |
+| `secret-team.service.ts` | Team aggregates and team patterns (CRUD, dry-run test); exports the shared pattern parse / save check / dry run. |
+| `secret-repo-patterns.service.ts` | A repository's own patterns (`repo_secret_patterns`, keyed `(repo owner, repo URL)`): list with the team patterns that also apply, owner-only CRUD. |
 | `secret-pattern-owner.guard.ts` | Owner-only guard of the pattern writes: a member who is not the owner gets 404, never 403. |
 | `repo-visibility.service.ts` | `RepoVisibilityService`: the background repository visibility check (below). |
 | `secret-repo-exposure.sql.ts` | Read / write of a repository's visibility (manual setting + cached check). |
@@ -126,7 +127,9 @@ a drain schedules one more drain. The first drain starts at module init (it neve
 ## Config key and invalidation
 
 `config_key` = sha256 of `{ rule-set version, fingerprint key id, [teamId, version] of the
-applicable teams, sorted secret-file globs }`.
+applicable teams, sorted secret-file globs }`, plus `r: [id, regex, severity]` of the enabled
+repository patterns **only when there are any** — a transcript with none keeps the key it had
+before repository patterns existed, so the upgrade re-scans nothing.
 
 - **Repos of a transcript**: the `log_repositories` links of the artisyn log of its own session or
   of its tree's top session.
@@ -135,6 +138,10 @@ applicable teams, sorted secret-file globs }`.
   transcript's owner, and whose `team_secret_pattern_versions.version > 0`. Only their enabled
   patterns run. A team that never had a pattern contributes nothing, so its membership and repo
   changes mark nothing.
+- **Repository patterns** (2026-12-08 secret-settings-layout): the enabled `repo_secret_patterns`
+  of those repos' `(user_id, repo_url)` pairs. They run with the team patterns (`scope: 'repo'`,
+  rule `repo.<id>`, category `team`); the owner's patterns apply to the owner's transcripts only,
+  like the secret-file list.
 
 The rule-set version and key id are compared set-based by the backfill; the other inputs are
 pushed by events. Every helper is one `UPDATE secret_scan_state SET pending = true,
@@ -148,6 +155,8 @@ lease_until = NULL` over the transcripts of the session trees linked to the matc
 | member joins / leaves | `invalidateTeamMember` | `TeamsService` accept invite, force-invite, import add, remove, leave |
 | repo added to / removed from a team | `invalidateTeamRepo` | `TeamsService.addTeamRepository`, `unlinkTeamRepository` |
 | secret-file setting PUT / DELETE | `invalidateRepoSecretFiles` | secret-files routes |
+| repository pattern create / update / delete | `invalidateRepoSecretFiles` | repository secret-patterns routes |
+| repository pattern disabled by the time limit | `invalidateRepoSecretFilesScan`, in the scan's write tx | `SecretScanService` |
 | artisyn upload / import links a new repo | `markTreeScanPending` | `LogsService.upsert`, import |
 | import reassigns a session's logs (single-user mode) | `markSessionScanRestart` | `LogsService.importSession` |
 
@@ -181,7 +190,8 @@ repository links, never `logs.body`.
   `fromSession`) carry `session: { title, branch, startedAt, subAgent }` — the root session's
   `artisyn` log `first_prompt` / `git_branch` / `start_time`, the same source the Sessions list
   uses; the UI shows `“<title, 60 chars>” · <branch> · <start>` (`sub-agent of “…”`), the id only
-  in a tooltip (`sessionLabelText`).
+  in a tooltip (`sessionLabelText`). The title goes through `sessionTitleOf` (`redactCommand`): a first prompt that
+  carries a key would otherwise put the value into a secret API answer.
 - **Occurrences** (report and session) carry `context` and `filePath` (the stored `file_path`:
   a key file's repo path, or the local path of a read / written file — the client shows base names
   only). A report secret carries its origin's `context`.
@@ -205,7 +215,12 @@ repository links, never `logs.body`.
   the write transaction and then call `SecretScanService.invalidateTeam`.
 - **Secret-file setting**: `PUT` stores `(repo owner, repo URL)`; `GET` for a non-owner team
   member projects the default to the `project` deny entries (`resolveRepoSecretFiles`
-  `projectOnly`), as `projectHarnessSnapshotForViewer` does for the snapshot itself.
+  `projectOnly`), as `projectHarnessSnapshotForViewer` does for the snapshot itself. `canEdit`
+  tells the client the caller owns the repository row, so a team view lets the owner edit too.
+- **Repository patterns**: `GET …/secret-patterns` for anyone with repository access (`canEdit`,
+  the owner's patterns, and the patterns of the teams holding the URL whose members include the
+  owner); `POST` / `PUT` / `DELETE` and `POST …/test` resolve the repository without a team, so
+  only the owner reaches them (404 otherwise). Same save check and 400 body as team patterns.
 
 ### Admin status
 
@@ -229,15 +244,23 @@ Contract rows `F27-admin-secret-scan*`; scenario @S-SECRETS-01 step 16.
   (`useSecretOkActions` → every `['secrets', …]` query is refreshed), occurrences with Open ↗
   (`secretLineHref`: `session`, `tab=logs`, `tu` when in a tool call, and `sline=<logId>:<line>`
   for the Logs tab) and "Delete session…" (`DeleteSessionAction`, the session pane's confirm). The
-  OK count links to Marked OK. In a team context `TeamSecretAggregates` comes first: aggregates
-  (and the owner's per-person table) for `transparent` teams, a privacy note for `restricted` ones.
-- **Settings tab `secret-files`** (`SecretFilesSettings.tsx`): custom / default-from-deny-rules /
-  no-rules states, Edit list, Reset to default. Editable only in the personal repo view (the PUT
-  is owner-only).
+  OK count links to Marked OK. The tab shows only this repository in every context
+  (`secrets-repo-scope`); inside a team it links to the team's Secrets tab (`secrets-open-team`).
+- **Team main tab `secrets`** (`TeamDetailPage.tsx`, `ttab=secrets`, every member):
+  `TeamSecretAggregates` — aggregates (rule titles from the catalog) and the owner's per-person
+  table for `transparent` teams, a privacy note for `restricted` ones. Until 2026-12-08 it sat on
+  top of every repository's Secrets tab inside a team.
+- **Settings tab `secret-files`, labelled "Secrets"** (`SecretFilesSettings.tsx`): repository
+  visibility, files Claude must not read (custom / default-from-deny-rules / no-rules states, Edit
+  list, Reset to default) and `RepoSecretPatternsSection.tsx` (the repository's key formats, owner
+  form = the team pattern form with `repoSecretPatternApi`; the team patterns that also apply,
+  read-only). Editable when the server's `canEdit` says the caller owns the repository row — in
+  the personal view and in a team view alike (an older server without the field: personal view
+  only). The tab id stays `secret-files` so old links keep working.
 - **Team › Settings** is visible to every member: `pages/teams/secret-patterns/` (list, disabled
   reason, re-scan progress; the owner's form runs `POST …/secret-patterns/test` on every edit and
   blocks Save until it passes). Budgets inside it keeps the analytics rule (`canSeeOtel`).
-- All three load lazily through `repository-tabs-lazy-group.ts`. The transparent-team join
+- All of them load lazily through `repository-tabs-lazy-group.ts`. The transparent-team join
   disclosure has a secret-findings bullet in `DISCLOSURE_TRANSPARENT_BULLETS`.
 
 ## Key-file levels and repository visibility

@@ -5,6 +5,7 @@ import {
   deleteTeamSecretPattern,
   fetchTeamSecretPatterns,
   isNoAccessError,
+  teamSecretPatternApi,
 } from '../../../api';
 import type { TeamSecretPatternRow } from '../../../../models/secrets';
 import { Button } from '../../../ui/button';
@@ -192,7 +193,7 @@ export function TeamSecretPatternsSection({ teamId, isOwner }: Props) {
       {isOwner && editing !== null && (
         <TeamSecretPatternForm
           key={editing === 'new' ? 'new' : editing.id}
-          teamId={teamId}
+          api={teamSecretPatternApi(teamId)}
           pattern={editing === 'new' ? undefined : editing}
           onDone={done}
         />
@@ -200,11 +201,11 @@ export function TeamSecretPatternsSection({ teamId, isOwner }: Props) {
 
       <p className="max-w-3xl text-[11px] text-muted-foreground">
         Findings of a team pattern look like any other (rule = pattern name,
-        mask, HMAC, both OK actions). Personal repositories outside a team get
-        no team patterns. Safety: a regex with nested quantifiers or
-        backreferences is rejected on save; each pattern runs with a 50 ms
-        per-transcript time limit, and a pattern that hits it is disabled and
-        shown with the reason.
+        mask, HMAC, both OK actions). A single repository, in a team or not, can
+        add its own key formats in its Settings › Secrets. Safety: a regex with
+        nested quantifiers or backreferences is rejected on save; each pattern
+        runs with a 50 ms per-transcript time limit, and a pattern that hits it
+        is disabled and shown with the reason.
       </p>
 
       {remove.error && <p className="text-xs text-destructive">Error</p>}

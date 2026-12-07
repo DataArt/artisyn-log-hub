@@ -75,12 +75,17 @@ export interface ScanField {
   cwd?: string;
 }
 
-/** A team secret pattern as the scan runs it (FR-2b). */
+/**
+ * A team (FR-2b) or repository (2026-12-08 secret-settings-layout) secret pattern as the scan runs
+ * it. `scope` absent = a team pattern (rule `team.<id>`); `repo` = a repository pattern (rule
+ * `repo.<id>`, no `teamPatternId`).
+ */
 export interface TeamPatternSpec {
   id: number;
   name: string;
   regex: string;
   severity: SecretSeverity;
+  scope?: 'team' | 'repo';
 }
 
 /** What `detectSecrets` needs besides the fields. */
@@ -99,6 +104,8 @@ export interface DetectContext {
   nowMs?: number;
   /** Called once per team pattern that hit the per-transcript time limit in this call. */
   onTeamPatternTimeout?: (patternId: number) => void;
+  /** The same for a repository pattern (`scope: 'repo'`). */
+  onRepoPatternTimeout?: (patternId: number) => void;
 }
 
 /** Kind of text a value was assigned in (`secret-context.ts`). */
