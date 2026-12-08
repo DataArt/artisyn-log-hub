@@ -160,8 +160,9 @@ function startServerWatch() {
 
 function startClientWatch() {
   runOnce('generate help', [path.join(ROOT, 'scripts', 'user-docs', 'generate-help.js')], ROOT);
-  // Clean the client output once, keeping the installer's static/. The outDir is outside client/,
-  // so vite does not empty it itself (its default for an outside outDir) and static/ survives.
+  // Clean the client output once, keeping the installer's static/. client/vite.config sets
+  // `emptyOutDir: true`, which would wipe static/ (the installer tarball) on every rebuild, so the
+  // watch passes `--emptyOutDir=false` and this one-time clean replaces it.
   if (fs.existsSync(PUBLIC_DIR)) {
     for (const entry of fs.readdirSync(PUBLIC_DIR)) {
       if (entry !== 'static') fs.rmSync(path.join(PUBLIC_DIR, entry), { recursive: true, force: true });
@@ -170,7 +171,7 @@ function startClientWatch() {
   const clientDir = path.join(ROOT, 'client');
   const vite = path.join(clientDir, 'node_modules', 'vite', 'bin', 'vite.js');
   const precompress = path.join(clientDir, 'scripts', 'precompress.cjs');
-  spawnWatched('vite', [vite, 'build', '--watch', '--outDir', PUBLIC_DIR], clientDir, (line) => {
+  spawnWatched('vite', [vite, 'build', '--watch', '--outDir', PUBLIC_DIR, '--emptyOutDir=false'], clientDir, (line) => {
     if (/build started/i.test(line)) {
       setPart('client', { state: 'building', buildStartedAt: new Date().toISOString() });
       return;

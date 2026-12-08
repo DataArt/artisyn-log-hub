@@ -196,6 +196,8 @@ test('@S-INGEST-02 first v2 upload: repository, branch, user, context; re-upload
   });
 
   await test.step('4. The same log with the https URL → still one repository, one link, one session; created_at kept, updated_at grows', async () => {
+    // Not a wait for a condition: a 50 ms clock margin (well over the 1 µs timestamp resolution)
+    // so a grown updated_at is strictly later than the first upload's.
     await new Promise((resolve) => setTimeout(resolve, 50));
     await send(key.key, sidX, 'artisyn', artisynX(httpsUrl));
     await queueA();
@@ -553,6 +555,8 @@ test('@S-INGEST-02 first v2 upload: repository, branch, user, context; re-upload
     const before = await claudeRow(sidEdit);
     expect(before.body_sha256, 'the processed upload stores its body hash').toMatch(/^[0-9a-f]{64}$/);
 
+    // Not a wait for a condition: a 50 ms clock margin (well over the 1 µs timestamp resolution)
+    // so a changed logs.updated_at would be visible.
     await new Promise((resolve) => setTimeout(resolve, 50));
     await send(key.key, sidEdit, 'claude', body);
     await queueA();

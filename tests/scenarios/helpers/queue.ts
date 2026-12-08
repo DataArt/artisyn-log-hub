@@ -46,9 +46,23 @@ async function failureDetails(db: Pool, userId: number): Promise<string> {
 }
 
 /**
+ * The stand-wide busy backlog: `pending` / `processing` rows of ALL users, and how many users hold
+ * them. Parallel workers share one upload queue, so a timeout names it next to the user's own rows:
+ * a long backlog means slow throughput, an empty one with this user's rows still busy a stuck row.
+ */
+async function standBacklog(db: Pool): Promise<string> {
+  const { rows } = await db.query<{ status: string; count: string; users: string }>(
+    `SELECT status, count(*) AS count, count(DISTINCT user_id) AS users FROM upload_queue
+      WHERE status IN ('pending', 'processing') GROUP BY status ORDER BY status`,
+  );
+  if (rows.length === 0) return 'stand-wide backlog: none';
+  return `stand-wide backlog: ${rows.map((r) => `${r.status} ${r.count} (${r.users} users)`).join(', ')}`;
+}
+
+/**
  * Resolves with the final status counts once the user has no `pending`/`processing` rows.
  * Rejects as soon as a `failed`/`rejected_foreign_session` row appears (unless `allowFailed`),
- * or when `timeoutMs` passes.
+ * or when `timeoutMs` passes; that error names the stand-wide backlog as well as the user's rows.
  */
 export async function waitForQueueIdle(
   db: Pool,
@@ -67,7 +81,9 @@ export async function waitForQueueIdle(
     }
     if (!statuses.some((s) => BUSY_STATUSES.has(s))) return counts;
     if (Date.now() >= deadline) {
-      throw new Error(`upload_queue for user ${userId} not idle after ${timeoutMs} ms: ${JSON.stringify(counts)}`);
+      throw new Error(
+        `upload_queue for user ${userId} not idle after ${timeoutMs} ms: own rows ${JSON.stringify(counts)}; ${await standBacklog(db)}`,
+      );
     }
     await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
   }

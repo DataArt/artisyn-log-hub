@@ -175,6 +175,9 @@ test('@S-PLAT-01 health, build version and security headers everywhere @mode-a @
       const res = await api.get(`/api/v1/${marker}/${i}`);
       expect(res.status()).toBe(404);
     }
+    // Negative window: a per-request line would be written as the request is answered; no
+    // interval applies (the 60 s aggregation window is not waited on), so only a 0.5 s margin
+    // for the stand's stdout to reach stand.log.
     await new Promise((r) => setTimeout(r, 500));
     expect(count() - before, 'log lines naming the burst').toBeLessThanOrEqual(5);
   });

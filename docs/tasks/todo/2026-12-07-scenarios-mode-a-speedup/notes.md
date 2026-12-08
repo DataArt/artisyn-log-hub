@@ -25,3 +25,113 @@ Measured on 2026-12-06 from `tmp/scenarios/report/a` (~19 min, 94 tests, `worker
   Last full run: `tmp/final-scn-a.log` (2026-12-08 01:30), 95 passed in 20.4 min.
 - **FR-3 shared-state audit** (decision per spec file, wall-clock bounds, queue throughput):
   `research/shared-state-audit.md`. Result: 6 tests `@serial` (~81 s), corpus all parallel.
+
+## 2026-12-08: Chunk 3 run times (hook and receiver specs)
+
+`npm run test:scenarios -- --dev --mode a --only scenarios --grep "@S-HOOK-01|@S-HOOK-04|@S-HOOK-07|@S-HOOK-10"`,
+warm dev stand, 1 worker, all passed (baseline from the 2026-12-06 built-stand run in brackets):
+
+- S-HOOK-01: 1.6 min (80 s). The 12 s silence window is now the `rt-disable` poll + 6 s.
+- S-HOOK-04: 37.6 s; its `[win]` expected-failure test 9.7 s.
+- S-HOOK-07: 1.5 min (88 s). Only the step-29 negative window shrank (4.5 s → 2 s); the rest is
+  receiver realtime / backoff time that has no knob.
+- S-HOOK-10: 1.3 min (73 s). The heartbeat-stale wait is gone; most of the time is Docker and
+  the receiver queue poll / backoff, which have no knob.
+
+Single dev-stand runs vary by several seconds, so these are not a per-test speed claim; the
+final five-run check measures that.
+
+Dev-stand issue seen: `server/dist-scn/public/static/` (the installer tarball) was missing, so
+S-HOOK-10 first failed with `GET /static/artisyn-hooks-installer.tgz → 404`. The client's
+`vite build --watch` runs with `emptyOutDir: true` from `client/vite.config`, which empties the
+outDir including the installer's `static/` that `scripts/scenarios/dev-stand.mjs` builds first.
+Worked around by re-running `scripts/build-hooks-installer.js --static-dir server/dist-scn/public/static`.
+
+## 2026-12-08: Final verification (chunk 6)
+
+`npm run test:scenarios -- --mode a --only scenarios,corpus`, built stand, coverage off, host
+(32 logical CPUs), `SCENARIOS_WORKERS` unset → 4 workers. Logs: `tmp/scn-speedup/run<N>.log`.
+
+| Run | Parallel `a` | Serial `a-serial` | Total wall (runner) | Result |
+|---|---|---|---|---|
+| 1 (6 `@serial`) | 89 tests, 5.5 min, 3 failed | 6, 1.6 min | 431 s | S-HOOK-04 step 7 (5022 ms vs < 4500), S-HOOK-07 step 11 (ECONNRESET: idle timer armed before `startReceiver` returned), S-SESS-03 step 8b (live-status poll counted as an extra request) |
+| 2 (+S-HOOK-04 `@serial`) | 88, 5.3 min | 7, 2.5 min | 472 s | **green** |
+| 3 | 88, 5.0 min, 1 failed | 7, 2.3 min | 446 s | S-HOOK-01 step 5b: different `snapshotId` (hook `git` 2 s timeout under load) |
+| 4 (+S-HOOK-01 `@serial`) | 87, 5.3 min, 1 failed | 8, 3.1 min, 1 failed | 506 s | S-OTEL-02 AC-7 `data-ticked` never set; S-HOOK-01 step 10 SessionEnd 3839 ms vs < 2500 (serial pass) |
+| 5 | 87, 5.0 min, 1 failed | 8, 2.6 min, 2 failed | 458 s | S-OTEL-02 AC-7 again; S-HOOK-01 step 11c hand-off 2788 ms vs < 1000; S-HOOK-04 step 2 8126 ms vs < 7500 (both serial pass) |
+| 6 | 87, 4.9 min, 2 failed | 8, 3.5 min, 1 failed | 515 s | S-OTEL-02 AC-7 again; S-INGEST-04 step 10 failed row not healed by the re-send; S-HOOK-04 step 2 7731 ms vs < 7500 (serial pass) |
+
+- **Test count:** 95 every run (mode A 90 + corpus 5, split 89/6 → 88/7 → 87/8), 0 skipped.
+- **Time:** Playwright together 7.1 min (run 1), 7.8 min (run 2, green), 7.3–8.4 min after
+  S-HOOK-01 moved to serial. The ~7 min target is **missed** by about 0.5–1.5 min: under 4
+  workers the per-test times grow with the load, so the parallel sum stays ~1100 s (≈ 275 s ideal,
+  ~300 s measured), and the serial pass grew from ~81 s to ~150–210 s with S-HOOK-04 and S-HOOK-01.
+- **Five back-to-back green runs: not reached** (best streak 1). Open flakes:
+  - S-OTEL-02 AC-7 (parallel pass, runs 4–6): after `advancePoll` the KPI shows the new cost but
+    the tree row never gets `data-ticked="true"`. Not yet understood; the flash clears on the next
+    poll without growth, and the installed `page.clock` still runs in real time, so a natural poll
+    plus `advancePoll`'s poll can come back to back. A `MutationObserver` on the row did not see
+    the flash either (run 6, reverted), so the tree may get the growth from a different answer
+    than the KPI. Needs a look at the Live tree's poll vs the node-view poll.
+  - S-INGEST-04 step 10 (run 6 only): a `failed` row left after the healing re-send.
+  - Spawn-time bounds fail even in the 1-worker serial pass (S-HOOK-01 steps 10 / 11c, S-HOOK-04
+    step 2): Node / hook process start on this Windows host sometimes takes 2–4 s right after the
+    parallel pass. They passed in the 2026-12-06 / 12-08 serial baselines, so this is either host
+    noise or the stand still draining the parallel backlog when the serial pass starts.
+- Fixed during the check: S-HOOK-07 step 11 primes the idle timer with a first rejected request;
+  S-SESS-03 step 8b ignores the `/api/v1/otel/live/status` poll; `advancePoll` waits up to 5 s for
+  the poll to be sent before running the clock again. S-HOOK-04 and S-HOOK-01 were tagged
+  `@serial` (8 serial tests now; audit updated).
+
+### Named slow tests vs the 2026-12-06 baseline (508 s)
+
+Times from run 2 (green, 4-worker parallel pass); S-HOOK-01 from runs 4–6 in the serial pass.
+
+| Test | Baseline | Now | At half? | Remaining blocker |
+|---|---|---|---|---|
+| S-HOOK-07 | 88 s | 96 s (1.6 min) | no | receiver realtime interval (`RT_MIN_INTERVAL_MS` 5 s) and forward backoff (1 → 60 s) have no knob; parallel load adds to the spawn time |
+| S-OTEL-01 (3 tests) | 205 s (80 + 76 + 49) | 94 s (31 + 48 + 16) | yes | — |
+| S-HOOK-01 | 80 s | 102 s parallel (run 2); 28–96 s serial (runs 4–6) | no | the 5 s realtime interval window and many hook process spawns (Windows ~0.3–4 s each); no knob |
+| S-HOOK-10 | 73 s | 78 s (1.3 min) | no | Docker container start and the receiver queue poll / backoff (10 s / 30 s), no knob |
+| S-OTEL-02 | 62 s | 27 s | yes | — |
+| **Sum** | **508 s** | **≈ 397 s** | no | — |
+
+## 2026-12-08: After chunk 6 — whole suite in parallel (owner-directed follow-up)
+
+The workflow stopped at chunk 6 (5 green mode A runs not reached, ~7 min missed). Follow-up in
+the same session, directed by the owner:
+
+- **Test bugs fixed** (errors, not timing): S-OTEL-02 AC-7 (`page.clock` kept running in real time,
+  a natural 5 s tick ate the «ticked» flash — the clock is now paused for that step); S-INGEST-04
+  step 10 (the failed row is healed a few steps after the queue goes idle — poll it); S-HOOK-07
+  step 11 (1.2 s margin to the idle timer → 4.5 s idle, 1.5 s second request), step 27 and step 28
+  (log lines read once → polled); S-COMPAT-01 step 17 (same); S-SESS-03 8a3 / 8b (background polls
+  `otel/live/status` and `sessions/ids` counted as requests). S-HOOK-01 step 5b (different
+  `snapshotId`) is not a test bug: the hook drops `gitStatus` when its 2 s `git` call times out.
+- **Owner decision: loosen the hook timing bounds.** Wall-clock bounds measured from outside are
+  «logic + `HOOK_SPAWN_SLACK_MS`» (5 s, `helpers/hook-process.ts`); S-HOOK-01's DD-1
+  `elapsedMs ≤ 500` became ≤ 2000; S-HOOK-04 step 7's watchdog went 6 s → 12 s so its bound
+  still proves «did not wait».
+- **Runner:** default workers 4 → 6; every selected mode runs at the same time on stands of its
+  own (`passGroups`, `--sequential` to opt out); modes A and C split into a parallel and an
+  `@serial` invocation on two stands at once (`standPerInvocation`); mode C audit added
+  S-AUTH-09 to `@serial`; one health check `scenarios` (900 s) replaces `scenarios-a` … `-e`.
+- **Stand / Postgres resources:** `UV_THREADPOOL_SIZE=8`, `--max-old-space-size=4096`, opt-in
+  `SCENARIOS_STAND_WORKERS` (cluster stand — breaks S-REPO-11 and S-INGEST-02, which assert
+  one-process behaviour; both are real cluster behaviours worth a product task). Test Postgres:
+  `fsync`, `synchronous_commit`, `full_page_writes` off, `max_connections=500` (7 stands × pool 20
+  ran out of the default 100). `pg_stat_statements` over a full mode A run: ~9 s of DB time in
+  8 min — the DB is not the bottleneck; two product queries worth a look (retention earliest-log
+  aggregate over all `logs` per tick; the gzip-drain candidate scan).
+- **Garbage:** stands never deleted `tmp/scenarios/run-*` (605 dirs, 9.7 GB) — now removed after
+  6 h at stand start; `scripts/__tests__/build-hooks-installer.test.js` leaked one
+  `installer-pkg-*` dir in the OS temp per `test:scripts` run — fixed (1713 old ones remain in
+  the OS temp, outside the repo). After the runs: no `scn_*` / `contract_*` schema, no container,
+  no process left; dev DB and `server/src/public/static` unchanged.
+- **Catalogue audit** (not applied): `research/scenario-catalogue-audit.md`.
+
+Three back-to-back full runs (`npm run test:scenarios -- --only scenarios,corpus`, all modes,
+coverage off): **254 s, 240 s, 236 s, all green** (158 tests each). Per run: `a` 87 tests 3.3 min,
+`a-serial` 8 tests 3.8–4.1 min, `c` 42 tests 1.3–1.4 min, `c-serial` 6 tests 1.3 min, `b-main`
+1.2 min, `b-backoff`, `d`, `e` under 0.5 min. Before: mode A alone ~8.5 min, all modes one after
+another ~17 min.

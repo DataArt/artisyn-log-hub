@@ -54,7 +54,11 @@ import { otelRowCounts, sendRealtime, uploadOtelChunk, waitForOtelProjected } fr
 
 const OTEL_TABLES = ['otel_session_state', 'otel_calls', 'otel_spans', 'otel_cost_buckets', 'otel_reclass_queue', 'logs_otel'];
 
-const TICKS_MS = 600;
+/**
+ * Negative window for "a later tick changes nothing": one retention tick
+ * (SESSION_RETENTION_CHECK_INTERVAL_MS = 50 ms on the stand) plus a 550 ms margin.
+ */
+const TICKS_MS = 50 + 550;
 
 interface AuditRow {
   session_id: string;

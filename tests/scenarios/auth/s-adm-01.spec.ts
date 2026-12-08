@@ -86,7 +86,7 @@ async function addTier(page: Page, n: number, tier: typeof UI_TIER): Promise<voi
   }
 }
 
-test('@S-ADM-01 admin panel only for admins, tabs and deep links work @mode-a @mode-c', async ({ api, db, users, page }) => {
+test('@S-ADM-01 admin panel only for admins, tabs and deep links work @mode-a @mode-c @serial', async ({ api, db, users, page }) => {
   test.setTimeout(210_000);
   const runId = randomBytes(4).toString('hex');
   const admin = await users.user('admin', { label: 'adm1' });

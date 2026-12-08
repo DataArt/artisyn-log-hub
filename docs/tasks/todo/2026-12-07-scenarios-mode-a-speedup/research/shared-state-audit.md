@@ -76,3 +76,17 @@ users), so a throughput problem is told apart from a stuck row. The governor is 
 | s-hook-01 wall < 4000 / 2500 / 1000 / 1000 (spawn included); s-hook-04 upper bounds < 3000 / 7500 / 4500 / 8000; s-hook-07 idle re-arm before armedAt + 3000; s-hook-10 `HOOK_WALL_MS`; s-inst-02 `test.fail` EPERM race | CPU-load sensitive | unchanged, proven by the five-run check; a flake moves that test to `@serial` |
 | in-process `waited` / `elapsedMs` bounds (s-hook-01), all lower bounds (s-hook-04, s-hook-07), negative windows (s-hook-04, s-sess-03, s-slife-08), s-compat-01 < 15 s, s-adm-02 70 s, s-nav-01 | load-safe or generous | unchanged |
 | s-ingest-03 < 30 s, s-repo-11 7 s / 4 s | — | serial tests, unchanged |
+
+## 2026-12-08 update from the five-run check
+
+- **S-HOOK-04 moved to `@serial`**: step 7's prompt hook `< 4500 ms` measured 5022 ms in the
+  4-worker pass. Its `[win]` `test.fail` test stays parallel.
+- **S-HOOK-01 moved to `@serial`**: step 5b saw a different `snapshotId` under load. The harness
+  snapshot id depends on the hook's `git` calls, which have a fixed 2 s timeout
+  (`git-context.js` `GIT_DEFAULT_TIMEOUT_MS`, no knob).
+- **S-HOOK-07 step 11** stays parallel: the idle timer is now re-armed by a first rejected request
+  at a known time, since `startReceiver` cannot pin the receiver's own arm time under load.
+- **S-SESS-03 step 8b** stays parallel: the app-wide `/api/v1/otel/live/status` poll (10 s) is not
+  counted as a request of the Agents table.
+- Even the 1-worker serial pass is not free of spawn-time flakes (S-HOOK-01 steps 10 / 11c,
+  S-HOOK-04 step 2), see `notes.md`.

@@ -174,7 +174,7 @@ async function uploadsMeasured(db: Pool, sessionId: string, logType = 'claude'):
   return Number(rows[0].n);
 }
 
-test('@S-HOOK-09 the installed hook reaches the real server and the session shows up in the UI @mode-a @mode-c', async ({
+test('@S-HOOK-09 the installed hook reaches the real server and the session shows up in the UI @mode-a @mode-c @serial', async ({
   api,
   db,
   stand,
@@ -636,8 +636,11 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
       // A copy left by an older server is ignored.
       if (fs.existsSync(path.dirname(latestFile))) {
         fs.writeFileSync(latestFile, JSON.stringify({ version: '9.9.9' }));
-        expect((await hookState(owner, repoId)).latestVersion).toBe(pluginVersion);
-        resetBaseline();
+        try {
+          expect((await hookState(owner, repoId)).latestVersion).toBe(pluginVersion);
+        } finally {
+          resetBaseline();
+        }
       }
     });
 

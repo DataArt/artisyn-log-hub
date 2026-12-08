@@ -766,6 +766,8 @@ test('@S-SITE-01 static site and deck: built, served under a base path, navigabl
       const desktop = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       try {
         const dp = await desktop.newPage();
+        // The slideshow timers run on the page clock (installed before the carousel loads).
+        await dp.clock.install();
         const demoRequests: string[] = [];
         dp.on('request', (req) => {
           const u = req.url();
@@ -786,18 +788,31 @@ test('@S-SITE-01 static site and deck: built, served under a base path, navigabl
         expect(demoRequests, 'full media requested on first load').toEqual([`${server.base}assets/demo/app-tour.gif`]);
 
         // Autoplay: a still stays 5 s after its image has loaded, then the next item comes.
+        // Page-clock time of the stage image's `load`, the moment the carousel starts its timer.
+        await dp.evaluate(() => {
+          document.addEventListener('load', (e) => {
+            if (e.target instanceof HTMLImageElement && e.target.matches('.mc-stage img.mc-media')) {
+              (window as unknown as { __mcLoadedAt: number }).__mcLoadedAt = Date.now();
+            }
+          }, true);
+        });
         expect(items[1].kind, 'item 2 is a still').toBe('still');
         await dp.locator('.mc-strip .mc-thumb').nth(1).click();
         await expect(counter).toHaveText(`02 / ${nn}`);
         await stageLoaded(dp, items[1].src);
-        const t0 = Date.now();
-        await expect(counter).toHaveText(`03 / ${nn}`, { timeout: 8000 });
-        expect(Date.now() - t0, 'the still stayed before advancing').toBeGreaterThanOrEqual(4500);
+        const loadedAt = await dp.evaluate(() => (window as unknown as { __mcLoadedAt: number }).__mcLoadedAt);
+        // Stop the clock 4.5 s after the load: the still is still on stage. Then 3.5 s more
+        // (8 s after the load): the next item has come.
+        expect((await dp.evaluate(() => Date.now())) - loadedAt, 'the clock stops before 4.5 s ran').toBeLessThan(4500);
+        await dp.clock.pauseAt(loadedAt + 4500);
+        await expect(counter, 'the still stayed before advancing').toHaveText(`02 / ${nn}`);
+        await dp.clock.runFor(3500);
+        await expect(counter).toHaveText(`03 / ${nn}`, { timeout: 2_000 });
         // Pause stops the slideshow.
         const pause = dp.locator('.mc-pause');
         await pause.click();
         await expect(pause).toHaveAttribute('aria-pressed', 'true');
-        await dp.waitForTimeout(6000);
+        await dp.clock.runFor(6000);
         await expect(counter).toHaveText(`03 / ${nn}`);
       } finally {
         await desktop.close();

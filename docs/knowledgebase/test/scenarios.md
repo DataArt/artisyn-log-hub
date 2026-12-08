@@ -1,10 +1,10 @@
 ---
 type: Test Suite
 title: Scenario suite (isolated stand, Playwright)
-description: npm run test:scenarios — builds an isolated stand into tmp/scenarios/stand, runs it per auth mode (A none, B password-confirm, C password, D strict-managed) on its own port and scn_* schema, drives it with Playwright through shared fixtures and helpers, and proves the dev DB and server/src/public/static stayed untouched.
+description: npm run test:scenarios — builds an isolated stand into tmp/scenarios/stand once, runs every auth mode (A none, B password-confirm, C password, D strict-managed, E cognito-oauth) at the same time on stands of their own (port, scn_* schema; modes A and C as a 6-worker parallel and a 1-worker @serial invocation on two stands at once), drives them with Playwright through shared fixtures and helpers, and proves the dev DB and server/src/public/static stayed untouched.
 resource: scripts/scenarios/run.mjs
 tags: [testing, scenarios, playwright, stand, e2e, fixtures]
-generated: { by: "claude-code", at: "2026-12-05T02:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-08T18:00:00+03:00" }
 ---
 
 The scenario suite replaces the dev-server e2e suite ([e2e-tests.md](./e2e-tests.md)) step by
@@ -39,10 +39,10 @@ fingerprint never sees the live sandbox backend's hook uploads and stale-schema 
 sandbox never touches another ([docker-dev-container.md](../docker-dev-container.md)). On the host
 neither variable is usually set.
 
-Health checks: `scenarios-a`, `scenarios-b`, `scenarios-c`, `scenarios-d` in
-`.claude/repo_config/repo-health-checks.json` (`npm run test:scenarios -- --mode <x> --only
-scenarios`, for mode A `--only scenarios,corpus`, group `app`, `finalOnly`; each check's timeout
-is its `timeoutSeconds` in that file). The `corpus`
+Health check: one check `scenarios` in `.claude/repo_config/repo-health-checks.json`
+(`npm run test:scenarios -- --only scenarios,corpus`: every mode at once, group `app`,
+`finalOnly`, 900 s for the host; until 2026-12-08 there were five checks `scenarios-a` … `-e`,
+which check-health ran one after the other). The `corpus`
 step (Playwright project `corpus`, `tests/scenarios/corpus/corpus.spec.ts`, S-CORPUS-01…05) replays
 the session corpus of `tests/corpus/` (see its README; the sets are gitignored and recorded
 locally with `npm run corpus:bootstrap`, without one the step's tests skip) and always runs on the mode-A stand: in the
@@ -57,8 +57,69 @@ server, but because the stand build rewrites `artisyn-hooks-installer/` in place
 | Preflight | `scripts/scenarios/preflight.mjs` | `DATABASE_URL` reachable; Mailpit answers (modes B and D only); Playwright Chromium installed; no `tmp/scenarios/.env.local`. Any failure → readable message, exit 2 |
 | Fingerprint | `run.mjs` `dbFingerprint` / `dirFingerprint` | tables + `count(*)` of the `public` schema in `DATABASE_URL`; content hash + mtimes of `server/src/public/static` |
 | Build | `scripts/scenarios/build-stand.mjs` | skipped when the input hash is unchanged or with `--skip-build` |
-| Per mode | `stand.mjs` `startStand` → Playwright `--project mode-<x>` → `stopStand` | mode B runs twice on two fresh stands: `--grep-invert @backoff`, then `--grep @backoff` (skipped when empty); mode D runs once, on a stand that was restarted once before Playwright starts |
+| Per mode, all modes at once | `run.mjs` `passGroups` (one group per mode, `Promise.all`; `--sequential` = one group) → `stand.mjs` `startStand` → the pass's Playwright invocations → `stopStand` | modes A and C (and a corpus-only pass): two invocations on two stands at once, see "Modes A and C: parallel and serial invocations"; mode B runs twice on two fresh stands: `--grep-invert @backoff`, then `--grep @backoff` (skipped when empty); modes D and E run once, on a stand that was restarted once before Playwright starts. Output of concurrent passes is prefixed `[<label>]` |
 | Fingerprint again | `run.mjs` `diffFingerprints` | any difference fails the run |
+
+## Modes A and C: parallel and serial invocations
+
+Since 2026-12-08 (task `2026-12-07-scenarios-mode-a-speedup`) a pass is
+`{ label, standPerInvocation?, invocations: [{ label, projects, args, workers, skipWhenEmpty }] }`
+(`run.mjs` `modePasses` / `standPasses` / `splitInvocations`). With `standPerInvocation` (modes A
+and C, the corpus-only pass) `runPass` gives every invocation a stand of its own and runs them at
+the same time (`runOnStand`); otherwise one stand runs the invocations in order, and a stand that
+fails `probeStandHealth` between two of them makes the rest `stand-failed`:
+
+| Invocation | Projects | Workers |
+|---|---|---|
+| `a` (`corpus` in an `--only corpus` pass) / `c` | `mode-a` + `corpus` / `mode-c` (`grepInvert: /@serial\b/`) | N |
+| `a-serial` / `corpus-serial` / `c-serial` | `mode-a-serial` + `corpus-serial` / `mode-c-serial` (only `@serial`) | 1, `skipWhenEmpty` |
+
+- N (`resolveWorkers`): `SCENARIOS_WORKERS` (positive integer, else a usage error) → 2 when
+  `LOG_HUB_TEST_TIMEOUT_SCALE` > 1 → 6. Passed as `--workers N` and printed in the run log.
+  `fullyParallel` stays `false`: workers split by file. Modes B, D, E: one invocation, 1 worker.
+- The serial half is isolated by its own schema, not by time. Every invocation is a summary row
+  and a report folder (`tmp/scenarios/report/a`, `a-serial`, `c`, `c-serial`, …); coverage is
+  reported once per stand.
+- Measured 2026-12-08 on a 32-CPU host, all modes at once: ~5 min (`a` 5.0 min, `a-serial` 3.4,
+  `c` 2.5, `c-serial` 2.2, `b-main` 1.9); one mode after another with 4 workers it was ~17 min.
+- Stand resources: `UV_THREADPOOL_SIZE=8` (`modes.ts`), `--max-old-space-size=4096` per process.
+  `SCENARIOS_STAND_WORKERS=2…8` (`stand.mjs` `standWorkerCount`) starts every stand in the
+  production cluster mode — opt-in: S-REPO-11 (one cleanup ERROR per process) and S-INGEST-02
+  (burst uploads coalesce less across processes) assert one-process behaviour. Postgres for the
+  suite (`docker-compose.yml`): `fsync`, `synchronous_commit`, `full_page_writes` off,
+  `max_connections=500`. Database time is not the bottleneck: `pg_stat_statements` over a full
+  mode A run summed to ~9 s of 8 min.
+- Run dirs `tmp/scenarios/run-<runId>/` older than 6 h are deleted at stand start
+  (`removeExpiredRunDirs`), like the orphan schemas.
+- A user `--grep` goes unchanged to the parallel invocation and as
+  `(?=.*@serial\b)(?=.*(?:<grep>))` (`serialGrep`) to the serial one; an empty half is skipped
+  (`planInvocations`, `countTests` = `playwright --list`).
+- **`@serial`** (title tag, matched as `/@serial\b/`): admin, instance or global pricing writes;
+  reads across all users; or a host-level resource that is not unique per test. Tagged today:
+  S-ADM-01 (release-check singleton), S-ADM-02 and S-AUTH-09 (demote every other admin for a
+  moment), S-INGEST-03 and S-HOOK-09 (global `clearFailed`), S-REPO-11 (renames the stand's
+  `export-import` dir), S-SECRETS-01 (instance-wide scan backlog, unscoped counts), plus S-HOOK-04
+  and S-HOOK-01 (process-start bounds and the hook's 2 s `git` timeout under load). They restore
+  what they change in `finally`. A hook wall-clock bound is «logic + `HOOK_SPAWN_SLACK_MS`» (5 s,
+  `helpers/hook-process.ts`): with every mode running at once a loaded Windows host takes up to
+  ~4 s to start a Node process; the logic is pinned by the hook's own log lines. Everything else, including all of corpus, is parallel:
+  its writes are scoped by its own user / session / team / run id. S-COST-01 stays parallel (its
+  pricing override is on a per-run model id). Tours share mode A's auto-identified user #1 and
+  assert nothing on its data. Full per-file table:
+  `docs/tasks/todo/2026-12-07-scenarios-mode-a-speedup/research/shared-state-audit.md` (moves to
+  `done/` with the task).
+- Waits: the stand sets `OTEL_PROJECTION_INTERVAL_MS=500` (production default 5000 ms);
+  S-OTEL-01/-02 and S-SITE-01 run client polls on `page.clock` (`helpers/otel.ts` `advancePoll`);
+  hook specs poll `receiver.log` / `heartbeat.json` / the queue dirs. `hook-process.ts` start
+  helpers retry on a lost port race (`freeLoopbackPort` releases the port before the receiver
+  binds it) and confirm the bind from the receiver's "listening" log line. `waitForQueueIdle`'s
+  timeout error names the stand-wide pending backlog. Receiver realtime (5 s), forward backoff,
+  heartbeat stale window (15 s) and queue poll / backoff have no knob and stay real time.
+- Health check `scenarios`: 900 s, sized for the host; a sandbox run (timeout scale > 1, 2
+  workers) can exceed it.
+- The catalogue audit of 2026-12-08 (duplicates, needless `@mode-c` tags, slow steps) is in
+  `docs/tasks/todo/2026-12-07-scenarios-mode-a-speedup/research/scenario-catalogue-audit.md`
+  (moves to `done/` with the task); none of it is applied yet.
 
 ## Stand layout (`build-stand.mjs`)
 
@@ -130,8 +191,10 @@ are off, so those behaviours are only observable in modes B and D. Mode D keeps
 forgot-password limiter — is what answers 429 there.
 
 A scenario declares its modes with title tags `@mode-a` / `@mode-b` / `@mode-c` / `@mode-d`; the Playwright
-projects `mode-*` in `playwright.scenarios.config.ts` grep for them (`workers: 1`, no `webServer`,
-reports in `tmp/scenarios/report/<pass>/`). The scenario id (`@S-AUTH-01`) is the first word of the
+projects `mode-*` in `playwright.scenarios.config.ts` grep for them (config default `workers: 1`,
+mode A's parallel invocation gets `--workers N` from the runner; no `webServer`, reports in
+`tmp/scenarios/report/<invocation>/`). `mode-a` leaves `@serial` tests out; `mode-a-serial` runs
+only them. The scenario id (`@S-AUTH-01`) is the first word of the
 title. Tests that enter wrong passwords carry `@backoff` so mode B runs them on their own stand.
 The backoff also counts per source IP and every request comes from 127.0.0.1, so a scenario
 outside `@backoff` that still needs a wrong-password login (S-AUTH-04/05) sends it through
@@ -356,7 +419,8 @@ no Token Flow tab any more.
 
 `scripts/__tests__/scenarios-stand.test.js` and `scenarios-run.test.js` (part of
 `npm run test:scripts`) cover the pure logic: schema names, mode env, input hash, orphan schema
-labels, argument parsing, mode-B passes and fingerprint diffs, source-map rebasing.
+labels, argument parsing, mode-B passes, the mode A / corpus two-invocation layout (worker rule,
+grep split, empty halves), fingerprint diffs, source-map rebasing.
 `scripts/__tests__/coverage-compare.test.js` covers the coverage merge and the mutation scores. The smoke scenario
 `tests/scenarios/platform/stand-smoke.spec.ts` (`@mode-a @mode-b @mode-c`) checks `/health`, the
 reported auth mode, the SPA and the fixtures end to end.

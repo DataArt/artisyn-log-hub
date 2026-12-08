@@ -938,7 +938,10 @@ test('@S-COMPAT-01 frozen 1.6.2, 2.6.1 and 2.28.0 hooks against the current serv
       await expect
         .poll(() => readHookLog(repo, 'send-logs-hook.js').some((l) => l.includes(`run-job done: ${job}`)), { timeout: 15_000 })
         .toBe(true);
-      expect(fs.readFileSync(path.join(state.stateDir, 'receiver.log'), 'utf8')).toContain(`job-done job=${job}`);
+      // The receiver logs `job-done` after the job's own process ended: wait for the line.
+      await expect
+        .poll(() => fs.readFileSync(path.join(state.stateDir, 'receiver.log'), 'utf8'), { timeout: 10_000 })
+        .toContain(`job-done job=${job}`);
       await waitForQueueIdle(db, owner.id);
       expect(await storedBody(db, sid, 'claude'), 'the queued upload reached the server').toHaveLength(4);
       expect(legacyShared.exitCode(), 'the 2.32.3 receiver is still up').toBeUndefined();

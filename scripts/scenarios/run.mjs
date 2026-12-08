@@ -11,7 +11,12 @@
 //      already restarted once when Playwright starts.
 //      Mode B runs in two passes on two fresh stands, because login backoff counts per IP and
 //      every scenario comes from 127.0.0.1 (DD C2): `--grep-invert @backoff`, then `--grep @backoff`
-//      (the second pass is skipped when no test carries the tag);
+//      (the second pass is skipped when no test carries the tag).
+//      Mode A (and a corpus-only pass) runs two Playwright invocations on one stand, one after the
+//      other: `mode-a` + `corpus` with N workers (SCENARIOS_WORKERS, else 2 when
+//      LOG_HUB_TEST_TIMEOUT_SCALE > 1, else 4), then `mode-a-serial` + `corpus-serial` (the
+//      `@serial` tests) with 1 worker — even when the first failed, unless the stand is unhealthy
+//      (`stand-failed`). Each invocation is a row in the summary; modes B–E use 1 worker;
 //   5. step `contract`: `npm run test:contract` in server/ (impl-plan DD C7, F1) — the API <-> DB
 //      contract jest project. It builds no stand and needs no Mailpit or browser; it gets the
 //      runner's DATABASE_URL and creates/drops its own `contract_<uuid>` schema;
@@ -32,7 +37,7 @@ import pg from 'pg';
 import { DEFAULT_DATABASE_URL, DEFAULT_MAILPIT_URL, STAND_MODES, parseModes } from '../../tests/scenarios/modes.ts';
 import { ROOT, buildStand } from './build-stand.mjs';
 import { preflightOrExit, redactUrl } from './preflight.mjs';
-import { reportStandCoverage, startStand, stopStand } from './stand.mjs';
+import { probeStandHealth, reportStandCoverage, startStand, stopStand } from './stand.mjs';
 import {
   DEV_ENTRY,
   DEV_LOG_FILE,
@@ -57,7 +62,7 @@ export const SERVER_DIR = path.join(ROOT, 'server');
 
 /** Parses the runner's argv. Throws with a usage message on anything unknown. */
 export function parseArgs(argv) {
-  const opts = { modes: [...STAND_MODES], grep: null, skipBuild: false, dev: false, only: [...AVAILABLE_STEPS] };
+  const opts = { modes: [...STAND_MODES], grep: null, skipBuild: false, dev: false, sequential: false, only: [...AVAILABLE_STEPS] };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     const eq = arg.indexOf('=');
@@ -81,6 +86,9 @@ export function parseArgs(argv) {
       case '--dev':
         opts.dev = true;
         break;
+      case '--sequential':
+        opts.sequential = true;
+        break;
       case '--only':
         opts.only = parseSteps(value());
         break;
@@ -102,39 +110,94 @@ export function parseSteps(list) {
   return steps;
 }
 
+/** Title tag of the tests that run in the 1-worker serial invocation (playwright.scenarios.config.ts). */
+export const SERIAL_TAG = '@serial';
+export const SERIAL_SUFFIX = '-serial';
+/** Measured 2026-12-08 on a 32-CPU host: 6 workers on a one-process stand, 3.3 min, all green. */
+export const DEFAULT_WORKERS = 6;
+/** Worker count when LOG_HUB_TEST_TIMEOUT_SCALE > 1 (a Claude sandbox: slower, shared machine). */
+export const SCALED_WORKERS = 2;
+
 /**
- * Playwright passes for one mode. Each pass gets its own fresh stand. `grep` is the user's
- * --grep (or null); the backoff pass must match both it and the tag, hence the lookaheads.
- * With `corpus`, the mode-A pass also runs the `corpus` project (DD C7: `--project mode-a --project corpus`).
+ * Worker count of the mode-A / corpus parallel invocation: SCENARIOS_WORKERS (a positive integer)
+ * when set, else 2 when LOG_HUB_TEST_TIMEOUT_SCALE parses to a number > 1, else 6. Throws on an
+ * invalid SCENARIOS_WORKERS (a usage error). Reads the scale itself, like tests/timeout-scale.ts.
  */
-export function modePasses(mode, grep = null, { corpus = false } = {}) {
+export function resolveWorkers(env = process.env) {
+  const raw = (env.SCENARIOS_WORKERS ?? '').trim();
+  if (raw !== '') {
+    if (!/^[1-9]\d*$/.test(raw)) throw new Error(`SCENARIOS_WORKERS must be a positive integer, got "${env.SCENARIOS_WORKERS}"`);
+    return Number(raw);
+  }
+  const scale = Number((env.LOG_HUB_TEST_TIMEOUT_SCALE ?? '').trim());
+  return Number.isFinite(scale) && scale > 1 ? SCALED_WORKERS : DEFAULT_WORKERS;
+}
+
+/** `--grep` of the serial half: the tag AND the user grep (lookaheads), or nothing (its projects select only the tag). */
+export function serialGrep(grep) {
+  return grep ? `(?=.*${SERIAL_TAG}\\b)(?=.*(?:${grep}))` : null;
+}
+
+/**
+ * The two invocations of a mode-A / corpus pass on one stand: the parallel one (`label`, its
+ * projects leave out @serial, `workers` workers, the user grep unchanged), then the serial one
+ * (`<label>-serial`, the `-serial` projects, 1 worker). An empty half is skipped; the parallel
+ * half can only be empty under a user grep, so it is counted only then.
+ */
+export function splitInvocations(label, projects, grep, workers) {
+  const sGrep = serialGrep(grep);
+  return [
+    { label, projects, args: grep ? ['--grep', grep] : [], workers, skipWhenEmpty: Boolean(grep) },
+    {
+      label: `${label}${SERIAL_SUFFIX}`,
+      projects: projects.map((p) => `${p}${SERIAL_SUFFIX}`),
+      args: sGrep ? ['--grep', sGrep] : [],
+      workers: 1,
+      skipWhenEmpty: true,
+    },
+  ];
+}
+
+/**
+ * Playwright passes for one mode. Each pass gets its own fresh stand and runs its `invocations`
+ * on it, in order. `grep` is the user's --grep (or null); the backoff pass must match both it and
+ * the tag, hence the lookaheads. With `corpus`, the mode-A pass also runs the corpus projects
+ * (DD C7). Mode A is split into a parallel and a serial invocation; modes B–E run one invocation
+ * with 1 worker.
+ */
+export function modePasses(mode, grep = null, { corpus = false, workers = DEFAULT_WORKERS } = {}) {
   const project = `mode-${mode}`;
   const base = grep ? ['--grep', grep] : [];
-  if (mode === 'a' && corpus) return [{ label: mode, projects: [project, CORPUS_PROJECT], args: base }];
-  if (mode !== 'b') return [{ label: mode, projects: [project], args: base }];
+  const single = (label, args, extra = {}) => ({ label, invocations: [{ label, projects: [project], args, workers: 1, ...extra }] });
+  if (mode === 'a') {
+    return [{ label: mode, standPerInvocation: true, invocations: splitInvocations(mode, corpus ? [project, CORPUS_PROJECT] : [project], grep, workers) }];
+  }
+  // Mode C has the same parallel + @serial split (audit 2026-12-08: S-AUTH-09 joined the serial set).
+  if (mode === 'c') return [{ label: mode, standPerInvocation: true, invocations: splitInvocations(mode, [project], grep, workers) }];
+  if (mode !== 'b') return [single(mode, base)];
   const backoffGrep = grep ? `(?=.*${BACKOFF_TAG}\\b)(?=.*(?:${grep}))` : `${BACKOFF_TAG}\\b`;
   return [
-    { label: 'b-main', projects: [project], args: [...base, '--grep-invert', `${BACKOFF_TAG}\\b`] },
-    { label: 'b-backoff', projects: [project], args: ['--grep', backoffGrep], skipWhenEmpty: true },
+    single('b-main', [...base, '--grep-invert', `${BACKOFF_TAG}\\b`]),
+    single('b-backoff', ['--grep', backoffGrep], { skipWhenEmpty: true }),
   ];
 }
 
 /**
  * Every stand pass of a run as `{ mode, pass }`: the scenario passes of each selected mode, the
  * corpus joined to the mode-A pass — or, when `scenarios` or mode A is not selected, a corpus-only
- * pass on a mode-A stand of its own.
+ * pass on a mode-A stand of its own (same parallel + serial layout).
  */
-export function standPasses({ modes, grep = null, only }) {
+export function standPasses({ modes, grep = null, only, workers = DEFAULT_WORKERS }) {
   const scenarios = only.includes('scenarios');
   const corpus = only.includes('corpus');
   const out = [];
   if (scenarios) {
     for (const mode of modes) {
-      for (const pass of modePasses(mode, grep, { corpus: corpus && mode === 'a' })) out.push({ mode, pass });
+      for (const pass of modePasses(mode, grep, { corpus: corpus && mode === 'a', workers })) out.push({ mode, pass });
     }
   }
   if (corpus && !(scenarios && modes.includes('a'))) {
-    out.push({ mode: 'a', pass: { label: 'corpus', projects: [CORPUS_PROJECT], args: grep ? ['--grep', grep] : [] } });
+    out.push({ mode: 'a', pass: { label: 'corpus', standPerInvocation: true, invocations: splitInvocations('corpus', [CORPUS_PROJECT], grep, workers) } });
   }
   return out;
 }
@@ -230,12 +293,14 @@ export function contentDrift(label, before, after) {
 // ---------------------------------------------------------------------------------------------
 // Playwright
 
-function playwrightArgs(pass, extra = []) {
-  const projects = pass.projects.flatMap((p) => ['--project', p]);
-  return [PLAYWRIGHT_CLI, 'test', '-c', CONFIG_FILE, ...projects, ...pass.args, ...extra];
+/** Playwright CLI args of one invocation (`{ projects, args, workers }`). */
+export function playwrightArgs(inv, extra = []) {
+  const projects = inv.projects.flatMap((p) => ['--project', p]);
+  const workers = inv.workers ? ['--workers', String(inv.workers)] : [];
+  return [PLAYWRIGHT_CLI, 'test', '-c', CONFIG_FILE, ...projects, ...inv.args, ...workers, ...extra];
 }
 
-/** Number of tests a pass would run (`playwright test --list`); does not need a stand. */
+/** Number of tests an invocation would run (`playwright test --list`); does not need a stand. */
 export function countTests(pass) {
   const res = spawnSync(process.execPath, playwrightArgs(pass, ['--list', '--reporter=json', '--pass-with-no-tests']), {
     cwd: ROOT,
@@ -260,13 +325,31 @@ export function countTests(pass) {
   return count;
 }
 
-let activeChild = null;
+/** Child processes (Playwright, contract) still running; several when modes run concurrently. */
+const activeChildren = new Set();
 
-function runPlaywright(pass, stand, env) {
+/**
+ * Copies a child's output line by line to `out`, each line prefixed with `[label] `, so the output
+ * of passes running at the same time stays readable.
+ */
+function pipePrefixed(stream, out, label) {
+  let rest = '';
+  stream.setEncoding('utf8');
+  stream.on('data', (chunk) => {
+    const lines = (rest + chunk).split('\n');
+    rest = lines.pop();
+    for (const line of lines) out.write(`[${label}] ${line}\n`);
+  });
+  stream.on('end', () => {
+    if (rest) out.write(`[${label}] ${rest}\n`);
+  });
+}
+
+function runPlaywright(pass, stand, env, { prefixOutput = false } = {}) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, playwrightArgs(pass), {
       cwd: ROOT,
-      stdio: 'inherit',
+      stdio: prefixOutput ? ['ignore', 'pipe', 'pipe'] : 'inherit',
       windowsHide: true,
       env: {
         ...process.env,
@@ -285,13 +368,19 @@ function runPlaywright(pass, stand, env) {
         STAND_REPORT_LABEL: pass.label,
       },
     });
-    activeChild = child;
+    activeChildren.add(child);
+    if (prefixOutput) {
+      pipePrefixed(child.stdout, process.stdout, pass.label);
+      pipePrefixed(child.stderr, process.stderr, pass.label);
+    }
     child.on('error', (err) => {
       process.stderr.write(`[scenarios] playwright failed to start: ${err.message}\n`);
+      activeChildren.delete(child);
       resolve(1);
     });
-    child.on('exit', (code, signal) => {
-      activeChild = null;
+    // 'close', not 'exit': with piped output it fires after the last line was copied.
+    child.on('close', (code, signal) => {
+      activeChildren.delete(child);
       resolve(code ?? (signal ? 1 : 0));
     });
   });
@@ -312,13 +401,14 @@ function runContract(databaseUrl) {
   return new Promise((resolve) => {
     // `shell: true` resolves npm / npm.cmd on every platform; the command is a fixed string.
     const child = spawn(command, { cwd, env, stdio: 'inherit', shell: true, windowsHide: true });
-    activeChild = child;
+    activeChildren.add(child);
     child.on('error', (err) => {
       process.stderr.write(`[scenarios] contract step failed to start: ${err.message}\n`);
+      activeChildren.delete(child);
       resolve({ label: 'contract', status: 'failed', code: 1 });
     });
     child.on('exit', (code, signal) => {
-      activeChild = null;
+      activeChildren.delete(child);
       const exit = code ?? (signal ? 1 : 0);
       resolve({ label: 'contract', status: exit === 0 ? 'passed' : 'failed', code: exit });
     });
@@ -327,7 +417,23 @@ function runContract(databaseUrl) {
 
 // ---------------------------------------------------------------------------------------------
 
-let activeStand = null;
+/** Stands still running; several when modes run concurrently. */
+const activeStands = new Set();
+
+/**
+ * The stand passes grouped per mode, in their order: each group runs on its own stands one pass
+ * after another (mode B's `b-main` then `b-backoff`), and the groups run at the same time unless
+ * the run is `--sequential` (then they are flattened back into one group).
+ */
+export function passGroups(passes, { sequential = false } = {}) {
+  if (sequential) return passes.length ? [passes] : [];
+  const byMode = new Map();
+  for (const p of passes) {
+    if (!byMode.has(p.mode)) byMode.set(p.mode, []);
+    byMode.get(p.mode).push(p);
+  }
+  return [...byMode.values()];
+}
 
 // ---------------------------------------------------------------------------------------------
 // --dev: the warm stand of dev-stand.mjs instead of the built one (iterations only; the final run
@@ -414,44 +520,97 @@ async function ensureDevStand() {
   throw new Error(`dev stand not ready within ${DEV_READY_TIMEOUT_MS / 1000} s (see ${DEV_LOG_FILE})`);
 }
 
-async function runPass(pass, mode, env, standOptions = {}) {
-  if (pass.skipWhenEmpty) {
-    const n = countTests(pass);
-    if (n === 0) {
-      process.stderr.write(`[scenarios] ${pass.label}: no tests match, skipped\n`);
-      return { label: pass.label, status: 'skipped', code: 0 };
-    }
+/**
+ * Which invocations of a pass run, given `counts[i]` (the --list count of each invocation marked
+ * `skipWhenEmpty`; undefined for the others). An empty `skipWhenEmpty` invocation is skipped. When
+ * a split pass (two or more invocations) would run nothing at all, its first invocation is a
+ * `no-tests` failure instead — like a single Playwright run whose --grep matches nothing.
+ * Returns `{ run: inv[], rows: { label, status, code }[] }` (rows only for the ones not run).
+ */
+export function planInvocations(invocations, counts) {
+  const run = [];
+  const rows = [];
+  invocations.forEach((inv, i) => {
+    if (inv.skipWhenEmpty && counts[i] === 0) rows.push({ label: inv.label, status: 'skipped', code: 0 });
+    else run.push(inv);
+  });
+  if (run.length === 0 && invocations.length > 1) rows[0] = { label: invocations[0].label, status: 'no-tests', code: 1 };
+  return { run, rows };
+}
+
+async function runPass(pass, mode, env, standOptions = {}, { prefixOutput = false } = {}) {
+  const counts = pass.invocations.map((inv) => (inv.skipWhenEmpty ? countTests(inv) : undefined));
+  const { run, rows } = planInvocations(pass.invocations, counts);
+  for (const r of rows) {
+    process.stderr.write(r.status === 'skipped'
+      ? `[scenarios] ${r.label}: no tests match, skipped\n`
+      : `[scenarios] ${r.label}: no tests match in any invocation of pass ${pass.label}\n`);
   }
-  process.stderr.write(`\n[scenarios] ${pass.label}: starting stand (mode ${mode})\n`);
+  const results = [...rows];
+  if (run.length === 0) return results;
+
+  // `standPerInvocation`: every invocation gets a stand of its own and they run at the same time —
+  // the @serial half is isolated from the parallel one by its own schema instead of by time.
+  const invResults = pass.standPerInvocation
+    ? (await Promise.all(run.map((inv) => runOnStand(inv.label, [inv], mode, env, standOptions, prefixOutput)))).flat()
+    : await runOnStand(pass.label, run, mode, env, standOptions, prefixOutput);
+  // Keep the declared order in the summary (skipped rows next to the ones that ran).
+  const byLabel = new Map([...results, ...invResults].map((r) => [r.label, r]));
+  const ordered = pass.invocations.map((inv) => byLabel.get(inv.label)).filter(Boolean);
+  const extra = invResults.filter((r) => !pass.invocations.some((inv) => inv.label === r.label));
+  return [...ordered, ...extra];
+}
+
+/**
+ * Starts one stand, runs `run` on it in order (a stand that is no longer healthy between two
+ * invocations stops the rest as `stand-failed`), stops it and reports its coverage once.
+ */
+async function runOnStand(label, run, mode, env, standOptions, prefixOutput) {
+  process.stderr.write(`\n[scenarios] ${label}: starting stand (mode ${mode})\n`);
   let stand;
   try {
     stand = await startStand({ mode, databaseUrl: env.DATABASE_URL, ...standOptions });
   } catch (err) {
-    process.stderr.write(`[scenarios] ${pass.label}: stand failed to start: ${err.message}\n`);
-    return { label: pass.label, status: 'stand-failed', code: 1 };
+    process.stderr.write(`[scenarios] ${label}: stand failed to start: ${err.message}\n`);
+    return run.map((inv) => ({ label: inv.label, status: 'stand-failed', code: 1 }));
   }
-  activeStand = stand;
-  process.stderr.write(`[scenarios] ${pass.label}: stand ${stand.url} schema ${stand.schema} log ${stand.logFile}\n`);
-  let code = 1;
+  activeStands.add(stand);
+  process.stderr.write(`[scenarios] ${label}: stand ${stand.url} schema ${stand.schema} log ${stand.logFile}\n`);
+  // One invocation at a time on the same stand and schema; a failed invocation does not stop the
+  // next one, but a stand that is no longer healthy does (the rest are reported `stand-failed`).
+  const invResults = [];
   try {
-    code = await runPlaywright(pass, stand, env);
+    for (const [i, inv] of run.entries()) {
+      if (i > 0) {
+        const health = await probeStandHealth(stand);
+        if (!health.ok) {
+          process.stderr.write(`[scenarios] ${inv.label}: stand is not healthy (${health.reason}), not run\n`);
+          invResults.push({ label: inv.label, status: 'stand-failed', code: 1 });
+          continue;
+        }
+      }
+      process.stderr.write(`[scenarios] ${inv.label}: playwright ${inv.projects.join(' + ')}, ${inv.workers ?? 1} worker(s)\n`);
+      const code = await runPlaywright(inv, stand, env, { prefixOutput });
+      invResults.push({ label: inv.label, status: code === 0 ? 'passed' : 'failed', code });
+    }
   } finally {
     await stopStand(stand).catch((err) => {
-      process.stderr.write(`[scenarios] ${pass.label}: stopStand failed: ${err.message}\n`);
-      code = code || 1;
+      process.stderr.write(`[scenarios] ${label}: stopStand failed: ${err.message}\n`);
+      invResults.push({ label: `${label}-stop`, status: 'failed', code: 1 });
     });
-    activeStand = null;
+    activeStands.delete(stand);
   }
+  // Coverage is collected over the whole stand lifetime, so it is reported once per stand.
   if (stand.coverageDir) {
     try {
       const report = reportStandCoverage(stand.coverageDir);
-      process.stderr.write(`[scenarios] ${pass.label}: stand coverage ${report}\n`);
+      process.stderr.write(`[scenarios] ${label}: stand coverage ${report}\n`);
     } catch (err) {
-      process.stderr.write(`[scenarios] ${pass.label}: stand coverage report failed: ${err.message}\n`);
-      code = code || 1;
+      process.stderr.write(`[scenarios] ${label}: stand coverage report failed: ${err.message}\n`);
+      invResults.push({ label: `${label}-coverage`, status: 'failed', code: 1 });
     }
   }
-  return { label: pass.label, status: code === 0 ? 'passed' : 'failed', code };
+  return invResults;
 }
 
 function installSignalHandlers() {
@@ -460,10 +619,9 @@ function installSignalHandlers() {
     if (stopping) return;
     stopping = true;
     process.stderr.write(`\n[scenarios] ${signal}: stopping\n`);
-    if (activeChild) activeChild.kill();
+    for (const child of activeChildren) child.kill();
     const done = () => process.exit(130);
-    if (activeStand) stopStand(activeStand).then(done, done);
-    else done();
+    Promise.allSettled([...activeStands].map((s) => stopStand(s))).then(done, done);
   };
   process.on('SIGINT', onSignal);
   process.on('SIGTERM', onSignal);
@@ -478,18 +636,27 @@ export function resolveRunnerDatabaseUrl(env = process.env) {
 
 export async function main(argv = process.argv.slice(2)) {
   let opts;
+  let workers;
   try {
     opts = parseArgs(argv);
+    workers = resolveWorkers();
   } catch (err) {
     process.stderr.write(`test:scenarios: ${err.message}\n` +
-      'Usage: npm run test:scenarios -- [--mode a,b,c,d,e] [--grep <re>] [--skip-build] [--dev] [--only scenarios,corpus,contract]\n');
+      'Usage: npm run test:scenarios -- [--mode a,b,c,d,e] [--grep <re>] [--skip-build] [--dev] [--sequential] [--only scenarios,corpus,contract]\n' +
+      '       several modes run at the same time, each on its own stand; --sequential runs them one at a time\n' +
+      '       env SCENARIOS_WORKERS=<positive integer>: workers of the mode A / corpus parallel invocation\n');
     return USAGE_EXIT_CODE;
   }
 
   const databaseUrl = resolveRunnerDatabaseUrl();
   const env = { DATABASE_URL: databaseUrl, MAILPIT_URL: process.env.MAILPIT_URL || DEFAULT_MAILPIT_URL };
-  const passes = standPasses(opts);
+  const passes = standPasses({ ...opts, workers });
   const withScenarios = passes.length > 0;
+  if (passes.some(({ mode }) => mode === 'a')) {
+    process.stderr.write(`[scenarios] mode A / corpus parallel invocation: ${workers} worker(s) ` +
+      `(SCENARIOS_WORKERS=${process.env.SCENARIOS_WORKERS || 'unset'}, LOG_HUB_TEST_TIMEOUT_SCALE=${process.env.LOG_HUB_TEST_TIMEOUT_SCALE || 'unset'}); ` +
+      `${SERIAL_TAG} tests then run with 1 worker on the same stand\n`);
+  }
   // The contract step needs only Postgres: no Mailpit, no browser, no stand.
   await preflightOrExit({
     modes: withScenarios ? [...new Set(passes.map((p) => p.mode))] : [],
@@ -526,8 +693,20 @@ export async function main(argv = process.argv.slice(2)) {
     }
   }
 
-  const results = [];
-  for (const { mode, pass } of passes) results.push(await runPass(pass, mode, env, standOptions));
+  // Each mode runs on its own stands (own port, schema, run dir and report folder), so the modes
+  // run at the same time; within a mode the passes stay in order. `--sequential` keeps one at a
+  // time. The summary keeps the declared order either way.
+  const groups = passGroups(passes, { sequential: opts.sequential });
+  const prefixOutput = groups.length > 1;
+  if (prefixOutput) {
+    process.stderr.write(`[scenarios] ${groups.length} modes run at the same time (--sequential: one at a time)\n`);
+  }
+  const groupResults = await Promise.all(groups.map(async (group) => {
+    const out = [];
+    for (const { mode, pass } of group) out.push(...(await runPass(pass, mode, env, standOptions, { prefixOutput })));
+    return out;
+  }));
+  const results = groupResults.flat();
   const staticDrift = [];
   let staticRef = before.staticDir;
   if (opts.only.includes('contract')) {
@@ -547,7 +726,7 @@ export async function main(argv = process.argv.slice(2)) {
   const drift = [...diffFingerprints('dev DB public schema', before.db, after.db), ...staticDrift];
 
   process.stderr.write('\n[scenarios] summary\n');
-  for (const r of results) process.stderr.write(`  ${r.label.padEnd(10)} ${r.status}\n`);
+  for (const r of results) process.stderr.write(`  ${r.label.padEnd(14)} ${r.status}\n`);
   if (drift.length) {
     process.stderr.write('[scenarios] FAIL: the run changed state outside the stand (DD C14):\n');
     for (const d of drift) process.stderr.write(`  - ${d}\n`);

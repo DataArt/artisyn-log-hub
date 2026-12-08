@@ -116,9 +116,11 @@ test('@S-INGEST-01 API key life on the ingest routes: created, works, expires, r
     const key2 = await createApiKey(owner.api, { name: `ing01-short-${run}`, expiresAt: expiresAt.toISOString() });
     expect((await upload(key2.key, 2)).status()).toBe(201);
     await waitForQueueIdle(db, owner.id);
-    await new Promise((resolve) => setTimeout(resolve, Math.max(0, expiresAt.getTime() - Date.now()) + 500));
+    // Wait on the key's own state: log-echo answers 401 once the key has expired.
+    await expect
+      .poll(async () => (await echo(key2.key)).status(), { message: 'the short key expires', timeout: 15_000, intervals: [250] })
+      .toBe(401);
     await refused('expired key', await upload(key2.key, 3));
-    expect((await echo(key2.key)).status()).toBe(401);
     expect((await upload(key1.key, 4)).status()).toBe(201);
     await waitForQueueIdle(db, owner.id);
     expect(await logRowCount(db, sid(3))).toBe(0);

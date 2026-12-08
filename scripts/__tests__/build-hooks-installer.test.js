@@ -22,7 +22,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
-const { test, describe } = require('node:test');
+const { test, describe, after } = require('node:test');
 
 const {
   findHooksEventDrift,
@@ -128,8 +128,15 @@ describe('findVersionMismatch', () => {
 });
 
 describe('ensureInstallerVersionTracksHook', () => {
+  // Every fixture dir this describe made, removed afterwards (they used to pile up in the OS temp).
+  const fixtureDirs = [];
+  after(() => {
+    for (const dir of fixtureDirs) fs.rmSync(dir, { recursive: true, force: true });
+  });
   function writeFixture(obj) {
-    const p = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'installer-pkg-')), 'package.json');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'installer-pkg-'));
+    fixtureDirs.push(dir);
+    const p = path.join(dir, 'package.json');
     fs.writeFileSync(p, JSON.stringify(obj, null, 2) + '\n', 'utf8');
     return p;
   }

@@ -179,6 +179,15 @@ interface LogEntry {
   message?: { id?: string; content?: unknown };
 }
 
+/**
+ * Timer requests that no view of this spec makes: the app-wide live-status poll
+ * (LIVE_STATUS_POLL_MS, 10 s) and the sidebar's session-id refresh per branch (`fetchSessionIds`,
+ * client/src/viewer/api.ts). A «no request» check ignores them: under parallel load a step can
+ * outlast a poll interval.
+ */
+const BACKGROUND_POLLS = [/^\/api\/v1\/otel\/live\/status$/, /^\/api\/v1\/repositories\/\d+\/sessions\/ids$/];
+const isBackgroundPoll = (url: string) => BACKGROUND_POLLS.some((re) => re.test(new URL(url).pathname));
+
 test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads @mode-a @mode-c', async ({
   api,
   db,
@@ -716,7 +725,9 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     await expect(page.getByTestId('sysctx-reco-modal'), 'mounted only while open').toHaveCount(0);
 
     const requests: string[] = [];
-    const onRequest = (req: { url(): string }) => requests.push(req.url());
+    const onRequest = (req: { url(): string }) => {
+      if (!isBackgroundPoll(req.url())) requests.push(req.url());
+    };
     page.on('request', onRequest);
     await open.click();
     const modal = page.getByTestId('sysctx-reco-modal');
@@ -780,7 +791,8 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     };
     const apiRequests: string[] = [];
     const onRequest = (req: { url(): string }) => {
-      if (req.url().includes('/api/')) apiRequests.push(req.url());
+      const url = req.url();
+      if (url.includes('/api/') && !isBackgroundPoll(url)) apiRequests.push(url);
     };
     page.on('request', onRequest);
 
@@ -1230,8 +1242,9 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
 
     await page.getByTestId('session-refresh').click();
     await expect.poll(() => partRequests.includes(partPath(w1, 'claude-subagent'))).toBe(true);
-    // Let any other refetch the Refresh would cause start before the check.
-    await page.waitForTimeout(1_500);
+    // Negative window: any other refetch the Refresh would cause starts with the click, alongside
+    // the W1 request seen above; no interval applies, so only a 1 s margin.
+    await page.waitForTimeout(1_000);
     const parts = partRequests.filter((p) => p.includes(`/sessions/${sid5}/logs/parts/`));
     expect(parts, 'only the changed part is refetched').toEqual([partPath(w1, 'claude-subagent')]);
     expect(partRequests.filter((p) => p.endsWith(`/sessions/${sid5}/logs`)), 'no legacy /logs').toEqual([]);
@@ -1500,7 +1513,9 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     backdate(w2File, 15 * 86_400_000);
     await expect.poll(() => fs.existsSync(w2File), { message: 'TTL 14 days: the sweep removes it', timeout: 10_000 }).toBe(false);
     backdate(artisynFile, 13 * 86_400_000);
-    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    // Negative window: one cache sweep (SESSION_PART_CACHE_SWEEP_INTERVAL_MS = 1000 ms on the
+    // stand) plus a 1 s margin; the sweep would have removed the file inside it.
+    await new Promise((resolve) => setTimeout(resolve, 1_000 + 1_000));
     expect(fs.existsSync(artisynFile), 'within the TTL: kept').toBe(true);
   });
 
@@ -1544,7 +1559,9 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     const res = await owner.api.get(partUrl(w1, 'claude-subagent'));
     expect(res.status()).toBe(200);
     expect(Array.isArray(await res.json()), 'a JSON array').toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    // Negative window: the cache fill runs right after the answer is sent; no interval applies,
+    // so only a 1 s margin (as in step 20).
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
     expect(fs.existsSync(cacheFile(big.id, big.rev)), 'over the cap: never written').toBe(false);
   });
 
@@ -1579,7 +1596,8 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     fs.writeFileSync(logDir, 'blocks the cache folder');
     try {
       expect(await readRootPart(sid1, sid1, 'claude'), 'same lines with the cache folder blocked').toEqual(lines);
-      // The fill runs after the answer is sent.
+      // Negative window: the fill runs right after the answer is sent; no interval applies, so
+      // only a 1 s margin.
       await new Promise((resolve) => setTimeout(resolve, 1_000));
       expect(fs.statSync(logDir).isFile(), 'the blocking file is untouched').toBe(true);
     } finally {

@@ -503,20 +503,37 @@ test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tric
       expect(await waitForExit(main!)).toBe(0);
     });
 
-    await test.step('11. idle timer: 3 s without requests → exit 0; even a rejected (403) request re-arms it', async () => {
+    await test.step('11. idle timer: 4.5 s without requests → exit 0; even a rejected (403) request re-arms it', async () => {
       const idleDir = dirs.make('otel-idle');
-      const { receiver, port } = await startReceiver(toolDir, { dir: idleDir, owner, idleTimeoutMs: 3000 });
+      // 4.5 s idle with the second request at 1.5 s: it has 3 s to reach a receiver that the
+      // parallel run may starve of CPU (with 3 s idle and 1.8 s it had 1.2 s, and a loaded run
+      // reset the connection as the timer fired first).
+      const idleMs = 4500;
+      const secondAtMs = 1500;
+      const { receiver, port } = await startReceiver(toolDir, { dir: idleDir, owner, idleTimeoutMs: idleMs });
       receivers.push(receiver);
+      // The receiver armed its timer when it started listening, a moment that startReceiver (which
+      // waits for the "listening" log line) cannot pin down under load. A first rejected request
+      // re-arms it at a known time; the timer cannot fire before armedAt + idleMs.
+      const prime = await rawRequest(port, '/v1/logs', logsBody([{ sessionId: 'x', nano: '1' }]), {
+        headers: { Origin: 'https://evil.example' },
+      });
+      expect(prime.status).toBe(403);
       const armedAt = Date.now();
-      await new Promise((resolve) => setTimeout(resolve, 1800));
+      // Not a wait for a condition: the second rejected request has to land early in this idle
+      // interval, so it re-arms a timer that would otherwise still be running.
+      await new Promise((resolve) => setTimeout(resolve, secondAtMs));
       const rejected = await rawRequest(port, '/v1/logs', logsBody([{ sessionId: 'x', nano: '1' }]), {
         headers: { Origin: 'https://evil.example' },
       });
       expect(rejected.status).toBe(403);
-      await new Promise((resolve) => setTimeout(resolve, Math.max(0, armedAt + 3000 + 500 - Date.now())));
+      // Negative window: one idle interval (idleMs) from arming plus a 0.5 s margin — an
+      // un-re-armed timer would have fired inside it; the re-armed one fires about 1 s later.
+      // The positive wait below ends on exit.
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, armedAt + idleMs + 500 - Date.now())));
       expect(receiver.exitCode(), 'the rejected request re-armed the idle timer').toBeUndefined();
       expect(await waitForExit(receiver, 8000)).toBe(0);
-      expect(Date.now() - armedAt).toBeGreaterThanOrEqual(1800 + 3000 - 200);
+      expect(Date.now() - armedAt).toBeGreaterThanOrEqual(secondAtMs + idleMs - 200);
       expect(fs.readFileSync(path.join(idleDir, 'receiver.log'), 'utf8')).toMatch(/idle-exit/);
     });
 
@@ -846,7 +863,8 @@ test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tric
           }, { timeout: 10_000 })
           .toBe(false);
         expect(queueOnly.exitCode(), 'queue-only: alive without the port').toBeUndefined();
-        expect(q.receiverLog()).toContain(`queue-only: port ${foreign.port} busy`);
+        // heartbeat.json can be written before the log line lands: wait for the line.
+        await expect.poll(q.receiverLog, { timeout: 10_000 }).toContain(`queue-only: port ${foreign.port} busy`);
 
         // A second receiver finds the port busy and the uploader lock held by a live pid → exit 0.
         const second = spawnSharedReceiver(q.qTool, params);
@@ -945,7 +963,11 @@ test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tric
         await expect.poll(() => slowHub.uploads().sort(), { timeout: 30_000 }).toEqual(['artisyn/q-1', 'claude/q-1']);
         await expect.poll(queued, { timeout: 20_000 }).toEqual([]);
         expect(slowHub.requests.every((r) => r.headers['x-api-key'] === 'k-hook07-queue')).toBe(true);
-        expect(readHookLog(qRepo, 'send-logs-hook.js').some((l) => l.includes(`run-job done: ${job}`))).toBe(true);
+        // The job file goes before the `--run-job` process writes its last log line, so a loaded
+        // host can read the log in between: wait for the line rather than read it once.
+        await expect
+          .poll(() => readHookLog(qRepo, 'send-logs-hook.js').some((l) => l.includes(`run-job done: ${job}`)), { timeout: 10_000 })
+          .toBe(true);
 
         // The job ran for ≥ 5 s against a 1.5 s idle timeout: the receiver logged its end before idling out.
         expect(await waitForExit(receiver, 15_000)).toBe(0);
@@ -980,8 +1002,9 @@ test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tric
         // so the line can land a moment after the rescheduled job is visible.
         await expect.poll(q.receiverLog, { timeout: 10_000 }).toMatch(new RegExp(` job-retry job=${q.job} exit=10 retryable — attempts=1 `));
 
-        // A retryable job is a blocking job: three idle periods pass and the receiver keeps running.
-        await new Promise((resolve) => setTimeout(resolve, 4500));
+        // A retryable job is a blocking job. Negative window: one idle interval (idleTimeoutMs =
+        // 1500) plus a 0.5 s margin passes and the receiver keeps running.
+        await new Promise((resolve) => setTimeout(resolve, 1500 + 500));
         expect(receiver.exitCode(), 'no idle-exit while a retryable job waits').toBeUndefined();
         expect(q.receiverLog()).not.toMatch(/idle-exit/);
 
@@ -1024,6 +1047,7 @@ test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tric
 
     await test.step('30. AC-2: the receiver (and its uploader) is killed while the job uploads; a new receiver takes the stale uploader lock, re-runs the job past its dead claim and the server gets the same uploads', async () => {
       const slowHub = await startFakeLogHub(async () => {
+        // Simulated server latency (not a wait): the receiver is killed while an upload is open.
         await new Promise((resolve) => setTimeout(resolve, 3000));
         return { status: 201, body: '{"warnings":[]}' };
       });

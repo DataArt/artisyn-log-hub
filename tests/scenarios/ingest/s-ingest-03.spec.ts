@@ -52,7 +52,7 @@ function paddedBody(bytes: number, lineBytes = 4096): string {
   return ndjson(lines);
 }
 
-test('@S-INGEST-03 hostile and huge bodies: empty, malformed, NUL, four gzip shapes, size limit @mode-a @mode-c', async ({
+test('@S-INGEST-03 hostile and huge bodies: empty, malformed, NUL, four gzip shapes, size limit @mode-a @mode-c @serial', async ({
   api,
   db,
   users,

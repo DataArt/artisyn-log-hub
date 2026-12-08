@@ -75,7 +75,7 @@ the file is not reachable from the sandbox — ask the user to copy it into the 
 ## 2. Rules
 
 - **The full test set runs here.** Build, lint, typecheck and every test check of the repository
-  `CLAUDE.md` table — including the final-only `contract`, `scenarios-a`/`-b`/`-c`, `e2e-fast` and
+  `CLAUDE.md` table — including the final-only `contract`, `scenarios`, `e2e-fast` and
   `e2e-full` — run inside the sandbox against its own DB. The scenario and contract runners use
   `$TEST_DATABASE_URL` (precedence `TEST_DATABASE_URL`, then `DATABASE_URL`), so they never touch
   the live DB of the running backend; legacy e2e drives the running dev app on `$DATABASE_URL`.

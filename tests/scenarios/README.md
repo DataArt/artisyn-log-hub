@@ -61,6 +61,8 @@ not available" message — never a silent skip. It creates exactly one container
 | `STAND_SCHEMA` | runner → Playwright | — | the stand's schema, used by the `db` fixture |
 | `STAND_RUN_DIR` | runner → Playwright | — | the stand's working dir; its `upload-queue/` and `export-import/` sub-dirs are the stand's `UPLOAD_QUEUE_DIR` and `EXPORT_IMPORT_DIR` |
 | `STAND_ADMIN_EMAIL` | runner → Playwright | empty | mode D only: the stand's `ADMIN_CONTACT_EMAIL`, the strict-managed bootstrap admin (`admin-d-<runId>@arrakis.test`); the fixture exposes it as `stand.adminEmail` |
+| `SCENARIOS_WORKERS` | you | not set (6; 2 when `LOG_HUB_TEST_TIMEOUT_SCALE` > 1) | workers of the mode A / mode C / corpus parallel invocation; a positive integer |
+| `SCENARIOS_STAND_WORKERS` | you | not set (1) | `2`…`8` starts every stand in the production cluster mode (`CLUSTER_MODE=primary`, `LOGHUB_WORKERS`). Opt-in: S-REPO-11 and S-INGEST-02 assert one-process behaviour and fail on a cluster stand |
 | `SCENARIOS_COVERAGE` | you | not set | `1` starts the stand with `NODE_V8_COVERAGE`; after each stand the runner writes a c8 report to `tmp/coverage/scenarios-<runId>/<mode>/report/` |
 | `PUBLIC_BASE_URL` | runner → stand | `STAND_URL` | base URL of links in emails; required in modes B and D |
 | `ADMIN_CONTACT_EMAIL` | runner → stand | `admin@arrakis.test` (mode D: `admin-d-<runId>@arrakis.test`, fresh per run) | required in modes B and D |
@@ -93,9 +95,55 @@ npm run test:scenarios -- --only contract   # only the API vs DB contract suite:
 ```
 
 The `corpus` step runs the Playwright project `corpus` ([`corpus/`](corpus/), the session corpus of
-[`tests/corpus/`](../corpus/README.md)) on the mode-A stand, in the same pass as `mode-a` when both
-are selected. The `contract` step runs `npm run test:contract` in `server/` after the modes, with the runner's
+[`tests/corpus/`](../corpus/README.md)) on the mode-A stand, in the same invocation as `mode-a` when
+both are selected (and `corpus-serial` with `mode-a-serial`). The `contract` step runs `npm run test:contract` in `server/` after the modes, with the runner's
 `DATABASE_URL` (see [`server/test/contract/README.md`](../../server/test/contract/README.md)).
+
+**All modes run at the same time.** When a run selects several modes, each mode runs on stands of
+its own (own free port, own `scn_*` schema, own run dir and report folder) at the same time as the
+others; within a mode the passes keep their order (mode B: `b-main`, then `b-backoff`). Playwright
+output is prefixed with the pass label (`[a] …`, `[b-main] …`); the summary keeps the declared
+order. `--sequential` runs the modes one at a time (debugging). A full run on a 32-CPU host takes
+~5 min (2026-12-08) instead of ~17 min one mode after another. Postgres needs
+`max_connections` ≥ ~300 for this (up to 7 stands with a pool of 20 each, plus the workers' own
+pools); `docker-compose.yml` sets 500.
+
+**Modes A and C run as two Playwright invocations, each on a stand of its own, at the same time.**
+A mode A pass (and an `--only corpus` pass) and a mode C pass:
+
+| Invocation (report label) | Playwright projects | Workers | Runs |
+|---|---|---|---|
+| parallel (`a` / `c`, or `corpus` for a corpus-only pass) | `mode-a` + `corpus` / `mode-c` | N (see below) | every test of the mode **without** `@serial` |
+| serial (`a-serial` / `c-serial` / `corpus-serial`) | `mode-a-serial` + `corpus-serial` / `mode-c-serial` | 1 | only the `@serial` tests |
+
+- The serial half is isolated from the parallel one by its own stand and schema, not by time, so
+  both run at once (`standPerInvocation` in `run.mjs`). Both are rows in the run summary with
+  their own report folder under `tmp/scenarios/report/`, and the step fails if either fails.
+  Coverage is reported once per stand.
+- **Worker count:** `SCENARIOS_WORKERS` (a positive integer; anything else is a usage error, exit
+  2) if set, else 2 when `LOG_HUB_TEST_TIMEOUT_SCALE` is greater than 1 (a sandbox), else 6. The
+  runner prints the count in its log. Modes B, D and E keep one worker and one invocation.
+- **`--grep`** is passed unchanged to the parallel invocation (its projects already leave
+  `@serial` out); the serial invocation gets `(?=.*@serial\b)(?=.*(?:<grep>))`. A half that matches
+  nothing is skipped and logged.
+- **By hand:** `npx playwright test -c playwright.scenarios.config.ts --project mode-a` no longer
+  includes the `@serial` tests; add `--project mode-a-serial` (with `--workers 1`) for them. The
+  same for `mode-c` / `mode-c-serial`.
+- **Run dirs** (`tmp/scenarios/run-<runId>/`, stand log, upload queue, export staging) older than
+  6 h are deleted when a stand starts, like the orphan schemas.
+- **The `@serial` title tag** marks a test that must not run next to others: it writes admin,
+  instance or global pricing settings, reads data across all users, uses a host-level resource
+  that is not unique per test. Serial tests restore what they change in `finally` / teardown.
+  A wall-clock bound on a hook's process start (`run…().elapsedMs`) is «logic + `HOOK_SPAWN_SLACK_MS`»
+  (`helpers/hook-process.ts`, 5 s): all modes run at once and a loaded Windows host takes up to
+  ~4 s to start a Node process; the logic itself is pinned by the hook's own log lines.
+  Every other test must keep its writes scoped by its own user / session / team / run id, so it
+  can share the stand with other workers. The per-file decisions are in the task's
+  [shared-state audit](../../docs/tasks/todo/2026-12-07-scenarios-mode-a-speedup/research/shared-state-audit.md)
+  (summary in the KB article).
+- The stand projects OTEL every 500 ms (`OTEL_PROJECTION_INTERVAL_MS` in `modes.ts`; the
+  production default stays 5000 ms). Client polls in S-OTEL-01/-02 and S-SITE-01 run on
+  Playwright's `page.clock`; hook waits poll the receiver's own state files instead of sleeping.
 
 **Warm dev stand (`--dev`, iterations only).** Instead of building `tmp/scenarios/stand/`, the
 runner uses an unbundled build kept up to date by a background supervisor,

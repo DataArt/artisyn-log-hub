@@ -90,7 +90,7 @@ scenario is missing (add a step) or the code is not needed (delete it) — not a
   `vite build --watch`, the installer on hook changes); each pass still gets a fresh stand and
   schema. Stop it with `node scripts/scenarios/dev-stand.mjs --stop`. The final run never uses `--dev`.
 - **Before declaring the work done** (`finalRun: true`) the full set runs: the fast set plus the
-  `finalOnly` checks — `contract`, `scenarios-a`/`-b`/`-c`/`-d`/`-e`, `e2e-fast`, `e2e-full`.
+  `finalOnly` checks — `contract`, `scenarios`, `e2e-fast`, `e2e-full`.
 
 ## Test & build commands (canonical — use these everywhere)
 
@@ -154,8 +154,8 @@ skills and workflows); this table is human documentation and must be kept in syn
   e2e run drops the backend mid-suite. This is encoded as the `app` group in
   `repo-health-checks.json`; the lint/typecheck and unit (algorithm) checks — including the server
   `npm run test`, which needs no DB — are the `static` group and safe to run alongside them.
-- `npm run test:scenarios` (checks `scenarios-a` 1200 s, `scenarios-b`/`-c`/`-d`/`-e` 600 s each, `finalOnly` — final verification only; mode A stays one integrated run on purpose) builds and
-  starts its own isolated stand (own port, own `scn_*` schema) and never touches the dev server;
+- `npm run test:scenarios` (check `scenarios`, 900 s, `finalOnly` — final verification only; one check on purpose: all modes A–E run at the same time, each on stands of its own; mode A runs a 6-worker parallel invocation and a 1-worker `@serial` one on two stands at once, `SCENARIOS_WORKERS` overrides the 6; `--sequential` runs the modes one at a time; the 900 s is a host budget — a sandbox run with a timeout scale can exceed it) builds the stand once and
+  starts isolated stands (own port, own `scn_*` schema each) and never touches the dev server;
   it needs Postgres and, for modes B and D, Mailpit — `docker compose -f tests/scenarios/docker-compose.yml up -d`.
   Modes D (`strict-managed`) and E (`cognito-oauth`) restart their stand once on the same schema
   before the scenarios run; mode E also runs an offline mock OIDC provider in the runner (no AWS).

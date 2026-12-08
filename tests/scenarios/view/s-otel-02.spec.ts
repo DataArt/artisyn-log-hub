@@ -26,18 +26,32 @@
 //
 // Code facts that differ from the design text:
 //   - the modal polls every OTEL_SESSION_POLL_MS (5 s), so «a value changes within 5 s» is
-//     checked with one poll interval of slack (10 s);
-//   - the header status polls every OTEL_REPO_POLL_MS (30 s): «the dot updates while paused» is
+//     checked with one poll interval of slack (10 s), measured on the page clock;
+//   - the header status polls every LIVE_STATUS_POLL_MS (10 s): «the dot updates while paused» is
 //     one status request made while no live request is;
+//   - the poll waits run on `page.clock` (installed before the app loads): the steps run the
+//     clock through a poll interval instead of waiting it out in real time;
 //   - the steps run for several minutes, longer than OTEL_SESSION_ENDED_MS (10 min) in a slow
 //     run, so `keepLive` stamps `chunk_last_at = now()` on the sessions that should stay live —
 //     what the hook's next chunk upload would do.
-import type { Page, Request } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { randomBytes } from 'crypto';
 import { test, expect, type ScenarioUser } from '../fixtures';
 import { apiRequestLine, micros, MODEL_A, plus, spanLine } from '../fixtures/otel/otel-lines';
+import { LIVE_STATUS_POLL_MS } from '../../../client/src/viewer/live/live.constants';
+import { OTEL_SESSION_POLL_MS } from '../../../client/src/viewer/pages/repository/otel/otel.constants';
 import { createApiKey } from '../helpers/api-key';
-import { otelUsd, sendRealtime, sessionOtel, uploadOtelChunk, uploadTranscript, waitForOtelProjected } from '../helpers/otel';
+import {
+  advancePoll,
+  otelUsd,
+  pageNow,
+  sendRealtime,
+  sessionOtel,
+  uploadOtelChunk,
+  uploadTranscript,
+  waitForOtelProjected,
+  watchPollRequests,
+} from '../helpers/otel';
 import { ownRepoId } from '../helpers/prompt-session';
 import { addTeamRepo, createTeam, inviteAndAccept, setMemberRoles, skipNewUserNudge } from '../helpers/teams';
 
@@ -137,18 +151,6 @@ function treeNode(page: Page, key: string) {
 async function selectNode(page: Page, key: string): Promise<void> {
   await treeNode(page, key).getByTestId('live-tree-select').click();
   await expect(page.getByTestId('live-view')).toHaveAttribute('data-key', key, { timeout: 15_000 });
-}
-
-/** Counts the requests of the Live routes a page sends. */
-function countLiveRequests(page: Page): { live(): number; status(): number } {
-  let live = 0;
-  let status = 0;
-  page.on('request', (r: Request) => {
-    const u = new URL(r.url());
-    if (u.pathname === '/api/v1/otel/live') live++;
-    if (u.pathname === '/api/v1/otel/live/status') status++;
-  });
-  return { live: () => live, status: () => status };
 }
 
 /** Edits by tool of a view summed per tool name. */
@@ -299,6 +301,9 @@ test('@S-OTEL-02 Live view: header entry, user-wide tree, node view, live update
   // The tree also lists the recently ended «old» (0.09); the header status stays live-only.
   const treeHomeMicros = homeMicros + micros(0.09);
   const personalRepoKey = `repo:${ownerRepoP}@noteam`;
+  // The Live poll routes `page` sends; the page clock is installed before the app first loads.
+  const livePolls = watchPollRequests(page, (u) => u.pathname === '/api/v1/otel/live');
+  const statusPolls = watchPollRequests(page, (u) => u.pathname === '/api/v1/otel/live/status');
 
   await test.step('AC-1, AC-2, AC-4. the header dot shows within 30 s; a click opens a ~90 % dialog at live=home with Home selected; ?live=repo:<id> survives a reload; Back closes the modal', async () => {
     const status = await liveStatus(owner.user);
@@ -310,6 +315,7 @@ test('@S-OTEL-02 Live view: header entry, user-wide tree, node view, live update
     expect(status.spark!.tokens.reduce((a, b) => a + b, 0)).toBeGreaterThan(0);
     expect(status.spark!.costUsdMicros.reduce((a, b) => a + Number(b), 0)).toBeLessThanOrEqual(homeMicros);
 
+    await page.clock.install();
     await skipNewUserNudge(page.context());
     await owner.user.signIn(page);
     await page.goto(`/#/repos/${ownerRepoP}`);
@@ -540,33 +546,48 @@ test('@S-OTEL-02 Live view: header entry, user-wide tree, node view, live update
     const cost = page.getByTestId('live-kpi-cost');
     await expect(cost).toContainText(otelUsd(micros(0.2) + micros(0.05)));
 
-    const sentAt = Date.now();
+    // The page clock is paused for this step: only `runFor` fires the poll timer. A clock that
+    // runs in real time fires its own 5 s tick too; under load that tick can pick up the growth
+    // and `advancePoll`'s poll then comes back without growth and clears the «ticked» flash.
+    // 1 s ahead: the page clock moves on in real time while this call travels, and pauseAt
+    // cannot go back. A tick the jump fires is let finish before the write, so the only poll
+    // that can carry the growth is the one `advancePoll` fires.
+    await page.clock.pauseAt((await pageNow(page)) + 1_000);
+    await expect.poll(() => livePolls.inFlight(), { message: 'the poll in flight answered' }).toBe(0);
+    // Page-clock time: one poll interval run through the clock plus the real time of the write,
+    // the request and the render.
+    const sentAt = await pageNow(page);
     await realtimeCall(sid.shared, 0.1);
-    await expect(cost).toContainText(otelUsd(micros(0.35)), { timeout: 10_000 });
-    expect(Date.now() - sentAt, 'one 5 s poll plus slack').toBeLessThan(10_000);
+    await advancePoll(page, livePolls, OTEL_SESSION_POLL_MS);
+    await expect(cost).toContainText(otelUsd(micros(0.35)), { timeout: 5_000 });
+    expect((await pageNow(page)) - sentAt, 'one 5 s poll plus slack').toBeLessThan(10_000);
     // The tree row whose cost grew on this poll flashes (until the next poll without growth).
     await expect(treeNode(page, sharedKey)).toHaveAttribute('data-ticked', 'true');
 
-    const counts = countLiveRequests(page);
     await page.getByTestId('live-pause').click();
     await expect(page.getByTestId('live-paused-badge')).toContainText('Paused at');
-    const before = counts.live();
+    await expect.poll(() => livePolls.inFlight(), { message: 'the poll in flight answered' }).toBe(0);
+    const before = livePolls.count();
+    const statusBefore = statusPolls.count();
     await realtimeCall(sid.shared, 0.1);
-    // LIVE_STATUS_POLL_MS is 10 s: the header status polls on while the modal is paused.
-    await page.waitForRequest((r) => new URL(r.url()).pathname === '/api/v1/otel/live/status', { timeout: 20_000 });
-    expect(counts.live(), 'no live poll while paused').toBe(before);
+    // The header status polls on (LIVE_STATUS_POLL_MS) while the modal is paused.
+    await page.clock.runFor(LIVE_STATUS_POLL_MS + 1_000);
+    await expect.poll(() => statusPolls.count(), { message: 'a status poll while paused', timeout: 5_000 }).toBeGreaterThan(statusBefore);
+    expect(livePolls.count(), 'no live poll while paused').toBe(before);
     await expect(cost).toContainText(otelUsd(micros(0.35)));
     await expect(page.getByTestId('nav-live-dot')).toBeVisible();
 
     await page.getByTestId('live-resume').click();
     await expect(page.getByTestId('live-paused-badge')).toHaveCount(0);
-    await expect(cost).toContainText(otelUsd(micros(0.45)), { timeout: 10_000 });
+    // Resume sends one catch-up poll at once, no timer needed.
+    await expect(cost).toContainText(otelUsd(micros(0.45)), { timeout: 5_000 });
 
     // AC-8: the selected session aged past OTEL_SESSION_ENDED_MS stays on screen as ended (DD-5).
     liveSids.delete(sid.shared);
     await age(sid.shared);
     await keepLive();
-    await expect(page.getByTestId('live-view-ended')).toBeVisible({ timeout: 15_000 });
+    await advancePoll(page, livePolls, OTEL_SESSION_POLL_MS);
+    await expect(page.getByTestId('live-view-ended')).toBeVisible({ timeout: 5_000 });
     await expect(treeNode(page, sharedKey)).toHaveAttribute('data-live', 'false');
     await expect(treeNode(page, sharedKey)).toContainText('ended');
     expect(liveParam(page)).toBe(sharedKey);
@@ -574,6 +595,8 @@ test('@S-OTEL-02 Live view: header entry, user-wide tree, node view, live update
     expect(res.selected).toBe(sharedKey);
     expect(nodeOf(res, sharedKey).live).toBe(false);
     expect(homeOf(res).totals.liveSessions).toBe(4);
+    // Back to a clock that runs with real time for the later steps.
+    await page.clock.resume();
   });
 
   await test.step('AC-9, AC-10. a breakdown row click opens the details panel; «Open session ↗» closes the modal and lands on ?session=', async () => {
@@ -675,7 +698,8 @@ test('@S-OTEL-02 Live view: header entry, user-wide tree, node view, live update
     const isLive = (url: URL) => url.pathname === '/api/v1/otel/live';
     await page.route(isLive, (route) => route.abort());
     const banner = page.getByTestId('live-error-banner');
-    await expect(banner).toContainText('Connection lost — showing data from', { timeout: 15_000 });
+    await advancePoll(page, livePolls, OTEL_SESSION_POLL_MS);
+    await expect(banner).toContainText('Connection lost — showing data from', { timeout: 5_000 });
     await expect(banner).toContainText('retrying');
     // The shared session ended in the step above; it stays listed, greyed, and in home's sum.
     const kept = homeOf(await liveApi(owner.user)).totals.costUsdMicros;
@@ -683,6 +707,7 @@ test('@S-OTEL-02 Live view: header entry, user-wide tree, node view, live update
     await expect(treeNode(page, `session:${root.shared}@${teamR}`)).toHaveAttribute('data-live', 'false');
     await expect(treeNode(page, `session:${root.personal}@noteam`)).toBeVisible();
     await page.unroute(isLive);
-    await expect(banner).toHaveCount(0, { timeout: 15_000 });
+    await advancePoll(page, livePolls, OTEL_SESSION_POLL_MS);
+    await expect(banner).toHaveCount(0, { timeout: 5_000 });
   });
 });
