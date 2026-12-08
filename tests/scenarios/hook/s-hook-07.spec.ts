@@ -1027,7 +1027,9 @@ test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tric
           }
         }, { timeout: 5000, intervals: [50] }).toBe(true);
         await expect.poll(() => fs.existsSync(path.join(q.failedDir, q.job)), { timeout: 30_000 }).toBe(true);
-        expect(q.queued()).toEqual([]);
+        // moveJobToFailed writes the failed/ record first, then deletes the job, then its claim
+        // (no step can lose the job): the queue empties a moment after the record appears.
+        await expect.poll(q.queued, { timeout: 10_000 }).toEqual([]);
         const failed: unknown = JSON.parse(fs.readFileSync(path.join(q.failedDir, q.job), 'utf8'));
         expect(failed).toMatchObject({ sessionId: 'rt-1', trigger: 'session-end', attempts: 1, failedReason: 'upload-rejected' });
         expect(isRecord(failed) && Number.isFinite(Date.parse(String(failed.failedAt))), 'failedAt is an ISO time').toBe(true);
