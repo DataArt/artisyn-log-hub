@@ -1350,3 +1350,12 @@ hr {
     overflow-wrap: anywhere;
   }
 }
+
+/* Click-to-enlarge (assets/zoom.js, medium-zoom): above the sticky site nav and the reveal.js deck. */
+.medium-zoom-overlay {
+  z-index: 1000;
+}
+
+.medium-zoom-image--opened {
+  z-index: 1001;
+}

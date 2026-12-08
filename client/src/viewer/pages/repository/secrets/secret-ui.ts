@@ -585,7 +585,9 @@ function valueDiagnosis(
     f.category === 'private-key'
       ? `A private key (${f.mask})`
       : f.category === 'team'
-        ? `A value matching your team pattern #${f.ruleId.replace(/^team\./, '')} (${maskShort(f.mask)})`
+        ? f.ruleId.startsWith('repo.')
+          ? `A value matching this repository's key format #${f.ruleId.slice('repo.'.length)} (${maskShort(f.mask)})`
+          : `A value matching your team pattern #${f.ruleId.replace(/^team\./, '')} (${maskShort(f.mask)})`
         : `${ruleInfo(f.ruleId).title} (${maskShort(f.mask)})`;
   let worst: DiagnosisOccurrence = f;
   for (const o of later)
