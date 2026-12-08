@@ -6,7 +6,8 @@ description: "Cut the scenarios-a check from ~19 min to under ~7 min: event wait
 
 # 2026-12-07: Speed Up the Scenario Mode A Run
 
-**Status:** todo
+**Status:** done
+**Archived:** 2026-12-08
 **Priority:** medium
 **Type:** feature
 **Module(s):** tests

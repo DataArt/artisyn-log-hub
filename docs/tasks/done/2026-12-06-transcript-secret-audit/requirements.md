@@ -6,7 +6,8 @@ description: "Server-side scan of uploaded transcripts for reliably recognisable
 
 # 2026-12-06: Secret Leak Audit in Session Transcripts
 
-**Status:** todo
+**Status:** done
+**Archived:** 2026-12-08
 **Priority:** medium
 **Type:** feature
 **Module(s):** server | client | hook (deny-rules field only)
