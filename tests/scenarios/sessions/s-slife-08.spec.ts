@@ -1,6 +1,6 @@
 // S-SLIFE-08. Retention: an old session disappears with its whole tree; young, empty and already
 // soft-deleted sessions are left alone (docs/qaa-overview/scenarios/02-repos-sessions.md
-// §S-SLIFE-08; no mode in the design → A and C, DD SC4).
+// §S-SLIFE-08; no mode in the design → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // How the stand is set up for it (impl-plan DD C4, C5):
 //   - `SESSION_RETENTION_DAYS` is not set, so the window is the default 30 days;
@@ -54,14 +54,18 @@ import { otelRowCounts, sendRealtime, uploadOtelChunk, waitForOtelProjected } fr
 
 const OTEL_TABLES = ['otel_session_state', 'otel_calls', 'otel_spans', 'otel_cost_buckets', 'otel_reclass_queue', 'logs_otel'];
 
-const TICKS_MS = 600;
+/**
+ * Negative window for "a later tick changes nothing": one retention tick
+ * (SESSION_RETENTION_CHECK_INTERVAL_MS = 50 ms on the stand) plus a 550 ms margin.
+ */
+const TICKS_MS = 50 + 550;
 
 interface AuditRow {
   session_id: string;
   deleted_by_user_id: number | null;
 }
 
-test('@S-SLIFE-08 retention removes an old session tree and leaves young, empty and soft-deleted ones @mode-a @mode-c', async ({
+test('@S-SLIFE-08 retention removes an old session tree and leaves young, empty and soft-deleted ones @mode-a', async ({
   api,
   db,
   users,

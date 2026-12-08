@@ -1,6 +1,5 @@
 // S-SLIFE-09. Session metrics count the whole agent tree, not just the root
-// (docs/qaa-overview/scenarios/02-repos-sessions.md §S-SLIFE-09; no mode in the design → A and C,
-// DD SC4).
+// (docs/qaa-overview/scenarios/02-repos-sessions.md §S-SLIFE-09; no mode in the design → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Data: the golden fixtures instead of the design's hand-made R/C1/C2/G/P (impl-plan chunk 16:
 // «на GS-02»). GS-02 is the delegator R — root → A → B (grandchild) and root → D, the root writes
@@ -17,6 +16,10 @@
 //     (`SUM(session_stats.files_edited_written)`, session-tree-metrics.sql.ts): A 1 + B 2 + D 1 = 4,
 //     although B and A both touch invoice.ts (3 distinct files — that union is the change surface).
 //   - the branch route's cost is the tree cost (R tree + P), the same as the session rows.
+//
+// Removed by the scenario audit 2026-12-08: step 3 (R's per-agent stats in the logs route — the
+// same GS-02 tree is checked by GOLDEN-LOAD and S-SESS-04) and step 6 (a re-read of the same
+// endpoints with no write in between).
 //
 // Replaces:
 //   - server/test/session-tree-metrics.e2e-spec.ts (15)
@@ -54,15 +57,6 @@ interface BranchRow {
   totalWorkTimeMs: number;
   totalCost: number | null;
 }
-interface NodeStats {
-  linesChanged: number;
-  filesEditedWritten: number;
-}
-interface LogsResponse {
-  subagents: Array<{ sessionId: string; parentSessionId: string | null }>;
-  subagentStats: Record<string, NodeStats>;
-  rootStats: NodeStats | null;
-}
 interface ExecutiveSummary {
   totalCost: number;
   totalSessions: number;
@@ -70,7 +64,7 @@ interface ExecutiveSummary {
   avgCostPerLine: number;
 }
 
-test('@S-SLIFE-09 session metrics count the whole agent tree, not just the root @mode-a @mode-c', async ({
+test('@S-SLIFE-09 session metrics count the whole agent tree, not just the root @mode-a', async ({
   api,
   db,
   users,
@@ -118,7 +112,6 @@ test('@S-SLIFE-09 session metrics count the whole agent tree, not just the root 
   const readAll = async () => ({
     timeline: await get<TimelineRow[]>('/analytics/timeline', loaded.range),
     branches: await get<BranchRow[]>('/sessions/branches', loaded.range),
-    logs: await get<LogsResponse>(`/sessions/${encodeURIComponent(loaded.rootId)}/logs`),
     exec: await get<ExecutiveSummary>('/reports/executive-summary', loaded.range),
   });
   const first = await readAll();
@@ -153,17 +146,6 @@ test('@S-SLIFE-09 session metrics count the whole agent tree, not just the root 
       totalWorkTimeMs: R.workTimeMs + P.workTimeMs,
     });
     expect(main.totalCost).toBeCloseTo(totalCost, 6);
-  });
-
-  await test.step('3. R’s logs: A, B, D carry their own lines; they add up to the tree; B is nested under A', async () => {
-    const stats = first.logs.subagentStats;
-    for (const k of ['a', 'b', 'd']) expect(stats[sid(k)]?.linesChanged, k).toBe(nodeLines(k).written);
-    const sum = Object.values(stats).reduce((n, s) => n + s.linesChanged, 0) + (first.logs.rootStats?.linesChanged ?? 0);
-    expect(sum).toBe(treeLines);
-    const parentOf = (k: string) => first.logs.subagents.find((s) => s.sessionId === sid(k))?.parentSessionId;
-    expect(parentOf('a')).toBe(loaded.rootId);
-    expect(parentOf('b')).toBe(sid('a'));
-    expect(parentOf('d')).toBe(loaded.rootId);
   });
 
   await test.step(`4. executive summary: ${branchLines} lines and cost per line on the same (tree) scale`, async () => {
@@ -206,13 +188,5 @@ test('@S-SLIFE-09 session metrics count the whole agent tree, not just the root 
       .map((t) => parseFloat(/\$([0-9.]+)/.exec(t)?.[1] ?? 'NaN'))
       .reduce((a, b) => a + b, 0);
     expect(sum).toBeCloseTo(totalCost, 3);
-  });
-
-  await test.step('6. all four endpoints again: the same numbers, nothing recounted or doubled', async () => {
-    const again = await readAll();
-    checkTimeline(again.timeline, R, P);
-    expect(again.branches).toEqual(first.branches);
-    expect(again.logs.subagentStats).toEqual(first.logs.subagentStats);
-    expect(again.exec).toEqual(first.exec);
   });
 });

@@ -1,6 +1,6 @@
 // S-COST-02. Cache 5m and 1h, fast mode, web search: the price by the formula
 // (docs/qaa-overview/scenarios/03-session-view-reports-golden.md §S-COST-02; no mode in the design
-// → A and C, DD SC4).
+// → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Data: GS-04 (opus-5, four prompts): P1 writes 40 000 tokens to the 5m cache and 60 000 to the 1h
 // cache, P2 is a fast turn with two web searches and a 1h write, P3 only reads the cache, P4 has no
@@ -40,7 +40,7 @@ interface PerPrompt {
   cacheRatio: number | null;
 }
 
-test('@S-COST-02 cache 5m and 1h, fast mode, web search: the price by the formula @mode-a @mode-c', async ({
+test('@S-COST-02 cache 5m and 1h, fast mode, web search: the price by the formula @mode-a', async ({
   api,
   db,
   users,

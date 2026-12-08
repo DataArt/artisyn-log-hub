@@ -160,8 +160,9 @@ export function standUrl(port: number): string {
 
 /**
  * The application environment for one stand process (DD C2 + DD C4). Contains only the
- * app's own variables; the caller adds the OS essentials (PATH etc.). CLUSTER_MODE is never
- * set, so the stand is one process without fork.
+ * app's own variables; the caller adds the OS essentials (PATH etc.). CLUSTER_MODE is not set
+ * here, so the stand is one process without fork — unless the runner opts into cluster mode
+ * (`SCENARIOS_STAND_WORKERS`, scripts/scenarios/stand.mjs).
  */
 export function standEnv(input: StandEnvInput): Record<string, string> {
   const spec = MODES[input.mode];
@@ -177,9 +178,15 @@ export function standEnv(input: StandEnvInput): Record<string, string> {
     E2E_DB_SCHEMA: input.schema,
     PUBLIC_BASE_URL: input.publicBaseUrl || url,
     LOGS_MAX_BODY_MB: '2',
+    // libuv's pool (fs, gzip, crypto) defaults to 4 threads; parallel test workers make the stand
+    // gzip, hash and stage many uploads at once, so it gets 8 (the stand's CPU budget).
+    UV_THREADPOOL_SIZE: '8',
     // The Tools/MCP rebuild drain (DD-7) runs every second, so a scenario sees the derived
     // `session_tool_usage` rows shortly after its upload instead of after the 15 s default.
     TOOL_USAGE_REBUILD_INTERVAL_MS: '1000',
+    // The OTEL projection drain (DD-16) ticks every 500 ms (production default 5 s), so a scenario
+    // sees the projected otel_* rows within a step; the tick is guarded against overlap (inFlight).
+    OTEL_PROJECTION_INTERVAL_MS: '500',
     // 2026-11-23 session-logs-streaming: the gzip-copy builder, the workflows backfill and the
     // transcript re-extract drain tick every second (default 15 s), so S-INGEST-02 / S-SESS-03
     // see them converge within a step.

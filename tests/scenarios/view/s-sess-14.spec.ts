@@ -1,5 +1,5 @@
 // S-SESS-14. Tool calls in detail: the Context Growth step modal, the Bash view, call statuses
-// (docs/tasks/todo/2026-10-22-context-growth-item-modal; no mode in the design → A and C, DD SC4).
+// (docs/tasks/todo/2026-10-22-context-growth-item-modal; no mode in the design → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Data: one own session uploaded through POST /api/v2/logs (DD SC3), built here (impl-plan
 // "S-SESS-14 fixture"): one prompt, `cwd: /work/ss14-<runId>` on every line, five assistant steps
@@ -80,7 +80,7 @@ async function expectPowerShellView(call: Locator): Promise<void> {
   await expect(view).not.toContainText('/work/ss14-');
 }
 
-test('@S-SESS-14 Tool calls in detail: Context Growth step modal, Bash / PowerShell view, Shell tab, call statuses @mode-a @mode-c', async ({
+test('@S-SESS-14 Tool calls in detail: Context Growth step modal, Bash / PowerShell view, Shell tab, call statuses @mode-a', async ({
   api,
   db,
   users,

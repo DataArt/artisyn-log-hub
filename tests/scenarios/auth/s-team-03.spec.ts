@@ -1,5 +1,5 @@
 // S-TEAM-03. A `transparent` team: everyone sees everyone, the switch locks
-// (docs/qaa-overview/scenarios/01-auth-access-admin.md §S-TEAM-03; any mode → A and C, DD SC4).
+// (docs/qaa-overview/scenarios/01-auth-access-admin.md §S-TEAM-03; any mode → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Uploads go through POST /api/v2/logs (impl-plan DD SC3).
 //
@@ -45,7 +45,7 @@ interface SessionRow {
   firstPrompt: string | null;
 }
 
-test('@S-TEAM-03 transparent team: everyone sees everyone, the switch locks @mode-a @mode-c', async ({
+test('@S-TEAM-03 transparent team: everyone sees everyone, the switch locks @mode-a', async ({
   stand,
   api,
   db,

@@ -1,6 +1,8 @@
 // S-SESS-03. Logs: what counts as a prompt, what is hidden, how a turn reads
 // (docs/qaa-overview/scenarios/03-session-view-reports-golden.md §S-SESS-03; no mode in the design
-// → A and C, DD SC4).
+// → mode A only; the auth mode does not matter here, scenario audit 2026-12-08). The parts cache
+// size cap needs the mode-C stand's 1 MB cap and runs as its own small test, S-SESS-03b, at the end
+// of this file.
 //
 // Data: GS-07 (main: three prompts with failures, a denial, an unresolved call, plus distractors —
 // a sidechain pair of 50 000 / 10 000 tokens, an isMeta line, a late <task-notification> and an
@@ -34,12 +36,12 @@
 // repository) gzip + Vary above 8192 bytes, identity below it and without
 // Accept-Encoding; a part is gzipped once and the streamed /logs answer not at all.
 // Steps 16–21 (2026-11-24 session-parts-disk-cache) check the parts disk cache under
-// <runDir>/upload-queue/part-cache: a read fills it and later reads are served from it (mode A
-// proves the bytes do not come from Postgres), no pre-warm on upload and the old revision's file
-// removed on the next fill, the read-touch and the TTL sweep, the size cap (mode C), fail-open on
-// an unwritable cache folder, and the folders removed with deleted sessions and repositories.
-// Mode-C stands share a 1 MB cache with parallel scenarios, so mode C never relies on one file
-// surviving (impl-plan DD-15).
+// <runDir>/upload-queue/part-cache: a read fills it and later reads are served from it (the bytes
+// do not come from Postgres), no pre-warm on upload and the old revision's file removed on the
+// next fill, the read-touch and the TTL sweep, fail-open on an unwritable cache folder, and the
+// folders removed with deleted sessions and repositories. The size cap (steps 19a/19b) is
+// S-SESS-03b on the mode-C stand: its 1 MB cache is shared with parallel scenarios, so it never
+// relies on one file surviving (impl-plan DD-15).
 //
 // Code facts that differ from the design text:
 //   - the prompt text of a turn is shown in its header, not collapsed behind a click; the scenario
@@ -179,7 +181,22 @@ interface LogEntry {
   message?: { id?: string; content?: unknown };
 }
 
-test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads @mode-a @mode-c', async ({
+/**
+ * Timer requests that no view of this spec makes: the app-wide live-status poll
+ * (LIVE_STATUS_POLL_MS, 10 s) and the sidebar's session-id refresh per branch (`fetchSessionIds`,
+ * client/src/viewer/api.ts). A «no request» check ignores them: under parallel load a step can
+ * outlast a poll interval.
+ */
+const BACKGROUND_POLLS = [/^\/api\/v1\/otel\/live\/status$/, /^\/api\/v1\/repositories\/\d+\/sessions\/ids$/];
+const isBackgroundPoll = (url: string) => BACKGROUND_POLLS.some((re) => re.test(new URL(url).pathname));
+
+/** Sets a parts-cache file's mtime (= its last read, DD-15) `ms` into the past. */
+const backdate = (file: string, ms: number) => {
+  const at = new Date(Date.now() - ms);
+  fs.utimesSync(file, at, at);
+};
+
+test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads @mode-a', async ({
   api,
   db,
   users,
@@ -716,7 +733,9 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     await expect(page.getByTestId('sysctx-reco-modal'), 'mounted only while open').toHaveCount(0);
 
     const requests: string[] = [];
-    const onRequest = (req: { url(): string }) => requests.push(req.url());
+    const onRequest = (req: { url(): string }) => {
+      if (!isBackgroundPoll(req.url())) requests.push(req.url());
+    };
     page.on('request', onRequest);
     await open.click();
     const modal = page.getByTestId('sysctx-reco-modal');
@@ -780,7 +799,8 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     };
     const apiRequests: string[] = [];
     const onRequest = (req: { url(): string }) => {
-      if (req.url().includes('/api/')) apiRequests.push(req.url());
+      const url = req.url();
+      if (url.includes('/api/') && !isBackgroundPoll(url)) apiRequests.push(url);
     };
     page.on('request', onRequest);
 
@@ -1230,8 +1250,9 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
 
     await page.getByTestId('session-refresh').click();
     await expect.poll(() => partRequests.includes(partPath(w1, 'claude-subagent'))).toBe(true);
-    // Let any other refetch the Refresh would cause start before the check.
-    await page.waitForTimeout(1_500);
+    // Negative window: any other refetch the Refresh would cause starts with the click, alongside
+    // the W1 request seen above; no interval applies, so only a 1 s margin.
+    await page.waitForTimeout(1_000);
     const parts = partRequests.filter((p) => p.includes(`/sessions/${sid5}/logs/parts/`));
     expect(parts, 'only the changed part is refetched').toEqual([partPath(w1, 'claude-subagent')]);
     expect(partRequests.filter((p) => p.endsWith(`/sessions/${sid5}/logs`)), 'no legacy /logs').toEqual([]);
@@ -1279,9 +1300,7 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
 
   // Steps 16–21 (2026-11-24 session-parts-disk-cache): the stand's cache is the default
   // <runDir>/upload-queue/part-cache, swept every second (modes.ts). Mode A has the 1 GB default
-  // cap; mode C a 1 MB cap shared with parallel scenarios, so only mode A relies on a file
-  // surviving (DD-15).
-  const mode = standMode();
+  // cap, so a file survives until a step removes it (DD-15).
   expect(stand.runDir, 'STAND_RUN_DIR (the cache lives under it)').not.toBe('');
   const cacheDir = path.join(stand.runDir, 'upload-queue', 'part-cache');
   const cacheFile = (logId: number, rev: string) => path.join(cacheDir, String(logId), `${rev}.json.gz`);
@@ -1304,13 +1323,6 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     if (row.bodyGz === null) throw new Error(`${sessionId}/${logType} has no current gzip copy`);
     return { ...row, bodyGz: row.bodyGz };
   };
-  const sizeOf = (file: string): number | null => {
-    try {
-      return fs.statSync(file).size;
-    } catch {
-      return null;
-    }
-  };
   const mtimeOf = (file: string): number | null => {
     try {
       return fs.statSync(file).mtimeMs;
@@ -1324,30 +1336,6 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     } catch {
       return null;
     }
-  };
-  /** Σ size of every `<logId>/<rev>.json.gz` (files the sweep removes mid-walk count 0). */
-  const allCacheBytes = (): number => {
-    let total = 0;
-    let dirs: string[] = [];
-    try {
-      dirs = fs.readdirSync(cacheDir).filter((d) => /^\d+$/.test(d));
-    } catch {
-      return 0;
-    }
-    for (const d of dirs) {
-      let names: string[] = [];
-      try {
-        names = fs.readdirSync(path.join(cacheDir, d)).filter((n) => /^\d+\.json\.gz$/.test(n));
-      } catch {
-        continue;
-      }
-      for (const n of names) total += sizeOf(path.join(cacheDir, d, n)) ?? 0;
-    }
-    return total;
-  };
-  const backdate = (file: string, ms: number) => {
-    const at = new Date(Date.now() - ms);
-    fs.utimesSync(file, at, at);
   };
   /**
    * Re-uploads W1 (the step-14 call, DD-15) with `extra` lines after its original ones; each
@@ -1377,8 +1365,8 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
   /** Step 14's extra W1 line, kept in every later re-upload. */
   const fr4Marker = { type: 'system', subtype: 'informational', uuid: `${w1}-fr4`, content: 'FR-4 marker' };
   /**
-   * Reads a part until `check` holds. Each read refills the file, so this also holds in mode C,
-   * where the shared 1 MB cap may evict the file between two polls.
+   * Reads a part until `check` holds (the fill runs after the answer is sent, so one read is not
+   * enough to see the file).
    */
   const readUntil = async (sessionId: string, logType: string, check: () => boolean, message: string) => {
     await expect
@@ -1398,7 +1386,7 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     }
   };
 
-  await test.step('16. a part read fills the cache: <logId>/<rev>.json.gz = body_gz, no temp file left; mode A: with body_gz overwritten in Postgres the reads still answer the original bytes (served from the file)', async () => {
+  await test.step('16. a part read fills the cache: <logId>/<rev>.json.gz = body_gz, no temp file left; with body_gz overwritten in Postgres the reads still answer the original bytes (served from the file)', async () => {
     // Nothing in the browser may read parts behind the steps' backs from here on.
     await page.goto('about:blank');
     const row = await gzReadyRow(sid5, 'claude');
@@ -1428,7 +1416,6 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
       }, { message: 'admin partCache: live size counts the file, counters show a fill and a hit', timeout: 30_000, intervals: [1_000] })
       .toBe(true);
 
-    if (mode !== 'a') return;
     // DD-16: the body guard fires only on UPDATE OF body, so body_gz can change under the same revision.
     await db.query('UPDATE logs SET body_gz = $1 WHERE id = $2', [zlib.gzipSync('[]'), row.id]);
     try {
@@ -1448,7 +1435,7 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     }
   });
 
-  await test.step('17. an upload does not pre-warm the cache; the first read of the new revision writes its file (mode A: and removes the old revision\'s file)', async () => {
+  await test.step('17. an upload does not pre-warm the cache; the first read of the new revision writes its file and removes the old revision\'s file', async () => {
     // The current W1 revision (step 14's upload) cached first, so there is an old file to remove.
     const old = await gzReadyRow(w1, 'claude-subagent');
     const oldFile = cacheFile(old.id, old.rev);
@@ -1467,17 +1454,14 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     const lines = await fetchPart(w1, 'claude-subagent');
     expect(JSON.stringify(lines)).toContain('Part cache marker');
     await readUntil(w1, 'claude-subagent', () => fs.existsSync(freshFile), 'new revision cached');
-    if (mode === 'a') {
-      await expect
-        .poll(() => fs.existsSync(oldFile), { message: 'the older revision\'s file is removed by the fill', timeout: 5_000 })
-        .toBe(false);
-    }
+    await expect
+      .poll(() => fs.existsSync(oldFile), { message: 'the older revision\'s file is removed by the fill', timeout: 5_000 })
+      .toBe(false);
   });
 
-  await test.step('18. a read of a file last read over an hour ago touches it; mode A: the sweep removes a file unread for 15 days and keeps one unread for 13', async () => {
+  await test.step('18. a read of a file last read over an hour ago touches it; the sweep removes a file unread for 15 days and keeps one unread for 13', async () => {
     const claude = await gzReadyRow(sid5, 'claude');
     const claudeFile = cacheFile(claude.id, claude.rev);
-    // Retried as a whole: in mode C the cap may evict the file at any second (DD-15).
     await expect(async () => {
       await readUntil(sid5, 'claude', () => fs.existsSync(claudeFile), 'GS-05 claude cached');
       backdate(claudeFile, 2 * 60 * 60 * 1000);
@@ -1488,7 +1472,6 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
         .toBe(true);
     }).toPass({ timeout: 30_000 });
 
-    if (mode !== 'a') return;
     const cached = async (sessionId: string, logType: string) => {
       const row = await gzReadyRow(sessionId, logType);
       const file = cacheFile(row.id, row.rev);
@@ -1500,53 +1483,13 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     backdate(w2File, 15 * 86_400_000);
     await expect.poll(() => fs.existsSync(w2File), { message: 'TTL 14 days: the sweep removes it', timeout: 10_000 }).toBe(false);
     backdate(artisynFile, 13 * 86_400_000);
-    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    // Negative window: one cache sweep (SESSION_PART_CACHE_SWEEP_INTERVAL_MS = 1000 ms on the
+    // stand) plus a 1 s margin; the sweep would have removed the file inside it.
+    await new Promise((resolve) => setTimeout(resolve, 1_000 + 1_000));
     expect(fs.existsSync(artisynFile), 'within the TTL: kept').toBe(true);
   });
 
-  const CAP_BYTES = 1_048_576;
-  /** The two cap dummies of step 19a: log ids no real row has. */
-  const dummies = [
-    { file: path.join(cacheDir, '9000000001', '1.json.gz'), ageMs: 3 * 86_400_000 },
-    { file: path.join(cacheDir, '9000000002', '1.json.gz'), ageMs: 2 * 86_400_000 },
-  ];
-
-  await test.step('19a. mode C: two 600 KB files over the 1 MB cap — the sweep removes the least recently read first and brings the total down to the cap', async () => {
-    if (mode !== 'c') return;
-    try {
-      for (const d of dummies) {
-        fs.mkdirSync(path.dirname(d.file), { recursive: true });
-        fs.writeFileSync(d.file, randomBytes(614_400));
-        backdate(d.file, d.ageMs);
-      }
-      await expect
-        .poll(() => !fs.existsSync(dummies[0].file) && allCacheBytes() <= CAP_BYTES, {
-          message: 'the oldest dummy evicted and the total at or below the cap',
-          timeout: 15_000,
-        })
-        .toBe(true);
-    } finally {
-      for (const d of dummies) fs.rmSync(path.dirname(d.file), { recursive: true, force: true });
-    }
-  });
-
-  await test.step('19b. mode C: a part whose gzip copy is larger than the cap is served but never cached', async () => {
-    if (mode !== 'c') return;
-    // 1,179,648 random bytes → 1,572,864 base64 chars: the gzip cannot shrink below the 1 MB cap,
-    // and the body stays under LOGS_MAX_BODY_MB=2 (DD-15).
-    const blob = randomBytes(1_179_648).toString('base64');
-    await uploadW1([
-      fr4Marker,
-      { type: 'system', subtype: 'informational', uuid: `${w1}-cache19`, content: blob },
-    ]);
-    const big = await gzReadyRow(w1, 'claude-subagent');
-    expect(big.bodyGz.length, 'the gzip copy is over the cap').toBeGreaterThan(CAP_BYTES);
-    const res = await owner.api.get(partUrl(w1, 'claude-subagent'));
-    expect(res.status()).toBe(200);
-    expect(Array.isArray(await res.json()), 'a JSON array').toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 3_000));
-    expect(fs.existsSync(cacheFile(big.id, big.rev)), 'over the cap: never written').toBe(false);
-  });
+  // Steps 19a/19b (the 1 MB size cap) need the mode-C stand: S-SESS-03b below.
 
   /** A part URL of any root session of the golden repo. */
   const rootPartUrl = (rootId: string, sessionId: string, logType: string) =>
@@ -1556,7 +1499,7 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     expect(res.status(), `part ${sessionId}/${logType}`).toBe(200);
     return (await res.json()) as unknown[];
   };
-  /** Reads a root part until its cache file exists (refilled after any mode-C eviction). */
+  /** Reads a root part until its cache file exists (the fill runs after the answer is sent). */
   const cachedRootPart = async (rootId: string, sessionId: string, logType: string) => {
     const row = await gzReadyRow(sessionId, logType);
     const file = cacheFile(row.id, row.rev);
@@ -1579,7 +1522,8 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     fs.writeFileSync(logDir, 'blocks the cache folder');
     try {
       expect(await readRootPart(sid1, sid1, 'claude'), 'same lines with the cache folder blocked').toEqual(lines);
-      // The fill runs after the answer is sent.
+      // Negative window: the fill runs right after the answer is sent; no interval applies, so
+      // only a 1 s margin.
       await new Promise((resolve) => setTimeout(resolve, 1_000));
       expect(fs.statSync(logDir).isFile(), 'the blocking file is untouched').toBe(true);
     } finally {
@@ -1613,5 +1557,127 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
         .poll(() => fs.existsSync(path.join(cacheDir, id)), { message: `folder of log ${id} removed`, timeout: 10_000 })
         .toBe(false);
     }
+  });
+});
+
+// S-SESS-03b: the parts cache size cap (2026-11-24 session-parts-disk-cache; S-SESS-03's former
+// steps 19a/19b). Only the mode-C stand has a small cap (SESSION_PART_CACHE_MAX_MB=1, modes.ts),
+// shared with the scenarios running next to it, so no check relies on one file surviving (DD-15).
+// Its own session: one root whose claude log carries a line too big to cache.
+test('@S-SESS-03b Logs parts cache: the 1 MB size cap evicts the least recently read first and never caches an over-cap part @mode-c', async ({
+  api,
+  db,
+  users,
+  stand,
+}) => {
+  test.setTimeout(120_000);
+  expect(standMode(), 'the 1 MB cap is set on the mode-C stand only').toBe('c');
+  expect(stand.runDir, 'STAND_RUN_DIR (the cache lives under it)').not.toBe('');
+  const cacheDir = path.join(stand.runDir, 'upload-queue', 'part-cache');
+  const CAP_BYTES = 1_048_576;
+  const owner = await users.user('user', { label: 'ss03b-owner' });
+
+  /** Σ size of every `<logId>/<rev>.json.gz` (files the sweep removes mid-walk count 0). */
+  const allCacheBytes = (): number => {
+    let total = 0;
+    let dirs: string[] = [];
+    try {
+      dirs = fs.readdirSync(cacheDir).filter((d) => /^\d+$/.test(d));
+    } catch {
+      return 0;
+    }
+    for (const d of dirs) {
+      let names: string[] = [];
+      try {
+        names = fs.readdirSync(path.join(cacheDir, d)).filter((n) => /^\d+\.json\.gz$/.test(n));
+      } catch {
+        continue;
+      }
+      for (const n of names) {
+        try {
+          total += fs.statSync(path.join(cacheDir, d, n)).size;
+        } catch {
+          // removed by the sweep mid-walk
+        }
+      }
+    }
+    return total;
+  };
+
+  await test.step('19a. two 600 KB files over the 1 MB cap — the sweep removes the least recently read first and brings the total down to the cap', async () => {
+    /** Log ids no real row has. */
+    const dummies = [
+      { file: path.join(cacheDir, '9000000001', '1.json.gz'), ageMs: 3 * 86_400_000 },
+      { file: path.join(cacheDir, '9000000002', '1.json.gz'), ageMs: 2 * 86_400_000 },
+    ];
+    try {
+      for (const d of dummies) {
+        fs.mkdirSync(path.dirname(d.file), { recursive: true });
+        fs.writeFileSync(d.file, randomBytes(614_400));
+        backdate(d.file, d.ageMs);
+      }
+      await expect
+        .poll(() => !fs.existsSync(dummies[0].file) && allCacheBytes() <= CAP_BYTES, {
+          message: 'the oldest dummy evicted and the total at or below the cap',
+          timeout: 15_000,
+        })
+        .toBe(true);
+    } finally {
+      for (const d of dummies) fs.rmSync(path.dirname(d.file), { recursive: true, force: true });
+    }
+  });
+
+  await test.step('19b. a part whose gzip copy is larger than the cap is served but never cached', async () => {
+    const runId = randomBytes(4).toString('hex');
+    const at = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const s: PromptSession = {
+      sessionId: `ss03b-big-${runId}`,
+      prompt: `ss03b big part ${runId}`,
+      repoUrl: `https://git.arrakis.test/scn/${runId}/ss03b-cap`,
+      at,
+    };
+    // 1,179,648 random bytes → 1,572,864 base64 chars: the gzip cannot shrink below the 1 MB cap,
+    // and the body stays under LOGS_MAX_BODY_MB=2 (DD-15). The line gets the answer's timestamp.
+    const blob = randomBytes(1_179_648).toString('base64');
+    const plain = promptSessionBodies(s);
+    const lastAt = new Date(at.getTime() + 60_000).toISOString();
+    const bigLine = { type: 'system', subtype: 'informational', uuid: `${s.sessionId}-cap`, content: blob, timestamp: lastAt };
+    const bodies = { artisyn: plain.artisyn, claude: plain.claude + JSON.stringify(bigLine) + '\n' };
+    const key = await createApiKey(owner.api);
+    for (const type of ['artisyn', 'claude'] as const) {
+      const res = await api.post('/api/v2/logs', {
+        params: { sessionId: s.sessionId, type },
+        headers: { 'Content-Type': 'application/x-ndjson', 'X-API-Key': key.key },
+        data: bodies[type],
+      });
+      expect(res.status(), `upload ${type}`).toBe(201);
+    }
+    await waitForQueueIdle(db, owner.id, { timeoutMs: 30_000 });
+    const repoId = await ownRepoId(owner.api, s.repoUrl);
+
+    // The gzip copy is built in the background (LOG_BODY_GZ_INTERVAL_MS, 1 s on the stand).
+    const gzRow = async () =>
+      (
+        await db.query<{ id: string; rev: string; gz_len: number | null }>(
+          `SELECT l.id::text AS id, l.body_rev::text AS rev,
+                  CASE WHEN l.body_rev IS NOT NULL AND l.body_gz_rev = l.body_rev THEN length(l.body_gz) END AS gz_len
+             FROM logs l JOIN sessions se ON se.id = l.session_id
+            WHERE se.session_id = $1 AND l.log_type = 'claude'`,
+          [s.sessionId],
+        )
+      ).rows[0];
+    await expect.poll(async () => (await gzRow())?.gz_len ?? null, { message: 'gzip copy built', timeout: 30_000 }).not.toBeNull();
+    const big = await gzRow();
+    expect(Number(big.gz_len), 'the gzip copy is over the cap').toBeGreaterThan(CAP_BYTES);
+
+    const res = await owner.api.get(
+      `/api/v1/repositories/${repoId}/sessions/${encodeURIComponent(s.sessionId)}/logs/parts/${encodeURIComponent(s.sessionId)}/claude`,
+    );
+    expect(res.status()).toBe(200);
+    expect(Array.isArray(await res.json()), 'a JSON array').toBe(true);
+    // Negative window: the cache fill runs right after the answer is sent; no interval applies,
+    // so only a 1 s margin (as in S-SESS-03 step 20).
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(fs.existsSync(path.join(cacheDir, big.id, `${big.rev}.json.gz`)), 'over the cap: never written').toBe(false);
   });
 });

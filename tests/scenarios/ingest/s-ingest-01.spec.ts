@@ -1,10 +1,13 @@
 // S-INGEST-01. Life of an API key on the ingest routes: created, works, expires, revoked
 // (docs/qaa-overview/scenarios/04-ingest-hook-installer-platform.md §S-INGEST-01; layer API, no
-// mode in the design → A and C, DD SC4).
+// mode in the design → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Only v2 (impl-plan DD SC3): every design step on `POST /api/v1/logs` → 201 runs on
-// `POST /api/v2/logs` → 201 `{warnings}` and waits for the queue. The removed v1 route gets a step
-// of its own: it answers 404 with and without a key.
+// `POST /api/v2/logs` → 201 `{warnings}` and waits for the queue.
+//
+// Removed by the scenario audit 2026-12-08 as covered elsewhere: the first upload with a fresh key
+// (S-KEY-01, S-INGEST-02), the removed v1 route answering 404 (S-COMPAT-01 steps 1–3) and a key on
+// the session routes answering 401 (S-KEY-01).
 //
 // Code facts that differ from the design text:
 //   - the second key gets its expiry at creation (`expires_at` = now + 3 s) instead of a PATCH;
@@ -19,10 +22,10 @@
 import { randomBytes } from 'crypto';
 import { test, expect } from '../fixtures';
 import { createApiKey } from '../helpers/api-key';
-import { logRowCount, ndjson, postLogs, sessionRowCount } from '../helpers/ingest';
+import { logRowCount, ndjson, postLogs } from '../helpers/ingest';
 import { waitForQueueIdle } from '../helpers/queue';
 
-test('@S-INGEST-01 API key life on the ingest routes: created, works, expires, revoked; v1 is gone @mode-a @mode-c', async ({
+test('@S-INGEST-01 API key life on the ingest routes: created, works, expires, revoked @mode-a', async ({
   api,
   db,
   users,
@@ -31,7 +34,6 @@ test('@S-INGEST-01 API key life on the ingest routes: created, works, expires, r
   const run = randomBytes(4).toString('hex');
   const repoUrl = `https://git.arrakis.test/scn/${run}/keys`;
   const owner = await users.user('admin', { label: 'ing01-owner' });
-  const other = await users.user('user', { label: 'ing01-other' });
   const sid = (n: number) => `sess-key-${run}-${n}`;
   const body = (n: number) =>
     ndjson([
@@ -85,40 +87,16 @@ test('@S-INGEST-01 API key life on the ingest routes: created, works, expires, r
     expect(await res.text()).toBe('OK');
   });
 
-  await test.step('5. v2 upload with the key → 201 {warnings: []}; one logs row, one session, the repo belongs to the key owner', async () => {
-    const res = await upload(key1.key, 1);
-    expect(res.status()).toBe(201);
-    expect(await res.json()).toEqual({ warnings: [] });
-    await waitForQueueIdle(db, owner.id);
-    expect(await logRowCount(db, sid(1))).toBe(1);
-    expect(await sessionRowCount(db, sid(1))).toBe(1);
-    const { rows } = await db.query<{ user_id: number }>('SELECT user_id FROM repositories WHERE repo_url = $1', [
-      repoUrl,
-    ]);
-    expect(rows.map((r) => r.user_id)).toEqual([owner.id]);
-  });
-
-  await test.step('5a. (DD SC3) the removed POST /api/v1/logs answers 404 — with and without a key — and stores nothing', async () => {
-    const variants: Array<Record<string, string>> = [{}, { 'X-API-Key': key1.key }];
-    for (const headers of variants) {
-      const res = await api.post('/api/v1/logs', {
-        params: { sessionId: sid(9), type: 'artisyn' },
-        headers: { 'Content-Type': 'application/x-ndjson', ...headers },
-        data: body(9),
-      });
-      expect(res.status()).toBe(404);
-    }
-    expect(await sessionRowCount(db, sid(9))).toBe(0);
-  });
-
   await test.step('6. A second key expiring in 3 s works, then → 401 once expired; the first key keeps working', async () => {
     const expiresAt = new Date(Date.now() + 3_000);
     const key2 = await createApiKey(owner.api, { name: `ing01-short-${run}`, expiresAt: expiresAt.toISOString() });
     expect((await upload(key2.key, 2)).status()).toBe(201);
     await waitForQueueIdle(db, owner.id);
-    await new Promise((resolve) => setTimeout(resolve, Math.max(0, expiresAt.getTime() - Date.now()) + 500));
+    // Wait on the key's own state: log-echo answers 401 once the key has expired.
+    await expect
+      .poll(async () => (await echo(key2.key)).status(), { message: 'the short key expires', timeout: 15_000, intervals: [250] })
+      .toBe(401);
     await refused('expired key', await upload(key2.key, 3));
-    expect((await echo(key2.key)).status()).toBe(401);
     expect((await upload(key1.key, 4)).status()).toBe(201);
     await waitForQueueIdle(db, owner.id);
     expect(await logRowCount(db, sid(3))).toBe(0);
@@ -136,15 +114,6 @@ test('@S-INGEST-01 API key life on the ingest routes: created, works, expires, r
     expect(names).toContain(`ing01-spare-${run}`);
     expect(names).not.toContain(`ing01-ok-${run}`);
     expect((await echo(spare.key)).status()).toBe(200);
-  });
-
-  await test.step('8. A live key on the session routes (GET /api/v1/repositories) → 401: a key only writes logs', async () => {
-    const live = await createApiKey(other.api, { name: `ing01-live-${run}` });
-    const before = await ownerLogRows();
-    for (const path of ['/api/v1/repositories', '/api/v1/api-keys']) {
-      expect((await api.get(path, { headers: { 'X-API-Key': live.key } })).status(), path).toBe(401);
-    }
-    expect(await ownerLogRows()).toBe(before);
   });
 
   await test.step('All refusals look the same: one 401 body for «no key», «wrong», «expired», «revoked»', async () => {

@@ -5,7 +5,7 @@
 # through the Docker Engine API on its first start (that first start needs the network).
 
 # --- 1. Web UI -----------------------------------------------------------------------------------
-FROM oven/bun:1.4.4 AS web
+FROM oven/bun:1.4.5 AS web
 WORKDIR /src/web
 COPY web/package.json web/bun.lock ./
 RUN bun install --frozen-lockfile

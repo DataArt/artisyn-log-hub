@@ -27,7 +27,7 @@ Cross-cutting assumptions (checked by reading the code):
 | S-REPO-02 | Left panel: personal and team repositories, expanding, deep link, 404 | UI | P1 | 28 |
 | S-REPO-03 | Repo summary and the access boundaries to someone else's repo | API | P0 | 22 |
 | S-REPO-04 | Deep links and the hash router: reload, back/forward, unknown route, admin route | UI | P1 | 14 |
-| S-REPO-05 | The data-collection consent gate also blocks a repo deep link | UI+API | P0 | 13 |
+| S-REPO-05 | The data-collection consent gate also blocks a repo deep link (merged into S-AUTH-02, 2026-12-08) | UI+API | P0 | 13 |
 | S-REPO-06 | File categories: add, see in the session and in analytics, delete, bad values | UI+API | P1 | 25 |
 | S-REPO-07 | Team versus personal settings; a non-owner of the team cannot write | API | P0 | 14 |
 | S-REPO-08 | Analysis and attributes: cache threshold, validation, read-only for a non-owner | UI+API | P2 | 55 |
@@ -63,6 +63,7 @@ Count by priority: P0 = REPO-01, 03, 05, 07, 09, 11, 12, SESS-06, 07, 08, 09, 10
 ## Repositories
 
 ### S-REPO-01. One project uploaded with different remote URLs is seen as one repository
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** API
 - **Priority:** P0
 - **Data/roles:** user `regular` with an API key (created through `POST /api/v1/api-keys`). A unique run suffix `RUN` in the project name, to avoid conflicts.
@@ -138,6 +139,7 @@ Count by priority: P0 = REPO-01, 03, 05, 07, 09, 11, 12, SESS-06, 07, 08, 09, 10
 - **What we lose:** keep-alive (`use-keep-alive`, question G23) is not covered by the scenario: the auth session is not part of this group. Lazy loading of chunks (code splitting) is not checked separately; a breakage is visible at once in every scenario.
 
 ### S-REPO-05. Until the user accepts data collection, they see neither the application nor the repositories
+- **Scenario audit 2026-12-08:** merged into S-AUTH-02 (its steps 9–11); `tests/scenarios/repos/s-repo-05.spec.ts` is deleted.
 - **Layer:** UI+API
 - **Priority:** P0
 - **Data/roles:** a new user `consent-RUN@example.com` (registered through the API, with no `dataCollectionNotice` record); they already have a repo R (created through an API key and a session upload), so that the deep link leads to a real page.
@@ -171,6 +173,7 @@ Count by priority: P0 = REPO-01, 03, 05, 07, 09, 11, 12, SESS-06, 07, 08, 09, 10
 - **What we lose:** the regexp subtleties (case, `^`/`$`) and the classification order stay with the `classifyFile` unit test (keep it as is; it is a pure function outside the group).
 
 ### S-REPO-07. Team settings apply to all its members in the team view, personal ones override them only in the personal view; a non-owner of the team cannot write
+- **Scenario audit 2026-12-08:** runs in modes A and C (`@mode-b` dropped: modes B and C log in alike).
 - **Layer:** API
 - **Priority:** P0
 - **Modes:** A, B, C (the bug 2026-10-16-team-vs-personal-config showed up only in C).
@@ -268,6 +271,7 @@ Count by priority: P0 = REPO-01, 03, 05, 07, 09, 11, 12, SESS-06, 07, 08, 09, 10
 - **What we lose:** nothing significant; the "(2)" suffix only for one collision case.
 
 ### S-REPO-12. Export and import are forbidden to anyone who is not the owner
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** API
 - **Priority:** P0
 - **Data/roles:** `owner` (repo A, `Team-X` owner), `regular` (member of Team-X), `nonowner` (an outsider).
@@ -298,6 +302,7 @@ Count by priority: P0 = REPO-01, 03, 05, 07, 09, 11, 12, SESS-06, 07, 08, 09, 10
 - **What we lose:** the team branches (members without an acknowledge do not get into the export): check them in the TEAMS/Access mode group when moving.
 
 ### S-REPO-14. The team config is one record per (team, URL) pair, and it lives together with the team–repository link
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** API
 - **Priority:** P0
 - **Modes:** A, C.
@@ -312,6 +317,7 @@ Count by priority: P0 = REPO-01, 03, 05, 07, 09, 11, 12, SESS-06, 07, 08, 09, 10
 - **What we lose:** migration 0072 is not tested (the owner's decision, AC-9 dropped).
 
 ### S-REPO-15. A user in two teams with one URL: `teamId` picks the team, without it the lowest id wins
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** API
 - **Priority:** P0
 - **Modes:** A, C.
@@ -440,6 +446,7 @@ Count by priority: P0 = REPO-01, 03, 05, 07, 09, 11, 12, SESS-06, 07, 08, 09, 10
 - **What we lose:** nothing (the isolation gap from the catalog is closed).
 
 ### S-SLIFE-06. The owner deletes their session from the interface, an outsider cannot, a repeated upload is ignored
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode); step 3 (a re-upload after the delete is ignored — S-SLIFE-07 step 5) removed.
 - **Layer:** UI+API
 - **Priority:** P0
 - **Data/roles:** `owner` and `nonowner`; the admin is `owner` (admin). Repo A of owner `regular`: sessions S1 "Keep me", S2 "Delete me"; `regular` is the owner of A (so that owner-admin is "someone else"). The `regular` API key is kept for the repeated upload.
@@ -455,6 +462,7 @@ Count by priority: P0 = REPO-01, 03, 05, 07, 09, 11, 12, SESS-06, 07, 08, 09, 10
 - **What we lose:** nothing.
 
 ### S-SLIFE-07. Deleting a root session removes its sub-agents and grandchildren, their data and the orphaned contexts
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** API
 - **Priority:** P0
 - **Data/roles:** `owner`; root R, children C1 and C2 (`parentSessionId=R`), grandchild G under C1 (`parentSessionId=C1`); a separate session X in the same repo with the same context (CLAUDE.md `ctx-shared`) and one more context `ctx-only-R`, unique to the R tree.
@@ -470,6 +478,7 @@ Count by priority: P0 = REPO-01, 03, 05, 07, 09, 11, 12, SESS-06, 07, 08, 09, 10
 - **What we lose:** a direct check of `deleted=true` (soft deletion) and of the `deleted_session_log` records: this is internal DB state visible only to the admin (it is acceptable to check it through an admin "deleted sessions" API, if there is one).
 
 ### S-SLIFE-08. Auto-deletion by age (retention): an old session disappears together with its tree, a young one and an already deleted one are not touched
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** API
 - **Priority:** P0
 - **Data/roles:** `owner`, repo A. Sessions: OLD (root + child + grandchild, the earliest `logs.created_at` 31 days ago), YOUNG (29 days), EMPTY (a root without `logs` rows), SOFT (soft-deleted by the user, 40 days), OLD2 with an upload queue entry (an `upload_queue` row in status `partially_uploaded` and a chunk file on disk).
@@ -486,6 +495,7 @@ Count by priority: P0 = REPO-01, 03, 05, 07, 09, 11, 12, SESS-06, 07, 08, 09, 10
 - **What we lose:** reading env on every tick and the batch size of 200 (`SESSION_RETENTION_PURGE_BATCH_SIZE`): configuration details without user value; the owner may keep 1 unit test on the "oldest-first, batch" order.
 
 ### S-SLIFE-09. Session metrics are computed over the whole agent tree, not only the root
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode); step 3 (per-agent stats in the logs route — GOLDEN-LOAD, S-SESS-04) and step 6 (a re-read with no write in between) removed.
 - **Layer:** UI+API
 - **Priority:** P0
 - **Data/roles:** `owner`, repo A. Root R (an orchestrator: 0 lines of code of its own, 1 min of its own work 10:00-10:01), children C1 (10:00-10:30, +40 lines, 2 files, including MultiEdit), C2 (10:10-10:40, +10 lines, 1 file), grandchild G under C1 (10:05-10:20, +25 lines); all on one branch `main`. Known model prices from the seed: the cost is computed as the sum of the three levels. Separately, a session P without sub-agents (+7 lines).
@@ -501,6 +511,7 @@ Count by priority: P0 = REPO-01, 03, 05, 07, 09, 11, 12, SESS-06, 07, 08, 09, 10
 - **What we lose:** `MultiEdit` in a plain chain (included in the data), the raw JSONB fallback for a root without `session_stats` (counted exactly once): a rare legacy case; 1 server test can be kept.
 
 ### S-SLIFE-10. What team members see: transparent shows the sessions, restricted only one's own; raw logs always only for the owner
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** API
 - **Priority:** P0
 - **Data/roles:** `Team-X` (transparent), `Team-Y` (restricted); `userA` (repo owner, session SA), `userB` (member, session SB, disclosure accepted), both in both teams, repo A added to both; `nonowner` outside the teams.
@@ -552,6 +563,7 @@ Count by priority: P0 = REPO-01, 03, 05, 07, 09, 11, 12, SESS-06, 07, 08, 09, 10
 - **What we lose:** the hook's own mechanism for creating and clearing recommendations (`recommendations.test.js`) stays in the hook tests.
 
 ### S-HSTATE-03. The hook state does not leak to outsiders and returns clear errors
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** API
 - **Priority:** P0
 - **Data/roles:** `owner` has repo H with a hook state (the logs contain paths and error texts); `nonowner`; the owner's repo Q without `hook-status`; `regular` is a member of a team with repo H (but not the owner).

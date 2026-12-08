@@ -11,19 +11,45 @@ const { projectRootOverride } = require('./project-root-override');
 // get-url, config). Deliberately short: these run on the hot path of every hook invocation, and a
 // hung git is worse than a missing value.
 const GIT_DEFAULT_TIMEOUT_MS = 2000;
+// Optional override of that default, for tests and diagnostics only (hook 3.7.0): the environment
+// variable `ARTISYN_GIT_TIMEOUT_MS`, an integer in [GIT_TIMEOUT_ENV_MIN_MS, GIT_TIMEOUT_ENV_MAX_MS].
+// Anything else (unset, blank, non-integer, out of range) keeps GIT_DEFAULT_TIMEOUT_MS. Read from
+// the environment only, never from the user config file: it exists so a test harness under heavy
+// parallel load can give git more room, not as a user setting.
+const GIT_TIMEOUT_ENV = 'ARTISYN_GIT_TIMEOUT_MS';
+const GIT_TIMEOUT_ENV_MIN_MS = 100;
+const GIT_TIMEOUT_ENV_MAX_MS = 60000;
+
+/**
+ * The effective default git budget: `ARTISYN_GIT_TIMEOUT_MS` when it is an integer within
+ * [100, 60000] ms, else `GIT_DEFAULT_TIMEOUT_MS`.
+ * @param {Record<string, string|undefined>} [env]
+ * @returns {number}
+ */
+function resolveGitDefaultTimeoutMs(env = process.env) {
+  const raw = env ? env[GIT_TIMEOUT_ENV] : undefined;
+  if (typeof raw !== 'string' || !raw.trim()) return GIT_DEFAULT_TIMEOUT_MS;
+  const num = Number(raw.trim());
+  if (!Number.isInteger(num) || num < GIT_TIMEOUT_ENV_MIN_MS || num > GIT_TIMEOUT_ENV_MAX_MS) {
+    return GIT_DEFAULT_TIMEOUT_MS;
+  }
+  return num;
+}
+
+const GIT_EFFECTIVE_TIMEOUT_MS = resolveGitDefaultTimeoutMs();
 
 /**
  * Run one `git` command and return its trimmed stdout, or `null` on any failure.
  *
  * @param {string[]} args
  * @param {string} cwd
- * @param {number} [timeoutMs] budget for this call; defaults to `GIT_DEFAULT_TIMEOUT_MS`. Raise it
- *   only for a call that is expensive by design — `code-inventory.js`'s whole-history `--numstat`
+ * @param {number} [timeoutMs] budget for this call; defaults to `GIT_DEFAULT_TIMEOUT_MS` (or its
+ *   `ARTISYN_GIT_TIMEOUT_MS` override). Raise it only for a call that is expensive by design — `code-inventory.js`'s whole-history `--numstat`
  *   measures ~0.6 s on a 1,700-file repo and is given 10 s, whereas the default must stay short
  *   because every hook invocation pays it.
  * @returns {string|null}
  */
-function git(args, cwd, timeoutMs = GIT_DEFAULT_TIMEOUT_MS) {
+function git(args, cwd, timeoutMs = GIT_EFFECTIVE_TIMEOUT_MS) {
   try {
     return execFileSync('git', args, {
       cwd,
@@ -52,11 +78,11 @@ function git(args, cwd, timeoutMs = GIT_DEFAULT_TIMEOUT_MS) {
  * @param {string[]} args
  * @param {string} cwd
  * @param {string} input - written to git's stdin
- * @param {number} [timeoutMs] budget for this call; defaults to `GIT_DEFAULT_TIMEOUT_MS`
+ * @param {number} [timeoutMs] budget for this call; defaults to `GIT_DEFAULT_TIMEOUT_MS` (or its `ARTISYN_GIT_TIMEOUT_MS` override)
  * @returns {{ status: number|null, stdout: string }} `status` is the exit code, or `null` when git
  *   could not be started, timed out or was killed by a signal; `stdout` is untrimmed (may be '')
  */
-function gitWithInput(args, cwd, input, timeoutMs = GIT_DEFAULT_TIMEOUT_MS) {
+function gitWithInput(args, cwd, input, timeoutMs = GIT_EFFECTIVE_TIMEOUT_MS) {
   try {
     const stdout = execFileSync('git', args, {
       cwd,
@@ -180,6 +206,7 @@ function ensureWorkDir(cwd) {
 
 module.exports = {
   GIT_DEFAULT_TIMEOUT_MS,
+  resolveGitDefaultTimeoutMs,
   git,
   gitWithInput,
   getGitRoot,

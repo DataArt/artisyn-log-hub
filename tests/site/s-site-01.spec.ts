@@ -1,13 +1,14 @@
 // S-SITE-01. The static Log Hub site, the "Why Log Hub" deck and the one-pager: built, served under
 // a base path, navigable, responsive, dark-mode aware, with no leaked e-mails or local paths; the
 // one-pager fits one 1280×720 screen and one landscape PDF page at A4 and at Letter
-// (docs/qaa-overview/scenarios/04-ingest-hook-installer-platform.md §S-SITE-01; layer UI, mode A).
+// (docs/qaa-overview/scenarios/04-ingest-hook-installer-platform.md §S-SITE-01; layer UI).
 //
-// The site is not part of the stand: the scenario builds it itself with
-// `node scripts/site/build-site.mjs --out tmp/scenarios/site` and serves the output with a Node
+// A build check of the published site, not a product test: it lives outside the scenario suite
+// (scenario audit 2026-12-08) and runs with `npm run test:site` (playwright.site.config.ts) and in
+// CI next to `npm run build:site`. It needs no stand: it builds the site itself with
+// `node scripts/site/build-site.mjs --out tmp/site-test/site` and serves the output with a Node
 // `http` static server under BASE_PATH (`/artisyn-log-hub/`, the GitHub Pages base path, DD-19a)
-// so relative links are proven not to depend on the site root. The stand fixtures are not used;
-// the scenario carries `@mode-a` only so it runs once.
+// so relative links are proven not to depend on the site root.
 //
 // The deck loads reveal.js 5.2.1 from cdn.jsdelivr.net (DD-23), so the deck steps need internet
 // access — exactly like the published site does.
@@ -18,12 +19,13 @@ import * as os from 'os';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
 import type { Page } from '@playwright/test';
-import { test, expect } from '../fixtures';
-import { REPO_ROOT, helpNav, helpPages } from '../helpers/help-nav';
+import { test, expect } from '@playwright/test';
+import { REPO_ROOT, helpNav, helpPages } from '../scenarios/helpers/help-nav';
+import { scaled } from '../timeout-scale';
 
 /** GitHub Pages base path of the site (DD-19a); the site must work below it. */
 const BASE_PATH = '/artisyn-log-hub/';
-const SITE_DIR = path.join(REPO_ROOT, 'tmp', 'scenarios', 'site');
+const SITE_DIR = path.join(REPO_ROOT, 'tmp', 'site-test', 'site');
 const REPO_URL = 'https://github.com/DataArt/artisyn-log-hub';
 const RELEASES_URL = `${REPO_URL}/releases`;
 
@@ -293,11 +295,12 @@ async function bodyBackground(page: Page): Promise<string> {
   return page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 }
 
-test('@S-SITE-01 static site and deck: built, served under a base path, navigable, responsive @mode-a', async ({ page, browser }) => {
-  test.setTimeout(300_000);
+test('@S-SITE-01 static site and deck: built, served under a base path, navigable, responsive', async ({ page, browser }) => {
+  // ×LOG_HUB_TEST_TIMEOUT_SCALE, as the scenario fixtures do for the scenario suite.
+  test.setTimeout(scaled(300_000));
 
-  await test.step('0. build-site.mjs writes the site into tmp/scenarios/site/', async () => {
-    const run = spawnSync(process.execPath, ['scripts/site/build-site.mjs', '--out', 'tmp/scenarios/site'], {
+  await test.step('0. build-site.mjs writes the site into tmp/site-test/site/', async () => {
+    const run = spawnSync(process.execPath, ['scripts/site/build-site.mjs', '--out', 'tmp/site-test/site'], {
       cwd: REPO_ROOT,
       encoding: 'utf8',
     });
@@ -766,6 +769,8 @@ test('@S-SITE-01 static site and deck: built, served under a base path, navigabl
       const desktop = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       try {
         const dp = await desktop.newPage();
+        // The slideshow timers run on the page clock (installed before the carousel loads).
+        await dp.clock.install();
         const demoRequests: string[] = [];
         dp.on('request', (req) => {
           const u = req.url();
@@ -786,18 +791,31 @@ test('@S-SITE-01 static site and deck: built, served under a base path, navigabl
         expect(demoRequests, 'full media requested on first load').toEqual([`${server.base}assets/demo/app-tour.gif`]);
 
         // Autoplay: a still stays 5 s after its image has loaded, then the next item comes.
+        // Page-clock time of the stage image's `load`, the moment the carousel starts its timer.
+        await dp.evaluate(() => {
+          document.addEventListener('load', (e) => {
+            if (e.target instanceof HTMLImageElement && e.target.matches('.mc-stage img.mc-media')) {
+              (window as unknown as { __mcLoadedAt: number }).__mcLoadedAt = Date.now();
+            }
+          }, true);
+        });
         expect(items[1].kind, 'item 2 is a still').toBe('still');
         await dp.locator('.mc-strip .mc-thumb').nth(1).click();
         await expect(counter).toHaveText(`02 / ${nn}`);
         await stageLoaded(dp, items[1].src);
-        const t0 = Date.now();
-        await expect(counter).toHaveText(`03 / ${nn}`, { timeout: 8000 });
-        expect(Date.now() - t0, 'the still stayed before advancing').toBeGreaterThanOrEqual(4500);
+        const loadedAt = await dp.evaluate(() => (window as unknown as { __mcLoadedAt: number }).__mcLoadedAt);
+        // Stop the clock 4.5 s after the load: the still is still on stage. Then 3.5 s more
+        // (8 s after the load): the next item has come.
+        expect((await dp.evaluate(() => Date.now())) - loadedAt, 'the clock stops before 4.5 s ran').toBeLessThan(4500);
+        await dp.clock.pauseAt(loadedAt + 4500);
+        await expect(counter, 'the still stayed before advancing').toHaveText(`02 / ${nn}`);
+        await dp.clock.runFor(3500);
+        await expect(counter).toHaveText(`03 / ${nn}`, { timeout: 2_000 });
         // Pause stops the slideshow.
         const pause = dp.locator('.mc-pause');
         await pause.click();
         await expect(pause).toHaveAttribute('aria-pressed', 'true');
-        await dp.waitForTimeout(6000);
+        await dp.clock.runFor(6000);
         await expect(counter).toHaveText(`03 / ${nn}`);
       } finally {
         await desktop.close();

@@ -316,6 +316,7 @@ Dependencies on other groups: S-SESS-12/13 use the second user U2 (the API key a
 Common setup for every scenario unless stated otherwise: user U1 is logged in (storageState), an API key is created, repository `REPO-GOLD` and the needed golden sessions are uploaded exactly from their templates. Waiting for ingest: poll `GET /api/v1/repositories/:id/sessions` (until the sessionId appears, at most 30 s). Numbers are taken from `expected.json` (the tables of section 2).
 
 ### S-SESS-01. Simple session: Summary, Info and Statistics show the same numbers as the API
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** UI+API
 - **Priority:** P0
 - **Data/roles:** GS-01, owner U1
@@ -354,6 +355,7 @@ Common setup for every scenario unless stated otherwise: user U1 is logged in (s
 - **What we lose:** the difference between the 403 / 422 / generic messages inside Logs (only 403 remains, in S-SESS-12); the loading state (spinner) is not checked.
 
 ### S-SESS-03. Logs: what counts as a prompt, what is hidden, how a turn reads
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode); the parts cache size cap (steps 19a/19b, the mode-C stand's 1 MB cap) moved into its own small test `@S-SESS-03b … @mode-c` in the same spec.
 - **Layer:** UI+API
 - **Priority:** P0
 - **Data/roles:** GS-07 (main), GS-01 (comparison), GS-05 (the System context anatomy tab and the `ResearchWorkflow` run with its two workflow agents W1/W2), U1
@@ -407,6 +409,7 @@ Common setup for every scenario unless stated otherwise: user U1 is logged in (s
 - **What we lose:** rare prompt forms (a content array of several text blocks, an empty array, a string prompt without tags) and three `getPromptText` unit tests; a prompt without a `uuid`. Not critical: such forms hardly occur in real logs, and they break without a crash.
 
 ### S-SESS-04. Delegator with 3 levels of sub-agents: nesting and tree cost
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode); step 9 (one session-list row for the tree — step 3 proves it) removed.
 - **Layer:** UI+API
 - **Priority:** P0
 - **Data/roles:** GS-02, U1
@@ -514,6 +517,7 @@ Common setup for every scenario unless stated otherwise: user U1 is logged in (s
 - **What we lose:** the exact classification of other rejection wordings (`requested permissions to use`, `operation rejected by user`, `request interrupted by user`, `interrupted:true`), durations (`durationP50`, duration sources, parallel batches), MCP call estimates per server, 100+ branches of `tool-stats.spec`. Important: the rejection wordings stay as one server unit (keep the 7-row table).
 
 ### S-SESS-09. Change surface of a Windows session: a scattered edit, a file outside the repo, three warnings
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** UI+API
 - **Priority:** P0
 - **Data/roles:** GS-08, U1
@@ -576,6 +580,7 @@ Common setup for every scenario unless stated otherwise: user U1 is logged in (s
 - **What we lose:** the row limit `CHANGE_SURFACE_MAX_FILE_ROWS = 5000` and the "showing the first N of M" banner (needs >5000 files; can be lost or kept as 1 server test), `computed:false` versus `changedFiles = 0` (`No change-surface data` versus `0 files · 0 folders`), the skeleton while loading.
 
 ### S-SESS-12. Only the owner sees Raw Logs; the API answers 403 to a stranger
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** UI+API
 - **Priority:** P0
 - **Data/roles:** GS-01 (owner U1), a second user U2 (a member of a shared access-restricted team, from the TEAMS group), an administrator
@@ -620,6 +625,7 @@ Common setup for every scenario unless stated otherwise: user U1 is logged in (s
 - **What we lose:** the unit logic "is an evaluation needed" (`enabled && watermark > evaluated`), orphan cleanup (`orphan-cleanup.scheduler`, 9 tests on a real DB: keep as a server test), the advisor being off by default (settings, the SETTINGS group).
 
 ### S-SESS-14. Tool calls in detail: the Context Growth step modal, the shell view and the Shell tab (Bash + PowerShell), call statuses, shell counters
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** UI+API
 - **Priority:** P1
 - **Modes:** A, C
@@ -690,6 +696,7 @@ Common setup for every scenario unless stated otherwise: user U1 is logged in (s
 - **What we lose:** composition estimates for special forms (image tokens, nested rules), the `charsPerToken`-based estimate. Acceptable.
 
 ### S-COST-01. One session, one cost everywhere
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** UI+API
 - **Priority:** P0
 - **Data/roles:** GS-01 (0.0825), GS-03 (1.0490), GS-04 (1.4000), GS-02 (0.1173), U1; for steps 7–11 an ADMIN, a model `scn-tiered-<run>` inserted into `model_pricing` (source `anthropic`, effective 30 days ago, Haiku 5.5 base rates 0.10/0.50/0.01/0.125/0.20 and one tier above 100000 prompt tokens at 0.5/2.5/0.05/0.625/1), and two two-turn prompt sessions of that model (3 days ago and today), each with a 60000 in + 50000 cache read call and a 90000 in call.
@@ -717,6 +724,7 @@ Common setup for every scenario unless stated otherwise: user U1 is logged in (s
 - **What we lose:** the direct "SQL versus the TS twin" comparison on arbitrary values (property-style) and the enumeration of fast×TTL×websearch combinations at the function level. It stays as one server unit `cost.sql.spec` (I recommend keeping 3 tests: 1h, fast, null).
 
 ### S-COST-02. 5m and 1h cache, fast mode, web search: the price by formula
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** UI+API
 - **Priority:** P0
 - **Data/roles:** GS-04, U1
@@ -739,6 +747,7 @@ Common setup for every scenario unless stated otherwise: user U1 is logged in (s
 - **What we lose:** all the "old" `usage` forms without `cache_creation` (checked only in GS-01/GS-03), `server_tool_use` with `web_fetch_requests` (not billed; not checked), fast on cache (not in the product), the price at a future date (`effective_from`). Acceptable; a future date requires inserting a pricing row into the DB, which the scenarios do not do (on purpose).
 
 ### S-COST-03. First model, unknown model, public prices
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** UI+API
 - **Priority:** P0
 - **Data/roles:** GS-06a, GS-06b, U1 (and an unauthenticated request)
@@ -777,6 +786,7 @@ Common setup for every scenario unless stated otherwise: user U1 is logged in (s
 - **What we lose:** concurrent chunks (two at once, without losing an update), the chunk's `service.version`, the telemetry_cost backfill, an export without an otel file; they stay with the INGEST group's server tests. Take the OTEL line format from `otelApiRequestLine` in the existing `logs-otel.e2e-spec.ts`.
 
 ### S-ANLT-01. Analytics: timeline, cost, work time on the golden repository
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode); step 3 lost its two asserts on the fixture's own numbers (14 days in expected.json, the unmerged 305 s); the Tue W1 merge check stays.
 - **Layer:** UI+API
 - **Priority:** P0
 - **Data/roles:** all 10 REPO-GOLD sessions, U1
@@ -839,6 +849,7 @@ Common setup for every scenario unless stated otherwise: user U1 is logged in (s
 - **What we lose:** the geometry of the horizontal chart (layout, labels, scales; 20+ tests), the number formats `0:59`, `$0.0042` in the charts as separate cases. Acceptable: values are checked, not pixels.
 
 ### S-REPT-01. Executive Summary: totals, filters, period, PDF
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** UI+API
 - **Priority:** P0
 - **Data/roles:** REPO-GOLD (10 sessions), U1
@@ -865,6 +876,7 @@ Common setup for every scenario unless stated otherwise: user U1 is logged in (s
 - **What we lose:** the breakdown by engineer (with one user: 1 row; suggestion: a variant with a team and U2 as part of a scenario in the TEAMS group), Advisor Spend / Attribute Extraction Spend (in S-REPT-07), the OTEL cost answer (S-COST-04), 12 variants of week boundaries (the first/last week shortened).
 
 ### S-REPT-02. Cache Read Ratio: ratio of sums, the "root / with descendants" pair, causes, threshold
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** UI+API
 - **Priority:** P0
 - **Data/roles:** REPO-GOLD; a personal threshold through `PUT /repositories/:id/settings/user` (`highCacheCreationThreshold`)

@@ -1,6 +1,6 @@
 // S-HOOK-09. The main end-to-end scenario: the installed hook, the real server, the session in
 // the UI (docs/qaa-overview/scenarios/04-ingest-hook-installer-platform.md §S-HOOK-09; layer
-// UI+API; no mode in the design → A and C, DD SC4).
+// UI+API; no mode in the design → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // The hook is the BUILT plugin, not the source: the plugin archive is taken from the stand's own
 // `GET /static/artisyn-hooks-installer.tgz` and extracted over a throwaway project, and every hook
@@ -25,6 +25,10 @@
 //     (step 8 writes one and removes it again);
 //   - the «no visible window» check is the design's single grep step: no `.vbs` in the plugin,
 //     `windowsHide: true` in its launcher, and no `artisyn-hidden-launch-*` file in TEMP.
+//
+// Removed by the scenario audit 2026-12-08 as covered elsewhere: step 10 (another user sees
+// neither the repository nor its hook state — S-HSTATE-03 step 3) and step 12 (public model
+// prices — S-COST-03 step 1).
 //
 // Upload skip (hook 3.2.0, 2026-11-23-session-logs-streaming DD-26): step 5 also checks the current
 // session's artisyn goes out on every Stop while the unchanged transcript does not; step 5d that a
@@ -174,7 +178,7 @@ async function uploadsMeasured(db: Pool, sessionId: string, logType = 'claude'):
   return Number(rows[0].n);
 }
 
-test('@S-HOOK-09 the installed hook reaches the real server and the session shows up in the UI @mode-a @mode-c', async ({
+test('@S-HOOK-09 the installed hook reaches the real server and the session shows up in the UI @mode-a @serial', async ({
   api,
   db,
   stand,
@@ -636,8 +640,11 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
       // A copy left by an older server is ignored.
       if (fs.existsSync(path.dirname(latestFile))) {
         fs.writeFileSync(latestFile, JSON.stringify({ version: '9.9.9' }));
-        expect((await hookState(owner, repoId)).latestVersion).toBe(pluginVersion);
-        resetBaseline();
+        try {
+          expect((await hookState(owner, repoId)).latestVersion).toBe(pluginVersion);
+        } finally {
+          resetBaseline();
+        }
       }
     });
 
@@ -676,14 +683,6 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
       await expect(page.getByText('Invalid Date')).toHaveCount(0);
     });
 
-    await test.step('10. another user sees neither the repository nor its hook state', async () => {
-      const other = await users.user('user', { label: 'h09-b' });
-      // FR-6: a foreign repository answers like an unknown id.
-      expect((await other.api.get(`/api/v1/repositories/${repoId}/hook-state`)).status()).toBe(404);
-      const repos = (await (await other.api.get('/api/v1/repositories')).json()) as Array<{ id: number }>;
-      expect(repos.some((r) => r.id === repoId)).toBe(false);
-    });
-
     await test.step('11. broken-upload-file: recorded after a failed upload, shown in the UI, gone after the admin clears the queue', async () => {
       const broken = await postLogs(api, key.key, { sessionId: `${sid}-broken`, type: 'claude' }, '{"broken\n');
       expect(broken.status()).toBe(201);
@@ -708,14 +707,6 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
       expect((await hookState(owner, repoId)).recommendations.map((r) => r.rule)).not.toContain('broken-upload-file');
       await page.reload();
       await expect(page.getByText('rule: broken-upload-file')).toHaveCount(0);
-    });
-
-    await test.step('12. GET /api/v1/model-pricing without a session → 200 and a non-empty table', async () => {
-      const res = await api.get('/api/v1/model-pricing');
-      expect(res.status()).toBe(200);
-      const body: unknown = await res.json();
-      const size = Array.isArray(body) ? body.length : isRecord(body) ? Object.keys(body).length : 0;
-      expect(size).toBeGreaterThan(0);
     });
 
     await test.step('13. Node.js advisory (hook 3.0.0, DD-15/DD-16): SessionStart on Node 20.11.0 with otelEnabled and no OTEL exporter env prints ONE JSON object whose systemMessage holds the OTEL warning and the Node warning; a second SessionStart shows no Node warning (24 h throttle); 26.13.1 shows none', async () => {

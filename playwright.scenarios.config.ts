@@ -5,6 +5,9 @@
 //
 // Modes are declared by tags in the test title (`@mode-a` … `@mode-e`); each
 // `mode-*` project greps its tag. The `corpus` project always runs on the mode-A stand.
+// `mode-a` and `corpus` leave out `@serial` tests; `mode-a-serial` / `corpus-serial` run only them
+// (so `--project mode-a` by hand no longer runs the serial tests — add `--project mode-a-serial`).
+// The worker count comes from run.mjs (`--workers`); the default here stays 1.
 import { defineConfig, devices } from '@playwright/test';
 import * as path from 'path';
 import type { StandMode } from './tests/scenarios/modes';
@@ -13,7 +16,7 @@ import { scaled } from './tests/timeout-scale';
 const ROOT = __dirname;
 const SCENARIOS_TMP = path.join(ROOT, 'tmp', 'scenarios');
 
-/** run.mjs names each pass (`a`, `b-main`, `b-backoff`, `c`, `d`, `e`) so passes do not overwrite each other's report. */
+/** run.mjs names each invocation (`a`, `a-serial`, `corpus`, `corpus-serial`, `b-main`, `b-backoff`, `c`, `d`, `e`) so they do not overwrite each other's report. */
 const reportLabel = process.env.STAND_REPORT_LABEL || 'local';
 
 const modeProject = (mode: StandMode) => ({
@@ -21,6 +24,15 @@ const modeProject = (mode: StandMode) => ({
   grep: new RegExp(`@mode-${mode}\\b`),
   testIgnore: 'corpus/**',
 });
+
+/**
+ * Title tag of a test that must not run next to other tests (it writes admin / instance / global
+ * pricing settings, reads data across all users, or uses a host-level resource that is not unique
+ * per test). Mode A and the corpus run in two invocations on one stand (scripts/scenarios/run.mjs):
+ * `mode-a` + `corpus` with several workers, then `mode-a-serial` + `corpus-serial` with one.
+ */
+const SERIAL_TAG = /@serial\b/;
+const CORPUS_DIR = path.join(ROOT, 'tests', 'scenarios', 'corpus');
 
 export default defineConfig({
   testDir: path.join(ROOT, 'tests', 'scenarios'),
@@ -44,11 +56,15 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   projects: [
-    modeProject('a'),
+    { ...modeProject('a'), grepInvert: SERIAL_TAG },
+    { ...modeProject('a'), name: 'mode-a-serial', grep: /(?=.*@mode-a\b)(?=.*@serial\b)/ },
     modeProject('b'),
-    modeProject('c'),
+    // Mode C runs like mode A: a parallel project without @serial and a 1-worker serial one.
+    { ...modeProject('c'), grepInvert: SERIAL_TAG },
+    { ...modeProject('c'), name: 'mode-c-serial', grep: /(?=.*@mode-c\b)(?=.*@serial\b)/ },
     modeProject('d'),
     modeProject('e'),
-    { name: 'corpus', testDir: path.join(ROOT, 'tests', 'scenarios', 'corpus') },
+    { name: 'corpus', testDir: CORPUS_DIR, grepInvert: SERIAL_TAG },
+    { name: 'corpus-serial', testDir: CORPUS_DIR, grep: SERIAL_TAG },
   ],
 });

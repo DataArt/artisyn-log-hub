@@ -297,6 +297,28 @@ describe('dropping schemas by labels', () => {
     }
   });
 
+  test('expired run dirs: only exact run-<runId> names older than 6 h go; other entries stay', () => {
+    const names = [
+      'run-20261015040000-a1b2', // 8 h old
+      'run-20261015100000-c3d4', // 2 h old
+      'run-garbage',
+      'report',
+      'stand',
+      'run-20261015040000-a1b2.log',
+    ];
+    assert.deepEqual(stand.selectExpiredRunDirs(names, NOW), ['run-20261015040000-a1b2']);
+    const dir = tmpDir();
+    try {
+      for (const n of names.slice(0, 5)) fs.mkdirSync(path.join(dir, n, 'a'), { recursive: true });
+      fs.writeFileSync(path.join(dir, names[5]), 'x');
+      assert.deepEqual(stand.removeExpiredRunDirs({ root: dir, now: NOW }), ['run-20261015040000-a1b2']);
+      assert.deepEqual(fs.readdirSync(dir).sort(), names.slice(1).sort());
+      assert.deepEqual(stand.removeExpiredRunDirs({ root: path.join(dir, 'missing'), now: NOW }), []);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('a missing or corrupt labels file means nothing to drop', async () => {
     const dir = tmpDir();
     const file = path.join(dir, 'schemas.json');

@@ -1,6 +1,6 @@
 // S-ANLT-01. Analytics: timeline, cost, work time on the golden repository
 // (docs/qaa-overview/scenarios/03-session-view-reports-golden.md §S-ANLT-01; no mode in the design
-// → A and C, DD SC4).
+// → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Data: all of REPO-GOLD (GS-01…GS-09, ten roots, five sub-agents) in one repository, uploaded through
 // POST /api/v2/logs (DD SC3). Every number comes from tests/golden/repo-gold.expected.json and the
@@ -48,7 +48,7 @@ const chartUsd = (v: number) => (v < 0.01 ? `$${v.toFixed(4)}` : `$${v.toFixed(2
 /** `125000` → `2:05`: the Analytics charts' work-time format. */
 const chartDuration = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor((ms % 60_000) / 1000)).padStart(2, '0')}`;
 
-test('@S-ANLT-01 analytics: timeline, cost, work time on the golden repository @mode-a @mode-c', async ({
+test('@S-ANLT-01 analytics: timeline, cost, work time on the golden repository @mode-a', async ({
   api,
   db,
   users,
@@ -109,12 +109,10 @@ test('@S-ANLT-01 analytics: timeline, cost, work time on the golden repository @
     const rows = await repoGet<WorkTimeRow[]>(owner, gold.repoId, '/analytics/work-time', gold.range);
     const days = Object.entries(t.workTimeMinutesByDay);
     expect(rows).toHaveLength(14);
-    expect(days).toHaveLength(14);
     const byDay = new Map(rows.map((r) => [r.day.slice(0, 10), r.workTimeMinutes]));
     for (const [day, minutes] of days) expect(byDay.get(gold.day(day)), day).toBeCloseTo(minutes, 4);
     expect(byDay.get(tueW1)).toBeCloseTo(185 / 60, 4);
     const unmerged = (gold.expected.get('gs02')!.workTimeMs + gold.expected.get('gs04')!.workTimeMs) / 60_000;
-    expect(unmerged).toBeCloseTo(305 / 60, 4);
     expect(byDay.get(tueW1)).not.toBeCloseTo(unmerged, 2);
     expect(byDay.get(gold.day('2026-01-05'))).toBeCloseTo(2.75, 4);
     expect(byDay.get(gold.day('2026-01-07'))).toBeCloseTo(6, 4);

@@ -43,6 +43,9 @@
  *
  *   ARTISYN_OTEL_SHARED=1 / ARTISYN_OTEL_OWNER_HOME / ARTISYN_OTEL_STATE_DIR (+ the env above)
  *
+ * Env only, both modes, for tests and diagnostics (hook 3.7.0): `ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS`
+ * (20…60000) replaces the 1 s first step of the proxy-forward retry backoff.
+ *
  * `--shared` together with `--owner` or `--dir` exits 2. Shared mode reads `<stateDir>/token` at
  * start (no token ⇒ one receiver.log line and exit 0), serves `POST /artisyn/hello` (DD-9 HMAC
  * handshake), accepts `register`/`session-status`/`shutdown` only with a valid `x-artisyn-auth`
@@ -214,6 +217,12 @@ const FORWARD_QUEUE_MAX_BYTES = 33554432;
 const FORWARD_BACKOFF_MIN_MS = 1000;
 const FORWARD_BACKOFF_MAX_MS = 60000;
 const FORWARD_MAX_ATTEMPTS = 6;
+// Optional override of FORWARD_BACKOFF_MIN_MS, for tests and diagnostics only (hook 3.7.0): the
+// environment variable `ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS`, an integer in
+// [FORWARD_BACKOFF_ENV_FLOOR_MS, FORWARD_BACKOFF_MAX_MS]; anything else keeps the default. The cap
+// (FORWARD_BACKOFF_MAX_MS) and the attempt limit (FORWARD_MAX_ATTEMPTS) are unchanged.
+const FORWARD_BACKOFF_MIN_ENV = 'ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS';
+const FORWARD_BACKOFF_ENV_FLOOR_MS = 20;
 const FORWARD_DEGRADED_WINDOW_MS = 300000;
 // The OTEL resource attribute carrying the repoKey (DD-5). Twins: `REPO_ATTR_KEY` in user-state.js
 // and otel-env.ts.
@@ -4131,14 +4140,36 @@ function enqueueForward(signal, body, incomingHeaders) {
 }
 
 /**
- * Backoff before retry number `attempts` (1-based): `min(FORWARD_BACKOFF_MIN_MS · 2^(attempts-1),
- * FORWARD_BACKOFF_MAX_MS)` — 1 s, 2 s, 4 s, … capped at 60 s.
- * @param {number} attempts
+ * The first forward backoff step: `ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS` when it is an integer within
+ * [FORWARD_BACKOFF_ENV_FLOOR_MS, FORWARD_BACKOFF_MAX_MS] (20…60000), else FORWARD_BACKOFF_MIN_MS.
+ * Never throws: a malformed value must not stop the receiver from starting.
+ * @param {*} raw
  * @returns {number}
  */
-function forwardBackoffMs(attempts) {
+function resolveForwardBackoffMinMs(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return FORWARD_BACKOFF_MIN_MS;
+  const num = Number(raw.trim());
+  if (!Number.isInteger(num) || num < FORWARD_BACKOFF_ENV_FLOOR_MS || num > FORWARD_BACKOFF_MAX_MS) {
+    return FORWARD_BACKOFF_MIN_MS;
+  }
+  return num;
+}
+
+// Resolved once per receiver process.
+const FORWARD_BACKOFF_EFFECTIVE_MIN_MS = resolveForwardBackoffMinMs(process.env[FORWARD_BACKOFF_MIN_ENV]);
+
+/**
+ * Backoff before retry number `attempts` (1-based): `min(minMs · 2^(attempts-1),
+ * FORWARD_BACKOFF_MAX_MS)` — with the default `minMs` = FORWARD_BACKOFF_MIN_MS: 1 s, 2 s, 4 s, …
+ * capped at 60 s.
+ * @param {number} attempts
+ * @param {number} [minMs] first step; defaults to FORWARD_BACKOFF_MIN_MS or its
+ *   `ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS` override
+ * @returns {number}
+ */
+function forwardBackoffMs(attempts, minMs = FORWARD_BACKOFF_EFFECTIVE_MIN_MS) {
   const n = Math.max(0, Math.min(attempts - 1, 30));
-  return Math.min(FORWARD_BACKOFF_MIN_MS * 2 ** n, FORWARD_BACKOFF_MAX_MS);
+  return Math.min(minMs * 2 ** n, FORWARD_BACKOFF_MAX_MS);
 }
 
 /**
@@ -4998,6 +5029,7 @@ module.exports = {
   FORWARD_QUEUE_MAX_BYTES,
   FORWARD_BACKOFF_MIN_MS,
   FORWARD_BACKOFF_MAX_MS,
+  resolveForwardBackoffMinMs,
   FORWARD_MAX_ATTEMPTS,
   FORWARD_DEGRADED_WINDOW_MS,
   REPO_ATTR_KEY,

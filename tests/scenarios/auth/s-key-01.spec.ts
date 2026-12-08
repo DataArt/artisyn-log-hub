@@ -1,5 +1,5 @@
 // S-KEY-01. Life of an API key: create, see it once, upload logs, revoke, expire
-// (docs/qaa-overview/scenarios/01-auth-access-admin.md §S-KEY-01; any mode → A and C, DD SC4).
+// (docs/qaa-overview/scenarios/01-auth-access-admin.md §S-KEY-01; any mode → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Uploads go through POST /api/v2/logs (impl-plan DD SC3) instead of the design's /api/v1/logs.
 //
@@ -30,7 +30,7 @@ interface PublicKey {
   [field: string]: unknown;
 }
 
-test('@S-KEY-01 API key life: create, see once, upload, revoke, expire @mode-a @mode-c', async ({
+test('@S-KEY-01 API key life: create, see once, upload, revoke, expire @mode-a', async ({
   stand,
   api,
   db,

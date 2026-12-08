@@ -49,6 +49,25 @@ export const HOOK_SOURCE_DIR = path.join(REPO_ROOT, 'hook', '.claude', 'telemetr
  */
 export const STAND_STATIC_DIR = path.join(REPO_ROOT, 'tmp', 'scenarios', 'stand', 'public', 'static');
 
+/**
+ * Slack for the start-up of a hook's Node process in a wall-clock bound measured from outside
+ * (`run…().elapsedMs`). All scenario modes run at once, and on a loaded Windows host the spawn
+ * alone has been measured at up to ~4 s (2026-12-08). A bound is «what the hook logic may take +
+ * this slack»; the logic itself is pinned by the hook's own log lines (`waited <n>ms`,
+ * `elapsedMs=<n>`), which exclude the spawn.
+ */
+export const HOOK_SPAWN_SLACK_MS = 5_000;
+
+/**
+ * Env every hook process these helpers spawn gets (before the caller's own `env`, which wins).
+ * `ARTISYN_GIT_TIMEOUT_MS` (hook 3.7.0+, tests/diagnostics knob; older hooks ignore it) lifts the
+ * hook's 2 s budget for its short `git` calls: all scenario modes run at once, and under that load a
+ * 2 s git call timed out, the harness snapshot dropped its git status fail-open and its snapshot id
+ * changed (S-HOOK-01 step 5b, 2026-12-08). 15 s is far above an honest git call and below every
+ * hook-run timeout.
+ */
+export const SCENARIO_HOOK_ENV: Readonly<Record<string, string>> = Object.freeze({ ARTISYN_GIT_TIMEOUT_MS: '15000' });
+
 // ---------------------------------------------------------------------------
 // paths and sandboxes
 // ---------------------------------------------------------------------------
@@ -320,7 +339,7 @@ function runNode(script: string, cwd: string, stdin: string | null, opts: RunOpt
     const startedAt = Date.now();
     const child = spawn(process.execPath, [script, ...argv], {
       cwd,
-      env: { ...process.env, ...(home ? fakeHomeEnv(home) : {}), ...(env ?? {}) },
+      env: { ...process.env, ...SCENARIO_HOOK_ENV, ...(home ? fakeHomeEnv(home) : {}), ...(env ?? {}) },
       stdio: [stdin === null ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       windowsHide: true,
     });
@@ -624,7 +643,7 @@ export interface ReceiverProcess {
  */
 export function spawnReceiver(toolDir: string, params: ReceiverParams, { useEnv = false } = {}): ReceiverProcess {
   const argv = [path.join(toolDir, 'otel-receiver.js')];
-  const env: Record<string, string | undefined> = { ...process.env };
+  const env: Record<string, string | undefined> = { ...process.env, ...SCENARIO_HOOK_ENV };
   for (const name of [
     'ARTISYN_OTEL_PORT',
     'ARTISYN_OTEL_DIR',
@@ -659,15 +678,115 @@ export function spawnReceiver(toolDir: string, params: ReceiverParams, { useEnv 
   return { child, exited, exitCode: () => code, stderr: () => stderr };
 }
 
-/** Spawns a receiver on a free port (idle timeout 30 s unless given) and waits until it listens. */
+/** Attempts of a start helper whose port another process took first (see {@link confirmReceiverBind}). */
+const RECEIVER_BIND_ATTEMPTS = 5;
+
+/** Size of `file` (0 when missing): where a freshly spawned child's own receiver.log lines start. */
+function fileSize(file: string): number {
+  try {
+    return fs.statSync(file).size;
+  } catch {
+    return 0;
+  }
+}
+
+/** The `receiver.log` lines written after byte `offset` (all of them when the log was truncated since). */
+function logLinesSince(file: string, offset: number): string[] {
+  let text: string;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
+    return [];
+  }
+  const fresh = Buffer.byteLength(text, 'utf8') >= offset ? Buffer.from(text, 'utf8').subarray(offset).toString('utf8') : text;
+  return fresh.split(/\r?\n/).filter(Boolean);
+}
+
+/** Whether something accepts a TCP connection on 127.0.0.1:`port` right now. */
+function portAccepts(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host: '127.0.0.1', port });
+    socket.once('connect', () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once('error', () => {
+      socket.destroy();
+      resolve(false);
+    });
+  });
+}
+
+/**
+ * Outcome of one receiver start: `bound` — the child's own `start listening on 127.0.0.1:<port>`
+ * line is in its receiver.log; `port-taken` — the child could not bind (it exited on `addr-in-use` /
+ * `listen-error`, exited while another process holds the port, or went `queue-only`).
+ */
+type BindOutcome = { ok: true } | { ok: false; portTaken: boolean; reason: string };
+
+/**
+ * Confirms that `receiver` itself bound `port`, from its own `receiver.log` line (written in the
+ * listen callback), not from a TCP connect: between `freeLoopbackPort()` releasing a port and the
+ * child binding it, a parallel worker's child can take the port, and a connect would then succeed
+ * against that other receiver. Only lines after `offset` count; a line with a `pid=` field must
+ * name this child (older receivers log no pid). Polls every 25 ms up to `timeoutMs`.
+ */
+async function confirmReceiverBind(
+  receiver: ReceiverProcess,
+  logFile: string,
+  offset: number,
+  port: number,
+  timeoutMs = 5000,
+): Promise<BindOutcome> {
+  const pid = receiver.child.pid;
+  const listening = `listening on 127.0.0.1:${port}`;
+  const ownLine = (l: string) => !/\bpid=\d+/.test(l) || l.includes(`pid=${pid}`);
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const lines = logLinesSince(logFile, offset);
+    if (lines.some((l) => l.includes(listening) && ownLine(l))) return { ok: true };
+    const queueOnly = lines.find((l) => / queue-only /.test(l) && l.includes(`pid=${pid}`));
+    if (queueOnly) return { ok: false, portTaken: true, reason: queueOnly };
+    if (receiver.exitCode() !== undefined) {
+      const bindLine = lines.find((l) => / (addr-in-use|listen-error) /.test(l));
+      const portTaken = bindLine !== undefined || (await portAccepts(port));
+      const reason = bindLine ?? `exited with ${String(receiver.exitCode())}; stderr: ${receiver.stderr().trim() || '(empty)'}`;
+      return { ok: false, portTaken, reason };
+    }
+    if (Date.now() >= deadline) {
+      return { ok: false, portTaken: false, reason: `no "${listening}" line in ${logFile} within ${timeoutMs} ms; log: ${lines.slice(-5).join(' | ') || '(empty)'}` };
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+/**
+ * Spawns a receiver (idle timeout 30 s unless given) and waits until it listens, confirmed from its
+ * own `<dir>/receiver.log` line. Without `params.port` it picks a free port and, when another
+ * process took that port before the child bound it (parallel workers), retries on a new one.
+ * Without `params.dir` there is no log, so it falls back to {@link waitForPort}.
+ */
 export async function startReceiver(
   toolDir: string,
   params: ReceiverParams,
 ): Promise<{ receiver: ReceiverProcess; port: number }> {
-  const port = params.port ?? (await freeLoopbackPort());
-  const receiver = spawnReceiver(toolDir, { idleTimeoutMs: 30_000, ...params, port });
-  await waitForPort(port);
-  return { receiver, port };
+  const ownPort = params.port === undefined;
+  for (let attempt = 1; ; attempt += 1) {
+    const port = params.port ?? (await freeLoopbackPort());
+    const logFile = params.dir === undefined ? null : path.join(params.dir, 'receiver.log');
+    const offset = logFile ? fileSize(logFile) : 0;
+    const receiver = spawnReceiver(toolDir, { idleTimeoutMs: 30_000, ...params, port });
+    if (!logFile) {
+      await waitForPort(port);
+      return { receiver, port };
+    }
+    const outcome = await confirmReceiverBind(receiver, logFile, offset, port);
+    if (outcome.ok) return { receiver, port };
+    await stopReceiver(receiver);
+    if (!ownPort || !outcome.portTaken || attempt >= RECEIVER_BIND_ATTEMPTS) {
+      throw new Error(`receiver did not bind 127.0.0.1:${port} (attempt ${attempt}): ${outcome.reason}`);
+    }
+  }
 }
 
 /** Resolves with the exit code, or rejects after `timeoutMs`. */
@@ -817,7 +936,10 @@ export async function writeSharedState(home: string, port?: number): Promise<Sha
 export interface ClockShift {
   file: string;
   preload: string;
-  /** Sets the offset and waits until the child has surely re-read it. */
+  /**
+   * Sets the offset and waits until the running child acknowledged it (`<file>.ack`, written by
+   * the preload); rejects after 5 s, e.g. when no child with this preload runs.
+   */
   set(offsetMs: number): Promise<void>;
 }
 
@@ -832,9 +954,14 @@ export function clockShift(dirs: TempDirs): ClockShift {
       "'use strict';",
       "const fs = require('fs');",
       `const file = ${JSON.stringify(file)};`,
+      'const ack = file + ".ack";',
       'const realNow = Date.now.bind(Date);',
       'let offset = 0;',
-      'const read = () => { try { offset = Number(fs.readFileSync(file, "utf8").trim()) || 0; } catch { /* keep */ } };',
+      'let acked = null;',
+      'const read = () => {',
+      '  try { offset = Number(fs.readFileSync(file, "utf8").trim()) || 0; } catch { /* keep */ }',
+      '  if (acked !== offset) { try { fs.writeFileSync(ack, String(offset), "utf8"); acked = offset; } catch { /* next tick */ } }',
+      '};',
       'read();',
       'setInterval(read, 50).unref();',
       'Date.now = () => realNow() + offset;',
@@ -847,7 +974,20 @@ export function clockShift(dirs: TempDirs): ClockShift {
     preload,
     async set(offsetMs: number) {
       fs.writeFileSync(file, String(offsetMs), 'utf8');
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      // The preload acknowledges every offset it applied in `<file>.ack`.
+      const ackFile = `${file}.ack`;
+      const applied = () => {
+        try {
+          return Number(fs.readFileSync(ackFile, 'utf8').trim()) === offsetMs;
+        } catch {
+          return false;
+        }
+      };
+      const deadline = Date.now() + 5000;
+      while (!applied()) {
+        if (Date.now() >= deadline) throw new Error(`clock offset ${offsetMs} ms not picked up by the child within 5000 ms`);
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
     },
   };
 }
@@ -860,6 +1000,11 @@ export interface SharedReceiverParams {
   idleTimeoutMs?: number;
   maxBodyBytes?: number;
   clock?: ClockShift;
+  /**
+   * `ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS` (hook 3.7.0+): the first step of the proxy-forward retry
+   * backoff (default 1000 ms; the receiver accepts 20…60000). Unset → the receiver's default.
+   */
+  forwardBackoffMinMs?: number;
 }
 
 /**
@@ -868,11 +1013,13 @@ export interface SharedReceiverParams {
  * `ARTISYN_OTEL_*` env twins are removed, so nothing inherited turns it into a `--dir` conflict.
  * It runs as the fake user ({@link fakeHomeEnv} of `params.home`), like a receiver a hook spawned:
  * the `--run-job` / `--otel-sweep` uploaders it starts inherit that env and resolve `~` to the
- * same home (hook 3.0.0 upload queue).
+ * same home (hook 3.0.0 upload queue). It also gets {@link SCENARIO_HOOK_ENV} and, when given,
+ * `forwardBackoffMinMs` as `ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS` (set after the `ARTISYN_OTEL_*` purge).
  */
 export function spawnSharedReceiver(toolDir: string, params: SharedReceiverParams): ReceiverProcess {
-  const env: Record<string, string | undefined> = { ...process.env, ...fakeHomeEnv(params.home) };
+  const env: Record<string, string | undefined> = { ...process.env, ...SCENARIO_HOOK_ENV, ...fakeHomeEnv(params.home) };
   for (const name of Object.keys(env)) if (name.startsWith('ARTISYN_OTEL_')) delete env[name];
+  if (params.forwardBackoffMinMs !== undefined) env.ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS = String(params.forwardBackoffMinMs);
   const argv = [
     ...(params.clock ? ['--require', params.clock.preload] : []),
     path.join(toolDir, 'otel-receiver.js'),
@@ -897,11 +1044,34 @@ export function spawnSharedReceiver(toolDir: string, params: SharedReceiverParam
   return { child, exited, exitCode: () => code, stderr: () => stderr };
 }
 
-/** {@link spawnSharedReceiver} and wait until it listens. */
-export async function startSharedReceiver(toolDir: string, params: SharedReceiverParams): Promise<ReceiverProcess> {
-  const receiver = spawnSharedReceiver(toolDir, params);
-  await waitForPort(params.port);
-  return receiver;
+/**
+ * {@link spawnSharedReceiver} and wait until it listens, confirmed from its own
+ * `<stateDir>/receiver.log` line. `params.port` normally comes from {@link writeSharedState}, which
+ * took it from `freeLoopbackPort()`; when another process took that port before the child bound it
+ * (parallel workers), the helper picks a new port, rewrites `<stateDir>/port.json` (when present)
+ * and retries. The returned `port` is the one the receiver listens on — use it, not `params.port`.
+ */
+export async function startSharedReceiver(
+  toolDir: string,
+  params: SharedReceiverParams,
+): Promise<ReceiverProcess & { port: number }> {
+  const logFile = path.join(params.stateDir, 'receiver.log');
+  const portFile = path.join(params.stateDir, 'port.json');
+  let port = params.port;
+  for (let attempt = 1; ; attempt += 1) {
+    const offset = fileSize(logFile);
+    const receiver = spawnSharedReceiver(toolDir, { ...params, port });
+    const outcome = await confirmReceiverBind(receiver, logFile, offset, port);
+    if (outcome.ok) return { ...receiver, port };
+    await stopReceiver(receiver);
+    if (!outcome.portTaken || attempt >= RECEIVER_BIND_ATTEMPTS) {
+      throw new Error(`shared receiver did not bind 127.0.0.1:${port} (attempt ${attempt}): ${outcome.reason}`);
+    }
+    port = await freeLoopbackPort();
+    if (fs.existsSync(portFile)) {
+      fs.writeFileSync(portFile, JSON.stringify({ version: 1, port, allocatedAt: new Date().toISOString() }), 'utf8');
+    }
+  }
 }
 
 /** `HMAC(token, "srv\n"+clientNonce+"\n"+serverNonce)` hex — the hello proof (DD-9). */

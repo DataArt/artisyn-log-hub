@@ -32,7 +32,7 @@ import { hashResetToken } from '../helpers/reset-tokens';
 
 const NEW_PASSWORD = 'Reset!Passw0rd#2468';
 
-test('@S-ADM-02 admin manages users: role, reset link, e-mail change, deletion @mode-a @mode-c', async ({
+test('@S-ADM-02 admin manages users: role, reset link, e-mail change, deletion @mode-a @mode-c @serial', async ({
   stand,
   api,
   db,

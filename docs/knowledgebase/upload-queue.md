@@ -115,8 +115,11 @@ reverse proxies, which the hook cannot detect — see [hook-api-versioning.md](h
 - Received counts (`chunks_received`, bytes) are derived by scanning the staging directory, not by
   incrementing a counter, so retries cannot double-count.
 - The row stays `partially_uploaded` until the last chunk arrives. Then the chunks are reassembled
-  into `<uploadId>.raw`, the row points at it and flips to `pending`. A single-chunk upload starts
-  as `pending`.
+  into `<uploadId>.raw`, the row points at it and flips to `pending`. A single-chunk upload also
+  starts as `partially_uploaded` and is flipped by the same reassembly in the same request: a
+  `pending` row naming `.chunk0` could be claimed by the worker while reassembly deletes that file
+  (EPERM on Windows, ENOENT on Linux), which showed up as a false "could not process upload"
+  warning.
 - A chunk with `chunkIndex > 0` for an unknown `uploadId` is rejected with `400`.
 - `partially_uploaded` rows not touched by any chunk for `UPLOAD_QUEUE_PARTIAL_UPLOAD_TTL_MS`
   (default 24h) are deleted with their part-files, at most once per

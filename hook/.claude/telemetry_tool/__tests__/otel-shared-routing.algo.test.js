@@ -3,7 +3,7 @@
 /**
  * Table test for docs/knowledgebase/algorithms/otel-shared-routing.md against the shared receiver's
  * `routeRecord`, `normalizeSignals`, the pending spool, `validateRegisterPayload`,
- * `forwardHeaders`, `forwardHealth` and `forwardBackoffMs`.
+ * `forwardHeaders`, `forwardHealth`, `forwardBackoffMs` and `resolveForwardBackoffMinMs`.
  */
 
 const { test } = require('node:test');
@@ -23,6 +23,7 @@ const {
   forwardHeaders,
   forwardHealth,
   forwardBackoffMs,
+  resolveForwardBackoffMinMs,
 } = require('../otel-receiver');
 
 const UPLOADER_NAME = 'send-logs-hook.js';
@@ -132,7 +133,11 @@ for (const row of loadExamples('otel-shared-routing')) {
         assert.deepEqual({ forward: forwardHealth(input.stats, input.now) }, row.expected);
         break;
       case 'forwardBackoff':
-        assert.deepEqual({ delayMs: forwardBackoffMs(input.attempts) }, row.expected);
+        // `minMs` absent → the function's own default (FORWARD_BACKOFF_MIN_MS when the env is unset).
+        assert.deepEqual({ delayMs: forwardBackoffMs(input.attempts, input.minMs) }, row.expected);
+        break;
+      case 'forwardBackoffMin':
+        assert.deepEqual({ minMs: resolveForwardBackoffMinMs(input.raw ?? undefined) }, row.expected);
         break;
       default:
         throw new Error(`${row.id}: unknown input.kind ${JSON.stringify(input.kind)}`);

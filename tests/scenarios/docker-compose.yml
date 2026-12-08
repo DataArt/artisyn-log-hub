@@ -8,6 +8,15 @@ services:
     image: postgres:18.7
     environment:
       POSTGRES_PASSWORD: pw
+    # Test-only durability: no fsync / commit wait, so the parallel suite does not queue on disk
+    # flushes. Never use these flags for data you want to keep. An existing container gets the
+    # same with `ALTER SYSTEM SET fsync = off` (+ synchronous_commit, full_page_writes) and
+    # `SELECT pg_reload_conf()`; `ALTER SYSTEM RESET ALL` undoes it.
+    # max_connections: all modes run at once — up to 7 stands with a pool of 20 each, plus the
+    # Playwright workers' own pools — far past the default 100 (`sorry, too many clients already`).
+    # An existing container: `ALTER SYSTEM SET max_connections = 500`, then restart it.
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=500", "-c", "shared_buffers=1GB"]
+    shm_size: 1gb
     ports:
       - "5432:5432"
   mailpit:

@@ -1,6 +1,6 @@
 // S-SESS-01. A plain session: Summary, Info and Statistics show the same numbers as the API
 // (docs/qaa-overview/scenarios/03-session-view-reports-golden.md §S-SESS-01; no mode in the design
-// → A and C, DD SC4).
+// → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Data: GS-01 (one root, sonnet-4-6, three prompts, legacy usage without `cache_creation`), uploaded
 // through POST /api/v2/logs (DD SC3). Every number is read from tests/golden/gs-01-simple/expected.json
@@ -61,7 +61,7 @@ interface LogsResponse {
   subagentStats: Record<string, unknown>;
 }
 
-test('@S-SESS-01 plain session: Summary, Info and Statistics show the same numbers as the API @mode-a @mode-c', async ({
+test('@S-SESS-01 plain session: Summary, Info and Statistics show the same numbers as the API @mode-a', async ({
   api,
   db,
   users,

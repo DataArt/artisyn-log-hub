@@ -6,7 +6,7 @@
       "finalOnly": true
     }
   ],
-  "environmentNotes": "Server and client are NOT kept running — start them yourself in the background when a check needs them (server: npm run start:dev from server/, client: bun run dev from client/, http://localhost:5173). This applies on the host; inside a Claude sandbox container (scripts/claude-docker, see docs/knowledgebase/docker-dev-container.md) they are already running — do not start them again. Temp files go in tmp/ (gitignored), never in the project root. The scenarios-* checks (npm run test:scenarios) build and start their own isolated stand (own port, own scn_* schema in DATABASE_URL, needs Postgres and — for modes b and d — Mailpit, e.g. docker compose -f tests/scenarios/docker-compose.yml up -d); they do not depend on the dev server and never touch it. Iterative runs (finalRun false) are the FAST SET: every `static` check plus `build` — no DB, no stand, no dev app. contract, scenarios-a/b/c/d/e, e2e-fast and e2e-full are finalOnly and run only in the final verification. While iterating on behaviour, run just the touched scenarios, in one batch, on the warm dev stand (no stand build; scripts/scenarios/dev-stand.mjs keeps server/dist-scn compiled): npm run test:scenarios -- --dev --mode <a|b|c|d|e> --only scenarios --grep \"<@S-TAG>\". The finalOnly scenario checks always use the built stand. Work Hub (work-hub/) checks are NOT here: they live in .claude/repo_config/work-hub-health-checks.json and run only on explicit request.",
+  "environmentNotes": "Server and client are NOT kept running — start them yourself in the background when a check needs them (server: npm run start:dev from server/, client: bun run dev from client/, http://localhost:5173). This applies on the host; inside a Claude sandbox container (scripts/claude-docker, see docs/knowledgebase/docker-dev-container.md) they are already running — do not start them again. Temp files go in tmp/ (gitignored), never in the project root. The scenarios check (npm run test:scenarios) build and start their own isolated stand (own port, own scn_* schema in DATABASE_URL, needs Postgres and — for modes b and d — Mailpit, e.g. docker compose -f tests/scenarios/docker-compose.yml up -d); they do not depend on the dev server and never touch it. Iterative runs (finalRun false) are the FAST SET: every `static` check plus `build` — no DB, no stand, no dev app. contract, scenarios, e2e-fast and e2e-full are finalOnly and run only in the final verification. While iterating on behaviour, run just the touched scenarios, in one batch, on the warm dev stand (no stand build; scripts/scenarios/dev-stand.mjs keeps server/dist-scn compiled): npm run test:scenarios -- --dev --mode <a|b|c|d|e> --only scenarios --grep \"<@S-TAG>\". The finalOnly scenario checks always use the built stand. Work Hub (work-hub/) checks are NOT here: they live in .claude/repo_config/work-hub-health-checks.json and run only on explicit request.",
   "checks": [
     {
       "name": "build",
@@ -38,53 +38,13 @@
       "finalOnly": true
     },
     {
-      "name": "scenarios-a",
+      "name": "scenarios",
       "dir": ".",
-      "module": "Scenarios, auth mode none",
-      "command": "npm run test:scenarios -- --mode a --only scenarios,corpus",
+      "module": "Scenarios, auth modes A–E (none, password-confirm, password, strict-managed, cognito-oauth)",
+      "command": "npm run test:scenarios -- --only scenarios,corpus",
       "group": "app",
-      "timeoutSeconds": 1200,
-      "instructions": "Isolated stand in auth mode none: run.mjs builds tmp/scenarios/stand/, starts its own server on a free port in a fresh scn_* schema and drops it afterwards — it does not use or touch the dev server, the dev DB's public schema or server/src/public/static (the run fails if either changed). Exit 2 = preflight (Postgres/Mailpit/Chromium/stray tmp/scenarios/.env.local) — fix the environment, not the tests. The stand build rewrites the installer in place like npm run build, hence the `app` group. Mode A is the big integrated run (~17 min in Nov 2026) and is kept as ONE check on purpose — raise the budget rather than splitting it by --grep, which could silently drop a scenario whose tag no split covers.",
-      "finalOnly": true
-    },
-    {
-      "name": "scenarios-b",
-      "dir": ".",
-      "module": "Scenarios, auth mode password-confirm",
-      "command": "npm run test:scenarios -- --mode b --only scenarios",
-      "group": "app",
-      "timeoutSeconds": 600,
-      "instructions": "Isolated stand in auth mode password-confirm: run.mjs builds tmp/scenarios/stand/, starts its own server on a free port in a fresh scn_* schema and drops it afterwards — it does not use or touch the dev server, the dev DB's public schema or server/src/public/static (the run fails if either changed). Exit 2 = preflight (Postgres/Mailpit/Chromium/stray tmp/scenarios/.env.local) — fix the environment, not the tests. The stand build rewrites the installer in place like npm run build, hence the `app` group. Each mode is ONE integrated run on purpose: if it outgrows its budget, raise timeoutSeconds rather than splitting it by --grep, which could silently drop a scenario whose tag no split covers.",
-      "finalOnly": true
-    },
-    {
-      "name": "scenarios-c",
-      "dir": ".",
-      "module": "Scenarios, auth mode password",
-      "command": "npm run test:scenarios -- --mode c --only scenarios",
-      "group": "app",
-      "timeoutSeconds": 600,
-      "instructions": "Isolated stand in auth mode password: run.mjs builds tmp/scenarios/stand/, starts its own server on a free port in a fresh scn_* schema and drops it afterwards — it does not use or touch the dev server, the dev DB's public schema or server/src/public/static (the run fails if either changed). Exit 2 = preflight (Postgres/Mailpit/Chromium/stray tmp/scenarios/.env.local) — fix the environment, not the tests. The stand build rewrites the installer in place like npm run build, hence the `app` group. Each mode is ONE integrated run on purpose: if it outgrows its budget, raise timeoutSeconds rather than splitting it by --grep, which could silently drop a scenario whose tag no split covers.",
-      "finalOnly": true
-    },
-    {
-      "name": "scenarios-d",
-      "dir": ".",
-      "module": "Scenarios, auth mode strict-managed",
-      "command": "npm run test:scenarios -- --mode d --only scenarios",
-      "group": "app",
-      "timeoutSeconds": 600,
-      "instructions": "Isolated stand in auth mode strict-managed: run.mjs builds tmp/scenarios/stand/, starts its own server on a free port in a fresh scn_* schema (restarted once on the same schema before Playwright runs, to prove the second start sends no bootstrap email) and drops it afterwards — it does not use or touch the dev server, the dev DB's public schema or server/src/public/static (the run fails if either changed). Exit 2 = preflight (Postgres/Mailpit/Chromium/stray tmp/scenarios/.env.local) — fix the environment, not the tests. The stand build rewrites the installer in place like npm run build, hence the `app` group. Each mode is ONE integrated run on purpose: if it outgrows its budget, raise timeoutSeconds rather than splitting it by --grep, which could silently drop a scenario whose tag no split covers.",
-      "finalOnly": true
-    },
-    {
-      "name": "scenarios-e",
-      "dir": ".",
-      "module": "Scenarios, auth mode cognito-oauth",
-      "command": "npm run test:scenarios -- --mode e --only scenarios",
-      "group": "app",
-      "timeoutSeconds": 600,
-      "instructions": "Isolated stand in auth mode cognito-oauth: run.mjs builds tmp/scenarios/stand/, starts an in-process mock OIDC provider (tests/scenarios/helpers/mock-oidc.ts, offline, on a free 127.0.0.1 port) and its own server on a free port in a fresh scn_* schema (restarted once on the same schema before Playwright runs; between the starts the bootstrap admin is demoted and given an API key, so the second start runs the promotion path) and drops it afterwards — it does not use or touch the dev server, the dev DB's public schema or server/src/public/static (the run fails if either changed). Needs no Mailpit and no AWS. Exit 2 = preflight (Postgres/Chromium/stray tmp/scenarios/.env.local) — fix the environment, not the tests. The stand build rewrites the installer in place like npm run build, hence the `app` group. Each mode is ONE integrated run on purpose: if it outgrows its budget, raise timeoutSeconds rather than splitting it by --grep, which could silently drop a scenario whose tag no split covers.",
+      "timeoutSeconds": 900,
+      "instructions": "Isolated stands: run.mjs builds tmp/scenarios/stand/ once, then runs every auth mode AT THE SAME TIME, each on stands of its own (own free port, own fresh scn_* schema, dropped afterwards; Playwright output prefixed [a], [b-main], …). It does not use or touch the dev server, the dev DB's public schema or server/src/public/static (the run fails if either changed). Needs Postgres and Mailpit (modes b, d): docker compose -f tests/scenarios/docker-compose.yml up -d. Exit 2 = preflight (Postgres/Mailpit/Chromium/stray tmp/scenarios/.env.local) or an invalid SCENARIOS_WORKERS / SCENARIOS_STAND_WORKERS — fix the environment, not the tests. The stand build rewrites the installer in place like npm run build, hence the `app` group. Mode A (+ corpus) runs two invocations on two stands at the same time: `a` (every test without @serial, 6 workers — SCENARIOS_WORKERS overrides, 2 when LOG_HUB_TEST_TIMEOUT_SCALE > 1) and `a-serial` (the @serial tests, 1 worker, isolated by its own schema). Mode d (strict-managed) and e (cognito-oauth, offline mock OIDC) restart their stand once before Playwright runs. Every pass is a row in the summary with its report under tmp/scenarios/report/<label>; the check fails if any row fails — look at each. A test that fails only under parallel load on a wall-clock bound is a load flake: never loosen the bound, tag the test @serial. `--sequential` runs the modes one at a time (debugging). Kept as ONE check on purpose — do not split it by --grep, which could silently drop a scenario whose tag no split covers. The 900 s budget is for the host (~4 min measured 2026-12-08, 32 CPUs); a sandbox run with LOG_HUB_TEST_TIMEOUT_SCALE > 1 can exceed it and is outside this budget.",
       "finalOnly": true
     },
     {
