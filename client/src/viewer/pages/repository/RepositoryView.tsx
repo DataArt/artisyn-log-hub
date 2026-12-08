@@ -1,11 +1,5 @@
-import {
-  lazy,
-  Suspense,
-  useState,
-  useCallback,
-  useEffect,
-  useMemo,
-} from 'react';
+import { Suspense, useState, useCallback, useEffect, useMemo } from 'react';
+import { lazyWithRetry } from '../../lib/lazy-retry';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQueryClient, useMutation } from '@tanstack/react-query';
 import { Loader2, Lock, RefreshCw } from 'lucide-react';
@@ -36,13 +30,13 @@ import { LazyFallback } from '../../components/LazyFallback';
 export type { AnalyticsState };
 
 // Loads through the repository tabs barrel, so it shares their chunk (DD-16).
-const SpendTab = lazy(() =>
+const SpendTab = lazyWithRetry(() =>
   import('./repository-tabs-lazy-group').then((m) => ({
     default: m.SpendTab,
   })),
 );
 // The Secrets tab: every member sees it, always about their own sessions only (FR-13).
-const RepoSecretsTab = lazy(() =>
+const RepoSecretsTab = lazyWithRetry(() =>
   import('./repository-tabs-lazy-group').then((m) => ({
     default: m.RepoSecretsTab,
   })),

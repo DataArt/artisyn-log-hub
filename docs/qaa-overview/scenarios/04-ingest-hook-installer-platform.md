@@ -65,7 +65,7 @@ CLAUDE.md forbids stopping/restarting the dev server; ENV-B/ENV-C are separate p
 | S-INST-04 | Uninstall cuts out only its own parts and does not break anything else | installer (CLI) | P0 | 8 |
 | S-INST-05 | OTEL port: allocation, pinning, `--otel-port`, stopping the old receiver, a foreign owner | installer (CLI) | P1 | 24 |
 | S-REL-01 | Build artifacts: a clean dist, consistent versions, the installer downloads and remembers the version | installer (CLI) | P1 | 56 |
-| S-PLAT-01 | Health, build version and security headers everywhere | API | P0 | 9 |
+| S-PLAT-01 | Health, build version and security headers everywhere | API | P0 | 10 |
 | S-PLAT-02 | Static files of the built application: br/gzip/identity, Vary, cache, SPA fallback | API | P1 | 36 |
 | S-PLAT-03 | The server through an operator's eyes: cluster, System Info, a worker restart, file logs, Error Logs, archive | UI+API | P1 | 110 |
 | S-SITE-01 | The static site and the "Why Log Hub" deck: built, served under a base path, navigable, responsive, no leaks (a site check outside the scenario suite since 2026-12-08: `npm run test:site`) | UI | P1 | 0 |
@@ -612,6 +612,7 @@ Total: P0: 15, P1: 12, P2: 1. Replaces about 820 tests. (S-REL-02, the signed re
   4. Error responses are uniformly JSON for `/api`, without a stack and without file system paths (`/home`, `C:\`, `node_modules` do not appear in a 404/500 body).
   5. The DB is unreachable (`docker pause` for 5 s, if Docker is available): `GET /health` -> **not 200** (503) and `info.database.status` is not `up`; after `unpause` it is 200 again without a server restart.
   6. Boundary: `Referrer`/`Origin` are not required; `OPTIONS` on `/api/v1/logs` does not open CORS (no `Access-Control-Allow-Origin: *`).
+  10. A code-split chunk (`workspace-lazy-group-*.js`) whose first load dies on the network (as on a Wi-Fi / VPN switch, `net::ERR_NETWORK_CHANGED`) is requested again and the Teams page opens; the router's "Unexpected Application Error" page never shows (`lazyWithRetry`, `client/src/viewer/lib/lazy-retry.ts`).
 - **Check:** strict equality of the CSP (a substring check is not enough); the same headers on 200/401/403/404; health reflects the DB (closes F.3 #32); the version is public.
 - **Replaces:** `security-headers.e2e-spec.ts` (4), `app.e2e-spec.ts` (1), `http-exception.filter.spec.ts` (4, through step 4). `build-info.spec.ts` is in S-REL-01.
 - **What we lose:** the choice of CSP directives as config (a CSP change requires editing one line of the test; a deliberate lock).
