@@ -1,4 +1,5 @@
-﻿import { lazy, Suspense, useState } from 'react';
+﻿import { Suspense, useState } from 'react';
+import { lazyWithRetry } from '../../lib/lazy-retry';
 import { HelpCircle, House, LayoutGrid, Loader2 } from 'lucide-react';
 import { logout } from '../../api';
 import { useAuth } from '../../context/AuthContext';
@@ -21,7 +22,7 @@ import {
   TooltipTrigger,
 } from '../../ui/tooltip';
 
-const HelpModal = lazy(() =>
+const HelpModal = lazyWithRetry(() =>
   import('../../help/HelpModal').then((m) => ({ default: m.HelpModal })),
 );
 

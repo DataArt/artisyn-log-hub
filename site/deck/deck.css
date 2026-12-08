@@ -1543,3 +1543,290 @@ html.deck-narrow .map-nodes li {
 html.deck-narrow .map-nodes b {
   font-size: 14px;
 }
+
+/* Slide 29 · secret audit travel map */
+/* A timeline of one key: four harmless-looking beats, the red growing beat by beat, then what
+ * Log Hub found. No fragments: the deck is also read on the site and printed to PDF. */
+.leak-story {
+  --ls-danger: #a3362a;
+  --ls-reveal-bg: var(--ls-danger);
+  --ls-reveal-text: var(--deck-slide);
+  --ls-time: 96px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.print-pdf) .leak-story {
+    --ls-danger: #e07a6c;
+    /* a solid slab of the light red would glare on the dark slide */
+    --ls-reveal-bg: color-mix(in srgb, var(--ls-danger) 34%, var(--deck-slide));
+    --ls-reveal-text: var(--text);
+  }
+}
+
+.slide-cols:has(.leak-story) {
+  grid-template-columns: minmax(0, 1fr) 740px;
+  gap: 36px;
+}
+
+.visual-slot.deck-visual.leak-story {
+  width: 740px;
+  height: auto;
+  gap: 0;
+  padding: 0;
+  background-color: var(--deck-slide);
+  background-image: repeating-linear-gradient(0deg, var(--scan) 0 1px, transparent 1px 3px);
+  border: 1px solid var(--border);
+  font-family: var(--mono);
+}
+
+.reveal .leak-story .ls-beats {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One beat: clock time | what happened | where the key is now. --ls-c is the beat's color. */
+.leak-story .ls-beats li {
+  --ls-c: var(--text-3);
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--ls-time) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 16px;
+  min-height: 82px;
+  padding: 10px 16px 10px 0;
+}
+
+.leak-story .ls-beats li + li {
+  border-top: 1px dashed var(--border);
+}
+
+.leak-story .ls-beats li.ls-1 { --ls-c: var(--accent-2); }
+
+.leak-story .ls-beats li.ls-2 {
+  --ls-c: var(--ls-danger);
+  background: color-mix(in srgb, var(--ls-danger) 7%, transparent);
+}
+
+.leak-story .ls-beats li.ls-3 {
+  --ls-c: var(--ls-danger);
+  border-top: 2px solid var(--ls-danger);
+  background: color-mix(in srgb, var(--ls-danger) 15%, transparent);
+}
+
+/* the rail: a line down the time column's edge, one square mark per beat */
+.leak-story .ls-beats li::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--ls-time) - 1px);
+  top: -1px;
+  bottom: 0;
+  border-left: 2px solid var(--ls-c);
+}
+
+.leak-story .ls-beats li::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--ls-time) - 7px);
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin-top: -7px;
+  border: 2px solid var(--ls-c);
+  background: var(--deck-slide);
+}
+
+.leak-story .ls-beats li.ls-2::after,
+.leak-story .ls-beats li.ls-3::after {
+  background: var(--ls-c);
+}
+
+.leak-story .ls-beats li.ls-3::before {
+  border-left-width: 4px;
+  left: calc(var(--ls-time) - 2px);
+}
+
+.leak-story .ls-time {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  padding-right: 20px;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.leak-story .ls-time small {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ls-c);
+}
+
+.leak-story .ls-what {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding-left: 8px;
+}
+
+.leak-story .ls-what b {
+  font-family: var(--font);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text);
+}
+
+.leak-story .ls-0 .ls-what b {
+  font-weight: 400;
+  font-style: italic;
+  color: var(--text-2);
+}
+
+.reveal .leak-story code {
+  font-family: var(--mono);
+  font-size: 15px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-2);
+  background: none;
+  padding: 0;
+}
+
+.leak-story mark {
+  background: none;
+  font-weight: 700;
+  color: var(--ls-danger);
+}
+
+.leak-story .ls-tag {
+  justify-self: end;
+  padding: 2px 9px;
+  border: 2px solid var(--ls-c);
+  font-size: 14px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--ls-c);
+}
+
+.leak-story .ls-3 .ls-tag {
+  background: var(--ls-danger);
+  color: var(--deck-slide);
+}
+
+/* The reveal: what Log Hub found, and the verdict. */
+.leak-story .ls-reveal {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 13px 18px 14px;
+  border-top: 2px solid var(--ls-danger);
+  background: var(--ls-reveal-bg);
+  color: var(--ls-reveal-text);
+}
+
+.leak-story .ls-reveal b {
+  font-size: 27px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.leak-story .ls-reveal span {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.leak-story .ls-reveal em {
+  font-style: normal;
+  padding: 0 5px;
+  border: 1px solid currentColor;
+}
+
+/* the verdict, stamped */
+.leak-story .ls-reveal strong {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  padding: 8px 14px;
+  border: 3px solid currentColor;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+html.deck-narrow .slide-cols:has(.leak-story) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+html.deck-narrow .visual-slot.deck-visual.leak-story {
+  --ls-time: 72px;
+  width: 100%;
+}
+
+/* Narrow: the tag drops under the text. */
+html.deck-narrow .leak-story .ls-beats li {
+  grid-template-columns: var(--ls-time) minmax(0, 1fr);
+  gap: 4px 10px;
+  min-height: 0;
+  padding: 7px 10px 8px 0;
+}
+
+html.deck-narrow .leak-story .ls-time {
+  padding-right: 16px;
+  font-size: 15px;
+}
+
+html.deck-narrow .leak-story .ls-time small {
+  font-size: 11px;
+}
+
+html.deck-narrow .leak-story .ls-what b {
+  font-size: 16px;
+}
+
+html.deck-narrow .reveal .leak-story code {
+  font-size: 12px;
+}
+
+html.deck-narrow .leak-story .ls-tag {
+  grid-column: 2;
+  justify-self: start;
+  margin-left: 8px;
+  font-size: 11px;
+}
+
+html.deck-narrow .leak-story .ls-reveal {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 9px 12px 12px;
+}
+
+html.deck-narrow .leak-story .ls-reveal strong {
+  grid-column: 1;
+  grid-row: auto;
+  justify-self: start;
+  margin-top: 4px;
+  padding: 4px 8px;
+  border-width: 2px;
+  font-size: 15px;
+}
+
+html.deck-narrow .leak-story .ls-reveal b {
+  font-size: 19px;
+}
+
+html.deck-narrow .leak-story .ls-reveal span {
+  font-size: 13px;
+}

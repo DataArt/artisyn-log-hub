@@ -169,6 +169,8 @@ Error mode: a step does NOT stop the story at the first failure — errors are c
 | 9 | `help, notifications, consent` | `regular` + a "fresh" user | 14 articles + bell + disclosure + consent = 17 | consent: a user without the notice sees only the consent screen on a deep link to `#/api-keys` |
 | 10 | `registry completeness (meta)` | no browser / lightweight | — | see 2.4 |
 
+**Scenario audit 2026-12-08 (applied):** story 5 no longer walks the raw-logs negative for someone else's session (S-SESS-12 step 4 checks it); story 9 keeps only the consent screen's screenshot (the gate's behaviour is S-AUTH-02's); story 10 no longer checks that every relative help link resolves (the help generator fails the build on it). The S-AUTH-02 / S-REPO-05 merge and the mode-tag changes are noted per scenario in files 01–04.
+
 Total steps (registry rows) ≈ 104 with 10 tests. Stories 3 and 4 are split on purpose: Reports/Analytics is a separate story, so that a failure in one of the 30 reports does not mix with the settings walk.
 
 ### 2.4 Meta-test "the registry does not rot"

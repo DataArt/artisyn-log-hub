@@ -179,7 +179,7 @@ async function openReportRow(page: Page, mask: string): Promise<Locator> {
   return row;
 }
 
-test('@S-SECRETS-01 secret leak audit: findings, linking, OK marks, team views, settings, append and delete @mode-a', async ({
+test('@S-SECRETS-01 secret leak audit: findings, linking, OK marks, team views, settings, append and delete @mode-a @serial', async ({
   api,
   browser,
   db,

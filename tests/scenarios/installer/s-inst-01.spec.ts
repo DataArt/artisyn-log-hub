@@ -53,7 +53,8 @@
 //   - artisyn-hooks-installer/src/__tests__/install.test.ts — `happy path`, `guardrail defaults`,
 //     `settings.json merge`, early `exits 1` (4), `CLI flags` summary messages (8),
 //     `runClaudePluginActivation` (5)
-//   - scripts/__tests__/build-hooks-installer.test.js — hooks.json vs INSTALL_HOOK.md drift (3)
+//   (hooks.json vs INSTALL_HOOK.md drift is guarded by the installer build itself and its test in
+//   scripts/__tests__/build-hooks-installer.test.js; step 11 was removed by the scenario audit 2026-12-08)
 import { spawnSync } from 'child_process';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
@@ -100,7 +101,6 @@ interface BuildScript {
   HOOK_JS_FILES: string[];
   buildMarketplaceJson(): object;
   buildPluginJson(version: string): object;
-  parseEventNamesFromInstallMd(text: string): Set<string>;
 }
 
 // The build script guards its main() with `require.main === module`, so requiring it only reads
@@ -171,6 +171,21 @@ async function shutdownSharedReceiver(home: string): Promise<void> {
   } catch {
     // Nothing listens (it never started or already exited).
   }
+}
+
+/**
+ * Stops the shared receiver and waits until its heartbeat is gone. The shutdown request is sent
+ * again on every poll: a receiver that has just been spawned may write its heartbeat a moment
+ * before it answers on the port, and `shutdownSharedReceiver` swallows the refused connection.
+ */
+async function stopSharedReceiver(home: string): Promise<void> {
+  const heartbeat = path.join(home, '.artisyn', 'upload', 'heartbeat.json');
+  await expect
+    .poll(async () => {
+      if (fs.existsSync(heartbeat)) await shutdownSharedReceiver(home);
+      return fs.existsSync(heartbeat);
+    }, { timeout: 15_000, intervals: [500] })
+    .toBe(false);
 }
 
 /** Best effort: kill the receiver holding `<home>/.artisyn/upload/uploader.lock` (one a hook run spawned). */
@@ -442,8 +457,7 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
       if (readHookLog(repo, 'send-logs-hook.js').some((l) => l.includes('receiver: spawned for upload queue'))) {
         const heartbeat = path.join(home, '.artisyn', 'upload', 'heartbeat.json');
         await expect.poll(() => fs.existsSync(heartbeat), { timeout: 15_000 }).toBe(true);
-        await shutdownSharedReceiver(home);
-        await expect.poll(() => fs.existsSync(heartbeat), { timeout: 15_000 }).toBe(false);
+        await stopSharedReceiver(home);
       }
     });
 
@@ -471,10 +485,7 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
       expect(fs.existsSync(path.join(nested, 'hook.log')), 'nothing written by the nested config’s telemetryDir').toBe(false);
       if (readHookLog(repo, 'send-logs-hook.js').some((l) => l.includes('receiver: spawned for upload queue'))) {
         const heartbeat = path.join(home, '.artisyn', 'upload', 'heartbeat.json');
-        if (fs.existsSync(heartbeat)) {
-          await shutdownSharedReceiver(home);
-          await expect.poll(() => fs.existsSync(heartbeat), { timeout: 15_000 }).toBe(false);
-        }
+        if (fs.existsSync(heartbeat)) await stopSharedReceiver(home);
       }
     });
 
@@ -518,12 +529,6 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
       const bad = await runInstaller(cli, no, ['install', '--otel-traces=maybe'], { home, fakeClaudeDir: fakeClaude.dir });
       expect(bad.code).toBe(1);
       expect(bad.stderr).toContain('--otel-traces must be "yes" or "no"');
-    });
-
-    await test.step('11. the events of hooks.json are exactly the ones hook/INSTALL_HOOK.md documents', async () => {
-      const hooksJson = readJson<{ hooks: Record<string, unknown> }>(path.join(plugin, 'hooks', 'hooks.json'));
-      const documented = build.parseEventNamesFromInstallMd(fs.readFileSync(path.join(REPO_ROOT, 'hook', 'INSTALL_HOOK.md'), 'utf8'));
-      expect(Object.keys(hooksJson.hooks).sort()).toEqual([...documented].sort());
     });
 
     await test.step('12. a legacy install under the shared «artisyn» name: reinstall moves it and the marketplace’s other plugin to the per-repo name, the disabled state carried over and re-enabled; a stale «artisyn» also registered at the user level (the real `claude plugin marketplace add` dedups by path and would otherwise keep that old name forever) is removed and both plugins reinstalled fresh under the new name, with no manual-steps warning', async () => {

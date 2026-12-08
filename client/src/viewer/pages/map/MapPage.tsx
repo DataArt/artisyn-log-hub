@@ -8,7 +8,6 @@
  * (`state.from`, DD-18); Ctrl/Cmd+K while the map is open focuses the filter.
  */
 import {
-  lazy,
   Suspense,
   useCallback,
   useEffect,
@@ -18,6 +17,7 @@ import {
   type ChangeEvent,
   type KeyboardEvent,
 } from 'react';
+import { lazyWithRetry } from '../../lib/lazy-retry';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, LayoutGrid, Search } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -43,7 +43,7 @@ import {
 import { useMapActivate } from './useMapActivate';
 import { useNavTreeInput } from './useNavTreeInput';
 
-const HelpModal = lazy(() =>
+const HelpModal = lazyWithRetry(() =>
   import('../../help/HelpModal').then((m) => ({ default: m.HelpModal })),
 );
 

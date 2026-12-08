@@ -1,0 +1,186 @@
+# Nightly scenarios: the full scenario suite (`npm run test:scenarios -- --only scenarios,corpus`)
+# on clean Linux machines, to catch flaky scenarios and regressions on the two shipped branches and
+# to cover Linux amd64 and arm64 (the developer runs the suite on Windows).
+#
+# Triggers: schedule at 03:00 UTC every day, and manual "Run workflow" (workflow_dispatch). A
+# schedule always runs this file from the default branch; each matrix entry checks out its own
+# branch by `ref`, so `main` and `release` are tested independently.
+# Matrix: branch (main, release) × arch (amd64 ubuntu-24.04, arm64 ubuntu-24.04-arm) × run (1-3) =
+# 12 jobs, fail-fast off. The repository is public, so these runners cost no minutes.
+# Run time is not a constraint (the owner accepts several times the host time): modes run one after
+# another (`--sequential`) and LOG_HUB_TEST_TIMEOUT_SCALE=3 gives every test-side timeout room and
+# drops the mode A workers to 2 (scripts/scenarios/run.mjs), so a 4-vCPU runner is not overloaded.
+# Postgres and Mailpit come from tests/scenarios/docker-compose.yml: `services:` cannot pass the
+# Postgres flags the parallel suite needs (fsync off, max_connections 500).
+#
+# A red job uploads its Playwright results and stand logs (artifact `scenarios-<branch>-<arch>-<run>`,
+# 14 days) and a one-file summary. The `report` job then adds ONE comment for the whole run to the
+# open issue labelled `nightly-scenarios`, or opens that issue when none is open — never a second
+# one. Only `report` has `issues: write`.
+# Rules: docs/tasks/todo/2026-12-07-scenarios-mode-a-speedup/requirements.md (FR-6).
+name: nightly-scenarios
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-scenarios
+  cancel-in-progress: false
+
+env:
+  BUN_VERSION: 1.4.5
+
+jobs:
+  scenarios:
+    name: scenarios (${{ matrix.branch }}, ${{ matrix.arch }}, run ${{ matrix.run }})
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: [main, release]
+        arch: [amd64, arm64]
+        run: [1, 2, 3]
+    env:
+      LOG_HUB_TEST_TIMEOUT_SCALE: '3'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.branch }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+          no-cache: true
+
+      - name: Install dependencies
+        run: |
+          set -eu
+          mkdir -p tmp
+          npm ci --ignore-scripts
+          (cd server && npm ci --ignore-scripts)
+          (cd artisyn-hooks-installer && npm ci --ignore-scripts)
+          (cd client && bun install --frozen-lockfile --ignore-scripts)
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Start Postgres and Mailpit
+        run: |
+          set -eu
+          docker compose -f tests/scenarios/docker-compose.yml up -d --wait
+
+      - name: Scenarios
+        run: |
+          set -o pipefail
+          # A branch whose runner predates `--sequential` already runs the modes one at a time.
+          seq=''
+          if grep -q -- "'--sequential'" scripts/scenarios/run.mjs; then seq='--sequential'; fi
+          npm run test:scenarios -- $seq --only scenarios,corpus 2>&1 | tee tmp/nightly-scenarios.log
+
+      # One markdown block per red job, collected by the `report` job: the failed tests (the
+      # Playwright "N) [project] › file › title" lines) and the runner's per-mode summary.
+      - name: Failure summary
+        if: failure()
+        env:
+          BRANCH: ${{ matrix.branch }}
+          ARCH: ${{ matrix.arch }}
+          RUN: ${{ matrix.run }}
+        run: |
+          set -u
+          log=tmp/nightly-scenarios.log
+          mkdir -p tmp/nightly-summary
+          out="tmp/nightly-summary/${BRANCH}-${ARCH}-${RUN}.md"
+          commit=$(git rev-parse --short HEAD)
+          {
+            echo "#### \`${BRANCH}\` @ \`${commit}\` · ${ARCH} · run ${RUN}"
+            echo
+            echo '```'
+            if [ -f "$log" ]; then
+              sed -E 's/\x1b\[[0-9;]*m//g' "$log" | grep -E '^\[[a-z-]+\] +[0-9]+\) ' | sort -u | head -40
+              sed -E 's/\x1b\[[0-9;]*m//g' "$log" | sed -n '/\[scenarios\] summary/,$p' | head -20
+            else
+              echo "no suite log: the job failed before the scenarios step"
+            fi
+            echo '```'
+          } > "$out"
+          cat "$out" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload failure summary
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: summary-${{ matrix.branch }}-${{ matrix.arch }}-${{ matrix.run }}
+          path: tmp/nightly-summary/
+          retention-days: 3
+
+      - name: Upload test results and stand logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scenarios-${{ matrix.branch }}-${{ matrix.arch }}-${{ matrix.run }}
+          path: |
+            tmp/nightly-scenarios.log
+            tmp/scenarios/test-results/
+            tmp/scenarios/run-*/**/*.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # One issue for all red nights: comment on the open `nightly-scenarios` issue, or open it when
+  # none is open. Runs once per workflow run, after every matrix job, so parallel jobs can never
+  # race into two issues.
+  report:
+    name: report
+    needs: scenarios
+    if: always() && needs.scenarios.result == 'failure'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: summary-*
+          path: summaries
+          merge-multiple: true
+
+      - name: Comment on or open the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -eu
+          label=nightly-scenarios
+          gh label create "$label" --color B60205 \
+            --description "Red nightly scenario runs (nightly-scenarios.yml)" 2>/dev/null || true
+          count=$(find summaries -maxdepth 1 -name '*.md' 2>/dev/null | wc -l)
+          {
+            echo "### Red nightly scenario run ($(date -u +%Y-%m-%d), ${EVENT})"
+            echo
+            echo "${count} of 12 jobs red. Run, logs and artifacts: ${RUN_URL}"
+            echo
+            if [ "$count" -gt 0 ]; then
+              cat summaries/*.md
+            else
+              echo "No job summary was uploaded: see the run."
+            fi
+          } > body.md
+          issue=$(gh issue list --label "$label" --state open --limit 1 --json number --jq '.[0].number // empty')
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body-file body.md
+          else
+            gh issue create --label "$label" --title "Nightly scenarios are red" --body-file body.md
+          fi

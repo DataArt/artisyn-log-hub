@@ -1,4 +1,5 @@
-import { lazy, Suspense } from 'react';
+import { Suspense } from 'react';
+import { lazyWithRetry } from '../../lib/lazy-retry';
 import { useAuth } from '../../context/AuthContext';
 import { PageTabsContent } from '../../ui/page-tabs';
 import { LazyFallback } from '../../components/LazyFallback';
@@ -10,21 +11,21 @@ import { analyticsFromParams } from './analytics/analytics-url';
 // The light repository tabs load through one barrel, so they share one chunk (lazy-chunk budget).
 // Reports keeps its own chunk: it carries the PDF and zip export libraries.
 const loadRepoTabs = () => import('./repository-tabs-lazy-group');
-const RepositoryAnalytics = lazy(() =>
+const RepositoryAnalytics = lazyWithRetry(() =>
   loadRepoTabs().then((m) => ({ default: m.RepositoryAnalytics })),
 );
-const ReportsPanel = lazy(() =>
+const ReportsPanel = lazyWithRetry(() =>
   import('./reports/ReportsPanel').then((m) => ({
     default: m.ReportsPanel,
   })),
 );
-const RepoToolsTab = lazy(() =>
+const RepoToolsTab = lazyWithRetry(() =>
   loadRepoTabs().then((m) => ({ default: m.RepoToolsTab })),
 );
-const RepoOkfTab = lazy(() =>
+const RepoOkfTab = lazyWithRetry(() =>
   loadRepoTabs().then((m) => ({ default: m.RepoOkfTab })),
 );
-const RepoOtelTab = lazy(() =>
+const RepoOtelTab = lazyWithRetry(() =>
   loadRepoTabs().then((m) => ({ default: m.RepoOtelTab })),
 );
 

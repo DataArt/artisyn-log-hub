@@ -10,8 +10,9 @@
 //   - analytics:  VIEW_OPTIONS (analytics-state.ts)                           ↔ `analytics:<view>`
 //   - reports:    ALL_REPORTS (report-catalog.ts)                             ↔ `report:<id>`
 //   - help:       user-docs/nav.json (read via helpers/help-nav)                ↔ `help:<slug>`;
-//                 its slugs ↔ user-docs/*.md plus the `source` files, and every relative link of
-//                 every page resolves (scripts/user-docs/links.js, the help generator's own rules)
+//                 its slugs ↔ user-docs/*.md plus the `source` files (that every relative link
+//                 resolves is checked by the help generator itself, scripts/user-docs/generate-help.js —
+//                 this spec's copy was removed by the scenario audit 2026-12-08)
 // A new route / tab / view / report / article without a row fails («add a row to
 // screen-registry.ts»), and so does a row for something the app no longer has.
 //
@@ -35,7 +36,7 @@ import {
 } from '../../../client/src/viewer/tab-ids';
 import { VIEW_OPTIONS } from '../../../client/src/viewer/pages/repository/analytics/analytics-state';
 import { ALL_REPORTS } from '../../../client/src/viewer/pages/repository/reports/report-catalog';
-import { findLinks, helpNav, helpPageFile, helpPages, resolveLink } from '../helpers/help-nav';
+import { helpNav, helpPageFile } from '../helpers/help-nav';
 import { SCREEN_REGISTRY, STORY_PARAMS, coverageKeys, rowParams, type TourId } from './screen-registry';
 
 const ROOT = path.resolve(__dirname, '..', '..', '..');
@@ -98,18 +99,6 @@ test.describe('@TOUR-10 registry completeness (meta) @mode-a', () => {
     expect(nav, 'nav.json entries without `source` vs user-docs/*.md files').toEqual(files.sort());
     const missing = sourced.filter((slug) => !fs.existsSync(path.join(ROOT, helpPageFile(slug))));
     expect(missing, 'nav.json `source` files that do not exist').toEqual([]);
-  });
-
-  test('help: every relative link of every page resolves to a page of the set', () => {
-    const problems: string[] = [];
-    for (const page of helpPages) {
-      for (const href of findLinks(fs.readFileSync(page.file, 'utf8'))) {
-        if (resolveLink(href, page.file, { pages: helpPages }).kind === 'unresolved') {
-          problems.push(`${helpPageFile(page.slug)}: ${href}`);
-        }
-      }
-    }
-    expect(problems, 'unresolved links (fix the link or add the page to user-docs/nav.json)').toEqual([]);
   });
 
   test('rows: unique ids, an anchor each, valid modes, only the params of their story, a spec per story', () => {

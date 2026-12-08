@@ -128,6 +128,54 @@ export async function dropExpiredSchemas({ query, labelsFile = SCHEMA_LABELS_FIL
   return expired;
 }
 
+/** A stand's run dir name under tmp/scenarios: `run-<yyyyMMddHHmmss UTC>-<4 hex>` (startStand's runId). */
+const RUN_DIR_RE = /^run-(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})-[0-9a-f]{4}$/;
+
+/**
+ * Run dirs (stand log, upload queue, export staging) older than `maxAgeMs` — the same age as an
+ * orphan schema. Only names of the exact `run-<runId>` shape are ever selected.
+ */
+export function selectExpiredRunDirs(names, now = Date.now(), maxAgeMs = ORPHAN_SCHEMA_MAX_AGE_MS) {
+  return names
+    .filter((name) => {
+      const m = RUN_DIR_RE.exec(name);
+      if (!m) return false;
+      const created = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+      return now - created > maxAgeMs;
+    })
+    .sort();
+}
+
+/**
+ * Deletes the expired run dirs directly under `root` (tmp/scenarios by default). The stands never
+ * deleted their run dir, so they piled up (≈ 16 MB each, 605 of them by 2026-12-08). A dir of a
+ * live run is younger than the age limit and stays. Returns the removed names.
+ */
+export function removeExpiredRunDirs({ root = SCENARIOS_TMP, now = Date.now(), maxAgeMs } = {}) {
+  if (!fs.existsSync(root)) return [];
+  const expired = selectExpiredRunDirs(fs.readdirSync(root), now, maxAgeMs);
+  for (const name of expired) fs.rmSync(path.join(root, name), { recursive: true, force: true });
+  return expired;
+}
+
+/** Most stand processes `SCENARIOS_STAND_WORKERS` may ask for: the stand's 8-CPU budget. */
+export const MAX_STAND_WORKERS = 8;
+
+/**
+ * The stand's process count from `SCENARIOS_STAND_WORKERS`: unset or empty → 1 (one process, no
+ * cluster); an integer 1…{@link MAX_STAND_WORKERS} → that many cluster workers. Anything else
+ * throws, so a typo never silently runs a different stand.
+ */
+export function standWorkerCount(raw) {
+  const value = (raw ?? '').trim();
+  if (value === '') return 1;
+  const n = /^\d+$/.test(value) ? Number(value) : NaN;
+  if (!(n >= 1 && n <= MAX_STAND_WORKERS)) {
+    throw new Error(`SCENARIOS_STAND_WORKERS must be an integer 1..${MAX_STAND_WORKERS}, got "${value}"`);
+  }
+  return n;
+}
+
 /** Where a coverage stand writes: raw V8 profiles in `v8/`, the c8 report next to them (DD L1). */
 export function standCoverageDir(runId, mode, root = COVERAGE_ROOT) {
   return path.join(root, `scenarios-${runId}`, mode);
@@ -182,6 +230,27 @@ async function waitForHealth(url, child, logFile, timeoutMs) {
     await delay(250);
   }
   throw new Error(`Stand did not answer ${url}/health within ${timeoutMs} ms (${lastError}).\n${tail(logFile)}`);
+}
+
+export const HEALTH_PROBE_TIMEOUT_MS = 5000;
+
+/**
+ * One-shot liveness check of a running stand (between two Playwright invocations on it): the
+ * stand process is still alive and a single GET /health answers 2xx within `timeoutMs`. Unlike
+ * the start-up wait it never retries. Returns `{ ok: true }` or `{ ok: false, reason }`.
+ */
+export async function probeStandHealth(stand, timeoutMs = HEALTH_PROBE_TIMEOUT_MS) {
+  const child = stand.child;
+  if (child && (child.exitCode !== null || child.signalCode !== null)) {
+    return { ok: false, reason: `stand process exited (${child.exitCode ?? child.signalCode})` };
+  }
+  try {
+    const res = await fetch(`${stand.url}/health`, { signal: AbortSignal.timeout(timeoutMs) });
+    if (res.ok) return { ok: true };
+    return { ok: false, reason: `/health answered HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, reason: `/health failed: ${err.message}` };
+  }
 }
 
 /** The per-run strict-managed bootstrap admin of a mode-D stand (ADMIN_CONTACT_EMAIL). */
@@ -284,6 +353,8 @@ export async function startStand({
   await withPool(databaseUrl, async (query) => {
     const dropped = await dropExpiredSchemas({ query, labelsFile });
     if (dropped.length) process.stderr.write(`[stand] dropped expired schemas: ${dropped.join(', ')}\n`);
+    const removed = removeExpiredRunDirs();
+    if (removed.length) process.stderr.write(`[stand] removed ${removed.length} expired run dir(s) under tmp/scenarios\n`);
     await query(`CREATE SCHEMA "${schema}"`);
   });
   updateLabels(labelsFile, (labels) => {
@@ -329,7 +400,18 @@ export async function startStand({
       env.NODE_V8_COVERAGE = path.join(coverageDir, 'v8');
       env.STAND_COVERAGE_FLUSH_FILE = path.join(coverageDir, 'flush');
     }
-    const nodeArgs = coverage ? ['--require', COVERAGE_PRELOAD, entry] : [entry];
+    // Opt-in cluster stand (SCENARIOS_STAND_WORKERS > 1): the production cluster mode, so the
+    // upload queue, the drains and the requests spread over several processes. Unset or 1 keeps
+    // the single process.
+    const standWorkers = standWorkerCount(process.env.SCENARIOS_STAND_WORKERS);
+    if (standWorkers > 1) {
+      env.CLUSTER_MODE = 'primary';
+      env.LOGHUB_WORKERS = String(standWorkers);
+    }
+    // A heap ceiling of 4 GB per process (Node's default is far lower on some hosts): the
+    // parallel suite holds many sessions in flight; the budget of the whole stand is ~16 GB.
+    const heapArgs = ['--max-old-space-size=4096'];
+    const nodeArgs = coverage ? [...heapArgs, '--require', COVERAGE_PRELOAD, entry] : [...heapArgs, entry];
 
     const logFile = path.join(runDir, 'stand.log');
     child = await spawnStand(nodeArgs, { runDir, env, logFile, flags: 'w' });

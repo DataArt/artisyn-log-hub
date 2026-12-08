@@ -96,6 +96,7 @@ Convention for the text below: a "UI step" is what a person clicks by hand; an "
 - **What we lose:** the race of two simultaneous confirms (exactly one 200) and a repeat within 60 s at the level of concurrent requests: a person cannot reproduce this, it is double-click protection; if the owner wants, keep one unit/API test for the atomicity of `consume`. Details such as "a 129-character password is too long" moved to S-AUTH-03.
 
 ### S-AUTH-02. First login: the data-collection consent screen cannot be bypassed
+- **Scenario audit 2026-12-08:** S-REPO-05 merged in as steps 9–11 (a user with a repository: no repository or team request behind the gate, the hook-state route gated, accepting on a repository deep link lands on that repository, a fresh login in a new browser keeps the consent); runs in mode C only, because that fresh login is a real password login there (in mode A it is only an identify) and nothing else depends on the mode. TOUR-09 keeps only the consent screenshot.
 - **Layer:** UI+API (any mode)
 - **Priority:** P0
 - **Data/roles:** a new user N without a `user_settings.dataCollectionNotice` record (unlike the five roles from `global.setup.ts`, where it is set). The configured retention period `SESSION_RETENTION_DAYS` is known to the stand (read through `GET /admin/retention` as ADMIN).
@@ -342,6 +343,7 @@ Convention for the text below: a "UI step" is what a person clicks by hand; an "
 ## 3. API KEYS
 
 ### S-KEY-01. API key life: create, see once, upload logs, revoke, expired
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** UI+API (any mode)
 - **Priority:** P0
 - **Data/roles:** user U (regular), user V (a stranger). Repository URL `https://git.example.com/e2e/<runId>/keys`. A ready NDJSON with at least one session record (the `seed` helper).
@@ -398,6 +400,7 @@ Convention for the text below: a "UI step" is what a person clicks by hand; an "
 ## 4. TEAMS
 
 ### S-TEAM-01. The owner creates a team and invites a colleague, the colleague accepts through the bell
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** UI+API (any mode)
 - **Priority:** P0
 - **Data/roles:** OWNER, M1 (registered), M2 (registered, will decline). OWNER's repository `https://git.example.com/e2e/<runId>/team1` with 1 session (`firstPrompt` "owner prompt"). M1 has accepted consent.
@@ -428,6 +431,7 @@ Convention for the text below: a "UI step" is what a person clicks by hand; an "
 - **What we lose:** specific text branches of the disclosure dialog (the transparent variant and "with a trainer / without a trainer" are checked in S-TEAM-03/05); "reopening resets the check box" and "it cannot be closed at the login gate" (a unit on UI state; the second is partly in S-TEAM-04). Acceptable.
 
 ### S-TEAM-02. `restricted` team: who sees what (member, owner, trainer, manager)
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** UI+API (any mode)
 - **Priority:** P0
 - **Data/roles:** team `Restricted-<runId>` (the default mode). Roles: OWNER; M1 (regular member); M2 (regular member); TR (ADLC trainer); MG (manager); TM (trainer + manager); X (not a team member, but knows the `teamId`). Everyone has accepted the disclosure (accept through the API). Each of M1, M2, TR, MG, OWNER has uploaded one session with the prompts `prompt-owner`, `prompt-m1`, `prompt-m2`, `prompt-tr`, `prompt-mg` to the shared URL of the repository linked to the team. Once (step 9) the trainer role is granted **after** the upload.
@@ -464,6 +468,7 @@ Convention for the text below: a "UI step" is what a person clicks by hand; an "
 - **What we lose:** `AC-2` itself (writing a team row directly into the DB gives `restricted` by the column DEFAULT) and each analytics route separately (the old tests checked 403 on all ~20 routes; the scenario takes 4 representatives). I suggest one parameterised "guard test" over the route list (owner's decision G-21), or accepting the loss of route coverage: every route goes through the single `resolveTeamScope`.
 
 ### S-TEAM-03. `transparent` team: everyone sees everyone, raw logs stay closed, the switch lock
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** UI+API (any mode)
 - **Priority:** P0
 - **Data/roles:** OWNER, M1, M2. Two teams: `Open-<runId>` (no members yet, will be transparent) and `Locked-<runId>` (restricted with member M1). Sessions with prompts from OWNER, M1, M2 in the `Open` repository.
@@ -590,6 +595,7 @@ Convention for the text below: a "UI step" is what a person clicks by hand; an "
 ## 5. DATA ACCESS
 
 ### S-ACC-01. Someone else's personal repository is closed, and route guards do not depend on the credential type
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode); the security-headers step removed (S-PLAT-01 checks a superset).
 - **Layer:** API (any mode)
 - **Priority:** P0
 - **Data/roles:** OWNER (repository `https://git.example.com/e2e/<runId>/private` with 2 sessions and key K1), STRANGER (a regular user), ADMIN. An anonymous context without a cookie.

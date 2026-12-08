@@ -2,7 +2,7 @@
 // seeded on link (only a URL a current member has uploaded can be linked since 2026-12-04
 // public-deploy-hardening FR-3), kept on re-link, independent of the order
 // of members' repository rows, surviving a member's account deletion, removed with the link
-// (docs/qaa-overview/scenarios/02-repos-sessions.md §S-REPO-14; modes A and C).
+// (docs/qaa-overview/scenarios/02-repos-sessions.md §S-REPO-14; mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Uploads go through POST /api/v2/logs (impl-plan DD SC3). `db` is used only to count
 // `team_repo_config` rows.
@@ -37,7 +37,7 @@ interface RepoSettings {
 const TEAM_DOCS: RepoConfig = { fileCategories: [{ name: 'team_docs', patterns: ['^docs/'] }], highCacheCreationThreshold: 55_000 };
 const names = (config: RepoConfig | null) => (config?.fileCategories ?? []).map((c) => c.name);
 
-test('@S-REPO-14 the team config is one record per (team, URL) that lives with the link @mode-a @mode-c', async ({
+test('@S-REPO-14 the team config is one record per (team, URL) that lives with the link @mode-a', async ({
   api,
   db,
   users,

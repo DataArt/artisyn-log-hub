@@ -396,7 +396,10 @@ Two fixed limits on the upload side are not config keys:
 - **Third kill switch.** "Pause all wrapping" in the UI's Monitored Tools settings tab reaches the hook as `paused: true`
   in the config: a new session wraps nothing, a running one gets the `off/__all` marker on the next refresh.
 - **`hook.log` lines.** `lifecycle-hook.js`: `tool-wrap: wrapping <tools>` / `tool-wrap skipped: <reason>` /
-  `[warn] tool-wrap pre-flight failed: <reason>; Bash tool calls are not wrapped this session`;
+  `[warn] tool-wrap pre-flight failed: <reason>; Bash tool calls are not wrapped this session`. Since hook `3.6.1`
+  each of the three also ends with `; not wrapped: <tool> (<reason>), …` when the config lists tools the hook leaves
+  out (`tool-wrap-config.js` `droppedTools`: `denylisted: <role>` — e.g. `git (denylisted: agent)` —, an invalid-name
+  code, `duplicate`, `over the 100-tool cap`);
   `telemetry-hook.js`: `tool-wrap config refreshed (…)` / `tool-wrap config refresh: no config (kept cache)`.
 - **Files.** Everything lives under `<workDir>/tool-wrap/` (`.artisyn/ai_work_dir/tool-wrap/`): the config cache, one
   folder per session (shims, per-call records and captured text, markers, breaker, `preflight.json`) and the

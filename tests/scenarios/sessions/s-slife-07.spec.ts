@@ -1,6 +1,6 @@
 // S-SLIFE-07. Deleting a root session removes its sub-agents and grandchildren, their data and its
 // session tags (docs/qaa-overview/scenarios/02-repos-sessions.md §S-SLIFE-07; no mode in the
-// design → A and C, DD SC4). Tags come from OTEL resource attributes (2026-11-24
+// design → mode A only — the auth mode does not matter here, scenario audit 2026-12-08). Tags come from OTEL resource attributes (2026-11-24
 // otel-session-tags): R's OTEL chunk carries `feature` + `shared`, X's carries `shared`.
 //
 // Uploads go through POST /api/v2/logs (impl-plan DD SC3). Sub-agents are uploaded the way the
@@ -77,7 +77,7 @@ const SURVIVOR_TABLES = [
 const ROOT_COST = (10 * 3 + 5 * 15) / 1e6;
 const AGENT_COST = (400 * 3 + 200 * 15) / 1e6;
 
-test('@S-SLIFE-07 deleting a root removes sub-agents, grandchildren, their data and its tags @mode-a @mode-c', async ({
+test('@S-SLIFE-07 deleting a root removes sub-agents, grandchildren, their data and its tags @mode-a', async ({
   api,
   db,
   users,

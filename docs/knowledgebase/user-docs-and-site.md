@@ -7,7 +7,7 @@ tags:
   - client
   - build
   - site
-generated: { by: "human:denistsyplakov", at: "2026-12-01T17:57:22+04:00" }
+generated: { by: "claude-code", at: "2026-12-08T20:00:00+03:00" }
 ---
 
 # User Docs and Site
@@ -105,7 +105,14 @@ It runs on every path that builds the client:
 | `npm run build:serial` | `npm run build:help` before `build:client` |
 | Docker image | client-build stage copies `user-docs/`, the two hook docs and `scripts/user-docs/` before `client/`; the client `prebuild` generates |
 | Scenario stand | `scripts/scenarios/build-stand.mjs` runs the generator explicitly before `vite build` |
-| CI (`checks.yml`) | `generate-help.js --check` and `npm run build:site -- --out tmp/site-check`, so a broken link or dataset fails the PR |
+| CI (`checks.yml`) | `generate-help.js --check` and `npm run build:site -- --out tmp/site-check`, so a broken link or dataset fails the PR; the job `site` runs `npm run test:site` (below) on pull requests |
+
+**Site check `@S-SITE-01`.** `tests/site/s-site-01.spec.ts`, run by `npm run test:site`
+(`playwright.site.config.ts`, reports in `tmp/site-test/`): it builds the site into
+`tmp/site-test/site`, serves it under the Pages base path and walks the site, the deck and the
+one-pager in Chromium (needs the internet for reveal.js). A build check of the published site, not
+a product test: it is not part of the scenario suite (moved out on 2026-12-08), needs no stand and
+is no health check; CI runs it as the `site` job of `checks.yml` on pull requests.
 
 `npm run build:help` and `npm run build:site` are build steps, not health checks — they are not in
 `repo-health-checks.json` (the CLAUDE.md command table lists them as build steps).
@@ -168,7 +175,16 @@ wireframes).
   `/artisyn-log-hub/` base path — **except `404.html`**: `page({ notFound: true })` uses `SITE_URL`
   as the prefix instead of `prefixFor(depth)`, so its nav, footer, stylesheet, script and icon URLs
   are absolute (Pages serves it from whatever nested URL missed). No external fonts; the only
-  external scripts are Mermaid on diagram pages and reveal.js in the deck, both pinned with SRI.
+  external scripts are Mermaid on diagram pages, reveal.js in the deck and medium-zoom 1.1.0
+  (`ZOOM_URL` / `ZOOM_SRI` in `layout.mjs`), all pinned with SRI.
+- **Click to enlarge** (2026-12-08): `site/assets/zoom.js` runs medium-zoom on `.doc img`,
+  `.page-features figure.shot img` and `.deck-shot img` — click opens the image over a `--page`
+  backdrop, click / scroll / Esc closes it (Esc is swallowed while an image is open, so the deck
+  does not also open its overview). `page()` loads both scripts only on docs pages with an `<img>`
+  and on Features; Home keeps its carousel. The deck loads them by hand after reveal.js, and its
+  images are zoomed as a copy (`data-zoom-src`) because the slides sit in a CSS-scaled container.
+  `theme.css` puts the overlay above the sticky nav and the deck (`z-index` 1000 / 1001). The
+  in-app help does not load it (offline first).
 - **Canonical URL** — `canonicalUrl(outPath)` in `layout.mjs`: `\` → `/`, then `index.html` →
   `SITE_URL`, a path ending in `/index.html` → `SITE_URL + <dir>/` (`deck/index.html` →
   `…/deck/`), anything else → `SITE_URL + outPath`. `<link rel="canonical">`, `og:url` and the
@@ -204,7 +220,7 @@ wireframes).
 - `layout.mjs` exports `SITE_URL` (`https://dataart.github.io/artisyn-log-hub/`), `REPO_URL`,
   `RELEASES_URL`, filled into `{{site:url}}`, `{{site:repo}}`, `{{site:releases}}`. Top nav: Home,
   Features, Get started, Configuration, Using Log Hub, Data & security, FAQ (`questions.html`;
-  renamed from "Questions" 2026-11-06 so it does not collide with Features' "Nine questions"),
+  renamed from "Questions" 2026-11-06 so it does not collide with Features' "Ten questions"),
   Deck, One-pager (`log-hub-onepager/index.html`, never marked current: the page has no site nav),
   GitHub ↗; a section link opens that section's first page. Page titles are
   `<title> — Artisyn Log Hub`, except a title that already starts with the site name, used as is
@@ -233,6 +249,7 @@ wireframes).
   | `trace-waterfall.png` (2026-11-06) | Session → OTEL → Traces, one turn's waterfall (the demo repository has no traces, so a Log Hub repository session with English skill names) | deck slide 13, Features I |
   | `live-view.png` (2026-11-06) | Top bar → Live: tree, tiles and "Tokens over time" (chart 2 / 7), paused; the user e-mail was replaced by "Developer A" and the team name by "Team A" in the DOM before the shot (as for `og-image.png`), the crop stops above a Cyrillic session title | deck slide 14, Features I |
   | `okf-kb-value.png`, `okf-kb-value-heuristic.png` (2026-11-06) | Repository → OKF, KB folder `docs/knowledgebase`: section A (verified) and section B (heuristic, check by hand), Log Hub repository (the demo repository has no KB). **Outdated until refreshed:** sections A / B no longer exist in the product since 2026-11-21 (see the note under this table) | deck slide 18, Features G |
+  | `secret-audit-travel.png`, `secret-audit-overview.png`, `secret-audit-mcp-card.png`, `secret-audit-jwt.png` (2026-12-08) | Repository → Secrets (one GitHub token's travel: curl → jira MCP server → a later git push; the Findings tiles and table), Session → Logs (the red MCP card) and the JWT Decode dialog — a demo repository `acme/payments-service` on the dev app with made-up keys only (seed script, not committed); the second person's e-mail was replaced by "Developer B" in the DOM; the same files with their own copies in `user-docs/images/secret-audit-*.png` (plus `-key-format`, `-team`) for the help page | deck slides 30–31, Features J |
   | `spend-budget.png` (2026-11-10) | Repository → Spend: the monthly budget card (bar, ticks, four tiles) and the daily chart with the budget-pace legend, Log Hub repository, 1100 px viewport; the slice table and costly-sessions list (which carry e-mails) were removed from the DOM before the shot | deck slide 11, Features → A, one-pager |
   | `nav-lenses.png` | one row of session tabs: the View select on Cost, its row and "More" open | Features → Navigation |
   | `nav-chart-tabs.png` | View: All tabs, Call Tree open as a session tab of its own | Features → Navigation |
@@ -370,17 +387,20 @@ Log Hub's own data (where it lives, outbound calls, who reads it, retention) —
 | 26 | Tools · author and admin | tool table + `tools-mcp.png` |
 | 27 | Divider · Part 7 of 8 · safety | deck map |
 | 28 | Safety · what the agent read and sent, and who could steer it | study line + "traceable afterwards" board |
-| 29 | Divider · Part 8 of 8 · trust | deck map |
-| 30 | Trust · Log Hub's own data stays on your host (outbound calls, post-turn analysis without tools) | seal board |
-| 31 | Trust · collected, visible to, kept for | seal board |
-| 32 | Closing — the hook's answer, links | — |
+| 29 | Safety · the secret audit as a story: "Nobody pasted a key. It still ended up in Jira." (2026-12-08) | timeline drawn in HTML + CSS (`.visual-slot.leak-story`, no image, no reveal fragments): four beats with clock times on a rail, the color going grey → amber → red (day 1 10:14 the prompt, "no key typed"; 10:15 `curl`, "in a command"; 10:17 MCP jira `add_comment`, "in Jira now"; day 2 09:05 `git push`, "back again"; values as `[SECRET]`), then a red bar "Nobody noticed. Log Hub did." with the masked key `ghp_…ep`, "3 places · 2 days" and a "Rotate it" stamp. The clock times are story beats, not dataset figures |
+| 30 | Safety · the same key in the app: every place it showed up (the Secrets tab and the session log, 2026-12-08) | `secret-audit-travel.png` over `secret-audit-mcp-card.png` (`.shot-stack`) |
+| 31 | Safety · who issued that token, does it still work (JWT decode, own key formats) | `secret-audit-jwt.png` |
+| 32 | Divider · Part 8 of 8 · trust | deck map |
+| 33 | Trust · Log Hub's own data stays on your host (four public GETs incl. the repository visibility check, post-turn analysis without tools) | seal board |
+| 34 | Trust · collected, visible to, kept for | seal board |
+| 35 | Closing — the hook's answer, links | — |
 
 **Home (v2).** Hero: the same hook (`h1` from the dataset), the harness claim in the lead with one
 attributed study figure, "right and useful" and "Log Hub answers the next questions", five
 dimension tiles (`.dimensions a.dimension` → Features C, A, I, I, E); the worked example (step 02
 gains KB and MCP lines, "What to do" a fourth action); the carousel; the harness anatomy strip
 (`section.anatomy`, nine elements → Features blocks); six cards (five dimensions + team scale).
-**Features** has nine blocks A–I ("Nine questions Log Hub answers"); block I is "Was it fast, and
+**Features** has ten blocks A–J ("Ten questions Log Hub answers"; J, the secret audit, added 2026-12-08 — Home's safety tile and card lead to it); block I is "Was it fast, and
 how far could it go alone?".
 
 **Study figures and sources.** A study figure on a slide or on Home is attributed in its own
@@ -435,7 +455,7 @@ script), hand-written `<head>`, built by the same standalone loop in `build-site
   eight groups, the screenshot and the links are never dropped.
 - **Entry links:** the top nav item "One-pager" after "Deck" (`layout.mjs`), the Home hero button,
   the fifth `closing-links` item on the deck's closing slide.
-- **Scenario:** `@S-SITE-01` step 20 (content, one screen at 1280 × 720, 360 px, no external
+- **Site check:** `@S-SITE-01` (`npm run test:site`) step 20 (content, one screen at 1280 × 720, 360 px, no external
   request, light print, one landscape PDF page at A4 and at Letter — `page.pdf()` plus a count of
   `/Type /Page` objects); steps 1, 3, 6–9 and 15–17 cover its links, dark mode, widths, sitemap
   entry, head tags and icons.

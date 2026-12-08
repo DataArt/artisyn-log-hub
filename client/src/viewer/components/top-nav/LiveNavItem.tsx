@@ -8,7 +8,8 @@
  * The modal lives in the lazily loaded repository-tabs chunk and mounts while `?live=` is set,
  * so a shared link opens it on any page that has the header.
  */
-import { lazy, Suspense, useRef } from 'react';
+import { Suspense, useRef } from 'react';
+import { lazyWithRetry } from '../../lib/lazy-retry';
 import { useQuery } from '@tanstack/react-query';
 import { SquareActivity } from 'lucide-react';
 import { fetchOtelLiveStatus } from '../../api';
@@ -33,7 +34,7 @@ import {
 } from '../../live/live.constants';
 import { useLiveUrlState } from '../../live/useLiveUrlState';
 
-const LiveModal = lazy(() =>
+const LiveModal = lazyWithRetry(() =>
   import('../../pages/repository/repository-tabs-lazy-group').then((m) => ({
     default: m.LiveModal,
   })),

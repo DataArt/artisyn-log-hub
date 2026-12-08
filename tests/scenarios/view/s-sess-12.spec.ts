@@ -1,6 +1,6 @@
 // S-SESS-12. Raw Logs are for the owner only; the API answers 403 to anyone else
 // (docs/qaa-overview/scenarios/03-session-view-reports-golden.md §S-SESS-12; no mode in the design
-// → A and C, DD SC4).
+// → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Data: GS-01 uploaded by its owner U1 through POST /api/v2/logs (DD SC3). Team T is `restricted`
 // (the default) and owned by TO, who adds the repository URL; U1 is a member (acknowledged by
@@ -47,7 +47,7 @@ async function rowTypes(page: Page): Promise<string[]> {
   return (await rawLogRows(page).locator('td:nth-child(2)').allInnerTexts()).map((t) => t.trim());
 }
 
-test('@S-SESS-12 Raw Logs only for the owner; anyone else gets 403 @mode-a @mode-c', async ({ api, db, users, page, browser, stand }) => {
+test('@S-SESS-12 Raw Logs only for the owner; anyone else gets 403 @mode-a', async ({ api, db, users, page, browser, stand }) => {
   test.setTimeout(180_000);
   const E = loadExpected('gs-01').roots[0];
   const u1 = await users.user('user', { label: 'ss12-owner' });

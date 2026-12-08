@@ -36,7 +36,6 @@ import { test, expect } from '../fixtures';
 import {
   claudeProjectDir,
   copyToolDir,
-  freeLoopbackPort,
   isRecord,
   makeFakeGitRepo,
   makeFakeHome,
@@ -55,12 +54,15 @@ import {
   killWindowsProcessesMatching,
   windowsProcessesMatching,
   QUIET_HOOK_CONFIG,
+  HOOK_SPAWN_SLACK_MS,
   type FakeLogHub,
   type HookConfig,
   type TempDirs,
 } from '../helpers/hook-process';
 
 const KEY = 'k-hook04-secret-key';
+/** A closed server: nothing listens on loopback port 1, so every connect gets ECONNREFUSED. */
+const CLOSED_SERVER_URL = 'http://127.0.0.1:1';
 const OK = { status: 201, body: '{"warnings":[]}' };
 
 interface Project {
@@ -122,7 +124,11 @@ async function waitFor(check: () => boolean, timeoutMs: number): Promise<boolean
   return check();
 }
 
-test('@S-HOOK-04 the hook never blocks Claude: server down, hanging, 500 or 401 @mode-a', async () => {
+// @serial: like S-HOOK-01 it spawns many hook processes, which slow the 6-worker pass (tried in
+// parallel 2026-12-08: the suite went red on load). Every wall-clock upper bound here measures a
+// process spawn from outside and carries HOOK_SPAWN_SLACK_MS; the hook logic itself stays pinned by
+// its own bound (the timeout lower bounds and the hook-log lines).
+test('@S-HOOK-04 the hook never blocks Claude: server down, hanging, 500 or 401 @mode-a @serial', async () => {
   test.setTimeout(240_000);
   const dirs = tempDirs();
   const hubs: FakeLogHub[] = [];
@@ -135,12 +141,15 @@ test('@S-HOOK-04 the hook never blocks Claude: server down, hanging, 500 or 401 
     const toolDir = copyToolDir(dirs);
 
     await test.step('1. server closed: Stop exits 0 in < 3 s after one ECONNREFUSED request and an «aborted: server unreachable» line; files untouched; hook-status arrives on the next good run', async () => {
-      const port = await freeLoopbackPort();
-      const p = project(dirs, `http://127.0.0.1:${port}`);
+      // Port 1 is never listened on: a closed server that no parallel worker can grab in between
+      // (a released free port could be).
+      const p = project(dirs, CLOSED_SERVER_URL);
       const before = fs.readdirSync(p.telemetry).map((n) => [n, fs.readFileSync(path.join(p.telemetry, n), 'utf8')]);
       const res = await stop(toolDir, p);
       expect(res.code, res.stderr).toBe(0);
-      expect(res.elapsedMs).toBeLessThan(3000);
+      // One refused connect is instant; the slack covers the process start-up. «One request, not
+      // one per file» is pinned by the log lines below.
+      expect(res.elapsedMs).toBeLessThan(1000 + HOOK_SPAWN_SLACK_MS);
       const log = readHookLog(p.repo, 'send-logs-hook.js');
       // DD-13 (hook 3.0.0): the first unreachable result ends the run — one request, not one per
       // file — and the files left over are named in an `aborted:` line (backlog a, b and cur artisyn).
@@ -167,9 +176,9 @@ test('@S-HOOK-04 the hook never blocks Claude: server down, hanging, 500 or 401 
       expect(res.code, res.stderr).toBe(0);
       expect(silent.requests).toHaveLength(3);
       expect(res.elapsedMs).toBeGreaterThanOrEqual(1500);
-      // 3 s of process-spawn slack on top of the three timeouts: on a loaded Windows box the
-      // spawn alone has been measured past 2 s; the request count above already pins «3, not 4».
-      expect(res.elapsedMs).toBeLessThan(3 * 1500 + 3000);
+      // Process-spawn slack on top of the three timeouts; the request count above already pins
+      // «3, not 4».
+      expect(res.elapsedMs).toBeLessThan(3 * 1500 + HOOK_SPAWN_SLACK_MS);
       const log = readHookLog(p.repo, 'send-logs-hook.js');
       expect(log.filter((l) => /\[fail\] artisyn\/\w+\.jsonl: timeout after 1500ms/.test(l))).toHaveLength(3);
       const timeouts = readRecommendations(p.repo).filter((r) => r.rule === 'timeout-on-upload');
@@ -256,7 +265,9 @@ test('@S-HOOK-04 the hook never blocks Claude: server down, hanging, 500 or 401 
 
     await test.step('7. prompt hook returns fast and starts the background upload once; a second prompt within 60 s is throttled; off means off', async () => {
       const slow = await hub(() => 'hang');
-      const p = project(dirs, slow.url, { sendLogsOnPromptEnabled: true, sendLogsOnPromptTimeoutMs: 6000 });
+      // The upload hangs until its watchdog; the watchdog is set well past the prompt hook's bound
+      // (2 s of logic + the spawn slack), so a prompt hook that waited would blow through it.
+      const p = project(dirs, slow.url, { sendLogsOnPromptEnabled: true, sendLogsOnPromptTimeoutMs: 12_000 });
       const prompt = () =>
         runScript(
           toolDir,
@@ -266,10 +277,9 @@ test('@S-HOOK-04 the hook never blocks Claude: server down, hanging, 500 or 401 
         );
       const first = await prompt();
       expect(first.code, first.stderr).toBe(0);
-      // The upload hangs until its 6000 ms watchdog, so anything under 4500 ms proves the prompt
-      // hook did not wait for it. The margin covers a slow process spawn on a loaded machine:
-      // during the full mode-A run the spawn alone has been measured at ~2.7 s (see step 2).
-      expect(first.elapsedMs, 'the prompt hook never waits for the upload').toBeLessThan(4500);
+      // The upload hangs until its 12 000 ms watchdog, so anything under 2 s + the spawn slack
+      // (7 s) proves the prompt hook did not wait for it.
+      expect(first.elapsedMs, 'the prompt hook never waits for the upload').toBeLessThan(2000 + HOOK_SPAWN_SLACK_MS);
       expect(await waitFor(() => slow.requests.length > 0, 8000), 'background prompt-upload-hook reached the server').toBe(true);
 
       const second = await prompt();
@@ -285,6 +295,9 @@ test('@S-HOOK-04 the hook never blocks Claude: server down, hanging, 500 or 401 
         { home: off.home },
       );
       expect(res.code).toBe(0);
+      // Negative window: a background prompt-upload-hook would be spawned before the hook exits
+      // and reach the hub within one detached-process start; no interval applies, so a 2 s
+      // margin sized by the loaded-machine spawn time measured in step 2.
       await new Promise((resolve) => setTimeout(resolve, 2000));
       // Prompt upload off sends nothing; the only request allowed is the separate, throttled
       // tool-wrap config refresh (`toolWrap` is on by default), which is not an upload.
@@ -298,9 +311,9 @@ test('@S-HOOK-04 the hook never blocks Claude: server down, hanging, 500 or 401 
       const watchdog = await runPromptUpload(toolDir, { cwd: hung.repo, sessionId: 'cur' }, { home: hung.home });
       expect(watchdog.code, 'the only allowed non-zero exit').toBe(1);
       expect(watchdog.elapsedMs).toBeGreaterThanOrEqual(2900);
-      expect(watchdog.elapsedMs).toBeLessThan(8000);
+      expect(watchdog.elapsedMs).toBeLessThan(3000 + HOOK_SPAWN_SLACK_MS);
 
-      const closed = project(dirs, `http://127.0.0.1:${await freeLoopbackPort()}`);
+      const closed = project(dirs, CLOSED_SERVER_URL);
       const down = await runPromptUpload(toolDir, { cwd: closed.repo, sessionId: 'cur' }, { home: closed.home });
       expect(down.code).toBe(0);
       expect(readHookLog(closed.repo, 'prompt-upload-hook.js').join('\n')).toMatch(/\[fail\] artisyn\/cur\.jsonl: network error: .*ECONNREFUSED/);
@@ -342,7 +355,7 @@ test('@S-HOOK-04 the hook never blocks Claude: server down, hanging, 500 or 401 
     });
 
     await test.step('10. a hook-service session skips the post-turn worker; a broken, hanging, noisy or missing claude never throws', async () => {
-      const p = project(dirs, 'http://127.0.0.1:1');
+      const p = project(dirs, CLOSED_SERVER_URL);
       const transcript = path.join(claudeProjectDir(p.home, p.repo), 'cur.jsonl');
       fs.writeFileSync(transcript, '{"type":"user","sessionId":"cur"}\n');
       const res = await runScript(
@@ -352,7 +365,7 @@ test('@S-HOOK-04 the hook never blocks Claude: server down, hanging, 500 or 401 
         { home: p.home, env: { ARTISYN_HOOK_SERVICE: 'guardrail' } },
       );
       expect(res.code).toBe(0);
-      expect(res.elapsedMs).toBeLessThan(3000);
+      expect(res.elapsedMs).toBeLessThan(1000 + HOOK_SPAWN_SLACK_MS);
       expect(readHookLog(p.repo, 'post-turn-analysis-hook.js').at(-1)).toMatch(
         /exit: this session is a 'guardrail' hook-service LLM call, not a user turn/,
       );
@@ -388,6 +401,7 @@ test('@S-HOOK-04 the hook never blocks Claude: server down, hanging, 500 or 401 
 
     await test.step('11. two Stops at once on one project: one uploads, the other leaves on the lock; no file twice', async () => {
       const slowOk = await hub(async () => {
+        // Simulated server latency (not a wait): the first upload holds the lock for 2.5 s.
         await new Promise((resolve) => setTimeout(resolve, 2500));
         return OK;
       });
@@ -409,14 +423,14 @@ test('@S-HOOK-04 the hook never blocks Claude: server down, hanging, 500 or 401 
 // [win] step of S-HOOK-04 («после таймаута нет зависших cmd.exe/node»), kept as its own test so the
 // known product bug it found is pinned with test.fail() instead of turning the whole scenario red.
 //
-// KNOWN BUG (task Notes, 2026-10-15): process-marker.js#killProcessTree calls child.kill() first,
+// KNOWN BUG (GitHub issue #211, found 2026-10-15): process-marker.js#killProcessTree calls child.kill() first,
 // which on Windows kills only the `cmd.exe` wrapper that `shell: true` puts in front of
 // `claude.cmd`; the following `taskkill /PID <wrapper> /T /F` then finds no process and the real
 // `claude` grandchild keeps running after the timeout. When the hook is fixed this test starts
 // passing, test.fail() turns that into a failure, and the annotation has to go.
 test('@S-HOOK-04 [win] a timed-out claude call leaves no cmd.exe or node behind @mode-a', async () => {
   test.skip(process.platform !== 'win32', '[win] killProcessTree exists for cmd.exe wrappers only');
-  test.fail(true, 'KNOWN BUG: killProcessTree kills the cmd.exe wrapper before taskkill /T can walk its tree');
+  test.fail(true, 'KNOWN BUG (#211): killProcessTree kills the cmd.exe wrapper before taskkill /T can walk its tree');
   test.setTimeout(60_000);
   const dirs = tempDirs();
   const hang = writeFakeClaude(dirs, 'hang');
@@ -426,6 +440,8 @@ test('@S-HOOK-04 [win] a timed-out claude call leaves no cmd.exe or node behind 
     const driverDir = writeLlmDriver(dirs, toolDir);
     const driven = await runScript(driverDir, 'driver.js', { cwd: driverDir }, { argv: [JSON.stringify({ hang: hang.bin })] });
     expect(driven.code, driven.stderr).toBe(0);
+    // Negative window: taskkill has already returned; no interval applies, so a 0.5 s margin for
+    // Windows to drop the killed processes from the process list.
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(windowsProcessesMatching(marker), `processes left from ${hang.dir}`).toEqual([]);
   } finally {

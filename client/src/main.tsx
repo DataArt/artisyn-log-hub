@@ -10,7 +10,8 @@ import {
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import { createRoot } from 'react-dom/client';
-import { lazy, Suspense, useEffect, useState, type ReactElement } from 'react';
+import { Suspense, useEffect, useState, type ReactElement } from 'react';
+import { lazyWithRetry } from './viewer/lib/lazy-retry';
 import {
   fetchMe,
   ApiError,
@@ -35,62 +36,62 @@ import { LazyFallback } from './viewer/components/LazyFallback';
 import { RepositoryView } from './viewer/pages/repository/RepositoryView';
 import { Button } from './viewer/ui/button';
 
-const LoginPage = lazy(() =>
+const LoginPage = lazyWithRetry(() =>
   import('./viewer/pages/auth-lazy-group').then((m) => ({
     default: m.LoginPage,
   })),
 );
-const SignupPage = lazy(() =>
+const SignupPage = lazyWithRetry(() =>
   import('./viewer/pages/auth-lazy-group').then((m) => ({
     default: m.SignupPage,
   })),
 );
-const ForgotPasswordPage = lazy(() =>
+const ForgotPasswordPage = lazyWithRetry(() =>
   import('./viewer/pages/auth-lazy-group').then((m) => ({
     default: m.ForgotPasswordPage,
   })),
 );
-const ResetPasswordPage = lazy(() =>
+const ResetPasswordPage = lazyWithRetry(() =>
   import('./viewer/pages/auth-lazy-group').then((m) => ({
     default: m.ResetPasswordPage,
   })),
 );
-const ConfirmEmailPage = lazy(() =>
+const ConfirmEmailPage = lazyWithRetry(() =>
   import('./viewer/pages/auth-lazy-group').then((m) => ({
     default: m.ConfirmEmailPage,
   })),
 );
-const MainPage = lazy(() =>
+const MainPage = lazyWithRetry(() =>
   import('./viewer/pages/workspace-lazy-group').then((m) => ({
     default: m.MainPage,
   })),
 );
-const TeamsPage = lazy(() =>
+const TeamsPage = lazyWithRetry(() =>
   import('./viewer/pages/workspace-lazy-group').then((m) => ({
     default: m.TeamsPage,
   })),
 );
-const TeamDetailPage = lazy(() =>
+const TeamDetailPage = lazyWithRetry(() =>
   import('./viewer/pages/workspace-lazy-group').then((m) => ({
     default: m.TeamDetailPage,
   })),
 );
-const ApiKeysPage = lazy(() =>
+const ApiKeysPage = lazyWithRetry(() =>
   import('./viewer/pages/workspace-lazy-group').then((m) => ({
     default: m.ApiKeysPage,
   })),
 );
-const MapPage = lazy(() =>
+const MapPage = lazyWithRetry(() =>
   import('./viewer/pages/workspace-lazy-group').then((m) => ({
     default: m.MapPage,
   })),
 );
-const HookStatePage = lazy(() =>
+const HookStatePage = lazyWithRetry(() =>
   import('./viewer/pages/workspace-lazy-group').then((m) => ({
     default: m.HookStatePage,
   })),
 );
-const AdminPage = lazy(() =>
+const AdminPage = lazyWithRetry(() =>
   import('./viewer/pages/admin/AdminPage').then((m) => ({
     default: m.AdminPage,
   })),

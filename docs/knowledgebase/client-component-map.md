@@ -165,6 +165,7 @@ pages; a page-only helper stays next to its page.
 | `settings.ts` | Other `VITE_*` settings (poll interval) |
 | `chart-colors.ts`, `cache-ratio-ui.ts`, `change-surface-ui.ts` | Shared chart colours and band legends |
 | `semver.ts`, `release-versions.ts` | Version comparison for the Claude Code version checks — [`claude-version-check.md`](claude-version-check.md) |
+| `lazy-retry.ts` | `lazyWithRetry`, the only way to code-split a component: a chunk load that fails on the network (`net::ERR_NETWORK_CHANGED`, a dropped request) is retried twice, then the page reloads once per minute at most — never plain `React.lazy` |
 | `bash-view/` | Loader of the tree-sitter Bash parser (logic is `packages/bash-view`) |
 | `okf/`, `tools/` | Display formats of the OKF tabs (`okf-format.ts`: ≈ tokens, ≈ $, spend, KB share — rules in [`algorithms/okf-usage-counting.md`](algorithms/okf-usage-counting.md)); string truncation |
 
@@ -180,6 +181,7 @@ pages; a page-only helper stays next to its page.
 | Which section a tool call shows in, or its ok / error status | `session-log/tool-calls.ts`, `session-log/tool-outcome.ts` |
 | A popup or tooltip position | `components/ViewportPopover.tsx` |
 | A route path or route access | `app-routes.ts`, then `main.tsx` |
+| A lazily loaded page, tab or modal | `viewer/lib/lazy-retry.ts` (`lazyWithRetry`, not `React.lazy`) |
 | A link to a route | `hooks/useHashRoute.ts` (`routes.*`) |
 | An API call | `viewer/api.ts`, types in `models/` |
 | Cost math | `viewer/lib/format.ts` → `packages/pricing` (never a second rate table) |

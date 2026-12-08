@@ -1,6 +1,6 @@
 // S-SESS-09. Change surface of a Windows session: a scattered change, a file outside the repository,
 // three warnings (docs/qaa-overview/scenarios/03-session-view-reports-golden.md §S-SESS-09; no mode
-// in the design → A and C, DD SC4).
+// in the design → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Data: GS-08 (repo root `C:\work\acme-shop`; eight Edit/Write calls, `web/Cart.tsx` logged twice —
 // once as `C:\…\web\Cart.tsx`, once as `c:/…/web/Cart.tsx` — and one Write to
@@ -138,7 +138,7 @@ interface Edit {
   outsideRepo?: boolean;
 }
 
-test('@S-SESS-09 Windows change surface: scattered change, a file outside the repo, three warnings @mode-a @mode-c', async ({
+test('@S-SESS-09 Windows change surface: scattered change, a file outside the repo, three warnings @mode-a', async ({
   api,
   db,
   users,

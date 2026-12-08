@@ -11,7 +11,7 @@
  *  - reads use the UI routes with the user's cookie: repository facts, session snapshot / delta,
  *    team facts.
  */
-import { expect, type APIRequestContext, type APIResponse } from '@playwright/test';
+import { expect, type APIRequestContext, type APIResponse, type Page } from '@playwright/test';
 import type { Pool } from 'pg';
 import type { ScenarioUser } from '../fixtures';
 import { chunkBody, transcriptBodies, type OtelLine, type TranscriptSpec } from '../fixtures/otel/otel-lines';
@@ -138,6 +138,69 @@ export async function waitForOtelProjected(db: Pool, sessionId: string, timeoutM
       { timeout: timeoutMs, message: `OTEL projection of ${sessionId}` },
     )
     .toBe('0/0/0');
+}
+
+/** The requests of one client poll route a page sends: how many were sent, and how many are open. */
+export interface PollRequests {
+  count(): number;
+  urls: string[];
+  /** Sent and not yet answered (finished or failed, an abort included). */
+  inFlight(): number;
+}
+
+/** Watches the requests of `page` whose URL `match`es — one client poll route. */
+export function watchPollRequests(page: Page, match: (url: URL) => boolean): PollRequests {
+  const urls: string[] = [];
+  let done = 0;
+  const ours = (u: string) => match(new URL(u));
+  page.on('request', (r) => {
+    if (ours(r.url())) urls.push(r.url());
+  });
+  const settle = (r: { url(): string }) => {
+    if (ours(r.url())) done++;
+  };
+  page.on('requestfinished', settle);
+  page.on('requestfailed', settle);
+  return { count: () => urls.length, urls, inFlight: () => urls.length - done };
+}
+
+/** `Date.now()` inside the page: its `page.clock`, which runs with real time and every `runFor`. */
+export async function pageNow(page: Page): Promise<number> {
+  return page.evaluate(() => Date.now());
+}
+
+/**
+ * Runs the page clock (`page.clock`, installed before the polling view mounted) through one poll
+ * interval, so the client's poll timer fires once — instead of waiting `intervalMs` of real time.
+ * `useOtelLivePoll` skips a tick while a request is in flight, and a request sent before the
+ * caller's write does not carry it, so the open request is let finish first (its answer merged:
+ * one page task after it arrived), and a tick that still met it — no new request — is followed by
+ * one more interval. Returns once a poll sent after the write is on its way.
+ */
+export async function advancePoll(page: Page, polls: PollRequests, intervalMs: number): Promise<void> {
+  await expect.poll(() => polls.inFlight(), { message: 'the poll in flight answered', timeout: 10_000 }).toBe(0);
+  // One page task for the answer to merge. A MessageChannel task, not `setTimeout(0)`: the
+  // installed clock fakes timers, and a paused clock (`pauseAt`) would never fire it.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const ch = new MessageChannel();
+        ch.port1.onmessage = () => resolve();
+        ch.port2.postMessage(null);
+      }),
+  );
+  const sent = polls.count();
+  for (let tick = 0; tick < 3; tick++) {
+    await page.clock.runFor(intervalMs);
+    const polled = await expect
+      // Generous on purpose: running the clock again before a slow (loaded) page sent its poll
+      // would fire a second poll, which e.g. clears S-OTEL-02's one-poll «ticked» flash.
+      .poll(() => polls.count(), { timeout: 5_000 })
+      .toBeGreaterThan(sent)
+      .then(() => true, () => false);
+    if (polled) return;
+  }
+  throw new Error(`no poll request after 3 page-clock intervals of ${intervalMs} ms`);
 }
 
 /**

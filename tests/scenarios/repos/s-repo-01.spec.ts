@@ -1,6 +1,5 @@
 // S-REPO-01. One project uploaded with different remote URLs is one repository
-// (docs/qaa-overview/scenarios/02-repos-sessions.md §S-REPO-01; no mode in the design → A and C,
-// DD SC4).
+// (docs/qaa-overview/scenarios/02-repos-sessions.md §S-REPO-01; no mode in the design → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Uploads go through POST /api/v2/logs (impl-plan DD SC3). Hosts are neutral (`*.arrakis.test`,
 // DD 2) instead of the design's github.com; the rules under test do not depend on the host.
@@ -28,7 +27,7 @@ interface RepoRow {
   repoUrl: string;
 }
 
-test('@S-REPO-01 one project with different remote URLs is one repository @mode-a @mode-c', async ({ api, db, users }) => {
+test('@S-REPO-01 one project with different remote URLs is one repository @mode-a', async ({ api, db, users }) => {
   test.setTimeout(120_000);
   const run = randomBytes(4).toString('hex');
   const user = await users.user('user', { label: 'repo01' });

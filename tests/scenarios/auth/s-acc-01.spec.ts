@@ -1,15 +1,14 @@
 // S-ACC-01. Someone else's personal repository is closed — to an admin too, since the admin role
 // grants no data access (2026-10-21-private-repo-visibility) — and the route guards do not depend
 // on the kind of credential (docs/qaa-overview/scenarios/01-auth-access-admin.md §S-ACC-01; any
-// mode → A and C, DD SC4).
+// mode → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Uploads go through POST /api/v2/logs (impl-plan DD SC3); the anonymous and cookie checks of the
-// design's `POST /api/v1/logs` are made on /api/v2/logs (v1 answers 404, see S-INGEST-01).
+// design's `POST /api/v1/logs` are made on /api/v2/logs (v1 answers 404, see S-COMPAT-01).
+// The security headers are S-PLAT-01's job (this scenario's copy was removed by the scenario
+// audit 2026-12-08).
 //
 // Code facts that differ from the design text:
-//   - the security headers the server sets itself are `X-Frame-Options: DENY` and
-//     `Content-Security-Policy: frame-ancestors 'none'` (main.ts); they are checked on 200, 401
-//     and 404;
 //   - a `userId` in the body of `PUT /user-settings/:name` is stripped by the global
 //     ValidationPipe (`whitelist: true`), so the write lands on the caller's own row.
 //
@@ -25,7 +24,7 @@ import { ownRepoId, postSessionLog, uploadPromptSession } from '../helpers/promp
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-test('@S-ACC-01 a foreign personal repo is closed; guards do not mix credentials @mode-a @mode-c', async ({
+test('@S-ACC-01 a foreign personal repo is closed; guards do not mix credentials @mode-a', async ({
   api,
   db,
   users,
@@ -142,18 +141,5 @@ test('@S-ACC-01 a foreign personal repo is closed; guards do not mix credentials
     expect(await unknown.json()).toEqual({ applied: false });
     expect((await attribution(k1.key, target)).status()).toBe(200);
     expect((await advisor(k1.key, target)).status()).toBe(200);
-  });
-
-  await test.step('security headers are set on 200, 401 and 404 alike', async () => {
-    const responses = [
-      await owner.api.get(base),
-      await api.get('/api/v1/repositories'),
-      await owner.api.get('/api/v1/repositories/2147483647'),
-    ];
-    expect(responses.map((r) => r.status())).toEqual([200, 401, 404]);
-    for (const res of responses) {
-      expect(res.headers()['x-frame-options']).toBe('DENY');
-      expect(res.headers()['content-security-policy']).toContain("frame-ancestors 'none'");
-    }
   });
 });

@@ -253,7 +253,10 @@ see [hook-installation.md](hook-installation.md) § "Foreign collector"), the re
   receiver itself (`parseForwardConfig`).
 - Queue cap `FORWARD_QUEUE_MAX_REQUESTS` (1000) or `FORWARD_QUEUE_MAX_BYTES` (32 MiB) per signal.
   429, 5xx and network errors retry with `forwardBackoffMs` = `min(1000·2^(attempt−1), 60000)`, at
-  most `FORWARD_MAX_ATTEMPTS` (6); other 4xx are dropped.
+  most `FORWARD_MAX_ATTEMPTS` (6); other 4xx are dropped. For tests and diagnostics only (hook
+  3.7.0), the env var `ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS` (an integer 20…60000, read once at
+  receiver start; anything else is ignored) replaces the 1000 ms first step — the 60 s cap and the
+  6-attempt limit stay. It is inherited by a hook-launched receiver; no config file sets it.
 - Log line `forward signal=… status=… queued=… dropped=…` — never header values — and an idle-exit
   summary.
 - `session-status.forward` (`forwardHealth`): `off` when the mode is not `proxy`; `degraded` after

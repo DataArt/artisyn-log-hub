@@ -1,6 +1,6 @@
 // S-INGEST-03. Hostile and huge bodies: empty, malformed, NUL bytes, gzip in four shapes, size limit
 // (docs/qaa-overview/scenarios/04-ingest-hook-installer-platform.md §S-INGEST-03; layer API, no mode
-// in the design → A and C, DD SC4). The stand runs with LOGS_MAX_BODY_MB=2 (DD C2), the design's
+// in the design → mode A only — the auth mode does not matter here, scenario audit 2026-12-08). The stand runs with LOGS_MAX_BODY_MB=2 (DD C2), the design's
 // ENV-B setting.
 //
 // Only v2 (impl-plan DD SC3). The design runs steps 1–2 on both /api/v1/logs and /api/v2/logs; v1
@@ -52,7 +52,7 @@ function paddedBody(bytes: number, lineBytes = 4096): string {
   return ndjson(lines);
 }
 
-test('@S-INGEST-03 hostile and huge bodies: empty, malformed, NUL, four gzip shapes, size limit @mode-a @mode-c', async ({
+test('@S-INGEST-03 hostile and huge bodies: empty, malformed, NUL, four gzip shapes, size limit @mode-a @serial', async ({
   api,
   db,
   users,

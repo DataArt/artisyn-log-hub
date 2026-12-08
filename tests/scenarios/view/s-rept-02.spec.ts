@@ -1,6 +1,6 @@
 // S-REPT-02. Cache Read Ratio: a ratio of sums, the «root / with descendants» pair, causes, threshold
 // (docs/qaa-overview/scenarios/03-session-view-reports-golden.md §S-REPT-02; no mode in the design
-// → A and C, DD SC4).
+// → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Data: all of REPO-GOLD (ten roots, five sub-agents) in one repository, uploaded through
 // POST /api/v2/logs (DD SC3). Totals from tests/golden/repo-gold.expected.json (DD D3): root ratio
@@ -62,7 +62,7 @@ const BILLING = 'feature/billing';
 const write = (t: GoldenTokens) => t.cacheWrite5m + t.cacheWrite1h;
 const int = (n: number) => n.toLocaleString('en-US');
 
-test('@S-REPT-02 cache read ratio: ratio of sums, root / with descendants, causes, threshold @mode-a @mode-c', async ({
+test('@S-REPT-02 cache read ratio: ratio of sums, root / with descendants, causes, threshold @mode-a', async ({
   api,
   db,
   users,

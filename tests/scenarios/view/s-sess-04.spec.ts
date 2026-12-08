@@ -1,6 +1,6 @@
 // S-SESS-04. A delegator with sub-agents three levels deep: nesting and the cost of the tree
 // (docs/qaa-overview/scenarios/03-session-view-reports-golden.md §S-SESS-04; no mode in the design
-// → A and C, DD SC4).
+// → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Data: GS-02 — root (sonnet-4-6) → A (haiku) → B (haiku, the grandchild) and root → D (opus-5),
 // uploaded the way the hook sends it: the root logs, then each sub-agent as `claude-subagent` with
@@ -55,7 +55,7 @@ interface LogsResponse {
   subagentStats: Record<string, unknown>;
 }
 
-test('@S-SESS-04 delegator three levels deep: nesting and the cost of the tree @mode-a @mode-c', async ({
+test('@S-SESS-04 delegator three levels deep: nesting and the cost of the tree @mode-a', async ({
   api,
   db,
   users,
@@ -208,9 +208,8 @@ test('@S-SESS-04 delegator three levels deep: nesting and the cost of the tree @
     await expect(page.getByTestId('session-usage-tab')).toContainText(`${total} tool calls`);
   });
 
-  await test.step('9. the session list has one row for the tree — none for A, B or D', async () => {
-    await expect(page.getByTestId('session-item')).toHaveCount(1);
-  });
+  // Step 9 (one session-list row for the tree) was removed by the scenario audit 2026-12-08: step 3
+  // already proves one root row and none for A, B or D.
 
   await test.step('10. a lens switch writes lens= and the lens default tab: Harness → System context', async () => {
     await selectLens(page, 'harness');

@@ -32,7 +32,9 @@ interface Invitation {
   status: string;
 }
 
-test('@S-AUTH-09 deleting one’s own account removes everything of theirs and nothing else @mode-b @mode-c', async ({
+// @serial: step 7 demotes every other admin of the stand for a moment (restored in finally), which
+// would break parallel tests that act as admin — and a parallel admin promotion would break it.
+test('@S-AUTH-09 deleting one’s own account removes everything of theirs and nothing else @mode-b @mode-c @serial', async ({
   stand,
   api,
   db,

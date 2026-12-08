@@ -307,7 +307,7 @@ test('@S-HOOK-10 offline laptop: sessions queue without a network, survive a pow
               xRecommendations: (await recommendations(X)).filter((r) => r === 'upload-jobs-failed'),
             };
           },
-          { timeout: RECOVERY_WAIT_MS, intervals: [2000] },
+          { timeout: RECOVERY_WAIT_MS, intervals: [500] },
         )
         .toEqual({ missing: [], queue: [], failed: [], xRecommendations: [] });
     });
@@ -324,14 +324,19 @@ test('@S-HOOK-10 offline laptop: sessions queue without a network, survive a pow
       await laptop!.kill();
       await laptop!.start();
       await laptop!.connect();
-      // A real boot takes longer than the heartbeat window: wait until the dead receiver's
-      // heartbeat is stale, so the next hook run sees no live uploader.
-      await expect
-        .poll(async () => {
-          const state = await laptop!.uploadState();
-          return state.heartbeat === null || state.now - Number(state.heartbeat.ts) > HEARTBEAT_STALE_MS;
-        }, { timeout: 60_000, intervals: [1000] })
-        .toBe(true);
+      // A real boot takes longer than the heartbeat window. Model that instead of waiting it out:
+      // age the dead receiver's heartbeat.json past HEARTBEAT_STALE_MS (on the container's clock),
+      // so the next hook run sees no live uploader.
+      const heartbeatPath = `${LAPTOP_HOME}/.artisyn/upload/heartbeat.json`;
+      const raw = await laptop!.get(heartbeatPath);
+      if (raw !== null) {
+        const parsed: unknown = JSON.parse(raw);
+        if (!isRecord(parsed)) throw new Error(`heartbeat.json is not an object: ${raw}`);
+        const { now } = await laptop!.uploadState();
+        await laptop!.put(heartbeatPath, JSON.stringify({ ...parsed, ts: now - HEARTBEAT_STALE_MS - 5_000 }));
+      }
+      const state = await laptop!.uploadState();
+      expect(state.heartbeat === null || state.now - Number(state.heartbeat.ts) > HEARTBEAT_STALE_MS, 'the dead receiver’s heartbeat is stale').toBe(true);
     });
 
     await test.step('variant B — the first turn after power-on is in repo X itself: its Stop uploads in-process (X4, X5 at once) and respawns the receiver, which drains Y2 and the rest within 120 s', async () => {
@@ -361,7 +366,7 @@ test('@S-HOOK-10 offline laptop: sessions queue without a network, survive a pow
             const state = await laptop!.uploadState();
             return { missing, queue: state.queue.map((q) => q.name), failed: state.failed.map((f) => f.name) };
           },
-          { timeout: RECOVERY_WAIT_MS, intervals: [2000] },
+          { timeout: RECOVERY_WAIT_MS, intervals: [500] },
         )
         .toEqual({ missing: [], queue: [], failed: [] });
     });

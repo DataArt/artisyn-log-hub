@@ -47,7 +47,7 @@
 //     (`otel-format.ts`), so a total of 0.036 USD prints `$0.04`;
 //   - Claude Code exports a span when it ends, so a running turn is «turn 1 in progress — root span
 //     not received yet» (its `interaction` root arrives last), not an open root span.
-import type { Page, Request } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { randomBytes } from 'crypto';
 import { test, expect, type ScenarioUser } from '../fixtures';
 import {
@@ -67,10 +67,13 @@ import {
   type OtelLine,
   type TranscriptSpec,
 } from '../fixtures/otel/otel-lines';
+import { OTEL_SESSION_POLL_MS } from '../../../client/src/viewer/pages/repository/otel/otel.constants';
 import { createApiKey } from '../helpers/api-key';
 import {
+  advancePoll,
   lastDays,
   otelUsd,
+  pageNow,
   repoFacts,
   repoFactsStatus,
   resetOtelProjection,
@@ -82,7 +85,9 @@ import {
   uploadOtelChunk,
   uploadTranscript,
   waitForOtelProjected,
+  watchPollRequests,
   type OtelSpanRow,
+  type PollRequests,
   type RepoFacts,
 } from '../helpers/otel';
 import { ownRepoId } from '../helpers/prompt-session';
@@ -184,13 +189,9 @@ function spanShape(spans: OtelSpanRow[], tag: string) {
 }
 
 /** Counts the session-route requests a page sends (`…/sessions/<sid>/otel?…`). */
-function countOtelPolls(page: Page, sessionId: string): { count(): number; urls: string[] } {
-  const urls: string[] = [];
+function countOtelPolls(page: Page, sessionId: string): PollRequests {
   const needle = `/sessions/${encodeURIComponent(sessionId)}/otel?`;
-  page.on('request', (r: Request) => {
-    if (r.url().includes(needle)) urls.push(r.url());
-  });
-  return { count: () => urls.length, urls };
+  return watchPollRequests(page, (u) => u.href.includes(needle));
 }
 
 /** Pretends the page went to the background / came back (`document.visibilityState`). */
@@ -1065,6 +1066,9 @@ test('@S-OTEL-01 live session tab: realtime batches, highlight, delta polls, pau
 
   const polls = countOtelPolls(page, live);
   await test.step('AC-26. the open tab: «Realtime data» badge, the unconfirmed notice, dotted unconfirmed rows; the running turn has no root yet', async () => {
+    // The tab's poll windows (AC-6, AC-17, AC-25) run on the page clock: installed before the tab
+    // mounts, so its poll timer is a fake one that `runFor` fires; time still runs on its own.
+    await page.clock.install();
     await openSession(page, owner, repoId, live, { tab: 'otel' });
     const tab = page.getByTestId('session-otel-tab');
     await expect(tab.getByTestId('otel-realtime-badge')).toBeVisible();
@@ -1085,10 +1089,13 @@ test('@S-OTEL-01 live session tab: realtime batches, highlight, delta polls, pau
     const toggle = page.getByTestId('otel-waterfall-row').filter({ hasText: 'root span not received yet' }).locator('button[aria-expanded]');
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 
-    const sentAt = Date.now();
+    // Page-clock time: one poll interval run through the clock plus the real time of the write,
+    // the request and the render.
+    const sentAt = await pageNow(page);
     await sendRealtime(api, key.key, { sessionId: live, receiverId: receiver, batchSeq: 2, lines: batch2 });
-    await expect(row(page, `${tag}t1`)).toBeVisible({ timeout: 15_000 });
-    expect(Date.now() - sentAt, 'within one 5 s poll plus slack, under the 15 s of AC-6').toBeLessThan(15_000);
+    await advancePoll(page, polls, OTEL_SESSION_POLL_MS);
+    await expect(row(page, `${tag}t1`)).toBeVisible({ timeout: 5_000 });
+    expect((await pageNow(page)) - sentAt, 'within one 5 s poll plus slack, under the 15 s of AC-6').toBeLessThan(15_000);
     await expect(row(page, `${tag}x1`)).toBeVisible();
     await expect.poll(() => newRows(page)).toEqual(expect.arrayContaining([`${tag}t1`, `${tag}x1`]));
     expect(await newRows(page), 'nothing old is highlighted').not.toContain(`${tag}l1`);
@@ -1109,7 +1116,8 @@ test('@S-OTEL-01 live session tab: realtime batches, highlight, delta polls, pau
     const before = polls.count();
     await clearNewRows(page);
     await sendRealtime(api, key.key, { sessionId: live, receiverId: receiver, batchSeq: 3, lines: batch3 });
-    await page.waitForTimeout(11_000);
+    // More than two poll intervals on the page clock.
+    await page.clock.runFor(2 * OTEL_SESSION_POLL_MS + 1_000);
     expect(polls.count(), 'no poll while hidden').toBe(before);
     await setVisibility(page, 'visible');
     await expect.poll(() => polls.count(), { timeout: 3_000 }).toBe(before + 1);
@@ -1125,12 +1133,23 @@ test('@S-OTEL-01 live session tab: realtime batches, highlight, delta polls, pau
     await pause.click();
     await expect(page.getByTestId('otel-live-indicator')).toHaveAttribute('data-state', 'paused');
     const before = polls.count();
-    await page.waitForTimeout(11_000);
+    await page.clock.runFor(2 * OTEL_SESSION_POLL_MS + 1_000);
     expect(polls.count(), 'paused').toBe(before);
+    // The poll timer restarts on Resume, so its first tick is due no earlier than a full interval
+    // after `resumedAt`.
+    const resumedAt = await pageNow(page);
     await pause.click();
     await expect.poll(() => polls.count(), { timeout: 2_000 }).toBe(before + 1);
-    await page.waitForTimeout(1_500);
+    await expect.poll(() => polls.inFlight(), { message: 'the catch-up answered' }).toBe(0);
+    const early = resumedAt + OTEL_SESSION_POLL_MS - 500 - (await pageNow(page));
+    if (early > 0) await page.clock.runFor(early);
     expect(polls.count(), 'one catch-up, the timer only after a full interval').toBe(before + 1);
+    // Then the timer polls (in 1 s clock steps, as a tick that meets the catch-up's answer
+    // still being merged is skipped).
+    await expect(async () => {
+      await page.clock.runFor(1_000);
+      expect(polls.count(), 'then the timer polls').toBe(before + 2);
+    }).toPass({ timeout: 15_000 });
     await expect(page.getByTestId('otel-live-indicator')).toHaveAttribute('data-state', 'live');
   });
 

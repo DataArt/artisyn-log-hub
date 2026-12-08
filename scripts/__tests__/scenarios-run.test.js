@@ -23,13 +23,23 @@ describe('parseArgs', () => {
       grep: null,
       skipBuild: false,
       dev: false,
+      sequential: false,
       only: ['scenarios', 'corpus', 'contract'],
     });
   });
 
-  test('reads --mode, --grep, --skip-build, --dev and --only in both spellings', () => {
-    const opts = run.parseArgs(['--mode', 'c,a', '--grep=@S-AUTH-01', '--skip-build', '--dev', '--only', 'scenarios']);
-    assert.deepEqual(opts, { modes: ['a', 'c'], grep: '@S-AUTH-01', skipBuild: true, dev: true, only: ['scenarios'] });
+  test('reads --mode, --grep, --skip-build, --dev, --sequential and --only in both spellings', () => {
+    const opts = run.parseArgs(['--mode', 'c,a', '--grep=@S-AUTH-01', '--skip-build', '--dev', '--sequential', '--only', 'scenarios']);
+    assert.deepEqual(opts, { modes: ['a', 'c'], grep: '@S-AUTH-01', skipBuild: true, dev: true, sequential: true, only: ['scenarios'] });
+  });
+
+  test('passGroups: one group per mode in order, so modes run at the same time; --sequential keeps one group', () => {
+    const passes = run.standPasses({ modes: ['a', 'b', 'c'], only: ['scenarios', 'corpus'], workers: 6 });
+    const labels = (groups) => groups.map((g) => g.map((p) => p.pass.label));
+    assert.deepEqual(labels(run.passGroups(passes)), [['a'], ['b-main', 'b-backoff'], ['c']]);
+    assert.deepEqual(labels(run.passGroups(passes, { sequential: true })), [['a', 'b-main', 'b-backoff', 'c']]);
+    assert.deepEqual(run.passGroups([]), []);
+    assert.deepEqual(run.passGroups([], { sequential: true }), []);
   });
 
   test('--dev: a part counts as ready once rebuilt after the last edit, or after the grace period without a rebuild', () => {
@@ -71,52 +81,167 @@ describe('contractCommand', () => {
   });
 });
 
-describe('modePasses', () => {
-  test('modes a and c run once on their project', () => {
-    assert.deepEqual(run.modePasses('a'), [{ label: 'a', projects: ['mode-a'], args: [] }]);
-    assert.deepEqual(run.modePasses('c', 'X'), [{ label: 'c', projects: ['mode-c'], args: ['--grep', 'X'] }]);
+describe('resolveWorkers', () => {
+  test('SCENARIOS_WORKERS wins; else 2 under a timeout scale > 1; else 6', () => {
+    assert.equal(run.resolveWorkers({}), 6);
+    assert.equal(run.resolveWorkers({ SCENARIOS_WORKERS: '6' }), 6);
+    assert.equal(run.resolveWorkers({ SCENARIOS_WORKERS: '1', LOG_HUB_TEST_TIMEOUT_SCALE: '5' }), 1);
+    assert.equal(run.resolveWorkers({ LOG_HUB_TEST_TIMEOUT_SCALE: '5' }), 2);
+    assert.equal(run.resolveWorkers({ LOG_HUB_TEST_TIMEOUT_SCALE: '1' }), 6);
+    assert.equal(run.resolveWorkers({ LOG_HUB_TEST_TIMEOUT_SCALE: 'abc' }), 6);
+    assert.equal(run.resolveWorkers({ SCENARIOS_WORKERS: '' }), 6);
   });
 
-  test('with corpus, the mode-A pass also runs the corpus project; other modes do not', () => {
-    assert.deepEqual(run.modePasses('a', null, { corpus: true }), [{ label: 'a', projects: ['mode-a', 'corpus'], args: [] }]);
-    assert.deepEqual(run.modePasses('c', null, { corpus: true })[0].projects, ['mode-c']);
+  test('an invalid SCENARIOS_WORKERS is a usage error', () => {
+    for (const bad of ['0', '-2', '1.5', 'four', '3x']) {
+      assert.throws(() => run.resolveWorkers({ SCENARIOS_WORKERS: bad }), /SCENARIOS_WORKERS must be a positive integer/);
+    }
+  });
+});
+
+describe('modePasses', () => {
+  const MODE_A_PARALLEL = '@S-HOOK-01 receiver realtime @mode-a';
+  const MODE_A_SERIAL = '@S-ADM-01 admin panel @mode-a @mode-c @serial';
+
+  test('mode a: one pass, a parallel invocation with N workers and a 1-worker serial one, each on a stand of its own', () => {
+    assert.deepEqual(run.modePasses('a', null, { workers: 4 }), [
+      {
+        label: 'a',
+        standPerInvocation: true,
+        invocations: [
+          { label: 'a', projects: ['mode-a'], args: [], workers: 4, skipWhenEmpty: false },
+          { label: 'a-serial', projects: ['mode-a-serial'], args: [], workers: 1, skipWhenEmpty: true },
+        ],
+      },
+    ]);
+  });
+
+  test('mode a with corpus: both invocations add the matching corpus project', () => {
+    const [pass] = run.modePasses('a', null, { corpus: true, workers: 3 });
+    assert.deepEqual(pass.invocations.map((i) => [i.label, i.projects, i.workers]), [
+      ['a', ['mode-a', 'corpus'], 3],
+      ['a-serial', ['mode-a-serial', 'corpus-serial'], 1],
+    ]);
+    assert.deepEqual(run.modePasses('c', null, { corpus: true })[0].invocations[0].projects, ['mode-c']);
+  });
+
+  test('mode a with a grep that hits only a parallel test: the serial half matches nothing (skipped)', () => {
+    const [pass] = run.modePasses('a', '@S-HOOK-01', { workers: 4 });
+    const [par, ser] = pass.invocations;
+    assert.deepEqual(par.args, ['--grep', '@S-HOOK-01']);
+    assert.equal(par.skipWhenEmpty, true);
+    const serRe = new RegExp(ser.args[1]);
+    assert.equal(serRe.test(MODE_A_PARALLEL), false);
+    assert.equal(ser.skipWhenEmpty, true);
+    assert.deepEqual(run.planInvocations(pass.invocations, [1, 0]), {
+      run: [par],
+      rows: [{ label: 'a-serial', status: 'skipped', code: 0 }],
+    });
+  });
+
+  test('mode a with a grep that hits only an @serial test: the lookahead form, the parallel half skipped', () => {
+    const [pass] = run.modePasses('a', '@S-ADM-0[12]', { workers: 4 });
+    const [par, ser] = pass.invocations;
+    assert.deepEqual(ser.args, ['--grep', '(?=.*@serial\\b)(?=.*(?:@S-ADM-0[12]))']);
+    const serRe = new RegExp(ser.args[1]);
+    assert.equal(serRe.test(MODE_A_SERIAL), true);
+    assert.equal(serRe.test(MODE_A_PARALLEL), false);
+    assert.equal(serRe.test('@S-ADM-03 other @mode-a @serial'), false);
+    assert.deepEqual(run.planInvocations(pass.invocations, [0, 1]), {
+      run: [ser],
+      rows: [{ label: 'a', status: 'skipped', code: 0 }],
+    });
+  });
+
+  test('a split pass whose grep matches nothing in either half fails as no-tests', () => {
+    const [pass] = run.modePasses('a', '@S-NOPE', { workers: 4 });
+    assert.deepEqual(run.planInvocations(pass.invocations, [0, 0]), {
+      run: [],
+      rows: [
+        { label: 'a', status: 'no-tests', code: 1 },
+        { label: 'a-serial', status: 'skipped', code: 0 },
+      ],
+    });
+  });
+
+  test('mode c: the same parallel + @serial split as mode a, each on a stand of its own', () => {
+    assert.deepEqual(run.modePasses('c', 'X', { workers: 4 }), [
+      {
+        label: 'c',
+        standPerInvocation: true,
+        invocations: [
+          { label: 'c', projects: ['mode-c'], args: ['--grep', 'X'], workers: 4, skipWhenEmpty: true },
+          { label: 'c-serial', projects: ['mode-c-serial'], args: ['--grep', '(?=.*@serial\\b)(?=.*(?:X))'], workers: 1, skipWhenEmpty: true },
+        ],
+      },
+    ]);
+  });
+
+  test('modes b, d, e keep a single invocation with 1 worker', () => {
+    for (const mode of ['b', 'd', 'e']) {
+      for (const pass of run.modePasses(mode, null, { workers: 4 })) {
+        assert.equal(pass.invocations.length, 1);
+        assert.equal(pass.invocations[0].workers, 1);
+      }
+    }
   });
 
   test('mode b: everything but @backoff, then only @backoff on a fresh stand', () => {
-    const [main, backoff] = run.modePasses('b');
+    const [main, backoff] = run.modePasses('b').map((p) => p.invocations[0]);
     assert.deepEqual(main.args, ['--grep-invert', '@backoff\\b']);
     assert.deepEqual(backoff.args, ['--grep', '@backoff\\b']);
     assert.equal(backoff.skipWhenEmpty, true);
+    assert.deepEqual(run.planInvocations([backoff], [0]), { run: [], rows: [{ label: 'b-backoff', status: 'skipped', code: 0 }] });
   });
 
   test('mode d: one pass, no @backoff split', () => {
-    assert.deepEqual(run.modePasses('d', '@S-AUTH-11'), [{ label: 'd', projects: ['mode-d'], args: ['--grep', '@S-AUTH-11'] }]);
+    assert.deepEqual(run.modePasses('d', '@S-AUTH-11'), [
+      { label: 'd', invocations: [{ label: 'd', projects: ['mode-d'], args: ['--grep', '@S-AUTH-11'], workers: 1 }] },
+    ]);
   });
 
   test('mode b with --grep: the backoff pass must match both the user grep and the tag', () => {
-    const [main, backoff] = run.modePasses('b', '@S-AUTH-0[36]');
+    const [main, backoff] = run.modePasses('b', '@S-AUTH-0[36]').map((p) => p.invocations[0]);
     assert.deepEqual(main.args, ['--grep', '@S-AUTH-0[36]', '--grep-invert', '@backoff\\b']);
     const re = new RegExp(backoff.args[1]);
     assert.equal(re.test('@S-AUTH-03 wrong password @mode-b @backoff'), true);
     assert.equal(re.test('@S-AUTH-01 signup @mode-b'), false);
     assert.equal(re.test('@S-AUTH-09 something @mode-b @backoff'), false);
   });
+
+  test('playwrightArgs passes the worker count', () => {
+    const [par, ser] = run.modePasses('a', null, { workers: 4 })[0].invocations;
+    const args = run.playwrightArgs(par);
+    assert.deepEqual(args.slice(args.indexOf('--project')), ['--project', 'mode-a', '--workers', '4']);
+    assert.deepEqual(run.playwrightArgs(ser).slice(-2), ['--workers', '1']);
+  });
 });
 
 describe('standPasses', () => {
-  const labels = (passes) => passes.map(({ mode, pass }) => `${mode}:${pass.label}:${pass.projects.join('+')}`);
+  const labels = (passes) =>
+    passes.map(({ mode, pass }) => `${mode}:${pass.label}:${pass.invocations.map((i) => `${i.label}=${i.projects.join('+')}`).join(',')}`);
 
   test('scenarios,corpus over a,b,c: corpus rides on the mode-A pass', () => {
     const passes = run.standPasses({ modes: ['a', 'b', 'c'], grep: null, only: ['scenarios', 'corpus'] });
-    assert.deepEqual(labels(passes), ['a:a:mode-a+corpus', 'b:b-main:mode-b', 'b:b-backoff:mode-b', 'c:c:mode-c']);
+    assert.deepEqual(labels(passes), [
+      'a:a:a=mode-a+corpus,a-serial=mode-a-serial+corpus-serial',
+      'b:b-main:b-main=mode-b',
+      'b:b-backoff:b-backoff=mode-b',
+      'c:c:c=mode-c,c-serial=mode-c-serial',
+    ]);
   });
 
-  test('corpus without mode A or without scenarios gets a mode-A stand of its own', () => {
+  test('corpus without mode A or without scenarios gets a mode-A stand of its own, same layout', () => {
     assert.deepEqual(labels(run.standPasses({ modes: ['c'], grep: null, only: ['scenarios', 'corpus'] })), [
-      'c:c:mode-c',
-      'a:corpus:corpus',
+      'c:c:c=mode-c,c-serial=mode-c-serial',
+      'a:corpus:corpus=corpus,corpus-serial=corpus-serial',
     ]);
-    assert.deepEqual(labels(run.standPasses({ modes: ['a', 'b'], grep: null, only: ['corpus'] })), ['a:corpus:corpus']);
+    const [{ pass }] = run.standPasses({ modes: ['a', 'b'], grep: 'X', only: ['corpus'], workers: 2 });
+    assert.equal(pass.standPerInvocation, true);
+    assert.deepEqual(pass.invocations.map((i) => [i.label, i.workers, i.args]), [
+      ['corpus', 2, ['--grep', 'X']],
+      ['corpus-serial', 1, ['--grep', '(?=.*@serial\\b)(?=.*(?:X))']],
+    ]);
   });
 
   test('contract only needs no stand pass', () => {

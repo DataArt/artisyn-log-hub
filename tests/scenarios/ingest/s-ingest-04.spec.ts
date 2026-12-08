@@ -1,6 +1,6 @@
 // S-INGEST-04. A big session over v2 in chunks: chunk retry, foreign parameters, byte-exact assembly
 // (docs/qaa-overview/scenarios/04-ingest-hook-installer-platform.md §S-INGEST-04; layer API, the
-// last step UI; no mode in the design → A and C, DD SC4).
+// last step UI; no mode in the design → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Data: a ~2.5 MB `claude` transcript of 6000 NDJSON lines full of Cyrillic and emoji, cut on `\n`
 // into three chunks c0, c1, c2 (each below the stand's 2 MB body limit). The session also gets a
@@ -71,7 +71,7 @@ function splitOnLines(body: Buffer, n: number): Buffer[] {
   return parts;
 }
 
-test('@S-INGEST-04 a big session over v2 in chunks: retry, foreign parameters, byte-exact assembly @mode-a @mode-c', async ({
+test('@S-INGEST-04 a big session over v2 in chunks: retry, foreign parameters, byte-exact assembly @mode-a', async ({
   api,
   db,
   users,
@@ -299,8 +299,16 @@ test('@S-INGEST-04 a big session over v2 in chunks: retry, foreign parameters, b
       expect((await chunk(key, params, part)).status()).toBe(201);
     }
     await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000, allowFailed: true });
-    const left = await db.query("SELECT id FROM upload_queue WHERE session_id = $1 AND status = 'failed'", [S]);
-    expect(left.rows, 'healed by the re-send').toHaveLength(0);
+    // The scheduler drops the processed row first and heals the older failed row a few steps
+    // later (deleteHealedFailedRows after the measurement and the superseded cleanup), so an
+    // idle queue can still show it for a moment — wait for the heal itself.
+    await expect
+      .poll(
+        async () =>
+          (await db.query("SELECT id FROM upload_queue WHERE session_id = $1 AND status = 'failed'", [S])).rows.length,
+        { message: 'healed by the re-send', timeout: 10_000 },
+      )
+      .toBe(0);
     const after = await postLogs(api, key, { sessionId: S, type: 'artisyn' }, artisyn);
     expect(((await after.json()) as { warnings: string[] }).warnings).toEqual([]);
     await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000 });

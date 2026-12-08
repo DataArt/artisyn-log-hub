@@ -691,7 +691,9 @@ function readPreflightFile(sessionDir) {
  *
  * @param {{ cwd: string|null, sessionId: string|null, config: Record<string, *>, envFile?: string|null }} args
  * @returns {Promise<{ status: 'skipped'|'ok'|'failed', reason: string|null, sessionDir?: string,
- *   generated?: string[], missing?: string[], pruned?: number }>}
+ *   generated?: string[], missing?: string[], pruned?: number,
+ *   dropped?: { name: string, reason: string }[] }>} `dropped` = configured tools left out
+ *   (`droppedTools`: invalid, denylisted, duplicate, over the cap), for the log line.
  */
 async function setupSessionToolWrap(args) {
   try {
@@ -710,12 +712,13 @@ async function setupSessionToolWrap(args) {
     if (!cfg) return { status: 'skipped', reason: 'no config', pruned };
 
     const tools = toolWrapConfig.effectiveTools(cfg);
+    const dropped = toolWrapConfig.droppedTools(cfg);
     if (tools.length === 0) {
       // A resumed session may still have shims on PATH: make them pass through.
       if (fs.existsSync(sessionDir)) {
         toolWrapConfig.writeSessionMarkers(sessionDir, cfg, toolWrapConfig.listGeneratedTools(sessionDir));
       }
-      return { status: 'skipped', reason: cfg.paused ? 'paused' : 'no monitored tools', pruned };
+      return { status: 'skipped', reason: cfg.paused ? 'paused' : 'no monitored tools', pruned, dropped };
     }
 
     fs.mkdirSync(sessionDir, { recursive: true });
@@ -753,6 +756,7 @@ async function setupSessionToolWrap(args) {
       generated: gen ? gen.generated : [],
       missing: gen ? gen.missing : [],
       pruned,
+      dropped,
     };
   } catch (err) {
     return { status: 'failed', reason: `tool-wrap setup error: ${err && err.message}` };

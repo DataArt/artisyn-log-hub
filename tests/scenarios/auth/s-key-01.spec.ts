@@ -1,5 +1,5 @@
 // S-KEY-01. Life of an API key: create, see it once, upload logs, revoke, expire
-// (docs/qaa-overview/scenarios/01-auth-access-admin.md §S-KEY-01; any mode → A and C, DD SC4).
+// (docs/qaa-overview/scenarios/01-auth-access-admin.md §S-KEY-01; any mode → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Uploads go through POST /api/v2/logs (impl-plan DD SC3) instead of the design's /api/v1/logs.
 //
@@ -30,7 +30,7 @@ interface PublicKey {
   [field: string]: unknown;
 }
 
-test('@S-KEY-01 API key life: create, see once, upload, revoke, expire @mode-a @mode-c', async ({
+test('@S-KEY-01 API key life: create, see once, upload, revoke, expire @mode-a', async ({
   stand,
   api,
   db,
@@ -232,8 +232,11 @@ test('@S-KEY-01 API key life: create, see once, upload, revoke, expire @mode-a @
     try {
       const bad = () =>
         v6.post('/api/v1/log-echo', { headers: { 'X-API-Key': `zzzzzz-${'a'.repeat(26)}-${'b'.repeat(26)}` }, data: { probe: 1 } });
+      // The throttle window is fixed and aligned to the clock (BoundedCounter: multiples of 10 min),
+      // so a burst that straddles a boundary starts counting again from 0. The cap covers that:
+      // up to 1000 attempts before the boundary plus 1001 after it, plus a margin.
       let last = await bad();
-      for (let i = 0; i < 1100 && last.status() === 401; i += 1) last = await bad();
+      for (let i = 0; i < 2100 && last.status() === 401; i += 1) last = await bad();
       expect(last.status()).toBe(429);
       expect(Number(last.headers()['retry-after'])).toBeGreaterThan(0);
       const good = await v6.post('/api/v1/log-echo', { headers: { 'X-API-Key': fresh.key }, data: { probe: 2 } });

@@ -82,7 +82,7 @@ interface LogShape {
   updatedAt: string;
 }
 
-test('@S-REPO-11 import conflicts: the longer log wins; bootstrap import creates a repository and a team @mode-a @mode-c', async ({
+test('@S-REPO-11 import conflicts: the longer log wins; bootstrap import creates a repository and a team @mode-a @mode-c @serial', async ({
   api,
   db,
   stand,
@@ -601,20 +601,25 @@ test('@S-REPO-11 import conflicts: the longer log wins; bootstrap import creates
     fs.renameSync(stagingDir, backupDir);
     try {
       fs.writeFileSync(stagingDir, 'not a directory');
-      await new Promise((resolve) => setTimeout(resolve, 7000));
+      await expect
+        .poll(() => sweepErrors(t0), { message: 'the first failed sweep logs an ERROR', timeout: 10_000 })
+        .toBe(1);
+      // Negative window: one sweep interval (EXPORT_IMPORT_CLEANUP_INTERVAL_MS = 2000 ms on the
+      // stand) plus a 1 s margin, so at least one more identical failure happens inside it.
+      await new Promise((resolve) => setTimeout(resolve, 2000 + 1000));
       expect(await sweepErrors(t0), 'one ERROR for repeated identical sweep failures').toBe(1);
     } finally {
       fs.rmSync(stagingDir, { force: true });
       fs.renameSync(backupDir, stagingDir);
     }
     await exportRepo(owner.api, repoA);
-    await new Promise((resolve) => setTimeout(resolve, 4000));
-    expect(await sweepErrors(t0), 'no new ERROR after the dir is restored').toBe(1);
     const logsDir = path.join(stand.runDir, 'logs');
-    const recovered = fs
-      .readdirSync(logsDir)
-      .filter((name) => /^app-.*\.log$/.test(name))
-      .some((name) => fs.readFileSync(path.join(logsDir, name), 'utf8').includes('Export/import job cleanup sweep recovered after'));
-    expect(recovered, 'a recovered INFO in the server log').toBe(true);
+    const recovered = () =>
+      fs
+        .readdirSync(logsDir)
+        .filter((name) => /^app-.*\.log$/.test(name))
+        .some((name) => fs.readFileSync(path.join(logsDir, name), 'utf8').includes('Export/import job cleanup sweep recovered after'));
+    await expect.poll(recovered, { message: 'a recovered INFO in the server log', timeout: 10_000 }).toBe(true);
+    expect(await sweepErrors(t0), 'no new ERROR after the dir is restored').toBe(1);
   });
 });

@@ -34,7 +34,7 @@ function expectSecurityHeaders(res: APIResponse, what: string) {
   expect(h['content-security-policy'], `${what}: CSP`).toBe(EXPECTED_CSP);
 }
 
-test('@S-PLAT-01 health, build version and security headers everywhere @mode-a @mode-c', async ({ api, users, stand }) => {
+test('@S-PLAT-01 health, build version and security headers everywhere @mode-a @mode-c', async ({ api, users, stand, browser }) => {
   await test.step('1. GET /health without a session → 200, status ok, database up', async () => {
     const res = await api.get('/health');
     expect(res.status()).toBe(200);
@@ -175,7 +175,31 @@ test('@S-PLAT-01 health, build version and security headers everywhere @mode-a @
       const res = await api.get(`/api/v1/${marker}/${i}`);
       expect(res.status()).toBe(404);
     }
+    // Negative window: a per-request line would be written as the request is answered; no
+    // interval applies (the 60 s aggregation window is not waited on), so only a 0.5 s margin
+    // for the stand's stdout to reach stand.log.
     await new Promise((r) => setTimeout(r, 500));
     expect(count() - before, 'log lines naming the burst').toBeLessThanOrEqual(5);
+  });
+
+  await test.step('10. A code-split chunk whose first load dies on the network (as on a Wi-Fi / VPN switch: net::ERR_NETWORK_CHANGED) is loaded again: the page opens, never the router error page', async () => {
+    const user = await users.user('user', { label: 'plat01-chunk' });
+    const context = await browser.newContext({ baseURL: stand.url });
+    try {
+      let hits = 0;
+      await context.route('**/assets/workspace-lazy-group-*.js', async (route) => {
+        hits += 1;
+        if (hits === 1) await route.abort('internetdisconnected');
+        else await route.continue();
+      });
+      const page = await context.newPage();
+      await user.signIn(page);
+      await page.goto('/#/teams');
+      await expect(page.getByRole('heading', { name: 'Teams', exact: true })).toBeVisible();
+      await expect(page.getByText('Unexpected Application Error')).toHaveCount(0);
+      expect(hits, 'the chunk was requested again after the failed load').toBeGreaterThanOrEqual(2);
+    } finally {
+      await context.close();
+    }
   });
 });

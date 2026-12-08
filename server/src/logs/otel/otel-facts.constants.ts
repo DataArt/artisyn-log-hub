@@ -17,8 +17,9 @@ export const OTEL_PROJECTION_INTERVAL_MS = 5_000;
 
 /**
  * `OTEL_PROJECTION_INTERVAL_MS` from the environment when it is a positive integer, else the
- * 5000 ms default. Only the contract suite sets it (to park the drain during a run, as it parks
- * the other background jobs).
+ * 5000 ms default. Production leaves it unset. The contract suite sets it to an hour (to park the
+ * drain during a run, as it parks the other background jobs); the scenario stand sets 500 ms
+ * (tests/scenarios/modes.ts) so a scenario sees the projection within a step.
  */
 export function resolveOtelProjectionIntervalMs(): number {
   const raw = Number(process.env.OTEL_PROJECTION_INTERVAL_MS);
