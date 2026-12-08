@@ -1,6 +1,6 @@
 <div class="prose">
   <p class="eyebrow">Features</p>
-  <h1>Nine questions Log Hub answers</h1>
+  <h1>Ten questions Log Hub answers</h1>
   <p class="lead">Knowing what AI coding costs is right and useful. The harness — CLAUDE.md, rules,
     skills, hooks, agents, MCP servers, the knowledge base — decides the quality, cost, speed,
     autonomy and safety of every session. Each block below starts from the next question — the one
@@ -16,6 +16,7 @@
     <li><a href="#g">G · Does the agent use our knowledge base?</a></li>
     <li><a href="#h">H · Where did the agent struggle?</a></li>
     <li><a href="#i">I · Was it fast, and how far could it go alone?</a></li>
+    <li><a href="#j">J · Did a key leak, and where did it go?</a></li>
     <li><a href="#nav">Navigation · How do I find the right view?</a></li>
   </ul>
   <p class="toc-aside">Want to try it? <a href="docs/install-server.html">Get started</a></p>
@@ -346,6 +347,41 @@
   <figure class="shot"><img src="assets/shots/session-map.png" alt="Session Map replay of a workflow session: the main session card and agent cards with cost, tool mix and context bars" loading="lazy"><figcaption>Session → Session Map (replay)</figcaption></figure>
   <figure class="shot"><img src="assets/shots/trace-waterfall.png" alt="OTEL trace waterfall of one turn: model requests, tool calls, permission waits and execution on one time axis" loading="lazy"><figcaption>Session → OTEL → Traces</figcaption></figure>
   <figure class="shot"><img src="assets/shots/live-view.png" alt="Live view: tree of team, repository, sessions and agents with cost, tiles for cost, tokens, live sessions and cost per minute, and tokens over the last two hours" loading="lazy"><figcaption>Top bar → Live</figcaption></figure>
+</div>
+
+<section class="feature" id="j" aria-labelledby="j-title">
+  <div>
+    <h2 id="j-title"><span class="block-marker">J</span>Did a key leak into the conversation — and where did it go?</h2>
+    <dl>
+      <dt>What it shows</dt>
+      <dd>
+        <ul>
+          <li>Keys, tokens, passwords and private keys found in every session: typed into a prompt,
+            sent into a shell command, an MCP server, a file or a web request, or printed back by a
+            command or a file Claude read.</li>
+          <li>One row per secret with its travel, oldest first — say from a <code>.env</code> file
+            to a <code>curl</code> command, then to an MCP server and into tomorrow's
+            <code>git push</code> — and what to do: rotate it, or mark it OK.</li>
+          <li>A JSON Web Token decoded on the spot: who issued it to whom, its scopes and whether it
+            still works.</li>
+          <li>Key files staged in git, louder when the repository is public; your own key formats
+            per repository or per team, checked on save.</li>
+          <li>Only a mask and a one-way fingerprint are stored — never the value — and only you see
+            your findings; a team sees counts.</li>
+        </ul>
+      </dd>
+      <dt>Where in the app</dt>
+      <dd>Repository → Secrets; Session → Secrets and Logs; Repository → Settings → Secrets; Team
+        → Secrets. See <a href="docs/secret-audit.html">Secret audit</a>.</dd>
+    </dl>
+  </div>
+  <figure class="shot"><img src="assets/shots/secret-audit-travel.png" alt="A GitHub token's travel: sent in a curl command, then to the jira MCP server, then in a git push URL the next day; every command shows the value as [SECRET]" loading="lazy"><figcaption>Repository → Secrets</figcaption></figure>
+</section>
+
+<div class="shot-grid" aria-label="Secret audit screens">
+  <figure class="shot"><img src="assets/shots/secret-audit-overview.png" alt="Repository Secrets tab: tiles by how far each value went, and one row per secret with what happened and what to do" loading="lazy"><figcaption>Repository → Secrets</figcaption></figure>
+  <figure class="shot"><img src="assets/shots/secret-audit-mcp-card.png" alt="A red card in the session log: a secret sent to the jira MCP server by the add_comment tool" loading="lazy"><figcaption>Session → Logs</figcaption></figure>
+  <figure class="shot"><img src="assets/shots/secret-audit-jwt.png" alt="Decoded token claims: issuer, audience, subject, dates, algorithm, key id and scopes; not expired yet" loading="lazy"><figcaption>Repository → Secrets → Decode</figcaption></figure>
 </div>
 
 <section class="feature" id="nav" aria-labelledby="nav-title">

@@ -156,6 +156,16 @@ function footer(prefix) {
 export const MERMAID_URL = 'https://cdn.jsdelivr.net/npm/mermaid@12.2.0/dist/mermaid.min.js';
 const MERMAID_SRI = 'sha384-8xUhuLNMjW/cI2Dacg3DR4WliYznvIg0LVG1stctThKD/YVrJFI9TNCFxft5NYgp';
 
+/** medium-zoom (pinned, SRI): click a screenshot to enlarge it; site and deck only, never the app. */
+export const ZOOM_URL = 'https://cdn.jsdelivr.net/npm/medium-zoom@1.1.0/dist/medium-zoom.min.js';
+export const ZOOM_SRI = 'sha384-o0gqi06am9fKVfa/jWO8/UE7OxHG6t+fgq/XaASsuwT8OBsFcxN7YhjtqyTfIxtS';
+
+function zoomScripts(prefix) {
+  return `<script src="${ZOOM_URL}" integrity="${ZOOM_SRI}" crossorigin="anonymous" defer></script>
+<script src="${prefix}assets/zoom.js" defer></script>
+`;
+}
+
 function diagramScripts(prefix) {
   return `<script src="${MERMAID_URL}" integrity="${MERMAID_SRI}" crossorigin="anonymous" defer></script>
 <script src="${prefix}assets/diagrams.js" defer></script>
@@ -181,6 +191,9 @@ function diagramScripts(prefix) {
  */
 export function page({ title, depth, nav, activeSection, body, activeSlug, toc, prevNext, diagrams, path, description, notFound }) {
   const prefix = notFound ? SITE_URL : prefixFor(depth);
+  // Click-to-enlarge on pages that show screenshots: docs pages with an image, and Features.
+  // Home keeps its carousel viewer and loads nothing extra.
+  const zoom = !notFound && (Boolean(activeSlug) || activeSection === 'features') && body.includes('<img');
   // A title that already starts with the site name (Home) is used as is.
   const fullTitle = !title ? SITE_NAME : title.startsWith(SITE_NAME) ? title : `${title} — ${SITE_NAME}`;
   const main = activeSlug
@@ -199,7 +212,7 @@ ${tocBlock(toc)}
 ${headMeta(prefix, fullTitle, path, description, notFound)}
 <link rel="stylesheet" href="${prefix}assets/theme.css">
 <script src="${prefix}assets/site.js" defer></script>
-${diagrams ? diagramScripts(prefix) : ''}</head>
+${diagrams ? diagramScripts(prefix) : ''}${zoom ? zoomScripts(prefix) : ''}</head>
 <body class="${activeSlug ? 'page-docs' : `page-${escapeHtml(activeSection)}`}">
 <a class="skip-link" href="#main">Skip to content</a>
 ${topNav(prefix, nav, activeSection)}

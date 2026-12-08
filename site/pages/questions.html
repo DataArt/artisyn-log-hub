@@ -25,12 +25,22 @@
       Claude can read, so they never reach a transcript. The hook itself does not redact.
       <a href="docs/security-hardening.html">Security hardening</a></dd>
 
+    <dt>And if a key did end up in a session — how would we know?</dt>
+    <dd>The secret audit scans every session on your server for keys, tokens, passwords and private
+      keys: typed into a prompt, sent to a shell command, an MCP server or the web, or printed back
+      by a command or a file. Each secret shows where it came from, where it went next and what to
+      do; a JWT is decoded (issuer, audience, expiry). It stores a mask and a one-way fingerprint,
+      never the value, and each developer sees only their own findings.
+      <a href="docs/secret-audit.html">Secret audit</a></dd>
+
     <dt>Does anything you add call out to the internet or to the model provider?</dt>
-    <dd>The server makes three public GET checks and sends no data with them: the Claude Code version
+    <dd>The server makes four public GET checks and sends no data with them: the Claude Code version
       list from npm (hourly, <code>AI_TOOL_VERSION_CHECK_ENABLED</code>), the model price list (daily,
-      <code>MODEL_PRICING_FETCH_ENABLED</code>) and the latest Log Hub release from GitHub (daily,
-      official release images only, <code>LOG_HUB_RELEASE_CHECK_ENABLED</code>). Set any of them to
-      <code>false</code> to turn it off. The optional post-turn analysis (cost advisor, session
+      <code>MODEL_PRICING_FETCH_ENABLED</code>), the latest Log Hub release from GitHub (daily,
+      official release images only, <code>LOG_HUB_RELEASE_CHECK_ENABLED</code>) and, for the secret
+      audit, whether a github.com, gitlab.com or bitbucket.org repository is public (anonymous, at
+      most daily per repository, <code>SECRET_REPO_VISIBILITY_CHECK</code>). Set any of them to
+      <code>false</code> (the visibility check: <code>off</code>) to turn it off. The optional post-turn analysis (cost advisor, session
       attribution) runs <code>claude -p</code> on the developer's machine through the same Claude
       connection the session already uses, and is switched per repository. Since hook 2.31.1 that
       <code>claude -p</code> runs with no tools, no MCP servers and no skills on a current Claude
@@ -39,7 +49,7 @@
       <a href="docs/server-configuration.html">Server settings</a></dd>
 
     <dt>Does it work in an air-gapped network?</dt>
-    <dd>Yes. The app, its in-app help and every user document ship with the product; with the three
+    <dd>Yes. The app, its in-app help and every user document ship with the product; with the four
       checks turned off nothing leaves the host.</dd>
   </dl>
 
@@ -108,7 +118,7 @@
     <dt>What does Log Hub show about our harness?</dt>
     <dd>What each element — CLAUDE.md, rules, skills, hooks, agents, workflows, MCP servers, the
       knowledge base, memory — does to the quality, cost, speed, autonomy and safety of a session,
-      for one session and across the team. Nine questions, A to I, each with the screens that answer it.
+      for one session and across the team. Ten questions, A to J, each with the screens that answer it.
       <a href="features.html">Features</a></dd>
   </dl>
 </section>

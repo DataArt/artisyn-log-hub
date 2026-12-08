@@ -24,6 +24,53 @@ transcript. Put the value in a file instead (for example a gitignored `.env`, id
 reads the file itself — `source .env && ./deploy.sh`, not "here is my token". The value then never
 passes through the conversation, and the audit has nothing to report.
 
+## Walkthrough: one deploy session
+
+A developer asks Claude to deploy a billing service to staging. Along the way the session pastes
+a database URL with its password into the prompt, prints a `.env` file, calls the GitHub API with
+a token, finds a partner key in a config file, posts a Jira comment through an MCP server that
+quotes the same token — and the next day pushes with that token in the git URL. Every value below
+is made up; this is what the audit shows for it.
+
+**1. The repository's Secrets tab.** Open **Repository → Secrets**. The tiles count each secret
+once, by how far its value went: *sent into a tool* (it left Claude Code), *typed into a prompt*,
+*came back from a tool or file*. Each row is one secret, with one sentence that says what was
+found, what happened to it and what to do.
+
+![Repository → Secrets: tiles and the findings table, one row per secret](images/secret-audit-overview.png)
+
+**2. Follow one key.** Expand a row to see every place the value appeared, oldest first — the
+first row is the **origin**. Here one GitHub token was sent in a `curl` command, then to the
+**jira** MCP server, and the next day in a `git push` URL (*seen again*). The commands are shown
+with the value replaced by `[SECRET]`; **Open** jumps to the line in the session's Logs tab.
+
+![A GitHub token's travel: shell command, MCP server, a git push in a later session](images/secret-audit-travel.png)
+
+**3. A secret sent to an MCP server.** In **Session → Logs** such a call is a red card that names
+the server and the tool. The value left Claude Code: the server, and whatever it logs or stores,
+now has it.
+
+![Session → Logs: the red card of a call that sent a GitHub token to the jira MCP server](images/secret-audit-mcp-card.png)
+
+**4. Decode a token.** A JSON Web Token has a **Decode** button: who issued it to whom, for which
+subject, when it was issued and when it expires — and whether it still works. Here a 30-day
+service token for `payments-api` came back from the OAuth endpoint, so it is worth rotating.
+
+![Decoded JWT: issuer, audience, subject, dates, algorithm, key id, scopes and client id](images/secret-audit-jwt.png)
+
+**5. Teach it your own key format.** The partner key `acme_live_…` has no public format, so no
+built-in rule knows it. The repository owner adds it under **Repository → Settings → Secrets →
+Key formats of this repository** (see [Key formats of a repository](#key-formats-of-a-repository)
+for the steps). From then on the audit finds it in this repository's sessions, past ones included.
+
+![Settings → Secrets: the ACME partner key format with a passing check of its examples](images/secret-audit-key-format.png)
+
+**6. The team's view.** In a transparent team, **Team → Secrets** sums up every repository of the
+team: findings per rule and source, how many distinct secrets and how many people. The team owner
+also sees the same counts per person. Nobody else sees your masks, commands or sessions.
+
+![Team → Secrets: counts per rule and source, and per person for the team owner](images/secret-audit-team.png)
+
 ## Where you see it
 
 - **Repository → Secrets**: the report of your own sessions of the repository, with three
@@ -221,6 +268,42 @@ that spells out one literal key is allowed, it is your choice. Adding, changing 
 re-scans the repository's sessions. Its findings read **Repository secret pattern**. Below the
 list, the section shows the team patterns that also apply to the repository (read-only; the team
 owner edits them).
+
+**Example: a partner API key.** Your partners get keys like `acme_live_` followed by 24 lowercase
+letters and digits.
+
+1. Open the repository, then **Settings → Secrets**, and press **Add key format**.
+2. **Name**: `ACME partner key`. **Regex**: `acme_live_[a-z0-9]{24}`. **Severity**: `high`.
+3. **must match**: a made-up example in the context it appears in, such as
+   `northwind: acme_live_q7w2e9r4t1y8u3i6o5p0a2s4`. **must not match**: a placeholder such as
+   `acme_live_<your key>`. Use fake values — team members who open the repository's settings can
+   read the examples.
+4. The form checks the regex on every edit: *safe* (no nested repeats, no back-references) and
+   every example behaves — a ✓ with the mask of what matched. **Save & re-scan this repository**
+   stays disabled until then.
+5. Save. The repository's sessions are scanned again in the background; the matches show up in
+   **Repository → Secrets** as **Repository secret pattern**.
+
+To watch for one specific key whose format is not special, write its value as the regex — escape
+`.`, `+`, `/` and the like with a backslash. The regex is stored, so it holds the key: keep it to
+keys you mean to rotate anyway, or prefer a format that covers the whole family.
+
+## What the audit can and cannot see
+
+The audit reads the **transcript** — what was in the model's context or passed through a tool. It
+does not look at your machine.
+
+- **Found**: a value you typed or pasted; a value Claude put into a command, an MCP call, a file it
+  wrote or a web request; a value that came back from a command, an MCP answer or a file Claude
+  read. That includes a key kept in your shell profile or a `.env` file **as soon as Claude prints
+  or reads it** — `cat ~/.bashrc`, `env`, `printenv`, `echo $API_KEY`, `Get-Content $PROFILE`.
+- **Not found, and fine**: a key that stays in a file or an environment variable that a script
+  uses without printing it. The value never entered the conversation, so there is nothing to
+  report — this is the practice the audit recommends.
+- **Not found, so do not rely on it alone**: a value that never appears as text in the transcript
+  (a script reads it and sends it without printing it), or one printed in a disguised form
+  (base64, split into pieces, one character per line). The audit catches carelessness, not a
+  deliberate attempt to hide a key.
 
 ## Teams
 

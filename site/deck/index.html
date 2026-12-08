@@ -757,7 +757,86 @@
   </div>
 </section>
 
-<!-- 29 · Divider: trust -->
+<!-- 29 · Safety: the secret audit as a story, one key's two days (timeline drawn in HTML + CSS) -->
+<section class="content-slide" data-block="safety">
+  <div class="slide-frame">
+    <header class="slide-head">
+      <p class="block-marker">Safety · secret audit</p>
+      <ol class="pills" aria-label="Storyline"><li>hook</li><li>harness</li><li>cost</li><li>speed</li><li>context</li><li>quality</li><li>team</li><li>tools</li><li class="active">safety</li><li>trust</li></ol>
+    </header>
+    <h2 class="headline">Nobody pasted a key. It still ended up in Jira.</h2>
+    <div class="slide-cols">
+      <div class="slide-body">
+        <ul>
+          <li>Log Hub scans every recorded session for keys.</li>
+          <li>It follows one value across commands, MCP servers and days.</li>
+          <li>It keeps a mask and a fingerprint, never the key.</li>
+        </ul>
+      </div>
+      <div class="visual-slot deck-visual has-figure deck-figure leak-story">
+        <ol class="ls-beats">
+          <li class="ls-0"><span class="ls-time"><small>day 1</small>10:14</span><span class="ls-what"><b>“Why is the release check red? Update the ticket.”</b></span><i class="ls-tag">no key typed</i></li>
+          <li class="ls-1"><span class="ls-time">10:15</span><span class="ls-what"><b>Claude borrows your gh login for the API</b><code>gh auth token → curl -H "Bearer <mark>[SECRET]</mark>"</code></span><i class="ls-tag">in a command</i></li>
+          <li class="ls-2"><span class="ls-time">10:17</span><span class="ls-what"><b>Claude comments on the ticket</b><code>MCP jira · add_comment · <mark>[SECRET]</mark></code></span><i class="ls-tag">in Jira now</i></li>
+          <li class="ls-3"><span class="ls-time"><small>day 2</small>09:05</span><span class="ls-what"><b>Claude pushes the fix</b><code>git push https://x-access-token:<mark>[SECRET]</mark>@…</code></span><i class="ls-tag">back again</i></li>
+        </ol>
+        <p class="ls-reveal"><b>Nobody noticed. Log Hub did.</b><span>GitHub token <em>ghp_…ep</em> · 3 places · 2 days</span><strong>Rotate it</strong></p>
+      </div>
+    </div>
+    <p class="slide-footer">{{site:url}}</p>
+  </div>
+</section>
+
+<!-- 30 · Safety: the same key in the real screens (Secrets tab, session log) -->
+<section class="content-slide" data-block="safety">
+  <div class="slide-frame">
+    <header class="slide-head">
+      <p class="block-marker">Safety · the Secrets tab</p>
+      <ol class="pills" aria-label="Storyline"><li>hook</li><li>harness</li><li>cost</li><li>speed</li><li>context</li><li>quality</li><li>team</li><li>tools</li><li class="active">safety</li><li>trust</li></ol>
+    </header>
+    <h2 class="headline">The same key, as the app shows it.</h2>
+    <div class="slide-cols">
+      <div class="slide-body">
+        <ul>
+          <li>One row per secret, every occurrence listed, the origin first.</li>
+          <li>Commands are shown with the value replaced by [SECRET].</li>
+          <li>A call that sent a key to an MCP server is a red card in the session log.</li>
+        </ul>
+      </div>
+      <figure class="shot deck-shot shot-stack">
+        <img src="../assets/shots/secret-audit-travel.png" alt="A GitHub token's travel: sent in a curl command, then to the jira MCP server, then in a git push URL the next day; every command shows the value as [SECRET]" loading="lazy">
+        <p class="shot-gap">⋯ the same call in the session log ⋯</p>
+        <img src="../assets/shots/secret-audit-mcp-card.png" alt="A red card: secret sent to MCP server jira, tool add_comment; rotate the key unless the server and its storage are under your control" loading="lazy">
+        <figcaption>Repository → Secrets · Session → Logs</figcaption>
+      </figure>
+    </div>
+    <p class="slide-footer">{{site:url}}</p>
+  </div>
+</section>
+
+<!-- 31 · Safety: a token, decoded; your own key formats -->
+<section class="content-slide" data-block="safety">
+  <div class="slide-frame">
+    <header class="slide-head">
+      <p class="block-marker">Safety · what that token opens</p>
+      <ol class="pills" aria-label="Storyline"><li>hook</li><li>harness</li><li>cost</li><li>speed</li><li>context</li><li>quality</li><li>team</li><li>tools</li><li class="active">safety</li><li>trust</li></ol>
+    </header>
+    <h2 class="headline">Who issued that token, and does it still work?</h2>
+    <div class="slide-cols">
+      <div class="slide-body">
+        <ul>
+          <li>A JWT is decoded on the spot: issuer, audience, subject, scopes, expiry.</li>
+          <li>An expired token or a throw-away key is info, with no action needed.</li>
+          <li>Add your own key formats per repository or team, checked on save.</li>
+        </ul>
+      </div>
+      <figure class="shot deck-shot"><img src="../assets/shots/secret-audit-jwt.png" alt="Decoded token claims: issued by auth.acme-payments.test to payments-api for subject svc-billing-deployer, not expired yet, with issue, start and expiry dates, algorithm, key id and scopes" loading="lazy"><figcaption>Repository → Secrets → Decode</figcaption></figure>
+    </div>
+    <p class="slide-footer">{{site:url}}</p>
+  </div>
+</section>
+
+<!-- 32 · Divider: trust -->
 <section class="divider-slide" data-slide="divider" data-group="trust">
   <div class="slide-frame">
     <header class="slide-head">
@@ -769,7 +848,7 @@
   </div>
 </section>
 
-<!-- 30 · Trust: where Log Hub's own data lives -->
+<!-- 33 · Trust: where Log Hub's own data lives -->
 <section class="content-slide" data-block="trust">
   <div class="slide-frame">
     <header class="slide-head">
@@ -781,7 +860,7 @@
       <div class="slide-body">
         <ul>
           <li>The web UI, API and Postgres run on your machine or network.</li>
-          <li>No vendor telemetry; three public GETs (prices, versions, releases), each can be off.</li>
+          <li>No vendor telemetry; four public GETs (prices, versions, releases, repo visibility), each can be off.</li>
           <li>The post-turn analysis (hook 2.31.1) runs with no tools, MCP or skills.</li>
         </ul>
       </div>
@@ -791,7 +870,7 @@
           <li><span class="sig">web UI and API<small>one machine · or your LAN / VPN</small></span><b>127.0.0.1 · your network</b></li>
           <li><span class="sig">session data</span><b>your Postgres, your host</b></li>
           <li><span class="sig">vendor telemetry · data to DataArt</span><b>none</b></li>
-          <li><span class="sig">outbound calls<small>prices, Claude Code versions, Log Hub releases · each can be off</small></span><b>three public GETs</b></li>
+          <li><span class="sig">outbound calls<small>prices, Claude Code versions, Log Hub releases, repository visibility · each can be off</small></span><b>four public GETs</b></li>
           <li><span class="sig">post-turn analysis<small>developer’s machine, same Claude connection</small></span><b>no tools · no MCP · no skills</b></li>
           <li><span class="sig">air-gapped network<small>app, in-app help and docs ship inside</small></span><b>works fully</b></li>
         </ul>
@@ -801,7 +880,7 @@
   </div>
 </section>
 
-<!-- 31 · Trust: what is collected, who can read it, how long it stays -->
+<!-- 34 · Trust: what is collected, who can read it, how long it stays -->
 <section class="content-slide" data-block="trust">
   <div class="slide-frame">
     <header class="slide-head">
@@ -836,7 +915,7 @@
   </div>
 </section>
 
-<!-- 32 · Closing -->
+<!-- 35 · Closing -->
 <section class="closing-slide" data-slide="closing">
   <div class="slide-frame">
     <p class="closing-answer">{{ds:session.total|usd0}} and {{ds:session.durationMin}} minutes: now you know whether that was good, and why.</p>
@@ -856,6 +935,8 @@
 </div>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/reveal.js@5.2.1/dist/reveal.js" integrity="sha384-rZIIVPQD/+U9IL3I62KrBHuVtPgYv+xdXvER5RBiVQRszJEJfLKRrcrZwI7fhcHT" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/medium-zoom@1.1.0/dist/medium-zoom.min.js" integrity="sha384-o0gqi06am9fKVfa/jWO8/UE7OxHG6t+fgq/XaASsuwT8OBsFcxN7YhjtqyTfIxtS" crossorigin="anonymous" defer></script>
+<script src="../assets/zoom.js" defer></script>
 <script>
   (function () {
     'use strict';

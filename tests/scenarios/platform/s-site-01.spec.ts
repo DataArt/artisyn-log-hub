@@ -377,7 +377,7 @@ test('@S-SITE-01 static site and deck: built, served under a base path, navigabl
       const tiles = page.locator('.hero .dimensions a.dimension');
       await expect(tiles).toHaveCount(5);
       const tileTargets = await tiles.evaluateAll((as) => as.map((a) => a.getAttribute('href') ?? ''));
-      expect(tileTargets).toEqual(['features.html#c', 'features.html#a', 'features.html#i', 'features.html#i', 'features.html#e']);
+      expect(tileTargets).toEqual(['features.html#c', 'features.html#a', 'features.html#i', 'features.html#i', 'features.html#j']);
       // The harness anatomy strip: nine elements, each linking to the view that shows it.
       await expect(page.locator('section.anatomy li')).toHaveCount(9);
       await expect(page.locator('section.anatomy li a[href^="features.html#"]')).toHaveCount(9);
@@ -385,16 +385,18 @@ test('@S-SITE-01 static site and deck: built, served under a base path, navigabl
       await expect(page.locator('.cards .card')).toHaveCount(6);
       await expect(page.locator('.cards .card a[href="features.html#i"]')).toHaveCount(2);
       await expect(page.locator('.cards .card a[href="features.html#d"]')).toHaveCount(1);
+      // Safety leads to block J (the secret audit) first.
+      await expect(page.locator('.cards .card a[href="features.html#j"]')).toHaveCount(1);
       await expect(page.locator('main a[href="deck/index.html"]')).not.toHaveCount(0);
       await expect(page.locator(`main a[href="${ONEPAGER}"]`)).not.toHaveCount(0);
       await expect(page.locator('main a[href^="features.html"]')).not.toHaveCount(0);
       await expect(page.locator('main a[href="docs/install-server.html"]')).not.toHaveCount(0);
     });
 
-    await test.step('4. Features: nine blocks A–I, each with its question', async () => {
+    await test.step('4. Features: ten blocks A–J, each with its question', async () => {
       await page.goto(`${server.base}features.html`);
-      await expect(page.locator('h1')).toHaveText('Nine questions Log Hub answers');
-      for (const block of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i']) {
+      await expect(page.locator('h1')).toHaveText('Ten questions Log Hub answers');
+      for (const block of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j']) {
         const marker = page.locator(`section#${block} h2 .block-marker`);
         await expect(marker, block).toHaveText(block.toUpperCase());
         await expect(page.locator(`section#${block} h2`), block).toContainText('?');
