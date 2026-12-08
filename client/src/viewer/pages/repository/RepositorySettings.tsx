@@ -1,4 +1,5 @@
-import { lazy, Suspense, useRef, useState, useMemo } from 'react';
+import { Suspense, useRef, useState, useMemo } from 'react';
+import { lazyWithRetry } from '../../lib/lazy-retry';
 import { LazyFallback } from '../../components/LazyFallback';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
@@ -32,7 +33,7 @@ import {
 } from './useRepositorySettingsTabState';
 
 // Settings › Secret files loads through the repository tabs barrel (shares their chunk).
-const SecretFilesSettings = lazy(() =>
+const SecretFilesSettings = lazyWithRetry(() =>
   import('./repository-tabs-lazy-group').then((m) => ({
     default: m.SecretFilesSettings,
   })),

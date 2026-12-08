@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
-import { lazy, Suspense, useEffect } from 'react';
+import { Suspense, useEffect } from 'react';
+import { lazyWithRetry } from '../../lib/lazy-retry';
 import { useLocation, useParams, useSearchParams } from 'react-router-dom';
 import type { TeamMember } from '../../../models/teams';
 import { fetchTeamMembers, fetchTeams } from '../../api';
@@ -19,21 +20,21 @@ import { BudgetsSection } from '../budgets/BudgetsSection';
 import { LazyFallback } from '../../components/LazyFallback';
 
 // The Spend tab loads through the repository tabs barrel, so it shares their chunk (DD-16).
-const SpendTab = lazy(() =>
+const SpendTab = lazyWithRetry(() =>
   import('../repository/repository-tabs-lazy-group').then((m) => ({
     default: m.SpendTab,
   })),
 );
 
 // Team › Settings › Secret patterns, through the same barrel (2026-12-06 transcript-secret-audit).
-const TeamSecretPatternsSection = lazy(() =>
+const TeamSecretPatternsSection = lazyWithRetry(() =>
   import('../repository/repository-tabs-lazy-group').then((m) => ({
     default: m.TeamSecretPatternsSection,
   })),
 );
 
 // Team › Secrets: aggregates over every team repository (2026-12-08 secret-settings-layout).
-const TeamSecretAggregates = lazy(() =>
+const TeamSecretAggregates = lazyWithRetry(() =>
   import('../repository/repository-tabs-lazy-group').then((m) => ({
     default: m.TeamSecretAggregates,
   })),

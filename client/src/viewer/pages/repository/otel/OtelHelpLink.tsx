@@ -2,11 +2,12 @@
  * A link that opens the in-app help on a section of `user-docs/otel-tab.md` (offline, no
  * external link — "Offline first"). The help modal is lazy-loaded on the first click.
  */
-import { lazy, Suspense, useState, type ReactNode } from 'react';
+import { Suspense, useState, type ReactNode } from 'react';
+import { lazyWithRetry } from '../../../lib/lazy-retry';
 import { cn } from '@/lib/cn';
 import { OTEL_HELP_SLUG } from './otel.constants';
 
-const HelpModal = lazy(() =>
+const HelpModal = lazyWithRetry(() =>
   import('../../../help/HelpModal').then((m) => ({ default: m.HelpModal })),
 );
 

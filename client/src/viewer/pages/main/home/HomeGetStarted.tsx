@@ -4,13 +4,14 @@
  * `apiKeysTab`), and the offline help articles "Your first session" and "Connecting a
  * Repository" (in-app help, lazy-loaded on the first click).
  */
-import { lazy, Suspense, useState } from 'react';
+import { Suspense, useState } from 'react';
+import { lazyWithRetry } from '../../../lib/lazy-retry';
 import { Rocket } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { routes } from '../../../hooks/useHashRoute';
 import { HomeWidget } from './HomeWidget';
 
-const HelpModal = lazy(() =>
+const HelpModal = lazyWithRetry(() =>
   import('../../../help/HelpModal').then((m) => ({ default: m.HelpModal })),
 );
 
