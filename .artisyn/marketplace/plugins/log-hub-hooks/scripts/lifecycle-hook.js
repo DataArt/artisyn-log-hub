@@ -56,14 +56,19 @@ async function setupToolWrap(cwd, sessionId, config) {
   try {
     const {setupSessionToolWrap} = require('./tool-wrap-shims');
     const r = await setupSessionToolWrap({cwd, sessionId, config});
+    // Configured tools that are never wrapped (denylisted, invalid, duplicate, over the cap) —
+    // named, so a tool that silently "does nothing" can be traced to its reason.
+    const dropped = r.dropped && r.dropped.length
+      ? `; not wrapped: ${r.dropped.map((d) => `${d.name} (${d.reason})`).join(', ')}`
+      : '';
     if (r.status === 'failed') {
       hookLog(HOOK_FILE, sessionId, 'warn',
-        `tool-wrap pre-flight failed: ${r.reason}; Bash tool calls are not wrapped this session`, cwd);
+        `tool-wrap pre-flight failed: ${r.reason}; Bash tool calls are not wrapped this session${dropped}`, cwd);
     } else if (r.status === 'ok') {
       const missing = r.missing && r.missing.length ? `; not on PATH: ${r.missing.join(', ')}` : '';
-      hookLog(HOOK_FILE, sessionId, 'result', `tool-wrap: wrapping ${r.generated.join(', ')}${missing}`, cwd);
+      hookLog(HOOK_FILE, sessionId, 'result', `tool-wrap: wrapping ${r.generated.join(', ')}${missing}${dropped}`, cwd);
     } else {
-      hookLog(HOOK_FILE, sessionId, 'result', `tool-wrap skipped: ${r.reason}`, cwd);
+      hookLog(HOOK_FILE, sessionId, 'result', `tool-wrap skipped: ${r.reason}${dropped}`, cwd);
     }
   } catch (err) {
     hookLog(HOOK_FILE, sessionId, 'error', `tool-wrap setup failed: ${err && err.message}`, cwd);

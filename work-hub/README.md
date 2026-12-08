@@ -17,7 +17,7 @@ part of Log Hub's build or `dist/`.
 - **Postgres** with a database of its own for Work Hub (e.g. `workhub`); inside it Work Hub
   creates and uses the schema `work_hub` by default.
 - **Rust 1.92** — pinned by `rust-toolchain.toml`; rustup installs it on the first `cargo` call.
-- **bun** (1.4.4) for the web UI, and **Node.js** with npm for the orchestration scripts.
+- **bun** (1.4.5) for the web UI, and **Node.js** with npm for the orchestration scripts.
 
 ## Configuration
 

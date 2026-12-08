@@ -30,6 +30,7 @@ const { getGitContext, getWorkDirPath, ensureWorkDir } = require('./git-context'
 const {
   validateToolName,
   normalizeToolName,
+  denylistRole,
   MAX_MONITORED_TOOLS,
   CONFIG_FETCH_TIMEOUT_MS_DEFAULT,
   CONFIG_SCHEMA_VERSION,
@@ -253,6 +254,40 @@ function effectiveTools(cfg) {
 }
 
 /**
+ * The listed tools `effectiveTools` leaves out, each with why — for the SessionStart log line, so
+ * a configured tool that is never wrapped (e.g. `git`, denylisted) is not dropped silently.
+ * Same walk as `effectiveTools`: invalid name → `<code>` (`denylisted: <role>` for a denylisted
+ * one), a repeated spelling → `duplicate`, past `MAX_MONITORED_TOOLS` → `over the <N>-tool cap`.
+ * Empty when paused or absent.
+ * @param {ReturnType<typeof normalizeToolWrapConfig>} cfg
+ * @returns {{ name: string, reason: string }[]}
+ */
+function droppedTools(cfg) {
+  const normalized = normalizeToolWrapConfig(cfg);
+  if (!normalized || normalized.paused) return [];
+  const seen = new Set();
+  const out = [];
+  for (const t of normalized.tools) {
+    const v = validateToolName(t.name);
+    if (!v.ok) {
+      out.push({ name: String(t.name), reason: v.code === 'denylisted' ? `denylisted: ${denylistRole(t.name)}` : v.code });
+      continue;
+    }
+    const key = normalizeToolName(t.name);
+    if (seen.has(key)) {
+      out.push({ name: t.name, reason: 'duplicate' });
+      continue;
+    }
+    if (seen.size >= MAX_MONITORED_TOOLS) {
+      out.push({ name: t.name, reason: `over the ${MAX_MONITORED_TOOLS}-tool cap` });
+      continue;
+    }
+    seen.add(key);
+  }
+  return out;
+}
+
+/**
  * Make `file` exist (empty) or not exist. Best-effort.
  * @param {string} file
  * @param {boolean} present
@@ -360,6 +395,7 @@ module.exports = {
   readCache,
   writeCache,
   effectiveTools,
+  droppedTools,
   writeSessionMarkers,
   listGeneratedTools,
 };
