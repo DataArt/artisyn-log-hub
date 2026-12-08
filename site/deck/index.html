@@ -406,13 +406,13 @@
     <div class="slide-cols">
       <div class="slide-body">
         <ul>
-          <li>Who is in a session right now, and what each agent costs.</li>
+          <li>Who is live now, and what each agent costs.</li>
           <li>Tokens, cost and calls of the last two hours.</li>
-          <li>Cost flow from each model down to team, user, session and agent.</li>
+          <li>Cost flow from each model down to the agent.</li>
         </ul>
         <div class="key-box deck-figure">
           <span class="key-figure">{{ds:live.tokensPerMin}}</span>
-          <span class="key-caption">tokens per minute at the team's peak; {{ds:live.sessionsNow}} sessions live</span>
+          <span class="key-caption">tokens a minute at peak; {{ds:live.sessionsNow}} sessions live</span>
         </div>
       </div>
       <figure class="shot deck-shot"><img src="../assets/shots/live-view.png" alt="Live view: tree of team, repository, sessions and agents with cost, tiles for cost, tokens, live sessions and cost per minute, and tokens over the last two hours" loading="lazy"><figcaption>Top bar → Live</figcaption></figure>
