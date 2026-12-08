@@ -58,6 +58,16 @@ export const STAND_STATIC_DIR = path.join(REPO_ROOT, 'tmp', 'scenarios', 'stand'
  */
 export const HOOK_SPAWN_SLACK_MS = 5_000;
 
+/**
+ * Env every hook process these helpers spawn gets (before the caller's own `env`, which wins).
+ * `ARTISYN_GIT_TIMEOUT_MS` (hook 3.7.0+, tests/diagnostics knob; older hooks ignore it) lifts the
+ * hook's 2 s budget for its short `git` calls: all scenario modes run at once, and under that load a
+ * 2 s git call timed out, the harness snapshot dropped its git status fail-open and its snapshot id
+ * changed (S-HOOK-01 step 5b, 2026-12-08). 15 s is far above an honest git call and below every
+ * hook-run timeout.
+ */
+export const SCENARIO_HOOK_ENV: Readonly<Record<string, string>> = Object.freeze({ ARTISYN_GIT_TIMEOUT_MS: '15000' });
+
 // ---------------------------------------------------------------------------
 // paths and sandboxes
 // ---------------------------------------------------------------------------
@@ -329,7 +339,7 @@ function runNode(script: string, cwd: string, stdin: string | null, opts: RunOpt
     const startedAt = Date.now();
     const child = spawn(process.execPath, [script, ...argv], {
       cwd,
-      env: { ...process.env, ...(home ? fakeHomeEnv(home) : {}), ...(env ?? {}) },
+      env: { ...process.env, ...SCENARIO_HOOK_ENV, ...(home ? fakeHomeEnv(home) : {}), ...(env ?? {}) },
       stdio: [stdin === null ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       windowsHide: true,
     });
@@ -633,7 +643,7 @@ export interface ReceiverProcess {
  */
 export function spawnReceiver(toolDir: string, params: ReceiverParams, { useEnv = false } = {}): ReceiverProcess {
   const argv = [path.join(toolDir, 'otel-receiver.js')];
-  const env: Record<string, string | undefined> = { ...process.env };
+  const env: Record<string, string | undefined> = { ...process.env, ...SCENARIO_HOOK_ENV };
   for (const name of [
     'ARTISYN_OTEL_PORT',
     'ARTISYN_OTEL_DIR',
@@ -990,6 +1000,11 @@ export interface SharedReceiverParams {
   idleTimeoutMs?: number;
   maxBodyBytes?: number;
   clock?: ClockShift;
+  /**
+   * `ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS` (hook 3.7.0+): the first step of the proxy-forward retry
+   * backoff (default 1000 ms; the receiver accepts 20…60000). Unset → the receiver's default.
+   */
+  forwardBackoffMinMs?: number;
 }
 
 /**
@@ -998,11 +1013,13 @@ export interface SharedReceiverParams {
  * `ARTISYN_OTEL_*` env twins are removed, so nothing inherited turns it into a `--dir` conflict.
  * It runs as the fake user ({@link fakeHomeEnv} of `params.home`), like a receiver a hook spawned:
  * the `--run-job` / `--otel-sweep` uploaders it starts inherit that env and resolve `~` to the
- * same home (hook 3.0.0 upload queue).
+ * same home (hook 3.0.0 upload queue). It also gets {@link SCENARIO_HOOK_ENV} and, when given,
+ * `forwardBackoffMinMs` as `ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS` (set after the `ARTISYN_OTEL_*` purge).
  */
 export function spawnSharedReceiver(toolDir: string, params: SharedReceiverParams): ReceiverProcess {
-  const env: Record<string, string | undefined> = { ...process.env, ...fakeHomeEnv(params.home) };
+  const env: Record<string, string | undefined> = { ...process.env, ...SCENARIO_HOOK_ENV, ...fakeHomeEnv(params.home) };
   for (const name of Object.keys(env)) if (name.startsWith('ARTISYN_OTEL_')) delete env[name];
+  if (params.forwardBackoffMinMs !== undefined) env.ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS = String(params.forwardBackoffMinMs);
   const argv = [
     ...(params.clock ? ['--require', params.clock.preload] : []),
     path.join(toolDir, 'otel-receiver.js'),

@@ -585,6 +585,17 @@ is not available. When the `cwd` is outside the directory, or the variable is un
 ignored and nothing changes, so a container-wide value does not affect other repos run from the same environment.
 It is read from the hook process's environment (inherited from Claude Code), not from the config files.
 
+### Test and diagnostics timing knobs (hook `3.7.0`+)
+
+Two optional environment variables exist for test harnesses and diagnostics; a normal install never sets them.
+Both are read from the process environment only (never from the config files); an unset, blank, non-integer or
+out-of-range value is ignored and the built-in default applies, so leaving them unset keeps the previous behaviour.
+
+| Variable | Range | Default | Effect |
+|---|---|---|---|
+| `ARTISYN_GIT_TIMEOUT_MS` | 100…60000 ms | 2000 ms | Budget of each short `git` call the hook makes (`git()` / `gitWithInput()` in `git-context.js`: rev-parse, remote, config, check-ignore, …). Calls with their own longer budget (e.g. the code inventory's 10 s history scan) are unchanged. |
+| `ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS` | 20…60000 ms | 1000 ms | First step of the OTEL receiver's proxy-forward retry backoff (`min(step · 2^(attempt−1), 60000)`); the 60 s cap and the 6-attempt limit stay. Read once when the receiver starts. |
+
 ### Config keys and defaults
 
 | Key | Default | Type | Description |

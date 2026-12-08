@@ -1,6 +1,6 @@
 // S-INGEST-04. A big session over v2 in chunks: chunk retry, foreign parameters, byte-exact assembly
 // (docs/qaa-overview/scenarios/04-ingest-hook-installer-platform.md §S-INGEST-04; layer API, the
-// last step UI; no mode in the design → A and C, DD SC4).
+// last step UI; no mode in the design → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Data: a ~2.5 MB `claude` transcript of 6000 NDJSON lines full of Cyrillic and emoji, cut on `\n`
 // into three chunks c0, c1, c2 (each below the stand's 2 MB body limit). The session also gets a
@@ -71,7 +71,7 @@ function splitOnLines(body: Buffer, n: number): Buffer[] {
   return parts;
 }
 
-test('@S-INGEST-04 a big session over v2 in chunks: retry, foreign parameters, byte-exact assembly @mode-a @mode-c', async ({
+test('@S-INGEST-04 a big session over v2 in chunks: retry, foreign parameters, byte-exact assembly @mode-a', async ({
   api,
   db,
   users,

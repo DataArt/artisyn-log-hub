@@ -1,6 +1,6 @@
 // S-COST-01. One session, one cost in every place
 // (docs/qaa-overview/scenarios/03-session-view-reports-golden.md §S-COST-01; no mode in the design
-// → A and C, DD SC4).
+// → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Data: GS-01, GS-02 (a tree of three sub-agents), GS-03 and GS-04 in one repository, uploaded through
 // POST /api/v2/logs (DD SC3). Every cost is the `costUsd` of the fixture's expected.json (DD D3); the
@@ -126,7 +126,7 @@ interface ExecutiveSummary {
   topSessions: Array<{ startTime: string; cost: number }>;
 }
 
-test('@S-COST-01 one session, one cost in every place @mode-a @mode-c', async ({ api, db, users, page }) => {
+test('@S-COST-01 one session, one cost in every place @mode-a', async ({ api, db, users, page }) => {
   test.setTimeout(300_000);
   const owner = await users.user('user', { label: 'cost01-owner' });
 

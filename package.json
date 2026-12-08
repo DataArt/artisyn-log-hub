@@ -31,6 +31,7 @@
     "test:scripts": "node --test scripts/__tests__/*.test.js client/scripts/__tests__/*.test.cjs",
     "scan:shipped": "node scripts/shipped-company-scan.js",
     "test:scenarios": "node scripts/scenarios/run.mjs",
+    "test:site": "playwright test -c playwright.site.config.ts",
     "typecheck:tests": "tsc -p tests/tsconfig.json",
     "corpus:generate": "node scripts/corpus/generate.mjs",
     "corpus:bootstrap": "node scripts/corpus/bootstrap.js",

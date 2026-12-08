@@ -135,3 +135,76 @@ coverage off): **254 s, 240 s, 236 s, all green** (158 tests each). Per run: `a`
 `a-serial` 8 tests 3.8–4.1 min, `c` 42 tests 1.3–1.4 min, `c-serial` 6 tests 1.3 min, `b-main`
 1.2 min, `b-backoff`, `d`, `e` under 0.5 min. Before: mode A alone ~8.5 min, all modes one after
 another ~17 min.
+
+## 2026-12-08 evening: where we stopped (machine reboot)
+
+**Committed and pushed** (`2c663bc` on `feature/2026-12-07-scenarios-mode-a-speedup`, no PR yet):
+everything up to «three green full runs, 254 / 240 / 236 s» above.
+
+**Uncommitted in the working tree** (owner decisions after the catalogue audit, verified by four
+read-only agents — see `research/scenario-catalogue-audit.md`, section «Applied 2026-12-08»):
+
+- Catalogue cuts: `@mode-c` dropped from ~34 scenarios whose behaviour does not depend on the auth
+  mode (mode C now: S-AUTH-02, S-AUTH-07, S-PLAT-01, S-REPO-03, S-REPO-07, S-REPO-09, TOUR-01,
+  S-SESS-03b; serial: S-ADM-01, S-ADM-02, S-AUTH-09, S-REPO-11); S-SESS-03 steps 19a/19b split
+  into `@S-SESS-03b … @mode-c`; S-REPO-05 merged into S-AUTH-02 (mode C only) and deleted;
+  stand-smoke deleted; ~15 duplicate steps and fixture-only asserts removed.
+- S-SITE-01 moved out of the scenarios: `tests/site/s-site-01.spec.ts`, `playwright.site.config.ts`,
+  `npm run test:site` (passed once locally, 88 s), CI job `site` in `.github/workflows/checks.yml`
+  (pull requests only, not required).
+- Hook 3.7.0: optional env knobs `ARTISYN_GIT_TIMEOUT_MS` (100…60000, unset = 2000) and
+  `ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS` (20…60000, unset = 1000); installer rebuilt, dogfooded
+  copy refreshed, INSTALL_HOOK.md and otel-shared-routing algorithm rows (SR-41…48) updated; hook
+  lint and `npm test` green. Scenario helpers set `ARTISYN_GIT_TIMEOUT_MS=15000`
+  (`SCENARIO_HOOK_ENV`); S-HOOK-07 step 23 uses the backoff knob (31 s → ~1.5 s); step 30 delays
+  only the first upload; S-HOOK-01 step 24 uses a 1.5 s timeout for its timeout trigger.
+- GitHub issues filed for the two pinned Windows bugs: #211 (orphaned `claude` after a timeout,
+  S-HOOK-04 `[win]`) and #212 (installer EPERM, S-INST-02 step 9); the pins link them.
+- Changelog entry `docs/changelog/2026-12-08-1736-scenarios-mode-a-speedup.md` rewritten for the
+  above.
+
+**Last measured state — not green yet:**
+
+- With S-HOOK-01 and S-HOOK-04 moved into the 6-worker parallel pass, three full runs were red
+  (410 / 293 / 358 s): hook runs outlived their 30 s exit timeout (S-HOOK-01 steps 24, 25), upload
+  queues of other workers not idle within 15 s (S-TEAM-03, S-REPO-09), S-AUTH-10 step 8 (mode E
+  logout) once, and the S-HOOK-04 `[win]` pin passed unexpectedly once (the bug did not reproduce
+  under load). The machine was visibly sluggish during these runs.
+- Fix applied, NOT yet verified: S-HOOK-01 and S-HOOK-04 are `@serial` again (they spawn dozens of
+  hook processes); shared-state audit and KB updated. The verification series was stopped after a
+  few minutes for the reboot (log `tmp/scn-speedup/final4-1.log`, incomplete).
+
+**Next steps after the reboot:**
+
+1. Check Postgres is up with the test settings: `docker exec scenarios-postgres-1 psql -U postgres
+   -tAc "show max_connections"` → 500, `show fsync` → off (they persist across restarts).
+2. `npm run typecheck:tests`, `npm run test:scripts`, then three full runs
+   `npm run test:scenarios -- --only scenarios,corpus`. Expect ~4 min each, all green.
+   If the machine stalls again, try `SCENARIOS_WORKERS=4` and note the times.
+3. If S-AUTH-10 step 8 or the S-HOOK-04 `[win]` pin flake again, look at them (the pin may need
+   `@serial`, since its bug only shows on a quiet machine).
+4. Garbage check (no `scn_*` schema, no container, no process left), then commit and push.
+5. Open the PR (owner), then the final verification (`adlc-lh:check-health`, `finalRun: true`).
+
+## 2026-12-08 late evening: after the reboot
+
+- Postgres re-created by compose (500 / fsync off); `typecheck:tests` and `test:scripts` (410)
+  green.
+- Three full runs on the pre-fix code: 209 s green, 216 s red (S-INGEST-04 step 7), 194 s green.
+- S-INGEST-04 step 7 was a real server race, not a test problem: a single-chunk upload was inserted
+  as `pending` naming `.chunk0`, the queue worker claimed it while `reassembleChunks` deleted that
+  file (EPERM on Windows) and the next upload response carried a false "could not process upload"
+  warning. Fix: `saveChunk` always inserts `partially_uploaded`; reassembly alone flips the row to
+  `pending` on `.raw` (`server/src/logs/upload-queue.service.ts`, KB `upload-queue.md`). Covered by
+  S-INGEST-04 step 7; no new test.
+- FR-6 added by the owner: nightly CI workflow `.github/workflows/nightly-scenarios.yml`
+  (03:00 UTC, main + release, 3 × amd64 + 3 × arm64, one `nightly-scenarios` issue). A separate
+  task (GH-213) was opened by mistake and closed as not planned; the work stays in this task.
+  Not run yet: it can only be triggered after the file reaches `main` (schedule and
+  workflow_dispatch use the default branch's copy).
+- Three full runs with the fix (`tmp/scn-speedup/fix-1..3.log`): **234 s, 215 s, 189 s, all
+  green**. Garbage check clean (two `scn_a_*` schemas left by the run the reboot killed were
+  dropped; no scenario container or process left).
+- Next: the owner commits and pushes, opens the PR; then the final verification
+  (`adlc-lh:check-health`, `finalRun: true`). After merge, trigger `nightly-scenarios` manually
+  once and fix what Linux shows.

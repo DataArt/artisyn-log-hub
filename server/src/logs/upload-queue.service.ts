@@ -337,8 +337,11 @@ export class UploadQueueService {
     );
 
     if (meta.chunkIndex === 0) {
-      const initialStatus =
-        meta.totalChunks === 1 ? 'pending' : 'partially_uploaded';
+      // Always `partially_uploaded`, even for a single chunk: only `reassembleChunks` flips the row
+      // to `pending`, once it points at `${uploadId}.raw`. A `pending` row naming `.chunk0` could be
+      // claimed by the scheduler while reassembly unlinks that file (EPERM on Windows, ENOENT on
+      // Linux) and would surface as a false "could not process upload" warning.
+      const initialStatus = 'partially_uploaded';
       const existing = await this.findRowByUploadId(meta.uploadId, meta.userId);
 
       if (existing) {

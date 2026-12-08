@@ -1,7 +1,8 @@
 // S-REPO-07. Team settings apply to every member in team view, personal settings override them in
 // personal view only, and only the team owner writes them
-// (docs/qaa-overview/scenarios/02-repos-sessions.md §S-REPO-07; modes A, B and C — the bug this
-// guards against, 2026-10-16-team-vs-personal-config, showed up in mode C only).
+// (docs/qaa-overview/scenarios/02-repos-sessions.md §S-REPO-07; modes A and C — the bug this
+// guards against, 2026-10-16-team-vs-personal-config, showed up in mode C only; mode B logs in
+// like mode C, so it was dropped by the scenario audit 2026-12-08).
 //
 // Uploads go through POST /api/v2/logs (impl-plan DD SC3).
 //
@@ -52,7 +53,7 @@ interface RepoSettings {
 
 const DEFAULT_THRESHOLD = 25_000;
 
-test('@S-REPO-07 team settings reach every member in team view, personal ones override in personal view, only the team owner writes @mode-a @mode-b @mode-c', async ({
+test('@S-REPO-07 team settings reach every member in team view, personal ones override in personal view, only the team owner writes @mode-a @mode-c', async ({
   api,
   db,
   users,

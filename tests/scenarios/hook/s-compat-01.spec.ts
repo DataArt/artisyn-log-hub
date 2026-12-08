@@ -1,6 +1,6 @@
 // S-COMPAT-01. Old hooks against the new server
 // (docs/qaa-overview/scenarios/04-ingest-hook-installer-platform.md §S-COMPAT-01; layer API; no
-// mode in the design → A and C, DD SC4).
+// mode in the design → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // The «frozen clients» are the real hook scripts of two historical versions, frozen once by
 // `scripts/scenarios/freeze-legacy-hook.mjs` into tests/fixtures/legacy-hooks/<ver>/ (FROZEN.json
@@ -328,7 +328,7 @@ const NO_OKF_SNAPSHOT = {
   folders: [],
 };
 
-test('@S-COMPAT-01 frozen 1.6.2, 2.6.1 and 2.28.0 hooks against the current server @mode-a @mode-c', async ({ api, db, users, stand, page }) => {
+test('@S-COMPAT-01 frozen 1.6.2, 2.6.1 and 2.28.0 hooks against the current server @mode-a', async ({ api, db, users, stand, page }) => {
   test.setTimeout(360_000);
   const run = runToken();
   const dirs = tempDirs();

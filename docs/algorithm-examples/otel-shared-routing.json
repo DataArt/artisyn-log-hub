@@ -38,5 +38,13 @@
   {"id": "SR-37", "input": {"kind": "forwardBackoff", "attempts": 1}, "expected": {"delayMs": 1000}, "note": "1000 * 2^0 = 1000"},
   {"id": "SR-38", "input": {"kind": "forwardBackoff", "attempts": 3}, "expected": {"delayMs": 4000}, "note": "1000 * 2^2 = 4000"},
   {"id": "SR-39", "input": {"kind": "forwardBackoff", "attempts": 6}, "expected": {"delayMs": 32000}, "note": "1000 * 2^5 = 32000 < 60000"},
-  {"id": "SR-40", "input": {"kind": "forwardBackoff", "attempts": 7}, "expected": {"delayMs": 60000}, "note": "1000 * 2^6 = 64000 -> capped at 60000"}
+  {"id": "SR-40", "input": {"kind": "forwardBackoff", "attempts": 7}, "expected": {"delayMs": 60000}, "note": "1000 * 2^6 = 64000 -> capped at 60000"},
+  {"id": "SR-41", "input": {"kind": "forwardBackoff", "attempts": 1, "minMs": 20}, "expected": {"delayMs": 20}, "note": "Override minMs = 20 (the env floor): 20 * 2^0 = 20"},
+  {"id": "SR-42", "input": {"kind": "forwardBackoff", "attempts": 5, "minMs": 20}, "expected": {"delayMs": 320}, "note": "Override: 20 * 2^4 = 320 - the 5th and last retry before the 6th attempt drops"},
+  {"id": "SR-43", "input": {"kind": "forwardBackoff", "attempts": 2, "minMs": 60000}, "expected": {"delayMs": 60000}, "note": "Override at the env ceiling: 60000 * 2 -> still capped at FORWARD_BACKOFF_MAX_MS 60000"},
+  {"id": "SR-44", "input": {"kind": "forwardBackoffMin", "raw": null}, "expected": {"minMs": 1000}, "note": "Env unset -> the default 1000"},
+  {"id": "SR-45", "input": {"kind": "forwardBackoffMin", "raw": " 50 "}, "expected": {"minMs": 50}, "note": "Env 50 (trimmed) within 20..60000 -> 50"},
+  {"id": "SR-46", "input": {"kind": "forwardBackoffMin", "raw": "19"}, "expected": {"minMs": 1000}, "note": "Env below the floor 20 -> default 1000, not clamped"},
+  {"id": "SR-47", "input": {"kind": "forwardBackoffMin", "raw": "60001"}, "expected": {"minMs": 1000}, "note": "Env above 60000 -> default 1000"},
+  {"id": "SR-48", "input": {"kind": "forwardBackoffMin", "raw": "12.5"}, "expected": {"minMs": 1000}, "note": "Env not an integer -> default 1000"}
 ]

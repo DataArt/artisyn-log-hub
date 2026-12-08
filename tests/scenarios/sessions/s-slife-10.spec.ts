@@ -1,6 +1,6 @@
 // S-SLIFE-10. What team members see: transparent shows everyone's sessions, restricted only
 // one's own; raw logs follow the access mode (docs/qaa-overview/scenarios/02-repos-sessions.md
-// §S-SLIFE-10; no mode in the design → A and C, DD SC4).
+// §S-SLIFE-10; no mode in the design → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Uploads go through POST /api/v2/logs (impl-plan DD SC3). Both users upload to the same remote,
 // so each has a repository row of their own (`repoA`, `repoB`); the team view merges them.
@@ -43,7 +43,7 @@ interface BranchRow {
   sessionCount: number;
 }
 
-test('@S-SLIFE-10 team members: transparent shows everyone, restricted only own, raw logs by access mode @mode-a @mode-c', async ({
+test('@S-SLIFE-10 team members: transparent shows everyone, restricted only own, raw logs by access mode @mode-a', async ({
   api,
   db,
   users,

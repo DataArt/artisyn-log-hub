@@ -1,6 +1,5 @@
 // S-REPO-12. Export and import are refused to anyone who is not the owner
-// (docs/qaa-overview/scenarios/02-repos-sessions.md §S-REPO-12; no mode in the design → A and C,
-// DD SC4).
+// (docs/qaa-overview/scenarios/02-repos-sessions.md §S-REPO-12; no mode in the design → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Uploads go through POST /api/v2/logs (impl-plan DD SC3).
 //
@@ -29,7 +28,7 @@ import { buildExportZip } from '../helpers/zip';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-test('@S-REPO-12 export and import are refused to anyone but the owner @mode-a @mode-c', async ({ api, db, users }) => {
+test('@S-REPO-12 export and import are refused to anyone but the owner @mode-a', async ({ api, db, users }) => {
   test.setTimeout(120_000);
   const run = randomBytes(4).toString('hex');
   const repoUrl = `https://git.arrakis.test/scn/${run}/guarded`;

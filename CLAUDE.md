@@ -72,6 +72,9 @@ specs in legacy `tests/e2e/`, no tests written only to raise coverage. Extend be
 plan's test section names, for each item, which of the three kinds it is and which doc, registry
 file or scenario it extends.
 
+The site check (`npm run test:site`, S-SITE-01 in `tests/site/`) is a build check of the published
+GitHub Pages site and deck, not a product test, so it is none of the three kinds.
+
 Target: **≥ 80 % coverage from scenarios**. If a scenario does not reach some code, either a
 scenario is missing (add a step) or the code is not needed (delete it) — not a unit test.
 
@@ -119,6 +122,7 @@ skills and workflows); this table is human documentation and must be kept in syn
 | E2E — rest of the suite (legacy `tests/e2e/`, every spec not tagged `@core`; `test:e2e` + `test:e2e:full` = whole suite) | `npm run test:e2e:full` | repo root |
 | Scenarios — isolated stand, auth modes A/B/C/D/E (`--mode a --only scenarios,corpus`, `--mode b\|c\|d\|e --only scenarios` per check) | `npm run test:scenarios` | repo root |
 | API vs DB contracts (jest, own `contract_*` schema, real DB) | `npm run test:contract` | `server/` |
+| Published site check (S-SITE-01: builds the site, walks site, deck and one-pager in Chromium; needs internet; not a health check — runs in CI, job `site` of `checks.yml`) | `npm run test:site` | repo root |
 
 - Do NOT use `npx vitest`, `npx playwright test`, bare `jest`/`npx jest`, `ng lint`, or a
   root `npm run lint`/`npm run test` (those root scripts are stubs) — always use the table above.

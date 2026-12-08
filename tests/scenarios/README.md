@@ -80,6 +80,10 @@ The stand gets no `.env` file: its whole environment comes from `tests/scenarios
 | D | `strict-managed` | `production` | env as mode B (`PASSWORD_POLICY=long`, SMTP to Mailpit) plus a per-run `ADMIN_CONTACT_EMAIL`; the stand starts, stops and starts again on the same schema before Playwright runs (the second start must send no bootstrap email); one pass. No signup: the `users` fixture inserts a password-less user, seeds a set-password token and redeems it |
 
 A scenario declares its modes with tags in its title: `@mode-a`, `@mode-b`, `@mode-c`, `@mode-d`.
+A scenario whose behaviour does not depend on the auth mode runs in mode A only; `@mode-c` (or
+`@mode-b`) is added only where the mode changes what is checked — a password login, the mode
+matrix, a mode-C-only stand setting such as the 1 MB parts cache cap (S-SESS-03b) — per the
+scenario audit of 2026-12-08.
 
 ### Runner options
 
@@ -142,8 +146,8 @@ A mode A pass (and an `--only corpus` pass) and a mode C pass:
   [shared-state audit](../../docs/tasks/todo/2026-12-07-scenarios-mode-a-speedup/research/shared-state-audit.md)
   (summary in the KB article).
 - The stand projects OTEL every 500 ms (`OTEL_PROJECTION_INTERVAL_MS` in `modes.ts`; the
-  production default stays 5000 ms). Client polls in S-OTEL-01/-02 and S-SITE-01 run on
-  Playwright's `page.clock`; hook waits poll the receiver's own state files instead of sleeping.
+  production default stays 5000 ms). Client polls in S-OTEL-01/-02 (and in the site check
+  S-SITE-01, outside this suite) run on Playwright's `page.clock`; hook waits poll the receiver's own state files instead of sleeping.
 
 **Warm dev stand (`--dev`, iterations only).** Instead of building `tmp/scenarios/stand/`, the
 runner uses an unbundled build kept up to date by a background supervisor,
@@ -192,9 +196,10 @@ skipped when no `claude` is on PATH.
 | Installer (`node --test` via tsx) | `npm test` | `artisyn-hooks-installer/` | nothing |
 | Build scripts (`node --test`) | `npm run test:scripts` | repo root | nothing |
 | Tests typecheck | `npm run typecheck:tests` | repo root | nothing |
-| Scenarios (this suite) | `npm run test:scenarios` | repo root | Postgres, Mailpit, Chromium |
+| Scenarios (this suite; also nightly in CI on Linux amd64 + arm64, `.github/workflows/nightly-scenarios.yml`) | `npm run test:scenarios` | repo root | Postgres, Mailpit, Chromium |
 | API vs DB contracts | `npm run test:contract` | `server/` | Postgres (also the `contract` step of `npm run test:scenarios`) |
 | Log-format corpus | `npm run test:scenarios -- --mode a --only corpus` | repo root | as scenarios — being added; until then `--only corpus` is rejected |
+| Published site check (S-SITE-01, `tests/site/`; a build check of the GitHub Pages site and deck, not part of this suite; runs in CI, job `site` of `checks.yml`) | `npm run test:site` | repo root | Chromium, internet (reveal.js from cdn.jsdelivr.net); no stand |
 | Documentation audit | `npm run audit:docs` | repo root | a logged-in Claude Code (`claude -p`) — being added |
 
 The server tests, `npm run build` and the dev-server e2e suite share resources and must run one at

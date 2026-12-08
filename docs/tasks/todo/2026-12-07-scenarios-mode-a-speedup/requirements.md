@@ -116,6 +116,26 @@ split it with `--grep`, which could silently drop a scenario whose tag no split 
 - **FR-5:** The scenario README and the `scenarios-a` instructions in `repo-health-checks.json`
   describe the new layout (parallel and serial passes), the `@serial` rule and the worker-count
   override; `scenarios-a` `timeoutSeconds` is lowered from 1200 to 600.
+- **FR-6 (added 2026-12-08, owner):** a nightly GitHub Actions workflow runs the full suite
+  (`npm run test:scenarios -- --only scenarios,corpus`) to catch flaky scenarios and regressions
+  on clean machines and to add Linux coverage.
+  - Triggers: `schedule` at 03:00 UTC daily, and `workflow_dispatch`.
+  - Branches `main` and `release`, independently: each matrix entry checks out its branch by `ref`.
+  - Per branch 3 runs on `ubuntu-24.04` (amd64) and 3 on `ubuntu-24.04-arm` (arm64), each on its
+    own runner: 12 jobs, `fail-fast: false`. The repo is public, so these runners cost no minutes.
+  - Each job: install dependencies and Playwright Chromium with its system deps, start Postgres
+    and Mailpit with `tests/scenarios/docker-compose.yml` (`services:` cannot pass the Postgres
+    flags), run the suite.
+  - A red job uploads `tmp/scenarios/test-results` and the stand logs as an artifact named by
+    branch, arch and run.
+  - Red runs go to **one** open GitHub issue, found by its label (`nightly-scenarios`): if one is
+    open, one report job per workflow run adds a single comment (per red job: branch, arch, run,
+    failed tests; plus the run URL); only when none is open does it open a new one. One report
+    job, not one per matrix job, so parallel red jobs cannot race into two issues.
+  - Run time is not a constraint (owner: up to ~5× the host time is fine): generous job timeouts,
+    and a slower runner may use fewer workers or a test timeout scale.
+  - Linux-specific failures the first runs show are fixed or pinned with a linked issue, like the
+    existing `[win]` pins.
 
 ## Non-Functional Requirements
 
@@ -140,6 +160,11 @@ split it with `--grep`, which could silently drop a scenario whose tag no split 
   without these settings uses the production default, and production floors still hold.
 - [ ] **FR-3:** the audit result (shared-state list and the decision for each item) is in the
   task's notes or in the scenario README.
+- [ ] **FR-6:** the nightly workflow has a `0 3 * * *` cron and `workflow_dispatch`; one run shows
+  12 jobs (2 branches × 2 arches × 3); a failing job cancels none of the others and uploads its
+  traces and stand logs; two red runs leave exactly one open `nightly-scenarios` issue, the later
+  run adding one comment that lists every red job of that run; after that issue is closed, the next red run opens a new
+  one.
 - [ ] **FR-4:** `npm run test:scenarios -- --mode a --only scenarios,corpus` runs the parallel pass
   with more than one worker, and the Playwright passes (parallel + serial + corpus, stand build
   excluded, coverage off) take under ~7 minutes on the host. The test count equals the baseline

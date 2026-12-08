@@ -13,12 +13,12 @@
 //   - The bell lists a pending team invitation with Accept / Decline (nothing is clicked).
 //   - Disclosure gate: a user force-added to a team before registering sees the disclosure modal
 //     at first login.
-//   - Consent gate: a user who has not accepted the data-collection notice gets only the consent
-//     screen on a deep link to #/api-keys — no shell, no page behind it.
+//   - Consent gate: only its screenshot (a user who has not accepted the data-collection notice,
+//     on a deep link to #/api-keys); what the gate lets through is checked by S-AUTH-02
+//     (scenario audit 2026-12-08).
 //
 // Replaces:
 //   - tests/e2e/help-modal.spec.ts (open, default article, switching, no console errors: ≈ 5 of 8)
-//   - tests/e2e/data-collection-consent.spec.ts (the gate on a deep link only)
 //   - client/src/viewer/__tests__/components/NotificationBell.test.tsx («renders» cases)
 import { randomBytes } from 'crypto';
 import { test, expect } from '../fixtures';
@@ -182,11 +182,8 @@ test('@TOUR-09 help, notifications, consent @mode-a', async ({ stand, users, pag
   await asForced.context.close();
 
   const asFresh = await pageAs(browser, stand.url, walker, fresh);
-  await walker.screen(asFresh.page, 'consent.gate', {
-    check: async () => {
-      await expect(asFresh.page.getByRole('button', { name: 'My API Keys' })).toHaveCount(0);
-    },
-  });
+  // Screenshot only: the gate's behaviour is S-AUTH-02's job.
+  await walker.screen(asFresh.page, 'consent.gate');
   await asFresh.context.close();
 
   walker.finish();

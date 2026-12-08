@@ -7,6 +7,8 @@
 # Required check: the job `fast-checks` — the status-check name in the `protect-main-release`
 # ruleset next to `scan`.
 #
+# The job `site` runs the published-site browser check (npm run test:site); not a required check,
+# see its own comment below.
 # The job `db-state` is the one exception to "no DB": see its own comment below. The job
 # `work-hub-fast` checks the separate Work Hub product (work-hub/) and is disabled for now: see its
 # own comment below.
@@ -94,6 +96,36 @@ jobs:
       - name: Hook algorithm tests
         working-directory: hook
         run: npm test
+
+  # The published site in a browser (S-SITE-01, tests/site/; `npm run test:site`): a build check of
+  # the GitHub Pages site and the deck, not a product test, so it is not in the scenario suite. Its
+  # own job, not a step of fast-checks: it installs Chromium and needs the internet (the deck loads
+  # reveal.js from cdn.jsdelivr.net), and neither should slow down or flake the required check.
+  # The spec builds the site itself (scripts/site/build-site.mjs → tmp/site-test/site). Pull
+  # requests only: a release run (workflow_call from release.yml) never waits on a CDN.
+  site:
+    name: site
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Site check (S-SITE-01)
+        run: npm run test:site
 
   # Work Hub (work-hub/, NFR-4/NFR-5): its own product with its own toolchain, so its own job — it
   # is never part of fast-checks, the root build or Log Hub's dist/. The same `static` checks as the

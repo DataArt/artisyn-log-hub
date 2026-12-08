@@ -1,6 +1,6 @@
 // S-COST-03. The first model, an unknown model, public prices
 // (docs/qaa-overview/scenarios/03-session-view-reports-golden.md §S-COST-03; no mode in the design
-// → A and C, DD SC4).
+// → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Data: GS-06a (sonnet-4-6 first, then opus-5: priced by the FIRST model) and GS-06b (the unpriced
 // `claude-unreleased-9`: cost null, never 0). The Executive Summary step needs the whole of W2, so
@@ -50,7 +50,7 @@ interface SessionRow {
   costUnavailableReason: string | null;
 }
 
-test('@S-COST-03 the first model, an unknown model, public prices @mode-a @mode-c', async ({ api, db, users, page }) => {
+test('@S-COST-03 the first model, an unknown model, public prices @mode-a', async ({ api, db, users, page }) => {
   test.setTimeout(180_000);
 
   await test.step('1. GET /api/v1/model-pricing without a cookie: 200 and the DD D3 rates', async () => {

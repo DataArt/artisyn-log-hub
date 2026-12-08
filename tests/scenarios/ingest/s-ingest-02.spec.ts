@@ -1,6 +1,6 @@
 // S-INGEST-02. First upload of a session: repository, branch, user, context, re-uploads without
 // duplicates (docs/qaa-overview/scenarios/04-ingest-hook-installer-platform.md §S-INGEST-02; layer
-// UI+API, no mode in the design → A and C, DD SC4).
+// UI+API, no mode in the design → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Only v2 (impl-plan DD SC3): the design's `POST /api/v1/logs` → 201 with an empty body is
 // `POST /api/v2/logs` → 201 `{warnings: []}` followed by `waitForQueueIdle`.
@@ -71,7 +71,7 @@ async function countRows(db: Pool, sql: string, params: unknown[]): Promise<numb
 const sessionTagCountSql = `SELECT count(*) AS n FROM session_tags st JOIN sessions s ON s.id = st.session_id
                              WHERE s.session_id = $1`;
 
-test('@S-INGEST-02 first v2 upload: repository, branch, user, context; re-uploads add no duplicates @mode-a @mode-c', async ({
+test('@S-INGEST-02 first v2 upload: repository, branch, user, context; re-uploads add no duplicates @mode-a', async ({
   api,
   db,
   users,

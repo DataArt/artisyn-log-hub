@@ -80,13 +80,24 @@ users), so a throughput problem is told apart from a stuck row. The governor is 
 ## 2026-12-08 update from the five-run check
 
 - **S-HOOK-04 moved to `@serial`**: step 7's prompt hook `< 4500 ms` measured 5022 ms in the
-  4-worker pass. Its `[win]` `test.fail` test stays parallel.
+  4-worker pass. Its `[win]` `test.fail` test stays parallel. *Superseded (see below): parallel
+  again.*
 - **S-HOOK-01 moved to `@serial`**: step 5b saw a different `snapshotId` under load. The harness
   snapshot id depends on the hook's `git` calls, which have a fixed 2 s timeout
-  (`git-context.js` `GIT_DEFAULT_TIMEOUT_MS`, no knob).
+  (`git-context.js` `GIT_DEFAULT_TIMEOUT_MS`, no knob). Hook 3.7.0 adds a knob for it (see below); the test stays `@serial` for load.
 - **S-HOOK-07 step 11** stays parallel: the idle timer is now re-armed by a first rejected request
   at a known time, since `startReceiver` cannot pin the receiver's own arm time under load.
 - **S-SESS-03 step 8b** stays parallel: the app-wide `/api/v1/otel/live/status` poll (10 s) is not
   counted as a request of the Agents table.
 - Even the 1-worker serial pass is not free of spawn-time flakes (S-HOOK-01 steps 10 / 11c,
   S-HOOK-04 step 2), see `notes.md`.
+
+## 2026-12-08 update: hook 3.7.0 knobs; S-HOOK-01 and S-HOOK-04 tried in parallel, back to @serial
+
+Tried in the 6-worker pass with the knobs below: three full runs went red on load (hook runs outliving their 30 s exit timeout, other workers' upload queues not idle within 15 s), so both are `@serial` again — they spawn dozens of hook processes. The knobs stay.
+
+| Test | Was | Now | What changed |
+|---|---|---|---|
+| S-HOOK-01 | `@serial` (git timeout → `snapshotId` drift) | `@serial` (load) | hook 3.7.0 adds the env knob `ARTISYN_GIT_TIMEOUT_MS` (100…60000, unset = 2000); `hook-process.ts` `SCENARIO_HOOK_ENV` sets 15000 for every hook process, receiver and uploader the helpers spawn. Step 24's timeout trigger uses `sendLogsTimeoutMs: 1500` for that trigger only. |
+| S-HOOK-04 | `@serial` (spawn-time wall bound) | `@serial` (load) | every wall-clock upper bound measured from outside carries `HOOK_SPAWN_SLACK_MS` (5 s); the hook's own logic stays pinned by lower bounds and hook-log lines. |
+| S-HOOK-07 | parallel | parallel, shorter | step 23's six forward attempts use `ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS=50` (hook 3.7.0, via `startSharedReceiver({ forwardBackoffMinMs })`): 50…800 ms instead of 1…16 s; step 30 delays only the first upload request by 3 s. |

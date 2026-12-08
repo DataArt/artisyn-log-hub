@@ -144,10 +144,10 @@ function bodyTypes(req: FakeRequest): string[] {
   return ndjsonLines(req.body.toString('utf8')).map((e) => String(e.type ?? e.event ?? ''));
 }
 
-// @serial: the harness snapshot id depends on `git` calls with the hook's fixed 2 s timeout
-// (git-context.js GIT_DEFAULT_TIMEOUT_MS, no knob); under the 4-worker parallel pass one timed
-// out and step 5b saw a different snapshotId (2026-12-08). The test moves to the 1-worker serial
-// pass (impl-plan: a test that flakes on a load-dependent bound moves to @serial).
+// @serial: it starts dozens of hook processes. In the 6-worker pass (tried 2026-12-08 with hook
+// 3.7.0's ARTISYN_GIT_TIMEOUT_MS=15000 lifting the 2 s git budget) hook runs then outlived their
+// 30 s exit timeout and the load slowed the other workers' upload queues past their waits; on the
+// serial stand, running alongside the parallel pass, the whole suite stays green in ~4 min.
 test('@S-HOOK-01 a Stop run uploads the right files in the right order and never twice @mode-a @serial', async () => {
   test.setTimeout(300_000);
   const dirs = tempDirs();
@@ -1142,11 +1142,19 @@ test('@S-HOOK-01 a Stop run uploads the right files in the right order and never
       appendHub!.respond((req) => (req.path === APPEND_PATH ? { status: 500, body: '{"message":"boom"}' } : okReply(req)));
       await fallbackStop('http-500', 1);
 
-      // A timeout (sendLogsTimeoutMs = 5000).
+      // A timeout: sendLogsTimeoutMs = 1500 for this trigger only (the hang costs one timeout), then
+      // the step's usual 5000 again.
       growFb();
+      const apConfig = (sendLogsTimeoutMs: number) =>
+        writeConfig(apRepo, { base: { ...QUIET_HOOK_CONFIG, serverUrl: appendHub!.url, sendLogsTimeoutMs }, local: { apiKey: API_KEY } });
       appendHub!.respond((req) => (req.path === APPEND_PATH ? 'hang' : okReply(req)));
-      await fallbackStop('timeout', 1);
-      appendHub!.respond(okReply);
+      apConfig(1500);
+      try {
+        await fallbackStop('timeout', 1);
+      } finally {
+        apConfig(5000);
+        appendHub!.respond(okReply);
+      }
 
       // A tail over APPEND_MAX_PLAIN_BYTES (512,000): never sent to the append route.
       for (let k = 0; k < 2; k += 1) fs.appendFileSync(transcriptOf(FB), line({ type: 'user', sessionId: FB, n: fbN++, pad: 'y'.repeat(300_000) }));

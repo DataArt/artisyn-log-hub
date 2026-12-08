@@ -124,9 +124,10 @@ async function waitFor(check: () => boolean, timeoutMs: number): Promise<boolean
   return check();
 }
 
-// @serial: its wall-clock bounds (step 7's prompt hook < 4500 ms) measure a process spawn and
-// flaked under the 4-worker parallel pass (5022 ms, 2026-12-08); the bounds stay, the test moves
-// to the 1-worker serial pass (impl-plan: a flaking wall-clock bound moves its test to @serial).
+// @serial: like S-HOOK-01 it spawns many hook processes, which slow the 6-worker pass (tried in
+// parallel 2026-12-08: the suite went red on load). Every wall-clock upper bound here measures a
+// process spawn from outside and carries HOOK_SPAWN_SLACK_MS; the hook logic itself stays pinned by
+// its own bound (the timeout lower bounds and the hook-log lines).
 test('@S-HOOK-04 the hook never blocks Claude: server down, hanging, 500 or 401 @mode-a @serial', async () => {
   test.setTimeout(240_000);
   const dirs = tempDirs();
@@ -422,14 +423,14 @@ test('@S-HOOK-04 the hook never blocks Claude: server down, hanging, 500 or 401 
 // [win] step of S-HOOK-04 («после таймаута нет зависших cmd.exe/node»), kept as its own test so the
 // known product bug it found is pinned with test.fail() instead of turning the whole scenario red.
 //
-// KNOWN BUG (task Notes, 2026-10-15): process-marker.js#killProcessTree calls child.kill() first,
+// KNOWN BUG (GitHub issue #211, found 2026-10-15): process-marker.js#killProcessTree calls child.kill() first,
 // which on Windows kills only the `cmd.exe` wrapper that `shell: true` puts in front of
 // `claude.cmd`; the following `taskkill /PID <wrapper> /T /F` then finds no process and the real
 // `claude` grandchild keeps running after the timeout. When the hook is fixed this test starts
 // passing, test.fail() turns that into a failure, and the annotation has to go.
 test('@S-HOOK-04 [win] a timed-out claude call leaves no cmd.exe or node behind @mode-a', async () => {
   test.skip(process.platform !== 'win32', '[win] killProcessTree exists for cmd.exe wrappers only');
-  test.fail(true, 'KNOWN BUG: killProcessTree kills the cmd.exe wrapper before taskkill /T can walk its tree');
+  test.fail(true, 'KNOWN BUG (#211): killProcessTree kills the cmd.exe wrapper before taskkill /T can walk its tree');
   test.setTimeout(60_000);
   const dirs = tempDirs();
   const hang = writeFakeClaude(dirs, 'hang');

@@ -161,6 +161,12 @@ rules you would not guess:
   The Claude sandbox launcher sets it because the main checkout is not mounted
   ([docker-dev-container.md](docker-dev-container.md)). The cwd-inside rule keeps child processes
   in unrelated repos (test fixture repos) unaffected even when the variable is set container-wide.
+- **`ARTISYN_GIT_TIMEOUT_MS`** (hook 3.7.0, tests/diagnostics only): an integer 100…60000 in the
+  environment replaces `GIT_DEFAULT_TIMEOUT_MS` (2000 ms), the default budget of `git()` /
+  `gitWithInput()` in `git-context.js`; anything else is ignored. Never read from the config files.
+  The scenario helpers (`tests/scenarios/helpers/hook-process.ts`, `SCENARIO_HOOK_ENV`) set it to
+  15000 so a loaded parallel run cannot drop the harness snapshot's git status fail-open. Its OTEL
+  receiver twin is `ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS` ([otel-receiver.md](otel-receiver.md)).
 - **`~/.claude` means `claudeConfigDir()`** (`claude-config-dir.js`): `$CLAUDE_CONFIG_DIR` when set,
   else `~/.claude` — for transcripts, user skills, plugins and settings. Never hard-code `~/.claude`.
 - Windows, WSL and Git Bash path formats are normalised uniformly.

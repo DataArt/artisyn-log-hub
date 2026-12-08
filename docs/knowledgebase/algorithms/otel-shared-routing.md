@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "OTEL shared receiver routing"
 description: "Since hook `2.30.0` one OTEL receiver per OS user serves every repo of that user. Each record Claude Code exports must land in the right repo's OTEL directory — otherwise one repo's telemetry would be uploaded under another repo's API key — and records of a session that has not registered yet must…"
 tags: [algorithm]
-generated: { by: "human:denistsyplakov", at: "2026-11-03T17:31:26+04:00" }
+generated: { by: "agent:claude", at: "2026-12-08T12:00:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -26,7 +26,8 @@ forwarded to a user's own collector in `proxy` mode.
   the pending spool (`addPending`, `takePending`, `pendingSpool`; constants `PENDING_TTL_MS` =
   300000, `PENDING_MAX_RECORDS` = 5000, `PENDING_NO_SESSION_KEY` = `"__none__"`),
   `forwardHeaders`, `forwardHealth` (`FORWARD_DEGRADED_WINDOW_MS` = 300000) and `forwardBackoffMs`
-  (`FORWARD_BACKOFF_MIN_MS` = 1000, `FORWARD_BACKOFF_MAX_MS` = 60000).
+  (`FORWARD_BACKOFF_MIN_MS` = 1000, `FORWARD_BACKOFF_MAX_MS` = 60000) with its test/diagnostics
+  override `resolveForwardBackoffMinMs` (env `ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS`, hook 3.7.0).
 - The spool functions are module-internal state; the table test reaches them through a test seam
   (exported spool helpers, reset between rows) — the spool rows need `addPending`, `takePending`
   and `pendingSpool`.
@@ -47,7 +48,8 @@ Every row has `input.kind`, which picks the function:
 | `register` | `validateRegisterPayload(payload, null)`; with `createUploader: <name>` the test first makes a temp dir with an empty `send-logs-hook.js` (and a file `<name>`), sets `gitRoot` to it, `otelDir` under it and `uploader` to `<tmp>/<name>` | `{ok, reason}` on failure; on success `{ok, signals, contract, repoKeyLength, uploaderSet}` |
 | `forwardHeaders` | `forwardHeaders(headers)` | the whole returned object, exactly |
 | `forwardHealth` | `forwardHealth(stats, now)` | `{forward}` |
-| `forwardBackoff` | `forwardBackoffMs(attempts)` | `{delayMs}` |
+| `forwardBackoff` | `forwardBackoffMs(attempts, minMs)`; `minMs` absent → the default first step | `{delayMs}` |
+| `forwardBackoffMin` | `resolveForwardBackoffMinMs(raw)`; `raw: null` → `undefined` (env unset) | `{minMs}` |
 
 Repo keys in the rows are 16 lowercase hex characters (`aaaa…`, `bbbb…`); paths such as
 `/repos/a` are absolute on every platform `path.isAbsolute` runs on.
@@ -101,7 +103,13 @@ of strings are kept, anything else (e.g. `undefined`) is skipped. A non-object i
 (300000 ms) before `now`; else `ok`.
 
 **Forward backoff** (`forwardBackoffMs`): before retry number `attempts` (1-based),
-`min(FORWARD_BACKOFF_MIN_MS · 2^(attempts−1), FORWARD_BACKOFF_MAX_MS)` = `min(1000 · 2^(attempts−1), 60000)`.
+`min(minMs · 2^(attempts−1), FORWARD_BACKOFF_MAX_MS)`, by default `min(1000 · 2^(attempts−1), 60000)`.
+The cap and the attempt limit (`FORWARD_MAX_ATTEMPTS` = 6) never change.
+
+**Backoff first step** (`resolveForwardBackoffMinMs`, read once at receiver start from
+`ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS`; for tests and diagnostics only): the value, trimmed, when it is
+an integer within [20, 60000]; anything else (unset, blank, non-integer, below 20, above 60000) →
+`FORWARD_BACKOFF_MIN_MS` = 1000. Out-of-range values fall back, they are not clamped.
 
 ## Edge cases
 
@@ -116,11 +124,13 @@ of strings are kept, anything else (e.g. `undefined`) is skipped. A non-object i
   defaults and recomputed `repoKey`: SR-27.
 - Header filtering: SR-28, SR-29, SR-30.
 - Health window on both sides, disabled and ISO timestamps: SR-31 … SR-36.
-- Backoff growth and cap: SR-37 … SR-40.
+- Backoff growth and cap: SR-37 … SR-40; with an override first step: SR-41 … SR-43.
+- Override parsing: unset SR-44, valid SR-45, below the floor SR-46, above the ceiling SR-47,
+  non-integer SR-48.
 
 ## Examples
 
-Rows (40): [`docs/algorithm-examples/otel-shared-routing.json`](../../algorithm-examples/otel-shared-routing.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (48): [`docs/algorithm-examples/otel-shared-routing.json`](../../algorithm-examples/otel-shared-routing.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 
@@ -135,7 +145,8 @@ Rows (40): [`docs/algorithm-examples/otel-shared-routing.json`](../../algorithm-
   -> SR-25.
 - "`x-artisyn-*` forwarded upstream" (would leak the auth MAC) -> SR-28.
 - "Degraded window inclusive at 5 min" -> SR-34.
-- "No backoff cap" -> SR-40.
+- "No backoff cap" -> SR-40; "override bypasses the cap" -> SR-43.
+- "Override clamped to the floor instead of falling back" -> SR-46.
 
 ## Where the result is visible
 

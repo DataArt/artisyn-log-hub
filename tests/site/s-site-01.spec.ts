@@ -1,13 +1,14 @@
 // S-SITE-01. The static Log Hub site, the "Why Log Hub" deck and the one-pager: built, served under
 // a base path, navigable, responsive, dark-mode aware, with no leaked e-mails or local paths; the
 // one-pager fits one 1280×720 screen and one landscape PDF page at A4 and at Letter
-// (docs/qaa-overview/scenarios/04-ingest-hook-installer-platform.md §S-SITE-01; layer UI, mode A).
+// (docs/qaa-overview/scenarios/04-ingest-hook-installer-platform.md §S-SITE-01; layer UI).
 //
-// The site is not part of the stand: the scenario builds it itself with
-// `node scripts/site/build-site.mjs --out tmp/scenarios/site` and serves the output with a Node
+// A build check of the published site, not a product test: it lives outside the scenario suite
+// (scenario audit 2026-12-08) and runs with `npm run test:site` (playwright.site.config.ts) and in
+// CI next to `npm run build:site`. It needs no stand: it builds the site itself with
+// `node scripts/site/build-site.mjs --out tmp/site-test/site` and serves the output with a Node
 // `http` static server under BASE_PATH (`/artisyn-log-hub/`, the GitHub Pages base path, DD-19a)
-// so relative links are proven not to depend on the site root. The stand fixtures are not used;
-// the scenario carries `@mode-a` only so it runs once.
+// so relative links are proven not to depend on the site root.
 //
 // The deck loads reveal.js 5.2.1 from cdn.jsdelivr.net (DD-23), so the deck steps need internet
 // access — exactly like the published site does.
@@ -18,12 +19,13 @@ import * as os from 'os';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
 import type { Page } from '@playwright/test';
-import { test, expect } from '../fixtures';
-import { REPO_ROOT, helpNav, helpPages } from '../helpers/help-nav';
+import { test, expect } from '@playwright/test';
+import { REPO_ROOT, helpNav, helpPages } from '../scenarios/helpers/help-nav';
+import { scaled } from '../timeout-scale';
 
 /** GitHub Pages base path of the site (DD-19a); the site must work below it. */
 const BASE_PATH = '/artisyn-log-hub/';
-const SITE_DIR = path.join(REPO_ROOT, 'tmp', 'scenarios', 'site');
+const SITE_DIR = path.join(REPO_ROOT, 'tmp', 'site-test', 'site');
 const REPO_URL = 'https://github.com/DataArt/artisyn-log-hub';
 const RELEASES_URL = `${REPO_URL}/releases`;
 
@@ -293,11 +295,12 @@ async function bodyBackground(page: Page): Promise<string> {
   return page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 }
 
-test('@S-SITE-01 static site and deck: built, served under a base path, navigable, responsive @mode-a', async ({ page, browser }) => {
-  test.setTimeout(300_000);
+test('@S-SITE-01 static site and deck: built, served under a base path, navigable, responsive', async ({ page, browser }) => {
+  // ×LOG_HUB_TEST_TIMEOUT_SCALE, as the scenario fixtures do for the scenario suite.
+  test.setTimeout(scaled(300_000));
 
-  await test.step('0. build-site.mjs writes the site into tmp/scenarios/site/', async () => {
-    const run = spawnSync(process.execPath, ['scripts/site/build-site.mjs', '--out', 'tmp/scenarios/site'], {
+  await test.step('0. build-site.mjs writes the site into tmp/site-test/site/', async () => {
+    const run = spawnSync(process.execPath, ['scripts/site/build-site.mjs', '--out', 'tmp/site-test/site'], {
       cwd: REPO_ROOT,
       encoding: 'utf8',
     });

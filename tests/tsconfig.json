@@ -14,7 +14,9 @@
   "include": [
     "e2e/**/*.ts",
     "scenarios/**/*.ts",
+    "site/**/*.ts",
     "golden/**/*.ts",
-    "../playwright.scenarios.config.ts"
+    "../playwright.scenarios.config.ts",
+    "../playwright.site.config.ts"
   ]
 }

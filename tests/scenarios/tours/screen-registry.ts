@@ -130,7 +130,7 @@ export const STORY_PARAMS: Readonly<Record<TourId, readonly string[]>> = {
   'tour-02': ['repoUrl', 'teamName', 'regularEmail'],
   'tour-03': ['repoId', 'repoUrl', 'firstPrompt', 'apiKeyName'],
   'tour-04': ['repoId', 'from', 'to', 'startDate', 'endDate'],
-  'tour-05': ['repoId', 'teamId', 'sessionId', 'plainSessionId', 'foreignSessionId', 'advisorSummary'],
+  'tour-05': ['repoId', 'sessionId', 'plainSessionId', 'advisorSummary'],
   'tour-06': ['teamId', 'repoId', 'teamName', 'memberEmail', 'pendingEmail', 'repoUrl', 'firstPrompt'],
   'tour-07': ['teamId', 'repoId', 'teamName', 'ownerSessionId', 'ownPrompt', 'ownerPrompt'],
   'tour-08': ['teamId', 'repoId', 'sessionId', 'repoUrl', 'firstPrompt', 'teamName'],
@@ -846,19 +846,8 @@ const SESSION_TAB_ROWS: Array<Omit<ScreenRow, 'story' | 'role' | 'modes' | 'rout
     negative: true,
     expectTestId: 'summary-executive-band',
   },
-  {
-    // In a team view the server decides who reads a session's logs (`canSeeRawLogs`): the team
-    // OWNER of a restricted team may, so the negative case is a MANAGER, who sees the session in
-    // the list but not its logs (as in S-SESS-12).
-    id: 'session.raw-logs.hidden-for-foreign',
-    query: '?session={foreignSessionId}&tab=raw-logs',
-    title: "A restricted-team manager on a member's session: no Raw Logs tab, tab=raw-logs falls back",
-    negative: true,
-    expectTestId: 'tab-session-summary',
-    // The viewer reads the session log through the parts manifest (`/logs/parts`); `/logs` stays
-    // for callers that still use the whole-tree body. Both answer 403 to a foreign actor.
-    expectedNetwork: [{ url: '/api/v1/repositories/\\d+/sessions/[^/]+/logs(/parts)?$', status: 403 }],
-  },
+  // The raw-logs fallback for a restricted-team manager on a member's session is S-SESS-12 step 4
+  // (removed here by the scenario audit 2026-12-08).
 ];
 
 const CHART_ROWS: Array<[string, string, Partial<ScreenRow>]> = [
@@ -875,7 +864,7 @@ const SESSION_ROWS: ScreenRow[] = [
   ...SESSION_TAB_ROWS.map((r): ScreenRow => ({
     ...r,
     story: 'tour-05',
-    route: r.id === 'session.raw-logs.hidden-for-foreign' ? '/teams/:teamId/repos/:repoId' : '/repos/:repoId',
+    route: '/repos/:repoId',
     role: 'owner',
     modes: A,
   })),
@@ -1198,8 +1187,8 @@ const GATE_ROWS: ScreenRow[] = [
     role: 'fresh',
     modes: A,
     title: 'Data-collection notice: a deep link shows only the consent screen',
+    // The anchor the screenshot waits for; the gate's behaviour is S-AUTH-02's job.
     expectTestId: 'data-collection-consent-screen',
-    forbidText: ['Full Auto Install'],
     docRef: { file: `${HELP}/data-collection-notice.md` },
     screenshot: true,
   },

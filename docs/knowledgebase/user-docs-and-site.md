@@ -7,7 +7,7 @@ tags:
   - client
   - build
   - site
-generated: { by: "human:denistsyplakov", at: "2026-12-01T17:57:22+04:00" }
+generated: { by: "claude-code", at: "2026-12-08T20:00:00+03:00" }
 ---
 
 # User Docs and Site
@@ -105,7 +105,14 @@ It runs on every path that builds the client:
 | `npm run build:serial` | `npm run build:help` before `build:client` |
 | Docker image | client-build stage copies `user-docs/`, the two hook docs and `scripts/user-docs/` before `client/`; the client `prebuild` generates |
 | Scenario stand | `scripts/scenarios/build-stand.mjs` runs the generator explicitly before `vite build` |
-| CI (`checks.yml`) | `generate-help.js --check` and `npm run build:site -- --out tmp/site-check`, so a broken link or dataset fails the PR |
+| CI (`checks.yml`) | `generate-help.js --check` and `npm run build:site -- --out tmp/site-check`, so a broken link or dataset fails the PR; the job `site` runs `npm run test:site` (below) on pull requests |
+
+**Site check `@S-SITE-01`.** `tests/site/s-site-01.spec.ts`, run by `npm run test:site`
+(`playwright.site.config.ts`, reports in `tmp/site-test/`): it builds the site into
+`tmp/site-test/site`, serves it under the Pages base path and walks the site, the deck and the
+one-pager in Chromium (needs the internet for reveal.js). A build check of the published site, not
+a product test: it is not part of the scenario suite (moved out on 2026-12-08), needs no stand and
+is no health check; CI runs it as the `site` job of `checks.yml` on pull requests.
 
 `npm run build:help` and `npm run build:site` are build steps, not health checks — they are not in
 `repo-health-checks.json` (the CLAUDE.md command table lists them as build steps).
@@ -448,7 +455,7 @@ script), hand-written `<head>`, built by the same standalone loop in `build-site
   eight groups, the screenshot and the links are never dropped.
 - **Entry links:** the top nav item "One-pager" after "Deck" (`layout.mjs`), the Home hero button,
   the fifth `closing-links` item on the deck's closing slide.
-- **Scenario:** `@S-SITE-01` step 20 (content, one screen at 1280 × 720, 360 px, no external
+- **Site check:** `@S-SITE-01` (`npm run test:site`) step 20 (content, one screen at 1280 × 720, 360 px, no external
   request, light print, one landscape PDF page at A4 and at Letter — `page.pdf()` plus a count of
   `/Type /Page` objects); steps 1, 3, 6–9 and 15–17 cover its links, dark mode, widths, sitemap
   entry, head tags and icons.

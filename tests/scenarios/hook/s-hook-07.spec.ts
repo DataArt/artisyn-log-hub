@@ -568,7 +568,9 @@ test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tric
 
     await test.step('15. shared mode, hello: 200 with a valid proof, receiverVersion, contract 1 and the capabilities; another owner → 409 without a path; a bad nonce → 400; the log names the ownerHash, never the home', async () => {
       // The receiver runs from a plugin copy inside repo A — the «spawning repo» of step 23.
-      shared = await startSharedReceiver(repoA.toolDir, { home, stateDir, port: sharedPort, clock });
+      // forwardBackoffMinMs: step 23's six forward attempts back off 50+100+200+400+800 ms instead
+      // of 1+2+4+8+16 s (ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS, hook 3.7.0); nothing else forwards.
+      shared = await startSharedReceiver(repoA.toolDir, { home, stateDir, port: sharedPort, clock, forwardBackoffMinMs: 50 });
       receivers.push(shared);
       const hello = await sharedHello(sharedPort, auth);
       expect(hello.res.status, hello.res.body).toBe(200);
@@ -744,8 +746,9 @@ test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tric
       expect((await rawRequest(sharedPort, '/v1/logs', raw('sa', '1735689600000004003'), { headers })).status, 'Claude Code still gets its 200').toBe(200);
       expect(sessionLines(repoA.otelDir, 'sa').length, 'the local write happens regardless').toBe(before + 1);
       await expect.poll(async () => (await status('sa')).forward, { timeout: 10_000 }).toBe('degraded');
-      // 6 attempts with backoff 1+2+4+8+16 s, then the request is dropped and counted.
-      await expect.poll(() => /forward signal=logs status=(error|timeout) queued=0 dropped=1/.test(sharedLog()), { timeout: 50_000, intervals: [1000] }).toBe(true);
+      // 6 attempts with backoff 50+100+200+400+800 ms (step 15's forwardBackoffMinMs: 50), then the
+      // request is dropped and counted.
+      await expect.poll(() => /forward signal=logs status=(error|timeout) queued=0 dropped=1/.test(sharedLog()), { timeout: 20_000, intervals: [100] }).toBe(true);
       col.setDown(false);
       const log = sharedLog();
       for (const secret of ['scn-secret-07', 'scn-tenant', 'never-upstream']) expect(log, 'no header value in receiver.log').not.toContain(secret);
@@ -1046,9 +1049,14 @@ test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tric
     });
 
     await test.step('30. AC-2: the receiver (and its uploader) is killed while the job uploads; a new receiver takes the stale uploader lock, re-runs the job past its dead claim and the server gets the same uploads', async () => {
-      const slowHub = await startFakeLogHub(async () => {
-        // Simulated server latency (not a wait): the receiver is killed while an upload is open.
-        await new Promise((resolve) => setTimeout(resolve, 3000));
+      let slowAnswered = false;
+      const slowHub = await startFakeLogHub(async (req) => {
+        // Simulated server latency (not a wait) on the first upload request only: the receiver is
+        // killed while that upload is open; the re-run's requests are answered at once.
+        if (!slowAnswered && req.type !== null) {
+          slowAnswered = true;
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+        }
         return { status: 201, body: '{"warnings":[]}' };
       });
       try {
@@ -1056,7 +1064,7 @@ test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tric
         const first = await startSharedReceiver(q.qTool, { home: q.qHome, stateDir: q.qState.stateDir, port: q.qState.port });
         receivers.push(first);
         const claimFile = path.join(q.queueDir, `${q.job}.claim`);
-        await expect.poll(() => fs.existsSync(claimFile) && slowHub.requests.length > 0, { timeout: 30_000, intervals: [100] }).toBe(true);
+        await expect.poll(() => fs.existsSync(claimFile) && slowHub.requests.some((r) => r.type !== null), { timeout: 30_000, intervals: [100] }).toBe(true);
         const claim: unknown = JSON.parse(fs.readFileSync(claimFile, 'utf8'));
         if (!isRecord(claim) || typeof claim.pid !== 'number') throw new Error(`claim has no pid: ${JSON.stringify(claim)}`);
         const uploaderPid = claim.pid;

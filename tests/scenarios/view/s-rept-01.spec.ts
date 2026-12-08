@@ -1,6 +1,6 @@
 // S-REPT-01. Executive Summary: totals, filters, period, PDF
 // (docs/qaa-overview/scenarios/03-session-view-reports-golden.md §S-REPT-01; no mode in the design
-// → A and C, DD SC4).
+// → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Data: all of REPO-GOLD (ten roots) in one repository, uploaded through POST /api/v2/logs (DD SC3).
 // Every number comes from tests/golden/repo-gold.expected.json (DD D3, scenarios/03 §2.4).
@@ -67,7 +67,7 @@ interface OkfRepoUsage {
 
 const BILLING = 'feature/billing';
 
-test('@S-REPT-01 executive summary: totals, filters, period, PDF @mode-a @mode-c', async ({ api, db, users, page }) => {
+test('@S-REPT-01 executive summary: totals, filters, period, PDF @mode-a', async ({ api, db, users, page }) => {
   test.setTimeout(240_000);
   const owner = await users.user('user', { label: 'rept01-owner' });
   const gold = await test.step('0. upload REPO-GOLD (ten root sessions)', async () => uploadRepoGold(api, db, owner));

@@ -1,6 +1,6 @@
 // S-HOOK-02. A torn line and privacy: the hook repairs NDJSON and never leaks secrets
 // (docs/qaa-overview/scenarios/04-ingest-hook-installer-platform.md §S-HOOK-02; layer «hook
-// (child processes)»; no mode in the design → A and C, DD SC4 — step 5 uploads to the stand).
+// (child processes)»; no mode in the design → mode A only — the auth mode does not matter here, scenario audit 2026-12-08 — step 5 uploads to the stand).
 //
 // Steps 1–4 and 6–9 run against a fake log hub that records every body; step 5 points the same
 // project at the stand with a real API key and checks the repaired files are ingested. It runs
@@ -52,7 +52,7 @@ import { waitForQueueIdle } from '../helpers/queue';
 
 const KEY = 'KEY-SECRET-777';
 
-test('@S-HOOK-02 the hook repairs torn NDJSON byte-for-byte and keeps secrets out of logs and bodies @mode-a @mode-c', async ({
+test('@S-HOOK-02 the hook repairs torn NDJSON byte-for-byte and keeps secrets out of logs and bodies @mode-a', async ({
   db,
   stand,
   users,

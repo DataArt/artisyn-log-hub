@@ -10,7 +10,7 @@ generated: { by: "claude-opus-5-5", at: "2026-12-08T16:30:00+03:00" }
 
 Read-only review of every spec under `tests/scenarios/` (tours and `corpus.spec.ts` included). No
 test was run; time estimates per step come from the code plus the timings of the 2026-12-08 mode A
-run (6 workers). Nothing here has been applied — each row is a proposal for the owner.
+run (6 workers). Each row is a proposal for the owner; what was applied is listed in «Applied 2026-12-08» at the end.
 
 Categories: 1 duplicate / overlap · 2 doubtful assert (tautology, trivia, tests a helper or a
 library, checked at build time already) · 3 needless mode tag · 4 slow relative to what it proves ·
@@ -57,3 +57,41 @@ library, checked at build time already) · 3 needless mode tag · 4 slow relativ
 Mode tags that are justified: S-AUTH-07 (the mode matrix), TOUR-01, S-ADM-02 (`:51`), S-REPO-03 /
 S-REPO-11 / S-REPO-09 (mode A import reassigns sessions, `logs.service.ts:334`), S-REPO-05 (`:46`),
 S-PLAT-01 (`:138`), S-AUTH-09 (B and C only).
+
+## Applied 2026-12-08
+
+The owner approved part of this audit; it was applied as follows (rows by #):
+
+- **#1, #33 — `@mode-c` dropped** (mode A only) on S-COMPAT-01, S-HOOK-02, S-HOOK-09,
+  S-INGEST-01/02/03/04, S-REPO-01/12/14/15, S-SLIFE-06/07/08/09/10, S-HSTATE-03, S-ANLT-01,
+  S-COST-01/02/03, S-REPT-01/02, S-SESS-01/04/09/12/14, S-ACC-01, S-KEY-01, S-TEAM-01/02/03.
+  Header comments citing «DD SC4» now say why the scenario is mode A only.
+- **#32** — S-REPO-07 lost `@mode-b` (keeps A and C).
+- **#2** — S-SESS-03 is `@mode-a` only; its steps 19a/19b (the 1 MB cache cap) are the new small
+  test `@S-SESS-03b … @mode-c` in the same spec with its own session; the mode-C-only branches of
+  steps 16–18 were removed from the mode-A test.
+- **#11** — S-REPO-05 merged into S-AUTH-02 as steps 9–11 (no data requests behind the gate, the
+  hook-state route gated, accept on a repository deep link lands on it, a fresh login in a new
+  browser); `s-repo-05.spec.ts` deleted. S-AUTH-02 runs in **mode C only**: the fresh login is the
+  one mode-dependent part (a real password login in C, only an identify in A), and one run in C
+  is the smaller change than keeping the whole scenario in A and C. TOUR-09 keeps only the consent
+  screenshot (its `check` and the registry row's `forbidText` were removed).
+- **#10, #29** — S-INGEST-01 steps 5, 5a, 8 removed (6–7 kept); **#22** — S-ACC-01's
+  security-headers step removed (its step 6 kept); **#13** — S-ANLT-01 step 3 lost the two
+  fixture asserts; **#14, #15** — S-SLIFE-09 steps 3 and 6 removed (step 1 kept); **#16** —
+  S-SESS-04 step 9 removed (10–12 kept); **#19** — TOUR-05's raw-logs fallback row, check and its
+  team set-up removed (map walk kept); **#23** — `platform/stand-smoke.spec.ts` deleted; **#24** —
+  S-INST-01 step 11 removed; **#25** — TOUR-10 test 3 (help links resolve) removed (test 2 kept);
+  **#26, #27** — S-HOOK-09 steps 12 and 10 removed («no visible window» kept); **#30** —
+  S-SLIFE-06 step 3 removed.
+- **#31** — S-SITE-01 moved out of the suite to `tests/site/s-site-01.spec.ts` with its own
+  `playwright.site.config.ts` and `npm run test:site`; CI runs it as the `site` job of
+  `checks.yml` on pull requests (a separate job, not a step of the required `fast-checks`, because
+  it installs Chromium and needs the CDN; skipped on the release `workflow_call`).
+
+Kept as they were (not approved now): #3–#9 (hook timing and `@serial` splits — the hook specs
+were being edited in parallel), #12, #17, #18, #20, #21, #28, #34, #35, and TOUR-10's move to
+`test:scripts`. `@mode-c` stays on S-ADM-01/02, S-AUTH-07, S-AUTH-09, S-REPO-03/09/11, S-REPO-07,
+S-PLAT-01 and TOUR-01.
+
+Resulting counts (`--list`): mode-a 78 + mode-a-serial 6, mode-c 8 + mode-c-serial 4, mode-b 8.

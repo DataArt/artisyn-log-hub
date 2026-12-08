@@ -1,5 +1,5 @@
 // S-TEAM-01. An owner creates a team and invites colleagues; a colleague accepts through the bell
-// (docs/qaa-overview/scenarios/01-auth-access-admin.md §S-TEAM-01; any mode → A and C, DD SC4).
+// (docs/qaa-overview/scenarios/01-auth-access-admin.md §S-TEAM-01; any mode → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Uploads go through POST /api/v2/logs (impl-plan DD SC3).
 //
@@ -28,7 +28,7 @@ import {
 
 const bell = (page: Page) => page.getByRole('button', { name: 'Notifications' });
 
-test('@S-TEAM-01 owner creates a team, invites, a colleague accepts through the bell @mode-a @mode-c', async ({
+test('@S-TEAM-01 owner creates a team, invites, a colleague accepts through the bell @mode-a', async ({
   stand,
   api,
   db,

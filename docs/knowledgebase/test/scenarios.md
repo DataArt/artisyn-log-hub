@@ -4,7 +4,7 @@ title: Scenario suite (isolated stand, Playwright)
 description: npm run test:scenarios — builds an isolated stand into tmp/scenarios/stand once, runs every auth mode (A none, B password-confirm, C password, D strict-managed, E cognito-oauth) at the same time on stands of their own (port, scn_* schema; modes A and C as a 6-worker parallel and a 1-worker @serial invocation on two stands at once), drives them with Playwright through shared fixtures and helpers, and proves the dev DB and server/src/public/static stayed untouched.
 resource: scripts/scenarios/run.mjs
 tags: [testing, scenarios, playwright, stand, e2e, fixtures]
-generated: { by: "claude-code", at: "2026-12-08T18:00:00+03:00" }
+generated: { by: "claude-code", at: "2026-12-08T20:00:00+03:00" }
 ---
 
 The scenario suite replaces the dev-server e2e suite ([e2e-tests.md](./e2e-tests.md)) step by
@@ -99,7 +99,7 @@ fails `probeStandHealth` between two of them makes the rest `stand-failed`:
   S-ADM-01 (release-check singleton), S-ADM-02 and S-AUTH-09 (demote every other admin for a
   moment), S-INGEST-03 and S-HOOK-09 (global `clearFailed`), S-REPO-11 (renames the stand's
   `export-import` dir), S-SECRETS-01 (instance-wide scan backlog, unscoped counts), plus S-HOOK-04
-  and S-HOOK-01 (process-start bounds and the hook's 2 s `git` timeout under load). They restore
+  and S-HOOK-01 (they spawn dozens of hook processes; in the 6-worker pass they slowed every worker until the suite went red, 2026-12-08). They restore
   what they change in `finally`. A hook wall-clock bound is «logic + `HOOK_SPAWN_SLACK_MS`» (5 s,
   `helpers/hook-process.ts`): with every mode running at once a loaded Windows host takes up to
   ~4 s to start a Node process; the logic is pinned by the hook's own log lines. Everything else, including all of corpus, is parallel:
@@ -109,7 +109,8 @@ fails `probeStandHealth` between two of them makes the rest `stand-failed`:
   `docs/tasks/todo/2026-12-07-scenarios-mode-a-speedup/research/shared-state-audit.md` (moves to
   `done/` with the task).
 - Waits: the stand sets `OTEL_PROJECTION_INTERVAL_MS=500` (production default 5000 ms);
-  S-OTEL-01/-02 and S-SITE-01 run client polls on `page.clock` (`helpers/otel.ts` `advancePoll`);
+  S-OTEL-01/-02 (and the site check S-SITE-01, outside the suite) run client polls on
+  `page.clock` (`helpers/otel.ts` `advancePoll`);
   hook specs poll `receiver.log` / `heartbeat.json` / the queue dirs. `hook-process.ts` start
   helpers retry on a lost port race (`freeLoopbackPort` releases the port before the receiver
   binds it) and confirm the bind from the receiver's "listening" log line. `waitForQueueIdle`'s
@@ -119,7 +120,16 @@ fails `probeStandHealth` between two of them makes the rest `stand-failed`:
   workers) can exceed it.
 - The catalogue audit of 2026-12-08 (duplicates, needless `@mode-c` tags, slow steps) is in
   `docs/tasks/todo/2026-12-07-scenarios-mode-a-speedup/research/scenario-catalogue-audit.md`
-  (moves to `done/` with the task); none of it is applied yet.
+  (moves to `done/` with the task). Its approved part was applied on 2026-12-08 (see its
+  «Applied» section): 34 scenarios lost `@mode-c` and S-REPO-07 lost `@mode-b`; S-SESS-03's cache
+  cap steps became the mode-C test S-SESS-03b; S-REPO-05 was merged into S-AUTH-02 (now mode C
+  only); duplicate steps were removed; `platform/stand-smoke.spec.ts` was deleted; S-SITE-01 moved
+  out of the suite (`npm run test:site`).
+- Mode rule: a scenario whose behaviour does not depend on the auth mode runs in mode A only.
+  `@mode-c` stays only where the mode changes what is checked: S-ADM-01/02, S-AUTH-02 (a fresh
+  password login), S-AUTH-07 (the mode matrix), S-AUTH-09, S-REPO-03/09/11 (mode A import
+  reassigns sessions), S-REPO-07, S-PLAT-01, TOUR-01 and S-SESS-03b (the mode-C stand's 1 MB parts
+  cache cap).
 
 ## Stand layout (`build-stand.mjs`)
 
@@ -261,7 +271,8 @@ repository of their own (`helpers/session-view.ts`) and compare the UI tabs with
 S-SESS-01 (GS-01: Summary, Info, Statistics, Logs), S-SESS-03 (GS-07 hidden lines, turn tokens,
 cost tooltip, tool modal; GS-01 files), S-SESS-04 (GS-02 nesting and tree cost), S-SESS-09 (GS-08
 Windows change surface and its three warnings; GS-09 path normalisation), S-SESS-12 (Raw Logs
-owner-only, a restricted-team manager refused). S-SESS-14 (`s-sess-14.spec.ts`, modes A and C)
+owner-only, a restricted-team manager refused). S-SESS-03b (same file, mode C only) checks the
+parts cache size cap on the mode-C stand's 1 MB cap. S-SESS-14 (`s-sess-14.spec.ts`, mode A)
 builds its own session instead of a golden fixture: the Context Growth step modal, the Bash view,
 call statuses in Logs (a failed Edit in Files, an orphan Agent call) and the Bash tab with its
 `bashCall` URL param.
@@ -312,9 +323,9 @@ answers or the stand log. The stand polls the scan every second (`SECRET_SCAN_IN
 `modes.ts`).
 
 The ingest and platform scenarios (`tests/scenarios/ingest/s-ingest-0[1-4].spec.ts`,
-`tests/scenarios/platform/s-plat-01.spec.ts`; modes A and C) talk to the
+`tests/scenarios/platform/s-plat-01.spec.ts`; mode A, S-PLAT-01 also mode C) talk to the
 upload route byte by byte: S-INGEST-01 (key created, working, expired, revoked; one 401 body for
-every reason; `POST /api/v1/logs` → 404), S-INGEST-02 (first upload: ssh/https normalised into
+every reason; `POST /api/v1/logs` → 404 is S-COMPAT-01's), S-INGEST-02 (first upload: ssh/https normalised into
 one repository, branch, user, contexts, re-uploads without duplicates; the session list only shows
 sessions that have a `claude` log), S-INGEST-03 (structural 400s, malformed NDJSON as a `failed`
 queue row, NUL, the four gzip shapes, 413 for oversize and gzip bombs under `LOGS_MAX_BODY_MB=2`),
@@ -326,8 +337,8 @@ SPA, `/static` and `/assets` responses, error bodies without stacks or paths, no
 The hook scenarios (`tests/scenarios/hook/s-hook-0[1247].spec.ts`, `s-hook-09.spec.ts`, helper
 `helpers/hook-process.ts`) run the real hook scripts as child processes in throwaway projects under
 `os.tmpdir()`. S-HOOK-01, -04 and -07 never reach the stand (fake log hub, closed ports, the OTEL
-receiver itself), so they run in mode A only; S-HOOK-02 and -09 upload to the stand and run in A and
-C. S-HOOK-01 (a Stop run: v2 route, key header, current-session-first order, `parentSessionId` /
+receiver itself), so they run in mode A only; S-HOOK-02 and -09 upload to the stand but do not
+depend on the auth mode, so they run in mode A only too. S-HOOK-01 (a Stop run: v2 route, key header, current-session-first order, `parentSessionId` /
 `workflowRunId`, `journal.jsonl`, hook-status and harness only on the current artisyn body, the
 manifest skip/prune, SessionEnd, the upload lock), S-HOOK-02 (torn NDJSON repaired byte for byte,
 dropped-line diagnostics, nothing secret in hook.log, telemetry or bodies, `edit_result` without
@@ -342,9 +353,9 @@ Hooks page up to date and outdated, the `?v=` baseline, `broken-upload-file` app
 clearing, public model pricing). Since the 2026-12-04 hardening (FR-28) a `?v=` download still
 answers 200 but writes nothing: the latest version is always the bundled `installer-version.json`,
 and a stale `latest-hook-version.json` in `tmp/scenarios/stand/public/static` is ignored. The `[win]` killProcessTree check
-of S-HOOK-04 is a separate test pinned with `test.fail`: it found a product bug (task Notes).
+of S-HOOK-04 is a separate test pinned with `test.fail`: it found a product bug (GitHub issue #211).
 
-S-COMPAT-01 (`tests/scenarios/hook/s-compat-01.spec.ts`, A and C) runs two real historical hooks,
+S-COMPAT-01 (`tests/scenarios/hook/s-compat-01.spec.ts`, mode A) runs two real historical hooks,
 frozen once into `tests/fixtures/legacy-hooks/<ver>/` by `scripts/scenarios/freeze-legacy-hook.mjs
 --commit <sha> [--label <ver>]` (read-only `git archive` of `hook/.claude/telemetry_tool/` at the
 commit, without `__tests__`/`.env*`, plus `FROZEN.json` `{ commit, version }`; an existing
@@ -411,7 +422,8 @@ report / article without a row (or a row without its screen), on help files that
 
 Facts the tours pin (code wins over the 06 design): mode A auto-identifies any local cookie-less
 browser as user #1, so the anonymous story reaches the identify form through «Edit email»; a
-restricted team's owner may read a member's raw logs (a manager may not); someone else's team page
+restricted team's owner may read a member's raw logs (a manager may not — checked by S-SESS-12
+step 4, no longer by tour 5); someone else's team page
 stays on «Loading team…»; a restricted member's repository view gets a 403 on its settings; there is
 no Token Flow tab any more.
 
@@ -421,6 +433,36 @@ no Token Flow tab any more.
 `npm run test:scripts`) cover the pure logic: schema names, mode env, input hash, orphan schema
 labels, argument parsing, mode-B passes, the mode A / corpus two-invocation layout (worker rule,
 grep split, empty halves), fingerprint diffs, source-map rebasing.
-`scripts/__tests__/coverage-compare.test.js` covers the coverage merge and the mutation scores. The smoke scenario
-`tests/scenarios/platform/stand-smoke.spec.ts` (`@mode-a @mode-b @mode-c`) checks `/health`, the
-reported auth mode, the SPA and the fixtures end to end.
+`scripts/__tests__/coverage-compare.test.js` covers the coverage merge and the mutation scores. The
+former smoke scenario `tests/scenarios/platform/stand-smoke.spec.ts` was deleted on 2026-12-08:
+`/health` and the auth mode are checked by S-PLAT-01 and S-AUTH-07, and every scenario uses the
+fixtures.
+
+# The published-site check (S-SITE-01, outside the suite)
+
+`tests/site/s-site-01.spec.ts` checks the GitHub Pages site, the "Why Log Hub" deck and the
+one-pager: it builds the site itself (`scripts/site/build-site.mjs --out tmp/site-test/site`),
+serves it under the Pages base path and walks it in Chromium. It is a build check of the published
+site, not a product test, so it is not a scenario: no stand, its own config
+`playwright.site.config.ts`, command `npm run test:site` (reports in `tmp/site-test/`). It needs
+the internet (the deck loads reveal.js from cdn.jsdelivr.net). It is not a health check; CI runs it
+on pull requests as the `site` job of `.github/workflows/checks.yml` (not a required check).
+
+# Nightly runs in CI (`nightly-scenarios.yml`)
+
+`.github/workflows/nightly-scenarios.yml` runs the whole suite
+(`npm run test:scenarios -- --sequential --only scenarios,corpus`) every night at 03:00 UTC and on
+manual "Run workflow". It is not a merge gate; it catches flaky scenarios and regressions on clean
+machines and is the suite's only Linux run (the developer runs it on Windows).
+
+- Matrix: branch `main` and `release` (each entry checks out its branch, so they never affect each
+  other) × `ubuntu-24.04` (amd64) and `ubuntu-24.04-arm` (arm64) × 3 runs = 12 jobs, fail-fast off.
+- Each job installs the dependencies and Chromium, starts Postgres and Mailpit with
+  `tests/scenarios/docker-compose.yml` (a `services:` container cannot take the Postgres flags) and
+  runs with `LOG_HUB_TEST_TIMEOUT_SCALE=3` (2 mode A workers), the modes one after another. Run
+  time is not a constraint here; the job timeout is 120 min. `--sequential` is passed only when the
+  checked-out runner knows it.
+- A red job uploads `scenarios-<branch>-<arch>-<run>` (suite log, `tmp/scenarios/test-results`,
+  stand logs; 14 days) and a short summary. The `report` job, once per run, comments the summaries
+  of every red job on the open issue labelled `nightly-scenarios`, or opens that issue when none is
+  open. Close the issue once the cause is fixed; the next red night opens a fresh one.

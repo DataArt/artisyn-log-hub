@@ -223,11 +223,11 @@ test('@S-INST-02 the API key lives only in log-hub.local.json, a tracked secret 
 // a torn file, and must not make the install fail. The installer writes a temp file and renames it
 // over the target. On Windows that rename fails with EPERM while any reader has the target open, so
 // the install dies with «Unexpected error: EPERM: operation not permitted, rename …» and leaves a
-// `.log-hub.json.tmp-*` behind — a product bug (task Notes), pinned here with `test.fail` until the
+// `.log-hub.json.tmp-*` behind — a product bug (GitHub issue #212), pinned here with `test.fail` until the
 // installer retries the rename. Up to ten installs run under the reader so the race is hit
 // reliably; on POSIX every one must succeed.
 test('@S-INST-02 [step 9] an install under a polling reader neither tears log-hub.json nor fails @mode-a', async ({ stand }) => {
-  test.fail(process.platform === 'win32', 'installer atomicWrite: rename over a file a reader holds open fails with EPERM on Windows (task Notes)');
+  test.fail(process.platform === 'win32', 'installer atomicWrite: rename over a file a reader holds open fails with EPERM on Windows (GitHub issue #212)');
   test.setTimeout(300_000);
   const dirs = tempDirs();
   try {

@@ -3,7 +3,7 @@ type: Test Strategy
 title: Test Strategy Overview
 description: The test suites of this repo — scenarios on an isolated stand, API vs DB contracts, doc-driven algorithm units (the only unit tests left, since 2026-10-16), the legacy tests/e2e remainder — the canonical commands and health checks, the shared-DB rule, the 80 % scenario-coverage target and where a new test belongs.
 tags: [testing, strategy, overview]
-generated: { by: "claude-code", at: "2026-12-08T18:00:00+03:00" }
+generated: { by: "claude-code", at: "2026-12-08T20:00:00+03:00" }
 ---
 
 The repo's tests are organised around **user scenarios on an isolated stand**. The scenario suite
@@ -58,6 +58,7 @@ and this table mirror it.
 | Scenarios, every auth mode (A–E) at once + corpus | `npm run test:scenarios -- --only scenarios,corpus` | repo root | `scenarios` (final only) |
 | Legacy e2e, fast `@core` loop | `npm run test:e2e` | repo root | `e2e-fast` |
 | Legacy e2e, rest (every test not tagged `@core`) | `npm run test:e2e:full` | repo root | `e2e-full` (final only) |
+| Published site check (S-SITE-01, `tests/site/`: the GitHub Pages site, deck and one-pager in Chromium; needs internet) | `npm run test:site` | repo root | none — CI job `site` in `checks.yml` |
 
 - **Fast set vs full set.** Every iteration (`finalRun: false`) runs the fast set: all `static`
   checks plus `build`. `contract`, `scenarios`, `e2e-fast` and `e2e-full` are
@@ -65,6 +66,9 @@ and this table mirror it.
   scenario: `npm run test:scenarios -- --dev --mode <a|b|c|d|e> --only scenarios --grep "<@S-TAG>"`.
 - Never use `npx vitest`, `npx playwright test`, bare `jest`/`npx jest` or `ng lint`. The root
   `package.json` has no `lint`/`test` scripts — use the per-package commands above.
+- `npm run test:site` is a build check of the published site, not a product test and not one of
+  the three test kinds: it has no stand, is no health check and runs in CI on pull requests (see
+  [scenarios.md](./scenarios.md) → "The published-site check").
 - Manual pipelines, not health checks: `npm run corpus:generate` (monthly corpus refresh, see
   [scenarios.md](./scenarios.md)) and `npm run corpus:bootstrap` (records and approves a local set;
   `tests/corpus/sets/` is gitignored and the corpus tests skip without a set).

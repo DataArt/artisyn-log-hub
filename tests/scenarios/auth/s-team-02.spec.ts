@@ -1,5 +1,5 @@
 // S-TEAM-02. A `restricted` team: who sees what (member, owner, trainer, manager)
-// (docs/qaa-overview/scenarios/01-auth-access-admin.md §S-TEAM-02; any mode → A and C, DD SC4).
+// (docs/qaa-overview/scenarios/01-auth-access-admin.md §S-TEAM-02; any mode → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Uploads go through POST /api/v2/logs (impl-plan DD SC3). Four representative routes stand for
 // the analytics/report families (design «Что теряем»: one guard per family lives in the contract
@@ -35,7 +35,7 @@ interface SessionRow {
   userEmail?: string;
 }
 
-test('@S-TEAM-02 restricted team: who sees what (member, owner, trainer, manager) @mode-a @mode-c', async ({
+test('@S-TEAM-02 restricted team: who sees what (member, owner, trainer, manager) @mode-a', async ({
   stand,
   api,
   db,

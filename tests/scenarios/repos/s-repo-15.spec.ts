@@ -29,7 +29,7 @@ interface RepoSettings {
 const cfg = (name: string): RepoConfig => ({ fileCategories: [{ name, patterns: [`^${name}/`] }] });
 const names = (config: RepoConfig | null) => (config?.fileCategories ?? []).map((c) => c.name);
 
-test('@S-REPO-15 two teams on one URL: teamId picks the team, the lowest id wins without it @mode-a @mode-c', async ({
+test('@S-REPO-15 two teams on one URL: teamId picks the team, the lowest id wins without it @mode-a', async ({
   api,
   db,
   users,

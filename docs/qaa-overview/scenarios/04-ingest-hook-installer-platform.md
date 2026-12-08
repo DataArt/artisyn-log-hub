@@ -68,7 +68,7 @@ CLAUDE.md forbids stopping/restarting the dev server; ENV-B/ENV-C are separate p
 | S-PLAT-01 | Health, build version and security headers everywhere | API | P0 | 9 |
 | S-PLAT-02 | Static files of the built application: br/gzip/identity, Vary, cache, SPA fallback | API | P1 | 36 |
 | S-PLAT-03 | The server through an operator's eyes: cluster, System Info, a worker restart, file logs, Error Logs, archive | UI+API | P1 | 110 |
-| S-SITE-01 | The static site and the "Why Log Hub" deck: built, served under a base path, navigable, responsive, no leaks | UI | P1 | 0 |
+| S-SITE-01 | The static site and the "Why Log Hub" deck: built, served under a base path, navigable, responsive, no leaks (a site check outside the scenario suite since 2026-12-08: `npm run test:site`) | UI | P1 | 0 |
 
 Total: P0: 15, P1: 12, P2: 1. Replaces about 820 tests. (S-REL-02, the signed release link, was dropped: the release download feature was removed by 2026-10-20-github-release-pipeline.)
 
@@ -77,6 +77,7 @@ Total: P0: 15, P1: 12, P2: 1. Replaces about 820 tests. (S-REL-02, the signed re
 ## 2. INGEST
 
 ### S-INGEST-01. API key life: created, works, expired, revoked (v1 and v2)
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode); step 5 (first upload with the key — S-KEY-01, S-INGEST-02), step 5a (`POST /api/v1/logs` → 404 — S-COMPAT-01 steps 1–3) and step 8 (a key on the session routes → 401 — S-KEY-01) removed; steps 6–7 kept.
 - **Layer:** API
 - **Priority:** P0 (foreign/expired keys must not write logs)
 - **Data/environment:** ENV-A. A logged-in user (the admin from `ROLES.primary`) and a second plain user. Session `sess-key-<run>`, body `{"type":"prompt_start","session_id":"sess-key-<run>","git":{"repo":"https://git.example.com/e2e/<run>/keys.git","branch":"main"}}\n`.
@@ -94,6 +95,7 @@ Total: P0: 15, P1: 12, P2: 1. Replaces about 820 tests. (S-REL-02, the signed re
 - **What we lose:** the exact validation of the key DTO (the `expires_at` format, an empty name) stays in the API-KEYS group; the comparison on slug collisions (two keys with the same 6-character prefix) does not matter to the user.
 
 ### S-INGEST-02. First session upload over v1: repository, branch, user, context, repeats without duplicates
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** UI+API
 - **Priority:** P0
 - **Data/environment:** ENV-A, the key from S-INGEST-01. Three NDJSON files of session `sess-x-<run>` and repository `https://git.example.com/e2e/<run>/shop.git`: `artisyn` (`prompt_start` events with `git:{repo:"git@git.example.com:e2e/<run>/shop.git", branch:"feature/cart", user:"Jane Dev"}`, `context:{project:"shop", lab:"team-a", count:3, tags:["a","b"]}`, start 10:00:00Z, end 10:04:00Z), `claude` (a transcript with one assistant reply and usage), and a second session with `repo` only in the last lines.
@@ -112,6 +114,7 @@ Total: P0: 15, P1: 12, P2: 1. Replaces about 820 tests. (S-REL-02, the signed re
 - **What we lose:** the edge cases of URL normalization (the `.git` suffix, the port, case) stay with the REPOS group; the `hook-status` extraction is covered in S-HOOK-09; the harness inventory (the `harness element inventory` block, 1 big test) is the Harness group.
 
 ### S-INGEST-03. Hostile and huge bodies: empty, broken, NUL bytes, gzip in four forms, the size limit
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** API
 - **Priority:** P0 (a 500 on garbage, and data loss through gzip/limits)
 - **Data/environment:** ENV-B (`LOGS_MAX_BODY_MB=2`), the owner's key. The helper `zlib.gzipSync`.
@@ -130,6 +133,7 @@ Total: P0: 15, P1: 12, P2: 1. Replaces about 820 tests. (S-REL-02, the signed re
 - **What we lose:** the "up to 10% broken lines" tolerance of `ndjson-parser` (dropping truncated tails) is covered in S-INGEST-06 (the torn file) and S-HOOK-02 (the hook cleans up itself); the exact edges of the 10% threshold are not checked (the owner's decision: keep it as a small unit test, see section 4).
 
 ### S-INGEST-04. A large session over v2 in chunks: a repeated chunk, foreign parameters, byte-exact assembly
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** API
 - **Priority:** P0 (data loss/corruption)
 - **Data/environment:** ENV-B (the queue ticks every 50 ms). A ~2.5 MB transcript file of 6000 NDJSON lines with Cyrillic and emoji (multi-byte characters on the chunk boundaries). Cut by a helper on `\n` into 3 parts `c0`, `c1`, `c2`. `uploadId = u-<run>`.
@@ -233,6 +237,7 @@ Total: P0: 15, P1: 12, P2: 1. Replaces about 820 tests. (S-REL-02, the signed re
 - **What we lose:** the `hook-status` and `broken-upload-file` recommendations in detail go to S-HOOK-04 and S-HOOK-09; the MCP probe to S-HOOK-09; the otel part of `send-logs-hook.test.js` (10) to S-HOOK-08.
 
 ### S-HOOK-02. A broken line and privacy: the hook repairs NDJSON and does not expose secrets
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** hook (child processes)
 - **Priority:** P0 (privacy, the all-or-nothing ingest)
 - **Data/environment:** as in S-HOOK-01; fake-log-hub records the bodies. Secret markers: `apiKey:"KEY-SECRET-777"`, no query parameter is used in the server URL, `PROMPT-SECRET` in the prompt text, `RESPONSE-SECRET` in `tool_response`.
@@ -382,6 +387,7 @@ Total: P0: 15, P1: 12, P2: 1. Replaces about 820 tests. (S-REL-02, the signed re
 - **OS:** the processes start detached; on Windows `[win]` there is no console window, and `spawn-hidden` creates no `artisyn-hidden-launch-*` in `%TEMP%` (a directory check before/after).
 
 ### S-HOOK-09. The main end-to-end scenario: an installed hook, a real server, the session is visible in the UI
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode); step 10 (another user sees neither the repository nor its hook state — S-HSTATE-03 step 3) and step 12 (public model prices — S-COST-03 step 1) removed.
 - **Layer:** UI+API
 - **Priority:** P0 (the only scenario that checks the whole chain from the developer to the browser)
 - **Data/environment:** ENV-A. Through S-INST-01 the **built** plugin is installed into temp-project (git remote `git@git.example.com:e2e/<run>/chain.git`, branch `feature/chain`, git user "Jane Dev"); `serverUrl` is the real server, the key is created through the API; a fake `claude` for activation; the project has a `CLAUDE.md` (added with `git add`), a `CLAUDE.local.md` ignored by `.gitignore`, a skill `.claude/skills/hello/SKILL.md` (untracked), an agent `.claude/agents/rev.md`, and a `.mcp.json` with a stdio server `fake-mcp.js` (it answers `initialize`/`tools/list`); the fake home holds an org-synced skill `skills/synced/org-1/greet/SKILL.md`.
@@ -426,6 +432,7 @@ Total: P0: 15, P1: 12, P2: 1. Replaces about 820 tests. (S-REL-02, the signed re
 > The rule from CLAUDE.md: some users do not update the hook for a long time, so the hook API must not break. Right now no test checks this directly: the repository has no old hooks. These two scenarios introduce **frozen clients**: small scripts `legacy-hook-<version>.js` (~40-80 lines that reproduce the wire behaviour of the old version: URL, query, headers, behaviour on a response) and **recorded reference requests** (HAR-like JSON captured from the real hook of the matching version). They live in `tests/fixtures/legacy-hooks/` and are never updated.
 
 ### S-COMPAT-01. Old hooks (before 1.7.0 and 1.7-2.7) against the new server
+- **Scenario audit 2026-12-08:** runs in mode A only (`@mode-c` dropped: the behaviour does not depend on the auth mode).
 - **Layer:** API
 - **Priority:** P0
 - **Data/environment:** ENV-A. Frozen clients: `legacy-1.6.0` (only `POST /api/v1/logs`, in one request, `Content-Type: application/x-ndjson`, does not read the body on 201, writes a 400 answer to its log); `legacy-1.8.0` (v2, chunks of 10 MB slices without gzip, a flat `.claude-logs.pending` record in the positional format, `Content-Length` strictly in bytes); `legacy-2.7.0` (v2 + 900 KB chunks without gzip, without `workflowRunId`/`parentSessionId` in the old versions).
@@ -467,6 +474,7 @@ Total: P0: 15, P1: 12, P2: 1. Replaces about 820 tests. (S-REL-02, the signed re
 > Shared environment: `fake-claude` in PATH, fake-log-hub for `upgrade` (the `GET/POST /api/v1/log-echo` check), `node artisyn-hooks-installer/dist/index.js` (in scenario S-REL-01 the same thing runs from the downloaded `.tgz` through `npm exec`). The installer tests are currently **not included** in `repo-health-checks.json` (question G-6): the scenarios must be hooked into the runner, or they will not run. There are almost no POSIX runs today (one `t.skip`): the `0o600` step in S-INST-02 is checked only when run on POSIX.
 
 ### S-INST-01. A clean install into a project with user settings, and the installed hook working
+- **Scenario audit 2026-12-08:** step 11 (hooks.json events vs `hook/INSTALL_HOOK.md`) removed: the installer build fails on that drift itself and has its own build-script test.
 - **Layer:** installer (CLI)
 - **Priority:** P0
 - **Data/environment:** temp-project (`git init`, one commit), `.claude/settings.json` with user content: `{"permissions":{"allow":["Bash(git status)"]},"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"my-own-guard.sh"}]}]},"customKey":{"a":[1,2]}}`; `fake-claude`; a fake-log-hub that answers `log-echo`.
@@ -651,6 +659,7 @@ Total: P0: 15, P1: 12, P2: 1. Replaces about 820 tests. (S-REL-02, the signed re
 - **OS:** on Windows `cluster.schedulingPolicy` differs (no round-robin), so spreading the requests across the workers is not guaranteed; step 4 on Windows is relaxed to "at least one `-iN` file"; processes are killed with `taskkill`; `SIGTERM` is not equivalent.
 
 ### S-SITE-01. The static site, the "Why Log Hub" deck and the one-pager: built, served under a base path, navigable, responsive, no leaks
+- **Scenario audit 2026-12-08:** moved out of the scenario suite: `tests/site/s-site-01.spec.ts`, run by `npm run test:site` (`playwright.site.config.ts`) and in CI (job `site` of `checks.yml`); it is a build check of the published site, not a product test.
 - **Layer:** UI
 - **Priority:** P1
 - **Data/environment:** no stand and no DB: `node scripts/site/build-site.mjs --out tmp/scenarios/site` (the same renderer GitHub Pages runs), served by a Node `http` static server under the base path `/artisyn-log-hub/` (the GitHub Pages path, impl-plan DD-19a; anything outside it is 404; a missing file under it answers 404 with the built `404.html`, like GitHub Pages does). Step 18 also routes the published origin `https://dataart.github.io/artisyn-log-hub/**` to the local build with `page.route`. The deck needs internet access: it loads reveal.js 5.2.1 from `cdn.jsdelivr.net`. Runs in the mode-A pass only (`@mode-a`). Test: `tests/scenarios/platform/s-site-01.spec.ts`.

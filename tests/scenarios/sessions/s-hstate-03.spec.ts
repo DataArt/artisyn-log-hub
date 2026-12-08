@@ -1,6 +1,6 @@
 // S-HSTATE-03. Hook state does not leak to others and answers with clear errors
 // (docs/qaa-overview/scenarios/02-repos-sessions.md §S-HSTATE-03, formerly S-HOOK-03; no mode in
-// the design → A and C, DD SC4).
+// the design → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
 // Uploads go through POST /api/v2/logs (impl-plan DD SC3). The hook state of repo H comes the way
 // the hook sends it: a `hook-status` line in the session's artisyn log (`logTail`, non-uploadable
@@ -33,7 +33,7 @@ interface HookRepo {
   repoUrl: string;
 }
 
-test('@S-HSTATE-03 hook state does not leak to others and answers with clear errors @mode-a @mode-c', async ({
+test('@S-HSTATE-03 hook state does not leak to others and answers with clear errors @mode-a', async ({
   stand,
   api,
   db,
