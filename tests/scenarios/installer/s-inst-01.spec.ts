@@ -173,6 +173,21 @@ async function shutdownSharedReceiver(home: string): Promise<void> {
   }
 }
 
+/**
+ * Stops the shared receiver and waits until its heartbeat is gone. The shutdown request is sent
+ * again on every poll: a receiver that has just been spawned may write its heartbeat a moment
+ * before it answers on the port, and `shutdownSharedReceiver` swallows the refused connection.
+ */
+async function stopSharedReceiver(home: string): Promise<void> {
+  const heartbeat = path.join(home, '.artisyn', 'upload', 'heartbeat.json');
+  await expect
+    .poll(async () => {
+      if (fs.existsSync(heartbeat)) await shutdownSharedReceiver(home);
+      return fs.existsSync(heartbeat);
+    }, { timeout: 15_000, intervals: [500] })
+    .toBe(false);
+}
+
 /** Best effort: kill the receiver holding `<home>/.artisyn/upload/uploader.lock` (one a hook run spawned). */
 function killUploaderOf(home: string | undefined): void {
   if (!home) return;
@@ -442,8 +457,7 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
       if (readHookLog(repo, 'send-logs-hook.js').some((l) => l.includes('receiver: spawned for upload queue'))) {
         const heartbeat = path.join(home, '.artisyn', 'upload', 'heartbeat.json');
         await expect.poll(() => fs.existsSync(heartbeat), { timeout: 15_000 }).toBe(true);
-        await shutdownSharedReceiver(home);
-        await expect.poll(() => fs.existsSync(heartbeat), { timeout: 15_000 }).toBe(false);
+        await stopSharedReceiver(home);
       }
     });
 
@@ -471,10 +485,7 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
       expect(fs.existsSync(path.join(nested, 'hook.log')), 'nothing written by the nested config’s telemetryDir').toBe(false);
       if (readHookLog(repo, 'send-logs-hook.js').some((l) => l.includes('receiver: spawned for upload queue'))) {
         const heartbeat = path.join(home, '.artisyn', 'upload', 'heartbeat.json');
-        if (fs.existsSync(heartbeat)) {
-          await shutdownSharedReceiver(home);
-          await expect.poll(() => fs.existsSync(heartbeat), { timeout: 15_000 }).toBe(false);
-        }
+        if (fs.existsSync(heartbeat)) await stopSharedReceiver(home);
       }
     });
 
