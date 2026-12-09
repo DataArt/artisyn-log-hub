@@ -95,10 +95,29 @@ export async function assertDockerAvailable(): Promise<void> {
   );
 }
 
-/** Pulls the laptop image once when it is not present locally. */
+/** A registry answer that goes away on its own: rate limits and 5xx-style hiccups. */
+const TRANSIENT_PULL_ERROR = /toomanyrequests|rate exceeded|too many requests|503|502|504|service unavailable|timeout|TLS handshake|connection reset/i;
+/** Pull attempts before giving up; the waits between them grow 10 s, 20 s, 40 s, 60 s, 60 s. */
+const PULL_ATTEMPTS = 6;
+
+/**
+ * Pulls the laptop image once when it is not present locally. The nightly matrix starts a dozen
+ * jobs at the same second, and the anonymous ECR Public limit answers some of their pulls with
+ * `toomanyrequests: Rate exceeded`; such an answer (or a gateway hiccup) is retried with a growing,
+ * jittered wait. Any other failure, or the last attempt's, fails the test with docker's message.
+ */
 export async function ensureLaptopImage(): Promise<void> {
   if ((await docker(['image', 'inspect', LAPTOP_IMAGE], { timeoutMs: 30_000 })).code === 0) return;
-  await dockerOk(['pull', '-q', LAPTOP_IMAGE], { timeoutMs: 15 * 60_000 });
+  for (let attempt = 1; ; attempt++) {
+    const r = await docker(['pull', '-q', LAPTOP_IMAGE], { timeoutMs: 15 * 60_000 });
+    if (r.code === 0) return;
+    const message = (r.stderr || r.stdout).trim().slice(0, 600);
+    if (attempt >= PULL_ATTEMPTS || !TRANSIENT_PULL_ERROR.test(message)) {
+      throw new Error(`docker pull -q ${LAPTOP_IMAGE} failed (${String(r.code)}) after ${attempt} attempt(s): ${message}`);
+    }
+    const waitMs = Math.min(60_000, 10_000 * 2 ** (attempt - 1)) + Math.floor(Math.random() * 5_000);
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+  }
 }
 
 /** One hook command's result, measured inside the container. */

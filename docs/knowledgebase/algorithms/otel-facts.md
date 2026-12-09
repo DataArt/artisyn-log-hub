@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "OTEL facts: call structure, event time, call key, buckets, intervals, spans, query sources, account, tags"
 description: "The OTEL tabs (repository, session, team) show what Claude Code's telemetry reports: every API call with its cost, where it came from (main thread, sub-agent, or a hidden call no transcript records), when it happened, and the trace spans of each turn; the same lines also give the session's user tags."
 tags: [algorithm]
-generated: { by: "claude:opus-5.5", at: "2026-11-25T12:00:00+04:00" }
+generated: { by: "claude:opus-5.5", at: "2026-12-09T12:00:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -24,6 +24,7 @@ attributes give the root session's user tags (`session_tags`, `source = 'otel'`)
 
 - Implementation:
   - `server/src/logs/otel/otel-classify.ts` — `classifyOtelCall`, `isOtelCallProvisional`,
+    `reclassCoveredSeq`,
     `bucketStart5m` (`OTEL_BUCKET_MS`), `pickOtelInterval`, `isValidOtelTimeZone`;
   - `server/src/logs/otel/otel-records.ts` — `resolveOtelEventTime`, `otelCallKey`,
     `extractOtelCalls`, `extractOtelAccount`, `sanitizeOtelBaseUrl`, `extractOtelSpans`,
@@ -55,6 +56,7 @@ Every example row has `input.kind`, which picks the rule:
 |---|---|---|
 | `classify` | `inTree`, `inSubagentTranscript`, `querySource`, `treeHasRequestIds`, `provisional` | `{ structure }` |
 | `provisional` | `firstSeq`, `transcriptSeq` (number or null) | `{ provisional }` |
+| `reclassSeq` | `queuedSeq` (number or null), `transcriptSeq` (number or null), `stateSeq` | `{ coveredSeq }` |
 | `eventTime` | `line` | `{ eventTime }` (ISO or null) |
 | `callKey` | `calls: [{ requestId, record }]` | `{ keys }`, one per call |
 | `bucket5m` | `time` | `{ bucketStart }` |
@@ -87,6 +89,14 @@ expands them in the input and in the expected values), so a large value fits in 
      the set of calls missing from the transcript.
 2. **Provisional** (`isOtelCallProvisional`): `transcriptSeq` is null, or `firstSeq >
    transcriptSeq`.
+   - 2a. **What a reclassification covers** (`reclassCoveredSeq`): the new `transcriptSeq` a
+     reclassification sets (and checks every call against). `queuedSeq` is the root's `seq` when
+     the transcript that queued it was processed (`otel_reclass_queue.otel_seq`, 0 without OTEL
+     data yet). `queuedSeq` null (idle-root finalising, or a row an older server queued) →
+     `stateSeq`, everything written so far. Else `max(transcriptSeq, queuedSeq)` (just
+     `queuedSeq` when `transcriptSeq` is null), capped at `stateSeq`. So OTEL data that lands
+     after the transcript commit and before the projection tick stays provisional, and a call
+     once confirmed never turns provisional again.
 3. **Event time** (`resolveOtelEventTime`, DD-8): the record's `event.timestamp` attribute if it
    parses as a date; else the record's `timeUnixNano` if it is a non-zero digit string
    (milliseconds = nanoseconds / 1 000 000, cut); else the line's `receivedAt`; else null.
@@ -180,6 +190,9 @@ expands them in the input and in the expected values), so a large value fits in 
 - Equality at rest: a transcript-source or agent call missing from a complete transcript is
   hidden: OF-12, OF-13.
 - Provisional boundary `firstSeq = transcriptSeq`: OF-15 vs OF-16; no transcript: OF-14.
+- Reclassification cover (rule 2a): realtime data newer than the transcript OF-73; transcript
+  before any OTEL data OF-74; no queued seq OF-75; never backwards OF-76; forwards to the queued
+  seq only OF-77; capped at the state seq OF-78.
 - Event time fallbacks: OF-17..OF-21 (unparsable attribute OF-21, zero nanos OF-19, nothing OF-20).
 - Call key: request id OF-22; realtime vs chunk of the same record OF-23; different records OF-24.
 - Bucket boundaries: OF-25..OF-27. Interval boundaries on both sides: OF-28..OF-33.
@@ -205,7 +218,7 @@ expands them in the input and in the expected values), so a large value fits in 
 
 ## Examples
 
-Rows (72): [`docs/algorithm-examples/otel-facts.json`](../../algorithm-examples/otel-facts.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (78): [`docs/algorithm-examples/otel-facts.json`](../../algorithm-examples/otel-facts.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 
@@ -213,6 +226,8 @@ Rows (72): [`docs/algorithm-examples/otel-facts.json`](../../algorithm-examples/
 - "Keep the fallback at rest" (`!treeHasRequestIds || provisional` dropped to `!treeHasRequestIds`
   only for provisional) -> OF-10, OF-11; (fallback applied always) -> OF-12, OF-13.
 - "Provisional uses `>=`" -> OF-15.
+- "Reclassification covers the state seq" (the old race) -> OF-73, OF-74; "a null queued seq
+  covers nothing" -> OF-75; "the queued seq replaces transcriptSeq" -> OF-76; "no cap" -> OF-78.
 - "Event time prefers the record time over the attribute" -> OF-17; "zero nanos accepted" -> OF-19.
 - "Key hashes the raw JSON without sorting keys" -> OF-23.
 - "Bucket rounds instead of floors" -> OF-25, OF-26.
