@@ -3,6 +3,15 @@
   "snyk-oss/dev": [
     {
       "severity": "high",
+      "id": "SNYK-JS-DIFF-24169313",
+      "title": "Uncontrolled Recursion",
+      "package": "diff",
+      "version": "4.0.4",
+      "fixedIn": [],
+      "project": "server/package-lock.json"
+    },
+    {
+      "severity": "high",
       "id": "SNYK-JS-FORMIDABLE-23787326",
       "title": "Regular Expression Denial of Service (ReDoS)",
       "package": "formidable",
