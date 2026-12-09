@@ -65,11 +65,12 @@ for the steps). From then on the audit finds it in this repository's sessions, p
 
 ![Settings → Secrets: the ACME partner key format with a passing check of its examples](images/secret-audit-key-format.png)
 
-**6. The team's view.** In a transparent team, **Team → Secrets** sums up every repository of the
-team: findings per rule and source, how many distinct secrets and how many people. The team owner
-also sees the same counts per person. Nobody else sees your masks, commands or sessions.
+**6. The team's view.** **Team → Secrets** sums up every repository of the team: findings per
+rule and source, how many distinct secrets and how many people. The team owner and managers see
+it in every team, with the same counts per person; other members see it only in a transparent
+team. Nobody else sees your masks, commands or sessions.
 
-![Team → Secrets: counts per rule and source, and per person for the team owner](images/secret-audit-team.png)
+![Team → Secrets: counts per rule and source, and per person for the team owner and managers](images/secret-audit-team.png)
 
 ## Where you see it
 
@@ -307,7 +308,7 @@ does not look at your machine.
 
 ## Teams
 
-**Team secret patterns.** The team owner can add regular expressions for the team's own token
+**Team secret patterns.** The team owner and managers can add regular expressions for the team's own token
 formats under **Team → Settings → Secret patterns**: a name, the regex, a severity and at least
 one example that must match (and optionally ones that must not). Use made-up example values —
 every member can read the list. A pattern is saved only when its examples behave and it passes a
@@ -317,10 +318,13 @@ changing or removing one re-scans those sessions, and the page shows the re-scan
 pattern that takes too long on a transcript (50 ms) is switched off with the reason
 *time-limit*; edit it to switch it back on. Members see the list read-only.
 
-**What the team sees.** In a **transparent** team, the team page's **Secrets** tab shows counts
-over all the team's repositories, and only counts: findings per rule and source, how many distinct secrets, how many marked OK and how many
-people. The team owner also sees those counts **per person**. A **restricted** team shows no
-counts at all, and an administrator who is not a member sees nothing. When you accept an
+**What the team sees.** The team page's **Secrets** tab shows counts over all the team's
+repositories, and only counts: findings per rule and source, how many distinct secrets, how many
+marked OK and how many people. The team owner and managers see them in both access modes, also
+**per person**. Other members see the counts (not per person) in a **transparent** team; in a
+**restricted** team they — ADLC trainers included — see only a note that the counts are shown to
+the owner and managers. An administrator who is not a member sees nothing. See
+[Team roles and access modes](team-roles.md). When you accept an
 invitation to a transparent team, the invitation says so.
 
 **Others.** In the Findings table, **Others** counts the same secret in other people's sessions

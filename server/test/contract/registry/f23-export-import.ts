@@ -86,6 +86,74 @@ export const f23ExportImport: ContractFamily = {
       },
     },
     {
+      // 2026-12-09 (FR-4a): T2's manager exports the team like its owner would — the
+      // acknowledged members' roots of R1's URL (the owner's three; the member never
+      // acknowledged, so s06 is left out).
+      id: 'F23-export-team-manager',
+      route: 'POST /api/v1/repositories/:repoId/export',
+      actor: 'manager',
+      params: { repoId: '@R1.id' },
+      body: { scope: 'all', teamId: '@T2.id' },
+      expect: { status: 202 },
+      settle: {
+        until: `(SELECT status IN ('done', 'error') FROM export_import_jobs WHERE id = $jobId)`,
+      },
+      write: {
+        watch: ['export_import_jobs'],
+        delta: {
+          inserted: [
+            {
+              table: 'export_import_jobs',
+              where: 'id = $jobId',
+              check: [
+                `kind = 'export'`,
+                `status = 'done'`,
+                'repo_id = @R1.id',
+                'user_id = @manager.id',
+                'processed = total',
+                'total = 3',
+                'error_message IS NULL',
+              ],
+            },
+          ],
+        },
+      },
+    },
+    {
+      // The export scope of the same team: the manager gets the owner's answer.
+      id: 'F23-scope-team-owner',
+      route: 'GET /api/v1/repositories/:repoId/export-import/scope',
+      actor: 'owner',
+      params: { repoId: '@R1.id' },
+      query: { scope: 'all', teamId: '@T2.id' },
+      expect: { status: 200, bodyMatches: { sessionCount: 3 } },
+      read: {
+        sql: `SELECT 3 AS sessions`,
+        shape: 'object',
+        fields: { sessionCount: { col: 'sessions', as: 'number' } },
+        ignore: ['approxUncompressedBytes'],
+        strict: true,
+      },
+    },
+    {
+      id: 'F23-scope-team-manager',
+      route: 'GET /api/v1/repositories/:repoId/export-import/scope',
+      actor: 'manager',
+      params: { repoId: '@R1.id' },
+      query: { scope: 'all', teamId: '@T2.id' },
+      expect: { status: 200 },
+      sameExpectedAs: 'F23-scope-team-owner',
+    },
+    {
+      // An ADLC trainer without the manager flag cannot export the team.
+      id: 'F23-export-team-trainer',
+      route: 'POST /api/v1/repositories/:repoId/export',
+      actor: 'trainer',
+      params: { repoId: '@R1.id' },
+      body: { scope: 'all', teamId: '@T2.id' },
+      expect: { status: 403 },
+    },
+    {
       id: 'F23-export-outsider',
       route: 'POST /api/v1/repositories/:repoId/export',
       actor: 'outsider',
@@ -286,6 +354,48 @@ export const f23ExportImport: ContractFamily = {
           `(SELECT input_tokens = 500000 AND cache_write_1h_tokens = 50000
               FROM session_stats WHERE session_id = @s02.id)`,
           `(SELECT okf_extract_version = 5 FROM sessions WHERE id = @s01.id)`,
+        ],
+      },
+    },
+    {
+      // 2026-12-09: a manager recomputes the team's repository like the owner; refused for an
+      // ADLC trainer without the manager flag.
+      id: 'F23-recompute-team-trainer',
+      route: 'POST /api/v1/repositories/:repoId/recompute-all-sessions',
+      actor: 'trainer',
+      params: { repoId: '@R1.id' },
+      query: { teamId: '@T2.id' },
+      expect: { status: 403 },
+    },
+    {
+      id: 'F23-recompute-team-manager',
+      route: 'POST /api/v1/repositories/:repoId/recompute-all-sessions',
+      actor: 'manager',
+      params: { repoId: '@R1.id' },
+      query: { teamId: '@T2.id' },
+      expect: { status: 201 },
+      write: {
+        watch: [],
+        derived: [
+          'session_stats',
+          'session_call_tokens',
+          'session_costs',
+          'session_tool_stats',
+          'session_changed_paths',
+          'session_file_stats',
+          'session_harness_usage',
+          'session_cause_stats',
+          'session_request_ids',
+          'harness_elements',
+          'session_okf_access',
+          'sessions',
+          'otel_reclass_queue',
+        ],
+        delta: {},
+        after: [
+          `(SELECT input_tokens = 1000000 AND output_tokens = 250000
+                   AND cache_read_tokens = 200000 AND cache_write_5m_tokens = 100000
+              FROM session_stats WHERE session_id = @s01.id)`,
         ],
       },
     },

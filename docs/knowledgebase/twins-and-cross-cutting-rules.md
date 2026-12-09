@@ -6,7 +6,7 @@ tags:
   - twins
   - invariants
   - backward-compatibility
-generated: { by: "claude-code", at: "2026-12-03T00:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-09T18:00:00+04:00" }
 ---
 
 # Twins Registry and Cross-Cutting Rules
@@ -72,7 +72,9 @@ known differences between copies.
 |---|---|---|
 | `repoKey`, `ownerHash`, `REPO_ATTR_KEY` | hook `user-state.js`, `otel-receiver.js`, `otel-ensure-receiver.js`; installer `user-state.ts`, `otel-env.ts` | end to end only (`@S-HOOK-07`, `@S-INST-01`) |
 | `SHARED_IDLE_TIMEOUT_MS`, `REGISTER_CONTRACT`, `DEFAULT_MAX_BODY_BYTES`, hello HMAC proof, hello / session-status timeouts | hook `otel-receiver.js`, `otel-register.js`, `otel-ensure-receiver.js`; installer `otel-handshake.ts` | end to end only (`@S-HOOK-07`) |
-| Fallback OTEL port 25317 | hook `env-context.js` (`OTEL_FALLBACK_PORT`), `otel-receiver.js` (`DEFAULT_PORT`); installer `install.ts` (`OTEL_FALLBACK_PORT_INSTALLER`) | **none** |
+| Fallback OTEL port 25317 | hook `env-context.js` (`OTEL_FALLBACK_PORT`), `otel-receiver.js` (`DEFAULT_PORT`), `user-state-bootstrap.js` (`OTEL_FALLBACK_PORT`); installer `install.ts` (`OTEL_FALLBACK_PORT_INSTALLER`) | **none** |
+| Per-user state writers (hook `4.0.0`+): port allocation (`[25000, 65535]`, step 7919, 1000 probes, bind + round-trip probe), `port.json`, `repos.json` upsert, `bin/` copy, user OTEL keys merge, `forward.json`, DD-21 entry | **one copy only**: hook `user-state-bootstrap.js`, `user-otel-settings.js`. The installer's TS writers (`resolveSharedOtelPort`, `upsertRepoEntry`, `mergeUserOtelEnv`, the takeover code) were deleted; the installer runs the bootstrap CLI (`--installer`) | Doc [hook-user-state-bootstrap](algorithms/hook-user-state-bootstrap.md) (pure decisions); end to end `@S-INST-01`, `@S-COMPAT-01` |
+| Read-only and uninstall overlaps left after 4.0.0: `isArtisynOwnedOtelValue`, `OTEL_LOOPBACK_ENDPOINT_RE`, `OTEL_PORT_MIN/MAX`, `validateUserSettingsShape`, `userSettingsBackupPath` (`.artisyn-bak`), `USER_ENSURE_HOOK_MARKER` / `hooksHaveUserEnsureHook`, `detectForeignOtel` / `computeFingerprint` / `toForwardFile`, `FOREIGN_RELATED_KEYS`, `EXISTING_CHOICES`, `OTEL_ENV_KEYS` / `OTEL_TRACE_ENV_KEYS`, `readPortFile` / `readRepos` / `readForward` | hook `user-otel-settings.js`, `user-state.js`; installer `user-settings.ts` (uninstall: backup, shape check, `removeUserEnsureHook`), `foreign-otel.ts` (read-only detection and prompt, `restoreUserOtel` for uninstall), `otel-env.ts`, `user-state.ts` (readers, `removeRepoEntry`) | end to end only (`@S-INST-01`, `@S-INST-02`, `@S-INST-04`); the installer's detection must find the same collector the hook's installer mode then applies the choice to |
 | Receiver shutdown sequence | hook `otel-restart.js`; installer `otel-restart.ts` | **none** |
 | Managed-settings read, `OS_POLICY_TIMEOUT_MS` | hook `managed-settings.js`; installer `managed-settings.ts` | **none** |
 | OTEL keys the installer writes | installer `otel-env.ts` (`OTEL_ENV_KEYS`, `OTEL_TRACE_ENV_KEYS`); hook `otel-status.js` (`ARTISYN_OTEL_KEYS`, `PER_REPO_KEYS`) | Doc [otel-status-reason](algorithms/otel-status-reason.md) (hook side only) |
@@ -105,7 +107,7 @@ in Rust that must pass the Log Hub doc's rows unchanged. The rows' `NODE_ENV` is
 - **New lazy page or tab** → join an existing lazy-group barrel (e.g. `session-tabs-lazy-group.ts`),
   never a new `import()`: budget about 8 chunks, never more than 10. See
   [client-routing-and-layout.md](client-routing-and-layout.md) § "Code splitting".
-- **New key the installer writes** into a Claude Code settings file → `otel-status.js` must accept it
+- **New key the installer (or, since hook 4.0.0, the hook's bootstrap) writes** into a Claude Code settings file → `otel-status.js` must accept it
   in the scope where the installer puts it, or every user gets a false warning (per-repo keys in
   `settings.local.json` are legitimately project-only). See
   [algorithms/otel-status-reason.md](algorithms/otel-status-reason.md),

@@ -549,6 +549,17 @@ async function checkTeamsApi() {
       }
       if (!m.disclosureAcknowledgedAt) problems.push(`${name}: ${member.email} has no disclosureAcknowledgedAt`);
     }
+    if (def.manager) {
+      const manager = USERS[def.manager];
+      const mm = Array.isArray(members) ? members.find((x) => x.email === manager.email) : null;
+      if (!mm) problems.push(`${name}: manager ${manager.email} is not a member`);
+      else {
+        if (!mm.isManager || mm.isOwner || mm.isAdlcTrainer) {
+          problems.push(`${name}: ${manager.email} has flags owner=${mm.isOwner} manager=${mm.isManager} trainer=${mm.isAdlcTrainer}, expected manager only`);
+        }
+        if (!mm.disclosureAcknowledgedAt) problems.push(`${name}: ${manager.email} has no disclosureAcknowledgedAt`);
+      }
+    }
     const repos = await api.getJson(`/api/v1/teams/${team.id}/repositories`);
     const urls = (Array.isArray(repos) ? repos.map((r) => r.repoUrl) : []).sort();
     const want = def.repos.map((r) => STORED_URL(r)).sort();
@@ -572,16 +583,30 @@ async function p6Teams() {
     log(step, `${name}: invited ${def.member}`);
     await acceptInvite(memberPage, name, { email: USERS[def.member].email });
     log(step, `${name}: ${def.member} accepted`);
+    if (def.manager) {
+      const manager = USERS[def.manager];
+      await invite(ownerPage, manager.email);
+      await acceptInvite(ctx.pages[def.manager].page, name, { email: manager.email });
+      // The manager flag through the API, as the owner (the toggle is the members tab's checkbox).
+      const api = createApiClient(STAND_URL);
+      await api.login(USERS[def.owner].email, USERS[def.owner].password);
+      const members = await api.getJson(`/api/v1/teams/${teamId}/members`);
+      const row = Array.isArray(members) ? members.find((x) => x.email === manager.email) : null;
+      if (!row) throw new Error(`${name}: ${manager.email} is not a member after accepting`);
+      const res = await api.request('PATCH', `/api/v1/teams/${teamId}/members/${row.userId}`, { isManager: true });
+      if (res.status !== 200) throw new Error(`${name}: making ${def.manager} a manager returned HTTP ${res.status} ${res.text.slice(0, 200)}`);
+      log(step, `${name}: ${def.manager} accepted and is a manager`);
+    }
     await openTeam(ownerPage, teamId, name);
     for (const repo of def.repos) {
       await linkRepo(ownerPage, REMOTE_URL(repo));
       log(step, `${name}: linked ${repo}`);
     }
-    ctx.state.teams[name] = { id: teamId, owner: def.owner, member: def.member, accessMode: def.accessMode, repos: [...def.repos] };
+    ctx.state.teams[name] = { id: teamId, owner: def.owner, member: def.member, manager: def.manager ?? null, accessMode: def.accessMode, repos: [...def.repos] };
     saveState();
   }
   const problems = await checkTeamsApi();
-  ac('FR-7a', 'P6', problems.length === 0, problems.length ? problems.join('; ') : 'both teams have the expected mode, member and repos');
+  ac('FR-7a', 'P6', problems.length === 0, problems.length ? problems.join('; ') : 'both teams have the expected mode, member, manager and repos');
   // The onboarding/team contexts are no longer needed; visibility opens fresh ones.
   for (const { context } of Object.values(ctx.pages)) await context.close().catch(() => {});
   ctx.pages = {};
@@ -925,7 +950,7 @@ function completenessIds() {
   return [...ALL_SCENARIOS.map((s) => s.id), 'FC', ...VISIBILITY_ROWS.map((r) => r.id)];
 }
 
-/** "V1–V8": the first and last visibility row ids. */
+/** "V1–V9": the first and last visibility row ids. */
 function visibilityRange() {
   return `${VISIBILITY_ROWS[0].id}–${VISIBILITY_ROWS[VISIBILITY_ROWS.length - 1].id}`;
 }

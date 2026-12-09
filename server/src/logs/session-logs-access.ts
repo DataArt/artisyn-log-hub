@@ -35,8 +35,9 @@ export interface SessionLogsAccess {
  *   has been soft-deleted;
  * - 404 when the session's owner is not visible to the caller (FR-6: "not yours" answers
  *   like "no such session");
- * - 403 when the owner is visible but the caller's team role does not reach raw logs
- *   (a `manager`, a plain member of a restricted team).
+ * - 403 when the owner is visible but the caller's team role does not reach raw logs.
+ *   Since 2026-12-09 every role that sees the team (owner, `manager`, `adlc trainer`)
+ *   reaches them, so this is a guard rather than a reachable answer for a restricted team.
  */
 export async function resolveSessionLogsAccess(
   db: DrizzleDb,
@@ -99,23 +100,20 @@ export async function resolveSessionLogsAccess(
       ),
     );
   if (sessionOwnerRow?.userId !== user.id) {
-    // Team-owner exception: the owner of the team this repo/session is shared with
-    // may fetch any member's session logs.
+    // Co-owner exception: the owner or a `manager` of the team this repo/session is
+    // shared with may fetch any member's session logs.
     const isTeamOwnerCaller =
       teamId !== undefined &&
-      (await repositoriesService.isTeamOwner(user.id, teamId));
+      (await repositoriesService.isTeamOwnerOrManager(teamId, user.id));
 
     // This route returns the raw conversation, so the team access
     // mode reaches it through two extra conditions, both only in a `restricted` team:
     //
-    // - the team-owner exception above additionally requires the target member to have
+    // - the co-owner exception above additionally requires the target member to have
     //   acknowledged the disclosure — an unacknowledged member is invisible to
-    //   their team owner everywhere, this route included;
-    // - a new clause admits an `adlc trainer` (`team-with-prompts` without being the
-    //   team owner), under the same acknowledgement condition.
-    //
-    // A `manager` resolves to `team-no-prompts` and so still gets 403 here (the
-    // conversation body is not returned).
+    //   the team's owner and managers everywhere, this route included;
+    // - a second clause admits an `adlc trainer` (`team-with-prompts` without being an
+    //   owner or manager), under the same acknowledgement condition.
     //
     // In a `transparent` team every member sees everything, raw logs included — the old
     // "raw logs stay owner-only" rule no longer applies there. FR-2: only while the session

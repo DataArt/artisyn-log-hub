@@ -222,6 +222,7 @@ export interface OtelLiveDetails {
   startedAt: string | null;
   claudeVersion: string | null;
   firstPrompt: string | null;
+  /** Always `false` since 2026-12-09 (no caller is masked); kept for older clients. */
   attributesMasked: boolean;
   agents: OtelLiveNode[] | null;
   model: string | null;

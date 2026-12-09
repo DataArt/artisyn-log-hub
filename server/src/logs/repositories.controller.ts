@@ -153,7 +153,7 @@ import {
   type ChangeSurfaceTimeline,
   type ChangeSurfaceTimelineBucket,
 } from './change-surface/change-surface.types';
-import { maskFirstPrompt, type TeamScope } from './team-scope';
+import type { TeamScope } from './team-scope';
 import { teamLogsCondition, teamLogsFilterSql } from './team-member-repos.sql';
 import { resolveRootSessionDbId } from './okf/okf-snapshot';
 import { OkfUsageService } from './okf/okf-usage.service';
@@ -612,7 +612,7 @@ export class RepositoriesController {
             AND ${otelRootReasonSql(sql`${schema.sessions.id}`)} = ${otelReason})`;
 
     const user = req.user as AuthUser;
-    const { repoCondition, branchCondition, ownerCondition, repoUrl, scope } =
+    const { repoCondition, branchCondition, ownerCondition, repoUrl } =
       await this.repositoriesService.buildSessionListConditions(
         user,
         repoId,
@@ -976,7 +976,7 @@ export class RepositoriesController {
         // here, in the projection — never in the `WHERE`, where `first_prompt IS NOT
         // NULL` is the root-session discriminator and would delete the whole row.
         // `null` on the wire therefore always means "hidden".
-        firstPrompt: maskFirstPrompt(scope, user.id, rowUserId, r.firstPrompt),
+        firstPrompt: r.firstPrompt,
         startTime: (r.startTime ?? r.updatedAt).toISOString(),
         endTime: (r.endTime ?? r.updatedAt).toISOString(),
         gitBranch: r.gitBranch ?? undefined,
@@ -2327,7 +2327,7 @@ export class RepositoriesController {
   }
 
   // Lists sessions in scope for the "Session Statistics Export" feature.
-  // Gated by isTeamOwner in team view, or assertRepoAccess's personal-owner
+  // Gated by isTeamOwnerOrManager in team view, or assertRepoAccess's personal-owner
   // check in personal view — deliberately more restrictive than the plain
   // getRepositorySessions listing, since the result set it returns bypasses the
   // per-team allowMemberSessionVisibility restriction.
@@ -2361,13 +2361,13 @@ export class RepositoriesController {
 
     const user = req.user as AuthUser;
     // Personal view: throws unless the caller owns repoId.
-    // Team view: only verifies team membership — the stronger team-owner
+    // Team view: only verifies team membership — the stronger owner-or-manager
     // check below is what actually gates this privileged, visibility-bypassing route.
     await this.repositoriesService.assertRepoAccess(user, repoId, teamId);
 
     if (
       teamId !== undefined &&
-      !(await this.repositoriesService.isTeamOwner(user.id, teamId))
+      !(await this.repositoriesService.isTeamOwnerOrManager(teamId, user.id))
     ) {
       throw new ForbiddenException();
     }
@@ -2381,7 +2381,7 @@ export class RepositoriesController {
 
   // Recomputes session_file_stats (scoped, via recomputeForRepo) and session_stats
   // (unscoped, via recomputeAllSessionStats) for every session in this repo.
-  // Gated by isTeamOwner in team view, or assertRepoAccess's personal-owner
+  // Gated by isTeamOwnerOrManager in team view, or assertRepoAccess's personal-owner
   // check in personal view — same authorization shape as the export-scope endpoint above.
   @Post(':repoId/recompute-all-sessions')
   async recomputeAllSessions(
@@ -2395,13 +2395,13 @@ export class RepositoriesController {
 
     const user = req.user as AuthUser;
     // Personal view: throws unless the caller owns repoId.
-    // Team view: only verifies team membership — the stronger team-owner
+    // Team view: only verifies team membership — the stronger owner-or-manager
     // check below is what actually gates this privileged, repo-wide maintenance route.
     await this.repositoriesService.assertRepoAccess(user, repoId, teamId);
 
     if (
       teamId !== undefined &&
-      !(await this.repositoriesService.isTeamOwner(user.id, teamId))
+      !(await this.repositoriesService.isTeamOwnerOrManager(teamId, user.id))
     ) {
       throw new ForbiddenException();
     }
@@ -2639,9 +2639,6 @@ export class RepositoriesController {
         firstPrompt: schema.logs.firstPrompt,
         gitBranch: schema.logs.gitBranch,
         userEmail: schema.users.email,
-        // `maskFirstPrompt` compares ids, and the row otherwise
-        // carries only the display e-mail.
-        rowUserId: schema.logs.userId,
         group: groupCol,
         attrValues: attrGroupCol,
       })
@@ -3090,12 +3087,7 @@ export class RepositoriesController {
         startTime: r.startTime!.toISOString(),
         endTime: r.endTime!.toISOString(),
         // Masked in the projection, never in the `WHERE`.
-        firstPrompt: maskFirstPrompt(
-          timelineScope,
-          user.id,
-          r.rowUserId,
-          r.firstPrompt,
-        ),
+        firstPrompt: r.firstPrompt,
         gitBranch: r.gitBranch,
         userEmail: r.userEmail,
         group,

@@ -1442,6 +1442,23 @@ test('@S-OTEL-01 team OTEL tab: two repositories, shared session counted once, r
     expect(Number(own.kpis.totalCostUsdMicros)).toBe(micros(0.4));
   });
 
+  await test.step('AC-2 (2026-12-09, API). the manager is a co-owner: the team repository’s OTEL sessions carry every member’s first prompt and e-mail, and the owner’s session OTEL comes with span attributes and the base URL unmasked — the owner’s answer', async () => {
+    const asManager = await repoFacts(manager.user, ownerRepoA, { teamId });
+    const asOwner = await repoFacts(owner.user, ownerRepoA, { teamId });
+    expect(asManager.sessions.length).toBeGreaterThan(0);
+    for (const s of asManager.sessions) {
+      expect(s.firstPrompt, s.sessionId).toBe(`${s.sessionId.slice(`otel01-${run}-`.length)} ${run}`);
+      expect(s.userEmail, s.sessionId).not.toBeNull();
+    }
+    expect(asManager.sessions).toEqual(asOwner.sessions);
+    const ownerSession = await sessionOtel(manager.user, ownerRepoA, shared, { teamId });
+    expect(ownerSession.status.attributesMasked).toBe(false);
+    const asOwnerSession = await sessionOtel(owner.user, ownerRepoA, shared, { teamId });
+    expect(ownerSession.calls).toEqual(asOwnerSession.calls);
+    expect(ownerSession.spans).toEqual(asOwnerSession.spans);
+    expect(ownerSession.plan).toEqual(asOwnerSession.plan);
+  });
+
   await test.step('AC-27 (UI). the team tab: total, three people, two repositories, the user column; the Repository / Branch switch; a People row filters and the picker keeps everyone', async () => {
     await skipNewUserNudge(page.context());
     await owner.user.signIn(page);

@@ -77,7 +77,7 @@ It shares Postgres with the server tests and the e2e suites, so it runs serially
    {
      id: 'F04-list',                          // unique; the test title
      route: 'GET /api/v1/api-keys',           // METHOD + path exactly as the router declares it
-     actor: 'owner',                          // admin | owner | member | outsider | author | manager | trainer
+     actor: 'owner',                          // admin | owner | member | outsider | author | manager | trainer | comanager
                                               // | ownerKey | memberKey | authorKey | anon
      expect: { status: 200, minRows: 2 },     // minRows: the fixture really exercises the route
      read: {

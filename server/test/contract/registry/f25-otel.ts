@@ -7,7 +7,8 @@
 // one interaction trace and one standalone llm_request trace, seq 3) and s04 (R1 + Rdesert, main
 // 0.50 USD), the member's s06 (R1member, 0.30 USD) and the owner's s11 (Rdesert only, no git
 // branch, hidden 0.10 USD). T2 (restricted) links R1's URL and Rdesert; its members are the owner,
-// the member (plain, disclosure not acknowledged), the manager and the trainer (ADLC trainer only).
+// the member (plain, disclosure not acknowledged), the manager, the trainer (ADLC trainer only),
+// the comanager (manager and trainer) and the disposable member; the last two own no logs.
 // The projection drain is parked for the run (setup/global-setup.ts).
 //
 // The SQL below is written from the documented rules, not copied from otel-facts-read.sql.ts:
@@ -198,22 +199,17 @@ function repoFlowSql(roots: string, from: string, to: string): string {
 }
 
 /**
- * The sessions table: one row per root with buckets, newest artisyn start first. `masked` =
- * the caller is a manager of a restricted team (`team-no-prompts`) viewing another member.
+ * The sessions table: one row per root with buckets, newest artisyn start first. Nothing is
+ * masked for any caller (2026-12-09: a manager of a restricted team is a co-owner).
  */
-function sessionsSql(
-  roots: string,
-  from: string,
-  to: string,
-  masked: boolean,
-): string {
+function sessionsSql(roots: string, from: string, to: string): string {
   return `${bucketsOf(roots, from, to)},
   ps AS (SELECT session_id, sum(calls) AS calls, sum(cost_usd_micros)::text AS cost,
                 coalesce(sum(cost_usd_micros) FILTER (WHERE structure = 'hidden'), 0)::text AS hidden,
                 max(nullif(cc_version, '')) AS cc
            FROM b GROUP BY session_id)
   SELECT s.session_id AS sid, al.start_time,
-         ${masked ? 'NULL::text' : 'al.first_prompt'} AS first_prompt,
+         al.first_prompt AS first_prompt,
          u.email, ps.cc, ps.calls, ps.cost, ps.hidden,
          coalesce(st.has_spans, false) AS has_spans, false AS live,
          (SELECT count(*) FROM otel_calls c
@@ -278,13 +274,13 @@ const CALL_FIELDS: ReadSpec['fields'] = {
  * s01's spans (`$1` = sessions.id) with the hidden flag of the call their request id names;
  * a delta keeps spans changed after `$2` and spans whose call changed after `$2`.
  */
-function spansSql(delta: boolean, masked: boolean): string {
+function spansSql(delta: boolean): string {
   return `SELECT sp.trace_id, sp.span_id, sp.parent_span_id, sp.name, sp.start_time, sp.end_time,
                  sp.request_id, sp.agent_id, sp.query_source, sp.context,
                  sp.cost_usd_micros::text AS cost, sp.rollup_cost_usd_micros::text AS rollup,
                  CASE WHEN c.call_key IS NULL THEN NULL ELSE c.structure = 'hidden' END AS hidden,
                  (sp.source_mask & 2) <> 0 AS confirmed,
-                 ${masked ? 'NULL::jsonb' : 'sp.attributes'} AS attributes, sp.change_kind
+                 sp.attributes AS attributes, sp.change_kind
             FROM otel_spans sp
             LEFT JOIN otel_calls c ON c.session_id = sp.session_id AND c.request_id = sp.request_id
            WHERE sp.session_id = $1 ${delta ? 'AND (sp.seq > $2 OR c.seq > $2)' : ''}
@@ -310,8 +306,11 @@ const SPAN_FIELDS: ReadSpec['fields'] = {
   changeKind: 'change_kind',
 };
 
-/** s01's status, hand-computed from its state row (DD-14, DD-15); `masked` per DD-22. */
-function s01Status(masked: boolean) {
+/**
+ * s01's status, hand-computed from its state row (DD-14, DD-15). `attributesMasked` stays on
+ * the wire for older clients and is always false since 2026-12-09.
+ */
+function s01Status() {
   return {
     hasOtel: true,
     hasSpans: true,
@@ -321,7 +320,7 @@ function s01Status(masked: boolean) {
     slowUpdates: false,
     slowReason: null,
     otelHookVersion: '2.29.0',
-    attributesMasked: masked,
+    attributesMasked: false,
     // 2026-10-30 otel-shared-receiver DD-28 / DD-30: s01's hook never reported an
     // `otel-status` event (no session_stats otel columns) and s01 has OTEL calls.
     otelStatus: null,
@@ -885,7 +884,7 @@ const repoRows: ContractCase[] = [
     query: { ...JAN },
     expect: { status: 200, minRows: 2 },
     read: {
-      sql: sessionsSql(PERSONAL_ROOTS, '$3', '$4', false),
+      sql: sessionsSql(PERSONAL_ROOTS, '$3', '$4'),
       args: ['@R1.id', '@owner.id', JAN.from, JAN.to],
       shape: 'array',
       path: 'sessions',
@@ -894,16 +893,17 @@ const repoRows: ContractCase[] = [
     },
   },
   {
-    // DD-22: the manager of restricted T2 sees the acknowledged members' sessions (the owner's
-    // s01 and s04; the member has not acknowledged) with the first prompt masked.
-    id: 'F25-repo-team-masked',
+    // The manager of restricted T2 sees the acknowledged members' sessions (the owner's s01
+    // and s04; the member has not acknowledged) with their first prompts (2026-12-09: a
+    // manager is a co-owner; DD-22 masked them before).
+    id: 'F25-repo-team-manager',
     route: REPO_FACTS,
     actor: 'manager',
     params: { repoId: '@R1.id' },
     query: { ...JAN, teamId: '@T2.id' },
     expect: { status: 200, minRows: 2 },
     read: {
-      sql: sessionsSql(teamRoots(true, '$2'), '$3', '$4', true),
+      sql: sessionsSql(teamRoots(true, '$2'), '$3', '$4'),
       args: ['@T2.id', R1_URL, JAN.from, JAN.to],
       shape: 'array',
       path: 'sessions',
@@ -1113,7 +1113,7 @@ const sessionSnapshot: CallCase = {
         subagentCostUsdMicros: '0',
         subagentShare: 0,
       },
-      status: s01Status(false),
+      status: s01Status(),
     },
   },
   read: {
@@ -1142,7 +1142,7 @@ const sessionRows: ContractCase[] = [
     params: S01,
     expect: { status: 200, minRows: 3 },
     read: {
-      sql: spansSql(false, false),
+      sql: spansSql(false),
       args: ['@s01.id'],
       shape: 'array',
       path: 'spans',
@@ -1201,7 +1201,7 @@ const sessionRows: ContractCase[] = [
     query: { since: 'v1.2' },
     expect: { status: 200, minRows: 1 },
     read: {
-      sql: spansSql(true, false),
+      sql: spansSql(true),
       args: ['@s01.id', 2],
       shape: 'array',
       path: 'spans',
@@ -1230,8 +1230,9 @@ const sessionRows: ContractCase[] = [
     sameExpectedAs: 'F25-session-snapshot',
   },
   {
-    // DD-22: a manager of restricted T2 viewing the owner's session gets no span attributes.
-    id: 'F25-session-team-masked',
+    // A manager of restricted T2 viewing the owner's session gets the span attributes too
+    // (2026-12-09; DD-22 masked them before).
+    id: 'F25-session-team-manager',
     route: SESSION_OTEL,
     actor: 'manager',
     params: S01,
@@ -1239,10 +1240,10 @@ const sessionRows: ContractCase[] = [
     expect: {
       status: 200,
       minRows: 3,
-      bodyMatches: { cursor: 'v1.3', status: s01Status(true) },
+      bodyMatches: { cursor: 'v1.3', status: s01Status() },
     },
     read: {
-      sql: spansSql(false, true),
+      sql: spansSql(false),
       args: ['@s01.id'],
       shape: 'array',
       path: 'spans',
@@ -1635,7 +1636,7 @@ const attributionRows: ContractCase[] = ATTRIBUTION_STACKS.flatMap(
       },
     },
     {
-      // T2's manager (`team-no-prompts`): s01, s04 and s11 — the keys are never masked.
+      // T2's manager: s01, s04 and s11 — the keys are never masked.
       id: `F25-team-buckets-${stackBy}`,
       route: TEAM_FACTS,
       actor: 'manager',
@@ -1654,10 +1655,9 @@ const attributionRows: ContractCase[] = ATTRIBUTION_STACKS.flatMap(
   ],
 );
 
-/** Root `$1`'s reported account (DD-10); `masked` forces the base URL to null (DD-22). */
-function sessionPlanSql(masked: boolean): string {
-  return `SELECT plan, seat_type, provider,
-                 ${masked ? 'NULL::text' : 'custom_base_url'} AS custom_base_url
+/** Root `$1`'s reported account (DD-10), base URL included for every caller. */
+function sessionPlanSql(): string {
+  return `SELECT plan, seat_type, provider, custom_base_url
             FROM otel_session_state
            WHERE session_id = $1
              AND coalesce(plan, seat_type, provider, custom_base_url) IS NOT NULL`;
@@ -1709,7 +1709,7 @@ const planRows: ContractCase[] = [
       bodyMatches: { plan: { ...WORLD_V1_S01_PLAN } },
     },
     read: {
-      sql: sessionPlanSql(false),
+      sql: sessionPlanSql(),
       args: ['@s01.id'],
       shape: 'object',
       path: 'plan',
@@ -1740,8 +1740,9 @@ const planRows: ContractCase[] = [
     noDb: true,
   },
   {
-    // DD-10 / DD-22: T2's manager gets the plan, seat and provider, but no base URL.
-    id: 'F25-session-plan-masked',
+    // DD-10: T2's manager gets the whole account, base URL included (2026-12-09; DD-22
+    // masked the base URL before).
+    id: 'F25-session-plan-team-manager',
     route: SESSION_OTEL,
     actor: 'manager',
     params: S01,
@@ -1750,11 +1751,11 @@ const planRows: ContractCase[] = [
       status: 200,
       minRows: 1,
       bodyMatches: {
-        plan: { ...WORLD_V1_S01_PLAN, customBaseUrl: null },
+        plan: WORLD_V1_S01_PLAN,
       },
     },
     read: {
-      sql: sessionPlanSql(true),
+      sql: sessionPlanSql(),
       args: ['@s01.id'],
       shape: 'object',
       path: 'plan',
@@ -1789,7 +1790,7 @@ const planRows: ContractCase[] = [
     },
   },
   {
-    // T2's manager (`team-no-prompts`): s01 on `max`; s04 and s11 not reported. The plan
+    // T2's manager: s01 on `max`; s04 and s11 not reported. The plan
     // values are aggregates and stay unmasked.
     id: 'F25-team-plan-mix',
     route: TEAM_FACTS,
@@ -1816,9 +1817,9 @@ const planRows: ContractCase[] = [
     },
   },
   {
-    // `team-no-prompts` keeps the skill keys verbatim (DD-10): golden daily buckets of T2's
-    // manager — s01 on Jan 10 ('' and adlc-lh:tracker), s04 on Jan 12 (deploy), s11 on Jan 15.
-    id: 'F25-team-no-prompts-skill-keys',
+    // The skill keys are kept verbatim (DD-10): golden daily buckets of T2's manager — s01 on
+    // Jan 10 ('' and adlc-lh:tracker), s04 on Jan 12 (deploy), s11 on Jan 15.
+    id: 'F25-team-manager-skill-keys',
     route: TEAM_FACTS,
     actor: 'manager',
     params: { teamId: '@T2.id' },

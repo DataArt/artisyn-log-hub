@@ -5,12 +5,16 @@ import {
   Inject,
   Injectable,
 } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { Request } from 'express';
 import { DRIZZLE } from '../../database/database.constants';
 import type { DrizzleDb } from '../../database/database.module';
 import * as schema from '../../database/schema';
 
+/**
+ * Admits an app admin, or the owner or a `manager` of any team (a team's co-owners,
+ * 2026-12-09). Everyone else gets 403.
+ */
 @Injectable()
 export class AdminOrTeamOwnerGuard implements CanActivate {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDb) {}
@@ -34,6 +38,21 @@ export class AdminOrTeamOwnerGuard implements CanActivate {
       .limit(1);
 
     if (teams.length > 0) {
+      return true;
+    }
+
+    const managed = await this.db
+      .select({ teamId: schema.teamMembers.teamId })
+      .from(schema.teamMembers)
+      .where(
+        and(
+          eq(schema.teamMembers.userId, user.id),
+          eq(schema.teamMembers.isManager, true),
+        ),
+      )
+      .limit(1);
+
+    if (managed.length > 0) {
       return true;
     }
 

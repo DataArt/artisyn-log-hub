@@ -105,7 +105,8 @@ to repository (switch **Repository / Branch** to see the branch of each session 
 Who sees it:
 
 - in a **transparent** team, every member;
-- in a **restricted** team, the owner and managers only. Other members (including an ADLC trainer
+- in a **restricted** team, the owner and managers only (see
+  [Team roles and access modes](team-roles.md)). Other members (including an ADLC trainer
   who is not a manager) do not see the tab on the team page nor the OTEL tab of a team
   repository, and a direct link shows "No access". They still see their own data in the OTEL tab
   of the repository under **My Repos**.

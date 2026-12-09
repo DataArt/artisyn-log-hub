@@ -1313,9 +1313,48 @@ export const f27SecretAudit: ContractFamily = {
       },
     },
     {
-      id: 'F27-team-aggregates-restricted',
+      // 2026-12-09: in a restricted team the owner and the managers get the aggregates and the
+      // per-person table (it was 404 for everyone).
+      id: 'F27-team-aggregates-restricted-owner',
       route: 'GET /api/v1/teams/:teamId/secrets/aggregates',
       actor: 'owner',
+      params: { teamId: '@T2.id' },
+      expect: { status: 200, minRows: 6 },
+      read: {
+        sql: TEAM_PEOPLE_SQL,
+        args: ['@T2.id'],
+        path: 'perPerson',
+        shape: 'array',
+        fields: {
+          userId: { col: 'user_id', as: 'number' },
+          displayName: 'display_name',
+          findings: { col: 'findings', as: 'number' },
+          distinctSecrets: { col: 'distinct_secrets', as: 'number' },
+          markedOk: { col: 'marked_ok', as: 'number' },
+        },
+        strict: true,
+      },
+    },
+    {
+      id: 'F27-team-aggregates-restricted-manager',
+      route: 'GET /api/v1/teams/:teamId/secrets/aggregates',
+      actor: 'manager',
+      params: { teamId: '@T2.id' },
+      expect: { status: 200 },
+      sameExpectedAs: 'F27-team-aggregates-restricted-owner',
+    },
+    {
+      // An ADLC trainer without the manager flag, and a plain member, still get 404.
+      id: 'F27-team-aggregates-restricted-trainer',
+      route: 'GET /api/v1/teams/:teamId/secrets/aggregates',
+      actor: 'trainer',
+      params: { teamId: '@T2.id' },
+      expect: { status: 404 },
+    },
+    {
+      id: 'F27-team-aggregates-restricted-member',
+      route: 'GET /api/v1/teams/:teamId/secrets/aggregates',
+      actor: 'member',
       params: { teamId: '@T2.id' },
       expect: { status: 404 },
     },
@@ -1411,6 +1450,56 @@ export const f27SecretAudit: ContractFamily = {
         bodyMatches: { ok: false, error: 'nested-quantifier', results: [] },
       },
       noDb: true,
+    },
+    {
+      // 2026-12-09: a manager writes the team's patterns like the owner...
+      id: 'F27-pattern-test-manager',
+      route: 'POST /api/v1/teams/:teamId/secret-patterns/test',
+      actor: 'manager',
+      params: { teamId: '@T2.id' },
+      body: VALID_PATTERN,
+      expect: { status: 200 },
+      sameExpectedAs: 'F27-pattern-test',
+    },
+    {
+      // ...an ADLC trainer without the manager flag gets the plain member's 404.
+      id: 'F27-pattern-test-trainer',
+      route: 'POST /api/v1/teams/:teamId/secret-patterns/test',
+      actor: 'trainer',
+      params: { teamId: '@T2.id' },
+      body: VALID_PATTERN,
+      expect: { status: 404 },
+    },
+    {
+      id: 'F27-pattern-create-manager',
+      route: 'POST /api/v1/teams/:teamId/secret-patterns',
+      actor: 'manager',
+      params: { teamId: '@T2.id' },
+      body: VALID_PATTERN,
+      expect: { status: 201, bodyMatches: { version: 1 } },
+      settle: SCAN_SETTLED,
+      write: {
+        watch: ['team_secret_patterns', 'team_secret_pattern_versions'],
+        derived: SCAN_TABLES,
+        delta: {
+          inserted: [
+            {
+              table: 'team_secret_patterns',
+              where: `name = 'Dune key'`,
+              check: [
+                'id = $id',
+                'team_id = @T2.id',
+                'created_by = @manager.id',
+              ],
+            },
+            {
+              table: 'team_secret_pattern_versions',
+              where: 'team_id = @T2.id',
+              check: ['version = 1'],
+            },
+          ],
+        },
+      },
     },
     {
       id: 'F27-pattern-test-member',

@@ -194,12 +194,31 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
   const agentFile = `agent-${run}a1`;
   const remote = `git@git.arrakis.test:e2e/${run}/chain.git`;
   const repoUrl = `https://git.arrakis.test/e2e/${run}/chain`;
+  // Hook 4.0.0: a SessionStart in a fresh fake home bootstraps it and spawns the shared receiver
+  // (uploader role, 10-min idle) detached; those are killed through their uploader.lock at the end.
+  const receiverHomes: string[] = [];
+  const killUploaderOf = (home: string) => {
+    try {
+      const lock: unknown = JSON.parse(fs.readFileSync(path.join(home, '.artisyn', 'upload', 'uploader.lock'), 'utf8'));
+      if (isRecord(lock) && typeof lock.pid === 'number' && lock.pid !== process.pid) process.kill(lock.pid);
+    } catch {
+      // no lock, or the process is already gone
+    }
+  };
   try {
     resetBaseline();
     const owner = await users.user('user', { label: 'h09-owner' });
     const key = await createApiKey(owner.api);
     const repo = makeFakeGitRepo(dirs, { remote, branch: 'feature/chain', userName: 'Jane Dev' });
     const home = makeFakeHome(dirs);
+    receiverHomes.push(home);
+    // This chain runs every Stop in process, as on a home without the shared receiver (its steps
+    // await each upload synchronously). Since hook 4.0.0 a SessionStart would bootstrap the fresh
+    // home and hand each Stop to the shared receiver as a job, so the per-user state dir is made
+    // uncreatable here: the bootstrap fails soft (one warn) and the session keeps the per-project
+    // mode it had before. The bootstrap itself is step 13's, S-COMPAT-01's and S-INST-01's.
+    fs.mkdirSync(path.join(home, '.artisyn'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.artisyn', 'otel'), 'not a directory: keeps this chain on the in-process upload path');
     const fakeClaude = writeFakeClaude(dirs, 'ok');
     const env = pathWith(fakeClaude.dir);
     const transcript = path.join(claudeProjectDir(home, repo), `${sid}.jsonl`);
@@ -709,10 +728,12 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
       await expect(page.getByText('rule: broken-upload-file')).toHaveCount(0);
     });
 
-    await test.step('13. Node.js advisory (hook 3.0.0, DD-15/DD-16): SessionStart on Node 20.11.0 with otelEnabled and no OTEL exporter env prints ONE JSON object whose systemMessage holds the OTEL warning and the Node warning; a second SessionStart shows no Node warning (24 h throttle); 26.13.1 shows none', async () => {
+    await test.step('13. Node.js advisory (hook 3.0.0, DD-15/DD-16): SessionStart on Node 20.11.0 with otelEnabled and no OTEL exporter env prints ONE JSON object whose systemMessage holds the OTEL warning and the Node warning; a second SessionStart shows no Node warning (24 h throttle) and, since hook 4.0.0, no OTEL warning either (the first session wrote the user OTEL keys); 26.13.1 shows none', async () => {
       // Its own repo and home, so the throttle file and step 1's SessionStart do not interfere. No
-      // port.json in the home → the legacy per-project receiver, on a free port with a 2 s idle
-      // timeout, so the receiver the announce spawns exits by itself.
+      // port.json in the home: since hook 4.0.0 the first SessionStart bootstraps the per-user state
+      // there (FR-10) and runs shared, writing the OTEL keys into the fake home's user settings.
+      // Those take effect from the next session only, so the first one still warns about OTEL. The
+      // shared receiver it spawns is killed at the end (otelReceiverPort is only the legacy fallback).
       const nRepo = makeFakeGitRepo(dirs, { remote: `git@git.arrakis.test:e2e/${run}/node-check.git` });
       const nHome = makeFakeHome(dirs);
       const nPlugin = await installBuiltPlugin(stand.url, nRepo);
@@ -740,23 +761,34 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
         return String(parsed.systemMessage);
       };
       const nodeWarning = /Log Hub: Node\.js \S+ (is end-of-life|misses the .+ security fixes)/;
+      const otelLost = /OTEL telemetry of this session will be lost/;
 
-      const first = await sessionStart(`h09n1-${run}`, '20.11.0');
-      expect(first, 'the first SessionStart warns').not.toBeNull();
-      const parts = String(first).split('\n\n');
-      expect(parts, String(first)).toHaveLength(2);
-      expect(parts[0]).toMatch(/^Artisyn log-hub: OTEL telemetry of this session will be lost/);
-      expect(parts[1]).toBe('Log Hub: Node.js 20.11.0 is end-of-life — upgrade to Node.js 22.23.5, 24.22.3 or 26.13.1 or newer. Log Hub hooks keep working.');
-      const state: unknown = JSON.parse(fs.readFileSync(path.join(nHome, '.artisyn', 'node-check.json'), 'utf8'));
-      expect(state).toMatchObject({ nodeVersion: '20.11.0' });
+      try {
+        const first = await sessionStart(`h09n1-${run}`, '20.11.0');
+        expect(first, 'the first SessionStart warns').not.toBeNull();
+        const parts = String(first).split('\n\n');
+        expect(parts, String(first)).toHaveLength(2);
+        expect(parts[0]).toMatch(/^Artisyn log-hub: OTEL telemetry of this session will be lost/);
+        expect(parts[1]).toBe('Log Hub: Node.js 20.11.0 is end-of-life — upgrade to Node.js 22.23.5, 24.22.3 or 26.13.1 or newer. Log Hub hooks keep working.');
+        const state: unknown = JSON.parse(fs.readFileSync(path.join(nHome, '.artisyn', 'node-check.json'), 'utf8'));
+        expect(state).toMatchObject({ nodeVersion: '20.11.0' });
+        // Hook 4.0.0: the first session bootstrapped the home and wrote the user OTEL keys.
+        expect(fs.existsSync(path.join(nHome, '.artisyn', 'otel', 'port.json')), 'port.json bootstrapped').toBe(true);
+        const userEnv: unknown = JSON.parse(fs.readFileSync(path.join(nHome, '.claude', 'settings.json'), 'utf8'));
+        expect(userEnv).toMatchObject({ env: { CLAUDE_CODE_ENABLE_TELEMETRY: '1' } });
+        expect(readHookLog(nRepo).filter((l) => l.includes(`h09n1-${run}`) && l.includes('port.json is missing'))).toEqual([]);
 
-      const second = await sessionStart(`h09n2-${run}`, '20.11.0');
-      expect(second ?? '', 'throttled: no Node warning within 24 h').not.toMatch(nodeWarning);
-      expect(second ?? '', 'the OTEL warning is not throttled').toMatch(/OTEL telemetry of this session will be lost/);
+        const second = await sessionStart(`h09n2-${run}`, '20.11.0');
+        expect(second ?? '', 'throttled: no Node warning within 24 h').not.toMatch(nodeWarning);
+        expect(second ?? '', 'the OTEL keys the first session wrote are in effect now').not.toMatch(otelLost);
 
-      const patched = await sessionStart(`h09n3-${run}`, '26.13.1');
-      expect(patched ?? '', 'a patched Node gets no warning').not.toMatch(nodeWarning);
-      expect(readHookLog(nRepo, 'lifecycle-hook.js').filter((l) => l.includes('node-version warning shown'))).toHaveLength(1);
+        const patched = await sessionStart(`h09n3-${run}`, '26.13.1');
+        expect(patched ?? '', 'a patched Node gets no warning').not.toMatch(nodeWarning);
+        expect(readHookLog(nRepo, 'lifecycle-hook.js').filter((l) => l.includes('node-version warning shown'))).toHaveLength(1);
+      } finally {
+        // The shared receiver the bootstrapped SessionStart spawned (uploader role, 10-min idle).
+        killUploaderOf(nHome);
+      }
     });
 
     await test.step('no visible window: no .vbs in the plugin, windowsHide in its launcher, no hidden-launch files in TEMP', async () => {
@@ -768,6 +800,7 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
       }
     });
   } finally {
+    for (const home of receiverHomes) killUploaderOf(home);
     resetBaseline();
     dirs.cleanup();
   }

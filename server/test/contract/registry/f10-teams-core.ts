@@ -1,10 +1,12 @@
 // F10 — teams: core (docs/qaa-overview/scenarios/05 §F10). World: T1 (transparent; owner +
 // member, member is an ADLC trainer) and T2 (restricted; owner + member + manager + trainer,
-// an ADLC trainer only; the member has not acknowledged T2's disclosure yet). Both teams are
-// owned by `owner`.
+// an ADLC trainer only, + comanager, manager and trainer, + disposable, a plain member; the
+// member has not acknowledged T2's disclosure yet). Both teams are owned by `owner`.
 //
 // Guards: TeamAccessGuard (member of the team — no admin bypass) answers 403 to an outsider and
-// 404 for an unknown team; TeamOwnerGuard admits the owner only — no admin bypass either.
+// 404 for an unknown team; TeamManagerGuard (2026-12-09: a manager is a co-owner) admits the
+// owner and the managers; TeamOwnerGuard (delete, transfer) admits the owner only — no admin
+// bypass on either.
 import type { ContractFamily, ReadSpec } from '../types';
 
 /** One team as its members see it: the caller's own flags come from their membership row. */
@@ -138,6 +140,18 @@ export const f10TeamsCore: ContractFamily = {
       read: { ...TEAM_FOR_MEMBER, args: ['@T1.id', '@member.id'] },
     },
     {
+      // FR-7a: a member who is both manager and ADLC trainer keeps both flags as stored.
+      id: 'F10-get-comanager',
+      route: 'GET /api/v1/teams/:teamId',
+      actor: 'comanager',
+      params: { teamId: '@T2.id' },
+      expect: {
+        status: 200,
+        bodyMatches: { myIsManager: true, myIsAdlcTrainer: true },
+      },
+      read: { ...TEAM_FOR_MEMBER, args: ['@T2.id', '@comanager.id'] },
+    },
+    {
       // A non-member admin is an outsider to the team.
       id: 'F10-get-admin',
       route: 'GET /api/v1/teams/:teamId',
@@ -217,6 +231,36 @@ export const f10TeamsCore: ContractFamily = {
       expect: { status: 400 },
     },
     {
+      // 2026-12-09: a manager edits the team's settings like the owner (TeamManagerGuard).
+      id: 'F10-rename-manager',
+      route: 'PATCH /api/v1/teams/:teamId',
+      actor: 'manager',
+      params: { teamId: '@T2.id' },
+      body: { name: 'T2 Atreides Renamed' },
+      expect: { status: 200 },
+      write: {
+        watch: ['teams'],
+        delta: {
+          updated: [
+            {
+              table: 'teams',
+              where: 'id = @T2.id',
+              changed: { name: 'T2 Atreides Renamed' },
+            },
+          ],
+        },
+      },
+    },
+    {
+      // An ADLC trainer without the manager flag still cannot change the team's settings.
+      id: 'F10-update-trainer',
+      route: 'PATCH /api/v1/teams/:teamId',
+      actor: 'trainer',
+      params: { teamId: '@T2.id' },
+      body: { name: 'by-trainer' },
+      expect: { status: 403 },
+    },
+    {
       id: 'F10-update-member',
       route: 'PATCH /api/v1/teams/:teamId',
       actor: 'member',
@@ -233,7 +277,7 @@ export const f10TeamsCore: ContractFamily = {
       expect: { status: 404 },
     },
     {
-      // T2's memberships, its two repository links and its (declined) invitation go with it,
+      // T2's memberships, its two repository links and its two invitations go with it,
       // and so do its two budgets (team-repo + team) with their events (FK cascade, F26 DD-13).
       id: 'F10-delete',
       route: 'DELETE /api/v1/teams/:teamId',
@@ -253,14 +297,22 @@ export const f10TeamsCore: ContractFamily = {
         delta: {
           deleted: [
             { table: 'teams', where: 'id = @T2.id' },
-            { table: 'team_members', where: 'team_id = @T2.id', count: 4 },
+            { table: 'team_members', where: 'team_id = @T2.id', count: 6 },
             { table: 'team_repositories', where: 'team_id = @T2.id', count: 2 },
-            { table: 'invitations', where: 'team_id = @T2.id', count: 1 },
+            { table: 'invitations', where: 'team_id = @T2.id', count: 2 },
             { table: 'budgets', where: 'team_id = @T2.id', count: 2 },
             { table: 'budget_events', where: 'team_id = @T2.id', count: 2 },
           ],
         },
       },
+    },
+    {
+      // Deleting the team stays owner-only (TeamOwnerGuard): a manager is refused.
+      id: 'F10-delete-manager',
+      route: 'DELETE /api/v1/teams/:teamId',
+      actor: 'manager',
+      params: { teamId: '@T2.id' },
+      expect: { status: 403 },
     },
     {
       id: 'F10-delete-member',
@@ -366,6 +418,16 @@ export const f10TeamsCore: ContractFamily = {
       params: { teamId: '@T1.id' },
       body: { userId: '@outsider.id' },
       expect: { status: 400 },
+    },
+    {
+      // Transferring ownership stays owner-only (TeamOwnerGuard): a manager is refused, even
+      // when naming themselves.
+      id: 'F10-transfer-manager',
+      route: 'POST /api/v1/teams/:teamId/transfer',
+      actor: 'manager',
+      params: { teamId: '@T2.id' },
+      body: { userId: '@manager.id' },
+      expect: { status: 403 },
     },
     {
       id: 'F10-transfer-member',

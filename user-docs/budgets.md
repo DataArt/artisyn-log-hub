@@ -23,7 +23,8 @@ Team spend counts the sessions of members who acknowledged the team notice, in t
 repositories, as far as the team's access mode makes them visible to the team. Who may see a
 team budget:
 
-- **Team owner and managers** see and change the team's budgets.
+- **Team owner and managers** see and change the team's budgets (see
+  [Team roles and access modes](team-roles.md)).
 - **Members with team analytics access** (every member of a transparent team) see the budgets,
   the whole Spend tab and the event log, read-only. Their Budgets section says *Managed by the
   team owner and managers*.

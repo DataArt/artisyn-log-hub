@@ -56,7 +56,15 @@ import { ndjson } from '../helpers/ingest';
 import { ownRepoId, uploadPromptSession } from '../helpers/prompt-session';
 import { waitForQueueIdle } from '../helpers/queue';
 import { selectSessionTab } from '../helpers/session-view';
-import { addTeamRepo, browserAs, createTeam, invite, skipNewUserNudge } from '../helpers/teams';
+import {
+  addTeamRepo,
+  browserAs,
+  createTeam,
+  invite,
+  inviteAndAccept,
+  setMemberRoles,
+  skipNewUserNudge,
+} from '../helpers/teams';
 import {
   answerLine,
   fakeAwsKeyId,
@@ -435,7 +443,7 @@ test('@S-SECRETS-01 secret leak audit: findings, linking, OK marks, team views, 
       const dry = await owner.api.post(`${base}/test`, { data: body });
       expect(dry.status()).toBe(200);
       expect(await dry.json()).toMatchObject({ ok: true });
-      expect((await peer.api.post(base, { data: body })).status(), 'only the team owner writes patterns (404, never 403)').toBe(404);
+      expect((await peer.api.post(base, { data: body })).status(), 'a plain member does not write patterns (404, never 403)').toBe(404);
       const created = await owner.api.post(base, { data: body });
       expect(created.status(), await created.text()).toBe(201);
       const { id } = (await created.json()) as { id: number };
@@ -479,7 +487,7 @@ test('@S-SECRETS-01 secret leak audit: findings, linking, OK marks, team views, 
       }
     });
 
-    await test.step('8. AC-10: aggregates — the team owner per person, a member without; restricted team, admin and non-member get 404', async () => {
+    await test.step('8. AC-10: aggregates of the transparent team — the team owner per person, a member without; admin and non-member get 404', async () => {
       const aggregates = (u: ScenarioUser, team: number) => u.api.get(`/api/v1/teams/${team}/secrets/aggregates`);
       const forOwner = remember((await (await aggregates(owner, teamId)).json()) as Aggregates);
       expect(forOwner.rows.length).toBeGreaterThan(0);
@@ -487,8 +495,6 @@ test('@S-SECRETS-01 secret leak audit: findings, linking, OK marks, team views, 
       const forPeer = remember((await (await aggregates(peer, teamId)).json()) as Aggregates);
       expect(forPeer.rows).toEqual(forOwner.rows);
       expect(forPeer.perPerson, 'per person only for the team owner').toBeUndefined();
-      expect((await aggregates(owner, restrictedId)).status(), 'restricted team: no aggregates').toBe(404);
-      expect((await aggregates(peer, restrictedId)).status()).toBe(404);
       expect((await aggregates(admin, teamId)).status(), 'the admin role grants nothing').toBe(404);
       expect((await aggregates(outsider, teamId)).status()).toBe(404);
 
@@ -519,6 +525,38 @@ test('@S-SECRETS-01 secret leak audit: findings, linking, OK marks, team views, 
         await expect(asPeer.page.getByTestId('secrets-team-aggregates')).toBeVisible({ timeout: 15_000 });
       } finally {
         await asPeer.context.close();
+      }
+    });
+
+    await test.step('8a. AC-5 (2026-12-09): in the restricted team the owner and a manager get the aggregates and the per-person table; an ADLC trainer and a plain member get 404 and the privacy note', async () => {
+      const mgr = await users.user('user', { label: 'sec-mgr' });
+      const trainer = await users.user('user', { label: 'sec-trainer' });
+      for (const u of [mgr, trainer]) await inviteAndAccept(owner, u, restrictedId, 'restricted');
+      await setMemberRoles(owner, restrictedId, mgr.id, { isManager: true });
+      await setMemberRoles(owner, restrictedId, trainer.id, { isAdlcTrainer: true });
+      await addTeamRepo(owner, restrictedId, repoUrl);
+      const aggregates = (u: ScenarioUser) => u.api.get(`/api/v1/teams/${restrictedId}/secrets/aggregates`);
+      const forOwner = remember((await (await aggregates(owner)).json()) as Aggregates);
+      expect(forOwner.rows.length).toBeGreaterThan(0);
+      expect(forOwner.perPerson?.find((p) => p.userId === peer.id)?.findings).toBeGreaterThan(0);
+      const forManager = await aggregates(mgr);
+      expect(forManager.status()).toBe(200);
+      expect(remember(await forManager.json())).toEqual(forOwner);
+      for (const u of [trainer, peer]) expect((await aggregates(u)).status(), u.email).toBe(404);
+
+      const asManager = await browserAs(browser, stand.url, mgr, `/#/teams/${restrictedId}?ttab=secrets`);
+      try {
+        await expect(asManager.page.getByTestId('secrets-team-aggregates')).toBeVisible({ timeout: 15_000 });
+        await expect(asManager.page.getByTestId('secrets-team-per-person')).toBeVisible();
+      } finally {
+        await asManager.context.close();
+      }
+      const asTrainer = await browserAs(browser, stand.url, trainer, `/#/teams/${restrictedId}?ttab=secrets`);
+      try {
+        await expect(asTrainer.page.getByTestId('secrets-team-restricted')).toBeVisible({ timeout: 15_000 });
+        await expect(asTrainer.page.getByTestId('secrets-team-aggregates')).toHaveCount(0);
+      } finally {
+        await asTrainer.context.close();
       }
     });
 

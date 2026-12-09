@@ -39,7 +39,7 @@ export function teamIdFromPath(pathname: string): number | null {
  * currently open, immediately left of the Help button in `MainNav`.
  *
  * The mode comes from the `['teams']` query the app already keeps warm, so the
- * badge costs no extra request. The tooltip's owner/trainer emails need the
+ * badge costs no extra request. The tooltip's owner/manager/trainer emails need the
  * member list, which is fetched lazily on the first hover/focus —
  * mounting it in the nav must not add a members round-trip to every page load.
  */
@@ -70,6 +70,10 @@ export function AccessModeBadge() {
     ...members
       .filter((m: TeamMember) => m.isOwner)
       .map((m: TeamMember) => `${m.email} (owner)`),
+    // Managers are co-owners: they read prompts too (FR-2).
+    ...members
+      .filter((m: TeamMember) => m.isManager && !m.isOwner)
+      .map((m: TeamMember) => `${m.email} (manager)`),
     ...members
       .filter((m: TeamMember) => m.isAdlcTrainer && !m.isOwner)
       .map((m: TeamMember) => `${m.email} (trainer)`),

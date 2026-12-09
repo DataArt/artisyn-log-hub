@@ -26,8 +26,9 @@ answer one question and shows them in the row:
   the end of the row after a divider, so you always see which tab is open.
 - Tabs that have nothing to show for this session are left out, for example Advisor without an
   advisor result. Raw Logs is shown to the session's owner and, in a team view, to whoever the
-  server lets read the session's logs (any member of a transparent team; the team owner and ADLC
-  trainers of a restricted one). The administrator role alone does not show it.
+  server lets read the session's logs (any member of a transparent team; the team owner, managers
+  and ADLC trainers of a restricted one — see [Team roles and access modes](team-roles.md)). The
+  administrator role alone does not show it.
 - The view is part of the page address (`&lens=harness`), so a copied link opens the same view.
   Choosing a tab never changes the view.
 

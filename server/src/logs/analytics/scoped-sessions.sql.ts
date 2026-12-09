@@ -62,9 +62,7 @@ export interface ScopedRootSession {
   /**
    * `logs.user_id` — the member who uploaded this session.
    *
-   * Selected purely so `maskFirstPrompt()` can tell "my own row" from "another member's
-   * row"; the struct otherwise carries only `userEmail`, which is a display value and
-   * not a stable identity to compare ids against.
+   * The stable identity of the row's owner; `userEmail` is only a display value.
    */
   userId: number;
   startTime: string;

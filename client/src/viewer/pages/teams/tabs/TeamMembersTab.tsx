@@ -21,13 +21,18 @@ import {
   type MemberRoleFlags,
 } from './members/TeamMemberRow';
 import { TeamRoleHelpTable } from './members/TeamRoleHelpTable';
+import { TRANSFER_OWNER_ONLY_NOTE } from '../../../lib/access-mode-copy';
 import { useNoAccountInvite } from './useNoAccountInvite';
 
 interface TeamMembersTabProps {
   teamId: number;
   teamName: string;
   members: TeamMember[];
+  /** The caller owns the team: transfer ownership and delete team are theirs alone. */
   isOwner: boolean;
+  /** Owner or manager (`canManageTeam`): every other management action. */
+  canManage: boolean;
+  currentUserId: number | undefined;
   isMember: boolean;
   accessMode: TeamAccessMode;
 }
@@ -37,6 +42,8 @@ export function TeamMembersTab({
   teamName,
   members,
   isOwner,
+  canManage,
+  currentUserId,
   isMember,
   accessMode,
 }: TeamMembersTabProps) {
@@ -61,6 +68,9 @@ export function TeamMembersTab({
     onSuccess: () => {
       void queryClient.invalidateQueries({
         queryKey: ['team-members', teamId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ['team-invitations', teamId],
       });
       setInviteEmail('');
       setInviteError('');
@@ -131,14 +141,16 @@ export function TeamMembersTab({
     <>
       <div className="flex flex-col gap-4">
         <ul className="flex flex-col gap-2">
-          {isOwner && <TeamMemberRolesHeader />}
+          {canManage && <TeamMemberRolesHeader />}
           {members.map((m: TeamMember) => (
             <TeamMemberRow
               key={m.userId}
               member={m}
-              canEditRoles={isOwner}
-              canRemove={isOwner}
-              showDisclosureState={isOwner}
+              canEditRoles={canManage}
+              canRemove={canManage}
+              isSelf={m.userId === currentUserId}
+              viewerIsManagerNotOwner={canManage && !isOwner}
+              showDisclosureState={canManage}
               onToggleRole={(userId, flags) =>
                 toggleRoleMut.mutate({ userId, flags })
               }
@@ -178,7 +190,7 @@ export function TeamMembersTab({
           )}
         </div>
 
-        {isOwner && (
+        {canManage && (
           <TeamAccessModeCards
             teamId={teamId}
             accessMode={accessMode}
@@ -212,6 +224,33 @@ export function TeamMembersTab({
               >
                 Transfer
               </Button>
+            </div>
+          </div>
+        )}
+
+        {/* A manager sees the owner-exclusive control, read-only, with the reason. */}
+        {canManage && !isOwner && (
+          <div
+            className="p-4 border border-dashed border-border rounded-md bg-muted/30"
+            data-testid="transfer-ownership-readonly"
+          >
+            <p className="text-sm font-medium mb-2 text-muted-foreground">
+              Transfer ownership
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                disabled
+                aria-label="Transfer ownership to"
+                className="w-72 border border-border rounded px-3 py-1.5 text-sm bg-muted text-muted-foreground"
+              >
+                <option>Select member…</option>
+              </select>
+              <Button size="sm" disabled>
+                Transfer
+              </Button>
+              <span className="text-xs text-muted-foreground">
+                {TRANSFER_OWNER_ONLY_NOTE}
+              </span>
             </div>
           </div>
         )}

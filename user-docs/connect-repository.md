@@ -15,6 +15,21 @@ flowing. You do this once per repository.
 
 Install the hook into your project as described in [Install the hook](../hook/INSTALL_HOOK.md).
 
+**Joining a repository a teammate already connected** (hook 4.0.0 or newer): you do not need to run
+the installer. The hook is enabled by the project's committed `.claude/settings.json`, and your
+first Claude Code session sets up everything it needs in your home folder by itself. You only need
+your own API key: open **My API Keys**, create a key and put it, with the server address, into
+`.artisyn/config/log-hub.local.json` in the project (this file is not committed):
+
+```json
+{ "serverUrl": "https://loghub.example.com", "apiKey": "<your API key>" }
+```
+
+OTEL data (the OTEL tabs) starts with your second Claude Code session, because Claude Code reads
+the OTEL settings the first session wrote only when it starts. If you already send OTEL to a
+collector of your own, the hook leaves it alone; run the installer to choose whether Log Hub
+proxies, keeps or replaces it.
+
 ## Step 2 — Run a first session
 
 Open Claude Code **in the project's root directory** and submit any prompt. If you open it in a

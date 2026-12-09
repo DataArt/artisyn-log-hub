@@ -49,6 +49,16 @@
 // second repo's install leaves `~/.claude/settings.json` byte for byte as the first one left it,
 // and installing then uninstalling a third repo changes no file of the second one.
 //
+// Steps 6f–6h (2026-12-09 hook 4.0.0, FR-15 / FR-10.0, AC-14 / AC-11): the installer writes the
+// home only by running the just-installed hook's bootstrap CLI. 6f: the summary reports the per-user
+// state as verified and the fake home holds exactly the bootstrap's state — no
+// `~/.artisyn/installer/` (the downgrade guard of step 19 unpacks into os.tmpdir()), no leftover
+// lock. 6g: a re-install rewrites nothing that is current. 6h: the installed hook's first
+// SessionStart under ANOTHER fake home (no installer run there) creates the full state there and
+// writes the user OTEL keys, leaving the first home alone; an installer run there afterwards
+// reuses that port and keeps both repos.json entries. Step 8b removes `bin/version.json` first,
+// because the bootstrap never rewrites a complete `bin/` of the same version.
+//
 // Replaces:
 //   - artisyn-hooks-installer/src/__tests__/install.test.ts — `happy path`, `guardrail defaults`,
 //     `settings.json merge`, early `exits 1` (4), `CLI flags` summary messages (8),
@@ -206,7 +216,7 @@ const otelKeysIn = (env: unknown): string[] => {
 };
 
 test('@S-INST-01 a clean install keeps the user settings, writes exactly its own files and the installed hook works @mode-a', async ({ stand }) => {
-  test.setTimeout(330_000);
+  test.setTimeout(420_000);
   const dirs = tempDirs();
   let hub: FakeLogHub | undefined;
   let mainHome: string | undefined;
@@ -372,6 +382,84 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
         expect(normalizePath(pair[0][3])).toBe(normalizePath(path.join(repo, '.artisyn', 'marketplace')));
         expect(pair[1]).toEqual(['plugin', 'install', `${build.PLUGIN_NAME}@${EXPECTED_MARKETPLACE}`, '--scope', 'project']);
       }
+    });
+
+    // Hook 4.0.0 (FR-15, AC-14): the installer writes the home only by running the hook's
+    // bootstrap CLI; the post-install check verifies what it reported.
+    const bootstrapState = ['port.json', 'token', 'repos.json', 'bin/otel-receiver.js', 'bin/version.json', 'bin/otel-ensure-receiver.js'];
+    const homeSnapshot = (h: string) => new Map([
+      ...bootstrapState.map((name): [string, string] => [name, crypto.createHash('sha256').update(fs.readFileSync(stateFile(h, name))).digest('hex')]),
+      ['settings.json', crypto.createHash('sha256').update(fs.readFileSync(path.join(h, '.claude', 'settings.json'))).digest('hex')],
+    ]);
+    await test.step('6f, AC-14 (hook 4.0.0). the install ran the hook’s bootstrap: the summary says the per-user state is verified; the fake home holds the bootstrap’s state, no ~/.artisyn/installer/ and no leftover .bootstrap.lock; bin/ carries the installed hook’s version', async () => {
+      expect(install.stdout).toMatch(/✓ Per-user OTEL state verified in .*\(port\.json, token, repos, bin/);
+      for (const name of bootstrapState) expect(fs.existsSync(stateFile(home, name)), name).toBe(true);
+      expect(fs.existsSync(path.join(home, '.artisyn', 'installer')), 'the installer creates nothing of its own in the home').toBe(false);
+      expect(fs.existsSync(stateFile(home, '.bootstrap.lock')), 'the bootstrap lock is released').toBe(false);
+      expect(readJson<{ version: string }>(stateFile(home, path.join('bin', 'version.json'))).version)
+        .toBe(readJson<{ version: string }>(path.join(plugin, 'scripts', 'version.json')).version);
+    });
+
+    await test.step('6g, AC-14 / FR-15. re-running install in the same repo and home rewrites nothing that is current: port.json, token, repos.json (installedAt included), bin/ and ~/.claude/settings.json are byte for byte the same', async () => {
+      const before = homeSnapshot(home);
+      const backupBefore = fs.readFileSync(`${userSettingsFile}.artisyn-bak`, 'utf8');
+      const res = await runInstaller(cli, repo, ['install'], { home, fakeClaudeDir: fakeClaude.dir });
+      expect(res.code, res.output).toBe(0);
+      expect(res.stdout).toContain('✓ Per-user OTEL state verified in');
+      expect(homeSnapshot(home)).toEqual(before);
+      expect(fs.readFileSync(`${userSettingsFile}.artisyn-bak`, 'utf8'), 'no new backup over the user’s original').toBe(backupBefore);
+    });
+
+    await test.step('6h, AC-14 / FR-10.0. a first SessionStart of the installed hook under ANOTHER fake home (no installer run there) creates the full state in that home: port.json, token, this repo’s repos.json entry, bin/ of the hook’s version, the OTEL keys in its ~/.claude/settings.json with a backup and forward.json mode none; the session is shared (no legacy warning); the first home is untouched', async () => {
+      const otherHome = makeFakeHome(dirs);
+      const otherUserFile = writeClaudeSettings(otherHome, USER_SCOPE_SETTINGS);
+      const otherSeed = fs.readFileSync(otherUserFile, 'utf8');
+      const firstHomeBefore = homeSnapshot(home);
+      const sessionId = `inst01-second-home-${crypto.randomBytes(3).toString('hex')}`;
+      let runs: Awaited<ReturnType<typeof runPluginEvent>> = [];
+      try {
+        runs = await runPluginEvent(
+          plugin,
+          { hook_event_name: 'SessionStart', session_id: sessionId, cwd: repo, source: 'startup' },
+          { home: otherHome },
+        );
+      } finally {
+        if (fs.existsSync(stateFile(otherHome, 'port.json'))) await stopSharedReceiver(otherHome);
+        killUploaderOf(otherHome);
+      }
+      for (const r of runs) expect(r.code, r.stderr).toBe(0);
+      for (const name of bootstrapState) expect(fs.existsSync(stateFile(otherHome, name)), `${name} in the other home`).toBe(true);
+      const otherPort = sharedPortOf(otherHome);
+      const entry = readJson<{ repos: Array<Record<string, unknown>> }>(stateFile(otherHome, 'repos.json')).repos.find((r) => r.repoKey === repoKeyOf(repo));
+      expect(entry, 'this repo is registered in the other home').toBeTruthy();
+      expect(readJson<{ version: string }>(stateFile(otherHome, path.join('bin', 'version.json'))).version)
+        .toBe(readJson<{ version: string }>(path.join(plugin, 'scripts', 'version.json')).version);
+      const otherUser = readJson<Record<string, unknown>>(otherUserFile);
+      expect(otherUser.theme).toBe(USER_SCOPE_SETTINGS.theme);
+      expect(otherUser.env).toEqual({ ...USER_SCOPE_SETTINGS.env, ...OTEL_ENV(otherPort) });
+      expect(fs.readFileSync(`${otherUserFile}.artisyn-bak`, 'utf8')).toBe(otherSeed);
+      expect(readJson(stateFile(otherHome, 'forward.json'))).toMatchObject({ version: 1, mode: 'none' });
+      const log = readHookLog(repo).filter((l) => l.includes(sessionId));
+      expect(log.filter((l) => l.includes('port.json is missing')), log.join('\n')).toEqual([]);
+      expect(log.some((l) => l.includes('take effect from the next Claude Code session')), log.join('\n')).toBe(true);
+      expect(homeSnapshot(home), 'the install-time home is not touched').toEqual(firstHomeBefore);
+
+      // AC-11: an installer run in another repo after that bootstrap reuses its port and keeps both
+      // repos.json entries; the session-written forward.json and user keys stay as they are.
+      const later = makeFakeGitRepo(dirs, { remote: 'git@git.arrakis.test:scn/inst01/after-bootstrap.git' });
+      fs.mkdirSync(path.join(later, '.claude'));
+      const userAfterSession = fs.readFileSync(otherUserFile, 'utf8');
+      try {
+        const res = await runInstaller(cli, later, ['install', '--server-url', hub!.url, '--api-key', API_KEY], { home: otherHome, fakeClaudeDir: fakeClaude.dir });
+        expect(res.code, res.output).toBe(0);
+      } finally {
+        await stopSharedReceiver(otherHome);
+      }
+      expect(sharedPortOf(otherHome), 'the installer reuses the bootstrapped port').toBe(otherPort);
+      const keys = readJson<{ repos: Array<{ repoKey: string }> }>(stateFile(otherHome, 'repos.json')).repos.map((r) => r.repoKey).sort();
+      expect(keys).toEqual([repoKeyOf(repo), repoKeyOf(later)].sort());
+      expect(fs.readFileSync(otherUserFile, 'utf8'), 'the user keys the session wrote are already current').toBe(userAfterSession);
+      expect(readJson(path.join(later, '.artisyn', 'config', 'log-hub.local.json')).otelReceiverPort).toBe(otherPort);
     });
 
     // 6b and 6c re-run install in this repo, so they come after step 7's call count. 6c puts the
@@ -581,12 +669,20 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
       const archive = patchedPluginArchive(cli, dirs, {
         '.artisyn/marketplace/plugins/log-hub-hooks/scripts/otel-receiver.js': "'use strict';\nprocess.exit(3);\n",
       });
+      // Hook 4.0.0: the bootstrap never rewrites a complete `bin/` of the same version, so the
+      // broken receiver reaches `bin/` only when `bin/` is incomplete — drop its version.json first
+      // (FR-10.4), and stop the receiver an earlier step left running so the check spawns `bin/`.
+      await stopSharedReceiver(home);
+      const binVersion = stateFile(home, path.join('bin', 'version.json'));
+      fs.rmSync(binVersion, { force: true });
       const res = await runInstaller(cli, repo, ['install'], { home, fakeClaudeDir: fakeClaude.dir, env: { ARTISYN_HOOKS_ARCHIVE_PATH: archive } });
       expect(res.code, res.output).toBe(0);
       expect(res.output).toContain(`the OTEL receiver could not be verified on 127.0.0.1:${port}`);
       expect(res.output).toMatch(/node ".*otel-receiver\.js" --shared .*--port "?\d+/);
       expect(sharedPortOf(home)).toBe(port);
       expect(readJson(path.join(configDir, 'log-hub.local.json')).otelReceiverPort).toBe(port);
+      // Make `bin/` incomplete again, so the next install puts the good receiver back.
+      fs.rmSync(binVersion, { force: true });
     });
 
     await test.step('8c. a project whose package.json says "type": "module": every hook script starts (the plugin pins CommonJS), the summary says ready, and the installed Stop hook uploads', async () => {
@@ -706,7 +802,8 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
         env: { ARTISYN_MANAGED_SETTINGS_DIR: managedDir },
       });
       expect(res.code, res.output).toBe(0);
-      expect(res.stdout).toContain('OTEL is managed by your organization — OTEL tabs are unavailable, everything else works.');
+      // Hook 4.0.0: the note comes from the bootstrap (installer mode) and names the untouched file.
+      expect(res.stdout).toContain('OTEL is managed by your organization — OTEL tabs are unavailable, everything else works (nothing was written to ~/.claude/settings.json).');
       expect(res.stdout).toContain('managed OTEL settings found in: managed-settings.json');
       expect(fs.readFileSync(managedUserFile, 'utf8'), 'no user OTEL key is written').toBe(before);
       expect(fs.existsSync(`${managedUserFile}.artisyn-bak`)).toBe(false);
@@ -802,7 +899,7 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
       }
     });
 
-    await test.step('19 (installer 1.1.6). downgrade guard — the installed hook is newer than the bundled one: when the server serves a newer hook (a stale npx copy) the installer downloads the server\'s installer with ?v=, unpacks it under ~/.artisyn/installer and re-runs once; a real downgrade without a terminal stops with exit 1 and changes nothing; --allow-downgrade continues', async () => {
+    await test.step('19 (installer 1.1.6). downgrade guard — the installed hook is newer than the bundled one: when the server serves a newer hook (a stale npx copy) the installer downloads the server\'s installer with ?v=, unpacks it under the system temp dir (never ~/.artisyn/installer, hook 4.0.0) and re-runs once; a real downgrade without a terminal stops with exit 1 and changes nothing; --allow-downgrade continues', async () => {
       const dHome = makeFakeHome(dirs);
       writeClaudeSettings(dHome, USER_SCOPE_SETTINGS);
       const repo = makeFakeGitRepo(dirs, { remote: 'git@git.arrakis.test:scn/inst01/downgrade.git' });
@@ -831,7 +928,8 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
         expect(stale.output.split(refreshLine).length - 1, 'refreshed exactly once, no loop').toBe(1);
         const downloads = hub!.requests.filter((r) => r.path === '/static/artisyn-hooks-installer.tgz');
         expect(downloads.map((r) => r.query.get('v'))).toEqual(['99.0.1']);
-        expect(fs.existsSync(path.join(dHome, '.artisyn', 'installer', '99.0.1', 'package', 'dist', 'index.js'))).toBe(true);
+        // Hook 4.0.0: the refreshed installer is unpacked under os.tmpdir(), never into the home.
+        expect(fs.existsSync(path.join(dHome, '.artisyn', 'installer')), 'no ~/.artisyn/installer/').toBe(false);
         expect(stale.stderr).toContain(`The installer downloaded from the server still bundles v${bundled}, though it reports v99.0.1.`);
         expect(stale.stderr).toContain('Not a terminal: re-run with --allow-downgrade to confirm the downgrade.');
         expect(installedVersion(), 'nothing changed').toBe('99.0.0');

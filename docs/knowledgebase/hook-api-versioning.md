@@ -6,7 +6,7 @@ tags:
   - hooks
   - api
   - otel
-generated: { by: "claude-code", at: "2026-12-05T12:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-09T18:00:00+04:00" }
 ---
 
 # Hook API Versioning (v2 logs upload, v1 removed)
@@ -281,10 +281,31 @@ cannot be optional — it *is* the owner check.
   unauthenticated register or shutdown gets `401`, the shared receiver keeps running, and the old
   hook's restart path spawns a copy that hits `EADDRINUSE` and exits 0. No data is misfiled: a
   shared receiver routes only by registration or `artisyn.repo` tag.
-- **A new hook on a machine where the installer never ran** (plugin auto-update): no `port.json` →
-  legacy mode with one `warn` "run the installer to enable the shared receiver".
+- **Mixed hook versions on one machine (hook `4.0.0`, FR-11).** Since 4.0.0 the hook itself creates
+  the per-user state on the first `SessionStart` in a home
+  ([otel-receiver.md](otel-receiver.md) § "Per-user state bootstrap"), so the installer is no longer
+  required for shared mode. Every combination keeps working:
+  - a repo with a hook `≤ 2.29.0`: unaffected. It never reads `port.json` and keeps its own
+    per-project receiver;
+  - a repo with a hook `2.30.0`–`3.x`: from its next session it finds the `port.json` a 4.0.0 hook
+    wrote and works in shared mode, exactly as after an installer run, and registers with the shared
+    receiver whatever that receiver's version is. It never writes `bin/` or `repos.json`, so it
+    cannot break them. Without a `port.json` (no 4.0.0 hook and no installer ran in this home) it
+    stays in legacy mode with one `warn` "run the installer to enable the shared receiver";
+  - an older installer run later in any repo reuses the existing `port.json` and `token` and may
+    rewrite `bin/` with an older copy; the next 4.0.0 `SessionStart` upgrades it again (`bin/` is
+    never downgraded by a 4.0.0 hook);
+  - the 4.0.0 installer writes the home only by running the hook's bootstrap, so it follows the same
+    reuse / never-downgrade rules as a session (plus its explicit re-pins);
+  - a 4.0.0 hook whose bootstrap fails (read-only home, no free port within 1 s, a lock held past its
+    timeout) runs that session in legacy mode with one `warn` naming the step;
+  - first sessions in two repos at the same moment end up with one port (`wx` create, the loser reads
+    the winner), one token, both `repos.json` entries (lock) and the newer `bin/`;
+  - the per-user files keep their `version:1` shapes; the new `~/.artisyn/otel/.bootstrap.lock` and the
+    repo-local `otelPortPin` key are ignored by older hooks and installers.
 - **A shared receiver of an older `2.30.x`** meets a newer hook: capability `warn` only (above).
-- Pinned by `s-compat-01` with the frozen `2.28.0` fixture (the last released per-project hook).
+- Pinned by `s-compat-01` with the frozen `2.28.0` fixture (the last released per-project hook) and a
+  frozen `3.x` fixture, on a fresh fake home with no installer run.
 
 ### The `otel-status` event (hook `2.30.0`+, hook → server)
 
@@ -1076,4 +1097,5 @@ user's machine. Only facts not already covered by the sections above; current be
 | `3.1.0` | OKF front-matter window 512 → 8192 bytes; `okf-snapshot` gains bundle `okfVersion` / `title` / `description` and file `meta`; `okf-state.json` hash-cache entries gain a 4th element (`meta`); 8 MiB metadata size guard (see "OKF snapshot metadata"); a backlog session's `artisyn` re-upload carries the OKF lines too | A backlog session re-uploaded by a later run stays without an OKF snapshot; an `index.md` with `okf_version:` past byte 512 is not detected as a bundle; no metadata, so the OKF tabs show no titles, hints or deprecated / stale_after chips; reads only elements 0–2 of a 4-element cache entry, so a downgrade keeps its cache hits |
 | `3.2.0` | Manifest v2 `.claude-logs.sent.v2` (size, pre-read mtime, params hash, `tool-calls` fingerprint) next to the unchanged `.claude-logs.sent`, skip rule `decideUploadSkip` ([algorithms/hook-upload-skip.md](algorithms/hook-upload-skip.md)); the prompt upload and the `SessionEnd` flush record the current session's own `claude` transcript; `contentSha256` on single uploads / chunk 0 and `sha256` in `.claude-logs.pending` (resume only on an equal hash); `uploadFeedback=1` on every request, `failedUploads` re-sent, `sessionDeleted` logged (see the two sections above); 201 read cap 2000 bytes → 64 KiB | Skips a file on equal size alone, so a same-length rewrite or a late `.meta.json` change is never re-sent; the next `Stop` re-sends the transcript the prompt upload already sent; resumes a pending chunked upload on equal size; a server-side ingest failure is re-sent only when the file changes; reads only `.claude-logs.sent` and writes it as before, so it coexists with `3.2.0` (the v2 entries it does not refresh are re-adopted or re-sent once) |
 | `3.3.0` | Append uploads of `claude` / `claude-subagent` files (`append-upload.js`, `POST /api/v2/logs/append`); v2 manifest entries gain optional `appendBytes` / `appendLines` / `appendSha256`; `append-off.json` 1 h cooldown per server after a `404` / `413`; `sanitizeNdjson()` returns `records`; `recordScopedClaudeUpload()` takes an optional append state; `uploadFile()` an optional `appendStartLine` (see the section above) | Sends the whole transcript every time it grows. Reads a v2 manifest written by `3.3.0` (its `readManifestV2` ignores unknown fields) and writes entries without the append fields, after which `3.3.0` does one full upload of that file and re-learns the state |
+| `4.0.0` | Per-user state bootstrap (`user-state-bootstrap.js`, `user-otel-settings.js`): the first `SessionStart` in a home creates `port.json`, `token`, the repo's `repos.json` entry, `bin/` (never downgraded) and, when no OTEL connection is configured, the user OTEL keys with `forward.json` `mode:'none'`; the session runs shared at once. A new repo-local key `otelPortPin`; a new lock `~/.artisyn/otel/.bootstrap.lock`. The 4.0.0 installer writes the home only by running the bootstrap CLI (`--installer`). No server API change (see "Why old hooks keep working") | Needs an installer run per home for shared mode: without `port.json` it runs the per-project receiver with one `warn`; reads the state a 4.0.0 hook wrote unchanged; an older installer may rewrite `bin/` with an older copy, which the next 4.0.0 session upgrades |
 | `3.5.0` | Config only from the installed root, `requireHttps` only from `log-hub.local.json`, http warning / `requireHttps` refusal, `telemetryDir` inside the root, unapproved project MCP servers never probed, shell-free probes and `claude -p` with a minimal probe env, model allow-pattern, metadata-only personal snapshot entries (see "Hostile-repository hardening" above) | Reads config at the payload `cwd`'s git root (a nested repo can redirect it), probes every `.mcp.json` server (through a shell on Windows), sends full personal skill / rule / user MCP bodies (a hardened server strips them for non-owners) |

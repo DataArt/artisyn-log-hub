@@ -65,6 +65,17 @@ export const WORLD_V1 = {
      * team's sessions but no team analytics. Owns no repository and no log.
      */
     trainer: { id: 8, email: 'trainer@arrakis.test', role: 'user' },
+    /**
+     * T2's manager who is also an ADLC trainer (2026-12-09 team manager as co-owner, FR-7a):
+     * the "trainer+manager" member an upgraded install already holds. Acknowledged; owns no
+     * repository and no log.
+     */
+    comanager: { id: 9, email: 'comanager@arrakis.test', role: 'user' },
+    /**
+     * A plain, acknowledged T2 member that exists only to be changed or removed by the member
+     * routes' rows (2026-12-09). Owns no repository and no log.
+     */
+    disposable: { id: 10, email: 'disposable@arrakis.test', role: 'user' },
   },
   apiKeys: {
     ownerKey: {
@@ -1003,6 +1014,22 @@ function buildStatements(): WorldStatement[] {
           '2026-01-01T09:55:00.000Z',
           '2026-01-01T09:56:00.000Z',
         ],
+        [
+          U.comanager.id,
+          U.comanager.email,
+          PASSWORD_HASH,
+          'user',
+          '2026-01-01T09:57:00.000Z',
+          '2026-01-01T09:58:00.000Z',
+        ],
+        [
+          U.disposable.id,
+          U.disposable.email,
+          PASSWORD_HASH,
+          'user',
+          '2026-01-01T09:58:30.000Z',
+          '2026-01-01T09:59:00.000Z',
+        ],
       ],
     ),
   );
@@ -1193,6 +1220,26 @@ function buildStatements(): WorldStatement[] {
           '2026-01-04T11:00:00.000Z',
           '2026-01-04T10:30:00.000Z',
         ],
+        // 2026-12-09: a manager who is also an ADLC trainer (a co-owner either way) ...
+        [
+          T.T2.id,
+          U.comanager.id,
+          false,
+          true,
+          true,
+          '2026-01-04T12:00:00.000Z',
+          '2026-01-04T11:30:00.000Z',
+        ],
+        // ... and a plain acknowledged member, the target of the member routes' write rows.
+        [
+          T.T2.id,
+          U.disposable.id,
+          false,
+          false,
+          false,
+          '2026-01-04T13:00:00.000Z',
+          '2026-01-04T12:30:00.000Z',
+        ],
       ],
     ),
   );
@@ -1216,6 +1263,16 @@ function buildStatements(): WorldStatement[] {
           U.author.id,
           'declined',
           '2026-01-05T11:00:00.000Z',
+        ],
+        // 2026-12-09: T2's pending invitation, sent by its manager — listed and cancellable
+        // by the owner and every manager (`GET /teams/:teamId/invitations`).
+        [
+          3,
+          T.T2.id,
+          U.manager.id,
+          U.outsider.id,
+          'pending',
+          '2026-01-05T12:00:00.000Z',
         ],
       ],
     ),

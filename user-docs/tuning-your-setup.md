@@ -7,7 +7,8 @@ sessions. This article covers the "adjust" step.
 ## Repository settings
 
 Everything below lives in the repository's **Settings** tab. On a team repository these are
-managed by the team owner (others see them read-only, marked "Managed by team owner"); on a
+managed by the team owner and managers (others see them read-only, marked "Managed by team
+owner"); on a
 personal view you can save your own overrides for File Categories and Analysis. Effective values
 resolve personal → team → built-in default.
 
@@ -47,7 +48,7 @@ The CLI tools (e.g. `psql`, `gh`) whose calls the hook wraps, so their input and
 show up on the **Tools/MCP** tab — MCP servers are recorded without any setup. Each row has the
 tool name and an on/off switch; **Pause all wrapping** stops the hook wrapping anything while
 keeping the list. A monitored tool is always recorded in full. The personal view edits your own
-list, the team view the team's list (team owner only). The **Monitored tools** button on the
+list, the team view the team's list (team owner and managers only). The **Monitored tools** button on the
 Tools/MCP tab opens this tab. Shells, the agent's own tools and shell builtins cannot be monitored.
 
 - Calls through Claude Code's **Bash** tool are always recorded. Calls through its **PowerShell**
@@ -63,7 +64,8 @@ Tools/MCP tab opens this tab. Shells, the agent's own tools and shell builtins c
 
 Team-only. Define up to 12 attributes the AI fills in for every session — for example a
 **Jira Ticket** (Text), **Workflow Stages** (Text list), or **Has Correction** (Yes/No). A new
-team starts with the feature off and no attributes; the team owner turns it on and adds them. Each
+team starts with the feature off and no attributes; the team owner or a manager turns it on and
+adds them. Each
 attribute has a key, a label, a type, and a plain-language prompt describing what to extract.
 A key and type are locked once saved, because historical values depend on them.
 

@@ -32,6 +32,12 @@
 // receiver.log; uninstalling the last repo restores the user file byte for byte and removes the
 // per-user state and the user-level hook.
 //
+// Hook 4.0.0 (2026-12-09, FR-15): the installer only detects the collector and asks; `proxy` /
+// `keep` / `replace`, `forward.json`, the `_artisynOtel` note and the user-level hook are written by
+// the hook's bootstrap in installer mode (`user-state-bootstrap.js --installer`), which the installer
+// runs with the choice. The expectations are unchanged — the end result is the same as before —
+// and uninstall, which stays in the installer, still restores and removes everything.
+//
 // Replaces:
 //   - artisyn-hooks-installer/src/__tests__/install.test.ts — `uninstall subcommand` (2), uninstall
 //     of `OTEL port allocation, env block and uninstall` (2)

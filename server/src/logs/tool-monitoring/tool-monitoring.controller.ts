@@ -22,7 +22,6 @@ import type {
   ToolUsageChannel,
 } from '../../database/schema/index';
 import { RepositoriesService, type AuthUser } from '../repositories.service';
-import { maskFirstPrompt, type TeamScope } from '../team-scope';
 import { ToolMonitorConfigService } from './tool-monitor-config.service';
 import type {
   ToolCallDetailResponse,
@@ -188,7 +187,7 @@ export class ToolMonitoringController {
    * The repo scope every read route resolves — what `buildSessionListConditions` resolves for
    * the Sessions tab: `assertRepoAccess` 403s a repository the caller cannot reach,
    * `resolveRepoIds` widens a team view to every member's row for the URL, and
-   * `resolveTeamScope` gives the owner row filter and the masking scope.
+   * `resolveTeamScope` gives the owner row filter.
    */
   private async resolveReadScope(
     user: AuthUser,
@@ -361,12 +360,7 @@ export class ToolMonitoringController {
       total: result.total,
       page: paging.page,
       pageSize: paging.pageSize,
-      items: result.rows.map((row) =>
-        toToolCallListItem(
-          row,
-          maskOwnerEmail(scope.teamScope, user.id, row.ownerId, row.ownerEmail),
-        ),
-      ),
+      items: result.rows.map((row) => toToolCallListItem(row, row.ownerEmail)),
     };
   }
 
@@ -434,12 +428,7 @@ export class ToolMonitoringController {
         rootSessionId: detail.rootSessionId,
         sessionOwner: {
           id: detail.ownerId ?? 0,
-          email: maskOwnerEmail(
-            scope.teamScope,
-            user.id,
-            detail.ownerId,
-            detail.ownerEmail,
-          ),
+          email: detail.ownerEmail,
         },
       },
       output: detail.output,
@@ -449,18 +438,4 @@ export class ToolMonitoringController {
       },
     };
   }
-}
-
-/**
- * Masks another member's e-mail for a `team-no-prompts` caller (a `manager` in a `restricted`
- * team), with the `maskFirstPrompt` rules: the caller's own rows are never masked, a row whose
- * owner is unknown is masked rather than leaked.
- */
-function maskOwnerEmail(
-  scope: TeamScope,
-  requesterUserId: number,
-  ownerId: number | null,
-  email: string | null,
-): string | null {
-  return maskFirstPrompt(scope, requesterUserId, ownerId, email);
 }

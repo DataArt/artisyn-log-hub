@@ -3,7 +3,6 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as https from 'https';
-import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import * as readline from 'readline';
@@ -33,43 +32,38 @@ import {
   assertUserSettingsShape,
   getUserSettingsLabel,
   getUserSettingsPath,
+  hooksHaveUserEnsureHook,
   isArtisynOwnedOtelValue,
   isOtelEndpointKey,
   mergeOwnedOtelKey,
-  mergeUserOtelEnv,
   readUserSettingsForMutation,
   userSettingsBackupPath,
-  withUserEnsureHook,
+  withoutUserEnsureHook,
   writeUserSettings,
 } from './user-settings';
 import {
-  atomicWriteFile,
   otelStateDir,
-  readOrCreateToken,
   readForward,
+  readJsonObject,
   readPortFile,
   readRepos,
+  readToken,
   removeRepoEntry,
   repoKey,
   stateFilePath,
-  upsertRepoEntry,
-  writePortFile,
 } from './user-state';
 import { buildSharedArgv, buildSharedEnv, hello, sessionStatus, shutdown } from './otel-handshake';
 import { readManagedOtel, type ManagedOtel } from './managed-settings';
 import {
   EXISTING_CHOICES,
-  buildArtisynOtelNote,
   detectForeignOtel,
   detectedForwardSignals,
   forwardSignalsFromUrl,
   incompatibleSignals,
-  prepareTakeover,
   renderForeignSummary,
   restoreUserOtel,
   streamChangesLine,
   toForwardFile,
-  writeForwardFile,
   type ExistingChoice,
   type ForeignOtel,
   type ForwardFile,
@@ -848,22 +842,15 @@ async function applyHooksUpdate(
   // unparsable or wrong-typed `~/.claude/settings.json` aborts here with every file untouched.
   assertUserSettingsShape(readUserSettingsForMutation().existing, 'existing');
 
-  // The per-user shared receiver port (DD-4, DD-25), resolved once per run and written everywhere
-  // below: `log-hub.local.json` `otelReceiverPort`, the user-scope endpoints and the
-  // `.claude/settings.local.json` mirror. The recorded ports are read first, so an endpoint still
+  // The ports this project has on record, read before anything is rewritten, so an endpoint still
   // pointing at a previous port (the per-project receiver of an older install, or a re-pinned
-  // shared port) counts as ours when the settings merges below judge which values are stale.
+  // shared port) counts as ours when the repo-local settings merge below judges which values are
+  // stale. The per-user shared port itself (DD-4, DD-25) comes from the hook's bootstrap below.
   //
   // No receiver is stopped any more (DD-25): an old per-project receiver keeps its own port until
   // its idle-exit, and a running shared receiver serves every repo of this user.
   const ownedPorts = readRecordedOtelPorts(cwd);
   const pinnedPort = overrides['OTEL_PORT'] ? Number(overrides['OTEL_PORT']) : undefined;
-  const { port: otelPort, previousPort } = await resolveSharedOtelPort(pinnedPort);
-  if (previousPort !== null) ownedPorts.add(previousPort);
-  ownedPorts.add(otelPort);
-  if (readOrCreateToken() === null) {
-    console.warn(`Warning: could not create the shared OTEL receiver token in ${otelStateDir()} — OTEL data will not be captured until it exists.`);
-  }
 
   // Tar entries are repo-root-relative (e.g. `.artisyn/marketplace/...`) — extract over the repo
   // root, not `.claude/`. This writes the plugin tree, including the config-template file read below.
@@ -884,18 +871,17 @@ async function applyHooksUpdate(
 
   const templateObj = readJsonConfig(relToPath(cwd, CONFIG_TEMPLATE_REL));
 
-  // Per-developer values (`serverUrl`, `apiKey`, `otelReceiverPort`) go to the gitignored
-  // `log-hub.local.json` only — the tracked `log-hub.json` is shared by every checkout, and the
-  // hook merges local over base per key, so a teammate's tracked `serverUrl` stays a valid fallback.
+  // Per-developer values (`serverUrl`, `apiKey`, `otelReceiverPort`, `otelPortPin`) go to the
+  // gitignored `log-hub.local.json` only — the tracked `log-hub.json` is shared by every checkout,
+  // and the hook merges local over base per key, so a teammate's tracked `serverUrl` stays a valid
+  // fallback. `otelReceiverPort` is written after the bootstrap below, from the port it returns.
   const overridesLocal: Record<string, unknown> = {};
   if (overrides['SERVER_URL']) overridesLocal['serverUrl'] = overrides['SERVER_URL'];
   if (overrides['API_KEY']) overridesLocal['apiKey'] = overrides['API_KEY'];
-  // Always an override, never a merge input: the shared `~/.artisyn/otel/port.json` is
-  // authoritative, so the project's own `otelReceiverPort` is overwritten from it every run and the
-  // two cannot drift (hooks before 2.30.0 still read it when `port.json` is unknown to them). It
-  // must go in as a `Number` — `CONFIG_TYPES.otelReceiverPort` is `'number'` hook-side, and a
-  // string would be silently discarded by `matchesType` at runtime.
-  overridesLocal['otelReceiverPort'] = Number(otelPort);
+  // `--otel-port <n>` is also saved as `otelPortPin` (hook 4.0.0): rule 0 of the bootstrap's port
+  // choice, so a home that has no `port.json` yet (a second OS user, a new machine profile) gets the
+  // pinned port too. Older hooks ignore the key. A `Number`, as `CONFIG_TYPES.otelPortPin` expects.
+  if (pinnedPort !== undefined) overridesLocal['otelPortPin'] = Number(pinnedPort);
 
   const existingBase = readJsonConfig(logHubJsonPath);
   const templateForMerge = migrating ? { ...templateObj, ...legacyParts.base } : templateObj;
@@ -934,43 +920,61 @@ async function applyHooksUpdate(
 
   // The legacy per-project port store is superseded by `port.json` (DD-25).
   removeStoredOtelPort(cwd);
+  // Only for its warning: a rejected `telemetryDir` makes the hook (and so the bootstrap's
+  // `repos.json` entry) use the default directory.
+  resolveInstalledOtelDir(cwd, { ...mergedBase, ...mergedLocal });
 
-  // --- Per-user state (DD-4): this repo's `repos.json` entry and the `bin/` receiver copy. ---
-  const thisRepoKey = repoKey(cwd);
-  const thisOtelDir = resolveInstalledOtelDir(cwd, { ...mergedBase, ...mergedLocal });
-  try {
-    // The shared receiver never creates a repo's folder while writing (a deleted project must stay
-    // deleted), so a repo reached by its `artisyn.repo` tag before any session registered needs it.
-    fs.mkdirSync(thisOtelDir, { recursive: true });
-  } catch (err) {
-    console.warn(`Warning: could not create ${thisOtelDir}: ${err instanceof Error ? err.message : String(err)}`);
+  // --- Per-user state (DD-4, hook 4.0.0 FR-10): written only by the hook's bootstrap, run from the
+  // plugin just extracted, with the user's choices. The installer writes no home file itself. ---
+  const problems: string[] = [];
+  const bootstrap = runUserStateBootstrap(cwd, {
+    traces: otelTraces,
+    otelPortPin: pinnedPort,
+    ...bootstrapChoice(otelPlan),
+  });
+  if (bootstrap.problem) problems.push(bootstrap.problem);
+  if (otelPlan.kind === 'managed') {
+    // The bootstrap prints the managed note; which sources were found only the installer read.
+    console.log(`  (managed OTEL settings found in: ${otelPlan.managed.sources.map(s => s.label).join(', ')})`);
   }
-  try {
-    upsertRepoEntry({
-      repoKey: thisRepoKey,
-      gitRoot: path.resolve(cwd),
-      otelDir: thisOtelDir,
-      uploader: relToPath(cwd, `${PLUGIN_ROOT_REL}/scripts/send-logs-hook.js`),
-      traces: otelTraces,
-      hookVersion: newVersion,
-    });
-  } catch (err) {
-    console.warn(`Warning: could not update ${stateFilePath('repos')}: ${err instanceof Error ? err.message : String(err)}`);
+  let otelPort = bootstrap.result?.port ?? null;
+  if (otelPort === null) {
+    // No port from the bootstrap: keep whatever this user already has, so the repo-local mirror
+    // still names a port (the hook's own fallback when nothing is recorded).
+    const recorded = readPortFile()?.port ?? mergedLocal['otelReceiverPort'];
+    otelPort = isUsablePortNumber(recorded) ? recorded : OTEL_FALLBACK_PORT_INSTALLER;
+    problems.push(`the per-user OTEL receiver port could not be set up in ${otelStateDir()}`);
   }
-  copyReceiverBin(cwd);
+  ownedPorts.add(otelPort);
 
-  // --- Step 2: the user-scope OTEL keys (DD-23), then `.claude/settings.local.json` (the mirror,
-  // with the `artisyn.repo` resource attribute), then `.claude/settings.json`. ---
-  const userOtelEnv = applyUserOtelSettings(otelPort, ownedPorts, otelPlan);
+  // --- The port-dependent repo-local config: `otelReceiverPort`, always rewritten from the shared
+  // port so the two cannot drift (hooks before 2.30.0 still read it when `port.json` is unknown to
+  // them). A `Number` — a string would be discarded hook-side by `matchesType`. ---
+  if (mergedLocal['otelReceiverPort'] !== otelPort) {
+    writeJsonConfig(logHubLocalJsonPath, { ...mergedLocal, otelReceiverPort: Number(otelPort) });
+    if (process.platform !== 'win32') {
+      try {
+        fs.chmodSync(logHubLocalJsonPath, 0o600); // the rename above dropped ensureConfigIgnored's mode
+      } catch {
+        // Best-effort, as in ensureConfigIgnored.
+      }
+    }
+  }
+
+  // --- Step 2: `.claude/settings.local.json` (the mirror, with the `artisyn.repo` resource
+  // attribute carried over from the user scope the bootstrap just wrote), then `.claude/settings.json`. ---
+  const userSettingsAfter = readJsonObject(getUserSettingsPath()) ?? {};
+  const userOtelEnv: Record<string, unknown> = isPlainObject(userSettingsAfter['env']) ? userSettingsAfter['env'] : {};
   const listedPlugins = marketplacePluginNames(cwd);
   mergeSettings(claudeDir, otelPort, ownedPorts, marketplaceName, listedPlugins, otelTraces, {
-    repoKey: thisRepoKey,
+    repoKey: repoKey(cwd),
     userResourceAttributes: userOtelEnv[OTEL_RESOURCE_ATTRIBUTES_KEY],
   });
 
-  // `--otel-port <n>` re-pins the one shared port, so every other installed repo of this user must
-  // follow (DD-25): its local mirror endpoints and its `otelReceiverPort`.
-  if (pinnedPort !== undefined) {
+  // `--otel-port <n>` (or a saved `otelPortPin`) re-pinned the one shared port, so every other
+  // installed repo of this user must follow (DD-25): its local mirror endpoints and its
+  // `otelReceiverPort`.
+  if (pinnedPort !== undefined || bootstrap.result?.upgraded.includes('port.json')) {
     repinOtherRepos(cwd, otelPort, ownedPorts);
   }
 
@@ -981,9 +985,11 @@ async function applyHooksUpdate(
   // The post-install smoke test — same required-but-non-fatal contract as the
   // activation above, and for the same reason: by now the port is written everywhere, so a
   // failure is a diagnosis rather than a retry trigger.
-  // Then every hook entry script, started the way Claude Code starts it. Both results feed the
-  // summary: a hook that cannot start must never be reported as "ready to use".
-  const problems = verifyHookScriptsLoad(cwd);
+  // Then every hook entry script, started the way Claude Code starts it, then every state piece the
+  // bootstrap reported in the real home, then the receiver handshake. All feed the summary: a hook
+  // that cannot start must never be reported as "ready to use".
+  problems.push(...verifyHookScriptsLoad(cwd));
+  if (bootstrap.result) problems.push(...verifyUserState(cwd, bootstrap.result, otelPort));
   if (!(await verifyInstalledReceiver(otelPort))) {
     problems.push(`the OTEL receiver could not be verified on 127.0.0.1:${otelPort}`);
   }
@@ -1620,43 +1626,25 @@ function ensureConfigIgnored(cwd: string, localConfigPath: string, opts: { secre
 }
 
 // ---------------------------------------------------------------------------
-// OTEL receiver port — per-user allocation (~/.artisyn/otel/port.json) and post-install smoke test
+// OTEL receiver port — repo-local fallback and the post-install smoke test (the per-user port is
+// allocated by the hook's bootstrap, hook 4.0.0)
 //
 // ---------------------------------------------------------------------------
 
-// The never-installed / probe-exhausted fallback. Duplicated deliberately from
-// `OTEL_FALLBACK_PORT` in hook/.claude/telemetry_tool/env-context.js and `DEFAULT_PORT` in
-// otel-receiver.js — none of the three can import from another; tests pin them together.
+// The port the repo-local mirror names when the hook's bootstrap returned none. Duplicated
+// deliberately from `OTEL_FALLBACK_PORT` in hook/.claude/telemetry_tool/env-context.js and
+// `DEFAULT_PORT` in otel-receiver.js — none of the three can import from another.
 export const OTEL_FALLBACK_PORT_INSTALLER = 25317;
 
-// The allocation range. A fixed default port is wrong twice over: 4318 collides with a user's own
-// collector, and any fixed choice is a guess. Staying above 25000 keeps well clear of the
-// registered-service range and of the ports development tooling habitually grabs.
+// The allocation range lives in the hook's bootstrap now (`user-state-bootstrap.js`, hook 4.0.0);
+// the bounds stay exported for the ownership rules and existing importers.
 export { OTEL_PORT_MIN, OTEL_PORT_MAX };
-
-// 65535 − 25000 + 1 = 40536 slots, treated as a hash table walked by open addressing.
-export const OTEL_PORT_RANGE = OTEL_PORT_MAX - OTEL_PORT_MIN + 1;
-
-// Probe step for that walk. It MUST stay coprime with OTEL_PORT_RANGE (40536 = 2^3 × 3^2 × 563)
-// — that is what makes the sequence visit all 40536 ports exactly once before repeating. 7919 is
-// prime and shares no factor with it. **2, 3 and 563 are invalid steps**: they would cycle through
-// only a fraction of the range. Do not "simplify" this to 1 or to any small number. A large prime
-// also spreads consecutive probes far apart, so a project that collides once does not then collide
-// with its neighbour's next candidate.
-export const PROBE_STEP = 7919;
-
-// Reaching this bound means essentially every port tried was unusable, so the fallback applies.
-const OTEL_MAX_PROBES = 1000;
 
 // Post-install smoke test budgets. The spawned receiver self-exits shortly after the probe, so a
 // failed verification never leaves a listener behind.
 const OTEL_VERIFY_IDLE_TIMEOUT_MS = 5000;
 const OTEL_VERIFY_DEADLINE_MS = 10000;
 const OTEL_VERIFY_REQUEST_TIMEOUT_MS = 2000;
-
-// Attempts the loopback round-trip probe makes before calling a port unusable — see the comment
-// at the retry itself.
-const ROUND_TRIP_ATTEMPTS = 3;
 
 function delay(ms: number): Promise<void> {
   return new Promise(resolve => { setTimeout(resolve, ms); });
@@ -1671,153 +1659,6 @@ function isUsablePortNumber(value: unknown): value is number {
 // ever delete this legacy file (DD-25) and never read it.
 function legacyOtelPortFilePath(cwd: string): string {
   return path.join(cwd, '.artisyn', 'config', 'otel-port.json');
-}
-
-// Closes a probe server, resolving either way — `close()` on a server that never managed to listen
-// invokes its callback with ERR_SERVER_NOT_RUNNING, which is not an error worth propagating here.
-function closeProbeServer(server: net.Server | http.Server): Promise<void> {
-  return new Promise(resolve => {
-    try {
-      server.close(() => resolve());
-    } catch {
-      resolve();
-    }
-  });
-}
-
-// POST a JSON body to 127.0.0.1 and return the status/body, or null for any transport failure or
-// timeout. Used by both the loopback round-trip probe and the post-install smoke test.
-function postLoopbackJson(
-  port: number,
-  requestPath: string,
-  body: string,
-  timeoutMs: number,
-): Promise<{ status: number; body: string } | null> {
-  return new Promise(resolve => {
-    const req = http.request({
-      hostname: '127.0.0.1',
-      port,
-      path: requestPath,
-      method: 'POST',
-      timeout: timeoutMs,
-      headers: {
-        'Content-Type': 'application/json',
-        'Content-Length': Buffer.byteLength(body),
-      },
-    }, (res) => {
-      let data = '';
-      res.on('data', (chunk: Buffer) => { data += chunk.toString(); });
-      res.on('end', () => resolve({ status: res.statusCode ?? 0, body: data }));
-    });
-    req.on('error', () => resolve(null));
-    req.on('timeout', () => { req.destroy(); resolve(null); });
-    req.write(body);
-    req.end();
-  });
-}
-
-// Check 1 — can anything bind 127.0.0.1:<port> at all.
-async function probeBind(port: number): Promise<boolean> {
-  const server = net.createServer();
-  try {
-    // A persistent listener (not `once`): a late error after the promise settled must not surface
-    // as an unhandled 'error' event and take the installer down.
-    return await new Promise<boolean>(resolve => {
-      server.on('error', () => resolve(false));
-      server.listen({ host: '127.0.0.1', port }, () => resolve(true));
-    });
-  } catch {
-    return false;
-  } finally {
-    await closeProbeServer(server);
-  }
-}
-
-// Check 2 — a real HTTP round-trip on the same port. This catches what a bind probe misses: a
-// local proxy or security product intercepting loopback, or an IPv4/IPv6 binding mismatch that
-// would leave the real receiver unreachable at the address Claude Code posts to.
-async function probeLoopbackRoundTrip(port: number): Promise<boolean> {
-  const token = crypto.randomBytes(8).toString('hex');
-  const server = http.createServer((req, res) => {
-    let received = '';
-    req.on('error', () => { /* client vanished — the probe below reports the failure */ });
-    req.on('data', (chunk: Buffer) => { received += chunk.toString(); });
-    req.on('end', () => {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(received);
-    });
-  });
-
-  try {
-    const listening = await new Promise<boolean>(resolve => {
-      server.on('error', () => resolve(false));
-      server.listen({ host: '127.0.0.1', port }, () => resolve(true));
-    });
-    if (!listening) return false;
-
-    // Retried on a transport failure, not on a bad reply: Windows resets the first connection to a
-    // port whose previous listener (the bind probe just above) closed microseconds earlier, which
-    // would otherwise reject a perfectly good port. A reply that arrives but is wrong is final.
-    const body = JSON.stringify({ probe: token });
-    let reply: { status: number; body: string } | null = null;
-    for (let attempt = 0; attempt < ROUND_TRIP_ATTEMPTS; attempt++) {
-      reply = await postLoopbackJson(port, '/probe', body, OTEL_VERIFY_REQUEST_TIMEOUT_MS);
-      if (reply) break;
-      await delay(50);
-    }
-    return !!reply && reply.status === 200 && reply.body.includes(token);
-  } catch {
-    return false;
-  } finally {
-    await closeProbeServer(server);
-  }
-}
-
-// A candidate port is usable only when it passes **both** checks — bindability alone is not "it
-// works". A failure of either is treated as busy and the allocation walk continues.
-export async function isPortUsable(port: number): Promise<boolean> {
-  if (!isUsablePortNumber(port)) return false;
-  if (!(await probeBind(port))) return false;
-  return probeLoopbackRoundTrip(port);
-}
-
-// Allocate this project's receiver port by prime-step probing (open addressing over the range),
-// not a linear scan: a random origin plus an extra random displacement, then steps of PROBE_STEP.
-// Because gcd(PROBE_STEP, OTEL_PORT_RANGE) === 1 the sequence covers the whole range before
-// repeating, so the bound below is only ever reached when the machine really has nothing usable.
-export async function allocateOtelPort(): Promise<number> {
-  const origin = crypto.randomInt(0, OTEL_PORT_RANGE);
-  const shift = crypto.randomInt(1000, 2001);
-
-  for (let i = 0; i < OTEL_MAX_PROBES; i++) {
-    const candidate = OTEL_PORT_MIN + ((origin + shift + i * PROBE_STEP) % OTEL_PORT_RANGE);
-    if (await isPortUsable(candidate)) return candidate;
-  }
-
-  console.warn(
-    `Warning: could not find a usable loopback port after ${OTEL_MAX_PROBES} probes — ` +
-    `falling back to ${OTEL_FALLBACK_PORT_INSTALLER}.`,
-  );
-  return OTEL_FALLBACK_PORT_INSTALLER;
-}
-
-// The per-user shared receiver port (DD-4, DD-25), first match wins:
-//   1. `--otel-port <n>` — an explicit pin: `port.json` is rewritten with it;
-//   2. the `port` in `~/.artisyn/otel/port.json` — one port for every repo of this OS user;
-//   3. a fresh allocation, written to `port.json`.
-// `previousPort` is the port `port.json` held before this run (null on a first install), so the
-// caller can recognise endpoints that still point at it as ours. The project's `otelReceiverPort`
-// and the endpoint keys are outputs, always rewritten from this value.
-export async function resolveSharedOtelPort(pin?: number): Promise<{ port: number; previousPort: number | null }> {
-  const previousPort = readPortFile()?.port ?? null;
-  if (pin !== undefined && isUsablePortNumber(pin)) {
-    if (pin !== previousPort) writePortFile(pin);
-    return { port: pin, previousPort };
-  }
-  if (previousPort !== null) return { port: previousPort, previousPort };
-  const port = await allocateOtelPort();
-  writePortFile(port);
-  return { port, previousPort };
 }
 
 // Deletes the legacy `.artisyn/config/otel-port.json` (DD-25) — the shared port replaced it. Called
@@ -1869,39 +1710,189 @@ function assertServerUrlAllowed(cwd: string, serverUrl: string | undefined): voi
   );
 }
 
-// The files the installer keeps in `~/.artisyn/otel/bin/` (DD-4, DD-21): the receiver copy that
+// The files of `~/.artisyn/otel/bin/` (DD-4, DD-21): the receiver copy that
 // `otel-ensure-receiver.js` and the post-install check spawn, its `version.json`, and the
-// user-level SessionStart hook itself.
+// user-level SessionStart hook itself. The hook's bootstrap copies them (hook 4.0.0); the installer
+// only checks them after an install and removes them at the last uninstall.
 const RECEIVER_BIN_FILES = ['otel-receiver.js', 'version.json', 'otel-ensure-receiver.js'] as const;
 
-// Copies `RECEIVER_BIN_FILES` from the freshly extracted plugin into `bin/` on every install and
-// upgrade, overwriting only those files (atomically) and nothing else in the folder. A running
-// receiver already holds its code in memory, so overwriting its script is safe. Non-fatal.
-function copyReceiverBin(cwd: string): void {
-  const binDir = stateFilePath('binDir');
-  for (const name of RECEIVER_BIN_FILES) {
-    const source = relToPath(cwd, `${PLUGIN_ROOT_REL}/scripts/${name}`);
-    try {
-      atomicWriteFile(path.join(binDir, name), fs.readFileSync(source));
-    } catch (err) {
-      console.warn(`Warning: could not copy ${name} to ${binDir}: ${err instanceof Error ? err.message : String(err)}`);
-    }
+// ---------------------------------------------------------------------------
+// The hook's user-state bootstrap (hook 4.0.0, FR-10 / FR-15)
+// ---------------------------------------------------------------------------
+
+// The CLI of the plugin just extracted: plan JSON on stdin, result JSON on stdout (exit 0 = it ran,
+// even with warnings). Same version as this installer, so the contract below always matches.
+const BOOTSTRAP_SCRIPT_REL = `${PLUGIN_ROOT_REL}/scripts/user-state-bootstrap.js`;
+
+// Installer mode probes without a time budget (up to 1000 candidates); this only bounds a hang.
+const BOOTSTRAP_TIMEOUT_MS = 300_000;
+
+// The state pieces a bootstrap result names in `created` / `upgraded`.
+type BootstrapPiece = 'port.json' | 'token' | 'repos' | 'bin' | 'user-settings' | 'forward.json' | 'dd21';
+const BOOTSTRAP_PIECES: readonly BootstrapPiece[] = ['port.json', 'token', 'repos', 'bin', 'user-settings', 'forward.json', 'dd21'];
+
+// The `result` JSON of `user-state-bootstrap.js --installer` (the hook's internal contract).
+export type BootstrapResult = {
+  ok: boolean;
+  port: number | null;
+  created: string[];
+  upgraded: string[];
+  warnings: Array<{ step: string; message: string }>;
+  settingsWritten: boolean;
+  settingsSkippedReason?: string;
+  notes: string[];
+};
+
+// What the installer passes on stdin: `{cwd, traces, otelPortPin?, otelExisting?, signals?}`.
+type BootstrapPlan = {
+  traces: boolean;
+  otelPortPin?: number;
+  otelExisting?: ExistingChoice;
+  signals?: ForwardSignals;
+};
+
+// The user's foreign-collector choice in the bootstrap's terms. `managed` and `none` pass nothing:
+// the bootstrap detects both itself and writes the plain Log Hub keys (or nothing, when managed).
+function bootstrapChoice(plan: OtelUserPlan): Pick<BootstrapPlan, 'otelExisting' | 'signals'> {
+  if (plan.kind === 'keep') return { otelExisting: 'keep' };
+  if (plan.kind === 'replace') return { otelExisting: 'replace' };
+  if (plan.kind === 'proxy') return { otelExisting: 'proxy', signals: plan.signals };
+  return {};
+}
+
+const stringArray = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []);
+
+// Parses the result line; `null` when it is not the expected shape.
+export function parseBootstrapResult(stdout: string): BootstrapResult | null {
+  const lines = stdout.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const last = lines[lines.length - 1];
+  if (!last) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(last);
+  } catch {
+    return null;
   }
+  if (!isPlainObject(parsed)) return null;
+  const port = parsed['port'];
+  const warnings = Array.isArray(parsed['warnings'])
+    ? (parsed['warnings'] as unknown[])
+      .filter(isPlainObject)
+      .map(w => ({ step: String(w['step'] ?? ''), message: String(w['message'] ?? '') }))
+    : [];
+  return {
+    ok: parsed['ok'] === true,
+    port: isUsablePortNumber(port) ? port : null,
+    created: stringArray(parsed['created']),
+    upgraded: stringArray(parsed['upgraded']),
+    warnings,
+    settingsWritten: parsed['settingsWritten'] === true,
+    ...(typeof parsed['settingsSkippedReason'] === 'string' ? { settingsSkippedReason: parsed['settingsSkippedReason'] } : {}),
+    notes: stringArray(parsed['notes']),
+  };
+}
+
+// Runs `node <plugin>/scripts/user-state-bootstrap.js --installer` in the real current home (the
+// process env is passed as is, so HOME / USERPROFILE / CLAUDE_CONFIG_DIR apply) and prints its
+// notes and warnings. Non-fatal: a crash or an unreadable answer is returned as a `problem`.
+function runUserStateBootstrap(cwd: string, plan: BootstrapPlan): { result: BootstrapResult | null; problem?: string } {
+  const script = relToPath(cwd, BOOTSTRAP_SCRIPT_REL);
+  if (!fs.existsSync(script)) {
+    const problem = `the installed plugin has no ${BOOTSTRAP_SCRIPT_REL}, so the per-user OTEL state was not set up`;
+    console.warn(`Warning: ${problem}.`);
+    return { result: null, problem };
+  }
+  const input: Record<string, unknown> = { cwd: path.resolve(cwd), traces: plan.traces };
+  if (plan.otelPortPin !== undefined) input['otelPortPin'] = plan.otelPortPin;
+  if (plan.otelExisting !== undefined) input['otelExisting'] = plan.otelExisting;
+  if (plan.signals !== undefined) input['signals'] = plan.signals;
+  const res = spawnSync(process.execPath, [script, '--installer'], {
+    cwd,
+    input: JSON.stringify(input),
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: BOOTSTRAP_TIMEOUT_MS,
+    maxBuffer: 16 * 1024 * 1024,
+    env: process.env,
+  });
+  const result = !res.error && res.status === 0 ? parseBootstrapResult(res.stdout ?? '') : null;
+  if (!result) {
+    const why = res.error ? res.error.message : res.status !== 0 ? `exit ${res.status}${res.signal ? ` (${res.signal})` : ''}` : 'no result on stdout';
+    const detail = failureLine(res.stderr ?? '');
+    const problem = `the per-user OTEL state bootstrap failed (${why}${detail ? ` — ${detail}` : ''})`;
+    console.warn(`Warning: ${problem}. To reproduce: echo {} | node "${script}" --installer`);
+    return { result: null, problem };
+  }
+  for (const note of result.notes) console.log(note);
+  for (const w of result.warnings) console.warn(`Warning: ${w.message}`);
+  return { result };
+}
+
+// The post-install check of the per-user state (FR-10, hook 4.0.0): every piece the bootstrap
+// result lists, plus the ones the receiver always needs (`port.json`, `token`, this repo's
+// `repos.json` entry, `bin/`), checked in the real home. Non-fatal: one problem line per missing
+// piece, for the summary.
+function verifyUserState(cwd: string, result: BootstrapResult, port: number): string[] {
+  const listed = new Set<string>([...result.created, ...result.upgraded]);
+  const pieces = BOOTSTRAP_PIECES.filter(p => p === 'port.json' || p === 'token' || p === 'repos' || p === 'bin' || listed.has(p));
+  const binDir = stateFilePath('binDir');
+  const settingsPath = getUserSettingsPath();
+  const missing: string[] = [];
+  for (const piece of pieces) {
+    let ok: boolean;
+    let what: string;
+    switch (piece) {
+      case 'port.json':
+        ok = readPortFile()?.port === port;
+        what = `${stateFilePath('port')} with port ${port}`;
+        break;
+      case 'token':
+        ok = readToken() !== null;
+        what = stateFilePath('token');
+        break;
+      case 'repos':
+        ok = readRepos().repos.some(r => r.repoKey === repoKey(cwd));
+        what = `this repo's entry in ${stateFilePath('repos')}`;
+        break;
+      case 'bin':
+        ok = RECEIVER_BIN_FILES.every(name => fs.existsSync(path.join(binDir, name)));
+        what = `${binDir} (${RECEIVER_BIN_FILES.join(', ')})`;
+        break;
+      case 'forward.json':
+        ok = readForward() !== null;
+        what = stateFilePath('forward');
+        break;
+      case 'user-settings':
+        ok = readJsonObject(settingsPath) !== null;
+        what = getUserSettingsLabel();
+        break;
+      default:
+        ok = hooksHaveUserEnsureHook(readJsonObject(settingsPath)?.['hooks']);
+        what = `the user-level SessionStart hook in ${getUserSettingsLabel()}`;
+        break;
+    }
+    if (!ok) missing.push(what);
+  }
+  if (missing.length === 0) {
+    console.log(`✓ Per-user OTEL state verified in ${otelStateDir()} (${pieces.join(', ')})`);
+    return [];
+  }
+  console.warn('Warning: the per-user OTEL state is incomplete after the bootstrap:');
+  for (const m of missing) console.warn(`  missing: ${m}`);
+  return missing.map(m => `missing ${m}`);
 }
 
 // ---------------------------------------------------------------------------
 // The user-scope OTEL plan: managed, no foreign collector, or proxy / keep / replace (DD-24, DD-26)
 // ---------------------------------------------------------------------------
 
-// What `applyUserOtelSettings` does with the user scope, decided before any file is touched.
+// What the hook's bootstrap does with the user scope (`bootstrapChoice`), decided before any file
+// is touched.
 export type OtelUserPlan =
   | { kind: 'managed'; managed: ManagedOtel }
   | { kind: 'none'; stored: ForwardFile | null }
   | { kind: 'keep'; foreign: ForeignOtel; stored: ForwardFile | null }
   | { kind: 'proxy' | 'replace'; foreign: ForeignOtel; stored: ForwardFile | null; signals: ForwardSignals };
-
-const MANAGED_OTEL_MESSAGE =
-  'OTEL is managed by your organization — OTEL tabs are unavailable, everything else works.';
 
 // The FR-D6 alternatives for a grpc / http-protobuf collector: an OTLP/HTTP URL of the same
 // collector (then `proxy` to it), `keep` or `replace`. Up to three attempts at a valid URL, then keep.
@@ -1995,134 +1986,6 @@ export async function resolveOtelUserPlan(cwd: string, flag: ExistingChoice | un
 
   if (choice === 'keep') return { kind: 'keep', foreign, stored };
   return { kind: choice, foreign, stored, signals: choice === 'proxy' ? signals ?? {} : {} };
-}
-
-const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-
-// Writes `forward.json` for the plan unless the stored one already says the same (DD-4, DD-24).
-function writeForwardForPlan(plan: OtelUserPlan): void {
-  if (plan.kind === 'managed') return;
-  const stored = plan.stored;
-  let next: { mode: ForwardFile['mode']; fingerprint: string | null; signals: ForwardSignals; original: ForwardFile['original'] };
-  if (plan.kind === 'none') {
-    if (!stored || stored.mode === 'none') return;
-    // An applied proxy/replace holds the only copy of the user's original keys (the user file was
-    // rewritten): never trade it for `none` — the last uninstall still needs it to restore them.
-    if (stored.mode === 'proxy' || stored.mode === 'replace') return;
-    next = { mode: 'none', fingerprint: null, signals: {}, original: { env: {} } };
-  } else if (plan.kind === 'keep') {
-    next = { mode: 'keep', fingerprint: plan.foreign.fingerprint, signals: {}, original: { env: {} } };
-  } else {
-    next = { mode: plan.kind, fingerprint: plan.foreign.fingerprint, signals: plan.signals, original: plan.foreign.original };
-  }
-  if (stored && stored.mode === next.mode && stored.fingerprint === next.fingerprint
-    && sameJson(stored.signals, next.signals) && sameJson(stored.original, next.original)) {
-    return;
-  }
-  writeForwardFile(next);
-}
-
-// Writes the Artisyn OTEL keys into the user-scope Claude Code settings (DD-23) — Claude Code
-// 2.1.282+ reads telemetry keys only from there (or managed settings). Every key is merged by the
-// owned-key rule (`mergeUserOtelEnv`): absent or still-Artisyn values are (re)written to the shared
-// port, the user's own values are kept and reported. The trace keys go in while any installed repo
-// of this user wants traces (the shared receiver drops spans per repo, DD-18) and are removed, while
-// still ours, once none does. Returns the user `env` as written, for the local mirror.
-//
-// The plan (`resolveOtelUserPlan`) decides first:
-//  - managed (DD-26): no user key is written, the managed message is printed;
-//  - keep: the user's collector is left alone — no Artisyn OTEL key goes in; a former proxy/replace
-//    rewrite is undone from the `forward.json` backup;
-//  - proxy / replace (DD-24): `forward.json` is saved first, the endpoint and protocol keys move to
-//    the receiver (proxy keeps the header keys and `otelHeadersHelper`), `_artisynOtel` is written;
-//  - the DD-21 user-level SessionStart hook is present only for proxy.
-function applyUserOtelSettings(otelPort: number, ownedPorts: Set<number>, plan: OtelUserPlan): Record<string, unknown> {
-  const read = readUserSettingsForMutation();
-  const label = getUserSettingsLabel();
-  const ensureScript = path.join(stateFilePath('binDir'), 'otel-ensure-receiver.js');
-  const envOf = (settings: Record<string, unknown>): Record<string, unknown> =>
-    isPlainObject(settings['env']) ? (settings['env'] as Record<string, unknown>) : {};
-
-  if (plan.kind === 'managed') {
-    console.log(MANAGED_OTEL_MESSAGE);
-    console.log(`  (managed OTEL settings found in: ${plan.managed.sources.map(s => s.label).join(', ')}; nothing was written to ${label})`);
-    return envOf(read.existing);
-  }
-
-  writeForwardForPlan(plan);
-
-  if (plan.kind === 'keep') {
-    let next: Record<string, unknown> = read.existing;
-    if (plan.foreign.reconstructed) {
-      // A former proxy/replace is switched to keep: put the user's collector back.
-      next = restoreUserOtel(next, plan.stored, ownedPorts).settings;
-      console.log(`Restored your OTEL collector settings in ${label} from the Log Hub backup.`);
-    } else if (next['_artisynOtel'] !== undefined) {
-      next = { ...next };
-      delete next['_artisynOtel'];
-    }
-    next = withUserEnsureHook(next, false, ensureScript);
-    if (writeUserSettings(read, next)) {
-      console.log(`Updated ${label}; previous content saved to ${userSettingsBackupPath(read.settingsPath)}`);
-    }
-    return envOf(next);
-  }
-
-  const anyTraces = readRepos().repos.some(r => r.traces);
-  let base: Record<string, unknown> = read.existing;
-  let extraDesired: Record<string, string> = {};
-  let keepKeys = new Set<string>();
-  if (plan.kind === 'proxy' || plan.kind === 'replace') {
-    const prepared = prepareTakeover(read.existing, plan.kind, plan.foreign, otelPort);
-    base = prepared.settings;
-    extraDesired = prepared.extraDesired;
-    keepKeys = prepared.keepKeys;
-  }
-  const env = envOf(base);
-  const desired: Record<string, string> = {
-    ...(anyTraces ? { ...OTEL_ENV_KEYS(otelPort), ...OTEL_TRACE_ENV_KEYS(otelPort) } : OTEL_ENV_KEYS(otelPort)),
-    ...extraDesired,
-  };
-  const stripKeys = (anyTraces ? [] : Object.keys(OTEL_TRACE_ENV_KEYS(otelPort))).filter(k => !keepKeys.has(k) && !(k in desired));
-  const merged = mergeUserOtelEnv(env, desired, ownedPorts, stripKeys);
-
-  let next: Record<string, unknown> = { ...base, env: merged.env };
-  // Same guard as `writeForwardForPlan`: a `none` plan never undoes an applied proxy/replace.
-  const appliedStoredMode = plan.kind === 'none' && plan.stored
-    && (plan.stored.mode === 'proxy' || plan.stored.mode === 'replace') ? plan.stored.mode : null;
-  if (plan.kind === 'proxy' || plan.kind === 'replace') {
-    next['_artisynOtel'] = buildArtisynOtelNote(plan.kind, plan.foreign.original, stateFilePath('forward'), anyTraces);
-  } else if (appliedStoredMode === null) {
-    delete next['_artisynOtel'];
-  }
-  next = withUserEnsureHook(next, plan.kind === 'proxy' || appliedStoredMode === 'proxy', ensureScript);
-
-  const written = writeUserSettings(read, next);
-  if (written) {
-    console.log(`OTEL export configured in ${label} (receiver 127.0.0.1:${otelPort}); previous content saved to ${userSettingsBackupPath(read.settingsPath)}`);
-  }
-  if (plan.kind === 'proxy') {
-    const forwarded = Object.keys(plan.signals);
-    console.log(
-      `Existing OTEL collector: proxy — the Log Hub receiver forwards ${forwarded.length > 0 ? forwarded.join(', ') : 'no signal (none was exported)'} to it unchanged. ` +
-      `Backup of your original keys: ${stateFilePath('forward')}; a user-level SessionStart hook keeps the receiver running for every project.`,
-    );
-  } else if (plan.kind === 'replace') {
-    console.log(`Existing OTEL collector: replace — telemetry now goes only to Log Hub. Backup of your original keys: ${stateFilePath('forward')}.`);
-  }
-  if (merged.rewritten.length > 0) {
-    console.log(`Note: rewrote stale Artisyn OTEL endpoints in ${label} (${merged.rewritten.join(', ')}).`);
-  }
-  if (merged.stripped.length > 0) {
-    console.log(`Note: no installed repo exports traces — removed the Artisyn trace env keys from ${label} (${merged.stripped.join(', ')}).`);
-  }
-  if (merged.kept.length > 0) {
-    console.log(
-      `Note: kept your existing ${label} env values for ${merged.kept.join(', ')} — ` +
-      'remove them and re-run the installer if you want the Artisyn OTEL defaults instead.',
-    );
-  }
-  return merged.env;
 }
 
 // After `--otel-port` re-pinned the shared port (DD-25): every OTHER repo in `repos.json` gets its
@@ -3008,7 +2871,8 @@ function removePluginSettingsKeys(
 // The state files the installer created or the receiver/hook wrote, unlinked one by one at the
 // last uninstall — never a recursive delete: anything else in the folder (a user's own file) keeps
 // it, and with it `bin/`/`otel/`.
-const STATE_FILES_TO_REMOVE = ['port', 'token', 'repos', 'registry', 'forward', 'receiverLog', 'claudeVersion'] as const;
+// `bootstrapLock` is the hook 4.0.0 bootstrap's lock file (normally gone, left by a killed run).
+const STATE_FILES_TO_REMOVE = ['port', 'token', 'repos', 'registry', 'forward', 'receiverLog', 'claudeVersion', 'bootstrapLock'] as const;
 
 // Asks the shared receiver to exit (authenticated shutdown) and waits for its port to be free.
 // Never throws. `null` = nothing answered on the port.
@@ -3035,7 +2899,7 @@ async function removeUserOtelState(ownedPorts: Set<number>): Promise<void> {
   const stored = toForwardFile(readForward());
   const read = readUserSettingsForMutation();
   const restored = restoreUserOtel(read.existing, stored, ownedPorts);
-  const next = withUserEnsureHook(restored.settings, false, path.join(stateFilePath('binDir'), 'otel-ensure-receiver.js'));
+  const next = withoutUserEnsureHook(restored.settings);
   if (writeUserSettings(read, next)) {
     const parts: string[] = [];
     if (restored.removed.length > 0) parts.push(`removed the Artisyn OTEL keys (${restored.removed.join(', ')})`);

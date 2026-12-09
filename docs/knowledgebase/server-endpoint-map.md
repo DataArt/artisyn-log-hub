@@ -6,7 +6,7 @@ tags:
   - server
   - api
   - auth
-generated: { by: "ai:claude", at: "2026-12-07T13:00:00+04:00" }
+generated: { by: "ai:claude", at: "2026-12-09T12:00:00+04:00" }
 ---
 
 # Server HTTP API map
@@ -36,15 +36,17 @@ Guard shorthands used below (class-level and method-level `@UseGuards` combined)
 | `session` | `SessionAuthGuard` | Cookie session (`__Host-loghub.sid` on a Secure request, else `connect.sid` — names only via `common/session-cookie.ts`; `sameSite: lax`, 1 h rolling; a disabled user's session is rejected). 401 otherwise. |
 | `api-key` | `ApiKeyAuthGuard` (`api-keys/api-key-auth.guard.ts`) | `X-API-Key` header; `req.user` = the key's owner. Used by the hook. On `LOG_INGEST_ROUTES` and `HOOK_API_ROUTES` the key is already checked by `ApiKeyPrecheckMiddleware` before any body middleware (401 / 429, body discarded unread, connection kept open); the guard reuses that result. |
 | `admin` | `SessionAuthGuard` + `AdminGuard` | Site admin role. |
-| `admin-or-team-owner` | `SessionAuthGuard` + `AdminOrTeamOwnerGuard` | Site admin, or owner of *any* team (no `:teamId` involved). |
+| `admin-or-team-owner` | `SessionAuthGuard` + `AdminOrTeamOwnerGuard` | Site admin, or owner or manager of *any* team (no `:teamId` involved). |
 | `team-member` | `SessionAuthGuard` + `TeamAccessGuard` | Member of `:teamId`. Unknown team, non-numeric id and non-member all answer the same 404 `Team not found` (FR-6). |
-| `team-owner` | `SessionAuthGuard` + `TeamOwnerGuard` | Owner of `:teamId`. A non-member gets the same 404; a member who is not the owner keeps 403. |
+| `team-manager` | `SessionAuthGuard` + `TeamManagerGuard` | Owner or manager of `:teamId` (the co-owners). A non-member gets the same 404; a member who is neither keeps 403. The default for team-management routes. |
+| `team-manager-404` | `SessionAuthGuard` + `TeamManagerOrNotFoundGuard` (and its subclass `SecretPatternOwnerGuard`) | As `team-manager`, but a member who is neither owner nor manager gets the outsider's 404. |
+| `team-owner` | `SessionAuthGuard` + `TeamOwnerGuard` | Owner of `:teamId` only. A non-member gets the same 404; any other member (managers included) keeps 403. Used only by the owner-exclusive routes: `DELETE /teams/:teamId` and `POST /teams/:teamId/transfer`. |
 | `mode:<m…>` | `AuthModeGuard` + `@AllowedAuthModes(...)` | Route exists only in the listed `AUTH_MODE`s; any other mode → **404** (not 403), checked before any credential guard. |
 | `local` | `LocalAuthGuard` | Passport email/password check (login only). |
 | `auto-identify` | `AutoIdentifyGuard` | Mode `none` only: silently logs in a local caller with no session (see Auth flows). |
 
 Guards live in `server/src/common/guards/` (`admin`, `admin-or-team-owner`, `team-access`,
-`team-owner`) and `server/src/auth/guards/` (`session-auth`, `auth-mode`, `auto-identify`,
+`team-manager`, `team-owner`) and `server/src/auth/guards/` (`session-auth`, `auth-mode`, `auto-identify`,
 `local-auth`). **No team guard and no repository access check has an admin bypass** — the
 admin role grants no session-data access (see [Access-control rules](#access-control-rules)).
 
@@ -66,16 +68,17 @@ Most repository routes are only `session`-guarded; the real check is in the hand
   requested `repoId`" is gone, so a URL no current member owns reads as no data. Rules and
   rationale: [authorization-and-authentificaiton.md](authorization-and-authentificaiton.md) §
   "Team repository rows (current members only)".
-- **Stricter: owner or team owner** — `assertRepoOwnerOrTeamOwner` for every export/import
-  route, `sessions/export-scope` and `recompute-all-sessions`: personal owner, or the **owner**
-  of `teamId` (a plain member → 403). `teamId` is a query param on GETs and a body field on
-  POSTs; forgetting it on a team call wrongly 403s a team owner. Export/import **job** routes
+- **Stricter: owner or team owner / manager** — `assertRepoOwnerOrTeamOwner` for every
+  export/import route, `sessions/export-scope` and `recompute-all-sessions`: personal owner, or
+  the **owner or a manager** of `teamId` (`RepositoriesService.isTeamOwnerOrManager`; a plain
+  member or trainer-only → 403). `teamId` is a query param on GETs and a body field on POSTs;
+  forgetting it on a team call wrongly 403s a team owner. Export/import **job** routes
   check the job's owner: another user's job id answers 404 like an unknown one.
 - **Owner-only data** — `GET .../sessions/:sessionId/logs`, its incremental twin
   `.../logs/delta` and the parts routes `.../logs/parts` and `.../logs/parts/:partSessionId/:logType`
   (raw conversation; one shared check, `resolveSessionLogsAccess`) are owner-only
   (owner = `userId` of the session's artisyn log); exceptions only with `?teamId`: the team
-  owner, or a `team-with-prompts` caller in a restricted team, and only for members who have
+  owner or a manager, or a `team-with-prompts` caller (trainer) in a restricted team, and only for members who have
   acknowledged the disclosure, whose session is linked to one of the team's member rows. In a
   transparent team a session is readable only while its owner is a current member. Refusals that
   mean "not yours" are 404. Non-owners get the harness snapshot and system context through the
@@ -85,9 +88,10 @@ Most repository routes are only `session`-guarded; the real check is in the hand
   /api/v1/sessions/:sessionId` is owner-only, admins included.
 - **Team access-mode gate** — every team-scoped read (`?teamId`) resolves one `TeamScope`
   (`RepositoriesService.resolveTeamScope`, type in `logs/team-scope.ts`): `accessMode`
-  (`transparent` | `restricted`), `visibility` (`own-only` | `team-no-prompts` |
-  `team-with-prompts`), `visibleUserIds`, `analyticsAllowed`. Role flags (manager, ADLC
-  trainer) count only in `restricted` teams; members who have not acknowledged the disclosure
+  (`transparent` | `restricted`), `visibility` (`own-only` | `team-with-prompts`; the former
+  `team-no-prompts` was removed on 2026-12-09), `visibleUserIds`, `analyticsAllowed`. Role
+  flags (manager, ADLC trainer) widen data visibility only in `restricted` teams (owner, manager
+  and trainer all get `team-with-prompts`; trainer-only has `analyticsAllowed: false`); members who have not acknowledged the disclosure
   are invisible to everyone. Consequences per route kind:
   - list/aggregate routes **row-filter** (a plain member sees only own rows, not a 403);
   - per-session `:sessionId` routes **404** `Session not found` when the session is not shared
@@ -98,8 +102,9 @@ Most repository routes are only `session`-guarded; the real check is in the hand
     false; the session-list support routes (`sessions/branches`, `session-attribution/values`,
     `session-tags/values`, `contexts`, `sessions/:sessionId/contexts`) are deliberately not
     analytics-gated;
-  - prompt masking is a projection, not a `WHERE`: a `null` `firstPrompt` in a team payload
-    means "hidden", never "absent".
+  - any prompt hiding is a projection, not a `WHERE`; no team scope masks `firstPrompt` any
+    more (a `null` there means the session has none). Members' e-mails are no longer masked
+    for a manager either (tool monitoring, active-sessions analytics, OTEL facts).
   - budgets and Spend (`BudgetAccessService`, one `ScopeAccess` per request) are the exception
     to "row-filter": see **Budgets: owner-or-manager** below.
 
@@ -110,8 +115,8 @@ Most repository routes are only `session`-guarded; the real check is in the hand
   (`assertRepoAccess`, the owner manages it), `…?teamId=T` = the `team-repo` scope,
   `/teams/:teamId/…` = the whole-team `team` scope (non-member or unknown team → 404, FR-6). In team scopes only the
   **team owner and managers** (`team_members.is_manager`) may create / edit / delete budgets
-  (`canManage`, 403 otherwise — no admin bypass, and unlike the other team settings, managers
-  count in `transparent` teams too). The budgets list, the event log and `spend/sessions` need
+  (`canManage`, 403 otherwise — no admin bypass; as for every co-owner right, managers count in
+  `transparent` teams too). The budgets list, the event log and `spend/sessions` need
   `analyticsAllowed` (`fullView`, 403 otherwise); `spend` answers every member, with a
   `restricted` own-spend view for a caller without it. `analytics/budget-burn` and
   `reports/budget` keep the usual analytics 403.
@@ -433,9 +438,9 @@ grep the controller.
   carry `tags` (a sub-agent gets its root's; deduped across sources, `otel` wins), the detail
   also `tagNoise`. `sessions` and `sessions/branches` accept repeatable `tag=<key>[:<value>]`
   (AND across keys, OR within a key, 400 on an empty key; helper `logs/tag-filter.sql.ts`).
-- `GET …/sessions/export-scope` (statistics export) is repo owner or team owner and bypasses the
-  team access mode.
-- `PUT …/settings/team` is team owner only; both settings PUTs trigger a recompute, except when
+- `GET …/sessions/export-scope` (statistics export) is repo owner or team owner / manager and
+  bypasses the team access mode.
+- `PUT …/settings/team` is team owner or manager only; both settings PUTs trigger a recompute, except when
   the stored and new config differ only in the `okf` section. That section (the former OKF
   thresholds) is no longer used since 2026-11-21: a PUT body's `config.okf` is never validated
   and never stored — the save keeps the `okf` the stored row already has (or none), and answers
@@ -455,6 +460,16 @@ grep the controller.
 
 **Teams**
 
+- Guards: `PATCH :teamId`, `PATCH` / `DELETE :teamId/members/:userId` and the team-repo add /
+  unlink / remove are `team-manager` (owner or manager); `DELETE :teamId` and
+  `POST :teamId/transfer` are `team-owner` (a manager gets 403); `GET :teamId/invitations` is
+  `team-manager-404`; `POST` / `DELETE :teamId/invitations…` are `team-member` with the role check
+  in `TeamsService` (invite: owner, manager or `canInvite`; cancel: owner or manager).
+- `PATCH` / `DELETE :teamId/members/:userId` by a manager on the owner's row → 403;
+  `DELETE :teamId/members/:ownerId` by the owner → 400 "Owner cannot leave the team. Transfer
+  ownership first." (the caller is passed to `updateMember` / `removeMember`).
+- `GET /api/v1/teams/:teamId/invitations` (added 2026-12-09) lists the team's pending
+  invitations, same item shape as `GET /api/v1/invitations` (incl. `hasTrainer`); others 404.
 - `PATCH /api/v1/teams/:teamId` → 409 when switching to `transparent` with members.
 - `POST /api/v1/teams/:teamId/leave` is only `session`-guarded; an owner gets 400 (transfer first).
 - `POST /api/v1/teams/:teamId/invitations` → 404 `user_not_registered` unless `force: true`
@@ -508,10 +523,12 @@ grep the controller.
   `canEdit`; the writes and `test` are owner-only (the repository is resolved without `teamId`).
 - `GET /api/v1/sessions/:sessionId/secrets` covers the session tree (sub-agents included) and
   answers 404 to anyone but the session owner.
-- `GET /api/v1/teams/:teamId/secrets/aggregates` → 404 unless the team is `transparent`
-  (`TeamAccessGuard` first: non-member / admin 404); `perPerson` only for the team owner.
-- Team pattern writes (`SecretPatternOwnerGuard`: `TeamOwnerGuard` whose member 403 becomes the
-  same 404 an outsider gets — the secret audit never answers 403) answer `400 {message, error, results}` when
+- `GET /api/v1/teams/:teamId/secrets/aggregates` → 200 with `perPerson` to the team owner and
+  managers in both access modes; other members get the aggregates without `perPerson` in a
+  `transparent` team and 404 in a `restricted` one (`TeamAccessGuard` first: non-member / admin
+  404).
+- Team pattern writes (`SecretPatternOwnerGuard` = `TeamManagerOrNotFoundGuard`: owner or
+  manager, any other member gets the same 404 an outsider gets — the secret audit never answers 403) answer `400 {message, error, results}` when
   the safety check or an example fails (the global exception filter passes `results` through);
   every change bumps the team's pattern version and marks the team's transcripts for re-scan.
   `secret-patterns/test` is a dry run (200 `{ok, error?, results}`) declared before

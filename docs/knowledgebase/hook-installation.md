@@ -5,7 +5,7 @@ description: "Install, upgrade, or uninstall the hook as a Claude Code plugin vi
 tags:
   - hooks
   - otel
-generated: { by: "claude-code", at: "2026-11-25T18:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-09T18:00:00+04:00" }
 ---
 
 # Hook Installation Guide
@@ -78,19 +78,25 @@ npx "<server-origin>/static/artisyn-hooks-installer.tgz" install --server-url "<
 2. Validates `.claude/` exists — prompts `Create it now? [Y/n]` if missing.
 3. Extracts the `.artisyn/marketplace/` plugin tree bundled in the installer tarball (no network call here) and
    renames the marketplace to this repo's own name (see "Per-repo marketplace name" below).
-4. Resolves the **per-user** OTEL receiver port (`--otel-port` → `~/.artisyn/otel/port.json` → allocate),
-   persists it to `port.json`, creates `~/.artisyn/otel/token` when missing and deletes the legacy
-   `.artisyn/config/otel-port.json` (installer for hook `2.30.0`+; older installers kept a per-project port
-   there). Before any file is touched it also resolves the OTEL plan: managed settings, then the
-   foreign-collector choice. See "OTEL settings" below.
+4. Before any file is touched it resolves the OTEL plan (read-only): managed settings, then the
+   foreign-collector choice, and deletes the legacy `.artisyn/config/otel-port.json`. Since hook `4.0.0` the
+   installer **never writes the home itself**: it runs the just-installed hook's bootstrap
+   (`node .artisyn/marketplace/plugins/log-hub-hooks/scripts/user-state-bootstrap.js --installer`, plan
+   `{cwd, traces, otelPortPin?, otelExisting?, signals?}` on stdin, result JSON on stdout —
+   `runUserStateBootstrap` in `install.ts`) in the real current home. The bootstrap resolves the **per-user**
+   port (`--otel-port` → `~/.artisyn/otel/port.json` → Artisyn user endpoint → allocate) and creates or
+   re-pins `port.json`, `token`, this repo's `repos.json` entry, `bin/`, the user OTEL keys, `forward.json`
+   and (in `proxy` mode) the DD-21 entry — see [otel-receiver.md](otel-receiver.md) § "Per-user state
+   bootstrap". The end result in the current home is the same as with older installers (installer for
+   hook `2.30.0`–`3.x` wrote these files itself, from TypeScript). See "OTEL settings" below.
 5. Writes/merges `.artisyn/config/log-hub.json` (shared, non-per-developer settings; a legacy `otelReceiverPort`
    in it is removed) and `.artisyn/config/log-hub.local.json` — always written (installer `1.0.75`+): it gets
-   `otelReceiverPort` (always overwritten from the resolved port) plus `serverUrl`/`apiKey` when the flags are given.
+   `otelReceiverPort` (always overwritten from the port the bootstrap returned), `otelPortPin` when `--otel-port`
+   is given (hook `4.0.0`+), plus `serverUrl`/`apiKey` when the flags are given.
 6. Ensures `log-hub.local.json` is git-ignored (`.artisyn/config/.gitignore`) on every install; hard-aborts with a
    remediation message if it's already tracked by git.
-7. Upserts this repo's entry in `~/.artisyn/otel/repos.json`, copies the receiver to `~/.artisyn/otel/bin/`,
-   writes the OTEL keys into the user-scope `~/.claude/settings.json` (validated first, `.artisyn-bak` copy —
-   see "User-scope OTEL keys" below; skipped when OTEL is managed), then merges the nine-key OTEL `env` block
+7. (The `repos.json` entry, `bin/` and the user-scope OTEL keys come from the bootstrap of step 4 —
+   see "User-scope OTEL keys" below; skipped when OTEL is managed.) Merges the nine-key OTEL `env` block
    (twelve keys when the trace answer is yes) plus `OTEL_RESOURCE_ATTRIBUTES` into the gitignored
    `.claude/settings.local.json` mirror (created when absent, `.claude/settings.local.json.bak` written first;
    installer `1.0.72`+ — see "The `.claude/settings.local.json` `env` block" below), then merges `enabledPlugins["log-hub-hooks@artisyn-<hash>"] = true` and
@@ -100,7 +106,10 @@ npx "<server-origin>/static/artisyn-hooks-installer.tgz" install --server-url "<
    `claude plugin install log-hub-hooks@artisyn-<hash> --scope project`. **This step is required** — declaring the two
    settings keys alone does not register or cache the plugin, so no hook fires without it. A failure here (e.g.
    `claude` not on `PATH`) is non-fatal: a warning prints both exact commands to run manually, in order.
-9. Runs the OTEL receiver smoke test — since hook `2.30.0` the shared handshake (`verifyInstalledReceiver`):
+9. Post-install check of the home (hook `4.0.0`+, `verifyUserState`): every piece the bootstrap result lists
+   plus `port.json` (with the returned port), `token`, this repo's `repos.json` entry and `bin/` must exist in
+   the real home; a missing piece is one problem line, non-fatal. Then the OTEL receiver smoke test — since
+   hook `2.30.0` the shared handshake (`verifyInstalledReceiver`):
    a hello with proof check against the receiver on the shared port, spawning `~/.artisyn/otel/bin/otel-receiver.js`
    with the shared argv when none answers, then an authenticated `session-status`. A listener that fails the
    proof is reported as "not this user's Log Hub receiver". Required but non-fatal, like step 8: on failure it
@@ -417,7 +426,8 @@ See `docs/knowledgebase/otel-receiver.md` for what they gate.
 | Key | Default | Description |
 |---|---|---|
 | `otelEnabled` | `true` | Runtime switch. Gates the OTLP signals the repo registers for and the `claude-otel` upload + prune pass. Since hook `3.0.0` it no longer gates the receiver start in shared mode: the shared receiver is also the per-user log uploader, so every repo starts it (with `otelEnabled: false` the repo registers with no signals and its OTLP records are dropped). In legacy per-project mode it still gates the receiver spawn and the register handshake. See the caveat below — this does **not** stop Claude Code from exporting. |
-| `otelReceiverPort` | `0` | The receiver port, written by the installer from `~/.artisyn/otel/port.json` on every run (hook `2.30.0`+: the shared per-user port; before: this project's own port). A `2.30.0` hook reads it only in the legacy fallback when `port.json` is missing; hooks `≤ 2.29.0` always read it. `0` means "not yet allocated"; hand-editing is pointless (re-install with `--otel-port` instead). If it somehow never got a value, `OTEL_FALLBACK_PORT` (`25317`) applies. |
+| `otelReceiverPort` | `0` | The receiver port, written by the installer from the port the bootstrap returned on every run (hook `2.30.0`+: the shared per-user port; before: this project's own port). A `2.30.0`+ hook reads it only in the legacy fallback when `port.json` is missing; hooks `≤ 2.29.0` always read it. `0` means "not yet allocated"; hand-editing is pointless (re-install with `--otel-port` instead). If it somehow never got a value, `OTEL_FALLBACK_PORT` (`25317`) applies. |
+| `otelPortPin` | absent | Hook `4.0.0`+, in `log-hub.local.json`. Written only by `install --otel-port <n>`. Rule 0 of the bootstrap's port choice: a home that has no `port.json` yet (any home, including a teammate's or a second fake home) gets this port. A `SessionStart` never rewrites an existing `port.json`; only the installer re-pins. Older hooks ignore the key. |
 | `otelReceiverIdleTimeoutMs` | `600000` | No request of any kind for this long ⇒ the receiver exits (10 min). `0` means "use the default". Legacy per-project receiver only: the shared receiver always uses the fixed `SHARED_IDLE_TIMEOUT_MS` (600000), because no single repo owns it. |
 | `otelReceiverMaxBodyKb` | `8192` | Request bodies above this are rejected (`413`) without writing. **KiB**, converted to bytes by the spawning hook (`8192` → `8388608`). Applies to wire bytes, before decompression. `0` means "use the default". |
 | `otelRetentionDays` | `7` | `<telemetryDir>/otel/*.jsonl` older than this (by mtime) are deleted on a later `Stop` run. `0` means "use the default". See `docs/knowledgebase/data-retention.md`. |
@@ -438,17 +448,23 @@ repo is uninstalled.
 #### Port allocation
 
 A fixed default port would be wrong twice over — `4318` collides with the user's own collector, and any fixed
-choice is a guess. So the installer allocates a **random port** out of `[25000, 65535]` — since hook `2.30.0`
-**one per OS user** (`resolveSharedOtelPort` in `install.ts`), because Claude Code `2.1.282`+ reads the OTEL
-endpoint only from user (or managed) settings, which are per user. Before `2.30.0` it was one per project.
+choice is a guess. So a **random port** out of `[25000, 65535]` is allocated — since hook `2.30.0`
+**one per OS user**, because Claude Code `2.1.282`+ reads the OTEL endpoint only from user (or managed)
+settings, which are per user. Before `2.30.0` it was one per project. Since hook `4.0.0` the allocation lives
+in the hook's bootstrap (`chooseOtelPort` in `user-state-bootstrap.js`, a JS successor of the deleted
+`resolveSharedOtelPort` in `install.ts`; rules and rows:
+[algorithms/hook-user-state-bootstrap.md](algorithms/hook-user-state-bootstrap.md)), so a `SessionStart` in a
+home the installer never saw allocates the same way, within a 1 s budget.
 
-Resolution order at install time, first match wins:
+Resolution order, first match wins:
 
-1. `--otel-port <n>` — explicit operator override; rewrites `port.json` and moves every installed repo (see the
-   flag above).
-2. `port` from `~/.artisyn/otel/port.json` (`{version:1, port, allocatedAt}`), if a usable port — this is what
-   makes the port stable across reinstalls, upgrades and repos.
-3. Allocate, then persist to `port.json`.
+1. An existing `~/.artisyn/otel/port.json` (`{version:1, port, allocatedAt}`) with a usable port is reused —
+   this is what makes the port stable across reinstalls, upgrades, repos and hook versions. Exception: in
+   installer mode a pin (`--otel-port <n>` or the saved `otelPortPin`) that differs rewrites it and moves every
+   installed repo (see the flag above).
+2. When `port.json` is missing: (0) the pin; (1) the port of an Artisyn loopback user-level
+   `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`; (2) allocate. The file is created with `wx`; a process that loses the race
+   reads the winner's port.
 
 Allocation walks the 40536-slot range with a prime-step (`7919`) open-addressing probe from a random origin, so it
 visits every port exactly once before repeating and consecutive probes land far apart. Each candidate must pass
@@ -465,19 +481,29 @@ install and upgrade.
 The rest of the per-user state dir (`token`, `repos.json`, `registry.json`, `forward.json`, `receiver.log`,
 `claude-version.json`, `bin/`) is described in [otel-receiver.md](otel-receiver.md) § "User-level state".
 `repos.json` gets one entry per installed repo: `{repoKey, gitRoot, otelDir, uploader, traces, installedAt,
-hookVersion}` (`upsertRepoEntry` in `user-state.ts`); the receiver uses it to route records that carry an
-`artisyn.repo` tag before their session registered.
+hookVersion}` (written by the hook's bootstrap since 4.0.0; before by `upsertRepoEntry` in the installer's
+`user-state.ts`); the receiver uses it to route records that carry an `artisyn.repo` tag before their session
+registered.
 
 #### Per-user state: `~/.artisyn/` (hook `3.0.0`)
 
 | Path | Written by | What |
 |---|---|---|
-| `~/.artisyn/otel/` | installer, hook, receiver | the shared receiver: `port.json`, `token`, `repos.json`, `registry.json`, `forward.json`, `receiver.log`, `claude-version.json`, `bin/` ([otel-receiver.md](otel-receiver.md) § "User-level state"). Stays OTEL-only |
+| `~/.artisyn/otel/` | hook (bootstrap, 4.0.0+), receiver; older installers | the shared receiver: `port.json`, `token`, `repos.json`, `registry.json`, `.bootstrap.lock`, `forward.json`, `receiver.log`, `claude-version.json`, `bin/` ([otel-receiver.md](otel-receiver.md) § "User-level state"). Stays OTEL-only |
 | `~/.artisyn/upload/` | hook, receiver | the upload job queue (hook `3.0.0`+): `queue/` (jobs, their `.claim` files), `failed/` (jobs that gave up — no data lost), `heartbeat.json` (the uploader's 5 s heartbeat), `uploader.lock`, `spawn.mark` ([upload-job-queue.md](upload-job-queue.md)) |
 | `~/.artisyn/node-check.json` | hook | `{nodeVersion, shownAt}` — the once-per-24-h throttle of the `SessionStart` Node.js warning ([algorithms/node-version-check.md](algorithms/node-version-check.md)) |
 
-The installer creates `port.json`, `token` and `bin/` on every install, whatever `otelEnabled` says; `upload/`
-and `node-check.json` are created by the hook on first use. The hook (`lifecycle-hook.js` `SessionStart`, and every
+The hook's bootstrap creates `port.json`, `token`, the `repos.json` entry and `bin/` on the first
+`SessionStart` in a home and on every install (the installer runs it), whatever `otelEnabled` says; `upload/`
+and `node-check.json` are created by the hook on first use. The installer creates nothing under the home:
+since hook `4.0.0` there is no `~/.artisyn/installer/` either (the downgrade guard unpacks into `os.tmpdir()`).
+
+**A teammate who only cloned the repo** (hook `4.0.0`+) does not need to run the installer for the shared
+receiver: the plugin is enabled by the committed `.claude/settings.json`, and the first Claude Code session
+creates their per-user state and writes the user OTEL keys (they take effect from the next session). They
+still need their own API key in the gitignored `.artisyn/config/log-hub.local.json` (`serverUrl`, `apiKey`).
+A foreign collector in their user settings is left alone with one `warn`; running the installer there lets
+them choose `proxy` / `keep` / `replace`. The hook (`lifecycle-hook.js` `SessionStart`, and every
 re-arm) starts the shared receiver regardless of `otelEnabled` (`isReceiverWanted`), so jobs of a repo with
 `otelEnabled: false` still have an uploader.
 
@@ -613,10 +639,19 @@ session registers; it is a hash, so no local path reaches a foreign collector.
 #### User-scope OTEL keys: `~/.claude/settings.json` (hook `2.30.0`+)
 
 Claude Code `2.1.282`+ ignores telemetry keys in `.claude/settings.json` and `.claude/settings.local.json`, so
-the installer writes the same nine (twelve) keys, pointing at the shared port, into the **user** file
-(`$CLAUDE_CONFIG_DIR/settings.json` when that env var is set, else `~/.claude/settings.json`;
-`artisyn-hooks-installer/src/user-settings.ts`, called from `applyUserOtelSettings` in `install.ts`). This file is
-global — a wrong-typed known key makes Claude Code skip **the whole file** — so every write is guarded:
+the same nine (twelve) keys, pointing at the shared port, go into the **user** file
+(`$CLAUDE_CONFIG_DIR/settings.json` when that env var is set, else `~/.claude/settings.json`). Since hook `4.0.0`
+the writer is the hook's `user-otel-settings.js`, in two modes:
+
+- **`SessionStart`** (`applySessionUserSettings`): only when the file is valid JSON, no `forward.json` exists, no
+  foreign collector and no OTEL endpoint key is set, and the managed settings do not set the keys; then the keys,
+  the `.artisyn-bak` backup and `forward.json` `mode:'none'`. Never the DD-21 entry, never a re-point.
+- **installer mode** (`applyInstallerUserSettings`, run by the installer through the bootstrap CLI): everything
+  below — merge, re-point of owned keys, `proxy` / `keep` / `replace`, DD-21 — as installers for `2.30.0`–`3.x`
+  did from `user-settings.ts` / `applyUserOtelSettings`. The installer keeps only the read-only detection, the
+  prompt and the uninstall helpers.
+
+This file is global — a wrong-typed known key makes Claude Code skip **the whole file** — so every write is guarded:
 
 - **Read** (`readUserSettingsForMutation`): a missing file reads as `{}`; invalid JSON or a non-object root aborts
   the installer (exit 1) with no write.
@@ -735,7 +770,8 @@ as a `warn` with `DOWNGRADE` when the bundled hook is older than the installed o
 downgrade before changing anything (`artisyn-hooks-installer/src/downgrade-guard.ts`): if the server's
 `/static/installer-version.json` names a newer hook than the bundle, the run is a stale npx copy (npx caches one
 installer per command line, so a bare URL re-runs the first one it downloaded) — it downloads
-`/static/artisyn-hooks-installer.tgz?v=<server version>` into `~/.artisyn/installer/<version>/` and re-runs the same
+`/static/artisyn-hooks-installer.tgz?v=<server version>` into a fresh `os.tmpdir()` folder (hook `4.0.0`+; older
+installers used `~/.artisyn/installer/<version>/`) and re-runs the same
 command with it once (`ARTISYN_INSTALLER_REFRESHED=1` stops a loop); any other downgrade needs a terminal `y` or
 `--allow-downgrade`, else exit 1 with a `warn` `… not confirmed — nothing changed` line. An `owner-mismatch` line means another
 project allocated the same port; re-install with `--otel-port <n>`.

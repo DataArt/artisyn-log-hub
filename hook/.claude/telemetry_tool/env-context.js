@@ -51,7 +51,11 @@ const READ_RETRY_DELAY_MS = 50;
 // | otelRealtime                     | true      | boolean  |
 // | otelRealtimeIntervalMs           | 5000      | number   |
 // | otelTraces                       | undefined | boolean  |
+// | otelPortPin                      | undefined | number   |
 //
+// `otelPortPin` (hook 4.0.0+, local file, written only by the installer's `--otel-port`) is rule 0
+// of the shared-port choice in `user-state-bootstrap.js`: a home with no `~/.artisyn/otel/port.json`
+// yet gets this port. A session never rewrites an existing `port.json` with it. Older hooks ignore it.
 // `otelRealtime` / `otelRealtimeIntervalMs` (hook 2.29.0+) gate the OTEL receiver's realtime
 // channel (`otel-receiver.js`, which reads them itself with `fs` — it cannot require this module):
 // `otelRealtime: false` turns it off; the interval is clamped there to at least 5000 ms and the
@@ -127,6 +131,7 @@ const CONFIG_DEFAULTS = {
   otelRealtime: true,
   otelRealtimeIntervalMs: 5000,
   otelTraces: undefined,
+  otelPortPin: undefined,
 };
 
 const CONFIG_TYPES = {
@@ -154,6 +159,7 @@ const CONFIG_TYPES = {
   otelRealtime: 'boolean',
   otelRealtimeIntervalMs: 'number',
   otelTraces: 'boolean',
+  otelPortPin: 'number',
 };
 
 function matchesType(value, type) {
@@ -591,6 +597,13 @@ function userScopeLogsEndpointPort(source) {
  *    `{mode: 'legacy', port}`: the pre-2.30.0 per-project receiver, port resolved exactly as
  *    before (see `resolveLegacyOtelPort`), plus one `warn` per session asking to run the
  *    installer. A missing-install fallback, not a toggle.
+ *
+ * Hook 4.0.0: `lifecycle-hook.js` runs `bootstrapUserState` (`user-state-bootstrap.js`) on
+ * `SessionStart` right before this, so on a fresh home `port.json` normally exists by now and the
+ * legacy branch is left for a bootstrap that failed (read-only home, no port within the budget).
+ * This function itself is read-only: it never creates or rewrites `port.json`, and it never reads
+ * `otelPortPin` — the pin counts only as rule 0 of the bootstrap's port choice for a home that has no
+ * `port.json` yet (an existing one is re-pinned only by the installer).
  *
  * `opts.warn: false` resolves silently (a caller that only needs the port again).
  * @param {Record<string, *>|null} config

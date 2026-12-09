@@ -4,6 +4,7 @@ import { fetchTeamSecretAggregates, isNoAccessError } from '../../../api';
 import type { Team } from '../../../../models/teams';
 import type { TeamSecretAggregateRow } from '../../../../models/secrets';
 import { useAuth } from '../../../context/AuthContext';
+import { canManageTeam } from '../../../tab-ids';
 import { SourceChip } from './SecretChips';
 import { ruleInfo } from './secret-rule-info';
 import { secretQueryKeys } from './secret-ui';
@@ -14,23 +15,27 @@ const numCls = 'py-1 pr-3 text-right tabular-nums';
 /**
  * Team view of secret findings (FR-14, wireframe `secret-audit-team-view.svg`), the team page's
  * Secrets tab (2026-12-08 secret-settings-layout; it used to sit on top of every repository's
- * Secrets tab inside a team). In a `transparent` team every current member sees aggregates
- * (rule, source, counts — no masks, paths, commands or session links) over the team's
- * repositories; the team owner also sees them per person. A `restricted` team shows nothing per
- * person.
+ * Secrets tab inside a team). The owner and managers see the aggregates (rule, source, counts —
+ * no masks, paths, commands or session links) over the team's repositories and the same
+ * aggregates per person, in both access modes (wireframe `secrets-tab-restricted.svg`, variant
+ * A). Other members of a `transparent` team see the aggregates only; other members of a
+ * `restricted` team (an ADLC trainer included) see a privacy note (variant B) — the route
+ * answers 404 to them.
  */
 export function TeamSecretAggregates({ team }: { team: Team }) {
   const { user } = useAuth();
   const transparent = team.accessMode === 'transparent';
   const isOwner = user != null && team.ownerId === user.id;
+  const canManage = canManageTeam(team, user?.id);
+  const canSeeAggregates = transparent || canManage;
 
   const query = useQuery({
     queryKey: secretQueryKeys.teamAggregates(team.id),
     queryFn: () => fetchTeamSecretAggregates(team.id),
-    enabled: transparent,
+    enabled: canSeeAggregates,
   });
 
-  if (!transparent) {
+  if (!canSeeAggregates) {
     return (
       <div
         className="flex items-start gap-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900 ring-1 ring-amber-100"
@@ -38,8 +43,9 @@ export function TeamSecretAggregates({ team }: { team: Team }) {
       >
         <Lock className="mt-0.5 size-3.5 shrink-0" />
         <span>
-          Secrets of other members are private in this team. Your own findings
-          are on each repository's Secrets tab.
+          This is a restricted team: team-wide secret findings are shown only to
+          the owner and managers. Your own findings are on each repository's
+          Secrets tab.
         </span>
       </div>
     );
@@ -71,8 +77,13 @@ export function TeamSecretAggregates({ team }: { team: Team }) {
         <Users className="size-4 text-muted-foreground" />
         <span className="font-medium">Team “{team.name}”</span>
         <span className="text-xs text-muted-foreground">
-          transparent team · {isOwner ? 'you own it' : 'you are a member'} · all
-          repositories of the team, current members only
+          {transparent ? 'transparent team' : 'restricted team'} ·{' '}
+          {isOwner
+            ? 'you own it'
+            : canManage
+              ? 'you are a manager'
+              : 'you are a member'}{' '}
+          · all repositories of the team, current members only
         </span>
       </div>
 
@@ -152,7 +163,7 @@ export function TeamSecretAggregates({ team }: { team: Team }) {
           data-testid="secrets-team-per-person"
         >
           <div className="text-xs font-medium">
-            Team owner only — the same aggregates per person
+            Owner and managers only — the same aggregates per person
           </div>
           <div className="overflow-x-auto">
             <table className="text-xs">

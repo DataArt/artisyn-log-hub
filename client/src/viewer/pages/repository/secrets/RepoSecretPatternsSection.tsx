@@ -213,7 +213,8 @@ export function RepoSecretPatternsSection({ repoId, teamId }: Props) {
                   ))}
                 </ul>
                 <p className="text-[11px] text-muted-foreground">
-                  Edited by the team owner in Team › Settings › Secret patterns.
+                  Edited by the team owner and managers in Team › Settings ›
+                  Secret patterns.
                 </p>
               </>
             )}

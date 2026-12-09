@@ -422,7 +422,7 @@ Convention for the text below: a "UI step" is what a person clicks by hand; an "
   - Step 4: the repository is in the team list, `sessionCount = 1`.
   - Step 5: the invitation is created (status pending on the Invitations tab), the repeat gives the error 409 "duplicate pending invitation".
   - Step 7: M1's bell shows the badge "1" (invitations sent by M1 themselves and other people's do not count), the panel has a row with the team name and the "Restricted" badge. OWNER has no badge (they are the author).
-  - Step 8: **Accept** opens the disclosure dialog listing who reads prompts (five restricted items: the owner reads everything; a trainer reads everything; a manager without text; the others see nothing; application administrators get no access through their admin role); the "Accept invitation" button is unavailable without the check box "I have read and understood who can see my prompts in this team"; after confirmation the request goes out with `acknowledgedAccessMode: 'restricted'`, the badge disappears, M1 appears in Members with labels.
+  - Step 8: **Accept** opens the disclosure dialog listing who reads prompts (five restricted items: the owner reads everything and sees secret-finding counts; managers (co-owners) can do everything the owner can; ADLC trainers (session readers) read everything, no analytics or secret findings; the others see nothing; application administrators get no access through their admin role — since 2026-12-09); the "Accept invitation" button is unavailable without the check box "I have read and understood who can see my prompts in this team"; after confirmation the request goes out with `acknowledgedAccessMode: 'restricted'`, the badge disappears, M1 appears in Members with labels.
   - Step 9: "Decline" does not open the consent dialog, M2 is not a member, the badge disappeared.
   - Step 10: after Decline M2 is not in Members; the invitation can be sent again (re-invite 201).
   - Step 11: the team and the repository are visible to M1; the "owner prompt" session is **not** visible to M1 (restricted, S-TEAM-02).
@@ -454,16 +454,16 @@ Convention for the text below: a "UI step" is what a person clicks by hand; an "
   - Steps 1-2: M1 sees **only their own** session `prompt-m1`; the team repository page keeps the Sessions tab and the notice "Restricted team — you see only your own sessions"; there are no Analytics and Reports tabs; a manual `?tab=analytics` falls back to Sessions; the "Restricted" badge on the team route.
   - Step 3: other people's logs/contexts/change-surface/change-surface/files = **403**; own ones 200; analytics and reports = **403**.
   - Step 4: OWNER sees all five sessions with `firstPrompt`, reads M2's raw logs (200), analytics is available, sees the prompts in `analytics/timeline`.
-  - Step 5: MG sees all five rows with statistics, but `firstPrompt = null` (in the UI "Prompt hidden"), analytics 200, raw logs of someone else's session **403** (the conversation is never given to a manager).
+  - Step 5: MG (manager = co-owner since 2026-12-09) sees exactly what OWNER sees: all five rows with `firstPrompt`, analytics 200, raw logs of someone else's session 200. Before 2026-12-09 a manager got `firstPrompt = null` and 403 on raw logs (`team-no-prompts`, removed).
   - Step 6: TR sees all five with prompts, reads raw logs (200), analytics and reports **403**.
   - Step 7: TM: analytics 200, prompts visible, raw logs 200.
   - Step 8: X sees only their own (zero in the team) and analytics 403.
   - Step 9: the trainer role granted after the upload immediately gives access to the already existing sessions (retroactively).
   - Step 10: without `teamId` everyone sees only their own sessions, analytics is available.
-  - Step 11: the badge tooltip names the owner and the trainers, does not name the managers and members (text "Analytics and reports: owner and managers only").
+  - Step 11: the badge tooltip reads "Analytics and reports: owner and managers only".
   - Step 12: the team is absent from the admin's `GET /teams`; every read is **403** without prompt text; invite, remove member and unlink are **403** and change nothing (the admin role grants no data access — 2026-10-21-private-repo-visibility).
   - Step 13: no "Teams as Admin", "View as Admin" or "Viewing as Admin"; the team page shows no member.
-  - Step 14: the admin sees exactly what a plain member sees — only their own rows (none), other members' logs and analytics 403; `disclosureAcknowledgedAt` is `null` on every member row (only the team owner sees it).
+  - Step 14: the admin sees exactly what a plain member sees — only their own rows (none), other members' logs and analytics 403; `disclosureAcknowledgedAt` is `null` on every member row (only the team owner and managers see it).
 - **Replaces:** `server/test/team-access-mode.e2e-spec.ts` (46 → ≈ 32: AC-1/2/4/5/6/7/8/9/9a/9b/19 and the general list), the restricted group of `client/.../components/repository-view.test.tsx` (≈ 15 of 52), `access-mode-badge.test.tsx` (13).
 - **What we lose:** `AC-2` itself (writing a team row directly into the DB gives `restricted` by the column DEFAULT) and each analytics route separately (the old tests checked 403 on all ~20 routes; the scenario takes 4 representatives). I suggest one parameterised "guard test" over the route list (owner's decision G-21), or accepting the loss of route coverage: every route goes through the single `resolveTeamScope`.
 
@@ -538,8 +538,8 @@ Convention for the text below: a "UI step" is what a person clicks by hand; an "
   9. UI (M1): "Delete team", confirm.
   10. UI+API: `GET /teams/<id>`, everyone's team list, the left menu, the team repository.
 - **Checks:**
-  - Step 1: the role toggles are visible only to the owner; after `ADLC trainer` M2 is labelled in Members with "Can invite", "Manager", "ADLC trainer" as they are granted.
-  - Step 2: **only the owner** grants roles: M2 and ADMIN (even the app admin) get 403 (AC-10); an empty body 400.
+  - Step 1: the role toggles are visible only to the owner and managers (the owner's own row is read-only to a manager); after `ADLC trainer` M2 is labelled in Members with "Can invite", "Manager", "ADLC trainer" as they are granted.
+  - Step 2: **only the owner and managers** grant roles (since 2026-12-09): M2, a manager after step 1, gets 200 on M3; a plain member and ADMIN (even the app admin) get 403 (AC-10); a manager targeting the owner's row gets 403; an empty body 400.
   - Step 3: the delegated invitation is 201.
   - Step 4: after a member is removed, their **pending invitations** are cleared too (re-inviting the same e-mail works).
   - Step 5: a member leaves (200), the owner gets 400 through `POST /leave`.
@@ -568,7 +568,7 @@ Convention for the text below: a "UI step" is what a person clicks by hand; an "
   - Step 4: the team repository has a team file-category configuration (`GET .../settings` returns the default categories; it is created when the repository is added).
   - Step 6: "Unlink" removes the repository from the team, **the sessions remain** ("Session data is preserved and the repo can be re-added"), the owner's `shared` repository is in place; "Remove" for `empty` deletes the row permanently ("It has no uploaded sessions and will be permanently deleted").
   - Step 7: `shared` is still in team B (a shared URL is not lost when removed from A), the owner sees both sessions.
-  - Step 8: 403 (only the team owner adds).
+  - Step 8: 403 for a plain member (only the team owner and managers add).
 - **Replaces:** `server/test/team-repositories.e2e-spec.ts` (10), `server/test/team-repo-config.e2e-spec.ts` (1, which checked through the DB rather than the API).
 - **What we lose:** the "Remove" versus "Unlink" mechanism as two different HTTP routes is checked indirectly (through two buttons). We lose the direct check of the `team_repositories` record.
 
