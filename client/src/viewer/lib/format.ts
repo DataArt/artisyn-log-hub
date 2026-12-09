@@ -130,8 +130,13 @@ export function formatToolBadgeLabel(name: string, count: number): string {
 
 export function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(1024));
+  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB'];
+  // Clamp: an elastic filesystem (AWS EFS) reports an 8 EiB total, and anything past the last unit
+  // must still print a unit rather than `undefined`.
+  const i = Math.min(
+    units.length - 1,
+    Math.max(0, Math.floor(Math.log(bytes) / Math.log(1024))),
+  );
   const value = bytes / Math.pow(1024, i);
   return `${value % 1 === 0 ? value : value.toFixed(1)} ${units[i]}`;
 }

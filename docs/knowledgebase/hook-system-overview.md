@@ -365,7 +365,8 @@ Details and their server contract: `hook/HOW_HOOK_WORKS.md` § "Upload mechanics
   **uncompressed** size; small files take the single-request path with no chunk params (old-server
   compatible).
 - Gzip is on by default, skipped for loopback servers and when it is not smaller. A peer that
-  rejects gzip (`415`, or a `400` that matches none of the server's validation messages) flips a
+  rejects gzip (`415`, a `400` that matches none of the server's validation messages, or a
+  non-JSON `403` — a WAF in front of the server blocking the binary body) flips a
   process-wide `gzipUnsupported` flag — `upload-logs.js`'s one deliberate piece of module-level
   state, because it records a capability of the *peer*. So the server must keep size errors as
   `413` and gzip errors as `400 Malformed gzip request body`.
