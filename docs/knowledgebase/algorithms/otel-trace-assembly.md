@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "OTEL trace assembly: turns, turn header, time split, turn order"
 description: "The session OTEL tab shows each turn of a session as a waterfall of trace spans with a header (start, duration, cost, hidden cost, LLM calls, depth, spans, waiting, output tokens), a \"Time\" bar that splits the turn into waiting / model / tool / other, and a navigator that orders turns."
 tags: [algorithm]
-generated: { by: "human:denistsyplakov", at: "2026-11-03T17:31:26+04:00" }
+generated: { by: "claude-opus-5-5", at: "2026-12-09T18:00:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -22,7 +22,8 @@ flat span rows into turns the user can read while the session is still running.
 ## Code
 
 - Implementation: `client/src/viewer/pages/repository/session-log/otel/otel-trace-assembly.ts`
-  — `assembleOtelTraces`, `splitOtelTurnTime`, `orderOtelTurns`, `unionIntervalsMs`.
+  — `assembleOtelTraces`, `otelTurnStartsFromLog`, `splitOtelTurnTime`, `orderOtelTurns`,
+  `unionIntervalsMs`. `SessionOtelTab.tsx` feeds it the session's main transcript lines.
 - Twins: none. The server stores the spans and their rollups (`otel_spans`); the assembly is
   client-only.
 - Test: `client/src/viewer/pages/repository/session-log/otel/otel-trace-assembly.algo.test.ts`.
@@ -35,12 +36,15 @@ null), name, start, end (null = still open), own cost and rollup in micro-USD, r
 whether its call is hidden. Name shorthands: `interaction`, `llm`, `tool`, `blocked`, `exec` for
 `claude_code.interaction`, `claude_code.llm_request`, `claude_code.tool`,
 `claude_code.tool.blocked_on_user` and `claude_code.tool.execution`. `rollup` defaults to
-`cost`. A call is `{ req, out }` (request id, output tokens).
+`cost`; `attrs` are the span attributes (default `{}`). A call is `{ req, out }` (request id,
+output tokens). An optional `log` holds transcript lines `{ s, content, isMeta?, isSidechain?,
+origin? }` (a `user` line stamped `s` seconds from `T0`), read by `otelTurnStartsFromLog`.
 
 `input.kind`:
 - `assemble` → `{ turns }`. Each turn is `{ traceId, inProgress, standaloneOnly, tree, header }`.
   `tree` writes the turn's root rows separated by `|`; a row is its key followed by its
-  children in `[ … ]`, comma-separated; `*` marks an attached standalone row and `?` an orphan.
+  children in `[ … ]`, comma-separated; `*` marks an attached standalone row, `?` an orphan
+  and `~` a continuation row (rule 8).
   The header uses `startS` / `endS` (seconds from `T0`) instead of absolute milliseconds; only
   the listed fields are compared.
 - `split` → the `splitOtelTurnTime` of turn number `turn` (0-based, in assembly order).
@@ -70,15 +74,31 @@ whether its call is hidden. Name shorthands: `interaction`, `llm`, `tool`, `bloc
    - `hiddenCostUsdMicros`: own cost of the `llm` spans whose call is hidden;
    - `llmCalls`: `llm` spans; `spans`: real spans (the provisional row is not one); `depth`:
      the deepest node, root rows at 0;
-   - `waitingMs`: the union of the closed `blocked` intervals, clipped to the turn;
+   - `waitingMs`: the union of the closed **person-decided** `blocked` intervals, clipped to the
+     turn. A `blocked` span whose `source` attribute is `config` (allow rules, a permission mode
+     such as bypass) or `hook` was decided without asking anyone and is no wait; any other
+     source, or no `source` at all (older Claude Code, attributes masked for the caller), counts;
    - `outputTokens`: sum of `out` of the calls whose `req` matches an `llm` span's request id.
 6. **Time split** (`splitOtelTurnTime`, FR-31). Over every closed span of the turn (standalone
-   rows included), clipped to the turn: `W` = `blocked` intervals, `M` = `llm`, `T` = `exec`.
+   rows included), clipped to the turn: `W` = person-decided `blocked` intervals (as in rule 5),
+   `M` = `llm`, `T` = `exec`.
    `waiting = |W|`, `model = |W ∪ M| − |W|`, `tool = |W ∪ M ∪ T| − |W ∪ M|`,
    `other = max(0, duration − |W ∪ M ∪ T|)`. Each instant counts once, in the priority waiting →
    model → tool.
 7. **Turn order** (`orderOtelTurns`, FR-30): `start` ascending; `cost` by `costUsdMicros`
    descending; `slowest` by `durationMs` descending; ties by start, then trace id.
+8. **Continuation merge** (`otelTurnStartsFromLog`, after rule 4). When a background task or
+   workflow finishes, Claude Code wakes the main thread with a `<task-notification>` user line
+   and opens a new `interaction` for it, though the user typed nothing. The transcript gives the
+   main-thread turn starts: user lines that are not `isSidechain`, not `isMeta` and not only tool
+   results; a start is **automatic** when its string content starts with `<task-notification>`
+   (after leading whitespace) or its `origin.kind` is `task-notification`. Going through the
+   turns in start order, a turn (not `standaloneOnly`) is started by the latest turn start at or
+   before its start + 2 s (`OTEL_TURN_START_TOLERANCE_MS`). If that start is automatic and an
+   earlier interaction turn exists, the turn merges into it: its rows are appended (its own root
+   rows marked `continuation`, `~` in the tree), `inProgress` is ORed and the header (rule 5) is
+   rebuilt over all rows. Without transcript lines nothing merges. This matches the Log tab and
+   work time (`work-time.md`, WT-16), where a `<task-notification>` is not a prompt either.
 
 ## Edge cases
 
@@ -89,10 +109,17 @@ whether its call is hidden. Name shorthands: `interaction`, `llm`, `tool`, `bloc
 - Time split with an overlapping sub-agent LLM call and a main-thread tool (AC-24): TA-07;
   running turn with an open span: TA-08; waiting inside a tool execution: TA-09.
 - Turn order with a cost tie: TA-10, TA-11, TA-12.
+- A turn a `<task-notification>` started merges into the prompt's turn, and a config-decided
+  `blocked` span is no wait (the reported case: one prompt with a background workflow): TA-13.
+- Waiting by decision source — config, hook, person, none: TA-14.
+- A real prompt keeps its own turn; the notification merges into the turn right before it, not
+  the first one; the 2 s tolerance: TA-15.
+- First turn has nothing to merge into; sub-agent and meta notification lines are no turn starts;
+  a notification beyond the tolerance: TA-16.
 
 ## Examples
 
-Rows (12): [`docs/algorithm-examples/otel-trace-assembly.json`](../../algorithm-examples/otel-trace-assembly.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (16): [`docs/algorithm-examples/otel-trace-assembly.json`](../../algorithm-examples/otel-trace-assembly.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 
@@ -103,6 +130,11 @@ Rows (12): [`docs/algorithm-examples/otel-trace-assembly.json`](../../algorithm-
 - "Waiting inside a tool also counted as tool time" -> TA-09.
 - "Open spans counted in the split up to now" -> TA-08.
 - "Cost ties broken by trace id first" -> TA-11.
+- "Notification turn kept as a turn of its own" -> TA-13, TA-15.
+- "Every `blocked` span counted as waiting" -> TA-13, TA-14.
+- "A span without `source` dropped from waiting" -> TA-14.
+- "Notification merged into the first turn instead of the previous one" -> TA-15.
+- "Sub-agent / meta lines taken as turn starts" or "no tolerance window" -> TA-16, TA-15.
 
 ## Where the result is visible
 

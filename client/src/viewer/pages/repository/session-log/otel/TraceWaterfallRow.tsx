@@ -130,6 +130,15 @@ function TraceWaterfallRowImpl({
             )}
           </span>
         )}
+        {node.continuation && (
+          <span
+            className="shrink-0 rounded bg-sky-50 px-1 text-[10px] text-sky-700"
+            title="Claude Code resumed this turn on its own when a background task or workflow finished (<task-notification>); it is not a new prompt"
+            data-testid="otel-waterfall-continuation"
+          >
+            resumed · background task finished
+          </span>
+        )}
         {span?.agentId && (
           <span className="shrink-0 rounded bg-violet-50 px-1 text-[10px] text-violet-700">
             agent {shortAgentId(span.agentId)}

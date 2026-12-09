@@ -12,9 +12,13 @@
  *    `standalone` (e.g. `prompt_suggestion`). It is attached, as a separate root row, to the
  *    interaction turn whose `[start, end]` contains its start, else to the latest turn that
  *    started before it; with neither it is a turn of its own.
- * 4. Each turn gets a header: start, duration, cost, hidden cost, LLM calls, depth, spans,
- *    waiting (the union of its `blocked_on_user` intervals) and output tokens. The interaction
- *    rollup (`costUsdMicros`) excludes attached standalone rows; they are summed apart.
+ * 4. A turn that the transcript shows was started by a `<task-notification>` (Claude Code woke
+ *    the main thread because a background task or workflow finished) is not a new prompt: it is
+ *    merged into the turn before it, and its own root rows are marked `continuation`.
+ * 5. Each turn gets a header: start, duration, cost, hidden cost, LLM calls, depth, spans,
+ *    waiting (the union of the `blocked_on_user` intervals a person decided — a decision made by
+ *    the permission config or a hook is no wait) and output tokens. The interaction rollup
+ *    (`costUsdMicros`) excludes attached standalone rows; they are summed apart.
  *
  * Turns come out ordered by start (ties by trace id); children by start (ties by span id).
  *
@@ -45,6 +49,11 @@ export interface OtelTraceNode {
   orphan: boolean;
   /** A standalone `llm_request` row attached to this turn (DD-12 step 3). */
   standalone: boolean;
+  /**
+   * A root row of a trace that a `<task-notification>` started, merged into the turn before it
+   * (the main thread resumed after a background task finished; not a prompt of its own).
+   */
+  continuation: boolean;
   startMs: number;
   /** The span end; for the provisional row the latest end below it. Null while open. */
   endMs: number | null;
@@ -70,7 +79,7 @@ export interface OtelTurnHeader {
   /** Deepest row depth (root rows are depth 0). */
   depth: number;
   spans: number;
-  /** Union of the turn's `blocked_on_user` intervals, clipped to the turn. */
+  /** Union of the turn's person-decided `blocked_on_user` intervals, clipped to the turn. */
   waitingMs: number;
   /** Output tokens of the calls matched to the turn's `llm_request` spans by `requestId`. */
   outputTokens: number;
@@ -87,6 +96,92 @@ export interface OtelTurn {
   /** Root rows: the interaction (or provisional) row first, then attached standalone rows. */
   rows: OtelTraceNode[];
   header: OtelTurnHeader;
+}
+
+/**
+ * A main-thread turn start read from the session transcript: a prompt (`automatic: false`) or a
+ * `<task-notification>` Claude Code sent itself when a background task finished (`true`).
+ */
+export interface OtelTurnStart {
+  atMs: number;
+  automatic: boolean;
+}
+
+/**
+ * How far after a turn's first span the transcript line that started it may be stamped (the
+ * interaction span and the transcript line are written by the same process, milliseconds apart).
+ */
+export const OTEL_TURN_START_TOLERANCE_MS = 2000;
+
+/**
+ * `blocked_on_user` decision sources that are not a person: the permission config (allow rules,
+ * a permission mode) or a hook decided without asking.
+ */
+const MACHINE_DECISION_SOURCES: ReadonlySet<string> = new Set([
+  'config',
+  'hook',
+]);
+
+/**
+ * A `blocked_on_user` span a person decided. A span whose `source` attribute is missing (an older
+ * Claude Code, or attributes masked for the caller) still counts, as before.
+ */
+function isUserWait(span: OtelSpanRow): boolean {
+  if (span.name !== OTEL_SPAN_BLOCKED_ON_USER) return false;
+  const source = span.attributes?.source;
+  return !(typeof source === 'string' && MACHINE_DECISION_SOURCES.has(source));
+}
+
+/**
+ * The main-thread turn starts of a transcript (claude log lines): user lines that are not
+ * sub-agent (`isSidechain`), not meta and not only tool results. A line is automatic when its
+ * string content starts with `<task-notification>` (after leading whitespace) or its
+ * `origin.kind` is `task-notification`. Lines without a parseable timestamp are skipped.
+ */
+export function otelTurnStartsFromLog(
+  lines: readonly Record<string, unknown>[],
+): OtelTurnStart[] {
+  const out: OtelTurnStart[] = [];
+  for (const line of lines) {
+    if (line.type !== 'user') continue;
+    if (line.isSidechain === true || line.isMeta === true) continue;
+    const atMs =
+      typeof line.timestamp === 'string' ? Date.parse(line.timestamp) : NaN;
+    if (Number.isNaN(atMs)) continue;
+    const origin = line.origin as { kind?: unknown } | undefined;
+    const message = line.message as { content?: unknown } | undefined;
+    const content = message?.content;
+    const notification =
+      origin?.kind === 'task-notification' ||
+      (typeof content === 'string' &&
+        content.trimStart().startsWith('<task-notification>'));
+    if (notification) {
+      out.push({ atMs, automatic: true });
+      continue;
+    }
+    const isPrompt =
+      typeof content === 'string'
+        ? content.trim().length > 0
+        : Array.isArray(content) &&
+          content.some(
+            (b) => (b as { type?: unknown } | null)?.type === 'text',
+          );
+    if (isPrompt) out.push({ atMs, automatic: false });
+  }
+  return out.sort((a, b) => a.atMs - b.atMs);
+}
+
+/** The latest turn start at or before `startMs + tolerance`, or null. */
+function startedBy(
+  starts: readonly OtelTurnStart[],
+  startMs: number,
+): OtelTurnStart | null {
+  let found: OtelTurnStart | null = null;
+  for (const s of starts) {
+    if (s.atMs > startMs + OTEL_TURN_START_TOLERANCE_MS) break;
+    found = s;
+  }
+  return found;
 }
 
 /** Merges intervals and returns their total length; empty or reversed intervals count 0. */
@@ -138,6 +233,7 @@ function spanNode(span: OtelSpanRow): OtelTraceNode {
     children: [],
     orphan: false,
     standalone: false,
+    continuation: false,
     startMs: ms(span.startTime) ?? 0,
     endMs: ms(span.endTime),
     costUsdMicros: own,
@@ -213,6 +309,7 @@ function assembleTrace(traceId: string, spans: OtelSpanRow[]): AssembledTrace {
       children: orphans,
       orphan: false,
       standalone: false,
+      continuation: false,
       startMs: Math.min(...orphans.map((o) => o.startMs)),
       endMs: null,
       costUsdMicros: null,
@@ -274,7 +371,7 @@ function buildHeader(
           outputTokens += outputByRequest.get(span.requestId) ?? 0;
         }
       }
-      if (span.name === OTEL_SPAN_BLOCKED_ON_USER && n.endMs !== null) {
+      if (isUserWait(span) && n.endMs !== null) {
         waiting.push([n.startMs, n.endMs]);
       }
     }
@@ -319,9 +416,47 @@ function attachTarget(
   return containing ?? latestBefore;
 }
 
+/**
+ * Merges each interaction turn the transcript shows was started by a `<task-notification>` into
+ * the interaction turn before it (`turns` ordered by start). A turn-only-standalone turn is never
+ * merged and never a merge target.
+ */
+function mergeContinuations(
+  turns: OtelTurn[],
+  starts: readonly OtelTurnStart[],
+  outputByRequest: Map<string, number>,
+): OtelTurn[] {
+  if (starts.length === 0) return turns;
+  const out: OtelTurn[] = [];
+  let target: OtelTurn | null = null;
+  for (const turn of turns) {
+    if (turn.standaloneOnly) {
+      out.push(turn);
+      continue;
+    }
+    const start = startedBy(starts, turn.header.startMs);
+    if (target !== null && start?.automatic === true) {
+      for (const r of turn.rows) if (!r.standalone) r.continuation = true;
+      target.rows = [...target.rows, ...turn.rows];
+      target.inProgress = target.inProgress || turn.inProgress;
+      target.header = buildHeader(target.rows, outputByRequest);
+      continue;
+    }
+    out.push(turn);
+    target = turn;
+  }
+  return out;
+}
+
+/**
+ * Assembles the session's spans into turns (see the file comment). `turnStarts` are the
+ * main-thread turn starts of the transcript (`otelTurnStartsFromLog`); without them no turn is
+ * merged.
+ */
 export function assembleOtelTraces(
   spans: readonly OtelSpanRow[],
   calls: readonly OtelCallRow[],
+  turnStarts: readonly OtelTurnStart[] = [],
 ): OtelTurn[] {
   const byTrace = new Map<string, OtelSpanRow[]>();
   for (const s of spans) {
@@ -385,7 +520,7 @@ export function assembleOtelTraces(
       a.header.startMs - b.header.startMs ||
       (a.traceId < b.traceId ? -1 : a.traceId > b.traceId ? 1 : 0),
   );
-  return turns;
+  return mergeContinuations(turns, turnStarts, outputByRequest);
 }
 
 // --- Turn time split (FR-31) and turn order (FR-30) ------------------------------------------
@@ -424,7 +559,7 @@ export function splitOtelTurnTime(turn: OtelTurn): OtelTurnTimeSplit {
         Math.max(n.startMs, startMs),
         Math.min(n.endMs, endMs),
       ];
-      if (n.span.name === OTEL_SPAN_BLOCKED_ON_USER) waiting.push(iv);
+      if (isUserWait(n.span)) waiting.push(iv);
       else if (n.span.name === OTEL_SPAN_LLM_REQUEST) model.push(iv);
       else if (n.span.name === OTEL_SPAN_TOOL_EXECUTION) tool.push(iv);
     }

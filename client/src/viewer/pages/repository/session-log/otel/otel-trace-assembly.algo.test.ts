@@ -12,6 +12,7 @@ import type {
 import {
   assembleOtelTraces,
   orderOtelTurns,
+  otelTurnStartsFromLog,
   splitOtelTurnTime,
   type OtelTraceNode,
   type OtelTurn,
@@ -36,6 +37,18 @@ interface SpanSpec {
   rollup?: number;
   req?: string;
   hidden?: boolean;
+  /** Span attributes (e.g. `{ source: "config" }` on a `blocked` span). */
+  attrs?: Record<string, unknown>;
+}
+
+/** A compact transcript line: `s` seconds from T0, the rest as in the claude log. */
+interface LogSpec {
+  s: number;
+  type?: string;
+  content: unknown;
+  isMeta?: boolean;
+  isSidechain?: boolean;
+  origin?: { kind: string };
 }
 
 type AssemblyInput =
@@ -43,12 +56,14 @@ type AssemblyInput =
       kind: 'assemble';
       spans: SpanSpec[];
       calls: { req: string; out: number }[];
+      log?: LogSpec[];
     }
   | {
       kind: 'split';
       turn: number;
       spans: SpanSpec[];
       calls: { req: string; out: number }[];
+      log?: LogSpec[];
     }
   | { kind: 'order'; order: OtelTurnOrder; spans: SpanSpec[] };
 
@@ -81,8 +96,19 @@ function toSpan(s: SpanSpec): OtelSpanRow {
     rollupCostUsdMicros: rollup === undefined ? null : String(rollup),
     hidden: s.hidden ?? null,
     confirmed: true,
-    attributes: {},
+    attributes: s.attrs ?? {},
     changeKind: 'new',
+  };
+}
+
+function toLogLine(l: LogSpec): Record<string, unknown> {
+  const { s, type, ...rest } = l;
+  const { content, ...flags } = rest;
+  return {
+    ...flags,
+    type: type ?? 'user',
+    timestamp: at(s),
+    message: { role: 'user', content },
   };
 }
 
@@ -107,9 +133,12 @@ function toCall(c: { req: string; out: number }): OtelCallRow {
   };
 }
 
-/** The doc's `tree` notation of one row: key, `*` standalone, `?` orphan, `[children]`. */
+/**
+ * The doc's `tree` notation of one row: key, `*` standalone, `?` orphan, `~` continuation,
+ * `[children]`.
+ */
 function treeOf(node: OtelTraceNode): string {
-  const mark = `${node.standalone ? '*' : ''}${node.orphan ? '?' : ''}`;
+  const mark = `${node.standalone ? '*' : ''}${node.orphan ? '?' : ''}${node.continuation ? '~' : ''}`;
   const children = node.children.length
     ? `[${node.children.map(treeOf).join(',')}]`
     : '';
@@ -138,7 +167,11 @@ it.each(
 )('$id', ({ input, expected }) => {
   const spans = input.spans.map(toSpan);
   const calls = input.kind === 'order' ? [] : input.calls.map(toCall);
-  const turns = assembleOtelTraces(spans, calls);
+  const starts =
+    input.kind === 'order'
+      ? []
+      : otelTurnStartsFromLog((input.log ?? []).map(toLogLine));
+  const turns = assembleOtelTraces(spans, calls, starts);
   switch (input.kind) {
     case 'assemble':
       expect({ turns: turns.map(project) }).toMatchObject(expected);

@@ -268,6 +268,7 @@ export function SessionTabContent({
         repoId={repoId}
         sessionId={selectedSession.sessionId}
         teamId={teamId}
+        mainLogs={mainLogs}
       />
     </Suspense>
   ) : sessionTab === 'session-map' ? (
