@@ -321,9 +321,16 @@ function isGzipUnsupported() {
  * and latch the process-level flag when it does.
  *
  * Deliberately narrow: only a request we actually sent compressed can be an encoding rejection, and
- * only `415` (the unambiguous answer) or a `400` that is *not* one of the controller's own
- * parameter-validation complaints. `413` is excluded on purpose — that means the body was too big,
- * which compression helps with rather than causes; `401`/`403`/`404`/`429` never match either.
+ * only `415` (the unambiguous answer), a `400` that is *not* one of the controller's own
+ * parameter-validation complaints, or a `403` whose body is not the server's JSON. `413` is
+ * excluded on purpose — that means the body was too big, which compression helps with rather than
+ * causes; `401`/`404`/`429` never match either.
+ *
+ * The `403` case is a web application firewall in front of the server (e.g. AWS WAF's managed
+ * rules on an ALB): it inspects the raw body, and a gzipped body is binary, so a few percent of
+ * them happen to match a signature and get the edge's HTML `403 Forbidden` page. The same data sent
+ * plain passes. Log Hub's own `403` is always a JSON body, so a non-JSON `403` to a gzipped body is
+ * the edge, never the server, and resending plain is safe.
  *
  * @param {{success?: boolean, statusCode?: number|null, snippet?: string, sentEncoding?: string|null}} result
  * @returns {boolean}
@@ -331,12 +338,14 @@ function isGzipUnsupported() {
 function isEncodingRejection(result) {
   if (!result || result.sentEncoding !== 'gzip') return false;
   const statusCode = result.statusCode;
+  const snippet = typeof result.snippet === 'string' ? result.snippet : '';
   let rejected = false;
   if (statusCode === 415) {
     rejected = true;
   } else if (statusCode === 400) {
-    const snippet = typeof result.snippet === 'string' ? result.snippet : '';
     rejected = !V2_VALIDATION_MESSAGES.some((m) => snippet.includes(m));
+  } else if (statusCode === 403) {
+    rejected = !snippet.trimStart().startsWith('{');
   }
   if (rejected) gzipUnsupported = true;
   return rejected;
