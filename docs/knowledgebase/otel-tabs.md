@@ -8,7 +8,7 @@ tags:
   - session-view
   - reports
   - teams
-generated: { by: "claude-code", at: "2026-11-25T15:45:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-09T12:00:00+04:00" }
 ---
 
 # OTEL Tabs
@@ -125,13 +125,19 @@ provisional again. **At rest** (no provisional call left) the hidden set equals 
 `cost_usd` sums, never the Log Hub price.
 
 **Reclassification is queued, not inline.** Transcript ingest only inserts the root into
-`otel_reclass_queue` (`enqueueOtelReclass`, `ON CONFLICT DO NOTHING`, no other lock) after each
-`replaceSessionRequestIds` (`logs.service.ts` ×2, `repositories.service.ts`). The projection
+`otel_reclass_queue` (`enqueueOtelReclass`, no other lock) after each
+`replaceSessionRequestIds` (`logs.service.ts` ×2, `repositories.service.ts`), with `otel_seq` =
+the root's state `seq` at that moment (0 without OTEL data; a second enqueue keeps the larger
+value, a `NULL` row stays `NULL`). The projection
 tick claims one row per transaction (`DELETE … WHERE session_id = (SELECT … FOR UPDATE SKIP
 LOCKED) RETURNING`), resolves the root, takes the state lock **without** creating a row (no state
 row = no OTEL data → just commit the dequeue), recomputes `structure` / `provisional` in TS,
-updates changed rows (`reclass`), rebuilds the buckets, and sets `transcript_seq = seq` and
-`has_provisional`. Each tick also enqueues idle roots that are still provisional
+updates changed rows (`reclass`), rebuilds the buckets, and sets `transcript_seq` and
+`has_provisional`. The new `transcript_seq` is `reclassCoveredSeq` (algorithms/otel-facts.md
+rule 2a): the queued `otel_seq`, never backwards, never past `seq` — so realtime data that lands
+between the transcript commit and the tick stays provisional instead of being taken as seen by
+that transcript. Each tick also enqueues idle roots that are still provisional (with
+`otel_seq` `NULL`: everything written so far is covered)
 (`GREATEST(rt_last_at, chunk_last_at) < now() − OTEL_SESSION_ENDED_MS` and the tree has request
 ids), so backfilled history never stays provisional.
 

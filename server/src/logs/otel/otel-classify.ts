@@ -67,6 +67,25 @@ export function isOtelCallProvisional(
   return transcriptSeq === null || firstSeq > transcriptSeq;
 }
 
+/**
+ * The `transcript_seq` a reclassification leaves behind: the last OTEL seq the transcript that
+ * queued it covers. `queuedSeq` is the root's `seq` when the transcript was processed
+ * (`otel_reclass_queue.otel_seq`): OTEL data written after it (the next turn's realtime batches,
+ * a chunk projected later) is newer than that transcript and stays provisional. `null` (an idle
+ * root being finalised, or a row queued by an older server) covers everything written so far,
+ * `stateSeq`. Never moves an earlier `transcriptSeq` back and never passes `stateSeq`.
+ */
+export function reclassCoveredSeq(
+  queuedSeq: number | null,
+  transcriptSeq: number | null,
+  stateSeq: number,
+): number {
+  if (queuedSeq === null) return stateSeq;
+  const covered =
+    transcriptSeq === null ? queuedSeq : Math.max(transcriptSeq, queuedSeq);
+  return Math.min(covered, stateSeq);
+}
+
 /** Width of an `otel_cost_buckets` bucket. */
 export const OTEL_BUCKET_MS = 5 * 60_000;
 
