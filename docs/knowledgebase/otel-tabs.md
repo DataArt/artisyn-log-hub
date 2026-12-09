@@ -193,9 +193,10 @@ ids), so backfilled history never stays provisional.
   scope, then `DISTINCT` roots — totals, KPIs, buckets, people and flows count a session once;
   only the `repositories` rows count it per repository. 403 for non-members and when
   `analyticsAllowed` is false.
-- Masking (DD-22): for a `team-no-prompts` caller viewing another member's session, span
-  `attributes` are dropped (`attributesMasked: true`) and `firstPrompt` is masked
-  (`maskFirstPrompt`).
+- Masking (DD-22) is gone since 2026-12-09: the `team-no-prompts` scope it served was removed
+  (a manager now sees prompts like the owner), so span `attributes`, `firstPrompt` and members'
+  e-mails are never masked. `status.attributesMasked` stays on the wire, always `false`, for
+  older clients.
 
 ## Realtime states (DD-14, DD-15)
 
@@ -470,9 +471,9 @@ linked to T and the log owner passes T's filter; a root in two repos of a team s
 nodes but counts once in the team. **No team** = roots linked to a repository the caller owns whose
 URL is linked to none of the caller's teams. Roots with no `log_repositories` link are not placed.
 One SQL statement places everything (per-team filters passed as a `scope_teams` VALUES CTE, plus
-its own multi-team `live_team_repo_ids` CTE). `team-no-prompts` masking of another member's session:
-`firstPrompt` via `maskFirstPrompt` (before the tree, so labels are masked too), `topTools` and
-tool-span event labels `null`, `attributesMasked: true`; counts and costs stay unmasked.
+its own multi-team `live_team_repo_ids` CTE). No root is masked for any caller since 2026-12-09
+(the `team-no-prompts` scope was removed): `firstPrompt`, `topTools` and tool-span event labels are
+always returned and `attributesMasked` is always `false` (kept for older clients).
 
 **Recently ended (2026-11-05 follow-up).** The live route's candidates also include every root whose
 last activity is within `OTEL_LIVE_RECENT_MS` (2 h = the chart window) as `live: false`, and an
@@ -582,9 +583,8 @@ replace); the details-panel key is local state. Files: `client/src/viewer/live/`
   - `view.editsByTool: { start, tool, count }[]` (`loadOtelLiveEditsByTool`) — `claude_code.tool`
     spans in `otel_spans` with `tool_name` in `OTEL_LIVE_EDIT_TOOLS` (Edit, MultiEdit, Write,
     NotebookEdit; no other name is ever returned), per 5-min bucket, filtered to the agent on an
-    agent node. **DD-11:** a root masked for the caller under any of its placements (another
-    member's session in a `team-no-prompts` team, even when also visible through a transparent
-    team) is left out at every node level (`maskedRootIds`), so a masked session / agent gets `[]`.
+    agent node. (DD-11's exclusion of masked roots went away with the `team-no-prompts` scope on
+    2026-12-09: every visible root counts.)
 - **KPI row** (`LiveKpiTiles`, non-agent nodes; client-only, `live-kpi-data.ts`): **Active users**
   (`liveActiveUsers`, DISTINCT owners of the session roots under the node; not on session nodes),
   **Cache hit %** (`OtelCacheRatioTile` over node totals), **Active hours** (`liveActiveHoursMs` =

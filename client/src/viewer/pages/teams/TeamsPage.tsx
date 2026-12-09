@@ -20,7 +20,11 @@ function TeamCard({
 }) {
   const navigate = useNavigate();
   const isOwner = team.ownerId === userId;
-  const roleLabel = isOwner ? 'Owner' : 'Member';
+  const roleLabel = isOwner
+    ? 'Owner'
+    : team.myIsManager
+      ? 'Manager (co-owner)'
+      : 'Member';
 
   return (
     <li

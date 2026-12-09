@@ -33,7 +33,9 @@ Background and the report layout: `docs/knowledgebase/test/big-prod-e2e-test.md`
   with `ARTISYN_PROJECT_ROOT`); every session starts at the project root (a subdirectory cwd is
   out of scope for now), and L1 (a session recorded by the previous-release hook).
 - **Visibility rows:** V1–V7 (personal and team lists) and V8 (admin sees no repo; another
-  user's session URL — the first of S1/S5/S6/S3 its owner can open — returns 403 with no session data).
+  user's session URL — the first of S1/S5/S6/S3 its owner can open — returns 403 with no session data)
+  and V9 (U3, the manager of T-restricted — a co-owner since 2026-12-09 — sees the owner's sessions
+  with their prompts).
 - **Run dir** (`<git-root>/../log_hub_big_test-<stamp>/`, never inside the repo): `_log_hub/`
   (stand), `_claude-config/`, `_state/`, `_verify/`, `_report/`, the five fixture repos plus
   `legacy-hook/`, `ts-webapp-wt/` (S11's linked worktree), `_prev-src/` and `_prev-hook/` (the

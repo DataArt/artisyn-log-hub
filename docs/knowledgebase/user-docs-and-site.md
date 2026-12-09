@@ -7,7 +7,7 @@ tags:
   - client
   - build
   - site
-generated: { by: "claude-code", at: "2026-12-08T20:00:00+03:00" }
+generated: { by: "claude-code", at: "2026-12-09T12:00:00+04:00" }
 ---
 
 # User Docs and Site
@@ -44,7 +44,7 @@ the order of the help menu and of the site sidebar.
 |---|---|
 | Get started | `install-server`, `small-team-setup` ("Quick setup for a small team": VM in a company network, Modes 2/3, copy-paste `.env`, http vs https), `admin-managed-setup` ("Setup where only the admin creates accounts": a `strict-managed` install step by step, first-start log lines and errors, switching an existing server), `cognito-setup` ("Setup with AWS Cognito sign-in": a `cognito-oauth` install step by step — the app client in the console or AWS CLI, `.env`, first-start log lines and errors, switching an existing server), `install-hook` (source `../hook/INSTALL_HOOK.md`), `getting-started` ("Your first session"), `connect-repository` |
 | Configuration | `authentication-modes`, `server-configuration`, `tuning-your-setup`, `otel-admin-guide`, `security-hardening` |
-| Using Log Hub | `all-views`, `session-list`, `session-log`, `cost-and-context`, `analytics-reports`, `budgets`, `okf-tab`, `otel-tab`, `otel-architecture` |
+| Using Log Hub | `all-views`, `session-list`, `team-roles` ("Team roles and access modes": the four team roles, the owner-exclusive actions and the two access modes — the one place that text lives; other pages link to it), `session-log`, `cost-and-context`, `analytics-reports`, `budgets`, `okf-tab`, `otel-tab`, `otel-architecture` |
 | Data and security | `data-collection-notice`, `data-collection`, `trust-model`, `component-reference`, `responsibility-matrix`, `third-party-components`, `how-hook-works` (source `../hook/HOW_HOOK_WORKS.md`) |
 | Changelog | `changelog` |
 

@@ -8,7 +8,7 @@ tags:
   - teams
   - notifications
   - reports
-generated: { by: "agent:claude", at: "2026-11-25T00:00:00+04:00" }
+generated: { by: "agent:claude", at: "2026-12-09T12:00:00+04:00" }
 ---
 
 # Budgets, Spend tab and threshold notices
@@ -52,7 +52,10 @@ request:
 - `/repositories/:repoId/…?teamId=T` → `assertRepoAccess(user, repoId, T)` → `team-repo`.
 - `/teams/:teamId/…` → the caller must be a team member (403 otherwise) → `team`.
 - Team kinds: `canManage` = team owner or `is_manager` (in transparent teams too);
-  `fullView` = `teamScope.analyticsAllowed`. Mutations without `canManage` → 403.
+  `fullView` = `teamScope.analyticsAllowed`. Mutations without `canManage` → 403. Managers are
+  the team's co-owners (see [authorization-and-authentificaiton.md](authorization-and-authentificaiton.md)
+  § "Manager is a co-owner"); since 2026-12-09 `spend/sessions` returns `firstPrompt` unmasked to
+  them too (the `team-no-prompts` scope that masked it was removed).
 
 ## Spend rows are caller-independent (DD-3)
 

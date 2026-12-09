@@ -1,17 +1,23 @@
 // The per-OS-user OTEL state dir `~/.artisyn/otel/` (DD-4, DD-5) — installer side.
 //
-// TS twin of `hook/.claude/telemetry_tool/user-state.js`: the two packages cannot import each
-// other, so the shapes, the hashing and the token rules are repeated here. Keep both identical.
-// Erasable TypeScript syntax only (no enums, namespaces or parameter properties).
+// TS twin of the readers of `hook/.claude/telemetry_tool/user-state.js`: the two packages cannot
+// import each other, so the shapes, the hashing and the token rules are repeated here. Keep both
+// identical. Erasable TypeScript syntax only (no enums, namespaces or parameter properties).
 //
-//   port.json            installer   {version:1, port, allocatedAt}
-//   token                installer, or the hook if missing — 64 lowercase hex chars, no newline
-//   repos.json           installer   {version:1, repos:[RepoEntry]}
-//   registry.json        receiver    (never written here)
-//   forward.json         installer   {version:1, mode, fingerprint, signals, original, savedAt}
+// Since hook 4.0.0 the hook's `user-state-bootstrap.js` is the ONLY writer of this state; the
+// installer runs it (`--installer`) and only reads the files afterwards. The one exception is
+// uninstall, which removes this repo's `repos.json` entry (`removeRepoEntry`) and, for the last
+// repo, the files themselves.
+//
+//   port.json            hook bootstrap  {version:1, port, allocatedAt}
+//   token                hook bootstrap  64 lowercase hex chars, no newline
+//   repos.json           hook bootstrap  {version:1, repos:[RepoEntry]}  (uninstall removes entries)
+//   registry.json        receiver        (never written here)
+//   forward.json         hook bootstrap  {version:1, mode, fingerprint, signals, original, savedAt}
 //   receiver.log         receiver
 //   claude-version.json  hook
-//   bin/                 installer   otel-receiver.js, version.json, otel-ensure-receiver.js
+//   .bootstrap.lock      hook bootstrap  {pid, startedAt, version}
+//   bin/                 hook bootstrap  otel-receiver.js, version.json, otel-ensure-receiver.js
 //
 // The dir is resolved per call from `os.homedir()` — never cached — so a fake HOME/USERPROFILE (the
 // scenario suite) isolates it. Files are written tmp + rename, mode 0o600 on POSIX; on Windows the
@@ -30,6 +36,7 @@ export const STATE_FILE_NAMES = {
   forward: 'forward.json',
   receiverLog: 'receiver.log',
   claudeVersion: 'claude-version.json',
+  bootstrapLock: '.bootstrap.lock',
   binDir: 'bin',
 } as const;
 
@@ -79,6 +86,7 @@ export function readJsonObject(file: string): Record<string, unknown> | null {
 /**
  * Write `content` to `file` atomically: a sibling tmp file, then rename over the target. Creates the
  * parent dir (mode 0o700). Throws on failure, after removing the tmp file — the installer reports it.
+ * Used only for the user settings write of uninstall and the `repos.json` entry removal.
  */
 export function atomicWriteFile(file: string, content: string | Buffer): void {
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
@@ -110,38 +118,15 @@ export function readPortFile(opts: StateDirOpts = {}): PortFile | null {
   };
 }
 
-/** Write `port.json` with a fresh `allocatedAt`. */
-export function writePortFile(port: number, opts: StateDirOpts = {}): void {
-  atomicWriteJson(stateFilePath('port', opts), { version: 1, port, allocatedAt: new Date().toISOString() });
-}
-
 /**
- * Read `token`; with `create` (default) generate one when it is missing. The file is created with
- * the `wx` flag, so of two racing creators exactly one wins and the loser reads the winner's token.
- * An existing but malformed token is never overwritten — `null` then.
+ * Read `token`; `null` when it is missing or malformed. Read-only — the hook's bootstrap creates it
+ * (hook 4.0.0), the installer never does.
  */
-export function readOrCreateToken(opts: StateDirOpts & { create?: boolean } = {}): string | null {
-  const file = stateFilePath('token', opts);
-  const read = (): string | null | undefined => {
-    try {
-      const value = fs.readFileSync(file, 'utf8').trim();
-      return TOKEN_RE.test(value) ? value : null;
-    } catch (err) {
-      return (err as NodeJS.ErrnoException)?.code === 'ENOENT' ? undefined : null;
-    }
-  };
-  const existing = read();
-  if (existing !== undefined || opts.create === false) return existing === undefined ? null : existing;
-  const token = crypto.randomBytes(32).toString('hex');
+export function readToken(opts: StateDirOpts = {}): string | null {
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(file, token, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-    return token;
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code === 'EEXIST') {
-      const winner = read();
-      return winner === undefined ? null : winner;
-    }
+    const value = fs.readFileSync(stateFilePath('token', opts), 'utf8').trim();
+    return TOKEN_RE.test(value) ? value : null;
+  } catch {
     return null;
   }
 }
@@ -171,20 +156,6 @@ export function readRepos(opts: StateDirOpts = {}): ReposFile {
   const parsed = readJsonObject(stateFilePath('repos', opts));
   const raw = parsed && Array.isArray(parsed['repos']) ? (parsed['repos'] as unknown[]) : [];
   return { version: 1, repos: raw.filter(isRepoEntry).map(toRepoEntry) };
-}
-
-/**
- * Insert or replace this repo's `repos.json` entry (matched by `repoKey`). An existing
- * `installedAt` is kept, so it records the first install. Returns the written entry.
- */
-export function upsertRepoEntry(entry: Omit<RepoEntry, 'installedAt'>, opts: StateDirOpts = {}): RepoEntry {
-  const current = readRepos(opts);
-  const previous = current.repos.find(r => r.repoKey === entry.repoKey);
-  const next: RepoEntry = { ...entry, installedAt: previous?.installedAt || new Date().toISOString() };
-  const repos = current.repos.filter(r => r.repoKey !== entry.repoKey);
-  repos.push(next);
-  atomicWriteJson(stateFilePath('repos', opts), { version: 1, repos });
-  return next;
 }
 
 /** `forward.json` when it has a known `mode`, else `null`. */

@@ -44,14 +44,15 @@ export function readConfigThreshold(
 
 /**
  * The team a request without `teamId` resolves to: the lowest id among teams that link
- * `repoUrl` and that `userId` belongs to (member or owner). With `ownerOnly`, only teams the
- * user owns count. `null` when there is no such team.
+ * `repoUrl` and that `userId` belongs to (member or owner). With `managerOrOwner`, only teams
+ * the user owns or is a `manager` of count (the team's co-owners, 2026-12-09). `null` when
+ * there is no such team.
  */
 export async function resolveUserTeamForUrl(
   db: DrizzleDb,
   userId: number,
   repoUrl: string,
-  options: { ownerOnly?: boolean } = {},
+  options: { managerOrOwner?: boolean } = {},
 ): Promise<number | null> {
   const [row] = await db
     .select({ teamId: teams.id })
@@ -64,8 +65,8 @@ export async function resolveUserTeamForUrl(
     .where(
       and(
         eq(teamRepositories.repoUrl, repoUrl),
-        options.ownerOnly
-          ? eq(teams.ownerId, userId)
+        options.managerOrOwner
+          ? or(eq(teams.ownerId, userId), eq(teamMembers.isManager, true))
           : or(eq(teams.ownerId, userId), isNotNull(teamMembers.userId)),
       ),
     )

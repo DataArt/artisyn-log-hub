@@ -1,8 +1,8 @@
 // S-OTEL-02. The OTEL Live view (task 2026-11-04 otel-live-view, impl-plan «Test coverage plan»,
 // chunk 11): the `Live` header entry, its 90 % modal, the user-wide node tree (teams, No team,
 // repositories, sessions), the selected node's view, live updates, Pause / Resume, the ended
-// state, the details panel, «Open session ↗», team access and prompt masking, and the refresh
-// failure banner. Live is a feature no existing scenario covers; it does not depend on the auth
+// state, the details panel, «Open session ↗», team access (a manager sees prompts since
+// 2026-12-09), and the refresh failure banner. Live is a feature no existing scenario covers; it does not depend on the auth
 // mode → mode A. AC-12 (nothing live → empty status) is covered by the contract rows in
 // server/test/contract/registry/f25-otel.ts.
 //
@@ -10,8 +10,8 @@
 // tiles (a grid of compact charts, a tile click enlarges it, «‹ All charts» / Esc go back), the
 // Tiles | Carousel choice survives closing the modal, the new KPIs (Active users, Cache hit %,
 // Active hours, the tokens total + sparkline), the «Over time by team / user» pages and «Edits by
-// tool» (Edit / Write spans counted, Read never; «not reported» on a node without spans; a root
-// the caller sees masked under DD-11 contributes no edits at any node level).
+// tool» (Edit / Write spans counted, Read never; «not reported» on a node without spans; since
+// 2026-12-09 no root is masked for any caller, so a manager counts the same edits as the owner).
 //
 // Data: synthetic OTEL lines (tests/scenarios/fixtures/otel/otel-lines.ts). Every session is one
 // main-thread call uploaded as a regular `claude-otel` chunk, so its `chunk_last_at` (upload time,
@@ -633,7 +633,7 @@ test('@S-OTEL-02 Live view: header entry, user-wide tree, node view, live update
     expect(new URL(page.url()).hash).toMatch(new RegExp(`^#/teams/${teamR}/repos/\\d+\\?`));
   });
 
-  await test.step('AC-11, AC-11a. the plain member sees only own sessions under the 🔒 team with matching totals; the manager sees everyone with others’ prompts masked', async () => {
+  await test.step('AC-11, AC-11a. the plain member sees only own sessions under the 🔒 team with matching totals; the manager (a co-owner since 2026-12-09) sees everyone with every prompt', async () => {
     await keepLive();
     const ownerView = await liveApi(owner.user);
     const memInOwner = nodeOf(ownerView, `session:${root.mem}@${teamR}`);
@@ -655,18 +655,22 @@ test('@S-OTEL-02 Live view: header entry, user-wide tree, node view, live update
     expect([...byRoot.keys()].sort((a, b) => a! - b!)).toEqual([root.shared, root.otelOnly, root.mgr, root.mem].sort((a, b) => a - b));
     expect(byRoot.get(root.shared)!.live).toBe(false);
     expect(byRoot.get(root.mgr)!.label).toBe(`${manager.user.email} · ${prompt('mgr')}`);
-    expect(byRoot.get(root.mem)!.label).toBe(`${member.user.email} · prompt hidden`);
-    expect(byRoot.get(root.otelOnly)!.label).toBe(`${owner.user.email} · prompt hidden`);
-    expect(byRoot.get(root.mem)!.totals.costUsdMicros, 'aggregates stay unmasked').toBe(String(micros(0.4)));
+    // 2026-12-09: a manager is a co-owner — every member's prompt is shown (DD-11 masked them).
+    expect(byRoot.get(root.mem)!.label).toBe(`${member.user.email} · ${prompt('mem')}`);
+    expect(byRoot.get(root.otelOnly)!.label).toBe(`${owner.user.email} · ${prompt('otelonly')}`);
+    expect(byRoot.get(root.mem)!.totals.costUsdMicros).toBe(String(micros(0.4)));
     const panel = await liveApi(manager.user, { panel: `session:${root.mem}@${teamR}` });
-    expect(panel.details).toMatchObject({ key: `session:${root.mem}@${teamR}`, firstPrompt: null, attributesMasked: true });
-    // Edits by tool keeps DD-11: the owner's «shared» session is masked for the manager under
-    // 🔒 R, so its Edit / Write spans count at no node level; the owner still sees them.
+    expect(panel.details).toMatchObject({ key: `session:${root.mem}@${teamR}`, firstPrompt: prompt('mem'), attributesMasked: false });
+    // Edits by tool: the owner's «shared» session counts for the manager under 🔒 R exactly as
+    // for the owner at every node level of that team.
     const repoSUnderR = managerView.nodes.find((n) => n.type === 'repo' && n.teamId === teamR && n.label === urlS);
     expect(repoSUnderR, 'repository S under team R for the manager').toBeTruthy();
     const sharedAgents = managerView.nodes.filter((n) => n.type === 'agent' && n.rootId === root.shared).map((n) => n.key);
-    for (const key of ['home', `team:${teamR}`, repoSUnderR!.key, `session:${root.shared}@${teamR}`, ...sharedAgents]) {
-      expect(editsPerTool(await liveApi(manager.user, { node: key })), `manager edits at ${key}`).toEqual({});
+    expect(editsPerTool(await liveApi(manager.user, { node: `session:${root.shared}@${teamR}` }))).toEqual({ Edit: 2, Write: 1 });
+    for (const key of [`team:${teamR}`, repoSUnderR!.key, `session:${root.shared}@${teamR}`, ...sharedAgents]) {
+      expect(editsPerTool(await liveApi(manager.user, { node: key })), `manager edits at ${key}`).toEqual(
+        editsPerTool(await liveApi(owner.user, { node: key })),
+      );
     }
     expect(editsPerTool(await liveApi(owner.user, { node: `session:${root.shared}@${teamT}` }))).toEqual({ Edit: 2, Write: 1 });
 
@@ -681,11 +685,11 @@ test('@S-OTEL-02 Live view: header entry, user-wide tree, node view, live update
         await expect(treeNode(other, `team:${teamR}`)).toContainText(otelUsd(micros(0.4)));
       } else {
         await expect(treeNode(other, `team:${teamR}`).getByTestId('live-tree-restricted')).toHaveCount(0);
-        await expect(treeNode(other, `session:${root.mem}@${teamR}`)).toContainText('prompt hidden');
+        await expect(treeNode(other, `session:${root.mem}@${teamR}`)).toContainText(prompt('mem'));
         await treeNode(other, `session:${root.mem}@${teamR}`).hover();
         await treeNode(other, `session:${root.mem}@${teamR}`).getByTestId('live-tree-info').click();
-        await expect(other.getByTestId('live-details-masked')).toBeVisible({ timeout: 15_000 });
-        await expect(other.getByTestId('live-details-prompt')).toContainText('prompt hidden');
+        await expect(other.getByTestId('live-details-prompt')).toContainText(prompt('mem'), { timeout: 15_000 });
+        await expect(other.getByTestId('live-details-masked')).toHaveCount(0);
       }
       await ctx.close();
     }

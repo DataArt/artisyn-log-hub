@@ -237,6 +237,48 @@ export const f14Repositories: ContractFamily = {
       },
     },
     {
+      // 2026-12-09: T2's manager may edit T2's config of R1's URL (link id 2, no config yet).
+      id: 'F14-settings-team-manager',
+      route: 'GET /api/v1/repositories/:repoId/settings',
+      actor: 'manager',
+      params: { repoId: '@R1.id' },
+      query: { teamId: '@T2.id' },
+      expect: {
+        status: 200,
+        bodyMatches: { teamId: 2, canEditTeamConfig: true },
+      },
+      read: {
+        sql: F14_SETTINGS_SQL,
+        args: ['@R1.id', '@manager.id', 2],
+        shape: 'object',
+        fields: {
+          teamConfig: { col: 'team_config', as: 'json' },
+          userConfig: { col: 'user_config', as: 'json' },
+        },
+      },
+    },
+    {
+      // An ADLC trainer without the manager flag reads it, but may not edit it.
+      id: 'F14-settings-team-trainer',
+      route: 'GET /api/v1/repositories/:repoId/settings',
+      actor: 'trainer',
+      params: { repoId: '@R1.id' },
+      query: { teamId: '@T2.id' },
+      expect: {
+        status: 200,
+        bodyMatches: { teamId: 2, canEditTeamConfig: false },
+      },
+      read: {
+        sql: F14_SETTINGS_SQL,
+        args: ['@R1.id', '@trainer.id', 2],
+        shape: 'object',
+        fields: {
+          teamConfig: { col: 'team_config', as: 'json' },
+          userConfig: { col: 'user_config', as: 'json' },
+        },
+      },
+    },
+    {
       id: 'F14-settings-team-outsider',
       route: 'GET /api/v1/repositories/:repoId/settings',
       actor: 'outsider',
@@ -320,6 +362,41 @@ export const f14Repositories: ContractFamily = {
           ],
         },
       },
+    },
+    {
+      // 2026-12-09: T2's manager writes T2's first config of R1's URL (link id 2).
+      id: 'F14-put-team-settings-team-manager',
+      route: 'PUT /api/v1/repositories/:repoId/settings/team',
+      actor: 'manager',
+      params: { repoId: '@R1.id' },
+      query: { teamId: '@T2.id' },
+      body: {
+        config: { fileCategories: [{ name: 'Source', patterns: ['^src/'] }] },
+      },
+      expect: { status: 200, bodyMatches: { canEditTeamConfig: true } },
+      write: {
+        watch: ['team_repo_config'],
+        // A config change re-derives the per-session file categories and cache-creation causes.
+        derived: ['session_file_stats', 'session_cause_stats'],
+        delta: {
+          inserted: [
+            {
+              table: 'team_repo_config',
+              where: 'team_repository_id = 2',
+              check: [`config -> 'fileCategories' -> 0 ->> 'name' = 'Source'`],
+            },
+          ],
+        },
+      },
+    },
+    {
+      id: 'F14-put-team-settings-team-trainer',
+      route: 'PUT /api/v1/repositories/:repoId/settings/team',
+      actor: 'trainer',
+      params: { repoId: '@R1.id' },
+      query: { teamId: '@T2.id' },
+      body: { config: R1_TEAM_CONFIG },
+      expect: { status: 403 },
     },
     {
       // A T1 member who does not own T1 cannot write its config.

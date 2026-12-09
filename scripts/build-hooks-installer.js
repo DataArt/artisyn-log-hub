@@ -179,6 +179,11 @@ const HOOK_JS_FILES = [
   'managed-settings.js',
   'otel-status.js',
   'otel-ensure-receiver.js',
+  // Hook 4.0.0 self-bootstrap: the per-user state bootstrap (`require`d by lifecycle-hook on
+  // SessionStart; also the `--installer` CLI the installer spawns from the just-installed plugin)
+  // and the user-level OTEL settings writer it uses (none / proxy / keep / replace, DD-21).
+  'user-state-bootstrap.js',
+  'user-otel-settings.js',
 ];
 
 /**

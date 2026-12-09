@@ -8,6 +8,10 @@
 // all without a reset link — recorded in the task Notes; the design's "B: signup + confirm for
 // the invitee" is not reachable in the code as it is.
 //
+// MG is a manager (a co-owner since 2026-12-09): the disclosure gate hides the late member from
+// MG exactly as from the owner, and once acknowledged MG exports the same set, prompts included
+// (AC-4a, steps 7–8).
+//
 // Code facts that differ from the design text:
 //   - step 3: `force: true` for a registered e-mail is ignored — an ordinary pending invitation.
 //     The placeholder created by the first force-invite counts as registered, so the second team
@@ -26,6 +30,8 @@ import { test, expect } from '../fixtures';
 import type { ScenarioUser } from '../fixtures';
 import { SCENARIO_EMAIL_DOMAIN } from '../modes';
 import { createApiKey } from '../helpers/api-key';
+import { exportRepo, startExport } from '../helpers/export-import';
+import { readZip } from '../helpers/zip';
 import { ownRepoId, uploadPromptSession } from '../helpers/prompt-session';
 import {
   addTeamRepo,
@@ -61,11 +67,14 @@ test('@S-TEAM-04 unregistered e-mail invite and the disclosure gate at first log
   const teamName = `Force-${runId}`;
   const owner = await users.user('user', { label: 'frc-owner' });
   const tr = await users.user('user', { label: 'frc-tr' });
+  const mg = await users.user('user', { label: 'frc-mg' });
   const mReg = await users.user('user', { label: 'frc-mreg' });
   const outsider = await users.user('user', { label: 'frc-x' });
 
   const teamId = await createTeam(owner, teamName);
   await inviteAndAccept(owner, tr, teamId);
+  await inviteAndAccept(owner, mg, teamId);
+  await setMemberRoles(owner, teamId, mg.id, { isManager: true });
   await inviteAndAccept(owner, mReg, teamId);
   await setMemberRoles(owner, teamId, tr.id, { isAdlcTrainer: true });
   const ownerKey = await createApiKey(owner.api);
@@ -74,6 +83,7 @@ test('@S-TEAM-04 unregistered e-mail invite and the disclosure gate at first log
   const repoId = await ownRepoId(owner.api, repoUrl);
   const base = `/api/v1/repositories/${repoId}`;
   const lateSession = `frc-${runId}-late`;
+  const latePrompt = `late prompt ${runId}`;
   const members = async () =>
     (await (await owner.api.get(`/api/v1/teams/${teamId}/members`)).json()) as Member[];
 
@@ -84,7 +94,8 @@ test('@S-TEAM-04 unregistered e-mail invite and the disclosure gate at first log
     await page.goto(`/#/teams/${teamId}`);
     const responses: Array<{ status: number; body: string }> = [];
     page.on('response', async (r) => {
-      if (r.url().endsWith(`/api/v1/teams/${teamId}/invitations`)) responses.push({ status: r.status(), body: await r.text() });
+      // POSTs only: the Invitations tab reads the same path with GET (owner and managers).
+      if (r.url().endsWith(`/api/v1/teams/${teamId}/invitations`) && r.request().method() === 'POST') responses.push({ status: r.status(), body: await r.text() });
     });
     const form = page.getByRole('tabpanel').locator('form').filter({ has: page.getByRole('button', { name: 'Invite' }) });
     await form.getByPlaceholder('Email address').fill(lateEmail);
@@ -133,18 +144,20 @@ test('@S-TEAM-04 unregistered e-mail invite and the disclosure gate at first log
     return user;
   });
 
-  await test.step('7. API: before acknowledging, the invitee’s session is invisible to OWNER and TR; raw logs 404 even for OWNER (FR-6)', async () => {
+  await test.step('7. API: before acknowledging, the invitee’s session is invisible to OWNER, MG and TR; raw logs 404 even for OWNER (FR-6); the export scope of OWNER and MG leaves it out', async () => {
     const key = await createApiKey(late.api);
-    await uploadPromptSession(api, key.key, { sessionId: lateSession, prompt: `late prompt ${runId}`, repoUrl }, { db, userId: late.id });
+    await uploadPromptSession(api, key.key, { sessionId: lateSession, prompt: latePrompt, repoUrl }, { db, userId: late.id });
     const from = new Date(Date.now() - 5 * DAY_MS).toISOString();
     const to = new Date(Date.now() + DAY_MS).toISOString();
-    for (const viewer of [owner, tr]) {
+    for (const viewer of [owner, mg, tr]) {
       const list = (await (await viewer.api.get(`${base}/sessions?teamId=${teamId}`)).json()) as Array<{ sessionId: string }>;
       expect(list.map((s) => s.sessionId)).not.toContain(lateSession);
       expect((await viewer.api.get(`${base}/sessions/${lateSession}/logs?teamId=${teamId}`)).status()).toBe(404);
     }
-    const scope = (await (await owner.api.get(`${base}/sessions/export-scope?teamId=${teamId}&from=${from}&to=${to}`)).json()) as Array<{ sessionId: string }>;
-    expect(scope.map((s) => s.sessionId)).not.toContain(lateSession);
+    for (const viewer of [owner, mg]) {
+      const scope = (await (await viewer.api.get(`${base}/sessions/export-scope?teamId=${teamId}&from=${from}&to=${to}`)).json()) as Array<{ sessionId: string }>;
+      expect(scope.map((s) => s.sessionId), viewer.email).not.toContain(lateSession);
+    }
   });
 
   await test.step('5–6. UI (invited): the gate «You were added to Force-…» covers the app, cannot be dismissed; Acknowledge', async () => {
@@ -173,13 +186,23 @@ test('@S-TEAM-04 unregistered e-mail invite and the disclosure gate at first log
   await test.step('8. API: after acknowledging the session is listed, exported and readable; wrong mode 400; non-member 404', async () => {
     const from = new Date(Date.now() - 5 * DAY_MS).toISOString();
     const to = new Date(Date.now() + DAY_MS).toISOString();
-    for (const viewer of [owner, tr]) {
+    for (const viewer of [owner, mg, tr]) {
       const list = (await (await viewer.api.get(`${base}/sessions?teamId=${teamId}`)).json()) as Array<{ sessionId: string }>;
       expect(list.map((s) => s.sessionId)).toContain(lateSession);
       expect((await viewer.api.get(`${base}/sessions/${lateSession}/logs?teamId=${teamId}`)).status()).toBe(200);
     }
-    const scope = (await (await owner.api.get(`${base}/sessions/export-scope?teamId=${teamId}&from=${from}&to=${to}`)).json()) as Array<{ sessionId: string }>;
-    expect(scope.map((s) => s.sessionId)).toContain(lateSession);
+    const scopePath = `${base}/sessions/export-scope?teamId=${teamId}&from=${from}&to=${to}`;
+    const ownerScope = await (await owner.api.get(scopePath)).json();
+    expect((ownerScope as Array<{ sessionId: string }>).map((s) => s.sessionId)).toContain(lateSession);
+    // AC-4a (2026-12-09): the manager's export scope is the owner's, and the downloaded ZIP
+    // holds the acknowledged member's session with its prompt; a plain member cannot export.
+    expect(await (await mg.api.get(scopePath)).json()).toEqual(ownerScope);
+    const { zip } = await exportRepo(mg.api, repoId, { scope: 'all', teamId });
+    const archive = [...readZip(zip).values()].map((b) => b.toString('utf8')).join('\n');
+    expect(archive).toContain(lateSession);
+    expect(archive).toContain(latePrompt);
+    expect((await mReg.api.get(scopePath)).status()).toBe(403);
+    expect((await startExport(mReg.api, repoId, { scope: 'all', teamId })).status()).toBe(403);
 
     expect(await (await late.api.get('/api/v1/teams/pending-disclosures')).json()).toEqual([]);
     const wrong = await late.api.post(`/api/v1/teams/${teamId}/acknowledge-disclosure`, { data: { acknowledgedAccessMode: 'transparent' } });

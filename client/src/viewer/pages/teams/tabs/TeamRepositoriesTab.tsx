@@ -13,12 +13,12 @@ import { ConfirmDialog } from '../../../ui/confirm-dialog';
 
 interface TeamRepositoriesTabProps {
   teamId: number;
-  isOwner: boolean;
+  canManage: boolean;
 }
 
 export function TeamRepositoriesTab({
   teamId,
-  isOwner,
+  canManage,
 }: TeamRepositoriesTabProps) {
   const queryClient = useQueryClient();
   const [repoUrl, setRepoUrl] = useState('');
@@ -81,7 +81,7 @@ export function TeamRepositoriesTab({
               <tr className="border-b border-border text-muted-foreground text-left">
                 <th className="pb-2 font-medium">URL</th>
                 <th className="pb-2 font-medium w-20 text-right">Sessions</th>
-                {isOwner && (
+                {canManage && (
                   <th className="pb-2 font-medium text-right">Actions</th>
                 )}
               </tr>
@@ -117,7 +117,7 @@ export function TeamRepositoriesTab({
                     <td className="py-2 text-right w-20 tabular-nums">
                       {r.sessionCount}
                     </td>
-                    {isOwner && (
+                    {canManage && (
                       <td className="py-2 text-right">
                         <Button
                           variant="outline"
@@ -140,7 +140,7 @@ export function TeamRepositoriesTab({
         </>
       )}
 
-      {isOwner && (
+      {canManage && (
         <>
           {/* Manual URL input */}
           <form

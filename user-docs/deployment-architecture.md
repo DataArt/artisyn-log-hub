@@ -221,12 +221,13 @@ staging copy, a disposable cache or the server's own logs. Every read passes acc
    30 days, also clears the part cache) and clean-up of stale chunks and finished jobs.
 7. **Database ↔ read API.** The web app's `/api/v1` routes need a session cookie. You see your own
    repositories and sessions; a team view shows only current members' data, filtered by the team's
-   access mode; the raw conversation is owner-only, with narrow team-owner exceptions. The admin
+   access mode; the raw conversation is owner-only, with narrow team exceptions (owner, managers
+   and ADLC trainers of a restricted team). The admin
    role grants no access to session data, and "not yours" answers the same `404` as "does not exist".
 8. **Read API ↔ part cache.** Session-log parts already viewed are kept as gzip files under
    `upload-queue/part-cache/` (default cap 1 GB, dropped after 14 days unread). The cache can be
    deleted at any time; it refills from the database.
-9. **Read API ↔ export / import.** A repository owner or team owner can export sessions as a zip
+9. **Read API ↔ export / import.** A repository owner or a team owner or manager can export sessions as a zip
    built from the database, or import one; zips are staged under `export-import/` and deleted after
    the job TTL. Secret findings are not exported.
 10. **Read API ↔ web app.** The React app is served by the same server (same origin, `httpOnly`
@@ -263,11 +264,11 @@ encryption if your policy requires it ([Security hardening](security-hardening.m
 | Account data: email, display name, role; password and API keys only as hashes | Medium | PostgreSQL; httpOnly session cookie in the browser; API key in the gitignored `log-hub.local.json` | Until the account is deleted by the user or an admin; a web login expires after 1 h idle | The user; team members see each other's emails; admin sees the user list; operator |
 | Server operational logs: errors, SQL text (no bound values), emails, user ids, client IPs | Medium | Server disk, `$LOG_HUB_DATA_DIR/logs` | `LOG_RETENTION_DAYS` (5), `SQL_LOG_RETENTION_DAYS` (3), `LOG_RETENTION_MAX_MB` (100); today's files are always kept | Admin (Error Logs tab, log archive download); operator |
 | Staging and cache files: raw uploads waiting for ingest, gzip copies of transcript parts | High | Server disk (`upload-queue/`, `upload-queue/part-cache/`); upload jobs without the API key in `~/.artisyn/upload/` on the developer machine | Staged: until ingested, partial uploads 24 h, failed ones until an admin clears them. Cache: `SESSION_PART_CACHE_TTL_DAYS` (14), `SESSION_PART_CACHE_MAX_MB` (1024) | Admin can download the staged file of a failed upload; operator |
-| Session exports (ZIP): full transcripts and session data | High | Server disk (`export-import/`) while the job runs; then the exporter's own machine | Server: `EXPORT_IMPORT_JOB_TTL_MS` (30 min). The downloaded ZIP is outside Log Hub's control | Repository owner, or the team owner for the team's members; operator while staged |
+| Session exports (ZIP): full transcripts and session data | High | Server disk (`export-import/`) while the job runs; then the exporter's own machine | Server: `EXPORT_IMPORT_JOB_TTL_MS` (30 min). The downloaded ZIP is outside Log Hub's control | Repository owner, or the team owner or a manager for the team's members; operator while staged |
 
 "Team" means only members who accepted the disclosure notice: a transparent team shows every
-member everything, a restricted team only the team owner, managers (without prompt text) and
-trainers. The admin role grants no session data in the app. Whoever operates the server, its
+member everything, a restricted team only the team owner, managers and ADLC trainers (see
+[Team roles and access modes](team-roles.md)). The admin role grants no session data in the app. Whoever operates the server, its
 PostgreSQL and its backups can read everything at database and disk level, and backups follow the
 operator's own retention. More: [What is collected](data-collection.md#what-is-collected) and the
 [Trust model](trust-model.md).

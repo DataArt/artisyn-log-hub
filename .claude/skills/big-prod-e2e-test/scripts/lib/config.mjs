@@ -65,6 +65,8 @@ export const TEAMS = Object.freeze({
   'T-restricted': Object.freeze({
     owner: 'U1',
     member: 'U2',
+    // A manager is a co-owner (2026-12-09): sees every member's sessions with prompts (V9).
+    manager: 'U3',
     accessMode: 'restricted',
     repos: Object.freeze(['node-service', 'js-cli']),
   }),

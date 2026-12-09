@@ -1,4 +1,5 @@
-// S-SESS-12. Raw Logs are for the owner only; the API answers 403 to anyone else
+// S-SESS-12. Raw Logs are for the owner (and, in a team view, for the roles that read the team's
+// prompts: team owner, managers, ADLC trainers); anyone else is refused
 // (docs/qaa-overview/scenarios/03-session-view-reports-golden.md §S-SESS-12; no mode in the design
 // → mode A only — the auth mode does not matter here, scenario audit 2026-12-08).
 //
@@ -8,9 +9,10 @@
 // not in T — the admin role grants no data access (2026-10-21-private-repo-visibility).
 //
 // Who is «the second user» (design: «участник общей команды, ограниченной по доступу»): in a
-// restricted team a plain member does not see other members' sessions at all, so U2 is a manager —
-// the one role that lists U1's session (prompt masked) but is refused its logs. That is the only
-// place where the session pane opens without the Raw Logs tab.
+// restricted team a plain member does not see other members' sessions at all. U2 is a manager:
+// until 2026-12-09 the one role that listed U1's session (prompt masked) but was refused its logs;
+// since then a manager is a co-owner and reads the prompt and the Raw Logs like the team owner, so
+// no team role any more sees a session without its Raw Logs tab (steps 4–5).
 //
 // Code facts that differ from the design text:
 //   - the leading rows without a timestamp (`mode`, `permission-mode`, `system-context`) stay at the
@@ -111,39 +113,36 @@ test('@S-SESS-12 Raw Logs only for the owner; anyone else gets 403 @mode-a', asy
     expect(main.some((e) => e.type === 'artisyn')).toBe(true);
   });
 
-  await test.step('4. U2 (manager in restricted T) opens the session with tab=raw-logs: no Raw Logs tab, back on Summary', async () => {
+  await test.step('4. AC-2 (2026-12-09). U2 (manager in restricted T, a co-owner) opens the session with tab=raw-logs: the prompt and the Raw Logs tab are there, as for the team owner', async () => {
     const list = await u2.api.get(`/api/v1/repositories/${repo.repoId}/sessions?teamId=${teamId}`);
     expect(list.status()).toBe(200);
     const rows = (await list.json()) as Array<{ sessionId: string; firstPrompt: string | null }>;
     expect(rows.map((r) => r.sessionId)).toEqual([sid]);
-    expect(rows[0].firstPrompt, 'a manager sees the session, not its prompt').toBeNull();
+    expect(rows[0].firstPrompt, 'a manager sees the prompt').toBe(FIRST_PROMPT);
 
     const context = await browser.newContext({ baseURL: stand.url });
     try {
       const other = await context.newPage();
       await openSession(other, u2, repo.repoId, sid, { tab: 'raw-logs', teamId });
-      await expect(other.getByTestId('tab-session-summary')).toBeVisible();
-      await expect(other).not.toHaveURL(/tab=raw-logs/);
-      await expect(other.getByTestId('tab-session-raw-logs')).toHaveCount(0);
-      await expect(other.getByText(FIRST_PROMPT)).toHaveCount(0);
+      await expect(other).toHaveURL(/tab=raw-logs/);
+      await expect(rawLogRows(other).first()).toBeVisible({ timeout: 15_000 });
     } finally {
       await context.close();
     }
   });
 
-  await test.step('5. U2 and U3: GET .../logs refused without the prompt text — with teamId the manager (who sees the session) 403, the plain member (who does not) 404; without teamId U1’s repository is not theirs → 404 (FR-6)', async () => {
-    for (const [who, user] of [
-      ['U2 manager', u2],
-      ['U3 member', u3],
-    ] as Array<[string, ScenarioUser]>) {
-      for (const [path, expected] of [
-        [logsPath(teamId), user === u2 ? 403 : 404],
-        [logsPath(), 404],
-      ] as Array<[string, number]>) {
-        const res = await user.api.get(path);
-        expect(res.status(), `${who} ${path}`).toBe(expected);
-        expect(await res.text(), `${who} ${path}`).not.toContain(FIRST_PROMPT);
-      }
+  await test.step('5. U2 and U3: GET .../logs with teamId — the manager 200 with the prompt, the plain member (who does not see the session) 404; without teamId U1’s repository is not theirs → 404 (FR-6)', async () => {
+    const managerLogs = await u2.api.get(logsPath(teamId));
+    expect(managerLogs.status()).toBe(200);
+    expect(await managerLogs.text()).toContain(FIRST_PROMPT);
+    for (const [who, user, path] of [
+      ['U2 manager', u2, logsPath()],
+      ['U3 member', u3, logsPath(teamId)],
+      ['U3 member', u3, logsPath()],
+    ] as Array<[string, ScenarioUser, string]>) {
+      const res = await user.api.get(path);
+      expect(res.status(), `${who} ${path}`).toBe(404);
+      expect(await res.text(), `${who} ${path}`).not.toContain(FIRST_PROMPT);
     }
   });
 

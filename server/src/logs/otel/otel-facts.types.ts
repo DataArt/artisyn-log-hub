@@ -268,7 +268,6 @@ export interface OtelQuerySourceRow {
 export interface OtelSessionRow {
   sessionId: string;
   startedAt: string;
-  /** Masked for a `team-no-prompts` caller viewing another member (DD-22). */
   firstPrompt: string | null;
   userEmail: string | null;
   ccVersion: string | null;
@@ -354,7 +353,7 @@ export interface OtelSpanRow {
   /** The matching call's structure is `hidden`; null when the span has no call. */
   hidden: boolean | null;
   confirmed: boolean;
-  /** Null when masked for the caller (`status.attributesMasked`, DD-22). */
+  /** Null when the span carries none (never masked since 2026-12-09). */
   attributes: Record<string, unknown> | null;
   changeKind: OtelChangeKind;
 }
@@ -376,6 +375,7 @@ export interface OtelSessionStatus {
   slowUpdates: boolean;
   slowReason: OtelSlowReason | null;
   otelHookVersion: string | null;
+  /** Always `false` since 2026-12-09 (no caller is masked); kept for older clients. */
   attributesMasked: boolean;
   realtime: OtelSessionRealtimeStatus;
   /** The root's latest `otel-status` event (DD-28); null when no hook ever reported one. */

@@ -53,14 +53,27 @@ export async function inviteAndAccept(
   return inv;
 }
 
-/** `PATCH /api/v1/teams/:teamId/members/:userId` as the owner. */
-export async function setMemberRoles(owner: ScenarioUser, teamId: number, userId: number, roles: MemberRoles) {
-  const res = await owner.api.patch(`/api/v1/teams/${teamId}/members/${userId}`, { data: roles });
+/**
+ * `PATCH /api/v1/teams/:teamId/members/:userId` as the owner or a manager (a manager is a
+ * co-owner since 2026-12-09; only the owner's own row stays the owner's).
+ */
+export async function setMemberRoles(actor: ScenarioUser, teamId: number, userId: number, roles: MemberRoles) {
+  const res = await actor.api.patch(`/api/v1/teams/${teamId}/members/${userId}`, { data: roles });
   expect(res.status(), `roles of ${userId} in team ${teamId}`).toBe(200);
 }
 
 /**
- * `POST /api/v1/teams/:teamId/repositories` as the owner; returns the link (`team_repositories`)
+ * `GET /api/v1/teams/:teamId/invitations` — the team's pending invitations, whoever sent them;
+ * the owner and the managers only (anyone else gets 404).
+ */
+export async function listTeamInvitations(actor: ScenarioUser, teamId: number): Promise<TeamInvitation[]> {
+  const res = await actor.api.get(`/api/v1/teams/${teamId}/invitations`);
+  expect(res.status(), `team ${teamId} invitations as ${actor.email}`).toBe(200);
+  return (await res.json()) as TeamInvitation[];
+}
+
+/**
+ * `POST /api/v1/teams/:teamId/repositories` as the owner or a manager; returns the link (`team_repositories`)
  * id once the team's background recompute of that URL is done — the list reports
  * `recomputePending: false` for the link (team_repo_recompute_queue drained).
  */

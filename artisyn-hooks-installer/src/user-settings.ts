@@ -1,5 +1,10 @@
 // The user-scope Claude Code settings file (`~/.claude/settings.json`, or
-// `$CLAUDE_CONFIG_DIR/settings.json`) — read, validate, back up, merge and write (DD-23).
+// `$CLAUDE_CONFIG_DIR/settings.json`) — read, validate, back up and write (DD-23).
+//
+// Since hook 4.0.0 the Log Hub OTEL keys, the proxy / keep / replace rewrite and the DD-21 entry are
+// written by the hook's `user-state-bootstrap.js` (installer mode, run by `install` / `upgrade`).
+// The installer keeps the read-only pre-flight (shape check) and the uninstall removal helpers
+// (`writeUserSettings` with its backup, `removeUserEnsureHook`).
 //
 // High blast radius: Claude Code skips the WHOLE user file when a known key has the wrong type, so
 // every write is validated first and refused (file untouched) on a violation, and the previous
@@ -89,37 +94,6 @@ export function mergeOwnedOtelKey(
   }
   if (!present) return { action: 'set' };
   return env[key] === desired ? { action: 'unchanged' } : { action: 'keep' };
-}
-
-// The owned-key merge of the user-scope `env` (DD-23): `desired` keys are merged per
-// `mergeOwnedOtelKey`; `stripKeys` (the trace keys when no installed repo wants traces) are removed
-// while still Artisyn-owned. Pure; the caller writes the file and prints the Notes.
-export function mergeUserOtelEnv(
-  env: Record<string, unknown>,
-  desired: Record<string, string>,
-  ownedPorts: Set<number>,
-  stripKeys: readonly string[] = [],
-): { env: Record<string, unknown>; rewritten: string[]; kept: string[]; stripped: string[] } {
-  const next: Record<string, unknown> = { ...env };
-  const rewritten: string[] = [];
-  const kept: string[] = [];
-  const stripped: string[] = [];
-  for (const key of stripKeys) {
-    if (Object.prototype.hasOwnProperty.call(env, key) && isArtisynOwnedOtelValue(key, env, ownedPorts)) {
-      delete next[key];
-      stripped.push(key);
-    }
-  }
-  for (const [key, value] of Object.entries(desired)) {
-    const decision = mergeOwnedOtelKey(env, key, value, ownedPorts);
-    if (decision.action === 'set') {
-      next[key] = value;
-      if (decision.rewrite) rewritten.push(decision.rewrite);
-    } else if (decision.action === 'keep') {
-      kept.push(key);
-    }
-  }
-  return { env: next, rewritten, kept, stripped };
 }
 
 // ---------------------------------------------------------------------------
@@ -220,7 +194,7 @@ export function backupUserSettings(settingsPath: string, raw: string): void {
 }
 
 // Validates, backs up (when the file existed) and atomically writes the user file. Returns false
-// (and writes nothing) when the serialized result equals what is on disk.
+// (and writes nothing) when the serialized result equals what is on disk. Uninstall only.
 export function writeUserSettings(read: UserSettingsRead, next: Record<string, unknown>): boolean {
   assertUserSettingsShape(next, 'merged');
   const serialized = JSON.stringify(next, null, 2) + '\n';
@@ -238,17 +212,8 @@ export function writeUserSettings(read: UserSettingsRead, next: Record<string, u
 // Recognises the DD-21 entry, whatever the home path and slash style it was written with.
 export const USER_ENSURE_HOOK_MARKER = '.artisyn/otel/bin/otel-ensure-receiver.js';
 
-// Timeout (seconds) of the user-level hook entry — the script itself gives up after 500 ms.
-export const USER_ENSURE_HOOK_TIMEOUT_S = 5;
-
 export function isUserEnsureHookCommand(command: unknown): boolean {
   return typeof command === 'string' && command.replace(/\\/g, '/').includes(USER_ENSURE_HOOK_MARKER);
-}
-
-// `node "<home>/.artisyn/otel/bin/otel-ensure-receiver.js"` — forward slashes, so the command reads
-// the same in the POSIX shell Claude Code runs hooks in on every OS.
-export function userEnsureHookCommand(scriptPath: string): string {
-  return `node "${scriptPath.replace(/\\/g, '/')}"`;
 }
 
 // Whether a parsed `hooks` block already holds the DD-21 entry (the `settingsHasInstallerHooks`
@@ -264,25 +229,6 @@ export function hooksHaveUserEnsureHook(hooks: unknown): boolean {
     }
   }
   return false;
-}
-
-function hooksHaveExactCommand(hooks: Record<string, unknown>, command: string): boolean {
-  const entries = hooks['SessionStart'];
-  if (!Array.isArray(entries)) return false;
-  let found = 0;
-  for (const entry of entries) {
-    const hooksArr = isPlainObject(entry) ? entry['hooks'] : undefined;
-    if (!Array.isArray(hooksArr)) continue;
-    for (const hook of hooksArr) {
-      if (isPlainObject(hook) && isUserEnsureHookCommand(hook['command'])) {
-        if (hook['command'] !== command) return false;
-        found++;
-      }
-    }
-  }
-  // Exactly one entry, and none under another event.
-  return found === 1 && Object.entries(hooks).every(([event, list]) =>
-    event === 'SessionStart' || !hooksHaveUserEnsureHook({ [event]: list }));
 }
 
 // Removes only the DD-21 entries from a parsed `hooks` block, pruning matcher/event entries left
@@ -310,27 +256,14 @@ export function removeUserEnsureHook(hooks: Record<string, unknown>): Record<str
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
-// The settings object with the DD-21 entry present (`want`) or absent. Pure; an existing entry is
-// replaced, so a moved home dir gets the current path. A non-object `hooks` is left untouched.
-export function withUserEnsureHook(settings: Record<string, unknown>, want: boolean, scriptPath: string): Record<string, unknown> {
+// The settings object without the DD-21 entry (uninstall). Pure; every other hook survives, an
+// emptied `hooks` block is dropped and a non-object `hooks` is left untouched.
+export function withoutUserEnsureHook(settings: Record<string, unknown>): Record<string, unknown> {
   const hooks = settings['hooks'];
-  if (hooks !== undefined && !isPlainObject(hooks)) return settings;
-  if (want && isPlainObject(hooks) && hooksHaveExactCommand(hooks, userEnsureHookCommand(scriptPath))) return settings;
+  if (!isPlainObject(hooks)) return settings;
   const next: Record<string, unknown> = { ...settings };
-  const cleaned = isPlainObject(hooks) ? removeUserEnsureHook(hooks) : undefined;
-  if (!want) {
-    if (cleaned) next['hooks'] = cleaned;
-    else delete next['hooks'];
-    return next;
-  }
-  const base: Record<string, unknown> = cleaned ?? {};
-  const sessionStart = Array.isArray(base['SessionStart']) ? (base['SessionStart'] as unknown[]) : [];
-  next['hooks'] = {
-    ...base,
-    SessionStart: [
-      ...sessionStart,
-      { hooks: [{ type: 'command', command: userEnsureHookCommand(scriptPath), timeout: USER_ENSURE_HOOK_TIMEOUT_S }] },
-    ],
-  };
+  const cleaned = removeUserEnsureHook(hooks);
+  if (cleaned) next['hooks'] = cleaned;
+  else delete next['hooks'];
   return next;
 }

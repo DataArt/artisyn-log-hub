@@ -276,28 +276,31 @@ export class SecretSessionController {
 }
 
 /**
- * Team routes of the secret audit: aggregates (current members of a `transparent` team, per
- * person for the owner) and the team's secret patterns (members read, the owner writes).
+ * Team routes of the secret audit: aggregates (current members of a `transparent` team; the
+ * owner and managers in both modes, also per person) and the team's secret patterns (members
+ * read, the owner and managers write).
  * `secret-patterns/test` is declared before `:patternId`.
  */
 @Controller('api/v1/teams')
 @UseGuards(SessionAuthGuard)
 export class SecretTeamController {
-  constructor(private readonly secretTeam: SecretTeamService) {}
+  constructor(
+    private readonly secretTeam: SecretTeamService,
+    private readonly repositoriesService: RepositoriesService,
+  ) {}
 
   @Get(':teamId/secrets/aggregates')
   @UseGuards(TeamAccessGuard)
-  aggregates(
+  async aggregates(
     @Req() req: Request,
     @Param('teamId', ParseIntPipe) teamId: number,
   ): Promise<TeamSecretAggregatesResponse> {
     const user = req.user as AuthUser;
     const team = (req as Request & { team: TeamRow }).team;
-    return this.secretTeam.aggregates(
-      teamId,
-      team.accessMode,
-      team.ownerId === user.id,
-    );
+    const canSeeTeam =
+      team.ownerId === user.id ||
+      (await this.repositoriesService.isTeamOwnerOrManager(teamId, user.id));
+    return this.secretTeam.aggregates(teamId, team.accessMode, canSeeTeam);
   }
 
   @Get(':teamId/secret-patterns')

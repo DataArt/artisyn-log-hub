@@ -4,8 +4,9 @@
 // Uploads go through POST /api/v2/logs (impl-plan DD SC3).
 //
 // Code facts that differ from the design text:
-//   - step 11: `PATCH /teams/:id` is behind TeamOwnerGuard, so a non-owner gets 403 whatever the
-//     body; «No fields to update» (400) is what the owner gets for an empty body;
+//   - step 11: `PATCH /teams/:id` is behind TeamManagerGuard (owner or manager since 2026-12-09),
+//     so a plain member gets 403 whatever the body; «No fields to update» (400) is what the owner
+//     gets for an empty body;
 //   - steps 5–6: the design expects another member's raw logs to stay 403 in a transparent team.
 //     The code deliberately opens them («every member sees everything, raw logs included»,
 //     server/test/team-cross-member-sessions.e2e-spec.ts and `resolveTeamScope`), so the design
@@ -30,6 +31,7 @@ import {
   createTeam,
   invite,
   inviteAndAccept,
+  listTeamInvitations,
   setMemberRoles,
   skipNewUserNudge,
 } from '../helpers/teams';
@@ -164,6 +166,38 @@ test('@S-TEAM-03 transparent team: everyone sees everyone, the switch locks @mod
     expect((await list(m2)).map((r) => r.sessionId).sort()).toEqual(before);
     expect((await m2.api.get(`${base}/analytics/timeline?teamId=${openTeam}&${range}`)).status()).toBe(200);
     await setMemberRoles(owner, openTeam, m2.id, { isAdlcTrainer: false, isManager: false });
+  });
+
+  await test.step('AC-4 (2026-12-09). API: in transparent too a manager manages the team like the owner — invites, lists and cancels the team’s invitations, sets roles, edits the repository config and exports the owner’s set; the owner’s row, transfer and deletion stay 403; a plain member gets 403 / 404', async () => {
+    await setMemberRoles(owner, openTeam, m2.id, { isManager: true });
+    const extra = await users.user('user', { label: 'trn-extra' });
+    const inv = await invite(m2, openTeam, extra.email);
+    expect(await listTeamInvitations(m2, openTeam)).toEqual(await listTeamInvitations(owner, openTeam));
+    expect((await m1.api.get(`/api/v1/teams/${openTeam}/invitations`)).status()).toBe(404);
+    expect((await m1.api.delete(`/api/v1/teams/${openTeam}/invitations/${inv.id}`)).status()).toBe(403);
+    expect((await m2.api.delete(`/api/v1/teams/${openTeam}/invitations/${inv.id}`)).status()).toBe(204);
+    await setMemberRoles(m2, openTeam, m1.id, { isAdlcTrainer: true });
+    await setMemberRoles(m2, openTeam, m1.id, { isAdlcTrainer: false });
+    expect((await m1.api.patch(`/api/v1/teams/${openTeam}/members/${m2.id}`, { data: { isManager: false } })).status()).toBe(403);
+    const config = await m2.api.put(`${base}/settings/team?teamId=${openTeam}`, {
+      data: { config: { fileCategories: [{ name: 'Source', patterns: ['^src/'] }] } },
+    });
+    expect(config.status()).toBe(200);
+    expect((await m1.api.put(`${base}/settings/team?teamId=${openTeam}`, {
+      data: { config: { fileCategories: [{ name: 'Source', patterns: ['^src/'] }] } },
+    })).status()).toBe(403);
+    const from = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString();
+    const to = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const scopeOf = (user: ScenarioUser) => user.api.get(`${base}/sessions/export-scope?teamId=${openTeam}&from=${from}&to=${to}`);
+    const ownerScope = await scopeOf(owner);
+    const m2Scope = await scopeOf(m2);
+    expect(m2Scope.status()).toBe(200);
+    expect(await m2Scope.json()).toEqual(await ownerScope.json());
+    expect((await scopeOf(m1)).status()).toBe(403);
+    expect((await m2.api.patch(`/api/v1/teams/${openTeam}/members/${owner.id}`, { data: { canInvite: false } })).status()).toBe(403);
+    expect((await m2.api.post(`/api/v1/teams/${openTeam}/transfer`, { data: { userId: m2.id } })).status()).toBe(403);
+    expect((await m2.api.delete(`/api/v1/teams/${openTeam}`)).status()).toBe(403);
+    await setMemberRoles(owner, openTeam, m2.id, { isManager: false });
   });
 
   await test.step('7. UI (OWNER, «Locked»): Transparent is disabled and the amber lock note is there up front', async () => {

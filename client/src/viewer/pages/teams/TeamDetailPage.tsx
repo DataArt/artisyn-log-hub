@@ -7,11 +7,13 @@ import { fetchTeamMembers, fetchTeams } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import {
   TEAM_TABS,
+  canManageTeam,
   teamWideAccess,
   visibleTabs,
   type TeamTab,
 } from '../../tab-ids';
 import { PageTabs, PageTabsContent } from '../../ui/page-tabs';
+import { TEAM_ROLE_LINE } from '../../lib/access-mode-copy';
 import { TeamInvitationsTab } from './tabs/TeamInvitationsTab';
 import { TeamMembersTab } from './tabs/TeamMembersTab';
 import { TeamRepositoriesTab } from './tabs/TeamRepositoriesTab';
@@ -116,6 +118,8 @@ export function TeamDetailPage() {
   });
 
   const isOwner = team?.ownerId === user?.id;
+  // Owner or manager (co-owner): every management action but transfer and delete (FR-4).
+  const canManage = team !== undefined && canManageTeam(team, user?.id);
   const isMember = members.some((m: TeamMember) => m.userId === user?.id);
   /**
    * The OTEL tab follows the analytics rule (FR-34, the repository view's
@@ -151,6 +155,14 @@ export function TeamDetailPage() {
     >
       <div className="flex items-center gap-3">
         <h1 className="text-xl font-semibold">{team.name}</h1>
+        {role !== 'member' && (
+          <span
+            className="text-sm text-muted-foreground"
+            data-testid="team-role-line"
+          >
+            {TEAM_ROLE_LINE[role]}
+          </span>
+        )}
       </div>
 
       <PageTabs
@@ -169,17 +181,19 @@ export function TeamDetailPage() {
             teamName={team.name}
             members={members}
             isOwner={isOwner}
+            canManage={canManage}
+            currentUserId={user?.id}
             isMember={isMember}
             accessMode={team.accessMode}
           />
         </PageTabsContent>
 
         <PageTabsContent value="repositories">
-          <TeamRepositoriesTab teamId={teamId} isOwner={isOwner} />
+          <TeamRepositoriesTab teamId={teamId} canManage={canManage} />
         </PageTabsContent>
 
         <PageTabsContent value="invitations">
-          <TeamInvitationsTab teamId={teamId} isOwner={isOwner} />
+          <TeamInvitationsTab teamId={teamId} canManage={canManage} />
         </PageTabsContent>
 
         <PageTabsContent value="otel">
@@ -219,7 +233,7 @@ export function TeamDetailPage() {
         </PageTabsContent>
 
         <PageTabsContent value="settings">
-          {/* Every member: Secret patterns (read-only unless owner); Budgets keeps the
+          {/* Every member: Secret patterns (read-only unless owner or manager); Budgets keeps the
               analytics rule. */}
           {tab === 'settings' && (
             <div
@@ -227,7 +241,10 @@ export function TeamDetailPage() {
               data-testid="team-settings-tab"
             >
               <Suspense fallback={<LazyFallback />}>
-                <TeamSecretPatternsSection teamId={teamId} isOwner={isOwner} />
+                <TeamSecretPatternsSection
+                  teamId={teamId}
+                  canManage={canManage}
+                />
               </Suspense>
               {canSeeOtel && (
                 <div className="max-w-4xl border-t border-border pt-6">

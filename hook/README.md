@@ -14,6 +14,15 @@ per Node.js version, `~/.artisyn/node-check.json`), and the installer prints the
 Hub hooks keep working.` It never blocks anything; install a patched Node.js LTS, make sure it is the
 `node` on `PATH` and restart Claude Code to clear it.
 
+**A teammate who only cloned the repository** (hook `4.0.0`+) does not need to run the installer.
+The plugin is enabled by the committed `.claude/settings.json`, and the first Claude Code session on
+their machine sets up their per-user state under `~/.artisyn/otel/` (the shared OTEL receiver port,
+token and receiver copy) and, when no OTEL collector is configured there yet, writes the Log Hub OTEL
+keys into their user settings (they take effect from the next session). All they still need is their
+own API key: `serverUrl` and `apiKey` in the gitignored `.artisyn/config/log-hub.local.json`. If they
+already export OTEL to a collector of their own, the hook leaves it alone and writes one `hook.log`
+warning; running the installer there asks whether to proxy, keep or replace it.
+
 > **Disclaimer.** This project is not affiliated with or endorsed by Anthropic, Cursor or GitHub.
 > "Claude" and "Claude Code" are trademarks of Anthropic.
 

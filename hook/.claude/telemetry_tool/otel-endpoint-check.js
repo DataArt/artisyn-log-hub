@@ -32,6 +32,12 @@
  * writes to `.claude/settings.local.json`, `.claude/settings.json` is usually committed, and a
  * rewrite would not reach the already-running exporter anyway — Claude Code reads its env once, at
  * startup.
+ *
+ * Hook 4.0.0: the user-state bootstrap (`user-state-bootstrap.js`, run by `SessionStart` before this
+ * check) may write the user-level OTEL keys on a fresh home. For exactly that reason this check is
+ * judged by the user settings as they were before the bootstrap (`snapshotUserSettingsEnv` →
+ * `opts.userEnv`): the first session still reports its keys as missing, and the message then says
+ * they take effect from the next Claude Code session (`opts.keysPending`).
  */
 
 const fs = require('fs');
@@ -86,6 +92,23 @@ function userConfigSource(env) {
 }
 
 /**
+ * The user settings `env` object as it is right now (`null` when the file is absent, unreadable,
+ * not JSON or has no `env`). `SessionStart` takes it before the user-state bootstrap may write the
+ * OTEL keys, and hands it to `checkOtelEndpoints` as `userEnv`: keys written during this session
+ * only take effect from the next one. Never throws.
+ * @param {Record<string, *>} [env] - defaults to `process.env`
+ * @returns {Record<string, *>|null}
+ */
+function snapshotUserSettingsEnv(env = process.env) {
+  try {
+    const env0 = readSettingsEnv(path.join(userConfigSource(env || {}).dir, 'settings.json'));
+    return env0 ? { ...env0 } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The settings files Claude Code merges `env` from, highest precedence first: project-local, then
  * project (for the session cwd and, when it differs, the git root), then the user's own. Each entry
  * carries a display label that never contains a machine-local absolute path.
@@ -137,8 +160,10 @@ function mergeScope(loaded) {
  * Read every scope Claude Code takes OTEL keys from (DD-14): managed (all DD-12 sources merged),
  * user, project-local and project. Read-only.
  * @param {string|null} cwd
- * @param {{ env?: Record<string, *>, homeDir?: string, managed?: { env: Record<string, string> }|null }} [opts]
- *   `managed` is a pre-read `readManagedOtel()` result (it shells out on win32/darwin)
+ * @param {{ env?: Record<string, *>, homeDir?: string, managed?: { env: Record<string, string> }|null,
+ *   userEnv?: Record<string, *>|null }} [opts]
+ *   `managed` is a pre-read `readManagedOtel()` result (it shells out on win32/darwin); `userEnv`
+ *   replaces the user settings `env` read from disk (a pre-bootstrap snapshot)
  * @returns {{ scopes: { managed: Record<string,string>|null, user: Record<string,string>|null,
  *   local: Record<string,string>|null, project: Record<string,string>|null },
  *   labels: { managed: Record<string,string>, user: Record<string,string>, local: Record<string,string>,
@@ -155,7 +180,12 @@ function loadOtelScopes(cwd, opts = {}) {
   const userFile = path.join(user.dir, 'settings.json');
   const local = mergeScope(loaded.filter((src) => path.basename(src.file) === 'settings.local.json'));
   const project = mergeScope(loaded.filter((src) => path.basename(src.file) === 'settings.json' && src.file !== userFile));
-  const userScope = mergeScope(loaded.filter((src) => src.file === userFile));
+  // `opts.userEnv` (hook 4.0.0): the user settings `env` as it was before this SessionStart's
+  // bootstrap wrote the OTEL keys (`snapshotUserSettingsEnv`). Claude Code read its env at startup,
+  // so that snapshot — not the file as it is now — is what this session's exporter uses.
+  const userScope = opts.userEnv !== undefined
+    ? mergeScope([{ file: userFile, label: `${user.label}/settings.json`, env: opts.userEnv }])
+    : mergeScope(loaded.filter((src) => src.file === userFile));
 
   let managedRead = opts.managed;
   if (managedRead === undefined) {
@@ -205,7 +235,9 @@ function endpointKeysFor(otelTraces) {
  * @param {string|null} cwd
  * @param {{ env?: Record<string, *>, homeDir?: string, otelTraces?: boolean, claudeVersion?: string|null,
  *   mode?: 'shared'|'legacy', managed?: { env: Record<string, string> }|null,
- *   forwardMode?: string|null }} [opts]
+ *   forwardMode?: string|null, userEnv?: Record<string, *>|null, keysPending?: string|null }} [opts]
+ *   `userEnv`: the pre-bootstrap user settings `env` snapshot to judge by (see `loadOtelScopes`);
+ *   `keysPending`: label of the user settings file the bootstrap wrote the keys to this session
  * @returns {{ problems: { key: string, kind: 'missing'|'mismatch', value: string|null, source: string|null, port: number|null }[],
  *   warnings: ('project-only'|'endpoint-drift'|'port-mismatch')[],
  *   effective: ReturnType<typeof resolveEffectiveOtel> }}
@@ -267,9 +299,11 @@ function findOtelEndpointProblems(receiverPort, cwd, opts = {}) {
  * @param {number} receiverPort
  * @param {ReturnType<typeof findOtelEndpointProblems>} problems
  * @param {'shared'|'legacy'} [mode]
+ * @param {{ keysPending?: string|null }} [extra] - `keysPending`: the label of the user settings file
+ *   this SessionStart's bootstrap has just written the keys to; the fix is then a restart
  * @returns {string}
  */
-function formatProblems(receiverPort, problems, mode = 'legacy') {
+function formatProblems(receiverPort, problems, mode = 'legacy', extra = {}) {
   const keys = problems.some((p) => p.key === TRACES_KEY)
     ? `${LOGS_KEY}/${METRICS_KEY}/${TRACES_KEY}`
     : `${LOGS_KEY}/${METRICS_KEY}`;
@@ -278,6 +312,11 @@ function formatProblems(receiverPort, problems, mode = 'legacy') {
     : `${p.source} sets ${p.key}=${p.value}`));
   const owner = mode === 'shared' ? 'your shared OTEL receiver' : 'this project\'s OTEL receiver';
   const target = mode === 'shared' ? '~/.claude/settings.json and .claude/settings.local.json' : '.claude/settings.local.json';
+  if (extra && extra.keysPending && problems.every((p) => p.kind === 'missing')) {
+    return `Artisyn log-hub: OTEL telemetry of this session will be lost — ${owner} listens on ` +
+      `127.0.0.1:${receiverPort}, but ${details.join('; ')} for this session. Log Hub has just written ${keys} ` +
+      `for port ${receiverPort} to ${extra.keysPending}; they take effect from the next Claude Code session.`;
+  }
   return `Artisyn log-hub: OTEL telemetry of this session will be lost — ${owner} listens on ` +
     `127.0.0.1:${receiverPort}, but ${details.join('; ')}. Fix: re-run the log-hub installer "upgrade" (it writes ` +
     `${keys} for port ${receiverPort} to ${target}), then restart Claude Code.`;
@@ -317,7 +356,7 @@ function checkOtelEndpoints(receiverPort, cwd, sessionId, opts = {}) {
 
     const parts = [];
     if (problems.length > 0) {
-      const message = formatProblems(receiverPort, problems, opts.mode);
+      const message = formatProblems(receiverPort, problems, opts.mode, { keysPending: opts.keysPending || null });
       hookLog(HOOK_FILE, sessionId, 'warn', message, cwd);
       parts.push(message);
     } else {
@@ -340,6 +379,7 @@ module.exports = {
   loadOtelScopes,
   formatProblems,
   settingsSources,
+  snapshotUserSettingsEnv,
   LOGS_KEY,
   METRICS_KEY,
   TRACES_KEY,

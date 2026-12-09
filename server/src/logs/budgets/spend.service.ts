@@ -24,7 +24,6 @@ import {
   UNTAGGED_GROUP,
   UNTAGGED_GROUP_LABEL,
 } from '../tag-filter.sql';
-import { maskFirstPrompt } from '../team-scope';
 import {
   computeBudgetForecast,
   markAnomalyDays,
@@ -556,12 +555,7 @@ export class SpendService {
       branch: t.branch,
       micros: t.micros,
       source: t.source,
-      firstPrompt: maskFirstPrompt(
-        access.teamScope,
-        viewerId,
-        t.userId,
-        t.firstPrompt,
-      ),
+      firstPrompt: t.firstPrompt,
     };
     if (level !== undefined) dto.level = level;
     return dto;

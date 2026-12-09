@@ -33,6 +33,7 @@ import {
 import { normalizeRepoUrl } from '../logs/repo-url-normalizer';
 import {
   findPersonalRepoConfig,
+  resolveUserTeamForUrl,
   seedTeamRepoConfig,
 } from '../logs/team-repo-config';
 import { UsersService } from '../users/users.service';
@@ -44,6 +45,10 @@ const TEAM_CREATION_DEFAULT_CONFIG: RepoConfigJson = {
 };
 
 const MAX_TEAM_NAME_ATTEMPTS = 20;
+
+/** 400 of the owner leaving or removing their own membership row. */
+const OWNER_CANNOT_LEAVE_MESSAGE =
+  'Owner cannot leave the team. Transfer ownership first.';
 
 /** FR-3: the 409 message for a URL no current member has uploaded data for. */
 export const LINK_WITHOUT_MEMBER_DATA_MESSAGE =
@@ -221,11 +226,52 @@ export class TeamsService {
   }
 
   /**
+   * True when `userId` is the owner of the team or a `manager` member of it — the team's
+   * co-owners (2026-12-09). Takes the already loaded team row to spare a lookup.
+   */
+  private async isOwnerOrManager(
+    team: { id: number; ownerId: number },
+    userId: number,
+  ): Promise<boolean> {
+    if (team.ownerId === userId) return true;
+    const [member] = await this.db
+      .select({ isManager: schema.teamMembers.isManager })
+      .from(schema.teamMembers)
+      .where(
+        and(
+          eq(schema.teamMembers.teamId, team.id),
+          eq(schema.teamMembers.userId, userId),
+        ),
+      );
+    return member?.isManager === true;
+  }
+
+  /**
+   * The owner-row protection of the member routes: only the owner may act on the owner's
+   * own row (a manager gets 403), and the owner cannot remove themselves — that is
+   * `leaveTeam`'s rule (400), ownership has to be transferred first.
+   */
+  private assertMayTouchMember(
+    team: { ownerId: number },
+    targetUserId: number,
+    callerId: number,
+    action: 'update' | 'remove',
+  ): void {
+    if (targetUserId !== team.ownerId) return;
+    if (callerId !== team.ownerId) {
+      throw new ForbiddenException('Only the team owner can change the owner');
+    }
+    if (action === 'remove') {
+      throw new BadRequestException(OWNER_CANNOT_LEAVE_MESSAGE);
+    }
+  }
+
+  /**
    * `caller` decides whether `disclosureAcknowledgedAt` is returned verbatim
-   * or nulled out: only the team owner may see who has yet to acknowledge the
-   * access-mode disclosure (the app admin role grants nothing here), so one member
-   * cannot read another member's acknowledgement state. Omitting `caller`
-   * takes the safe branch and nulls every timestamp.
+   * or nulled out: only the team owner and the managers may see who has yet to
+   * acknowledge the access-mode disclosure (the app admin role grants nothing here),
+   * so a plain member cannot read another member's acknowledgement state. Omitting
+   * `caller` takes the safe branch and nulls every timestamp.
    */
   async getMembers(teamId: number, caller?: { id: number }) {
     const rows = await this.db
@@ -245,7 +291,9 @@ export class TeamsService {
     const team = await this.getTeam(teamId);
 
     const canSeeAcknowledgement =
-      caller !== undefined && caller.id === team.ownerId;
+      caller !== undefined &&
+      (caller.id === team.ownerId ||
+        rows.some((r) => r.userId === caller.id && r.isManager === true));
 
     return rows.map((r) => ({
       ...r,
@@ -256,6 +304,11 @@ export class TeamsService {
     }));
   }
 
+  /**
+   * `callerId` is the owner or a manager (`TeamManagerGuard`). A manager may grant and revoke
+   * `canInvite`, manager and trainer on any non-owner member, other managers included; only
+   * the owner may change the owner's own row (403 otherwise).
+   */
   async updateMember(
     teamId: number,
     targetUserId: number,
@@ -264,6 +317,7 @@ export class TeamsService {
       isManager?: boolean;
       isAdlcTrainer?: boolean;
     },
+    callerId: number,
   ) {
     const set: {
       canInvite?: boolean;
@@ -279,6 +333,9 @@ export class TeamsService {
       throw new BadRequestException('No fields to update');
     }
 
+    const team = await this.getTeam(teamId);
+    this.assertMayTouchMember(team, targetUserId, callerId, 'update');
+
     const rows = await this.db
       .update(schema.teamMembers)
       .set(set)
@@ -293,7 +350,15 @@ export class TeamsService {
     return rows[0];
   }
 
-  async removeMember(teamId: number, targetUserId: number) {
+  /**
+   * `callerId` is the owner or a manager (`TeamManagerGuard`). A manager may remove any
+   * non-owner member, other managers included; the owner's row answers 403 to a manager and
+   * 400 to the owner (the `leaveTeam` rule: transfer ownership first).
+   */
+  async removeMember(teamId: number, targetUserId: number, callerId: number) {
+    const team = await this.getTeam(teamId);
+    this.assertMayTouchMember(team, targetUserId, callerId, 'remove');
+
     // Cancel any pending invitations for this user in this team
     await this.db
       .update(schema.invitations)
@@ -322,9 +387,7 @@ export class TeamsService {
   async leaveTeam(teamId: number, userId: number) {
     const team = await this.getTeam(teamId);
     if (team.ownerId === userId) {
-      throw new BadRequestException(
-        'Owner cannot leave the team. Transfer ownership first.',
-      );
+      throw new BadRequestException(OWNER_CANNOT_LEAVE_MESSAGE);
     }
 
     const rows = await this.db
@@ -520,24 +583,18 @@ export class TeamsService {
   ): Promise<number> {
     repoUrl = await this.toTeamRepoUrl(repoUrl, ownerId);
 
-    const existing = await this.db
-      .select({ id: schema.teams.id })
-      .from(schema.teams)
-      .innerJoin(
-        schema.teamRepositories,
-        eq(schema.teamRepositories.teamId, schema.teams.id),
-      )
-      .where(
-        and(
-          eq(schema.teams.ownerId, ownerId),
-          eq(schema.teamRepositories.repoUrl, repoUrl),
-        ),
-      )
-      .orderBy(asc(schema.teams.id));
+    // A team the importer owns or co-manages (a manager's import lands in the team they
+    // co-manage); a new import team otherwise, owned by the importer.
+    const existingTeamId = await resolveUserTeamForUrl(
+      this.db,
+      ownerId,
+      repoUrl,
+      { managerOrOwner: true },
+    );
 
     let teamId: number;
-    if (existing[0]) {
-      teamId = existing[0].id;
+    if (existingTeamId !== null) {
+      teamId = existingTeamId;
     } else {
       const baseName = `Imported: ${repoUrl}`;
       let attempt = 0;
@@ -646,8 +703,8 @@ export class TeamsService {
     }
     const team = await this.getTeam(teamId);
 
-    // Check invite permission — the team owner, or a member with `canInvite`
-    // (the app admin role grants no override)
+    // Check invite permission — the team owner, a manager, or a member with
+    // `canInvite` (the app admin role grants no override)
     if (team.ownerId !== inviterId) {
       const membership = await this.db
         .select()
@@ -658,7 +715,10 @@ export class TeamsService {
             eq(schema.teamMembers.userId, inviterId),
           ),
         );
-      if (!membership[0] || !membership[0].canInvite) {
+      if (
+        !membership[0] ||
+        !(membership[0].canInvite || membership[0].isManager)
+      ) {
         throw new ForbiddenException(
           'You do not have permission to invite members',
         );
@@ -759,9 +819,9 @@ export class TeamsService {
     if (!invitation[0]) throw new NotFoundException('Invitation not found');
 
     const team = await this.getTeam(teamId);
-    if (team.ownerId !== callerId) {
+    if (!(await this.isOwnerOrManager(team, callerId))) {
       throw new ForbiddenException(
-        'Only the team owner can cancel invitations',
+        'Only the team owner or a manager can cancel invitations',
       );
     }
 
@@ -786,6 +846,32 @@ export class TeamsService {
    * read the team itself.
    */
   async listInvitations(userId: number) {
+    return this.invitationsSelect().where(
+      or(
+        eq(schema.invitations.inviteeId, userId),
+        eq(schema.invitations.inviterId, userId),
+      ),
+    );
+  }
+
+  /**
+   * `GET /teams/:teamId/invitations`: the team's pending invitations, whoever sent them, for
+   * the owner and the managers (`TeamManagerOrNotFoundGuard`). Same item shape as
+   * {@link listInvitations}.
+   */
+  async listTeamInvitations(teamId: number) {
+    return this.invitationsSelect()
+      .where(
+        and(
+          eq(schema.invitations.teamId, teamId),
+          eq(schema.invitations.status, 'pending'),
+        ),
+      )
+      .orderBy(asc(schema.invitations.createdAt), asc(schema.invitations.id));
+  }
+
+  /** The invitation item select shared by the two invitation lists (no `where` yet). */
+  private invitationsSelect() {
     const inviteeUsers = alias(schema.users, 'invitee');
     return this.db
       .select({
@@ -810,12 +896,7 @@ export class TeamsService {
         eq(inviteeUsers.id, schema.invitations.inviteeId),
       )
       .innerJoin(schema.teams, eq(schema.teams.id, schema.invitations.teamId))
-      .where(
-        or(
-          eq(schema.invitations.inviteeId, userId),
-          eq(schema.invitations.inviterId, userId),
-        ),
-      );
+      .$dynamic();
   }
 
   /**

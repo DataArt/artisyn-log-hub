@@ -5,7 +5,7 @@ description: "Why the hook runs its own loopback OTLP/JSON receiver, why it is o
 tags:
   - hooks
   - otel
-generated: { by: "claude-code", at: "2026-11-25T18:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-09T18:00:00+04:00" }
 ---
 
 # OTEL Receiver
@@ -19,9 +19,10 @@ the records per session, and lets the normal `Stop` upload ship them as the `cla
 
 Since hook `2.30.0` (task `2026-10-30-otel-shared-receiver`, GH-67) there is **one receiver per OS
 user**, serving every repo of that user ("shared mode"). The older one-receiver-per-project design
-survives as the **legacy mode**: hooks `≤ 2.29.0` use it, and a `2.30.0` hook falls back to it only
-while the installer has not yet written `~/.artisyn/otel/port.json` (see "Legacy per-project mode"
-below).
+survives as the **legacy mode**: hooks `≤ 2.29.0` use it, and a `2.30.0`–`3.x` hook falls back to it
+only while `~/.artisyn/otel/port.json` is missing (see "Legacy per-project mode" below). Since hook
+`4.0.0` the hook creates the per-user state itself on the first `SessionStart` in a home
+("Per-user state bootstrap" below), so a 4.0.0 hook falls back only when that bootstrap fails.
 
 ## Why a local receiver
 
@@ -67,14 +68,19 @@ and its TS twin `artisyn-hooks-installer/src/user-state.ts`. Files are written t
 
 | File | Writer | Shape |
 |---|---|---|
-| `port.json` | installer | `{version:1, port, allocatedAt}` — the shared port |
-| `token` | installer, or the hook if missing | 64 lowercase hex chars (32 random bytes), no newline; created with `wx`, the loser of a race reads the winner's token |
-| `repos.json` | installer | `{version:1, repos:[{repoKey, gitRoot, otelDir, uploader, traces, installedAt, hookVersion}]}` |
+| `port.json` | hook bootstrap (4.0.0+; before: installer) | `{version:1, port, allocatedAt}` — the shared port; created with `wx`, the loser of a race reads the winner's port |
+| `token` | hook bootstrap (`readOrCreateToken`; older installers too) | 64 lowercase hex chars (32 random bytes), no newline; created with `wx`, the loser of a race reads the winner's token |
+| `repos.json` | hook bootstrap (4.0.0+; before: installer) | `{version:1, repos:[{repoKey, gitRoot, otelDir, uploader, traces, installedAt, hookVersion}]}` |
 | `registry.json` | receiver only | `{version:1, savedAt, sessions:{[sessionId]: RegistryEntry}}` |
-| `forward.json` | installer | `{version:1, mode:'proxy'\|'keep'\|'replace'\|'none', fingerprint, signals:{logs?,metrics?,spans?:{endpoint, protocol}}, original:{env:{…}, otelHeadersHelper?, envOrder?}, savedAt}` — `original.env` holds the foreign connection keys plus every Artisyn-written key the user had set (e.g. `CLAUDE_CODE_ENABLE_TELEMETRY`), `envOrder` the user `env` key names in their original order (names only) |
+| `.bootstrap.lock` | hook bootstrap (4.0.0+) | `{pid, startedAt, version}`; guards the `repos.json` read-modify-write, the `bin/` copy and the user settings write; stale (dead pid or older than `LOCK_STALE_MS` = 30 s) is taken over; older hooks and installers ignore it |
+| `forward.json` | hook bootstrap (4.0.0+: `mode:'none'` at `SessionStart`, `proxy`/`keep`/`replace` only in installer mode; before: installer) | `{version:1, mode:'proxy'\|'keep'\|'replace'\|'none', fingerprint, signals:{logs?,metrics?,spans?:{endpoint, protocol}}, original:{env:{…}, otelHeadersHelper?, envOrder?}, savedAt}` — `original.env` holds the foreign connection keys plus every Artisyn-written key the user had set (e.g. `CLAUDE_CODE_ENABLE_TELEMETRY`), `envOrder` the user `env` key names in their original order (names only) |
 | `receiver.log` | receiver | shared diagnostics log, truncated above 1 MiB (`RECEIVER_LOG_MAX_BYTES`) |
 | `claude-version.json` | hook | `{version, seenAt}` — cached Claude Code version (`otel-status.js`) |
-| `bin/otel-receiver.js`, `bin/version.json`, `bin/otel-ensure-receiver.js` | installer | receiver copy and the user-level SessionStart hook (below) |
+| `bin/otel-receiver.js`, `bin/version.json`, `bin/otel-ensure-receiver.js` | hook bootstrap (4.0.0+, never downgraded; before: installer) | receiver copy and the user-level SessionStart hook (below) |
+
+The `user-state.js` helpers read and write these files; the installer's TS `user-state.ts` keeps
+only what uninstall needs (`removeRepoEntry` and the readers), since the 4.0.0 installer writes the
+home only by running the hook's bootstrap.
 
 **`repoKey` (DD-5)** = the first 16 hex chars of `sha256(normalizedGitRoot)`, where
 `normalizedGitRoot` = `path.resolve(gitRoot)` with forward slashes, lowercased on win32. It is the
@@ -87,10 +93,61 @@ only repo identifier that travels in OTEL resource attributes (`artisyn.repo=<re
 
 - `port.json` present → `mode:'shared'` on its port. A different port in the user-scope logs
   endpoint → one `warn` per session `otel port-mismatch …` (cross-check only).
-- `port.json` missing (the plugin auto-updated the scripts but the installer never ran) →
-  `mode:'legacy'`: the old per-project path (`otelReceiverPort`, `--owner` launch) with one `warn`
-  "run the log-hub installer to enable the shared receiver". A missing-install fallback, not a
-  toggle.
+- `port.json` missing → `mode:'legacy'`: the old per-project path (`otelReceiverPort`, `--owner`
+  launch) with one `warn` "run the log-hub installer to enable the shared receiver". A fallback,
+  not a toggle. For a `2.30.0`–`3.x` hook it means the installer never ran in this home; for a
+  4.0.0 hook it means the bootstrap below could not create `port.json` (read-only home, no free
+  port in the budget, a lock held past its timeout).
+
+`resolveOtelPort` itself only reads; it never creates or rewrites `port.json`. Only `SessionStart`
+runs the bootstrap before it; every other caller just reads.
+
+### Per-user state bootstrap (hook `4.0.0`+)
+
+`hook/.claude/telemetry_tool/user-state-bootstrap.js` `bootstrapUserState(opts)` is the **only
+writer of the per-user state**: `port.json`, `token`, this repo's `repos.json` entry, `bin/`, and
+(through `user-otel-settings.js`) the user-level OTEL keys, `forward.json` and the DD-21 entry.
+Whatever exists is reused; nothing is rewritten except an older `bin/` and the installer-mode
+re-pins. The home is resolved per run (`os.homedir()`, `$CLAUDE_CONFIG_DIR`), so every home gets its
+own complete state on its first session and an unused home gets nothing. The pure decisions are
+table-tested: [algorithms/hook-user-state-bootstrap.md](algorithms/hook-user-state-bootstrap.md).
+
+Two modes:
+
+- **session** — `lifecycle-hook.js` `SessionStart`, whatever `otelEnabled` says. Time budget
+  `SESSION_BUDGET_MS` (1 s): the port probe uses short timeouts and stops at the deadline, the
+  lock wait too. Order: snapshot whether the user settings have the OTEL keys → bootstrap →
+  `resolveOtelPort` → `buildReceiverLaunch` (so a fresh home runs **shared in its first session**)
+  → `checkOtelEndpoints`, judged by the snapshot (the keys it just wrote take effect only from the
+  next Claude Code session, which one `result` line in `hook.log` says).
+- **installer** — `node <plugin>/scripts/user-state-bootstrap.js --installer`, plan
+  `{cwd, traces, otelPortPin?, otelExisting?, signals?}` as JSON on stdin, the result JSON on
+  stdout (exit 0 = it ran, even with warnings). Unbounded probe with the installer's fallback port
+  `25317`. A pin that differs from `port.json` rewrites it, user keys that Log Hub owns are
+  re-pointed to the shared port, and `proxy` / `keep` / `replace` plus the DD-21 entry are applied
+  with the user's choice.
+
+Pieces:
+
+- **`port.json`** — first match wins: (0) the repo-local `otelPortPin` (written by
+  `--otel-port`), (1) the port of an Artisyn loopback user-level `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`,
+  (2) the installer's prime-step walk over `[25000, 65535]` with a bind probe plus loopback HTTP
+  round-trip. Created with `wx`; the loser of a race reads the winner's file.
+- **`repos.json`** — this repo's entry is upserted under `.bootstrap.lock`, tmp + rename, unknown
+  top-level and entry fields kept, other repos untouched; rewritten only when missing or when
+  `hookVersion`, `uploader`, `otelDir` or `traces` differ.
+- **`bin/`** — copied when missing, incomplete or older (semver) than the hook, never downgraded;
+  the version is re-checked inside the lock, `version.json` is copied last. A running receiver is
+  never restarted.
+- **User settings (FR-10.5)** — at `SessionStart` the keys (`otel-env` set, traces endpoint when
+  `traces`) are written with the `<settings>.artisyn-bak` backup and `forward.json` `mode:'none'`
+  only when the file is valid JSON, no `forward.json` exists, no foreign collector and no OTEL
+  endpoint key is set, and the managed settings do not set the keys. A foreign collector gets one
+  `warn` per session: "run the log-hub installer to choose proxy / keep / replace"; the settings
+  stay byte-identical. The DD-21 entry is never added at `SessionStart`.
+- **Fail-soft** — every step is best-effort: one `warn` per failed step (gated by
+  `claimSessionWarning`) naming the step and the fix; the session goes on, in legacy mode when
+  `port.json` could not be made.
 
 ### Shared launch (DD-7, DD-8)
 
@@ -287,8 +344,8 @@ Sessions signed in through a Claude apps gateway (`/login`) do not export OTEL t
 ### User-level SessionStart hook (DD-21)
 
 Only in `proxy` mode the receiver is the user's only path to their collector, so it must run for
-every Claude Code session, including repos without the Log Hub hook. The installer adds to
-`~/.claude/settings.json`:
+every Claude Code session, including repos without the Log Hub hook. The installer (through the
+hook's bootstrap in installer mode, 4.0.0+) adds to `~/.claude/settings.json`:
 
 ```
 hooks.SessionStart[{hooks:[{type:'command', command:'node "<home>/.artisyn/otel/bin/otel-ensure-receiver.js"', timeout:5}]}]
@@ -388,7 +445,8 @@ The process therefore has **two independent roles** — **listener** (it bound t
 
 Before `2.30.0` **the project directory was the unit**: every project had its own OTEL directory,
 its own randomly allocated port and its own receiver, owned by that project's git root. This mode
-is still started by older hooks, and by a `2.30.0` hook while `port.json` is missing (DD-6). The
+is still started by older hooks, by a `2.30.0`–`3.x` hook while `port.json` is missing, and by a
+4.0.0 hook whose bootstrap failed (DD-6). The
 rules below apply only to it.
 
 - The directory is `<telemetryDir>/otel/` (same as in shared mode).

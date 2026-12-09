@@ -1,5 +1,6 @@
-// F13 — invitations (docs/qaa-overview/scenarios/05 §F13). World: #1 T1 -> outsider (pending),
-// #2 T2 -> author (declined); both sent by `owner`.
+// F13 — invitations (docs/qaa-overview/scenarios/05 §F13). World: #1 T1 -> outsider (pending)
+// and #2 T2 -> author (declined), sent by `owner`; #3 T2 -> outsider (pending), sent by T2's
+// `manager`. Since 2026-12-09 the owner and the managers invite, list and cancel.
 import type { ContractFamily } from '../types';
 
 const INVITATION_LIST_SQL = `
@@ -12,6 +13,19 @@ const INVITATION_LIST_SQL = `
     JOIN teams t ON t.id = i.team_id
     JOIN users u ON u.id = i.invitee_id
    WHERE i.invitee_id = $1 OR i.inviter_id = $1`;
+
+/** `GET /teams/:teamId/invitations`: team `$1`'s pending invitations, oldest first. */
+const TEAM_INVITATION_LIST_SQL = `
+  SELECT i.id, i.team_id, t.name AS team_name, t.access_mode::text AS access_mode,
+         EXISTS (SELECT 1 FROM team_members x WHERE x.team_id = t.id AND x.is_adlc_trainer)
+           AS has_trainer,
+         i.inviter_id, i.invitee_id, u.email AS invitee_email, i.status::text AS status,
+         i.created_at
+    FROM invitations i
+    JOIN teams t ON t.id = i.team_id
+    JOIN users u ON u.id = i.invitee_id
+   WHERE i.team_id = $1 AND i.status = 'pending'
+   ORDER BY i.created_at, i.id`;
 
 const INVITATION_FIELDS = {
   id: 'id',
@@ -74,6 +88,36 @@ export const f13Invitations: ContractFamily = {
           ],
         },
       },
+    },
+    {
+      // 2026-12-09: a manager invites without can_invite (T2's manager has it false).
+      id: 'F13-invite-by-manager',
+      route: 'POST /api/v1/teams/:teamId/invitations',
+      actor: 'manager',
+      params: { teamId: '@T2.id' },
+      body: { email: '@author.email' },
+      expect: { status: 201 },
+      write: {
+        watch: ['invitations', 'team_members', 'users'],
+        delta: {
+          inserted: [
+            {
+              table: 'invitations',
+              where: `team_id = @T2.id AND invitee_id = @author.id AND status = 'pending'`,
+              check: ['inviter_id = @manager.id', 'id = $id'],
+            },
+          ],
+        },
+      },
+    },
+    {
+      // An ADLC trainer without can_invite or the manager flag still cannot invite.
+      id: 'F13-invite-by-trainer',
+      route: 'POST /api/v1/teams/:teamId/invitations',
+      actor: 'trainer',
+      params: { teamId: '@T2.id' },
+      body: { email: '@author.email' },
+      expect: { status: 403 },
     },
     {
       // T2's member has can_invite = false.
@@ -165,6 +209,80 @@ export const f13Invitations: ContractFamily = {
       actor: 'member',
       params: { teamId: '@T1.id', invId: 1 },
       expect: { status: 403 },
+    },
+    {
+      // 2026-12-09: a manager cancels the team's invitations, whoever sent them: #3 was sent
+      // by the manager, so the comanager (manager + trainer) cancels another manager's one.
+      id: 'F13-cancel-by-manager',
+      route: 'DELETE /api/v1/teams/:teamId/invitations/:invId',
+      actor: 'comanager',
+      params: { teamId: '@T2.id', invId: 3 },
+      expect: { status: 204 },
+      write: {
+        watch: ['invitations'],
+        delta: {
+          updated: [
+            {
+              table: 'invitations',
+              where: 'id = 3',
+              changed: { status: 'cancelled' },
+            },
+          ],
+        },
+      },
+    },
+    {
+      id: 'F13-cancel-by-trainer',
+      route: 'DELETE /api/v1/teams/:teamId/invitations/:invId',
+      actor: 'trainer',
+      params: { teamId: '@T2.id', invId: 3 },
+      expect: { status: 403 },
+    },
+    {
+      // The team's pending invitations for its owner, in the `GET /invitations` item shape.
+      id: 'F13-team-list-owner',
+      route: 'GET /api/v1/teams/:teamId/invitations',
+      actor: 'owner',
+      params: { teamId: '@T2.id' },
+      expect: { status: 200, minRows: 1 },
+      read: {
+        sql: TEAM_INVITATION_LIST_SQL,
+        args: ['@T2.id'],
+        shape: 'array',
+        fields: INVITATION_FIELDS,
+        strict: true,
+      },
+    },
+    {
+      // A manager gets the owner's answer.
+      id: 'F13-team-list-manager',
+      route: 'GET /api/v1/teams/:teamId/invitations',
+      actor: 'manager',
+      params: { teamId: '@T2.id' },
+      expect: { status: 200 },
+      sameExpectedAs: 'F13-team-list-owner',
+    },
+    {
+      // Any other member gets the outsider's 404 (TeamManagerOrNotFoundGuard).
+      id: 'F13-team-list-trainer',
+      route: 'GET /api/v1/teams/:teamId/invitations',
+      actor: 'trainer',
+      params: { teamId: '@T2.id' },
+      expect: { status: 404 },
+    },
+    {
+      id: 'F13-team-list-member',
+      route: 'GET /api/v1/teams/:teamId/invitations',
+      actor: 'member',
+      params: { teamId: '@T2.id' },
+      expect: { status: 404 },
+    },
+    {
+      id: 'F13-team-list-outsider',
+      route: 'GET /api/v1/teams/:teamId/invitations',
+      actor: 'outsider',
+      params: { teamId: '@T2.id' },
+      expect: { status: 404 },
     },
     {
       id: 'F13-cancel-unknown',

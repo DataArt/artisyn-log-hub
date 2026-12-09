@@ -800,6 +800,20 @@ export function teamWideAccess(
   );
 }
 
+/**
+ * Whether `userId` may manage a team: the owner or a manager (co-owner), in both access modes.
+ * Gates every management action in the UI (invites, members and roles, repositories, access
+ * mode, secret patterns, invitation cancel, the Admin Panel link). Transferring ownership and
+ * deleting the team stay owner-only. The app admin role grants nothing here. A cosmetic layer
+ * over the server's 403/404s, never the enforcement itself.
+ */
+export function canManageTeam(
+  team: Pick<TeamAccessFacts, 'ownerId' | 'myIsManager'>,
+  userId: number | undefined,
+): boolean {
+  return (userId !== undefined && team.ownerId === userId) || team.myIsManager;
+}
+
 const TAB_ARRAYS: Record<TabScope, readonly string[]> = {
   session: SESSION_TABS,
   repo: REPO_MAIN_TABS,

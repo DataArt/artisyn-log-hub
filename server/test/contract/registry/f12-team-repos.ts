@@ -99,6 +99,45 @@ export const f12TeamRepos: ContractFamily = {
       expect: { status: 409 },
     },
     {
+      // 2026-12-09: a manager links a repository like the owner (TeamManagerGuard).
+      id: 'F12-add-manager',
+      route: 'POST /api/v1/teams/:teamId/repositories',
+      actor: 'manager',
+      params: { teamId: '@T2.id' },
+      body: { repoUrl: 'https://github.com/arrakis/empty-sietch' },
+      expect: { status: 201 },
+      write: {
+        watch: [
+          'team_repositories',
+          'repositories',
+          'repo_config',
+          'team_repo_config',
+        ],
+        delta: {
+          inserted: [
+            {
+              table: 'team_repositories',
+              where: 'team_id = @T2.id AND id > 1000',
+              check: [`repo_url = 'https://github.com/arrakis/empty-sietch'`],
+            },
+            {
+              table: 'team_repo_config',
+              where: 'team_repository_id > 1000',
+            },
+          ],
+        },
+      },
+    },
+    {
+      // An ADLC trainer without the manager flag cannot link repositories.
+      id: 'F12-add-trainer',
+      route: 'POST /api/v1/teams/:teamId/repositories',
+      actor: 'trainer',
+      params: { teamId: '@T2.id' },
+      body: { repoUrl: 'https://github.com/arrakis/empty-sietch' },
+      expect: { status: 403 },
+    },
+    {
       id: 'F12-add-member',
       route: 'POST /api/v1/teams/:teamId/repositories',
       actor: 'member',
@@ -119,6 +158,53 @@ export const f12TeamRepos: ContractFamily = {
           deleted: [{ table: 'team_repositories', where: 'id = 3' }],
         },
       },
+    },
+    {
+      // 2026-12-09: a manager unlinks T2's Rdesert (link id 5) like the owner; the data stays.
+      id: 'F12-unlink-manager',
+      route: 'DELETE /api/v1/teams/:teamId/repositories/:repoId/link',
+      actor: 'manager',
+      params: { teamId: '@T2.id', repoId: 5 },
+      expect: { status: 204 },
+      write: {
+        watch: ['team_repositories', 'repositories', 'logs'],
+        delta: {
+          deleted: [{ table: 'team_repositories', where: 'id = 5' }],
+        },
+      },
+    },
+    {
+      id: 'F12-unlink-trainer',
+      route: 'DELETE /api/v1/teams/:teamId/repositories/:repoId/link',
+      actor: 'trainer',
+      params: { teamId: '@T2.id', repoId: 5 },
+      expect: { status: 403 },
+    },
+    {
+      // The same through the older remove route (unlink-only since 2026-12-04).
+      id: 'F12-remove-manager',
+      route: 'DELETE /api/v1/teams/:teamId/repositories/:repoId',
+      actor: 'manager',
+      params: { teamId: '@T2.id', repoId: 5 },
+      expect: { status: 204 },
+      write: {
+        watch: [
+          'team_repositories',
+          'repositories',
+          'logs',
+          'log_repositories',
+        ],
+        delta: {
+          deleted: [{ table: 'team_repositories', where: 'id = 5' }],
+        },
+      },
+    },
+    {
+      id: 'F12-remove-trainer',
+      route: 'DELETE /api/v1/teams/:teamId/repositories/:repoId',
+      actor: 'trainer',
+      params: { teamId: '@T2.id', repoId: 5 },
+      expect: { status: 403 },
     },
     {
       id: 'F12-unlink-member',

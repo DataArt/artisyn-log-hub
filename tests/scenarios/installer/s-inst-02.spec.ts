@@ -14,7 +14,9 @@
 //   - the tracked-file abort happens after the installer has already re-extracted the plugin and
 //     rewritten the config files (same content); since hook 2.30.0 the receiver port lives in the
 //     per-user `~/.artisyn/otel/port.json` (task 2026-10-30-otel-shared-receiver) and the project
-//     has no `otel-port.json` any more, so no file of the project changes.
+//     has no `otel-port.json` any more, so no file of the project changes. Since hook 4.0.0
+//     `port.json` is written by the hook's bootstrap, which the installer runs; with `--otel-port`
+//     the pin is also saved as `otelPortPin` in the local config, next to the key (FR-15).
 //
 // Replaces:
 //   - artisyn-hooks-installer/src/__tests__/install.test.ts — secrets and `config gitignore

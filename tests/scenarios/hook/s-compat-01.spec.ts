@@ -77,6 +77,13 @@
 // (`v1.5.5`) — uploads with a format-2 key (`<slug>-<26>-<26>`): hooks treat the key as opaque.
 // Every frozen hook in this scenario runs with the run's key, which the server now issues as format 2.
 //
+// Steps 21–25 (2026-12-09 hook 4.0.0 self-bootstrap, FR-10 / FR-11, AC-10 / 10a / 10b / 11): on
+// fresh fake homes where no installer ever ran, the current hook's SessionStart creates the
+// per-user state itself and runs shared at once; a frozen 2.28.0 keeps its own per-project
+// receiver and a frozen 3.4.0 uses the state the current hook wrote without writing it; `bin/` is
+// upgraded but never downgraded; a foreign collector is left byte for byte with one warn; an
+// unwritable state dir degrades to the legacy mode with one warn and still uploads.
+//
 // Replaces:
 //   - server/test/upload-queue.e2e-spec.ts — «v1 unmodified» (1)
 //   - server/test/logs.e2e-spec.ts — empty-response checks (2)
@@ -118,6 +125,7 @@ import {
   type TempDirs,
 } from '../helpers/hook-process';
 import { ndjson, queueRowCount, sessionRowCount, storedBody } from '../helpers/ingest';
+import { writeClaudeSettings } from '../helpers/installer';
 import { uploadOkfSessionTree } from '../helpers/okf';
 import { callLines, chunkBody, floor5m, otelTurn, transcriptBodies } from '../fixtures/otel/otel-lines';
 import { repoFacts, sessionOtel, waitForOtelProjected } from '../helpers/otel';
@@ -329,7 +337,7 @@ const NO_OKF_SNAPSHOT = {
 };
 
 test('@S-COMPAT-01 frozen 1.6.2, 2.6.1 and 2.28.0 hooks against the current server @mode-a', async ({ api, db, users, stand, page }) => {
-  test.setTimeout(360_000);
+  test.setTimeout(480_000);
   const run = runToken();
   const dirs = tempDirs();
   let proxy: StandProxy | undefined;
@@ -339,6 +347,8 @@ test('@S-COMPAT-01 frozen 1.6.2, 2.6.1 and 2.28.0 hooks against the current serv
   let legacyReceiver: ReceiverProcess | undefined;
   let legacyShared: ReceiverProcess | undefined;
   let queueHome: string | undefined;
+  // Fake homes whose current-hook SessionStart spawned a detached shared receiver (steps 21–25).
+  const bootHomes: string[] = [];
   try {
     const owner = await users.user('user', { label: 'compat-owner' });
     const key = await createApiKey(owner.api);
@@ -820,11 +830,12 @@ test('@S-COMPAT-01 frozen 1.6.2, 2.6.1 and 2.28.0 hooks against the current serv
     // Steps 16–17 (2026-11-18 receiver upload queue): frozen 2.32.3 next to hook 3.0.0.
     const legacy232 = copyFrozenHook(dirs, '2.32.3');
     const hook3Version = (dir: string) => String(readJsonOrNull(path.join(dir, 'version.json'))?.version);
+    const hook3Major = (dir: string) => Number(hook3Version(dir).split('.')[0]);
 
     await test.step('16. one repo, one user: the frozen 2.32.3 Stop, the 3.0.0 prompt-upload-hook.js and a 3.0.0 --run-job started together never upload at the same time (the shared .upload.lock); the losers skip or exit 12 (busy), and after a retry every session reaches the server', async () => {
       expect(legacy232.frozen.version).toBe('2.32.3');
       const hook3 = copyToolDir(dirs);
-      expect(hook3Version(hook3)).toMatch(/^3\./);
+      expect(hook3Major(hook3), 'the current hook has the upload queue (3.0.0+)').toBeGreaterThanOrEqual(3);
       lockProxy = await startStandProxy(stand.url);
       lockProxy.delayMs = 500;
       const repo = makeFakeGitRepo(dirs, { remote: `git@git.arrakis.test:compat/${run}/v232-lock.git` });
@@ -888,7 +899,7 @@ test('@S-COMPAT-01 frozen 1.6.2, 2.6.1 and 2.28.0 hooks against the current serv
       const state = await writeSharedState(home);
       // The 3.0.0 hook as a plugin under the fake home, so its receiver accepts its send-logs-hook.js as a job's uploader.
       const hook3 = copyToolDirTo(path.join(home, '.claude', 'plugins', 'log-hub-hooks', 'scripts'));
-      expect(hook3Version(hook3)).toMatch(/^3\./);
+      expect(hook3Major(hook3), 'the current hook has the upload queue (3.0.0+)').toBeGreaterThanOrEqual(3);
       legacyShared = await startSharedReceiver(legacy232.toolDir, { home, stateDir: state.stateDir, port: state.port });
       const heartbeatFile = path.join(uploadStateDir(home), 'heartbeat.json');
       const legacyHello = await sharedHello(state.port, { token: state.token, home });
@@ -1041,7 +1052,122 @@ test('@S-COMPAT-01 frozen 1.6.2, 2.6.1 and 2.28.0 hooks against the current serv
       await waitForQueueIdle(db, owner.id);
       expect(await storedBody(db, sid, 'claude'), 'the stored body equals the file').toEqual(t.rows);
     });
+
+    // Steps 21–25 (2026-12-09 hook 4.0.0 self-bootstrap, FR-10 / FR-11): no installer runs here.
+    const STATE = ['port.json', 'token', 'repos.json', 'bin/otel-receiver.js', 'bin/otel-ensure-receiver.js', 'bin/version.json'];
+    const otelState = (home: string, name: string) => path.join(home, '.artisyn', 'otel', name);
+    const stateHashes = (home: string) => Object.fromEntries(STATE.map((n) => [n, fs.existsSync(otelState(home, n)) ? fs.readFileSync(otelState(home, n), 'utf8') : null]));
+    const boot = makeFakeHome(dirs);
+    bootHomes.push(boot);
+    // The current hook as a plugin under the fake home, so its shared receiver accepts its
+    // send-logs-hook.js as a job's uploader (as in step 17).
+    const hook4 = copyToolDirTo(path.join(boot, '.claude', 'plugins', 'log-hub-hooks', 'scripts'));
+    const hook4Version = hook3Version(hook4);
+    const sessionStart = (toolDir: string, repo: string, sid: string, home: string) =>
+      runScript(toolDir, 'lifecycle-hook.js', { hook_event_name: 'SessionStart', session_id: sid, cwd: repo, source: 'startup' }, { home, timeoutMs: 30_000 });
+    const writeTranscript = (home: string, repo: string, sid: string) =>
+      fs.writeFileSync(path.join(claudeProjectDir(home, repo), `${sid}.jsonl`), ndjson(transcriptLines(sid, 'main', repo, 1)));
+    const reachedServer = (sid: string) => expect.poll(() => sessionRowCount(db, sid), { timeout: 60_000, intervals: [1000] }).toBe(1);
+    const legacyWarn = (repo: string, sid: string) => readHookLog(repo).filter((l) => l.includes(sid) && l.includes('port.json is missing'));
+    const repo4 = makeFakeGitRepo(dirs, { remote: `git@git.arrakis.test:compat/${run}/v4-boot.git` });
+    writeStandConfig(repo4, stand.url, key.key, { sendLogsTimeoutMs: 15_000 });
+    const sid4 = `c40b-${run}`;
+
+    await test.step('21. AC-10 / AC-11: a fresh fake home with no ~/.artisyn and no installer run — the current hook’s first SessionStart creates port.json, token, its repos.json entry and bin/ of its own version and runs shared (no legacy warning); a second SessionStart rewrites nothing; a frozen 2.28.0 hook in another repo of the same home keeps its own per-project receiver; both sessions reach the server', async () => {
+      expect(fs.existsSync(path.join(boot, '.artisyn')), 'a fresh home').toBe(false);
+      expectRunOk(await sessionStart(hook4, repo4, sid4, boot), 'current SessionStart');
+      for (const name of STATE) expect(fs.existsSync(otelState(boot, name)), name).toBe(true);
+      const port = Number(readJsonOrNull(otelState(boot, 'port.json'))?.port);
+      expect(port).toBeGreaterThanOrEqual(25000);
+      expect(String(readJsonOrNull(otelState(boot, 'bin/version.json'))?.version)).toBe(hook4Version);
+      const repos = readJsonOrNull(otelState(boot, 'repos.json'))?.repos;
+      expect(Array.isArray(repos) && repos.length, 'one repos.json entry').toBe(1);
+      expect(legacyWarn(repo4, sid4), readHookLog(repo4).join('\n')).toEqual([]);
+
+      const before = stateHashes(boot);
+      expectRunOk(await sessionStart(hook4, repo4, `${sid4}-2`, boot), 'second SessionStart');
+      expect(stateHashes(boot), 'a second session rewrites nothing').toEqual(before);
+
+      const repo228 = makeFakeGitRepo(dirs, { remote: `git@git.arrakis.test:compat/${run}/v228-boot.git` });
+      const legacyPort = await freeLoopbackPort();
+      writeStandConfig(repo228, stand.url, key.key, { sendLogsTimeoutMs: 15_000, otelEnabled: true, otelReceiverPort: legacyPort, otelReceiverIdleTimeoutMs: 5000 });
+      const sid228 = `c228b-${run}`;
+      writeTranscript(boot, repo4, sid4);
+      writeTranscript(boot, repo228, sid228);
+      expectRunOk(await runScript(hook4, 'send-logs-hook.js', { hook_event_name: 'Stop', session_id: sid4, cwd: repo4 }, { home: boot, timeoutMs: 60_000 }), 'current Stop');
+      expectRunOk(await runScript(legacyHook, 'send-logs-hook.js', { hook_event_name: 'Stop', session_id: sid228, cwd: repo228 }, { home: boot, timeoutMs: 60_000 }), '2.28.0 Stop');
+      const log228 = readHookLog(repo228);
+      expect(log228.some((l) => l.includes(`otel receiver re-armed on 127.0.0.1:${legacyPort}`)), log228.join('\n')).toBe(true);
+      expect(log228.some((l) => l.includes(`:${port}`)), '2.28.0 never uses the shared port').toBe(false);
+      await reachedServer(sid4);
+      await reachedServer(sid228);
+      expect(stateHashes(boot), 'the 2.28.0 hook changes no per-user file').toEqual(before);
+    });
+
+    await test.step('22. AC-11 / FR-11: a frozen 3.4.0 hook (2.30.0–3.x) in a third repo of that home finds the port.json the current hook wrote and runs shared, with no legacy warning; it writes neither repos.json nor bin/', async () => {
+      const legacy34 = copyFrozenHook(dirs, '3.4.0');
+      const repo34 = makeFakeGitRepo(dirs, { remote: `git@git.arrakis.test:compat/${run}/v34-boot.git` });
+      writeStandConfig(repo34, stand.url, key.key, { sendLogsTimeoutMs: 15_000 });
+      const before = stateHashes(boot);
+      const sid = `c34b-${run}`;
+      expectRunOk(await sessionStart(legacy34.toolDir, repo34, sid, boot), '3.4.0 SessionStart');
+      expect(legacyWarn(repo34, sid), readHookLog(repo34).join('\n')).toEqual([]);
+      expect(stateHashes(boot), '3.4.0 never writes bin/ or repos.json').toEqual(before);
+    });
+
+    await test.step('23. FR-10.4: an older bin/ (an older installer ran later) is upgraded by the next current SessionStart; a newer bin/ is never downgraded', async () => {
+      const binVersion = otelState(boot, 'bin/version.json');
+      fs.writeFileSync(binVersion, JSON.stringify({ version: '3.4.0' }));
+      expectRunOk(await sessionStart(hook4, repo4, `${sid4}-up`, boot), 'SessionStart over an older bin/');
+      expect(String(readJsonOrNull(binVersion)?.version), 'upgraded').toBe(hook4Version);
+      expect(fs.readFileSync(otelState(boot, 'bin/otel-receiver.js'), 'utf8')).toBe(fs.readFileSync(path.join(hook4, 'otel-receiver.js'), 'utf8'));
+
+      fs.writeFileSync(binVersion, JSON.stringify({ version: '99.0.0' }));
+      const receiverBefore = fs.readFileSync(otelState(boot, 'bin/otel-receiver.js'), 'utf8');
+      expectRunOk(await sessionStart(hook4, repo4, `${sid4}-down`, boot), 'SessionStart under a newer bin/');
+      expect(String(readJsonOrNull(binVersion)?.version), 'never downgraded').toBe('99.0.0');
+      expect(fs.readFileSync(otelState(boot, 'bin/otel-receiver.js'), 'utf8')).toBe(receiverBefore);
+      fs.writeFileSync(binVersion, JSON.stringify({ version: hook4Version }));
+    });
+
+    await test.step('24. AC-10a: a fresh home whose ~/.claude/settings.json sends OTEL to a collector of the user’s own — the SessionStart bootstraps the receiver state but leaves the user settings byte for byte (no backup, no forward.json) and writes exactly one warn naming the installer', async () => {
+      const fHome = makeFakeHome(dirs);
+      bootHomes.push(fHome);
+      const userFile = writeClaudeSettings(fHome, {
+        env: { CLAUDE_CODE_ENABLE_TELEMETRY: '1', OTEL_LOGS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.example.com:4318' },
+      });
+      const seed = fs.readFileSync(userFile);
+      const repo = makeFakeGitRepo(dirs, { remote: `git@git.arrakis.test:compat/${run}/v4-foreign.git` });
+      writeStandConfig(repo, stand.url, key.key);
+      const sid = `c40f-${run}`;
+      expectRunOk(await sessionStart(hook4, repo, sid, fHome), 'SessionStart with a foreign collector');
+      expect(fs.readFileSync(userFile).equals(seed), 'the user settings are byte-identical').toBe(true);
+      expect(fs.existsSync(`${userFile}.artisyn-bak`)).toBe(false);
+      expect(fs.existsSync(otelState(fHome, 'forward.json'))).toBe(false);
+      expect(fs.existsSync(otelState(fHome, 'port.json')), 'the receiver state is still bootstrapped').toBe(true);
+      const warns = readHookLog(repo).filter((l) => l.includes(sid) && l.includes('run the log-hub installer to choose proxy / keep / replace'));
+      expect(warns, readHookLog(repo).join('\n')).toHaveLength(1);
+    });
+
+    await test.step('25. AC-10b / FR-10.6: a home where ~/.artisyn/otel cannot be created — the session still runs in the per-project (legacy) mode, hook.log has one warn naming the failed step, and the Stop uploads', async () => {
+      const rHome = makeFakeHome(dirs);
+      // A file where the state directory must go makes every per-user write fail, on every OS.
+      fs.mkdirSync(path.join(rHome, '.artisyn'), { recursive: true });
+      fs.writeFileSync(path.join(rHome, '.artisyn', 'otel'), 'not a directory');
+      const repo = makeFakeGitRepo(dirs, { remote: `git@git.arrakis.test:compat/${run}/v4-readonly.git` });
+      writeStandConfig(repo, stand.url, key.key, { sendLogsTimeoutMs: 15_000 });
+      const sid = `c40r-${run}`;
+      expectRunOk(await sessionStart(hook4, repo, sid, rHome), 'SessionStart with an unwritable state dir');
+      const log = readHookLog(repo).filter((l) => l.includes(sid));
+      expect(log.filter((l) => l.includes('user-state bootstrap: state-dir')), log.join('\n')).toHaveLength(1);
+      expect(log.filter((l) => l.includes('user-state bootstrap:') && !l.includes('state-dir')), 'no other bootstrap step ran or warned').toEqual([]);
+      // Legacy mode with OTEL off (the quiet config): no receiver is wanted, so no other warning.
+      writeTranscript(rHome, repo, sid);
+      expectRunOk(await runScript(hook4, 'send-logs-hook.js', { hook_event_name: 'Stop', session_id: sid, cwd: repo }, { home: rHome, timeoutMs: 60_000 }), 'Stop in legacy mode');
+      await reachedServer(sid);
+    });
   } finally {
+    for (const home of bootHomes) killUploaderOf(home);
     killUploaderOf(queueHome);
     await stopReceiver(shared);
     await stopReceiver(legacyReceiver);

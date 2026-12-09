@@ -64,19 +64,21 @@ work time, token totals, cost, max context, and skills used. The toolbar below i
   and each chart is a tab of its own. Every tab is described in
   [Session Log → Views and tabs](session-log.md#views-and-tabs). **Raw Logs** is shown to the
   session's owner and, in a team view, to whoever the server lets read the session's logs (any
-  member of a transparent team; the team owner and ADLC trainers of a restricted one), never to
-  an administrator as such.
+  member of a transparent team; the team owner, managers and ADLC trainers of a restricted one),
+  never to an administrator as such.
 - **Remove** (session owner or admin only) — permanently deletes the session and all its data,
   after a confirmation dialog. This cannot be undone.
 
 ## Team repositories
 
-- By default, members of a team see only **their own** sessions in a team repository.
-- The team owner can enable **"Allow members to see each other's sessions"** on the team's
-  Members tab. When it's on, a blue **Team-wide session visibility** badge appears in the
-  repository header and everyone sees all members' sessions and analytics.
+- What you see in a team repository depends on the team's access mode and your role — see
+  [Team roles and access modes](team-roles.md). In a **restricted** team (the default) a plain
+  member sees only **their own** sessions; the owner, managers and ADLC trainers see every
+  member's sessions with prompts. In a **transparent** team everyone sees all members' sessions
+  and analytics.
 - **Raw Logs** of another member's session are shown only where the team grants it: to every
-  member of a transparent team, and to the team owner and ADLC trainers of a restricted one.
+  member of a transparent team, and to the team owner, managers and ADLC trainers of a restricted
+  one.
 - The **Spend** tab is open to every member. A plain member of a restricted team sees only their
   own spend there; the team-wide spend, its slices and the budgets are for the team owner,
   managers and members with team analytics access. See [Budgets](budgets.md).

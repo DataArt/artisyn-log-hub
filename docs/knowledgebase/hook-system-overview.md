@@ -5,7 +5,7 @@ description: "Current behaviour of the Claude Code hook: where its source lives 
 tags:
   - hooks
   - otel
-generated: { by: "claude-code", at: "2026-12-07T04:30:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-09T18:00:00+04:00" }
 ---
 
 # Hook System Overview
@@ -54,7 +54,8 @@ The authoritative wiring is `HOOKS_JSON` in `scripts/build-hooks-installer.js` (
 Detached processes that are **not** hook entry points: `prompt-upload-hook.js` (background
 upload), `otel-receiver.js` (long-lived loopback OTLP receiver), `tool-wrap-tee.js` (stdout tee of
 a wrapped CLI tool), `post-turn-analysis-worker.js`, and `otel-ensure-receiver.js` (a user-level
-`SessionStart` hook the installer copies to `~/.artisyn/otel/bin/` in `proxy` mode only).
+`SessionStart` hook that the bootstrap copies to `~/.artisyn/otel/bin/`; it is wired into the user
+settings in `proxy` mode only, by the installer).
 
 **`permissions.denyInsteadOfPrompting` (Claude Code 2.1.319).** With this setting a call that would
 have prompted is denied without a prompt. Observed for one denied Bash call:
@@ -122,11 +123,22 @@ rules you would not guess:
 - **`hook-log.js`** — `hook.log` writer, `getHookVersion()`, and `exitIfSelfCheck()`: every entry
   script calls it right after its requires, so `node <script> --self-check` loads the whole module
   graph and exits 0 — the installer's post-install load check.
+- **`user-state-bootstrap.js`** (hook `4.0.0`+) — the only writer of the per-user state under
+  `~/.artisyn/otel/` (`port.json`, `token`, the `repos.json` entry, `bin/`) and, through
+  **`user-otel-settings.js`**, of the user OTEL keys, `forward.json` and the DD-21 entry. `SessionStart`
+  runs it in session mode (1 s budget, fail-soft, never rewrites what exists except an older `bin/`)
+  before `resolveOtelPort`, so a fresh home is in shared mode in its first session; the installer
+  runs it as a CLI (`--installer`, plan on stdin, result on stdout) with the user's choices. So a
+  teammate who only cloned the repo needs no installer run, just their API key. Details:
+  [otel-receiver.md](otel-receiver.md) § "Per-user state bootstrap", rules
+  [algorithms/hook-user-state-bootstrap.md](algorithms/hook-user-state-bootstrap.md).
 - **`otel-receiver.js`** deliberately `require`s no other hook module; every parameter is passed
   in. **`otel-ensure-receiver.js`** is standalone too. Details: [otel-receiver.md](otel-receiver.md).
 - **Twins** that must change together: `tool-wrap-names.js` ↔ `packages/tool-monitor`
   ([algorithms/tool-monitor-name-validation.md](algorithms/tool-monitor-name-validation.md));
-  `user-state.js` / `managed-settings.js` ↔ the installer's `user-state.ts` / `managed-settings.ts`;
+  `user-state.js` / `managed-settings.js` / `user-otel-settings.js` ↔ the installer's `user-state.ts` /
+  `managed-settings.ts` / `user-settings.ts` / `foreign-otel.ts` (since 4.0.0 the installer side only reads and
+  uninstalls; see [twins-and-cross-cutting-rules.md](twins-and-cross-cutting-rules.md));
   the hook's own plain-JS cost copy ↔ `@loghub/pricing` ([repo-local-packages.md](repo-local-packages.md)).
 - **`code-inventory.js`** — one `git diff --numstat <EMPTY_TREE_SHA> HEAD` (object store, tracked
   files only, HEAD basis; `git ls-files` is deliberately not used because it reports the index).

@@ -179,7 +179,7 @@ Count by priority: P0 = REPO-01, 03, 05, 07, 09, 11, 12, SESS-06, 07, 08, 09, 10
 - **Modes:** A, B, C (the bug 2026-10-16-team-vs-personal-config showed up only in C).
 - **Data/roles:** `owner` (owner of team `Team-X`, transparent), `regular` (member), `nonowner` (not in the team), `otherOwner` (owner of another team), `admin`. All four uploaded a session to one URL (each has their own `repositories` row); the URL is added to `Team-X`.
 - **Steps:**
-  1. `regular`: `PUT .../settings/team` on their own row, on the owner's row and with `?teamId=<Team-X>` → 403 "Only the team owner can edit team config".
+  1. `regular`: `PUT .../settings/team` on their own row, on the owner's row and with `?teamId=<Team-X>` → 403 (only the team owner and managers edit the team config).
   2. `owner`: `PUT .../settings/team?teamId=<Team-X>` `{ team_docs: '^docs/', 55 000 }` → 200; the `userConfig` of both members stayed `null` (AC-3); the DB has exactly one `team_repo_config` row for the link.
   3. `regular`: `GET .../settings?teamId=<Team-X>`: `team_docs`, `teamId`, `canEditTeamConfig = false`; `cache-read-ratio?teamId` → 55 000 / `team`.
   4. `owner`: `PUT .../settings/user` `{ my_cat, 70 000 }`: in the personal view owner has `my_cat`, in the team view `team_docs`; `teamConfig` is unchanged for both (AC-3).
@@ -281,7 +281,7 @@ Count by priority: P0 = REPO-01, 03, 05, 07, 09, 11, 12, SESS-06, 07, 08, 09, 10
   3. `nonowner`: `GET .../export/<owner's jobId>/status` and `.../download` → 404/403 (the file does not leak).
   4. Without a cookie → 401 on all.
   5. `owner` with another user's `repoId` in the URL → 403.
-  6. `GET /repositories/:A/sessions/export-scope` (statistics export) for `regular` and `nonowner`: 403, for the team owner: 200.
+  6. `GET /repositories/:A/sessions/export-scope` (statistics export) for `regular` and `nonowner`: 403, for the team owner or a manager: 200.
 - **Check:** strictly 401/403/404, and that after the attempts no session appeared in A and no job file was created.
 - **Replaces:** the UI part of the "non-owner member" test from `repo-export-import.spec.ts` (strengthens it at the API level), the 403 branches of `session-stats-export.e2e-spec.ts` (4); it closes the F-REPOS gap "a non-owner cannot start an export through the API".
 - **What we lose:** nothing.
@@ -520,7 +520,7 @@ Count by priority: P0 = REPO-01, 03, 05, 07, 09, 11, 12, SESS-06, 07, 08, 09, 10
   2. `GET .../sessions/branches?teamId=<X>`: the branches of both; `GET .../contexts` has userA's contexts; `analytics/timeline` and `analytics/work-time` sum both.
   3. Restricted (`teamId=<Y>`): `userB` sees only SB; `sessions/branches` only their own; userA's `contexts` → 403; `analytics/timeline` and `work-time` → 403.
   4. Raw logs: `userB` `GET .../sessions/SA/logs` with teamId, without teamId, through their own repoId, in both modes → always 403 (raw is owner-only).
-  5. The team owner (`userA` as owner) can read a member's logs with `?teamId` (the owner exception, T-70).
+  5. The team owner (`userA` as owner) can read a member's logs with `?teamId` (the owner exception, T-70; managers and ADLC trainers of a restricted team too).
   6. A member who has not acknowledged the disclosure does not get into `export-scope` or the lists (visibleUserIds).
   7. `nonowner`: any of this → 403.
 - **Check:** the SA/SB sets per mode, 403 on the logs and on analytics in restricted, the team-owner exception.

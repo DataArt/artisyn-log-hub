@@ -212,6 +212,24 @@ export class RepositoriesService {
   }
 
   /**
+   * True when `userId` is the owner of `teamId` or a `manager` member of it — the team's
+   * co-owners (2026-12-09). Every management / data check that used to be owner-only uses
+   * this; `isTeamOwner()` stays only for owner-exclusive actions (transfer, delete).
+   */
+  async isTeamOwnerOrManager(teamId: number, userId: number): Promise<boolean> {
+    const [row] = await this.db
+      .select({ ownerId: teams.ownerId, isManager: teamMembers.isManager })
+      .from(teams)
+      .leftJoin(
+        teamMembers,
+        and(eq(teamMembers.teamId, teams.id), eq(teamMembers.userId, userId)),
+      )
+      .where(eq(teams.id, teamId));
+    if (!row) return false;
+    return row.ownerId === userId || row.isManager === true;
+  }
+
+  /**
    * Loads `repoId`, throwing if it doesn't exist or the caller has no access to it.
    * The rule is per route and ignores the caller's app role (the admin role grants
    * no data access). Without `teamId` (personal route), only the `repositories` row
@@ -268,9 +286,10 @@ export class RepositoriesService {
 
   /**
    * Like {@link assertRepoAccess}, but when `teamId` is provided the caller must be
-   * that team's owner — not merely a member. Without `teamId` the caller must own
-   * the repo. Used by endpoints whose requirements are stricter than plain team
-   * visibility (export/import).
+   * that team's owner or a manager of it (the co-owners, 2026-12-09) — not merely a
+   * member. Without `teamId` the caller must own the repo. Used by endpoints whose
+   * requirements are stricter than plain team visibility (export/import); a manager
+   * gets the owner's export set ({@link resolveExportVisibleUserIds}).
    */
   async assertRepoOwnerOrTeamOwner(
     user: AuthUser,
@@ -279,15 +298,11 @@ export class RepositoriesService {
   ): Promise<RepositoryRow> {
     const repo = await this.assertRepoAccess(user, repoId, teamId);
 
-    if (teamId !== undefined) {
-      const [team] = await this.db
-        .select({ ownerId: teams.ownerId })
-        .from(teams)
-        .where(eq(teams.id, teamId));
-
-      if (!team || team.ownerId !== user.id) {
-        throw new ForbiddenException();
-      }
+    if (
+      teamId !== undefined &&
+      !(await this.isTeamOwnerOrManager(teamId, user.id))
+    ) {
+      throw new ForbiddenException();
     }
 
     return repo;
@@ -367,7 +382,7 @@ export class RepositoriesService {
    * | team owner                | `team-with-prompts` | `true`             |
    * | `adlc trainer` + `manager`| `team-with-prompts` | `true`             |
    * | `adlc trainer` only       | `team-with-prompts` | `false`            |
-   * | `manager` only            | `team-no-prompts`   | `true`             |
+   * | `manager` only            | `team-with-prompts` | `true`             |
    * | plain member / non-member | `own-only`          | `false`            |
    *
    * The other two cases are flat:
@@ -460,8 +475,8 @@ export class RepositoriesService {
 
     return {
       accessMode: 'restricted',
-      visibility:
-        isTeamOwner || isAdlcTrainer ? 'team-with-prompts' : 'team-no-prompts',
+      // A manager is a co-owner (2026-12-09): the owner's view, prompts included.
+      visibility: 'team-with-prompts',
       visibleUserIds: await this.resolveAcknowledgedUserIds(teamId, user.id),
       analyticsAllowed: isTeamOwner || isManager,
       isTeamOwner,
@@ -689,7 +704,7 @@ export class RepositoriesService {
       teamId ?? (await resolveUserTeamForUrl(this.db, userId, repo.repoUrl));
     const canEditTeamConfig =
       resolvedTeamId !== null
-        ? await this.isTeamOwner(userId, resolvedTeamId)
+        ? await this.isTeamOwnerOrManager(resolvedTeamId, userId)
         : false;
 
     const { config: effectiveConfig } = await this.resolveEffectiveConfig(
@@ -1061,9 +1076,9 @@ export class RepositoriesService {
    * Saves (or, with `null`, deletes) the single team config of a (team, repoUrl) pair, then
    * recomputes that team's derived stats over every same-URL session.
    *
-   * - `teamId` given: writes exactly that team's config; the caller must own it and the team
+   * - `teamId` given: writes exactly that team's config; the caller must own or manage it and the team
    *   must link the repository's URL.
-   * - no `teamId`: writes the config of the caller's lowest-id owned team linking the URL.
+   * - no `teamId`: writes the config of the caller's lowest-id owned or managed team linking the URL.
    *
    * Anything else is 403 — admins get no write bypass.
    */
@@ -1085,7 +1100,7 @@ export class RepositoriesService {
     let targetTeamId: number | null;
     if (teamId !== undefined) {
       const ownsLinkedTeam =
-        (await this.isTeamOwner(userId, teamId)) &&
+        (await this.isTeamOwnerOrManager(teamId, userId)) &&
         (await this.teamLinksUrl(teamId, repo.repoUrl));
       targetTeamId = ownsLinkedTeam ? teamId : null;
     } else {
@@ -1093,7 +1108,7 @@ export class RepositoriesService {
         this.db,
         userId,
         repo.repoUrl,
-        { ownerOnly: true },
+        { managerOrOwner: true },
       );
     }
 

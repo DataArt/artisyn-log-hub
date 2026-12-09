@@ -6,7 +6,7 @@ tags:
   - legacy
   - task-ids
   - reference
-generated: { by: "human:denistsyplakov", at: "2026-11-03T00:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-09T12:00:00+04:00" }
 ---
 
 # Legacy Design Decisions Map
@@ -49,7 +49,7 @@ KB section that describes how the system works today.
 | T-18 | Hook guardrail permissions | Not implemented. Closed as obsolete: the PreToolUse guardrail and every `guardrail*` setting were removed from the hook, and the installer never touches `guardrail*` keys. | — |
 | T-19 | DeepSeek, Kimi and Qwen pricing | A one-off pricing migration added these models with point-in-time prices from OpenRouter. Prices are now kept current by the pricing sync. | [db-tables.md#model_pricing](db-tables.md#model_pricing) |
 | T-20 | Installer CLI parameters | The installer accepts `--server-url`, `--api-key` and `--help`; a CLI value overrides a preserved one, an omitted flag keeps it, and the API Keys page builds a ready-to-run one-liner. | [hook-installation.md#optional-cli-flags](hook-installation.md#optional-cli-flags) |
-| T-21 | Team repository orphan cleanup | The team repositories list includes repositories with no sessions; owners and admins can remove one, and the repository row is deleted when no other team references it. | [server-endpoint-map.md#routes-with-non-obvious-behaviour](server-endpoint-map.md#routes-with-non-obvious-behaviour) |
+| T-21 | Team repository orphan cleanup | The team repositories list includes repositories with no sessions; the team owner and managers can remove one, and the repository row is deleted when no other team references it. | [server-endpoint-map.md#routes-with-non-obvious-behaviour](server-endpoint-map.md#routes-with-non-obvious-behaviour) |
 | T-22 | Favourite sessions | Per-user favourites live in `user_favorite_sessions`; session list and timeline responses carry `isFavorite`. | [db-tables.md#entity-relationship-diagram-core](db-tables.md#entity-relationship-diagram-core) |
 | T-23 | E2E suite audit | Merged into the fast e2e core suite work: the suite was inventoried and split into a fast `@core` project and a full project. | [test/e2e-tests.md#core-tagging](test/e2e-tests.md#core-tagging) |
 | T-24 | Perf test cleanup | The perf harness deletes every session, repository and API key it created in a `try/finally` through `IdCollector`; the shared `contexts` table is deliberately not cleaned. | [server-conventions.md#performance-testing-framework](server-conventions.md#performance-testing-framework) |
@@ -69,7 +69,7 @@ KB section that describes how the system works today.
 | T-38 | Session log turn cost fix | The per-turn null-usage agent fold applies only to workflow agents, so a regular agent's cost is counted once. | [session-log-view.md#sub-agent-nesting](session-log-view.md#sub-agent-nesting) |
 | T-39 | Repository analytics context metrics | Not implemented. A planned "Context" analytics display type with max context window size and compaction count. | — |
 | T-40 | Repository URL normalisation | Repository URLs are normalised to canonical HTTPS at ingest (the result is a fixed point), and duplicates are merged on bootstrap. | [db-tables.md#repositories](db-tables.md#repositories) |
-| T-41 | Raw logs owner-only | The Raw Logs tab and the raw logs endpoint are limited to the session owner and admins, except where a team access mode grants more. | [authorization-and-authentificaiton.md#prompt-masking-and-single-session-reads](authorization-and-authentificaiton.md#prompt-masking-and-single-session-reads) |
+| T-41 | Raw logs owner-only | The Raw Logs tab and the raw logs endpoint are limited to the session owner, except where a team access mode grants more (team owner, managers and ADLC trainers in a `restricted` team). | [authorization-and-authentificaiton.md#prompt-masking-and-single-session-reads](authorization-and-authentificaiton.md#prompt-masking-and-single-session-reads) |
 | T-42 | Admin session count | The admin repositories list counts distinct sessions and reports the log size per repository. | [server-endpoint-map.md#controller-index](server-endpoint-map.md#controller-index) |
 | T-43 | Upload size limits | Upload body limits are set per route and per repository (`max_upload_bytes`); the hook warns when one payload passes 40 MB. | [hook-api-versioning.md#per-route-body-limits](hook-api-versioning.md#per-route-body-limits) |
 | T-44 | Windows path HTTPS prefix | Not implemented. A bare Windows path reported for a repository with no remote still goes through URL normalisation; the normaliser only guarantees that the result is a fixed point. | — |
@@ -86,7 +86,7 @@ KB section that describes how the system works today.
 | T-55 | App logo and favicon | `AppLogo` mirrors the favicon; the `?v=` query on the favicon link is bumped whenever `favicon.svg` changes. | [client-component-map.md#shell--navigation](client-component-map.md#shell--navigation) |
 | T-56 | Admin Error Logs tab | The admin Error Logs tab scans the server log files for the latest error-level entries when it opens. | [log-subsystem.md#error-logs-tab](log-subsystem.md#error-logs-tab) |
 | T-57 | Async log upload queue | Log uploads are staged on disk with an `upload_queue` row and answered at once; a scheduler processes one pending row per tick. | [upload-queue.md#queue-lifecycle](upload-queue.md#queue-lifecycle) |
-| T-58 | Team session visibility | Who may read whose sessions in a team is set by the team access mode. | [authorization-and-authentificaiton.md#team-access-modes--who-may-read-whose-sessions](authorization-and-authentificaiton.md#team-access-modes--who-may-read-whose-sessions) |
+| T-58 | Team session visibility | Who may read whose sessions in a team is set by the team access mode and the four team roles (owner, manager = co-owner, ADLC trainer = session reader, member). | [authorization-and-authentificaiton.md#team-access-modes--who-may-read-whose-sessions](authorization-and-authentificaiton.md#team-access-modes--who-may-read-whose-sessions) |
 | T-59 | Configurable auth modes | `AUTH_MODE` selects one of four mutually exclusive authentication modes; Mode 3 requires SMTP. | [authorization-and-authentificaiton.md#auth_mode--one-of-four-mutually-exclusive-modes](authorization-and-authentificaiton.md#auth_mode--one-of-four-mutually-exclusive-modes) |
 | T-60 | Hook plugin install | The hook is installed as a Claude Code plugin (`marketplace add`, then `plugin install`); the plugin manifests are generated by the build, so `hook/` is the only script source. | [hook-installation.md#install](hook-installation.md#install) |
 | T-61 | Error log detail modal | Clicking an Error Logs row opens a modal with the full entry and a copy button. | [log-subsystem.md#error-logs-tab](log-subsystem.md#error-logs-tab) |
