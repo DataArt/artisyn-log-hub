@@ -1047,11 +1047,9 @@ test('@S-OTEL-01 live session tab: realtime batches, highlight, delta polls, pau
   const receiver = `rcv-${run}`;
 
   const repoId = await test.step('setup: the running session’s artisyn log and a transcript holding only the prompt (no answer, no request id yet)', async () => {
+    // The transcript's processing queues an OTEL reclass of the session (enqueueOtelReclass); it
+    // is left to the projection tick on purpose, so it may run after realtime batch 1 (next step).
     await uploadTranscript(api, key.key, { ...liveSpec, requestIds: [] }, queue);
-    // The transcript's processing queues an OTEL reclass of the session (enqueueOtelReclass),
-    // drained later by the projection tick. Left pending, it can land right after realtime batch 1
-    // and stamp `transcript_seq` past that batch, so the call reads `reclass`, not provisional.
-    await waitForOtelProjected(db, live);
     return ownRepoId(owner.api, repoUrl);
   });
 
@@ -1066,6 +1064,17 @@ test('@S-OTEL-01 live session tab: realtime batches, highlight, delta polls, pau
     expect(byReq.get(`${tag}-req-3`)).toMatchObject({ structure: 'hidden', confirmed: false });
     // AC-2 (2026-11-24 otel-session-tags): the realtime batch's resource attribute is a tag at once.
     expect((await sessionTagDetail(owner, repoId, live)).tags).toEqual([{ key: 'feature', value: 'live-tags', source: 'otel' }]);
+  });
+
+  await test.step('DD-5 (late reclass). the reclass the setup transcript queued covers only the OTEL data written before it: drained after batch 1, it leaves the main-thread call provisional and unchanged', async () => {
+    // Before 0108 the reclass confirmed everything the root held when the tick ran, so a tick
+    // landing after batch 1 turned req-1 into `reclass` / not provisional (nightly run 48181215838).
+    await waitForOtelProjected(db, live);
+    const snap = await sessionOtel(owner, repoId, live);
+    expect(snap.status.realtime).toMatchObject({ active: true, unconfirmedCalls: 2, gap: false });
+    const byReq = new Map(snap.calls.map((c) => [c.requestId, c]));
+    expect(byReq.get(`${tag}-req-1`)).toMatchObject({ structure: 'main', provisional: true, confirmed: false, changeKind: 'new' });
+    expect(byReq.get(`${tag}-req-3`)).toMatchObject({ structure: 'hidden', confirmed: false });
   });
 
   const polls = countOtelPolls(page, live);

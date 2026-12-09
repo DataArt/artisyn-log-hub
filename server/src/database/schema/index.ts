@@ -839,6 +839,8 @@ export const otelReclassQueue = pgTable('otel_reclass_queue', {
   queuedAt: timestamp('queued_at', { withTimezone: true })
     .notNull()
     .defaultNow(),
+  // The root's OTEL seq when the transcript was processed (migration 0108); NULL = covers all.
+  otelSeq: bigint('otel_seq', { mode: 'number' }),
 });
 
 // Per-call token arrays of a session (migration 0074), one row per session, in the

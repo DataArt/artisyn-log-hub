@@ -623,5 +623,41 @@
     ]},
     "expected": {"count": 500, "first": {"key": "tag1", "value": "v"}, "last": {"key": "tag500", "value": "v"}},
     "note": "Rule 13 (AC-9): 510 distinct pairs keep the first 500, the rest are ignored"
+  },
+  {
+    "id": "OF-73",
+    "input": {"kind": "reclassSeq", "queuedSeq": 4, "transcriptSeq": null, "stateSeq": 7},
+    "expected": {"coveredSeq": 4},
+    "note": "Rule 2a: the transcript saw seq 4; realtime data written as seq 5..7 before the tick stays provisional"
+  },
+  {
+    "id": "OF-74",
+    "input": {"kind": "reclassSeq", "queuedSeq": 0, "transcriptSeq": null, "stateSeq": 3},
+    "expected": {"coveredSeq": 0},
+    "note": "Rule 2a: the transcript came before any OTEL data -> covers nothing, every call stays provisional"
+  },
+  {
+    "id": "OF-75",
+    "input": {"kind": "reclassSeq", "queuedSeq": null, "transcriptSeq": 2, "stateSeq": 9},
+    "expected": {"coveredSeq": 9},
+    "note": "Rule 2a: no queued seq (idle finalising, or a row from an older server) -> covers everything written so far"
+  },
+  {
+    "id": "OF-76",
+    "input": {"kind": "reclassSeq", "queuedSeq": 3, "transcriptSeq": 6, "stateSeq": 9},
+    "expected": {"coveredSeq": 6},
+    "note": "Rule 2a: an older queued seq never moves transcriptSeq back (a confirmed call never turns provisional again)"
+  },
+  {
+    "id": "OF-77",
+    "input": {"kind": "reclassSeq", "queuedSeq": 8, "transcriptSeq": 6, "stateSeq": 9},
+    "expected": {"coveredSeq": 8},
+    "note": "Rule 2a: a newer queued seq moves transcriptSeq forward to it, not to stateSeq"
+  },
+  {
+    "id": "OF-78",
+    "input": {"kind": "reclassSeq", "queuedSeq": 12, "transcriptSeq": null, "stateSeq": 9},
+    "expected": {"coveredSeq": 9},
+    "note": "Rule 2a: never past stateSeq (the root's OTEL state was recreated after the transcript was queued)"
   }
 ]

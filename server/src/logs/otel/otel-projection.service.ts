@@ -512,12 +512,13 @@ export class OtelProjectionService implements OnModuleInit, OnModuleDestroy {
                 LIMIT 1
                 FOR UPDATE SKIP LOCKED
              )
-            RETURNING session_id, queued_at::text AS queued_at
+            RETURNING session_id, queued_at::text AS queued_at, otel_seq
           `);
           const row = (
             res.rows as unknown as {
               session_id: number | string;
               queued_at: string;
+              otel_seq: number | string | null;
             }[]
           )[0];
           if (!row) return false;
@@ -526,7 +527,11 @@ export class OtelProjectionService implements OnModuleInit, OnModuleDestroy {
             queuedAt: row.queued_at,
           };
           try {
-            await reclassifyOtelSession(tx, claimed.sessionId);
+            await reclassifyOtelSession(
+              tx,
+              claimed.sessionId,
+              row.otel_seq === null ? null : Number(row.otel_seq),
+            );
           } catch (err: unknown) {
             // A deleted root: lockOtelState threw before any write, so committing keeps only
             // the dequeue.

@@ -1,4 +1,4 @@
-# Nightly Scenarios: Two Flakes Fixed
+# Live OTEL Calls No Longer Confirmed Too Early
 
-- The offline-laptop hook scenario now retries pulling its Docker image when the registry answers with a rate limit, instead of failing when many nightly jobs pull at once.
-- The live OTEL session scenario now waits for the session's pending reclassification before sending realtime data, so a late reclassification no longer marks a fresh call as confirmed.
+- A transcript upload now confirms only the OTEL calls that had arrived when it was processed: realtime calls of the next turn that arrive before the background reclassification runs stay marked as unconfirmed instead of being taken as seen by that transcript.
+- Nightly scenarios: the offline-laptop hook scenario retries pulling its Docker image when the registry answers with a rate limit.

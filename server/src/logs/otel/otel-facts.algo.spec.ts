@@ -11,6 +11,7 @@ import {
   isOtelCallProvisional,
   isValidOtelTimeZone,
   pickOtelInterval,
+  reclassCoveredSeq,
   type OtelClassifyInput,
 } from './otel-classify';
 import type { OtelIntervalScope } from './otel-facts.types';
@@ -31,6 +32,12 @@ import {
 type FactsInput =
   | ({ kind: 'classify' } & OtelClassifyInput)
   | { kind: 'provisional'; firstSeq: number; transcriptSeq: number | null }
+  | {
+      kind: 'reclassSeq';
+      queuedSeq: number | null;
+      transcriptSeq: number | null;
+      stateSeq: number;
+    }
   | { kind: 'eventTime'; line: unknown }
   | {
       kind: 'callKey';
@@ -102,6 +109,15 @@ it.each(rows)('$id', ({ input, expected }) => {
     case 'provisional':
       expect({
         provisional: isOtelCallProvisional(input.firstSeq, input.transcriptSeq),
+      }).toEqual(expected);
+      return;
+    case 'reclassSeq':
+      expect({
+        coveredSeq: reclassCoveredSeq(
+          input.queuedSeq,
+          input.transcriptSeq,
+          input.stateSeq,
+        ),
       }).toEqual(expected);
       return;
     case 'eventTime':

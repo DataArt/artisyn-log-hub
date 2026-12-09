@@ -22,6 +22,7 @@ import {
   bucketStart5m,
   classifyOtelCall,
   isOtelCallProvisional,
+  reclassCoveredSeq,
 } from './otel-classify';
 import type { OtelChangeKind, OtelStructure } from './otel-facts.types';
 import {
@@ -1683,14 +1684,34 @@ export async function rebuildOtelBuckets(
 /**
  * Queues a session for OTEL reclassification (DD-5): called right after
  * `replaceSessionRequestIds`. Takes no lock beyond the queue row's own.
+ *
+ * `otel_seq` records how far the root's OTEL data had got when this transcript was processed
+ * (a plain read of the state's `seq`, 0 without OTEL data yet): the reclassification confirms
+ * only calls up to it ({@link reclassCoveredSeq}), so OTEL data that lands between this commit
+ * and the projection tick that drains the row stays provisional. A row already queued keeps the
+ * larger seq; a `NULL` one (idle finalising, or queued by an older server) stays `NULL`.
  */
 export async function enqueueOtelReclass(
   tx: DrizzleDb,
   sessionRowId: number,
 ): Promise<void> {
+  const idsArray = sql`${`{${Math.trunc(sessionRowId)}}`}::bigint[]`;
   await tx.execute(sql`
-    INSERT INTO otel_reclass_queue (session_id) VALUES (${sessionRowId})
-    ON CONFLICT (session_id) DO NOTHING
+    WITH RECURSIVE ${topAncestorIdsSql(idsArray)}
+    INSERT INTO otel_reclass_queue (session_id, otel_seq)
+    VALUES (
+      ${sessionRowId},
+      COALESCE(
+        (SELECT st.seq FROM otel_session_state st
+          WHERE st.session_id = (SELECT top_id FROM top_ancestors LIMIT 1)),
+        0
+      )
+    )
+    ON CONFLICT (session_id) DO UPDATE SET
+      otel_seq = CASE
+        WHEN otel_reclass_queue.otel_seq IS NULL THEN NULL
+        ELSE GREATEST(otel_reclass_queue.otel_seq, EXCLUDED.otel_seq)
+      END
   `);
 }
 
@@ -1720,16 +1741,19 @@ interface ReclassCallRow {
  * 1. resolves the root (`topAncestorIdsSql`);
  * 2. `lockOtelState(…, { create: false })` — no state row → nothing to do (no row is created);
  * 3. loads the root's `otel_calls` and the tree's request-id membership;
- * 4. recomputes `structure` and `provisional` (against the new `transcript_seq`);
+ * 4. recomputes `structure` and `provisional` against the new `transcript_seq`,
+ *    {@link reclassCoveredSeq} of the queue row's `queuedSeq` (`otel_reclass_queue.otel_seq`):
+ *    calls written after the transcript was processed stay provisional;
  * 5. writes the changed calls (`reclass`);
  * 6. {@link rebuildOtelBuckets} (`reclass`), then {@link rebuildOtelTotals};
- * 7. sets `transcript_seq = seq` and `has_provisional`.
+ * 7. sets `transcript_seq` and `has_provisional`.
  *
  * Throws {@link OtelSessionDeletedError} (rolling back) for a deleted root.
  */
 export async function reclassifyOtelSession(
   tx: DrizzleDb,
   sessionRowId: number,
+  queuedSeq: number | null,
 ): Promise<OtelReclassResult> {
   const idsArray = sql`${`{${Math.trunc(sessionRowId)}}`}::bigint[]`;
   const rootRes = await tx.execute(sql`
@@ -1756,8 +1780,14 @@ export async function reclassifyOtelSession(
   ];
   const membership = await loadTreeMembership(tx, rootId, requestIds);
 
-  // The seq this write would stamp; it becomes the new transcript_seq when anything changes.
+  // The seq this write would stamp on the changed rows.
   const candidateSeq = lock.state.seq + 1;
+  // The last OTEL seq the transcript covers: the new transcript_seq.
+  const coveredSeq = reclassCoveredSeq(
+    queuedSeq,
+    lock.state.transcriptSeq,
+    lock.state.seq,
+  );
   const changes: {
     call_key: string;
     structure: OtelStructure;
@@ -1767,7 +1797,7 @@ export async function reclassifyOtelSession(
   for (const call of calls) {
     const provisional = isOtelCallProvisional(
       Number(call.first_seq),
-      candidateSeq,
+      coveredSeq,
     );
     if (provisional) anyProvisional = true;
     const structure = structureOf(
@@ -1815,7 +1845,7 @@ export async function reclassifyOtelSession(
 
   await tx.execute(sql`
     UPDATE otel_session_state SET
-      transcript_seq = ${lock.state.seq},
+      transcript_seq = ${coveredSeq},
       has_provisional = ${anyProvisional}
      WHERE session_id = ${rootId}
   `);
