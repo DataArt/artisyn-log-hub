@@ -1048,6 +1048,10 @@ test('@S-OTEL-01 live session tab: realtime batches, highlight, delta polls, pau
 
   const repoId = await test.step('setup: the running session’s artisyn log and a transcript holding only the prompt (no answer, no request id yet)', async () => {
     await uploadTranscript(api, key.key, { ...liveSpec, requestIds: [] }, queue);
+    // The transcript's processing queues an OTEL reclass of the session (enqueueOtelReclass),
+    // drained later by the projection tick. Left pending, it can land right after realtime batch 1
+    // and stamp `transcript_seq` past that batch, so the call reads `reclass`, not provisional.
+    await waitForOtelProjected(db, live);
     return ownRepoId(owner.api, repoUrl);
   });
 
