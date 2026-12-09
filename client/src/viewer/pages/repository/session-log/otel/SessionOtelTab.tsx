@@ -45,7 +45,10 @@ import { OtelEmptyState } from '../../otel/OtelEmptyState';
 import { OtelReasonPanel } from '../../otel/OtelReasonPanel';
 import { OtelPartialBanner } from '../../otel/OtelPartialBanner';
 import type { OtelStatusDto } from '../../../../../models/repositories';
-import { assembleOtelTraces } from './otel-trace-assembly';
+import {
+  assembleOtelTraces,
+  otelTurnStartsFromLog,
+} from './otel-trace-assembly';
 import { SessionOtelTraces } from './SessionOtelTraces';
 import { SessionOtelAccount, SessionOtelPlanChip } from './SessionOtelAccount';
 import {
@@ -57,6 +60,11 @@ export interface SessionOtelTabProps {
   repoId: number;
   sessionId: string;
   teamId?: number;
+  /**
+   * The session's main transcript lines, or null while they load. Used only to tell which turns a
+   * `<task-notification>` started, so they merge into the turn before them.
+   */
+  mainLogs: readonly Record<string, unknown>[] | null;
 }
 
 const STACK_OPTIONS = [
@@ -115,6 +123,7 @@ export function SessionOtelTab({
   repoId,
   sessionId,
   teamId,
+  mainLogs,
 }: SessionOtelTabProps) {
   const [chart, setChart] = useState(DEFAULT_CHART);
   const [hidden, setHidden] = useState<ReadonlySet<string>>(NO_KEYS);
@@ -158,9 +167,14 @@ export function SessionOtelTab({
   });
   const { state, error, isLoading } = live;
 
+  const turnStarts = useMemo(
+    () => (mainLogs ? otelTurnStartsFromLog(mainLogs) : []),
+    [mainLogs],
+  );
   const turns = useMemo(
-    () => (state ? assembleOtelTraces(state.spans, state.calls) : []),
-    [state],
+    () =>
+      state ? assembleOtelTraces(state.spans, state.calls, turnStarts) : [],
+    [state, turnStarts],
   );
   const derived = useMemo(
     () => otelSessionDerivedKpis(turns, state?.calls ?? []),

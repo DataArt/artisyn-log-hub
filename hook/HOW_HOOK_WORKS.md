@@ -577,8 +577,10 @@ three facts:
 - **A compressed body that isn't smaller is not sent.** The single-request path (`uploadFileMaybeCompressed()`)
   gzips once and falls back to the plain body if the result is not strictly smaller or would exceed
   `CHUNK_SIZE_BYTES` — gzip adds ~18 bytes of framing, so a near-incompressible body can grow.
-- **A peer that rejects gzip is remembered for the process.** A `415`, or a `400` whose body is none of the
-  server's own validation messages, is classified by `isEncodingRejection()` as "this peer does not accept gzip":
+- **A peer that rejects gzip is remembered for the process.** A `415`, a `400` whose body is none of the
+  server's own validation messages, or a `403` whose body is not JSON (a web application firewall in front of the
+  server, such as AWS WAF, matching a signature inside the binary gzip bytes; Log Hub's own `403` is always JSON)
+  is classified by `isEncodingRejection()` as "this peer does not accept gzip":
   the same data is resent uncompressed immediately and every later file in that process is sent plain, with no
   further rejected round-trip. This is the module's one piece of module-level state — a *transport capability of
   the peer*, not per-project state, so sharing it across projects is exactly right.

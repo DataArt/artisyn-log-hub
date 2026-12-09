@@ -52,6 +52,14 @@ function formatUptime(seconds: number): string {
   return `${days}d ${hours}h`;
 }
 
+/**
+ * An elastic filesystem (AWS EFS, some NFS servers) reports a nominal total of exabytes — 8 EiB on
+ * EFS — which is no real limit, so "used / total" would be meaningless. No local disk is a petabyte.
+ */
+function isElasticFilesystem(totalBytes: number): boolean {
+  return totalBytes >= 1024 ** 5;
+}
+
 function rowStatusColor(status: string, clustered: boolean): DotColor {
   if (!clustered) return 'gray';
   const s = status.toLowerCase();
@@ -334,8 +342,16 @@ export function AdminSystemTab() {
         />
         <SecondaryTile
           label="Disk"
-          value={`${formatBytes(disk.logsDirBytes)} / ${formatBytes(disk.filesystemTotalBytes)}`}
-          caption="logs directory"
+          value={
+            isElasticFilesystem(disk.filesystemTotalBytes)
+              ? formatBytes(disk.logsDirBytes)
+              : `${formatBytes(disk.logsDirBytes)} / ${formatBytes(disk.filesystemTotalBytes)}`
+          }
+          caption={
+            isElasticFilesystem(disk.filesystemTotalBytes)
+              ? 'logs directory · elastic filesystem, no fixed size'
+              : 'logs directory'
+          }
         />
         <DownloadLogsTile />
         <SecondaryTile
