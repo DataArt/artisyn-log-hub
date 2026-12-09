@@ -30,5 +30,186 @@
     }
   ],
   "snyk-oss/kit": [],
-  "snyk-container/image": []
+  "snyk-container/image": [
+    {
+      "severity": "high",
+      "id": "SNYK-UPSTREAM-NODE-24179085",
+      "title": "Use After Free",
+      "package": "node",
+      "version": "26.14.0",
+      "fixedIn": [
+        "22.24.0",
+        "24.24.0",
+        "26.15.0"
+      ],
+      "project": "Dockerfile"
+    },
+    {
+      "severity": "high",
+      "id": "SNYK-UPSTREAM-NODE-24179105",
+      "title": "Improper Authentication",
+      "package": "node",
+      "version": "26.14.0",
+      "fixedIn": [
+        "22.24.0",
+        "24.24.0",
+        "26.15.0"
+      ],
+      "project": "Dockerfile"
+    },
+    {
+      "severity": "high",
+      "id": "SNYK-UPSTREAM-NODE-24179110",
+      "title": "Improper Certificate Validation",
+      "package": "node",
+      "version": "26.14.0",
+      "fixedIn": [
+        "22.24.0",
+        "24.24.0",
+        "26.15.0"
+      ],
+      "project": "Dockerfile"
+    },
+    {
+      "severity": "high",
+      "id": "SNYK-UPSTREAM-NODE-24179114",
+      "title": "Denial of Service (DoS)",
+      "package": "node",
+      "version": "26.14.0",
+      "fixedIn": [
+        "22.24.0",
+        "24.24.0",
+        "26.15.0"
+      ],
+      "project": "Dockerfile"
+    },
+    {
+      "severity": "high",
+      "id": "SNYK-UPSTREAM-NODE-24179117",
+      "title": "Denial of Service (DoS)",
+      "package": "node",
+      "version": "26.14.0",
+      "fixedIn": [
+        "22.24.0",
+        "24.24.0",
+        "26.15.0"
+      ],
+      "project": "Dockerfile"
+    },
+    {
+      "severity": "high",
+      "id": "SNYK-UPSTREAM-NODE-24179120",
+      "title": "Denial of Service (DoS)",
+      "package": "node",
+      "version": "26.14.0",
+      "fixedIn": [
+        "22.24.0",
+        "24.24.0",
+        "26.15.0"
+      ],
+      "project": "Dockerfile"
+    },
+    {
+      "severity": "high",
+      "id": "SNYK-UPSTREAM-NODE-24179136",
+      "title": "Improper Authentication",
+      "package": "node",
+      "version": "26.14.0",
+      "fixedIn": [
+        "22.24.0",
+        "24.24.0",
+        "26.15.0"
+      ],
+      "project": "Dockerfile"
+    },
+    {
+      "severity": "high",
+      "id": "SNYK-UPSTREAM-NODE-24179139",
+      "title": "Authentication Bypass",
+      "package": "node",
+      "version": "26.14.0",
+      "fixedIn": [
+        "22.24.0",
+        "24.24.0",
+        "26.15.0"
+      ],
+      "project": "Dockerfile"
+    },
+    {
+      "severity": "high",
+      "id": "SNYK-UPSTREAM-NODE-24179148",
+      "title": "Improper Certificate Validation",
+      "package": "node",
+      "version": "26.14.0",
+      "fixedIn": [
+        "22.24.0",
+        "24.24.0",
+        "26.15.0"
+      ],
+      "project": "Dockerfile"
+    },
+    {
+      "severity": "high",
+      "id": "SNYK-UPSTREAM-NODE-24179669",
+      "title": "Race Condition",
+      "package": "node",
+      "version": "26.14.0",
+      "fixedIn": [
+        "26.15.0"
+      ],
+      "project": "Dockerfile"
+    },
+    {
+      "severity": "high",
+      "id": "SNYK-UPSTREAM-NODE-24179673",
+      "title": "Improper Certificate Validation",
+      "package": "node",
+      "version": "26.14.0",
+      "fixedIn": [
+        "22.24.0",
+        "24.24.0",
+        "26.15.0"
+      ],
+      "project": "Dockerfile"
+    },
+    {
+      "severity": "high",
+      "id": "SNYK-UPSTREAM-NODE-24179675",
+      "title": "Improper Certificate Validation",
+      "package": "node",
+      "version": "26.14.0",
+      "fixedIn": [
+        "22.24.0",
+        "24.24.0",
+        "26.15.0"
+      ],
+      "project": "Dockerfile"
+    },
+    {
+      "severity": "high",
+      "id": "SNYK-UPSTREAM-NODE-24179679",
+      "title": "Authentication Bypass",
+      "package": "node",
+      "version": "26.14.0",
+      "fixedIn": [
+        "22.24.0",
+        "24.24.0",
+        "26.15.0"
+      ],
+      "project": "Dockerfile"
+    },
+    {
+      "severity": "high",
+      "id": "SNYK-UPSTREAM-NODE-24179682",
+      "title": "Authentication Bypass",
+      "package": "node",
+      "version": "26.14.0",
+      "fixedIn": [
+        "22.24.0",
+        "24.24.0",
+        "26.15.0"
+      ],
+      "project": "Dockerfile"
+    }
+  ]
 }
