@@ -7,7 +7,7 @@ tags:
   - security
   - background-jobs
   - ingest
-generated: { by: "claude-code", at: "2026-12-08T03:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-09T12:00:00+04:00" }
 ---
 
 # Secret Audit
@@ -35,7 +35,7 @@ covers everything around it: the background job, its data flow and its triggers.
 | `secret-audit.service.ts` | Report, key files, OK marks, secret-file setting, session findings. |
 | `secret-team.service.ts` | Team aggregates and team patterns (CRUD, dry-run test); exports the shared pattern parse / save check / dry run. |
 | `secret-repo-patterns.service.ts` | A repository's own patterns (`repo_secret_patterns`, keyed `(repo owner, repo URL)`): list with the team patterns that also apply, owner-only CRUD. |
-| `secret-pattern-owner.guard.ts` | Owner-only guard of the pattern writes: a member who is not the owner gets 404, never 403. |
+| `secret-pattern-owner.guard.ts` | Guard of the team pattern writes: the team owner or a manager (a `TeamManagerOrNotFoundGuard`); any other member gets 404, never 403. |
 | `repo-visibility.service.ts` | `RepoVisibilityService`: the background repository visibility check (below). |
 | `secret-repo-exposure.sql.ts` | Read / write of a repository's visibility (manual setting + cached check). |
 | `secret-audit.sql.ts`, `secret-audit-rows.ts`, `secret-audit.types.ts` | Shared read SQL (own trees, team trees, the OK test), row grouping, response shapes. |
@@ -210,8 +210,11 @@ repository links, never `logs.body`.
 - **Session**: owner only; the tree's findings; `status` is `pending` while a transcript of the
   tree was never scanned (no state row or `config_key` NULL), so a re-scan does not flicker it.
 - **Team**: current members' own uploads in the team's repositories (`teamMemberRepoRowsSelect`)
-  and their sub-agents; aggregates only in `transparent` mode, `perPerson` (every current member,
-  zeros included) only for the team owner. Pattern writes bump `team_secret_pattern_versions` in
+  and their sub-agents. The team owner and managers (`isTeamOwnerOrManager`, the co-owners) get
+  the aggregates and `perPerson` (every current member, zeros included) in **both** access modes;
+  any other member gets the aggregates without `perPerson` in a `transparent` team and 404 in a
+  `restricted` one (ADLC trainers included: they read prompts, not the secret table). Until
+  2026-12-09 a `restricted` team answered 404 to everyone, owner included. Pattern writes bump `team_secret_pattern_versions` in
   the write transaction and then call `SecretScanService.invalidateTeam`.
 - **Secret-file setting**: `PUT` stores `(repo owner, repo URL)`; `GET` for a non-owner team
   member projects the default to the `project` deny entries (`resolveRepoSecretFiles`
@@ -247,8 +250,9 @@ Contract rows `F27-admin-secret-scan*`; scenario @S-SECRETS-01 step 16.
   OK count links to Marked OK. The tab shows only this repository in every context
   (`secrets-repo-scope`); inside a team it links to the team's Secrets tab (`secrets-open-team`).
 - **Team main tab `secrets`** (`TeamDetailPage.tsx`, `ttab=secrets`, every member):
-  `TeamSecretAggregates` — aggregates (rule titles from the catalog) and the owner's per-person
-  table for `transparent` teams, a privacy note for `restricted` ones. Until 2026-12-08 it sat on
+  `TeamSecretAggregates` — aggregates (rule titles from the catalog) and the per-person table for
+  the owner and managers in both modes; other members see the aggregates in `transparent` teams
+  and the note "shown only to the owner and managers" in `restricted` ones. Until 2026-12-08 it sat on
   top of every repository's Secrets tab inside a team.
 - **Settings tab `secret-files`, labelled "Secrets"** (`SecretFilesSettings.tsx`): repository
   visibility, files Claude must not read (custom / default-from-deny-rules / no-rules states, Edit
@@ -258,7 +262,7 @@ Contract rows `F27-admin-secret-scan*`; scenario @S-SECRETS-01 step 16.
   the personal view and in a team view alike (an older server without the field: personal view
   only). The tab id stays `secret-files` so old links keep working.
 - **Team › Settings** is visible to every member: `pages/teams/secret-patterns/` (list, disabled
-  reason, re-scan progress; the owner's form runs `POST …/secret-patterns/test` on every edit and
+  reason, re-scan progress; the owner's and managers' form runs `POST …/secret-patterns/test` on every edit and
   blocks Save until it passes). Budgets inside it keeps the analytics rule (`canSeeOtel`).
 - All of them load lazily through `repository-tabs-lazy-group.ts`. The transparent-team join
   disclosure has a secret-findings bullet in `DISCLOSURE_TRANSPARENT_BULLETS`.

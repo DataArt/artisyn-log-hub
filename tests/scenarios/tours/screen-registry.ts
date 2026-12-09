@@ -846,8 +846,8 @@ const SESSION_TAB_ROWS: Array<Omit<ScreenRow, 'story' | 'role' | 'modes' | 'rout
     negative: true,
     expectTestId: 'summary-executive-band',
   },
-  // The raw-logs fallback for a restricted-team manager on a member's session is S-SESS-12 step 4
-  // (removed here by the scenario audit 2026-12-08).
+  // The raw-logs fallback (tab=raw-logs on a session whose logs the caller may not read) has no
+  // team role left to reach it since 2026-12-09 (a manager reads the logs; S-SESS-12 step 4).
 ];
 
 const CHART_ROWS: Array<[string, string, Partial<ScreenRow>]> = [
@@ -1125,6 +1125,7 @@ const HELP_ARTICLES: Array<[string, string]> = [
   ['connect-repository', 'Connecting a Repository'],
   ['all-views', 'All views'],
   ['session-list', 'Working with the Session List'],
+  ['team-roles', 'Team roles and access modes'],
   ['session-log', 'Session Log'],
   ['analytics-reports', 'Analytics & Reports'],
   ['budgets', 'Budgets'],

@@ -5,7 +5,7 @@ description: "Core ER diagram and the cross-table rules the DDL cannot show: ses
 tags:
   - database
   - schema
-generated: { by: "ai:claude", at: "2026-12-07T18:00:00+04:00" }
+generated: { by: "ai:claude", at: "2026-12-09T12:00:00+04:00" }
 ---
 
 # Database Structure — current state
@@ -98,6 +98,12 @@ table stores the integer `sessions.id`.
   § "Shell-figures backfill". Every other node is rebuilt only by `recompute-all-sessions`.
 - Repos and sessions are **private to their owner**; the owner is the `user_id` of the session's
   logs. Team visibility comes from `team_repositories` (by URL) and `teams.access_mode`.
+- `team_members` role flags: `is_manager` = co-owner (since 2026-12-09: manages the team like
+  `teams.owner_id` except deleting the team, transferring ownership or acting on the owner's row,
+  and in a `restricted` team sees prompts); `is_adlc_trainer` = session reader (all acknowledged
+  members' sessions with prompts, no analytics); `can_invite` = may invite. Columns and meaning
+  are unchanged by that model change (no migration). Rules:
+  [authorization-and-authentificaiton.md](authorization-and-authentificaiton.md) § "Team access modes".
 
 **Soft delete** (`deleted = true`, by the owner): `SessionsService.purgeSessionChildData` deletes
 the OTEL facts (state row first, so a running writer finishes), `session_stats`,

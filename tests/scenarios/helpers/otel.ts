@@ -292,7 +292,14 @@ export interface RepoFacts {
   kpisPrev: OtelKpis | null;
   flows: OtelFlowRow[];
   querySources: OtelQuerySourceRow[];
-  sessions: Array<{ sessionId: string; costUsdMicros: string; unconfirmedCalls: number; hasTraces: boolean }>;
+  sessions: Array<{
+    sessionId: string;
+    costUsdMicros: string;
+    unconfirmedCalls: number;
+    hasTraces: boolean;
+    firstPrompt: string | null;
+    userEmail: string | null;
+  }>;
   /** OTEL coverage of the scope (2026-10-30 otel-shared-receiver, DD-29). */
   coverage: OtelCoverage;
   /** Cost by the session's reported plan (2026-11-03 otel-cost-attribution, DD-9). */
@@ -374,6 +381,8 @@ export interface SessionOtel {
     slowUpdates: boolean;
     slowReason: string | null;
     otelHookVersion: string | null;
+    /** Kept on the wire for older clients; always false since 2026-12-09 (nothing is masked). */
+    attributesMasked: boolean;
     realtime: { active: boolean; unconfirmedCalls: number; unconfirmedSpans: number; gap: boolean; chunkDelayed: boolean };
     otelStatus: OtelStatusDto | null;
     costExcludesUtilityCalls: boolean;

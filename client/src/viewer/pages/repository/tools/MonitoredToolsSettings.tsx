@@ -156,7 +156,7 @@ function MonitoredToolsForm({
           key: row?.key ?? null,
           message:
             err.statusCode === 403
-              ? 'No access — only the team owner can change this list.'
+              ? 'No access — only the team owner and managers can change this list.'
               : err.message || 'Error — the list could not be saved.',
         });
       } else {

@@ -9,6 +9,12 @@
 //   - step 8: a non-member asking for the team scope (`?teamId=`) gets 403 on the session list as
 //     well — `assertRepoAccess` refuses before any filtering — not an empty list.
 //
+// 2026-12-09 team manager as co-owner: a manager (MG, TM) sees what the owner sees — prompts, raw
+// logs — and manages the team (steps 5, 11–11d); only the owner's row, transfer and deletion stay
+// the owner's. An ADLC trainer without the manager flag (TR) stays a session reader. The roles are
+// granted after the members accepted, as on an upgraded install, so the existing acknowledgements
+// carry over (AC-7a, step 11a).
+//
 // Replaces:
 //   - server/test/team-access-mode.e2e-spec.ts (≈32 of 46: restricted roles, prompt masking,
 //     retroactive trainer, analytics/report gate, personal view)
@@ -20,14 +26,41 @@ import type { ScenarioUser } from '../fixtures';
 import { createApiKey } from '../helpers/api-key';
 import { getSpend, listBudgets, recentAt, usd2 } from '../helpers/budgets';
 import { ownRepoId, rangeAround, uploadPromptSession } from '../helpers/prompt-session';
-import { addTeamRepo, browserAs, createTeam, inviteAndAccept, setMemberRoles } from '../helpers/teams';
+import {
+  addTeamRepo,
+  browserAs,
+  createTeam,
+  invite,
+  inviteAndAccept,
+  listTeamInvitations,
+  setMemberRoles,
+  unlinkTeamRepo,
+  type TeamInvitation,
+} from '../helpers/teams';
 import { uploadOtelChunk, waitForOtelProjected } from '../helpers/otel';
 import { callLines, otelTurn, withResource } from '../fixtures/otel/otel-lines';
 import {
   ACCESS_MODE_TOOLTIP_ANALYTICS,
+  OWNER_ROW_READONLY_NOTE,
   PROMPT_HIDDEN_LABEL,
   RESTRICTED_SESSIONS_NOTICE,
+  ROLE_COLUMN_HINTS,
+  ROLE_COLUMN_LABELS,
+  ROLE_HELP_ROWS,
+  TEAM_ROLE_LINE,
+  TRANSFER_OWNER_ONLY_NOTE,
 } from '../../../client/src/viewer/lib/access-mode-copy';
+
+/** A valid team secret pattern for the dry-run `…/secret-patterns/test` route. */
+const PATTERN_PROBE = {
+  name: 'Probe key',
+  regex: 'PRB-[A-Z0-9]{10}',
+  severity: 'high',
+  examplesMatch: ['key PRB-7QX2M9KD4P end'],
+  examplesNoMatch: ['PRB-12'],
+};
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 interface SessionRow {
   sessionId: string;
@@ -63,6 +96,7 @@ test('@S-TEAM-02 restricted team: who sees what (member, owner, trainer, manager
   const prompt = (who: string) => `prompt-${who} ${runId}`;
   const tagOf = (who: string) => `tag-${who}-${runId}`;
   const range = rangeAround();
+  const exportRange = `from=${new Date(Date.now() - 5 * DAY_MS).toISOString()}&to=${new Date(Date.now() + DAY_MS).toISOString()}`;
 
   const { teamId, repoId } = await test.step('setup: team «Restricted-<run>», everyone accepted, one session each, roles after upload', async () => {
     const team = await createTeam(owner, `Restricted-${runId}`);
@@ -176,17 +210,21 @@ test('@S-TEAM-02 restricted team: who sees what (member, owner, trainer, manager
     expect(await timeline.text()).toContain(prompt('m2'));
   });
 
-  await test.step('5. UI+API (MG): all five rows, other prompts hidden («Prompt hidden»); analytics 200; raw logs 403', async () => {
+  await test.step('5. AC-2, AC-3 (2026-12-09 manager = co-owner). UI+API (MG): all five rows with prompts, like the owner; analytics 200; M2’s raw logs 200 with the prompt', async () => {
     const rows = await list(mg);
     expect(rows.map((r) => r.sessionId).sort()).toEqual(everyone);
-    for (const row of rows) expect(row.firstPrompt, row.sessionId).toBe(row.sessionId === sid('mg') ? prompt('mg') : null);
+    for (const row of rows) expect(row.firstPrompt, row.sessionId).toBe(prompt(row.sessionId.slice(`rst-${runId}-`.length)));
     for (const path of teamWide) expect(await status(mg, path), path).toBe(200);
-    expect(await status(mg, logsOf('m2'))).toBe(403);
+    const logs = await mg.api.get(logsOf('m2'));
+    expect(logs.status()).toBe(200);
+    expect(await logs.text()).toContain(prompt('m2'));
+    const timeline = await mg.api.get(teamWide[0]);
+    expect(await timeline.text()).toContain(prompt('m2'));
 
     const { context, page } = await browserAs(browser, stand.url, mg, `/#/teams/${teamId}/repos/${repoId}`);
     try {
-      await expect(page.getByText(prompt('mg'))).toBeVisible();
-      await expect(page.getByText(PROMPT_HIDDEN_LABEL, { exact: true })).toHaveCount(4);
+      for (const [who] of uploaders) await expect(page.getByText(prompt(who))).toBeVisible();
+      await expect(page.getByText(PROMPT_HIDDEN_LABEL, { exact: true })).toHaveCount(0);
       await expect(page.getByTestId('tab-repo-analytics')).toBeVisible();
       await expect(page.getByTestId('restricted-sessions-notice')).toHaveCount(0);
     } finally {
@@ -230,18 +268,154 @@ test('@S-TEAM-02 restricted team: who sees what (member, owner, trainer, manager
     }
   });
 
-  await test.step('11. UI (OWNER): the badge hint names the owner and the trainers, not managers or members', async () => {
+  await test.step('11. UI (OWNER): the badge hint names the owner, the managers and the trainers — everyone who reads prompts — not the plain members', async () => {
     const { context, page } = await browserAs(browser, stand.url, owner, `/#/teams/${teamId}`);
     try {
       await page.getByTestId('access-mode-badge').hover();
       const hint = page.getByTestId('access-mode-badge-tooltip');
       await expect(hint).toContainText(`${owner.email} (owner)`);
+      for (const manager of [mg, tm]) await expect(hint).toContainText(`${manager.email} (manager)`);
       for (const trainer of [tr, tm, m1]) await expect(hint).toContainText(`${trainer.email} (trainer)`);
       await expect(hint).toContainText(ACCESS_MODE_TOOLTIP_ANALYTICS);
-      for (const other of [mg, m2]) await expect(hint).not.toContainText(other.email);
+      await expect(hint).not.toContainText(m2.email);
     } finally {
       await context.close();
     }
+  });
+
+  await test.step('11a. AC-1, AC-7a. UI (OWNER, Members): the MANAGER and ADLC TRAINER columns carry their one-line explanation and the role table has four rows; nobody whose role came after joining is asked to acknowledge again', async () => {
+    const { context, page } = await browserAs(browser, stand.url, owner, `/#/teams/${teamId}`);
+    try {
+      const header = page.getByTestId('team-member-roles-header');
+      await expect(header).toContainText(ROLE_COLUMN_HINTS.manager);
+      await expect(header).toContainText(ROLE_COLUMN_HINTS.adlcTrainer);
+      const help = page.getByTestId('role-help-table');
+      for (const [role] of ROLE_HELP_ROWS) await expect(help).toContainText(role);
+      await expect(help.locator('dt')).toHaveCount(ROLE_HELP_ROWS.length);
+    } finally {
+      await context.close();
+    }
+    // The acknowledgements given at accept time stay valid: no role asks again, and the
+    // owner's and a manager's member list both show them.
+    for (const user of [mg, tr, tm, m1]) {
+      expect(await (await user.api.get('/api/v1/teams/pending-disclosures')).json(), user.email).toEqual([]);
+    }
+    for (const viewer of [owner, mg]) {
+      const members = (await (await viewer.api.get(`/api/v1/teams/${teamId}/members`)).json()) as Array<{
+        email: string;
+        disclosureAcknowledgedAt: string | null;
+      }>;
+      for (const m of members) expect(m.disclosureAcknowledgedAt, `${viewer.email} sees ${m.email}`).not.toBeNull();
+    }
+  });
+
+  await test.step('11b. AC-4. UI (MG): the manager line, the owner’s row read-only, Remove on another manager’s row, Transfer ownership read-only; Invitations tab lists the team’s invitations with Cancel', async () => {
+    const pending = await invite(owner, teamId, x.email);
+    const { context, page } = await browserAs(browser, stand.url, mg, `/#/teams/${teamId}`);
+    try {
+      await expect(page.getByTestId('team-role-line')).toHaveText(TEAM_ROLE_LINE.manager);
+      await expect(page.getByTestId('team-owner-row-roles')).toContainText(OWNER_ROW_READONLY_NOTE);
+      const rowOf = (email: string) => page.getByTestId('team-member-row').filter({ hasText: email });
+      await expect(rowOf(owner.email).getByRole('button', { name: 'Remove' })).toHaveCount(0);
+      await expect(rowOf(tm.email).getByRole('button', { name: 'Remove' })).toBeVisible();
+      await expect(rowOf(tm.email).getByRole('checkbox', { name: `${ROLE_COLUMN_LABELS.manager} — ${tm.email}` })).toBeChecked();
+      await expect(page.getByTestId('transfer-ownership-readonly')).toContainText(TRANSFER_OWNER_ONLY_NOTE);
+      await page.getByTestId('tab-team-invitations').click();
+      const invRow = page.getByRole('listitem').filter({ hasText: x.email });
+      await expect(invRow).toContainText('pending');
+      await expect(invRow.getByRole('button', { name: 'Cancel' })).toBeVisible();
+    } finally {
+      await context.close();
+    }
+    // The owner and the manager list the same team invitations; the manager cancels the
+    // owner's one.
+    expect(await listTeamInvitations(mg, teamId)).toEqual(await listTeamInvitations(owner, teamId));
+    expect((await mg.api.delete(`/api/v1/teams/${teamId}/invitations/${pending.id}`)).status()).toBe(204);
+    expect((await listTeamInvitations(owner, teamId)).map((i) => i.id)).not.toContain(pending.id);
+  });
+
+  await test.step('11c. AC-4. API (MG): invites, sets roles (another manager’s too), toggles canInvite, removes, edits the team and its repository settings, links and unlinks a repository, tests a secret pattern, recomputes and exports like the owner; the owner’s row, transfer and team deletion answer 403; the owner removing their own row 400', async () => {
+    const extra = await users.user('user', { label: 'rst-extra' });
+    const inv = await invite(mg, teamId, extra.email);
+    expect(inv.inviterId).toBe(mg.id);
+    const accepted = await extra.api.patch(`/api/v1/invitations/${inv.id}`, {
+      data: { action: 'accept', acknowledgedAccessMode: 'restricted' },
+    });
+    expect(accepted.status()).toBe(200);
+    // Grant and revoke on another manager, and canInvite on the new member — who then invites.
+    await setMemberRoles(mg, teamId, tm.id, { isManager: false });
+    await setMemberRoles(mg, teamId, tm.id, { isManager: true });
+    await setMemberRoles(mg, teamId, extra.id, { canInvite: true, isAdlcTrainer: true });
+    const byExtra = await extra.api.post(`/api/v1/teams/${teamId}/invitations`, { data: { email: x.email } });
+    expect(byExtra.status(), 'a member with canInvite still invites').toBe(201);
+    expect((await mg.api.delete(`/api/v1/teams/${teamId}/invitations/${((await byExtra.json()) as TeamInvitation).id}`)).status()).toBe(204);
+
+    // Team settings, repository config, monitored tools, secret patterns, recompute, export.
+    const renamed = await mg.api.patch(`/api/v1/teams/${teamId}`, { data: { name: `Restricted-${runId}-mg` } });
+    expect(renamed.status()).toBe(200);
+    expect((await mg.api.patch(`/api/v1/teams/${teamId}`, { data: { name: `Restricted-${runId}` } })).status()).toBe(200);
+    const config = await mg.api.put(`${base}/settings/team?teamId=${teamId}`, {
+      data: { config: { fileCategories: [{ name: 'Source', patterns: ['^src/'] }] } },
+    });
+    expect(config.status()).toBe(200);
+    expect(((await config.json()) as { canEditTeamConfig: boolean }).canEditTeamConfig).toBe(true);
+    const tools = await mg.api.put(`${base}/tool-monitoring/config?teamId=${teamId}`, { data: { paused: false, tools: [] } });
+    expect(tools.status()).toBe(200);
+    const patternTest = await mg.api.post(`/api/v1/teams/${teamId}/secret-patterns/test`, { data: PATTERN_PROBE });
+    expect(patternTest.status()).toBe(200);
+    expect((await mg.api.post(`${base}/recompute-all-sessions?teamId=${teamId}`)).status()).toBe(201);
+    const exportScope = (who: ScenarioUser) => who.api.get(`${base}/sessions/export-scope?teamId=${teamId}&${exportRange}`);
+    const ownerScope = await exportScope(owner);
+    expect(ownerScope.status()).toBe(200);
+    const mgScope = await exportScope(mg);
+    expect(mgScope.status()).toBe(200);
+    expect(await mgScope.json()).toEqual(await ownerScope.json());
+
+    // A repository link: the manager uploads to a second URL, links it, unlinks it.
+    const urlB = `${repoUrl}-mg`;
+    const mgKey = await createApiKey(mg.api);
+    await uploadPromptSession(api, mgKey.key, { sessionId: `rst-${runId}-mg-b`, prompt: `mg-b ${runId}`, repoUrl: urlB }, { db, userId: mg.id });
+    const linkB = await addTeamRepo(mg, teamId, urlB);
+    await unlinkTeamRepo(mg, teamId, linkB);
+
+    // The owner's row is the owner's; transfer and deletion stay owner-only.
+    expect((await mg.api.patch(`/api/v1/teams/${teamId}/members/${owner.id}`, { data: { canInvite: false } })).status()).toBe(403);
+    expect((await mg.api.delete(`/api/v1/teams/${teamId}/members/${owner.id}`)).status()).toBe(403);
+    expect((await mg.api.post(`/api/v1/teams/${teamId}/transfer`, { data: { userId: mg.id } })).status()).toBe(403);
+    expect((await mg.api.delete(`/api/v1/teams/${teamId}`)).status()).toBe(403);
+    const selfRemove = await owner.api.delete(`/api/v1/teams/${teamId}/members/${owner.id}`);
+    expect(selfRemove.status()).toBe(400);
+    expect(await selfRemove.text()).toContain('Transfer ownership first');
+
+    // Removing a member, then the team is as before.
+    expect((await mg.api.delete(`/api/v1/teams/${teamId}/members/${extra.id}`)).status()).toBe(204);
+    const members = (await (await owner.api.get(`/api/v1/teams/${teamId}/members`)).json()) as Array<{ userId: number }>;
+    expect(members.map((m) => m.userId)).not.toContain(extra.id);
+  });
+
+  await test.step('11d. AC-1, AC-3. API (TR, ADLC trainer only): still a session reader — every management action and the team-wide routes are refused', async () => {
+    const links = (await (await owner.api.get(`/api/v1/teams/${teamId}/repositories`)).json()) as Array<{ id: number }>;
+    for (const [what, res] of [
+      ['rename', await tr.api.patch(`/api/v1/teams/${teamId}`, { data: { name: 'by-trainer' } })],
+      ['roles', await tr.api.patch(`/api/v1/teams/${teamId}/members/${m2.id}`, { data: { canInvite: true } })],
+      ['remove', await tr.api.delete(`/api/v1/teams/${teamId}/members/${m2.id}`)],
+      ['invite', await tr.api.post(`/api/v1/teams/${teamId}/invitations`, { data: { email: x.email } })],
+      ['add repo', await tr.api.post(`/api/v1/teams/${teamId}/repositories`, { data: { repoUrl } })],
+      ['unlink', await tr.api.delete(`/api/v1/teams/${teamId}/repositories/${links[0].id}/link`)],
+      ['repo config', await tr.api.put(`${base}/settings/team?teamId=${teamId}`, { data: { config: { fileCategories: [] } } })],
+      ['tools', await tr.api.put(`${base}/tool-monitoring/config?teamId=${teamId}`, { data: { paused: false, tools: [] } })],
+      ['recompute', await tr.api.post(`${base}/recompute-all-sessions?teamId=${teamId}`)],
+      ['export', await tr.api.get(`${base}/sessions/export-scope?teamId=${teamId}&${exportRange}`)],
+      ['transfer', await tr.api.post(`/api/v1/teams/${teamId}/transfer`, { data: { userId: tr.id } })],
+      ['delete', await tr.api.delete(`/api/v1/teams/${teamId}`)],
+    ] as Array<[string, { status(): number }]>) {
+      expect(res.status(), what).toBe(403);
+    }
+    // Routes that hide themselves from non-managers answer the outsider's 404.
+    expect(await status(tr, `/api/v1/teams/${teamId}/invitations`)).toBe(404);
+    expect((await tr.api.post(`/api/v1/teams/${teamId}/secret-patterns/test`, { data: PATTERN_PROBE })).status()).toBe(404);
+    expect(await status(tr, `/api/v1/teams/${teamId}/secrets/aggregates`)).toBe(404);
+    for (const path of teamWide) expect(await status(tr, path), path).toBe(403);
   });
 
   // The admin role grants no data access and no team powers (2026-10-21-private-repo-visibility).

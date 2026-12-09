@@ -17,16 +17,16 @@ import { TeamSecretPatternForm } from './TeamSecretPatternForm';
 
 interface Props {
   teamId: number;
-  isOwner: boolean;
+  canManage: boolean;
 }
 
 /**
  * Team › Settings › Secret patterns (FR-2b, wireframe `secret-audit-team-patterns.svg`): the
  * team's own key formats as regexes, scanned on top of the built-in rules in every session of
- * the team's repositories. The owner adds, edits and deletes them; members see them read-only.
+ * the team's repositories. The owner and managers add, edit and delete them; members see them read-only.
  * A disabled pattern shows why, and the header shows the re-scan progress.
  */
-export function TeamSecretPatternsSection({ teamId, isOwner }: Props) {
+export function TeamSecretPatternsSection({ teamId, canManage }: Props) {
   const queryClient = useQueryClient();
   const queryKey = secretQueryKeys.teamPatterns(teamId);
   const query = useQuery({
@@ -76,9 +76,9 @@ export function TeamSecretPatternsSection({ teamId, isOwner }: Props) {
         Your team's own key formats, scanned on top of the built-in rules in
         every session of this team's repositories (members' sessions only). Only
         a mask and an HMAC fingerprint are stored, never the value.{' '}
-        {isOwner
-          ? 'You own the team and edit these patterns.'
-          : 'Read-only: the team owner edits these patterns.'}
+        {canManage
+          ? 'You manage the team and edit these patterns.'
+          : 'Read-only: the team owner and managers edit these patterns.'}
       </p>
 
       {query.isLoading ? (
@@ -134,7 +134,7 @@ export function TeamSecretPatternsSection({ teamId, isOwner }: Props) {
                       )}
                     </td>
                     <td className="py-1.5 pr-1 text-right whitespace-nowrap">
-                      {isOwner && (
+                      {canManage && (
                         <>
                           <Button
                             size="xs"
@@ -178,7 +178,7 @@ export function TeamSecretPatternsSection({ teamId, isOwner }: Props) {
         </div>
       )}
 
-      {isOwner && editing === null && (
+      {canManage && editing === null && (
         <div>
           <Button
             size="sm"
@@ -190,7 +190,7 @@ export function TeamSecretPatternsSection({ teamId, isOwner }: Props) {
           </Button>
         </div>
       )}
-      {isOwner && editing !== null && (
+      {canManage && editing !== null && (
         <TeamSecretPatternForm
           key={editing === 'new' ? 'new' : editing.id}
           api={teamSecretPatternApi(teamId)}

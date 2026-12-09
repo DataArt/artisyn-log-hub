@@ -37,7 +37,7 @@ State parameters in the URL (the `?` part of the hash): `mtab` (analytics/report
 | URL parameter | Tab | Who sees it | Data | Anchor |
 |---|---|---|---|---|
 | (default) | **Sessions** — list + session detail | everyone with access | >=3 golden sessions | the session's first prompt in the list; the session counter in the header |
-| `?mtab=analytics` | **Analytics** | `canSeeTeamWideTabs`: a non-restricted team, or the team owner, admin, manager. A restricted member does NOT see it | sessions | a chart/table is rendered (svg/table, not "No data") |
+| `?mtab=analytics` | **Analytics** | `canSeeTeamWideTabs`: a non-restricted team, or the team owner or a manager. A restricted member does NOT see it | sessions | a chart/table is rendered (svg/table, not "No data") |
 | `?mtab=reports` | **Reports** | same as Analytics | sessions | the report tree on the left + the active report's heading |
 | `?mtab=settings` | **Settings** | same as Analytics | — | 6 sub-tabs |
 
@@ -114,7 +114,7 @@ Get started: install-server, install-hook, getting-started, connect-repository. 
 
 - `VITE_ENABLE_TOKEN_FLOW` is the only flag. The Token Flow tab + the Dashboard preview.
 - `AUTH_MODE`: `none` (permanently on the dev stand!), `password`, `password-confirm`, `azure-oauth`. Determined by `GET /api/v1/auth/config`; e2e already publishes it in `E2E_AUTH_MODE` (`helpers/auth-mode.ts`).
-- Team mode: `accessMode === 'restricted'` hides Analytics/Reports/Settings and other people's sessions (except for owner/admin/manager).
+- Team mode: `accessMode === 'restricted'` hides Analytics/Reports/Settings and other people's sessions (except for owner/manager; an ADLC trainer sees the sessions, not Analytics/Reports).
 
 ---
 

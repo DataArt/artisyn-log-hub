@@ -22,8 +22,9 @@ recomputed later.
 - **In a team, what others see depends on the team's access mode.**
   - **`transparent` team:** every member sees your sessions, including your prompts.
   - **`restricted` team:**
-    - the team owner and ADLC trainers see your sessions, including your prompts;
-    - managers see your sessions and their statistics, but your prompts are hidden from them;
+    - the team owner and managers see your sessions, including your prompts, and the secret
+      audit's per-person counts;
+    - ADLC trainers see your sessions, including your prompts;
     - all other members do not see your sessions at all.
 - **Administrators get no access to session data through their admin role.** The admin panel
   covers users, retention and system settings and shows only counts and totals (sessions,

@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="560" viewBox="0 0 900 560" font-family="Segoe UI, Arial, sans-serif">
+  <!-- dimmed page behind -->
+  <rect width="900" height="560" fill="#6b7280" opacity="0.35"/>
+
+  <!-- Dialog -->
+  <rect x="190" y="40" width="520" height="480" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+  <text x="690" y="66" font-size="16" fill="#6b7280" text-anchor="end">×</text>
+
+  <text x="214" y="78" font-size="18" font-weight="600" fill="#111827">Before you join Payments</text>
+  <rect x="438" y="62" width="78" height="22" rx="11" fill="#d97706"/>
+  <text x="477" y="77" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">Restricted</text>
+  <text x="214" y="104" font-size="13" fill="#6b7280">Your sessions stay visible to you at all times.</text>
+
+  <!-- bullets -->
+  <g font-size="13" fill="#111827">
+    <circle cx="222" cy="134" r="2.5" fill="#111827"/>
+    <text x="232" y="138">The team owner can read all of your sessions, including your</text>
+    <text x="232" y="156">prompts, and sees your secret-finding counts.</text>
+
+    <circle cx="222" cy="182" r="2.5" fill="#111827"/>
+    <text x="232" y="186"><tspan font-weight="600">Managers (co-owners)</tspan> can do everything the owner can: read</text>
+    <text x="232" y="204">all of your sessions and prompts, see analytics and your</text>
+    <text x="232" y="222">secret-finding counts, and export your sessions.</text>
+
+    <circle cx="222" cy="248" r="2.5" fill="#111827"/>
+    <text x="232" y="252"><tspan font-weight="600">ADLC trainers (session readers)</tspan> can read all of your sessions,</text>
+    <text x="232" y="270">including your prompts — now and for everything you have</text>
+    <text x="232" y="288">already written. They see no analytics and no secret findings.</text>
+
+    <circle cx="222" cy="314" r="2.5" fill="#111827"/>
+    <text x="232" y="318">No other team member sees your sessions at all.</text>
+
+    <circle cx="222" cy="344" r="2.5" fill="#111827"/>
+    <text x="232" y="348">Application administrators get no access through their admin</text>
+    <text x="232" y="366">role — only through a role they hold in this team.</text>
+  </g>
+
+  <!-- checkbox -->
+  <rect x="214" y="396" width="14" height="14" rx="2" fill="#ffffff" stroke="#6b7280"/>
+  <text x="238" y="408" font-size="13" fill="#111827">I have read and understood who can see my prompts in this team</text>
+
+  <!-- footer -->
+  <rect x="470" y="452" width="80" height="36" rx="6" fill="#ffffff" stroke="#d1d5db"/>
+  <text x="510" y="475" font-size="14" fill="#111827" text-anchor="middle">Cancel</text>
+  <rect x="560" y="452" width="130" height="36" rx="6" fill="#3b5bdb" opacity="0.5"/>
+  <text x="625" y="475" font-size="14" font-weight="600" fill="#ffffff" text-anchor="middle">Accept invitation</text>
+
+  <!-- annotation -->
+  <text x="450" y="545" font-size="11" fill="#ffffff" text-anchor="middle">Accept stays disabled until the box is ticked. Transparent-team disclosure is unchanged.</text>
+</svg>

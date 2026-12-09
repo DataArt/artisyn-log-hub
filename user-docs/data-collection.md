@@ -206,8 +206,8 @@ which ticket the session worked on or which development stages it covered.
 - **What attributes are:** up to 12 per team repository, each with a name, a value type (Text,
   Text list, Yes/No, Number), and a short instruction telling the AI what to extract. For
   example, a Jira ticket key, the development stages covered, or whether the user corrected the
-  agent. Attributes are configured by the team owner in Settings → Session Attribution; the
-  feature is off, with no attributes, until the team owner turns it on and adds them.
+  agent. Attributes are configured by the team owner or a manager in Settings → Session
+  Attribution; the feature is off, with no attributes, until one of them turns it on and adds them.
 - **When it runs:** after a turn, but only when the session has new prompts since its last
   evaluation — nothing is re-evaluated without new activity. After three failed attempts in a row
   the hook stops retrying that session until the attribute definitions change or an attempt

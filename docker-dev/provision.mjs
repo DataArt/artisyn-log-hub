@@ -20,6 +20,7 @@
 //
 // Env: SANDBOX_WORKTREE (container worktree path), SANDBOX_NAME, SANDBOX_HOST_EMAIL,
 // CLAUDE_CONFIG_DIR (the shared Claude profile).
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -100,21 +101,29 @@ function userSettingsPath() {
 // The per-OS-user shared-receiver state (DD-4 of
 // docs/tasks/todo/2026-10-30-otel-shared-receiver/impl-plan.md): `port.json` and `token` in the
 // container's own `~/.artisyn/otel/` (the container home is not mounted from the host). Returns
-// false when this branch has no shared receiver (no `user-state.ts`).
+// false when this branch has no shared receiver (no `user-state.ts`). Only the installer's path and
+// reader helpers are used: since hook 4.0.0 the installer has no writers of this state (the hook's
+// bootstrap writes it), so the two files are written here in the same formats
+// (`{version:1, port, allocatedAt}`; 64 lowercase hex chars, `wx`, no newline).
 async function writeSharedReceiverState(port, userState) {
   if (!userState) {
     log('this worktree\'s installer has no shared OTEL receiver (pre-2.30.0 branch); skipped ~/.artisyn/otel');
     return false;
   }
+  const portFile = userState.stateFilePath('port');
   const existing = userState.readPortFile();
   if (existing?.port !== port) {
-    userState.writePortFile(port);
-    log(`wrote ${userState.stateFilePath('port')} (port ${port})`);
+    writeJson(portFile, { version: 1, port, allocatedAt: new Date().toISOString() });
+    log(`wrote ${portFile} (port ${port})`);
   } else {
-    log(`${userState.stateFilePath('port')} already has port ${port}`);
+    log(`${portFile} already has port ${port}`);
   }
-  if (userState.readOrCreateToken() === null) {
-    log(`could not create or read ${userState.stateFilePath('token')} — the shared receiver will not start`);
+  const tokenFile = userState.stateFilePath('token');
+  try {
+    fs.writeFileSync(tokenFile, crypto.randomBytes(32).toString('hex'), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+    log(`created ${tokenFile}`);
+  } catch (e) {
+    if (e.code !== 'EEXIST') log(`could not create ${tokenFile} (${e.message}) — the shared receiver will not start`);
   }
   return true;
 }

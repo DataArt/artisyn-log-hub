@@ -64,8 +64,8 @@ interface JobStatusResponse {
  * handler calls `RepositoriesService.assertRepoOwnerOrTeamOwner()` first
  * — stricter than plain team membership, since export/import can
  * read/write every team member's sessions. `teamId` is threaded through every
- * route (query param on GETs, body field on POSTs) since the team-owner check
- * only activates when it's explicitly passed.
+ * route (query param on GETs, body field on POSTs) since the team owner-or-manager
+ * check only activates when it's explicitly passed.
  */
 @Controller('api/v1/repositories')
 @UseGuards(SessionAuthGuard)

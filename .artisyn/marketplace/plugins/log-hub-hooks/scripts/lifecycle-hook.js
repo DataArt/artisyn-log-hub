@@ -18,7 +18,7 @@ const {writeTelemetry} = require('./write-telemetry');
 const {hookLog} = require('./hook-log');
 const {announceOtelSession, isReceiverWanted, maybeReArmOtelSession} = require('./otel-register');
 const {deriveEditResultCounts} = require('./edit-result-counts');
-const {checkOtelEndpoints} = require('./otel-endpoint-check');
+const {checkOtelEndpoints, snapshotUserSettingsEnv} = require('./otel-endpoint-check');
 const {resolveClaudeVersion} = require('./otel-status');
 const {checkNodeVersion} = require('./node-version-check');
 
@@ -72,6 +72,37 @@ async function setupToolWrap(cwd, sessionId, config) {
     }
   } catch (err) {
     hookLog(HOOK_FILE, sessionId, 'error', `tool-wrap setup failed: ${err && err.message}`, cwd);
+  }
+}
+
+/**
+ * SessionStart (hook 4.0.0, FR-10): create every missing piece of the per-OS-user state
+ * (`~/.artisyn/otel/port.json`, `token`, this repo's `repos.json` entry, `bin/`, and — under the
+ * FR-10.5 conditions — the user-level OTEL keys) before the receiver is chosen, so a fresh home runs
+ * in shared mode in this very session. Time-budgeted and fail-soft: the bootstrap writes its own
+ * `warn` per failed step, and this wrapper turns even a broken module into "no bootstrap" (the
+ * session then resolves the receiver exactly as a 3.x hook would). Never throws.
+ * @param {string|null} cwd
+ * @param {string|null} sessionId
+ * @param {Record<string, *>} config
+ * @returns {Promise<{ settingsWritten: boolean, settingsLabel: string }|null>}
+ */
+async function runUserStateBootstrap(cwd, sessionId, config) {
+  try {
+    const {bootstrapUserState} = require('./user-state-bootstrap');
+    const {userSettingsLabel} = require('./user-otel-settings');
+    const r = await bootstrapUserState({cwd, mode: 'session', sessionId, config});
+    if (r.created.length > 0 || r.upgraded.length > 0) {
+      const parts = [];
+      if (r.created.length > 0) parts.push(`created ${r.created.join(', ')}`);
+      if (r.upgraded.length > 0) parts.push(`upgraded ${r.upgraded.join(', ')}`);
+      hookLog(HOOK_FILE, sessionId, 'result',
+        `user-state bootstrap: ${parts.join('; ')} (shared receiver port ${r.port === null ? 'none' : r.port})`, cwd);
+    }
+    return {...r, settingsLabel: userSettingsLabel(process.env)};
+  } catch (err) {
+    hookLog(HOOK_FILE, sessionId, 'error', `user-state bootstrap failed: ${err && err.message}`, cwd);
+    return null;
   }
 }
 
@@ -241,6 +272,23 @@ async function setupToolWrap(cwd, sessionId, config) {
     // (buildRegistrationPayload). A legacy-mode repo with `otelEnabled: false` starts no receiver.
     /** @type {string[]} SessionStart `systemMessage` parts (DD-16). */
     const sessionStartWarnings = [];
+
+    // Hook 4.0.0 ordering on SessionStart (FR-10):
+    //   1. snapshot the user settings `env` — what this session's Claude Code read at startup;
+    //   2. `bootstrapUserState` — creates the missing per-user state (runs whatever `otelEnabled`
+    //      says: the shared receiver is also the upload runner);
+    //   3./4. `resolveOtelPort` → `buildReceiverLaunch` (inside `isReceiverWanted` and
+    //      `announceOtelSession` below) now find `port.json`, so shared mode applies this session;
+    //   5. `checkOtelEndpoints` judges by the snapshot of step 1: OTEL keys the bootstrap has just
+    //      written only take effect from the next Claude Code session, and the check says so.
+    // The other callers of `resolveOtelPort` (send-logs-hook, the re-arm) only read the state.
+    let userEnvSnapshot;
+    let bootstrap = null;
+    if (eventName === 'SessionStart') {
+      userEnvSnapshot = snapshotUserSettingsEnv(process.env);
+      bootstrap = await runUserStateBootstrap(cwd, sessionId, config);
+    }
+
     if (eventName === 'SessionStart' && isReceiverWanted(config, cwd, sessionId)) {
       // DD-13 / FR-E1: which Claude Code runs this session decides whether project-scope telemetry
       // keys count (2.1.282 cutoff). Transcript tail first, then the user-level cache, then at most
@@ -269,7 +317,13 @@ async function setupToolWrap(cwd, sessionId, config) {
       if (config.otelEnabled) {
         const receiver = announced || resolveOtelPort(config, process.env, cwd, {sessionId, warn: false});
         const warning = checkOtelEndpoints(receiver.port, cwd, sessionId,
-          {otelTraces: config.otelTraces, claudeVersion, mode: receiver.mode});
+          {
+            otelTraces: config.otelTraces,
+            claudeVersion,
+            mode: receiver.mode,
+            userEnv: userEnvSnapshot,
+            keysPending: bootstrap && bootstrap.settingsWritten ? bootstrap.settingsLabel : null,
+          });
         if (warning) sessionStartWarnings.push(warning);
       }
     } else if (eventName !== 'SessionStart') {

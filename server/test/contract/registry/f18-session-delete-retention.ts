@@ -289,6 +289,21 @@ export const f18SessionDeleteRetention: ContractFamily = {
       sameExpectedAs: 'F18-retention',
     },
     {
+      // 2026-12-09: a team manager (a co-owner) sees it like the owner.
+      id: 'F18-retention-team-manager',
+      route: 'GET /api/v1/admin/retention',
+      actor: 'manager',
+      expect: { status: 200 },
+      sameExpectedAs: 'F18-retention',
+    },
+    {
+      // An ADLC trainer without the manager flag does not.
+      id: 'F18-retention-trainer',
+      route: 'GET /api/v1/admin/retention',
+      actor: 'trainer',
+      expect: { status: 403 },
+    },
+    {
       id: 'F18-retention-member',
       route: 'GET /api/v1/admin/retention',
       actor: 'member',

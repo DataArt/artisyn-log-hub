@@ -70,6 +70,7 @@ const COOKIE_ACTORS: Partial<Record<Actor, string>> = {
   author: WORLD_V1.users.author.email,
   manager: WORLD_V1.users.manager.email,
   trainer: WORLD_V1.users.trainer.email,
+  comanager: WORLD_V1.users.comanager.email,
 };
 
 const KEY_ACTORS: Partial<Record<Actor, string>> = {

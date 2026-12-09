@@ -1,5 +1,9 @@
 import { forwardRef, Module } from '@nestjs/common';
 import { TeamAccessGuard } from '../common/guards/team-access.guard';
+import {
+  TeamManagerGuard,
+  TeamManagerOrNotFoundGuard,
+} from '../common/guards/team-manager.guard';
 import { TeamOwnerGuard } from '../common/guards/team-owner.guard';
 import { LogsModule } from '../logs/logs.module';
 import { UsersModule } from '../users/users.module';
@@ -16,6 +20,8 @@ import { TeamRepoRecomputeService } from './team-repo-recompute.service';
     TeamRepoRecomputeService,
     TeamAccessGuard,
     TeamOwnerGuard,
+    TeamManagerGuard,
+    TeamManagerOrNotFoundGuard,
   ],
   exports: [TeamsService],
 })

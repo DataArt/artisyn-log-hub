@@ -1,4 +1,4 @@
-// FR-9b visibility rows V1–V8, scripted Playwright in one fresh context per
+// FR-9b visibility rows V1–V9, scripted Playwright in one fresh context per
 // viewer. Personal-view rows are judged only by the left-nav "My Repos" list; team rows expand the
 // team in the nav, open the linked repo, look for the session in the team-scoped session list and
 // open it on `tab=logs`. V8 (admin) also opens another user's session URL directly (the first of
@@ -37,7 +37,7 @@ const EMPTY_LIST_TEXT = 'No sessions found for this repository';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * The V1–V8 matrix. `team`/`repo` only for team views; `see` / `notSee` list repos (personal
+ * The V1–V9 matrix. `team`/`repo` only for team views; `see` / `notSee` list repos (personal
  * views) or scenario ids (team views) that must or must not appear; `prompts` are the scenario ids
  * whose prompt must be visible. `directSession` (V8) is the scenario whose session URL the viewer
  * opens directly and must be refused (Design Decision 15).
@@ -58,6 +58,9 @@ export const VISIBILITY_ROWS = Object.freeze([
     notSee: [...Object.keys(REPOS), LEGACY_REPO],
     directSession: DIRECT_SESSION_CANDIDATES,
   },
+  // The restricted team's manager (U3) is a co-owner since 2026-12-09: the owner's sessions with
+  // their prompts (a manager saw them masked before).
+  { id: 'V9', viewer: 'U3', view: 'team', team: 'T-restricted', repo: 'node-service', see: ['S1', 'S2'], notSee: [], prompts: ['S1', 'S2'] },
 ].map((r) => Object.freeze(r)));
 
 /** Personal rows that carry the AC FR-7 "each repo visible to its owner" half. */
@@ -464,7 +467,7 @@ function sessionNotes(row, sessionIndex) {
 }
 
 /**
- * Evaluates V1–V8. `browser` is a launched chromium; `state` is the run state (users with
+ * Evaluates V1–V9. `browser` is a launched chromium; `state` is the run state (users with
  * passwords, repos, teams with ids); `sessions` are the scenario results (each with `id`,
  * `status`, `attempts[]` and `expected`).
  * opts (optional): { visibilityDir, baseURL, log }

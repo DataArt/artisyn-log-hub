@@ -14,6 +14,10 @@ import {
 import type { Request } from 'express';
 import { SessionAuthGuard } from '../auth/guards/session-auth.guard';
 import { TeamAccessGuard } from '../common/guards/team-access.guard';
+import {
+  TeamManagerGuard,
+  TeamManagerOrNotFoundGuard,
+} from '../common/guards/team-manager.guard';
 import { TeamOwnerGuard } from '../common/guards/team-owner.guard';
 import { AcknowledgeDisclosureDto } from './dto/acknowledge-disclosure.dto';
 import { AddRepoDto } from './dto/add-repo.dto';
@@ -63,7 +67,7 @@ export class TeamsController {
   }
 
   @Patch(':teamId')
-  @UseGuards(TeamOwnerGuard)
+  @UseGuards(TeamManagerGuard)
   updateTeam(
     @Param('teamId', ParseIntPipe) teamId: number,
     @Body() dto: UpdateTeamDto,
@@ -89,27 +93,36 @@ export class TeamsController {
   }
 
   @Patch(':teamId/members/:userId')
-  @UseGuards(TeamOwnerGuard)
+  @UseGuards(TeamManagerGuard)
   updateMember(
+    @Req() req: Request,
     @Param('teamId', ParseIntPipe) teamId: number,
     @Param('userId', ParseIntPipe) userId: number,
     @Body() dto: UpdateMemberDto,
   ) {
-    return this.teamsService.updateMember(teamId, userId, {
-      canInvite: dto.canInvite,
-      isManager: dto.isManager,
-      isAdlcTrainer: dto.isAdlcTrainer,
-    });
+    const user = req.user as AuthUser;
+    return this.teamsService.updateMember(
+      teamId,
+      userId,
+      {
+        canInvite: dto.canInvite,
+        isManager: dto.isManager,
+        isAdlcTrainer: dto.isAdlcTrainer,
+      },
+      user.id,
+    );
   }
 
   @Delete(':teamId/members/:userId')
   @HttpCode(204)
-  @UseGuards(TeamOwnerGuard)
+  @UseGuards(TeamManagerGuard)
   async removeMember(
+    @Req() req: Request,
     @Param('teamId', ParseIntPipe) teamId: number,
     @Param('userId', ParseIntPipe) userId: number,
   ) {
-    await this.teamsService.removeMember(teamId, userId);
+    const user = req.user as AuthUser;
+    await this.teamsService.removeMember(teamId, userId, user.id);
   }
 
   @Post(':teamId/acknowledge-disclosure')
@@ -157,7 +170,7 @@ export class TeamsController {
 
   @Post(':teamId/repositories')
   @HttpCode(201)
-  @UseGuards(TeamOwnerGuard)
+  @UseGuards(TeamManagerGuard)
   addTeamRepository(
     @Req() req: Request,
     @Param('teamId', ParseIntPipe) teamId: number,
@@ -169,7 +182,7 @@ export class TeamsController {
 
   @Delete(':teamId/repositories/:repoId/link')
   @HttpCode(204)
-  @UseGuards(TeamOwnerGuard)
+  @UseGuards(TeamManagerGuard)
   async unlinkTeamRepository(
     @Param('teamId', ParseIntPipe) teamId: number,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -179,12 +192,23 @@ export class TeamsController {
 
   @Delete(':teamId/repositories/:repoId')
   @HttpCode(204)
-  @UseGuards(TeamOwnerGuard)
+  @UseGuards(TeamManagerGuard)
   async removeTeamRepository(
     @Param('teamId', ParseIntPipe) teamId: number,
     @Param('repoId', ParseIntPipe) repoId: number,
   ) {
     await this.teamsService.removeTeamRepository(teamId, repoId);
+  }
+
+  /**
+   * The team's pending invitations, whoever sent them — the Invitations tab of the owner and
+   * the managers. Same item shape as `GET /invitations`. Any other member gets the same 404 as
+   * an outsider.
+   */
+  @Get(':teamId/invitations')
+  @UseGuards(TeamManagerOrNotFoundGuard)
+  listTeamInvitations(@Param('teamId', ParseIntPipe) teamId: number) {
+    return this.teamsService.listTeamInvitations(teamId);
   }
 
   @Post(':teamId/invitations')

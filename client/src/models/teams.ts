@@ -11,8 +11,8 @@ import type {
  *
  * - `transparent` — every member reads every other member's sessions and
  *   prompts (the old `allowMemberSessionVisibility = true`).
- * - `restricted` — the default; only the owner, an ADLC trainer (prompts
- *   included) and a manager (prompts excluded) reach beyond their own sessions.
+ * - `restricted` — the default; only the owner, a manager (co-owner) and an
+ *   ADLC trainer reach beyond their own sessions, prompts included.
  */
 export type TeamAccessMode = 'transparent' | 'restricted';
 
@@ -38,7 +38,7 @@ export interface TeamMember {
   isAdlcTrainer: boolean;
   /**
    * When this member acknowledged the access-mode disclosure. Returned
-   * verbatim only to the team owner; `null` for every other
+   * verbatim only to the team owner and managers; `null` for every other
    * caller, so a null here is "unknown" as often as it is
    * "not yet acknowledged".
    */

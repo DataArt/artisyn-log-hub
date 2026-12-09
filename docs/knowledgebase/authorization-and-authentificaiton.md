@@ -1,10 +1,10 @@
 ---
 type: "Overview"
 title: "Authorization and Authentication"
-description: "The six configurable auth modes (incl. strict-managed admin-provisioned accounts and cognito-oauth AWS Cognito OIDC sign-in), their env vars, per-mode route gating, the auth security hardening (TRUST_PROXY, brute-force login delay, self-service password change and account deletion), how Mode 1's localhost gate works inside a container, the per-team access modes that decide whose sessions and prompts a caller may read, and the 2026-12-04 public-deploy hardening: Cognito provider policy and subject binding, session cookie name, user disable / admin rename rules, API-key format 2 and failed-key throttle, logged security events, team reads limited to current members' repository rows and 404-for-not-yours."
+description: "The six configurable auth modes (incl. strict-managed admin-provisioned accounts and cognito-oauth AWS Cognito OIDC sign-in), their env vars, per-mode route gating, the auth security hardening (TRUST_PROXY, brute-force login delay, self-service password change and account deletion), how Mode 1's localhost gate works inside a container, the per-team access modes and the four team roles (owner, manager as co-owner, ADLC trainer as session reader, member) that decide whose sessions and prompts a caller may read and who manages the team, and the 2026-12-04 public-deploy hardening: Cognito provider policy and subject binding, session cookie name, user disable / admin rename rules, API-key format 2 and failed-key throttle, logged security events, team reads limited to current members' repository rows and 404-for-not-yours."
 tags:
   - auth
-generated: { by: "claude-code", at: "2026-12-05T02:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-09T12:00:00+04:00" }
 ---
 
 # Authorization and Authentication
@@ -610,21 +610,55 @@ a team access mode is a *per-team data-sharing contract*, and neither overrides 
 Each team carries `teams.access_mode` (`transparent` \| `restricted`, Postgres enum `team_access_mode`,
 default `restricted` on every creation path). It replaced the old two-state
 `teams.allow_member_session_visibility` boolean in migration `0063`. On top of it, `team_members`
-carries two independent, stacking role flags granted by the team owner: `is_manager` and
-`is_adlc_trainer`.
+carries two independent, stacking role flags granted by the team owner or a manager: `is_manager`
+and `is_adlc_trainer`. That gives four roles: **owner**, **manager** (the co-owner), **ADLC trainer**
+(the session reader) and **member**.
 
-**Role flags are evaluated only while the mode is `restricted`.** In a `transparent` team every member
-resolves to full team-wide visibility with prompts — bit-identical to the old flag being on — so no
-role grant can change what a transparent team exposes.
+**Data-visibility flags are evaluated only while the mode is `restricted`.** In a `transparent` team
+every member resolves to full team-wide visibility with prompts — bit-identical to the old flag being
+on — so no role grant can change what a transparent team exposes. **Management rights depend only on
+`is_manager`** and apply in both modes (see "Manager is a co-owner" below).
 
-| caller, in a `restricted` team | sees whose sessions | prompt text | analytics & reports |
-|---|---|---|---|
-| team owner | every acknowledged member | yes | yes |
-| ADLC trainer **+** manager | every acknowledged member | yes | yes |
-| ADLC trainer only | every acknowledged member | yes | **no** (403) |
-| manager only | every acknowledged member | **no** (masked to `null`) | yes |
-| plain member | own sessions only | own only | **no** (403) |
-| non-member reaching in with a `?teamId` | nothing — 404, as for an unknown team or repo (FR-6) | — | — |
+| caller, in a `restricted` team | sees whose sessions | prompts / raw logs | analytics & reports | manage the team |
+|---|---|---|---|---|
+| team owner | every acknowledged member | yes | yes | yes |
+| manager (co-owner), with or without the trainer flag | every acknowledged member | yes | yes | yes, except acting on the owner |
+| ADLC trainer only (session reader) | every acknowledged member | yes | **no** (403) | no |
+| plain member | own sessions only | own only | **no** (403) | no |
+| non-member reaching in with a `?teamId` | nothing — 404, as for an unknown team or repo (FR-6) | — | — | — |
+
+Before 2026-12-09 a "manager only" row resolved to `team-no-prompts` (sessions and analytics, prompts
+masked to `null`) and could not manage the team. That state is gone: no migration was needed, an
+existing `is_manager` row simply gets the owner's scope and rights when the new server starts.
+
+### Manager is a co-owner
+
+One server predicate, `RepositoriesService.isTeamOwnerOrManager(teamId, userId)`, and one guard built
+on it, `TeamManagerGuard` (`common/guards/team-manager.guard.ts`), replace the former owner-only
+checks. A manager can do everything the owner can:
+
+- invite (as can a member with `canInvite`), cancel any pending invitation of the team, toggle
+  `canInvite`, and list the team's pending invitations (`GET /teams/:teamId/invitations`);
+- add and remove members and grant / revoke the manager and trainer flags, other managers included;
+- add, unlink and remove team repositories; rename the team and change its access mode;
+- edit team secret patterns, team budgets, retention (`AdminOrTeamOwnerGuard` admits an owner or
+  manager of any team), the team repository config (`canEditTeamConfig` / `saveTeamConfig`), the team
+  tool-monitor config and `POST :repoId/recompute-all-sessions`;
+- export (`GET :repoId/sessions/export-scope`, `POST :repoId/export`) the same session set as the
+  owner, and import into the team they co-manage (`resolveOrCreateImportTeam` matches a team where
+  the caller is owner or manager);
+- see members' disclosure dates (`getMembers()` returns `disclosureAcknowledgedAt` to owner and
+  managers) and the secret audit's per-person table.
+
+**Owner-exclusive actions.** Only the owner may delete the team (`DELETE /teams/:teamId`) or transfer
+ownership (`POST /teams/:teamId/transfer`); both stay on `TeamOwnerGuard` (a manager gets 403). The
+member routes pass the caller to `TeamsService.updateMember` / `removeMember`: a manager who targets
+the owner's row (remove, demote, change flags) gets 403, and the owner removing their own row through
+`DELETE /teams/:teamId/members/:ownerId` gets 400 "Owner cannot leave the team. Transfer ownership
+first.", as `leaveTeam` does.
+
+`harness-viewer-projection.ts`'s `isOwner` is **not** a team-owner check: it means the session owner
+(FR-23), so personal harness bodies stay hidden from the team owner and managers alike.
 
 In a `transparent` team every caller sees every member with prompts and full analytics — raw session
 logs (`GET :repoId/sessions/:sessionId/logs?teamId=`) and the Raw Logs tab included; the
@@ -639,8 +673,8 @@ access-mode gate** note documents how each route consumes it.
 
 A member is only visible team-wide once `team_members.disclosure_acknowledged_at` is set — they must
 have been shown, and ticked, the modal spelling out who can read their prompts. Until then their
-sessions are invisible **even to the team owner and to ADLC trainers**, and they are excluded from the
-two owner-only export surfaces (`GET :repoId/sessions/export-scope` and the `POST :repoId/export` ZIP).
+sessions are invisible **even to the team owner, managers and ADLC trainers**, and they are excluded
+from the two owner-or-manager export surfaces (`GET :repoId/sessions/export-scope` and the `POST :repoId/export` ZIP).
 Accepting an invitation is itself an acknowledgement; the two membership paths with no Accept step
 (the `force: true` invite branch and `addMemberIfRealUser()` during an import) leave it `NULL` and are
 drained at login via `GET /api/v1/teams/pending-disclosures` +
@@ -666,12 +700,14 @@ can read. No access check special-cases `user.role === 'admin'`:
   `repositories` row owner, whatever their role, even when a team links the same repo URL.
 - **Team route (`teamId`)** — team membership plus the team policy (`resolveTeamScope()`), nothing
   else. `TeamAccessGuard` is membership-only; the former `TeamOwnerOrAdminGuard` was deleted and its
-  routes (remove member, unlink / remove team repo) use `TeamOwnerGuard`.
-- `assertRepoOwnerOrTeamOwner()` (export/import), the session-logs route, `sessions/export-scope` and
-  `recompute-all-sessions` have no admin clause; `DELETE /api/v1/sessions/:sessionId` is owner-only.
+  routes (remove member, unlink / remove team repo) use `TeamManagerGuard` (owner or manager).
+- `assertRepoOwnerOrTeamOwner()` (export/import; admits the repo owner or an owner or manager of a
+  team linking the repo), the session-logs route, `sessions/export-scope` and
+  `recompute-all-sessions` have no admin clause; `DELETE /api/v1/sessions/:sessionId` is
+  session-owner-only.
 - `GET /api/v1/teams` returns only the caller's own teams, admins included; `getMembers()` returns
-  `disclosureAcknowledgedAt` to the team owner only; invitations are owner (or `canInvite` member)
-  only.
+  `disclosureAcknowledgedAt` to the team owner and managers only; invitations are owner, manager (or
+  `canInvite` member) only.
 - An admin who is a team member gets exactly the rights of their team role.
 
 What the admin keeps: the admin panel (aggregates only — counts, tokens, cost), retention routes under
@@ -685,25 +721,27 @@ data stays outside them: `GET /admin/upload-queue/:id/file` still returns the st
 server / error logs are not scrubbed. The Data Collection Notice discloses both, and that anyone with
 direct database access can read everything.
 
-For a raw conversation this means: the session's uploader, a team owner or ADLC trainer for an
-acknowledged member's session, and every member of a `transparent` team can read it; a `manager`
-cannot (they resolve to "team, no prompts").
+For a raw conversation this means: the session's uploader, a team owner, manager or ADLC trainer for
+an acknowledged member's session, and every member of a `transparent` team can read it; a plain
+member of a `restricted` team cannot.
 
 ## Team visibility and restricted access
 
 The access-mode table above is enforced by one resolved object and three query-side rules. Every
 team-scoped read path goes through them; none re-derives visibility on its own.
 
-### The three-state scope
+### The two-state scope
 
 `RepositoriesService.resolveTeamScope(user, teamId)` (`server/src/logs/repositories.service.ts`)
-returns a `TeamScope` (`server/src/logs/team-scope.ts`) whose `visibility` is one of three states:
+returns a `TeamScope` (`server/src/logs/team-scope.ts`) whose `visibility` is one of two states:
 
 | `visibility` | who resolves to it | `visibleUserIds` | `analyticsAllowed` |
 |---|---|---|---|
 | `own-only` | plain member in a `restricted` team (a non-member resolves here too, but every team route refuses it with 404 before data is read); every caller in the personal (no `teamId`) view | `[caller]` | `false` in a team, `true` in the personal view |
-| `team-no-prompts` | `manager` (without the trainer flag) in a `restricted` team | acknowledged members + caller | `true` |
-| `team-with-prompts` | team owner or ADLC trainer in a `restricted` team; everyone in a `transparent` team | acknowledged members + caller (`restricted`); `null` (`transparent`) | owner/manager: `true`; trainer only: `false`; `transparent`: `true` |
+| `team-with-prompts` | team owner, manager or ADLC trainer in a `restricted` team; everyone in a `transparent` team | acknowledged members + caller (`restricted`); `null` (`transparent`) | owner/manager: `true`; trainer only: `false`; `transparent`: `true` |
+
+The former third state, `team-no-prompts` (manager without the trainer flag), was removed on
+2026-12-09: a manager now resolves to the owner's scope.
 
 - `visibleUserIds: null` means "emit no user predicate at all", so a `transparent` team runs the same
   SQL as an unrestricted query.
@@ -711,8 +749,8 @@ returns a `TeamScope` (`server/src/logs/team-scope.ts`) whose `visibility` is on
   sessions, acknowledged or not.
 - A missing team row resolves to the restrictive default instead of throwing; authorization itself is
   `assertRepoAccess()` / `TeamAccessGuard`'s job, not the resolver's.
-- The two owner-only export surfaces use `resolveExportVisibleUserIds(teamId)` instead, which is
-  caller-independent (the routes' own `assertRepoOwnerOrTeamOwner()` / team-owner gate already
+- The two owner-or-manager export surfaces use `resolveExportVisibleUserIds(teamId)` instead, which
+  is caller-independent (the routes' own `assertRepoOwnerOrTeamOwner()` / owner-or-manager gate already
   restricts the caller) but still applies the disclosure gate: acknowledged members plus the team owner, or `null` for a `transparent` team.
 
 ### Repository matching by URL in team context
@@ -733,17 +771,17 @@ gate is the whole rule.
 
 ### Prompt masking and single-session reads
 
-- **Masking happens in the projection, never in a SQL `WHERE`.** `maskFirstPrompt()` nulls
-  `first_prompt` on rows the caller does not own when the scope is `team-no-prompts`. A row whose owner
-  cannot be determined is masked rather than leaked. `first_prompt IS NOT NULL` is the root-session
-  discriminator in many queries, so filtering on it would delete whole sessions from a manager's lists
-  instead of hiding their text.
+- **Masking happens in the projection, never in a SQL `WHERE`.** `first_prompt IS NOT NULL` is the
+  root-session discriminator in many queries, so any per-row hiding of prompt text belongs in the
+  projection, never in a filter that would delete whole sessions from a list. Since the
+  `team-no-prompts` state was removed (2026-12-09) no team scope masks `first_prompt` any more; the
+  remaining read projections (e.g. FR-23 harness bodies below) follow the same rule.
 - **List and aggregate routes filter rows; single-session routes 404.** "You see only your own
   sessions" is a filtered list, but a request that names one session has no filtered form.
   `assertSessionVisible(user, scope, sessionRowId)` answers 404 `Session not found` (FR-6; it was a
   403) unless, in a team view, the session tree is linked to one of the team's current-member rows
   **and** the session's uploader is the caller or is in `visibleUserIds`.
-  That also stops an owner or trainer from opening a session of a member who has not acknowledged the
+  That also stops an owner, manager or trainer from opening a session of a member who has not acknowledged the
   disclosure.
 - **Raw session logs stay owner-only outside the team grants.** The Raw Logs tab and
   `GET .../sessions/:sessionId/logs` answer 404 to everyone except the session's owner and the

@@ -30,6 +30,7 @@ export type Actor =
   | 'author'
   | 'manager'
   | 'trainer'
+  | 'comanager'
   | 'ownerKey'
   | 'memberKey'
   | 'authorKey'

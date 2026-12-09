@@ -155,8 +155,9 @@ export function testSecretPattern(body: unknown): TeamPatternTestResponse {
 }
 
 /**
- * Team routes of the secret audit (KB `secret-audit.md` › API): member aggregates of a
- * `transparent` team (the owner also per person) and the team's secret patterns.
+ * Team routes of the secret audit (KB `secret-audit.md` › API): aggregates (members of a
+ * `transparent` team; the owner and managers in both modes, also per person) and the team's
+ * secret patterns.
  * Membership / ownership is checked by `TeamAccessGuard` / `SecretPatternOwnerGuard`.
  */
 @Injectable()
@@ -168,14 +169,16 @@ export class SecretTeamService {
 
   /**
    * Aggregates over the current members' findings in the team's repositories: per rule and
-   * source, and per person for the team owner. 404 unless the team is `transparent`.
+   * source, and per person. `canSeeTeam` is the owner or a manager (the co-owners,
+   * 2026-12-09): they get both, in either access mode. Any other member gets the aggregates
+   * of a `transparent` team only, and 404 in a `restricted` one.
    */
   async aggregates(
     teamId: number,
     accessMode: string,
-    isOwner: boolean,
+    canSeeTeam: boolean,
   ): Promise<TeamSecretAggregatesResponse> {
-    if (accessMode !== 'transparent') {
+    if (accessMode !== 'transparent' && !canSeeTeam) {
       throw new NotFoundException('Team not found');
     }
     const findingsCte = sql`WITH RECURSIVE ${teamTreeCte(
@@ -216,7 +219,7 @@ export class SecretTeamService {
         people: Number(r.people),
       })),
     };
-    if (!isOwner) return out;
+    if (!canSeeTeam) return out;
     const people = (
       await this.db.execute(sql`
         ${findingsCte}

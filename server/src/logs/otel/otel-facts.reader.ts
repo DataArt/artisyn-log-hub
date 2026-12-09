@@ -9,9 +9,9 @@
  * answers `cursor = v1.S`. An unknown cursor version, or a value above S, gets a full snapshot.
  * `since = S` takes the empty-delta fast path.
  *
- * **Masking (DD-22).** A `team-no-prompts` caller (a manager in a restricted team) viewing
- * another member's session gets no span `attributes` (`attributesMasked: true`) and a masked
- * `firstPrompt` in the repository sessions table.
+ * **No masking (formerly DD-22).** Since 2026-12-09 a manager in a restricted team is a co-owner
+ * and sees prompts, so no caller gets masked span `attributes` or a masked `firstPrompt`;
+ * `status.attributesMasked` stays on the wire, always `false`, for older clients.
  */
 import { Inject, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
@@ -19,7 +19,7 @@ import { compareVersions, maxVersion } from '../../common/semver';
 import { DRIZZLE } from '../../database/database.constants';
 import type { DrizzleDb } from '../../database/database.module';
 import { costExcludesUtilityCallsSql } from '../otel-cost.sql';
-import { maskFirstPrompt, type TeamScope } from '../team-scope';
+import type { TeamScope } from '../team-scope';
 import { pickOtelInterval } from './otel-classify';
 import {
   countUnconfirmed,
@@ -374,7 +374,6 @@ export function computeOtelLiveness(
 export function buildOtelSessionStatus(
   state: OtelStateRow | null,
   unconfirmed: { calls: number; spans: number },
-  attributesMasked: boolean,
   now: Date,
   report: OtelStatusReport = NO_OTEL_STATUS_REPORT,
 ): OtelSessionStatus {
@@ -387,7 +386,7 @@ export function buildOtelSessionStatus(
       slowUpdates: false,
       slowReason: null,
       otelHookVersion: null,
-      attributesMasked,
+      attributesMasked: false,
       realtime: {
         active: false,
         unconfirmedCalls: 0,
@@ -419,7 +418,7 @@ export function buildOtelSessionStatus(
     slowUpdates,
     slowReason,
     otelHookVersion: state.otelHookVersion,
-    attributesMasked,
+    attributesMasked: false,
     realtime: {
       active: isRecent(rtLastAt, now, OTEL_SESSION_ENDED_MS),
       unconfirmedCalls: unconfirmed.calls,
@@ -430,20 +429,6 @@ export function buildOtelSessionStatus(
       gap: state.rtGapAt !== null,
     },
   };
-}
-
-/**
- * Whether span attributes are masked for the caller (DD-22) — the `maskFirstPrompt` rule: a
- * `team-no-prompts` caller viewing a session they do not own (an unknown owner is masked).
- */
-export function masksOtelAttributes(
-  teamScope: TeamScope,
-  requesterUserId: number,
-  ownerId: number | null,
-): boolean {
-  return (
-    teamScope.visibility === 'team-no-prompts' && ownerId !== requesterUserId
-  );
 }
 
 /** The team KPIs (DD-29): the repository KPIs plus per active person and repository counts. */
@@ -537,7 +522,7 @@ export class OtelFactsReader {
   async getRepoOtelFacts(
     input: RepoOtelFactsInput,
   ): Promise<RepoOtelFactsResponse> {
-    const { scope, query, requesterUserId } = input;
+    const { scope, query } = input;
     const now = input.now ?? new Date();
     const interval: OtelInterval =
       query.interval === 'auto'
@@ -636,12 +621,7 @@ export class OtelFactsReader {
       sessions: sessions.map((s) => ({
         sessionId: s.sessionId,
         startedAt: toIso(s.startedAt) ?? '',
-        firstPrompt: maskFirstPrompt(
-          scope.teamScope,
-          requesterUserId,
-          s.ownerId,
-          s.firstPrompt,
-        ),
+        firstPrompt: s.firstPrompt,
         userEmail: s.userEmail,
         ccVersion: maxVersion(s.ccVersions),
         calls: s.calls,
@@ -823,18 +803,13 @@ export class OtelFactsReader {
    * never 404.
    */
   async getSessionOtel(input: SessionOtelInput): Promise<SessionOtelResponse> {
-    const { scope, query, requesterUserId } = input;
+    const { scope, query } = input;
     const now = input.now ?? new Date();
 
     const root = await resolveOtelRoot(this.db, input.sessionId);
-    if (root === null) return this.emptySession(query, false);
+    if (root === null) return this.emptySession(query);
     const owner = await loadScopedRootOwner(this.db, scope, root.rootSessionId);
-    if (!owner.inScope) return this.emptySession(query, false);
-    const attributesMasked = masksOtelAttributes(
-      scope.teamScope,
-      requesterUserId,
-      owner.ownerId,
-    );
+    if (!owner.inScope) return this.emptySession(query);
 
     return this.db.transaction(
       async (tx) => {
@@ -849,7 +824,7 @@ export class OtelFactsReader {
           costExcludesUtilityCalls: statusRow.costExcludesUtilityCalls,
         };
         if (state === null) {
-          return this.emptySession(query, attributesMasked, report);
+          return this.emptySession(query, report);
         }
 
         const parsed = parseOtelCursor(query.since);
@@ -858,16 +833,10 @@ export class OtelFactsReader {
           state.rtLastAt === null
             ? { calls: 0, spans: 0 }
             : await countUnconfirmed(tx, root.rootId);
-        const status = buildOtelSessionStatus(
-          state,
-          unconfirmed,
-          attributesMasked,
-          now,
-          report,
-        );
+        const status = buildOtelSessionStatus(state, unconfirmed, now, report);
         const interval = await this.sessionInterval(tx, root.rootId, query);
         const cursor = formatOtelCursor(state.seq);
-        const plan = toSessionPlan(state, attributesMasked);
+        const plan = toSessionPlan(state);
 
         // Empty-delta fast path: nothing changed since the client's cursor.
         if (since !== null && since === state.seq) {
@@ -900,7 +869,7 @@ export class OtelFactsReader {
                   keySql,
                 ),
             loadSessionCalls(tx, root.rootId, since),
-            loadSessionSpans(tx, root.rootId, since, !attributesMasked),
+            loadSessionSpans(tx, root.rootId, since, true),
             loadKpiSums(tx, source, query.tz),
             loadQuerySourceRows(tx, source),
           ]);
@@ -948,7 +917,7 @@ export class OtelFactsReader {
               hidden:
                 s.callStructure === null ? null : s.callStructure === 'hidden',
               confirmed: (s.sourceMask & OTEL_SOURCE_CHUNK_BIT) !== 0,
-              attributes: attributesMasked ? null : s.attributes,
+              attributes: s.attributes,
               changeKind: s.changeKind,
             }),
           ),
@@ -977,7 +946,6 @@ export class OtelFactsReader {
   /** No OTEL data, or a session outside the caller's scope. */
   private emptySession(
     query: SessionOtelQuery,
-    attributesMasked: boolean,
     report: OtelStatusReport = NO_OTEL_STATUS_REPORT,
   ): SessionOtelResponse {
     return {
@@ -987,7 +955,6 @@ export class OtelFactsReader {
       status: buildOtelSessionStatus(
         null,
         { calls: 0, spans: 0 },
-        attributesMasked,
         new Date(),
         report,
       ),
@@ -1003,12 +970,9 @@ export class OtelFactsReader {
 
 /**
  * The session's reported account (2026-11-03 otel-cost-attribution, DD-10): null when none of
- * the four values was reported; `customBaseUrl` is masked like span attributes.
+ * the four values was reported.
  */
-function toSessionPlan(
-  state: OtelStateRow,
-  attributesMasked: boolean,
-): OtelSessionPlan | null {
+function toSessionPlan(state: OtelStateRow): OtelSessionPlan | null {
   if (
     state.plan === null &&
     state.seatType === null &&
@@ -1021,6 +985,6 @@ function toSessionPlan(
     plan: state.plan,
     seatType: state.seatType,
     provider: state.provider,
-    customBaseUrl: attributesMasked ? null : state.customBaseUrl,
+    customBaseUrl: state.customBaseUrl,
   };
 }

@@ -413,10 +413,14 @@ maintainers or any other third party. A diagram of every port and outbound call 
   directly). Keep the number of admins small; the last admin cannot be deleted.
 - **Ownership**: repositories and sessions are visible to their owner only, unless shared
   through a team.
+- **Team roles**: owner, manager (co-owner: everything the owner can do except removing,
+  demoting or replacing the owner, transferring ownership or deleting the team), ADLC trainer
+  (reads members' sessions and prompts, no analytics, no management) and member. Details:
+  [Team roles and access modes](team-roles.md).
 - **Team access modes**:
-  - `restricted` (default) — members see only their own sessions; the owner and ADLC trainers
-    see members' sessions with prompts; managers see members' sessions and analytics without
-    prompt text.
+  - `restricted` (default) — members see only their own sessions; the owner and managers see
+    members' sessions with prompts and analytics; ADLC trainers see members' sessions with
+    prompts, without analytics.
   - `transparent` — every member sees every member's sessions and prompts. A team cannot be
     switched to `transparent` once it has members other than the owner.
 - A member becomes visible to the team only after acknowledging a disclosure that explains who
@@ -424,7 +428,7 @@ maintainers or any other third party. A diagram of every port and outbound call 
 - **A team sees only its members' own data.**
   - A team repository shows only sessions uploaded by **current** members of the team. When a
     member leaves or is removed, the team stops seeing their sessions.
-  - A team owner can link a repository URL only when a current member has uploaded data for it.
+  - A team owner or manager can link a repository URL only when a current member has uploaded data for it.
   - **Unlink** removes only the team's link (and the team's own settings and budgets for it).
     It never deletes anybody's repositories or sessions.
 - **"Not yours" looks like "does not exist".** A repository, session, team or export job that the

@@ -8,7 +8,7 @@ tags:
   - hook
   - reports
   - session-view
-generated: { by: "human:denistsyplakov", at: "2026-11-21T12:45:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-09T12:00:00+04:00" }
 ---
 
 # Tool Monitoring (Tools/MCP tab)
@@ -45,7 +45,7 @@ replace that whole blob and run the synchronous file-stats recompute:
 | Level | Table | Edited by |
 |---|---|---|
 | personal | `repo_tool_monitor_config` (PK `repo_id` — a `repositories` row is already per user) | the repository row's owner, in the personal view (no `teamId`) |
-| team | `team_repo_tool_monitor_config` (PK `team_repository_id`) | the team owner (`canEditTeamConfig`), in the team view; others see it read-only ("Managed by team owner") |
+| team | `team_repo_tool_monitor_config` (PK `team_repository_id`) | the team owner or a manager (`canEditTeamConfig`), in the team view; others see it read-only ("Managed by team owner") |
 
 Both hold `{ paused, tools: [{ name, enabled, capture: 'full' | 'meta' }] }`, at most 100 tools,
 names unique case-insensitively. The UI no longer offers `meta`: it saves every row with
@@ -320,9 +320,9 @@ captures into the scenario fixtures `tests/scenarios/fixtures/bg-mcp/`.
 |---|---|---|
 | `GET /api/v2/tool-monitoring/config?repoUrl=` | API key (`tool-monitoring-hook.controller.ts`); `repoUrl` normalised, missing → 400 | `{ schemaVersion: 1, paused, tools: [{ name, capture }] }` — the key user's merged list; unknown repo → empty list |
 | `GET /api/v1/repositories/:repoId/tool-monitoring/config` (`teamId?`) | cookie session; `assertRepoAccess` | `{ level, canEdit, paused, tools: [{ name, enabled, capture, levels, lastWrapperAt, hint }], wrapStatus, denylist }` |
-| `PUT …/tool-monitoring/config` (`teamId?`) | personal: the row's owner; team: the team owner, else 403 | the same view; 400 per invalid name; marks scope sessions stale for new tools |
+| `PUT …/tool-monitoring/config` (`teamId?`) | personal: the row's owner; team: the team owner or a manager, else 403 | the same view; 400 per invalid name; marks scope sessions stale for new tools |
 | `GET …/tool-monitoring/summary` (`teamId?`, `from`, `to`, `sessionId?`) | Sessions-tab visibility | `{ range, pendingSessions, totals, groups: { mcp, cli }, tools: [… operations: […]], neverCalled }` |
-| `GET …/tool-monitoring/calls` (`teamId?`, `from`, `to`, `sessionId?`, `channel?`, `tool?`, `operation?`, `status?`, `q?` ≤ 200, `page?`, `pageSize?` ≤ 200) | Sessions-tab visibility | `{ total, page, pageSize, items }`, sorted `ts DESC, callId DESC`; owner e-mail masked for a `team-no-prompts` caller |
+| `GET …/tool-monitoring/calls` (`teamId?`, `from`, `to`, `sessionId?`, `channel?`, `tool?`, `operation?`, `status?`, `q?` ≤ 200, `page?`, `pageSize?` ≤ 200) | Sessions-tab visibility | `{ total, page, pageSize, items }`, sorted `ts DESC, callId DESC`; owner e-mail never masked (the `team-no-prompts` scope that masked it was removed on 2026-12-09) |
 | `GET …/tool-monitoring/calls/:usageId/:callId` (`teamId?`) | Sessions-tab visibility + `assertSessionVisible` (a 403 is answered as 404) | `{ call, output, link: { sessionId, toolUseId } }`; 404 when missing or not visible |
 
 `teamId` must be a positive integer (else 400). Dates default to the last 30 days; a date-only `to`

@@ -6,8 +6,8 @@ import type { ContractFamily, WriteSpec } from '../types';
 
 /**
  * Deleting the outsider (05 §F02 delete-account, §F06 admin delete): their user row, the
- * invitation they received, their repository R3 (its URL is not shared), their logs and the
- * session w1-s08 that only those logs referenced, with its per-session rows.
+ * two invitations they received (T1 and T2), their repository R3 (its URL is not shared),
+ * their logs and the session w1-s08 that only those logs referenced, with its per-session rows.
  */
 export const DELETE_OUTSIDER: WriteSpec = {
   watch: [
@@ -25,7 +25,7 @@ export const DELETE_OUTSIDER: WriteSpec = {
   delta: {
     deleted: [
       { table: 'users', where: 'id = @outsider.id' },
-      { table: 'invitations', where: 'invitee_id = @outsider.id' },
+      { table: 'invitations', where: 'invitee_id = @outsider.id', count: 2 },
       { table: 'repositories', where: 'user_id = @outsider.id' },
       { table: 'logs', where: 'user_id = @outsider.id', count: 'all' },
       {

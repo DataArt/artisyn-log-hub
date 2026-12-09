@@ -1,7 +1,11 @@
-// A foreign (non-Artisyn) OTLP collector in the user's Claude Code config — detection, fingerprint,
-// the masked per-signal summary, the proxy / keep / replace rewrite of the user-scope `env`, the
-// `forward.json` backup and the `_artisynOtel` note (DD-24, FR-D1–FR-D4, FR-D11), and the
+// A foreign (non-Artisyn) OTLP collector in the user's Claude Code config — detection, fingerprint
+// and the masked per-signal summary the installer prompts with (DD-24, FR-D1–FR-D4), and the
 // last-repo uninstall restore (DD-27).
+//
+// Since hook 4.0.0 the proxy / keep / replace rewrite of the user-scope `env`, the `forward.json`
+// backup and the `_artisynOtel` note are applied by the hook's `user-otel-settings.js` (installer
+// mode of `user-state-bootstrap.js`); the installer only detects, asks and passes the choice on.
+// Twins: `detectForeignOtel` / `toForwardFile` / `restoreUserOtel` here and in that hook module.
 //
 // "Foreign" = a user-scope (`~/.claude/settings.json` `env`, `otelHeadersHelper`) or process-env
 // OTLP key that is not Artisyn-owned. A foreign collector is *present* when at least one signal's
@@ -15,12 +19,12 @@
 // without asking (FR-D3: re-ask only when the foreign config changed).
 //
 // Header values never leave this module: the summary says `headers: set`, the fingerprint hashes
-// them, `_artisynOtel.previous` masks them. Pure functions apart from `writeForwardFile`.
+// them. Pure functions only.
 // Erasable TypeScript syntax only.
 
 import * as crypto from 'crypto';
 import { SIGNALS, SIGNAL_ENDPOINT_KEYS, SIGNAL_EXPORTER_KEYS, GENERIC_ENDPOINT_KEY, type OtelSignal } from './managed-settings';
-import { OTEL_ENV_KEYS, OTEL_TRACE_ENV_KEYS } from './otel-env';
+import { OTEL_ENV_KEYS } from './otel-env';
 import {
   ALL_OTEL_EXPECTED_VALUES,
   OTEL_PORT_MAX,
@@ -29,7 +33,7 @@ import {
   isOtelEndpointKey,
   isPlainObject,
 } from './user-settings';
-import { atomicWriteJson, stateFilePath, type ForwardMode, type StateDirOpts } from './user-state';
+import { type ForwardMode } from './user-state';
 
 export type ExistingChoice = 'proxy' | 'keep' | 'replace';
 export const EXISTING_CHOICES: readonly ExistingChoice[] = ['proxy', 'keep', 'replace'];
@@ -54,17 +58,6 @@ export const FOREIGN_RELATED_KEYS: readonly string[] = [
   ...SIGNALS.flatMap(signal => CONNECTION_SUFFIXES.map(s => signalKey(signal, s))),
   ...SIGNALS.map(signal => SIGNAL_EXPORTER_KEYS[signal]),
 ];
-
-// The keys `proxy`/`replace` take over so Claude Code exports to the receiver: every endpoint and
-// protocol key (the receiver speaks OTLP/HTTP JSON). `replace` also drops the header keys and
-// `otelHeadersHelper` — the user's collector credentials have no business at the receiver then.
-const TAKEOVER_KEYS: readonly string[] = [
-  GENERIC_ENDPOINT_KEY,
-  GENERIC_PROTOCOL_KEY,
-  ...SIGNALS.map(s => SIGNAL_ENDPOINT_KEYS[s]),
-  ...SIGNALS.map(protocolKey),
-];
-const HEADER_KEYS: readonly string[] = [GENERIC_HEADERS_KEY, ...SIGNALS.map(headersKey)];
 
 export function isHeaderKey(key: string): boolean {
   return key === HEADERS_HELPER_KEY || /_HEADERS$/.test(key);
@@ -372,91 +365,6 @@ export function streamChangesLine(traces: boolean): string {
 /** The value the installer writes for an Artisyn OTEL key; `undefined` for any other key. */
 function artisynValueOf(key: string): string | undefined {
   return ALL_OTEL_EXPECTED_VALUES[key];
-}
-
-/**
- * The user-scope `env` and settings prepared for the Artisyn merge in `proxy`/`replace` (DD-24): the
- * foreign endpoint and protocol keys are removed (so the merge writes the receiver's), `replace`
- * also removes the header keys and `otelHeadersHelper`. Returns the endpoint keys the merge must
- * write to the receiver whatever the trace answer is — a forwarded signal keeps flowing (to the
- * receiver, which forwards and routes it) — and the keys the merge must never strip.
- */
-export function prepareTakeover(
-  settings: Record<string, unknown>,
-  mode: 'proxy' | 'replace',
-  foreign: ForeignOtel,
-  port: number,
-): { settings: Record<string, unknown>; extraDesired: Record<string, string>; keepKeys: Set<string> } {
-  const env: Record<string, unknown> = isPlainObject(settings['env']) ? { ...settings['env'] } : {};
-  const next: Record<string, unknown> = { ...settings };
-  const removeKeys = mode === 'replace' ? [...TAKEOVER_KEYS, ...HEADER_KEYS] : [...TAKEOVER_KEYS];
-  for (const key of removeKeys) {
-    // A value equal to the one the installer writes (`http/json`) stays where it is, so a re-run
-    // leaves the file byte-identical.
-    if (Object.prototype.hasOwnProperty.call(foreign.original.env, key) && env[key] === foreign.original.env[key]
-      && env[key] !== ALL_OTEL_EXPECTED_VALUES[key]) {
-      delete env[key];
-    }
-  }
-  if (mode === 'replace' && foreign.original.otelHeadersHelper !== undefined && next[HEADERS_HELPER_KEY] === foreign.original.otelHeadersHelper) {
-    delete next[HEADERS_HELPER_KEY];
-  }
-  if (mode === 'proxy') {
-    // A switch from `replace` to `proxy`: the collector credentials come back, so Claude Code sends
-    // them to the receiver, which passes them upstream (FR-D5).
-    for (const key of HEADER_KEYS) {
-      const value = foreign.original.env[key];
-      if (value !== undefined && !Object.prototype.hasOwnProperty.call(env, key)) env[key] = value;
-    }
-    if (foreign.original.otelHeadersHelper !== undefined && next[HEADERS_HELPER_KEY] === undefined) {
-      next[HEADERS_HELPER_KEY] = foreign.original.otelHeadersHelper;
-    }
-  }
-  next['env'] = env;
-
-  const traceEndpoint = OTEL_TRACE_ENV_KEYS(port);
-  const extraDesired: Record<string, string> = {};
-  if (foreign.signals.some(s => s.signal === 'spans')) {
-    extraDesired['OTEL_EXPORTER_OTLP_TRACES_ENDPOINT'] = traceEndpoint['OTEL_EXPORTER_OTLP_TRACES_ENDPOINT'];
-  }
-  const keepKeys = new Set<string>([...Object.keys(foreign.original.env), ...Object.keys(extraDesired)]);
-  return { settings: next, extraDesired, keepKeys };
-}
-
-/** `_artisynOtel.previous`: every backed-up key, header values masked as `set` (DD-24). */
-export function maskedPrevious(original: ForwardOriginal): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(original.env)) out[key] = isHeaderKey(key) ? 'set' : value;
-  if (original.otelHeadersHelper !== undefined) out[HEADERS_HELPER_KEY] = original.otelHeadersHelper;
-  return out;
-}
-
-/** The `_artisynOtel` note left in the user file by `proxy`/`replace` (FR-D11). */
-export function buildArtisynOtelNote(
-  mode: 'proxy' | 'replace',
-  original: ForwardOriginal,
-  backupPath: string,
-  traces: boolean,
-): Record<string, unknown> {
-  const what = mode === 'proxy'
-    ? 'Log Hub pointed the OTLP endpoints at its local receiver (127.0.0.1), which keeps forwarding everything to your collector unchanged; your header keys stay as they were.'
-    : 'Log Hub replaced your OTLP collector: telemetry now goes only to its local receiver (127.0.0.1); your endpoint, protocol and header keys were removed.';
-  return {
-    note: `${what} ${streamChangesLine(traces)} "previous" lists the values before the change (header values masked); ` +
-      'the full backup is the "backup" file. Uninstalling Log Hub from the last repository restores them.',
-    mode,
-    previous: maskedPrevious(original),
-    backup: backupPath,
-  };
-}
-
-/** Write `forward.json` (DD-4) — atomically, before the user file is touched. */
-export function writeForwardFile(
-  value: { mode: ForwardMode; fingerprint: string | null; signals: ForwardSignals; original: ForwardOriginal },
-  opts: StateDirOpts = {},
-): void {
-  const file: ForwardFile = { version: 1, ...value, savedAt: new Date().toISOString() };
-  atomicWriteJson(stateFilePath('forward', opts), file);
 }
 
 /**

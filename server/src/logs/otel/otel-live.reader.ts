@@ -4,7 +4,7 @@
  * every team the caller belongs to, each team filtered by its resolved `TeamScope` (DD-4).
  *
  * Flow of a request: caller teams → candidate roots (live, plus retained, DD-5) → placements
- * (prompt masked per DD-11) → stored lifetime totals and agents (DD-22) → the pure
+ * → stored lifetime totals and agents (DD-22) → the pure
  * `buildOtelLiveTree` → the selected node's window figures (DD-7..DD-9) and the details panel
  * (DD-10). Every query is read-only; a GET never writes.
  */
@@ -12,7 +12,6 @@ import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { DRIZZLE } from '../../database/database.constants';
 import type { DrizzleDb } from '../../database/database.module';
 import { RepositoriesService, type AuthUser } from '../repositories.service';
-import { maskFirstPrompt, type TeamScope } from '../team-scope';
 import { bucketStart5m, OTEL_BUCKET_MS } from './otel-classify';
 import {
   loadOtelLiveAgents,
@@ -198,19 +197,11 @@ export class OtelLiveReader {
 
     const panelNode =
       query.panel === undefined ? null : tree.resolve(query.panel);
-    const maskedRootIds = this.maskedRootIds(user, placements, scopeTeams);
     const [view, details] = await Promise.all([
-      this.buildView(tree, selected, now, window, maskedRootIds),
+      this.buildView(tree, selected, now, window),
       panelNode === null
         ? Promise.resolve(null)
-        : this.buildDetails(
-            user,
-            tree,
-            panelNode,
-            placements,
-            scopeTeams,
-            window,
-          ),
+        : this.buildDetails(tree, panelNode, placements, window),
     ]);
 
     return {
@@ -227,7 +218,7 @@ export class OtelLiveReader {
 
   // ── Loading ───────────────────────────────────────────────────────────────────────────
 
-  /** Candidates → placements (masked, DD-11) → totals and agents → tree. */
+  /** Candidates → placements → totals and agents → tree. */
   private async loadSnapshot(
     user: AuthUser,
     now: Date,
@@ -243,29 +234,14 @@ export class OtelLiveReader {
         : Promise.resolve(knownScopeTeams),
       loadOtelLiveCandidateRoots(this.db, now, retainedRootIds, recentMs),
     ]);
-    const rawPlacements = await loadOtelLivePlacements(
+    // Since 2026-12-09 every team-wide scope includes the prompts (a manager is a co-owner),
+    // so placements carry their first prompt as stored — nothing is masked (formerly DD-11).
+    const placements = await loadOtelLivePlacements(
       this.db,
       user.id,
       scopeTeams,
       candidates.map((c) => c.rootId),
     );
-    const scopeByTeam = new Map<number, TeamScope>(
-      scopeTeams.map((t) => [t.teamId, t.scope]),
-    );
-    const placements = rawPlacements.map((p) => {
-      const scope = p.teamId === null ? undefined : scopeByTeam.get(p.teamId);
-      return scope === undefined
-        ? p
-        : {
-            ...p,
-            firstPrompt: maskFirstPrompt(
-              scope,
-              user.id,
-              p.userId,
-              p.firstPrompt,
-            ),
-          };
-    });
     const placedRootIds = uniqueSorted(placements.map((p) => p.rootId));
     const [rootTotals, agents] = await Promise.all([
       loadOtelLiveRootTotals(this.db, placedRootIds),
@@ -350,44 +326,14 @@ export class OtelLiveReader {
       .sort((a, b) => lastActivityMs(b) - lastActivityMs(a));
   }
 
-  /**
-   * Roots that DD-11 masks under any of the caller's placements: another member's session in a
-   * `team-no-prompts` team — even when the same root is visible through a transparent team. A row
-   * whose owner is unknown is masked rather than leaked, as in `buildDetails`.
-   */
-  private maskedRootIds(
-    user: AuthUser,
-    placements: OtelLivePlacementRow[],
-    scopeTeams: OtelLiveScopeTeam[],
-  ): Set<number> {
-    const noPromptTeams = new Set(
-      scopeTeams
-        .filter((t) => t.scope.visibility === 'team-no-prompts')
-        .map((t) => t.teamId),
-    );
-    const masked = new Set<number>();
-    for (const p of placements) {
-      if (
-        p.teamId !== null &&
-        noPromptTeams.has(p.teamId) &&
-        p.userId !== user.id
-      ) {
-        masked.add(p.rootId);
-      }
-    }
-    return masked;
-  }
-
   private async buildView(
     tree: OtelLiveTree,
     selected: OtelLiveNode,
     now: Date,
     window: OtelLiveWindow,
-    maskedRootIds: ReadonlySet<number>,
   ): Promise<OtelLiveView> {
     const rootIds = tree.rootIdsOf(selected.key);
     const agent = this.agentFilterOf(selected);
-    const editRootIds = rootIds.filter((id) => !maskedRootIds.has(id));
     const [
       buckets,
       latency,
@@ -416,8 +362,8 @@ export class OtelLiveReader {
       selected.type === 'agent'
         ? Promise.resolve([])
         : loadOtelLiveRootSeries(this.db, rootIds, window),
-      // Edits by tool: every node type, DD-11-masked roots left out.
-      loadOtelLiveEditsByTool(this.db, editRootIds, window, agent),
+      // Edits by tool: every node type.
+      loadOtelLiveEditsByTool(this.db, rootIds, window, agent),
     ]);
 
     let breakdown: OtelLiveNode[];
@@ -447,14 +393,12 @@ export class OtelLiveReader {
     };
   }
 
-  // ── Details (DD-10, DD-11) ────────────────────────────────────────────────────────────
+  // ── Details (DD-10) ──────────────────────────────────────────────────────────────────
 
   private async buildDetails(
-    user: AuthUser,
     tree: OtelLiveTree,
     node: OtelLiveNode,
     placements: OtelLivePlacementRow[],
-    scopeTeams: OtelLiveScopeTeam[],
     window: OtelLiveWindow,
   ): Promise<OtelLiveDetails> {
     const details: OtelLiveDetails = {
@@ -499,50 +443,31 @@ export class OtelLiveReader {
     const placement = placements.find(
       (p) => p.rootId === rootId && p.teamId === node.teamId,
     );
-    const teamScope =
-      node.teamId === null
-        ? undefined
-        : scopeTeams.find((t) => t.teamId === node.teamId)?.scope;
-    // DD-11: a team-no-prompts caller sees no tool names on another member's session. A row
-    // whose owner is unknown is masked rather than leaked, as in `maskFirstPrompt`.
-    const masked =
-      teamScope !== undefined &&
-      teamScope.visibility === 'team-no-prompts' &&
-      placement?.userId !== user.id;
-
     const agent = this.agentFilterOf(node);
     details.userEmail = node.userEmail;
     details.startedAt = placement?.startedAt ?? null;
-    details.attributesMasked = masked;
 
     if (node.type === 'session') {
       const [claudeVersion, topTools, events] = await Promise.all([
         loadOtelLiveClaudeVersion(this.db, rootId),
-        masked
-          ? Promise.resolve(null)
-          : loadOtelLiveTopTools(this.db, rootId, window),
+        loadOtelLiveTopTools(this.db, rootId, window),
         loadOtelLiveEvents(this.db, rootId),
       ]);
       details.claudeVersion = claudeVersion;
-      // Already masked per DD-11 when the placements were loaded.
       details.firstPrompt = placement?.firstPrompt ?? null;
       details.agents = this.sessionAgents(tree, node).slice(
         0,
         OTEL_LIVE_BREAKDOWN_AGENTS,
       );
       details.topTools = topTools;
-      details.events = masked
-        ? events.map((e) => (e.kind === 'tool' ? { ...e, label: null } : e))
-        : events;
+      details.events = events;
       return details;
     }
 
     // Agent node.
     const [topModels, topTools, events, calls] = await Promise.all([
       loadOtelLiveTopModels(this.db, [rootId], window, agent),
-      masked
-        ? Promise.resolve(null)
-        : loadOtelLiveTopTools(this.db, rootId, window, agent),
+      loadOtelLiveTopTools(this.db, rootId, window, agent),
       loadOtelLiveEvents(this.db, rootId, agent),
       agent === undefined
         ? Promise.resolve(null)
@@ -550,9 +475,7 @@ export class OtelLiveReader {
     ]);
     details.model = topModels[0]?.model ?? null;
     details.topTools = topTools;
-    details.events = masked
-      ? events.map((e) => (e.kind === 'tool' ? { ...e, label: null } : e))
-      : events;
+    details.events = events;
     details.calls = calls;
     return details;
   }

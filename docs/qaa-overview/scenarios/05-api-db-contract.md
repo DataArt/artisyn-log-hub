@@ -168,7 +168,7 @@ Roles (access differences): `owner`, `member`, `outsider`, `admin`. For TA endpo
 
 | Method+path | Auth | DB | SQL check |
 |---|---|---|---|
-| GET /api/v1/teams/:teamId/members | TA | R `team_members` JOIN `users` | `isManager,isAdlcTrainer,canInvite,disclosureAcknowledgedAt`; **`disclosureAcknowledgedAt` is visible only to the owner and admin, everyone else gets `null` everywhere**: two registry rows for the same request with different actors |
+| GET /api/v1/teams/:teamId/members | TA | R `team_members` JOIN `users` | `isManager,isAdlcTrainer,canInvite,disclosureAcknowledgedAt`; **`disclosureAcknowledgedAt` is visible only to the owner and managers, everyone else gets `null` everywhere**: two registry rows for the same request with different actors |
 | PATCH /api/v1/teams/:teamId/members/:userId | TO | W `team_members` flags | only the given flags changed |
 | DELETE /api/v1/teams/:teamId/members/:userId | TOA | W DELETE | the row is deleted |
 
@@ -203,7 +203,7 @@ Controllers: `RepositoriesController`. Tables `repositories`, `log_repositories`
 | GET /api/v1/repositories/:repoId | scope | R `repositories`, `repo_config`, `team_repo_config` | `repoUrl`, `repoConfig` = **the effective config** (personal view: user layer → team layer → default; with `?teamId`: only team layer → default): the test computes the expected value by the documented priority rule **(inference: the rule is in `resolveEffectiveConfig`; record it in the registry as golden JSON)** |
 | GET /api/v1/repositories/:repoId/hook-state | scope | R `repositories` | `hookLogTail`, `hookNonUploadableLogs`, `hookRecommendations` (jsonb) == the columns |
 | GET /api/v1/repositories/:repoId/settings | scope (with `?teamId`, team membership) | R `repo_config`, `team_repo_config` | `teamConfig` == `team_repo_config.config` of the link, `userConfig` == the caller's personal `repo_config` by (URL, user); `?teamId`: a member team gives 200 (`F14-settings-team`), a foreign one 403, `teamId=0` 400 |
-| PUT /api/v1/repositories/:repoId/settings/team | scope + team owner | W `team_repo_config` UPSERT by link | the jsonb in the DB == body; `config:null` deletes the row; with `?teamId=T1` it writes exactly the T1 link (`F14-put-team-settings-team`), a non-owner of T1 → 403 |
+| PUT /api/v1/repositories/:repoId/settings/team | scope + team owner or manager | W `team_repo_config` UPSERT by link | the jsonb in the DB == body; `config:null` deletes the row; with `?teamId=T1` it writes exactly the T1 link (`F14-put-team-settings-team`), a non-owner of T1 → 403 |
 | PUT /api/v1/repositories/:repoId/settings/user | scope | W `repo_config` UPSERT | the same; does not touch `team_repo_config` |
 | GET /api/v1/repositories/:repoId/summary | scope | R `sessions`,`logs`,`log_repositories` | `sessionCount = COUNT(DISTINCT sessions.session_id)`, `userCount = COUNT(DISTINCT logs.user_id)` with `log_type='artisyn'`. Note: it does not filter `deleted` (**inference from the code above**, so the fixture must have a deleted session that pins the current behaviour) |
 | GET /api/v1/repositories/:repoId/contexts | scope | R `contexts`,`log_contexts` | the list of `contextKey/contextValue` pairs == SQL DISTINCT |
@@ -244,14 +244,14 @@ Controller: `RepositoriesController`. Auth: S + scope. The family with the highe
 | GET .../sessions/export-scope | R | `sessionCount`, `totalBytes` == `count(*)`, `sum(pg_column_size(body))` |
 | POST .../sessions/:sessionId/favorite | W `user_favorite_sessions` | `{isFavorite:true}` and the row (me, session) exists; a repeat with `false` deletes it |
 
-Roles (section 2.6): the owner sees everything; a manager in a `transparent`/`restricted` team (`firstPrompt` masking); a member of another team (empty); an outsider (404/403).
+Roles (section 2.6): the owner sees everything; a manager in a `transparent`/`restricted` team (sees prompts like the owner since 2026-12-09; no `firstPrompt` masking any more); a member of another team (empty); an outsider (404/403).
 
 ### F18. Session deletion and retention (2)
 
 | Method+path | Auth | DB | SQL check |
 |---|---|---|---|
 | DELETE /api/v1/sessions/:sessionId | S (owner or admin) | W: `logs`, `session_stats`, `session_file_stats`, `user_favorite_sessions`, orphaned `contexts`, `sessions.deleted=true`, `deleted_session_log` (audit) + descendants | snapshot: for each of the ~8 tables the `count` for session_pk = 0; `sessions.deleted=true` on the root and the children; an audit record with `deleted_by_user_id`; other data untouched; a non-owner gets 403 |
-| GET /api/v1/admin/retention | S + AdminOrTeamOwner | R `sessions`,`logs` | `oldestSessionAt`, `youngestSessionAt`, `totalSessionCount`, `dailySeries[{day,sessionCount,totalSizeBytes}]` == `date_trunc('day', ...)` in UTC with gaps filled. A fixture with known dates. Roles: admin 200, team owner 200, a plain user 403 |
+| GET /api/v1/admin/retention | S + AdminOrTeamOwner (admin, or owner or manager of any team) | R `sessions`,`logs` | `oldestSessionAt`, `youngestSessionAt`, `totalSessionCount`, `dailySeries[{day,sessionCount,totalSizeBytes}]` == `date_trunc('day', ...)` in UTC with gaps filled. A fixture with known dates. Roles: admin 200, team owner 200, a plain user 403 |
 
 ### F19. Change surface (4)
 

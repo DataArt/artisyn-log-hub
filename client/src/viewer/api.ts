@@ -2432,6 +2432,18 @@ export async function cancelInvitation(
   if (!res.ok && res.status !== 204) throw new ApiError(res.status);
 }
 
+/**
+ * The team's pending invitations, whoever sent them: the owner and the managers only (any
+ * other member gets 404). Same item shape as {@link fetchMyInvitations}.
+ */
+export async function fetchTeamInvitations(
+  teamId: number,
+): Promise<Invitation[]> {
+  const res = await apiFetch(`/api/v1/teams/${teamId}/invitations`);
+  if (!res.ok) throw new ApiError(res.status);
+  return res.json() as Promise<Invitation[]>;
+}
+
 export async function fetchMyInvitations(): Promise<Invitation[]> {
   const res = await apiFetch('/api/v1/invitations');
   if (!res.ok) throw new ApiError(res.status);

@@ -389,12 +389,10 @@ export class ToolMonitorConfigService {
             DO UPDATE SET config = excluded.config, updated_at = excluded.updated_at`,
       );
     } else {
-      const teamRepositoryId = (await this.repositoriesService.isTeamOwner(
-        user.id,
-        teamId,
-      ))
-        ? await this.findTeamRepositoryId(teamId, repo.repoUrl)
-        : null;
+      const teamRepositoryId =
+        (await this.repositoriesService.isTeamOwnerOrManager(teamId, user.id))
+          ? await this.findTeamRepositoryId(teamId, repo.repoUrl)
+          : null;
       if (teamRepositoryId === null) {
         throw new ForbiddenException(
           'Only the team owner can edit team config',
@@ -594,7 +592,7 @@ export class ToolMonitorConfigService {
     const canEdit =
       teamId === undefined
         ? repo.userId === user.id
-        : await this.repositoriesService.isTeamOwner(user.id, teamId);
+        : await this.repositoriesService.isTeamOwnerOrManager(teamId, user.id);
 
     const [config, merged, statuses] = await Promise.all([
       this.readLevel(repo, teamId),

@@ -96,29 +96,50 @@ export async function fetchServerHookVersion(serverUrl: string): Promise<string 
   }
 }
 
+/** A downloaded installer: its entry script and the fresh temp dir it was unpacked into. */
+export type FreshInstaller = { entry: string; dir: string };
+
+/** Removes a temp dir this process created with `mkdtemp` (best-effort; never anything else). */
+function removeOwnTempDir(dir: string): void {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    // The OS cleans its temp dir eventually.
+  }
+}
+
 /**
  * Downloads the server's current installer (`?v=<version>`, so no cache in between serves an old
- * copy) and unpacks it into `~/.artisyn/installer/<version>/`. Returns its entry script.
+ * copy) and unpacks it into a fresh dir under `os.tmpdir()` (hook 4.0.0: the installer creates
+ * nothing in the user's home). Returns its entry script and that dir.
  */
-export async function fetchFreshInstaller(serverUrl: string, version: string): Promise<string> {
+export async function fetchFreshInstaller(serverUrl: string, version: string): Promise<FreshInstaller> {
   const url = new URL('/static/artisyn-hooks-installer.tgz', serverUrl);
   url.searchParams.set('v', version);
   const res = await httpGet(url, 120_000);
   if (res.status !== 200) throw new Error(`GET ${url.pathname} answered ${res.status}`);
-  const dir = path.join(os.homedir(), '.artisyn', 'installer', version.replace(/[^0-9A-Za-z.-]/g, '_'));
-  fs.mkdirSync(dir, { recursive: true });
-  extractTarGz(zlib.gunzipSync(res.body), dir);
-  const entry = path.join(dir, 'package', 'dist', 'index.js');
-  if (!fs.existsSync(entry)) throw new Error('the downloaded installer has no package/dist/index.js');
-  return entry;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `artisyn-installer-${version.replace(/[^0-9A-Za-z.-]/g, '_')}-`));
+  try {
+    extractTarGz(zlib.gunzipSync(res.body), dir);
+    const entry = path.join(dir, 'package', 'dist', 'index.js');
+    if (!fs.existsSync(entry)) throw new Error('the downloaded installer has no package/dist/index.js');
+    return { entry, dir };
+  } catch (err) {
+    removeOwnTempDir(dir);
+    throw err;
+  }
 }
 
-/** Re-runs the same command line with another installer entry script and exits with its code. */
-export function rerunWithInstaller(entry: string): never {
-  const res = spawnSync(process.execPath, [entry, ...process.argv.slice(2)], {
+/**
+ * Re-runs the same command line with another installer entry script and exits with its code. The
+ * temp dir it was unpacked into is removed afterwards.
+ */
+export function rerunWithInstaller(fresh: FreshInstaller): never {
+  const res = spawnSync(process.execPath, [fresh.entry, ...process.argv.slice(2)], {
     stdio: 'inherit',
     env: { ...process.env, [REFRESHED_ENV]: '1' },
   });
+  removeOwnTempDir(fresh.dir);
   if (res.error) {
     console.error(`Error: could not run the downloaded installer: ${res.error.message}`);
     process.exit(1);

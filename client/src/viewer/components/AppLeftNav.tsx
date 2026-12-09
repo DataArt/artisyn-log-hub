@@ -23,6 +23,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { routes } from '../hooks/useHashRoute';
 import { useLogHubRelease } from '../hooks/useLogHubRelease';
+import { canManageTeam } from '../tab-ids';
 import { CreateTeamDialog } from './CreateTeamDialog';
 import { ImportRepoSessionsDialog } from './ImportRepoSessionsDialog';
 import { TeamAccordionList } from './TeamAccordion';
@@ -69,7 +70,8 @@ export function AppLeftNav({ isCollapsed = false }: { isCollapsed?: boolean }) {
   // Admin-only query (disabled for everyone else): a newer official Log Hub release exists.
   const { data: release } = useLogHubRelease(isAdmin);
   const showReleaseDot = isAdmin && release?.updateAvailable === true;
-  const isTeamOwner = teams.some((t) => t.ownerId === user?.id);
+  // Owner or manager of any team: the Admin Panel (its Data Retention tab) opens to them.
+  const managesAnyTeam = teams.some((t) => canManageTeam(t, user?.id));
   const myTeams = useMemo(
     () => teams.filter((t: Team) => t.isMember !== false),
     [teams],
@@ -146,7 +148,7 @@ export function AppLeftNav({ isCollapsed = false }: { isCollapsed?: boolean }) {
         >
           <Key className="size-4" />
         </button>
-        {(isAdmin || isTeamOwner) && (
+        {(isAdmin || managesAnyTeam) && (
           <button
             title={
               showReleaseDot
@@ -334,8 +336,8 @@ export function AppLeftNav({ isCollapsed = false }: { isCollapsed?: boolean }) {
         </>
       )}
 
-      {/* Admin Panel item — admin or team-owner */}
-      {(isAdmin || isTeamOwner) && (
+      {/* Admin Panel item — admin, or owner or manager of a team */}
+      {(isAdmin || managesAnyTeam) && (
         <>
           <div className="mx-3 border-t border-border" />
           <button

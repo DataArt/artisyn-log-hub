@@ -448,6 +448,32 @@ const configRows: ContractCase[] = [
     },
   },
   {
+    // 2026-12-09: T2's manager (a co-owner) edits T2's level; T2 has no list yet.
+    id: 'F24-config-team-manager',
+    route: CONFIG_ROUTE,
+    actor: 'manager',
+    params: { repoId: '@R1.id' },
+    query: { teamId: '@T2.id' },
+    expect: {
+      status: 200,
+      bodyMatches: { level: 'team', canEdit: true, tools: [] },
+    },
+    noDb: true,
+  },
+  {
+    // An ADLC trainer without the manager flag reads T2's level read-only.
+    id: 'F24-config-team-trainer',
+    route: CONFIG_ROUTE,
+    actor: 'trainer',
+    params: { repoId: '@R1.id' },
+    query: { teamId: '@T2.id' },
+    expect: {
+      status: 200,
+      bodyMatches: { level: 'team', canEdit: false, tools: [] },
+    },
+    noDb: true,
+  },
+  {
     id: 'F24-config-outsider',
     route: CONFIG_ROUTE,
     actor: 'outsider',
@@ -570,7 +596,45 @@ const putRows: ContractCase[] = [
     },
   },
   {
-    // Only the team owner edits the team level.
+    // 2026-12-09: T2's manager writes T2's first list of R1's URL (link id 2). `find` is newly
+    // enabled, so in-scope sessions may be marked stale (they already are in the world).
+    id: 'F24-put-team-manager',
+    route: PUT_ROUTE,
+    actor: 'manager',
+    params: { repoId: '@R1.id' },
+    query: { teamId: '@T2.id' },
+    body: {
+      paused: false,
+      tools: [{ name: 'find', enabled: true, capture: 'meta' }],
+    },
+    expect: {
+      status: 200,
+      bodyMatches: { level: 'team', canEdit: true, paused: false },
+    },
+    write: {
+      watch: ['team_repo_tool_monitor_config'],
+      delta: {
+        inserted: [
+          {
+            table: 'team_repo_tool_monitor_config',
+            where: 'team_repository_id = 2',
+            check: [`config -> 'tools' -> 0 ->> 'name' = 'find'`],
+          },
+        ],
+      },
+    },
+  },
+  {
+    id: 'F24-put-team-trainer',
+    route: PUT_ROUTE,
+    actor: 'trainer',
+    params: { repoId: '@R1.id' },
+    query: { teamId: '@T2.id' },
+    body: { paused: false, tools: [] },
+    expect: { status: 403 },
+  },
+  {
+    // Only the team owner and its managers edit the team level.
     id: 'F24-put-team-member',
     route: PUT_ROUTE,
     actor: 'member',
@@ -897,6 +961,28 @@ const detailRows: ContractCase[] = [
       shape: 'object',
       path: 'call',
       fields: DETAIL_FIELDS,
+    },
+  },
+  {
+    // 2026-12-09: T2's manager sees the uploader's e-mail of an acknowledged member's call
+    // (it was masked while a manager had no prompts).
+    id: 'F24-call-detail-team-manager',
+    route: DETAIL_ROUTE,
+    actor: 'manager',
+    params: {
+      repoId: '@R1.id',
+      usageId: '@tuS01Cli.id',
+      callId: '@tuS01Cli.callA',
+    },
+    query: { teamId: '@T2.id' },
+    expect: { status: 200 },
+    read: {
+      sql: `SELECT u.id, u.email FROM users u WHERE u.id = $1`,
+      args: ['@owner.id'],
+      shape: 'object',
+      path: 'call.sessionOwner',
+      fields: { id: 'id', email: 'email' },
+      strict: true,
     },
   },
   {

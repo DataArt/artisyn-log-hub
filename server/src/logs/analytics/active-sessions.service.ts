@@ -2,7 +2,6 @@ import { Inject, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE } from '../../database/database.constants';
 import type { DrizzleDb } from '../../database/database.module';
-import { maskFirstPrompt } from '../team-scope';
 import { descendantSessionsCte } from '../session-tree.sql';
 import { loadTreeCostRows, readTreeCost } from '../session-tree-cost.sql';
 import {
@@ -82,16 +81,7 @@ export class ActiveSessionsService {
       const cost = readTreeCost(costRows.get(root.sessionRowId));
       return {
         sessionId: root.sessionId,
-        // A `manager` (`team-no-prompts`) sees every visible
-        // member's row and its statistics, but never another member's prompt text.
-        // Masked here in the projection, never in the `WHERE` — `first_prompt IS NOT
-        // NULL` is the root-session discriminator and filtering on it would drop the row.
-        firstPrompt: maskFirstPrompt(
-          scope.scope,
-          scope.requesterUserId,
-          root.userId,
-          root.firstPrompt,
-        ),
+        firstPrompt: root.firstPrompt,
         userEmail: root.userEmail,
         gitBranch: root.branch,
         lastActivity: new Date(lastActivityMs(root)).toISOString(),

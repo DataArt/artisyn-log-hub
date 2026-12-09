@@ -10,7 +10,7 @@
 import * as crypto from 'crypto';
 import * as http from 'http';
 import * as os from 'os';
-import { ownerHash, readOrCreateToken, otelStateDir } from './user-state';
+import { ownerHash, readToken, otelStateDir } from './user-state';
 
 export const HELLO_PATH = '/artisyn/hello';
 export const SESSION_STATUS_PATH = '/artisyn/session-status';
@@ -122,7 +122,7 @@ export function postLoopback(
  */
 export async function hello(port: number, opts: { timeoutMs?: number; homeDir?: string } = {}): Promise<HandshakeResult> {
   const homeDir = opts.homeDir || os.homedir();
-  const token = readOrCreateToken({ homeDir });
+  const token = readToken({ homeDir });
   if (!token) return { status: 'no-token' };
   const clientNonce = crypto.randomBytes(16).toString('hex');
   const body = Buffer.from(JSON.stringify({ clientNonce, ownerHash: ownerHash(homeDir) }), 'utf8');

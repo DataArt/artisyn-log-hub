@@ -1530,7 +1530,12 @@ describe('visibility', () => {
   test('V8: the admin sees no test repo and opens another owner session directly', async () => {
     const { VISIBILITY_ROWS, judgePersonal } = await load('lib/visibility.mjs');
     const { REPO_NAMES, LEGACY_REPO, STORED_URL } = await load('lib/config.mjs');
-    assert.deepEqual(VISIBILITY_ROWS.map((r) => r.id), ['V1', 'V2', 'V3', 'V4', 'V5', 'V6', 'V7', 'V8']);
+    assert.deepEqual(VISIBILITY_ROWS.map((r) => r.id), ['V1', 'V2', 'V3', 'V4', 'V5', 'V6', 'V7', 'V8', 'V9']);
+    // V9 (2026-12-09): the restricted team's manager sees the owner's sessions with prompts.
+    const v9 = VISIBILITY_ROWS.find((r) => r.id === 'V9');
+    const { TEAMS } = await load('lib/config.mjs');
+    assert.equal(v9.viewer, TEAMS[v9.team].manager);
+    assert.deepEqual([...v9.prompts], [...v9.see]);
     const v8 = VISIBILITY_ROWS.find((r) => r.id === 'V8');
     assert.equal(v8.viewer, 'admin');
     assert.equal(v8.view, 'personal');

@@ -5,8 +5,8 @@
 // and both tab bars are compared with the registry (06 §2.4, layer B; the session bar under the
 // "All" lens, group by group, since it shows one group's tabs at a time). Then the redirects: the
 // legacy `tab=call-tree` lands on Charts and `tab=advisor` on a session without an advisor result
-// lands on Summary. The raw-logs fallback (a restricted-team manager on a member's session) is
-// S-SESS-12 step 4; the tour's copy was removed by the scenario audit 2026-12-08.
+// lands on Summary. The raw-logs fallback has no team role left to reach it since 2026-12-09 (a
+// restricted-team manager reads a member's logs, S-SESS-12 step 4).
 //
 // Data: GS-02 (a root with sub-agents three levels deep, Edit/Write calls) with a submitted
 // Turn-End Advisor run posted the way the hook does (`POST /api/v2/turn-end-cost-advisor`), GS-01

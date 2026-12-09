@@ -92,6 +92,11 @@
         "description": "Browse the sessions of a repository: group them by branch or other modes, read each row, filter the list, stay up to date and work in team repositories."
       },
       {
+        "slug": "team-roles",
+        "title": "Team roles and access modes",
+        "description": "What the team owner, managers, ADLC trainers and members can see and do, what only the owner can do, and how restricted and transparent teams differ."
+      },
+      {
         "slug": "session-log",
         "title": "Session Log",
         "description": "Read the full record of one Claude Code session: pick a view, move between its tabs such as Summary, Logs, Timeline and Agent Tree, and navigate within it."

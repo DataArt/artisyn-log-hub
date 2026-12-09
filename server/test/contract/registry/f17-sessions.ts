@@ -801,8 +801,9 @@ export const f17Sessions: ContractFamily = {
       },
     },
     {
-      // Restricted team T2: the manager sees the owner's sessions with the prompt masked; the
-      // member has not acknowledged T2's disclosure, so their session is not shown at all.
+      // Restricted team T2: the manager is a co-owner (2026-12-09) and sees the owner's
+      // sessions with their prompts; the member has not acknowledged T2's disclosure, so their
+      // session is not shown at all.
       id: 'F17-list-team-restricted-manager',
       route: 'GET /api/v1/repositories/:repoId/sessions',
       actor: 'manager',
@@ -810,11 +811,23 @@ export const f17Sessions: ContractFamily = {
       query: { teamId: '@T2.id' },
       expect: { status: 200, minRows: 3 },
       read: {
-        sql: `SELECT * FROM (VALUES ('w1-s04-favorite', NULL), ('w1-s02-parent', NULL),
-                                    ('w1-s01-plain', NULL)) AS g(session_id, prompt)`,
+        sql: `SELECT * FROM (VALUES ('w1-s04-favorite', 'Sketch the sandworm detector'),
+                                    ('w1-s02-parent', 'Refactor the harvester scheduler'),
+                                    ('w1-s01-plain', 'Add a spice-yield endpoint')
+                            ) AS g(session_id, prompt)`,
         shape: 'array',
         fields: { sessionId: 'session_id', firstPrompt: 'prompt' },
       },
+    },
+    {
+      // FR-7a: a member who is both manager and ADLC trainer gets the same list.
+      id: 'F17-list-team-restricted-comanager',
+      route: 'GET /api/v1/repositories/:repoId/sessions',
+      actor: 'comanager',
+      params: { repoId: '@R1.id' },
+      query: { teamId: '@T2.id' },
+      expect: { status: 200 },
+      sameExpectedAs: 'F17-list-team-restricted-manager',
     },
     {
       // Not the owner, no teamId: no access.
@@ -1045,6 +1058,40 @@ export const f17Sessions: ContractFamily = {
           agentDescription: 'agent_description',
           workflowPhase: 'workflow_phase',
         },
+      },
+    },
+    {
+      // 2026-12-09: T2's manager reads an acknowledged member's raw logs (was 403).
+      id: 'F17-session-logs-team-manager',
+      route: 'GET /api/v1/repositories/:repoId/sessions/:sessionId/logs',
+      actor: 'manager',
+      params: { repoId: '@R1.id', sessionId: '@s04.sessionId' },
+      query: { teamId: '@T2.id' },
+      expect: { status: 200 },
+      read: {
+        sql: `SELECT jsonb_agg(e.line ORDER BY l.id, e.n) AS main
+                FROM logs l CROSS JOIN jsonb_array_elements(l.body) WITH ORDINALITY AS e(line, n)
+               WHERE l.session_id = $1`,
+        args: ['@s04.id'],
+        shape: 'object',
+        fields: { main: { col: 'main', as: 'json' } },
+      },
+    },
+    {
+      // An ADLC trainer keeps reading them too, as before.
+      id: 'F17-session-logs-team-trainer',
+      route: 'GET /api/v1/repositories/:repoId/sessions/:sessionId/logs',
+      actor: 'trainer',
+      params: { repoId: '@R1.id', sessionId: '@s04.sessionId' },
+      query: { teamId: '@T2.id' },
+      expect: { status: 200 },
+      read: {
+        sql: `SELECT jsonb_agg(e.line ORDER BY l.id, e.n) AS main
+                FROM logs l CROSS JOIN jsonb_array_elements(l.body) WITH ORDINALITY AS e(line, n)
+               WHERE l.session_id = $1`,
+        args: ['@s04.id'],
+        shape: 'object',
+        fields: { main: { col: 'main', as: 'json' } },
       },
     },
     {
@@ -1443,6 +1490,44 @@ export const f17Sessions: ContractFamily = {
         },
         strict: true,
       },
+    },
+    {
+      // Team view of restricted T2: the acknowledged members' roots of R1's URL (the owner's
+      // s04, s02, s01; the member never acknowledged), prompts included. Golden.
+      id: 'F17-export-scope-team-owner',
+      route: 'GET /api/v1/repositories/:repoId/sessions/export-scope',
+      actor: 'owner',
+      params: { repoId: '@R1.id' },
+      query: { teamId: '@T2.id', from: '2026-01-01', to: '2026-01-31' },
+      expect: { status: 200, minRows: 3 },
+      read: {
+        sql: `SELECT * FROM (VALUES ('w1-s04-favorite', 'Sketch the sandworm detector'),
+                                    ('w1-s02-parent', 'Refactor the harvester scheduler'),
+                                    ('w1-s01-plain', 'Add a spice-yield endpoint')
+                            ) AS g(session_id, prompt)`,
+        shape: 'array',
+        sortBy: 'sessionId',
+        fields: { sessionId: 'session_id', firstPrompt: 'prompt' },
+      },
+    },
+    {
+      // 2026-12-09 (FR-4a): a manager exports the owner's set.
+      id: 'F17-export-scope-team-manager',
+      route: 'GET /api/v1/repositories/:repoId/sessions/export-scope',
+      actor: 'manager',
+      params: { repoId: '@R1.id' },
+      query: { teamId: '@T2.id', from: '2026-01-01', to: '2026-01-31' },
+      expect: { status: 200 },
+      sameExpectedAs: 'F17-export-scope-team-owner',
+    },
+    {
+      // An ADLC trainer without the manager flag cannot export the team.
+      id: 'F17-export-scope-team-trainer',
+      route: 'GET /api/v1/repositories/:repoId/sessions/export-scope',
+      actor: 'trainer',
+      params: { repoId: '@R1.id' },
+      query: { teamId: '@T2.id', from: '2026-01-01', to: '2026-01-31' },
+      expect: { status: 403 },
     },
     {
       id: 'F17-export-scope-no-from',

@@ -21,7 +21,7 @@ supply the software and documentation, and the operator runs it on its own infra
 | **Operator IT / Infrastructure** | Operates the host, Docker, network, TLS proxy, backups and monitoring. |
 | **Operator Security** | Defines security and data-protection requirements, approves the deployment, handles incidents. |
 | **Log Hub Administrator** | Holds the `admin` role in the application: users, pricing, retention, system settings. |
-| **Team Owner** | Owns a team in the application: access mode, members and role grants. |
+| **Team Owner** | Owns a team in the application: access mode, members and role grants. Team managers (co-owners) share these duties, except transferring ownership and deleting the team ([Team roles and access modes](team-roles.md)). |
 | **End User (Developer)** | Installs the hook in their projects, manages their own API keys and sessions. |
 
 ## 1. Product and release

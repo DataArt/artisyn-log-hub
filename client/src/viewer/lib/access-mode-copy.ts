@@ -35,15 +35,36 @@ export const ACCESS_MODE_TOOLTIP_ANALYTICS =
 
 export const AWAITING_DISCLOSURE_LABEL = 'awaiting disclosure';
 
-export const OWNER_ROLES_NA_LABEL = 'sees everything — roles not applicable';
+export const OWNER_ROLES_NA_LABEL =
+  'sees and manages everything — roles not applicable';
+
+/** Second line on the owner's row for a manager: the owner's row is read-only to them. */
+export const OWNER_ROW_READONLY_NOTE =
+  'only the owner can change or remove this row';
+
+/** One-line explanations under the MANAGER and ADLC TRAINER role columns. */
+export const ROLE_COLUMN_HINTS = {
+  manager: 'co-owner',
+  adlcTrainer: 'session reader',
+} as const;
+
+/** Header line under the team name naming the caller's role. */
+export const TEAM_ROLE_LINE: Record<'owner' | 'manager', string> = {
+  owner: 'you own this team',
+  manager: 'you are a manager (co-owner) of this team',
+};
+
+/** Shown to a manager beside the disabled Transfer ownership control. */
+export const TRANSFER_OWNER_ONLY_NOTE =
+  'Only the team owner can transfer ownership.';
 
 export const transparentLockNote = (n: number) =>
-  `This team has ${n} member${n === 1 ? '' : 's'} besides you. They joined under the restricted privacy promise and it cannot be revoked.`;
+  `This team has ${n} member${n === 1 ? '' : 's'} besides the owner. They joined under the restricted privacy promise and it cannot be revoked.`;
 
 export const DISCLOSURE_RESTRICTED_BULLETS = [
-  'The team owner can read all of your sessions, including your prompts.',
-  'Any member holding the ADLC trainer role can read all of your sessions, including your prompts — now and for everything you have already written.',
-  'A member holding the manager role sees your sessions and their statistics, but never your prompt text.',
+  'The team owner can read all of your sessions, including your prompts, and sees your secret-finding counts.',
+  'Managers (co-owners) can do everything the owner can: read all of your sessions and prompts, see analytics and your secret-finding counts, and export your sessions.',
+  'ADLC trainers (session readers) can read all of your sessions, including your prompts — now and for everything you have already written. They see no analytics and no secret findings.',
   'No other team member sees your sessions at all.',
   'Application administrators get no access through their admin role — only through a role they hold in this team.',
 ];
@@ -68,20 +89,20 @@ export const DISCLOSURE_TRANSPARENT_CHECKBOX =
 export const ROLE_HELP_ROWS: [string, string][] = [
   [
     'Team owner',
-    'All members’ sessions and prompts, plus analytics and reports.',
+    'Everything: all members’ sessions and prompts, analytics and reports, team management, ownership transfer.',
+  ],
+  [
+    'Manager (co-owner)',
+    'Everything the owner can — sessions with prompts, analytics, reports, export, invites, roles, settings, secret audit — except removing, demoting or replacing the owner.',
   ],
   [
     'ADLC trainer',
-    'All members’ sessions and prompts. No analytics or reports.',
-  ],
-  [
-    'Manager',
-    'Analytics and reports at full team scope, and all members’ sessions — never their prompts.',
+    'Session reader: can read all members’ sessions and prompts. No analytics or reports, cannot manage the team.',
   ],
   ['Member', 'Their own sessions only. No analytics or reports.'],
 ];
 
-/** Heading of the owner-only mode control on the Members tab. */
+/** Heading of the owner-and-managers mode control on the Members tab. */
 export const ACCESS_MODE_SECTION_TITLE = 'Team access mode';
 
 export const ACCESS_MODE_SECTION_HINT =
@@ -90,7 +111,7 @@ export const ACCESS_MODE_SECTION_HINT =
 /** The body copy of the two selectable mode cards. */
 export const ACCESS_MODE_DESCRIPTION: Record<TeamAccessMode, string> = {
   restricted:
-    'Members see only their own sessions and prompts. Owner and ADLC trainers see everything; analytics and reports go to owner and managers only.',
+    'Members see only their own sessions. Owner, managers and ADLC trainers read everything; analytics and reports go to owner and managers only.',
   transparent:
     'Every member sees every other member’s sessions, prompts, analytics and reports — today’s behaviour.',
 };
@@ -102,7 +123,7 @@ export const TRANSPARENT_DISABLED_NOTE =
 /** Heading of the role-explanation helper table under the member list. */
 export const ROLE_HELP_TITLE = 'What each role grants in a restricted team';
 
-/** Column headers of the owner-only role checkboxes on the member rows. */
+/** Column headers of the owner-and-managers role checkboxes on the member rows. */
 export const ROLE_COLUMN_LABELS = {
   canInvite: 'CAN INVITE',
   manager: 'MANAGER',
