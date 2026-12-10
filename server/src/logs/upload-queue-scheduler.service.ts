@@ -8,8 +8,6 @@ import {
 import { SchedulerRegistry } from '@nestjs/schedule';
 import { createHash } from 'crypto';
 import { eq, sql } from 'drizzle-orm';
-import * as fs from 'fs';
-import { resolveStagingPath } from './staging-path';
 import { RebuildGovernor } from '../common/load-governor/rebuild-governor';
 import { NO_LOG_MARKER } from '../common/sql-logger';
 import { DRIZZLE } from '../database/database.constants';
@@ -31,6 +29,17 @@ import {
 } from './upload-queue.service';
 import { FOREIGN_SESSION_WARNING } from './upload-warnings';
 import { classifyUploadError } from './upload-error';
+import { StagedBodyEmptyError, type StagedBodyRow } from './staged-body';
+import {
+  deleteFailedOtelChunkRecord,
+  notTombstonedSql,
+  OTEL_FAILED_CHUNK_DETAIL_MAX,
+  OTEL_FAILED_CHUNK_ORPHAN_AGE_MS,
+  OTEL_FAILED_CHUNK_SWEEP_INTERVAL_MS,
+  OTEL_LOG_TYPE,
+  recordFailedOtelChunk,
+  sweepOrphanFailedOtelChunks,
+} from './otel-failed-chunks';
 
 const TICK_INTERVAL_NAME = 'upload-queue-tick';
 
@@ -63,6 +72,16 @@ interface UploadQueueRawRow extends Record<string, unknown> {
    * NULL for a full upload.
    */
   start_line: number | null;
+}
+
+/** What the staged-file reader and deleter need of a claimed row. */
+function stagedBodyRowOf(row: UploadQueueRawRow): StagedBodyRow {
+  return {
+    userId: row.user_id,
+    fileName: row.file_name,
+    uploadId: row.upload_id,
+    totalChunks: row.total_chunks === null ? null : Number(row.total_chunks),
+  };
 }
 
 /**
@@ -107,6 +126,8 @@ export class UploadQueueSchedulerService
   private lastPrunedAtMs = 0;
   // Same per-process throttle for `expireStalePartialUploads()`.
   private lastPartialSweepAtMs = 0;
+  // Same per-process throttle for the hourly orphan sweep of `otel_failed_chunks`.
+  private lastFailedChunkSweepAtMs = 0;
 
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDb,
@@ -196,15 +217,7 @@ export class UploadQueueSchedulerService
     // quarantined as `failed` — never claimed again — instead of looping forever. It is
     // `error_kind = 'file'`: shown to the uploader as a warning, never sent back as a
     // re-send request (which would only bring the same body back).
-    const reclaimed = await this.db.execute<{
-      id: number;
-      session_id: string;
-      log_type: string;
-      attempts: number;
-      status: string;
-    }>(
-      sql`${sql.raw(NO_LOG_MARKER)}
-          UPDATE upload_queue
+    const update = sql`UPDATE upload_queue
           SET attempts = attempts + 1,
               status = (CASE WHEN attempts + 1 >= ${maxAttempts} THEN 'failed' ELSE 'pending' END)::upload_queue_status,
               error_message = CASE WHEN attempts + 1 >= ${maxAttempts}
@@ -214,8 +227,46 @@ export class UploadQueueSchedulerService
               updated_at = now()
           WHERE status = 'processing'
             AND updated_at < now() - (${leaseTimeoutMs}::text || ' milliseconds')::interval
-          RETURNING id, session_id, log_type, attempts, status`,
-    );
+          RETURNING id, session_id, log_type, attempts, status, user_id, error_message`;
+    type ReclaimedRow = {
+      id: number;
+      session_id: string;
+      log_type: string;
+      attempts: number;
+      status: string;
+    };
+    let reclaimed: { rows: ReclaimedRow[] };
+    try {
+      // FR-4: a quarantined `claude-otel` row of a non-tombstoned session leaves its
+      // `otel_failed_chunks` record in the same statement (a data-modifying CTE), so a crash
+      // between the two cannot lose it. The insert can only conflict (DO NOTHING) or miss the
+      // `users` FK the queue row already holds.
+      reclaimed = await this.db.execute<ReclaimedRow>(
+        sql`${sql.raw(NO_LOG_MARKER)}
+            WITH updated AS (${update}),
+            recorded AS (
+              INSERT INTO otel_failed_chunks (queue_row_id, user_id, session_id, reason, detail)
+              SELECT u.id, u.user_id, u.session_id, 'quarantine', left(u.error_message, ${OTEL_FAILED_CHUNK_DETAIL_MAX})
+              FROM updated u
+              WHERE u.status = 'failed'
+                AND u.log_type = ${OTEL_LOG_TYPE}
+                AND ${notTombstonedSql(sql`u.session_id`)}
+              ON CONFLICT (queue_row_id) DO NOTHING
+            )
+            SELECT id, session_id, log_type, attempts, status FROM updated`,
+      );
+    } catch (err) {
+      // The record must never block the queue update: fall back to the plain UPDATE (which
+      // throws on its own if the database itself is the problem).
+      this.logger.warn(
+        `Failed to reclaim expired leases with failed-OTEL-chunk records, retrying without them: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      reclaimed = await this.db.execute<ReclaimedRow>(
+        sql`${sql.raw(NO_LOG_MARKER)} ${update}`,
+      );
+    }
     for (const row of reclaimed.rows) {
       if (row.status !== 'failed') continue;
       this.logger.error(
@@ -238,7 +289,8 @@ export class UploadQueueSchedulerService
    *
    * `size_bytes` is coerced with `Number(...)` because `pg` returns `BIGINT` as a string
    * (see `UploadQueueRawRow.size_bytes`), exactly as the `logsService.upsert()` call above
-   * already does.
+   * already does. It is the row's indicator size (staged bytes, possibly compressed, or
+   * `totalSize` of a chunked upload), never the inflated body size (FR-11).
    *
    * Callers must wrap this — it is never allowed to fail an upload.
    */
@@ -324,6 +376,39 @@ export class UploadQueueSchedulerService
   }
 
   /**
+   * FR-4: deletes `otel_failed_chunks` records older than 30 days whose session never got (or
+   * no longer has) a `sessions` row, at most once an hour per process, like
+   * `pruneMeasurements()`. Never throws: a failure is retried on the next due tick.
+   */
+  async sweepOrphanFailedOtelChunks(now: Date = new Date()): Promise<void> {
+    const nowMs = now.getTime();
+    if (
+      nowMs - this.lastFailedChunkSweepAtMs <
+      OTEL_FAILED_CHUNK_SWEEP_INTERVAL_MS
+    ) {
+      return;
+    }
+    this.lastFailedChunkSweepAtMs = nowMs;
+    try {
+      const deleted = await sweepOrphanFailedOtelChunks(
+        this.db,
+        new Date(nowMs - OTEL_FAILED_CHUNK_ORPHAN_AGE_MS),
+      );
+      if (deleted > 0) {
+        this.logger.log(
+          `Deleted ${deleted} orphan failed-OTEL-chunk record(s) older than 30 days`,
+        );
+      }
+    } catch (err) {
+      this.logger.warn(
+        `Failed to sweep orphan failed-OTEL-chunk records: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+  }
+
+  /**
    * Claims + processes rows in a loop, one at a time, until either nothing
    * is left `pending` or `getTickBudgetMs()` of wall-clock time has elapsed
    * since the tick started. The budget check runs at the *end* of each
@@ -339,6 +424,7 @@ export class UploadQueueSchedulerService
       await this.reclaimExpiredLeases();
       await this.pruneMeasurements();
       await this.expireStalePartialUploads();
+      await this.sweepOrphanFailedOtelChunks();
       const budgetMs = this.getTickBudgetMs();
       const start = Date.now();
       do {
@@ -455,53 +541,26 @@ export class UploadQueueSchedulerService
   }
 
   private async processRow(row: UploadQueueRawRow): Promise<void> {
-    // FR-9: the per-user staging path, or the legacy flat one for a file staged before it.
-    // Resolved inside the try below, so an invalid name fails the row instead of the tick.
-    let filePath: string;
     // Start of the *active* work on this row — the file read onwards. Everything
     // before it is setup, and the wait that preceded the claim is captured separately as
     // the queue latency (`finished_at - received_at`).
     const startedAt = new Date();
 
     try {
-      let rawBody: string;
-      try {
-        filePath = await this.uploadQueueService.locateStagedFile(
-          row.user_id,
-          row.file_name,
-        );
-        rawBody = await fs.promises.readFile(filePath, 'utf8');
-      } catch (err) {
-        // Self-heal a specific stale-pointer state (fixed at the source in
-        // UploadQueueService.reassembleChunks(), but a row already stuck in
-        // it from before that fix needs recovering here too): a chunked
-        // upload whose row still names a `.chunkN` part-file that
-        // reassembly already deleted, because the process died between the
-        // unlink and the DB update that should have repointed the row at
-        // `${uploadId}.raw`. The reassembled file's actual bytes are not
-        // lost — they're sitting right there under the other name.
-        if (
-          err instanceof Error &&
-          'code' in err &&
-          (err as NodeJS.ErrnoException).code === 'ENOENT' &&
-          row.upload_id
-        ) {
-          const rawFilePath = await this.uploadQueueService.locateStagedFile(
-            row.user_id,
-            `${row.upload_id}.raw`,
-          );
-          try {
-            rawBody = await fs.promises.readFile(rawFilePath, 'utf8');
-            this.logger.warn(
-              `Recovered stale pointer for id=${row.id} uploadId=${row.upload_id}: ${row.file_name} was already gone, found and used ${row.upload_id}.raw instead`,
-            );
-            filePath = rawFilePath;
-          } catch {
-            throw err;
-          }
-        } else {
-          throw err;
-        }
+      // FR-11: the one staged-file reader — a single file or a slice set, plain or gzip / zstd,
+      // per-user or legacy location, inflated per staged file under the ingest limits; the
+      // stale-pointer recovery lives there too. A body over a limit or corrupt past its magic
+      // rejects here with a typed error that has no `code`, so the catch below fails the row as
+      // `error_kind = 'file'` (the hook's broken-file warning). A missing file keeps its ENOENT
+      // and stays a `server` failure.
+      const staged = await this.uploadQueueService.readStagedBody(
+        stagedBodyRowOf(row),
+      );
+      const rawBody = staged.text;
+      // The request path's synchronous empty-body 400 sees only plain blanks; a compressed body
+      // that inflates to blank fails here with the same text.
+      if (staged.compressed && !rawBody.trim()) {
+        throw new StagedBodyEmptyError();
       }
 
       // DD-20 server hash skip: an unchanged whole-file upload is dropped before parsing.
@@ -525,7 +584,7 @@ export class UploadQueueSchedulerService
           row.parent_session_id,
         )
       ) {
-        await this.completeRow(row, filePath, startedAt, 'success');
+        await this.completeRow(row, startedAt, 'success');
         return;
       }
       const uploadParams = {
@@ -546,14 +605,13 @@ export class UploadQueueSchedulerService
         ? 'process'
         : await this.logsService.checkUnchanged(uploadParams, bodySha256);
       if (unchanged === 'foreign') {
-        await this.rejectForeignSession(row, filePath, startedAt);
+        await this.rejectForeignSession(row, startedAt);
         return;
       }
       if (unchanged === 'skip' || unchanged === 'deleted') {
         // A deleted session completes exactly as `upsert`'s silent rejection always did.
         await this.completeRow(
           row,
-          filePath,
           startedAt,
           unchanged === 'skip' ? 'skipped' : 'success',
         );
@@ -580,6 +638,9 @@ export class UploadQueueSchedulerService
         uploadParams.logType,
         lines,
         uploadParams.userId,
+        // `bodyBytes` (→ `repositories.max_upload_bytes`) is an indicator (FR-11): the row's
+        // `size_bytes` as staged — possibly compressed bytes, or `totalSize` for a chunked
+        // upload. Inflated bytes are deliberately not counted.
         Number(row.size_bytes),
         uploadParams.parentSessionId,
         uploadParams.workflowRunId,
@@ -596,7 +657,7 @@ export class UploadQueueSchedulerService
       if (upsertResult.status === 'upload-full') {
         // DD-8/DD-9: the delta does not continue the stored log — the hook is asked (once,
         // through `failedUploads`) to send the whole file instead.
-        await this.failUploadFull(row, filePath, startedAt);
+        await this.failUploadFull(row, startedAt);
         return;
       }
 
@@ -605,7 +666,7 @@ export class UploadQueueSchedulerService
         // controller's lock-free pre-check lost a race). Nothing was written; the row is
         // kept as `rejected_foreign_session` so the uploader gets the warning once via
         // `getPendingWarnings` and the admin stats show it.
-        await this.rejectForeignSession(row, filePath, startedAt);
+        await this.rejectForeignSession(row, startedAt);
         return;
       }
 
@@ -613,7 +674,6 @@ export class UploadQueueSchedulerService
       // `superseded`.
       await this.completeRow(
         row,
-        filePath,
         startedAt,
         upsertResult.status === 'superseded' ? 'superseded' : 'success',
       );
@@ -630,7 +690,13 @@ export class UploadQueueSchedulerService
       const classified = classifyUploadError(err);
       let message = classified.summary;
       if (classified.code === 'ENOENT') {
-        message += ` (${await this.diagnoseMissingFile(row)})`;
+        message += ` (${await this.uploadQueueService.diagnoseMissingStagedBody(
+          {
+            userId: row.user_id,
+            uploadId: row.upload_id,
+            sessionId: row.session_id,
+          },
+        )})`;
       }
       const attempt = Number(row.attempts ?? 0) + 1;
       const maxAttempts = this.getMaxAttempts();
@@ -668,6 +734,14 @@ export class UploadQueueSchedulerService
             updatedAt: new Date(),
           })
           .where(eq(uploadQueue.id, row.id));
+        // FR-4: the failed OTEL chunk leaves a durable record (never throws).
+        await recordFailedOtelChunk(
+          this.db,
+          row,
+          'ingest-error',
+          message,
+          this.logger,
+        );
       }
 
       try {
@@ -690,11 +764,13 @@ export class UploadQueueSchedulerService
    */
   private async completeRow(
     row: UploadQueueRawRow,
-    filePath: string,
     startedAt: Date,
     outcome: UploadQueueMeasurementOutcome,
   ): Promise<void> {
     await this.db.delete(uploadQueue).where(eq(uploadQueue.id, row.id));
+    // FR-4: a row that completes has no failure to record — drop a record an earlier failed
+    // attempt left (the admin reprocess case). Never throws.
+    await deleteFailedOtelChunkRecord(this.db, row, this.logger);
     try {
       // Deliberately after the delete: recording a measurement must never delay (or
       // fail) the completion of an upload, so this runs once the row is already gone.
@@ -707,7 +783,8 @@ export class UploadQueueSchedulerService
       );
     }
     try {
-      await fs.promises.unlink(filePath);
+      // FR-11: the one deleter — the whole file set (single file or every slice).
+      await this.uploadQueueService.unlinkStagedBody(stagedBodyRowOf(row));
     } catch {
       // Best-effort: the DB row is already gone, which is the source of
       // truth for "processed" — a leftover file is at worst a small amount
@@ -771,6 +848,14 @@ export class UploadQueueSchedulerService
         updatedAt: new Date(),
       })
       .where(eq(uploadQueue.id, row.id));
+    // FR-4: the failed OTEL chunk leaves a durable record (never throws).
+    await recordFailedOtelChunk(
+      this.db,
+      row,
+      'content-hash-mismatch',
+      CONTENT_HASH_MISMATCH,
+      this.logger,
+    );
     try {
       await this.recordMeasurement(row, startedAt, new Date(), 'failure');
     } catch (err) {
@@ -792,22 +877,19 @@ export class UploadQueueSchedulerService
    */
   private async failUploadFull(
     row: UploadQueueRawRow,
-    filePath: string,
     startedAt: Date,
   ): Promise<void> {
     this.logger.log(
       `Upload queue append does not continue the stored log, asking for a full upload: id=${row.id} sessionId=${row.session_id} logType=${row.log_type} startLine=${row.start_line}`,
     );
     try {
-      await fs.promises.unlink(filePath);
+      await this.uploadQueueService.unlinkStagedBody(stagedBodyRowOf(row));
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-        this.logger.warn(
-          `Failed to remove staged append body for id=${row.id} fileName=${row.file_name}: ${
-            err instanceof Error ? err.message : String(err)
-          }`,
-        );
-      }
+      this.logger.warn(
+        `Failed to remove staged append body for id=${row.id} fileName=${row.file_name}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
     }
     await this.db
       .update(uploadQueue)
@@ -839,7 +921,6 @@ export class UploadQueueSchedulerService
    */
   private async rejectForeignSession(
     row: UploadQueueRawRow,
-    filePath: string,
     startedAt: Date,
   ): Promise<void> {
     await this.db
@@ -851,7 +932,8 @@ export class UploadQueueSchedulerService
       })
       .where(eq(uploadQueue.id, row.id));
     try {
-      await fs.promises.unlink(filePath);
+      // Foreign-session data must not be kept: the whole file set goes.
+      await this.uploadQueueService.unlinkStagedBody(stagedBodyRowOf(row));
     } catch {
       // Best-effort, as on the success path: the row status is the source of truth.
     }
@@ -863,37 +945,6 @@ export class UploadQueueSchedulerService
           err instanceof Error ? err.message : String(err)
         }`,
       );
-    }
-  }
-
-  /**
-   * Best-effort context for an `ENOENT` on `row.file_name`: lists whatever
-   * `${uploadId}.*` files (chunked uploads) or exact `sessionId`-prefixed
-   * matches actually exist in the staging dir right now. Appended to the
-   * `failed` row's `errorMessage` so the admin Upload Queue tab shows enough
-   * to diagnose a stale-pointer race like the one `reassembleChunks()` used
-   * to have, without needing shell access to the container.
-   */
-  private async diagnoseMissingFile(row: UploadQueueRawRow): Promise<string> {
-    try {
-      // FR-9: the row's per-user staging dir and the legacy flat dir.
-      const entries: string[] = [];
-      for (const owner of [row.user_id, null]) {
-        const dir = resolveStagingPath(
-          this.uploadQueueService.resolveStagingDir(),
-          owner,
-        );
-        entries.push(...(await fs.promises.readdir(dir).catch(() => [])));
-      }
-      const prefix = row.upload_id ?? row.session_id;
-      const matches = entries.filter((entry) => entry.startsWith(prefix));
-      return matches.length > 0
-        ? `related files found in staging dir: ${matches.join(', ')}`
-        : `no related files found in staging dir for prefix=${prefix}`;
-    } catch (err) {
-      return `could not list staging dir for diagnosis: ${
-        err instanceof Error ? err.message : String(err)
-      }`;
     }
   }
 }

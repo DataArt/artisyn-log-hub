@@ -49,6 +49,7 @@ import { writeClaudeDerived } from './claude-derived-writer';
 import { decideIngestSkip, isIngestSkippableType } from './ingest-skip';
 import { decideIngestAppend } from './ingest-append';
 import { INGEST_VERSION, type UpsertIngestMeta } from './ingest-version';
+import { stripBinaryPayloads } from '@loghub/binary-stub';
 import { rewriteSessionTreeFileStats } from './session-file-stats-writer';
 import { LogBodyGzService } from './log-body-gz.service';
 import { SessionReextractService } from './session-reextract.service';
@@ -139,6 +140,16 @@ export type CheckUnchangedResult = 'skip' | 'process' | 'deleted' | 'foreign';
 /** Log types whose stats depend on the tree's artisyn edit records (DD-21). */
 function isTranscriptType(logType: string): boolean {
   return logType === 'claude' || logType === 'claude-subagent';
+}
+
+/**
+ * Replaces every base64 binary payload of incoming lines with a stub
+ * (docs/knowledgebase/algorithms/transcript-binary-stub.md). Runs on every namespace — the rule
+ * is shape-gated, so non-transcript lines come back as the same references. Only incoming lines
+ * go through it: a stored body (the `previous` part of an append) is never rewritten.
+ */
+function stripIncomingLines(lines: object[]): object[] {
+  return lines.map((line) => stripBinaryPayloads(line).record);
 }
 
 /**
@@ -516,8 +527,11 @@ export class LogsService {
     ingest?: UpsertIngestMeta,
   ): Promise<UpsertResult> {
     // The body this upload writes: the uploaded lines, or — for an append row — the stored
-    // body followed by the uploaded delta (Step 1a below).
-    let lines = inputLines;
+    // body followed by the uploaded delta (Step 1a below). Incoming lines (a full body or an
+    // append delta) are stored with their binary payloads stubbed; `body_sha256` was computed
+    // by the caller over the raw staged body, so the identical-upload skip is unaffected.
+    const strippedInput = stripIncomingLines(inputLines);
+    let lines = strippedInput;
     let foreignSession = false;
     // DD-27: set when the tombstone check (inside the transaction, after the tree lock)
     // rejected the upload. Nothing is written.
@@ -601,7 +615,8 @@ export class LogsService {
                   typeof line === 'object' && line !== null,
               )
             : [];
-          lines = [...previous, ...inputLines];
+          // `previous` is kept as stored (a body stored before stubbing keeps its payloads).
+          lines = [...previous, ...strippedInput];
         }
 
         // Step 1b — artisyn only: the roots this session already knew before this upload. The
@@ -1350,7 +1365,9 @@ export class LogsService {
     input: ImportSessionInput,
     effectiveUserId: number,
   ): Promise<void> {
-    const { logType, lines } = log;
+    const { logType } = log;
+    // Imported lines are stored with their binary payloads stubbed, like a hook upload.
+    const lines = stripIncomingLines(log.lines);
     const {
       firstPrompt,
       gitBranch,

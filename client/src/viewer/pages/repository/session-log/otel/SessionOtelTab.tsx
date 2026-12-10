@@ -262,7 +262,7 @@ export function SessionOtelTab({
           </div>
           <SessionOtelAccount plan={state.plan} />
           <OtelRealtimeNotice
-            input={otelNoticeFromSession(status.realtime)}
+            input={otelNoticeFromSession(status.realtime, status.live)}
             filled={live.filled}
           />
           {status.slowUpdates && status.slowReason !== null && (

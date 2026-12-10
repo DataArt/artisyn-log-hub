@@ -31,11 +31,15 @@
 // leaves, the next full upload, a stale delta, ordering of append rows, a gzipped delta and two
 // concurrent deltas with the same startLine.
 //
+// Step 24 (2026-12-10-strip-transcript-images, algorithm doc transcript-binary-stub.md): the server
+// ingest replaces base64 image / PDF payloads with stubs in a full upload and in an append delta,
+// and never rewrites the stored part of an append (a row seeded with payloads keeps them).
+//
 // Replaces:
 //   - server/test/logs.e2e-spec.ts block «artisyn log extraction» (17)
 //   - server/src/logs/artisyn-extractor.spec.ts (repository, branch and time extraction: ≈ 8)
 import { createHash, randomBytes } from 'crypto';
-import { gunzipSync } from 'zlib';
+import { gunzipSync, gzipSync } from 'zlib';
 import { test, expect } from '../fixtures';
 import { createApiKey } from '../helpers/api-key';
 import {
@@ -49,6 +53,7 @@ import {
   sessionRowCount,
   storedBody,
 } from '../helpers/ingest';
+import { imageTranscript, payloadsIn, stubbedRows } from '../fixtures/binary/binary-payloads';
 import { ownRepoId } from '../helpers/prompt-session';
 import { waitForQueueIdle } from '../helpers/queue';
 import { infoValue, openSession } from '../helpers/session-view';
@@ -846,7 +851,7 @@ test('@S-INGEST-02 first v2 upload: repository, branch, user, context; re-upload
     expect(await storedBody(db, sidOrd, 'claude')).toEqual(lines);
   });
 
-  await test.step('22. A gzipped delta (Content-Encoding: gzip) is stored exactly like a plain one; its processed size is the plain delta size', async () => {
+  await test.step('22. A gzipped delta (Content-Encoding: gzip) is stored exactly like a plain one; its processed size is the staged (gzipped) size — an indicator, FR-11 of 2026-12-10-otel-loss-waf-heal', async () => {
     const sidGz = `sess-append-gz-${run}`;
     const lines = transcript(sidGz);
     await send(key.key, sidGz, 'claude', ndjson(lines.slice(0, 3)));
@@ -856,7 +861,9 @@ test('@S-INGEST-02 first v2 upload: repository, branch, user, context; re-upload
     expect(await storedBody(db, sidGz, 'claude')).toEqual(lines);
     await expect
       .poll(() => processedSizes(db, sidGz))
-      .toEqual([Buffer.byteLength(ndjson(lines.slice(0, 3))), Buffer.byteLength(ndjson(lines.slice(3)))]);
+      // FR-11: the body is staged as received and size_bytes is the staged size, so the gzipped
+      // delta is measured by its compressed bytes (the same gzipSync output the helper sent).
+      .toEqual([Buffer.byteLength(ndjson(lines.slice(0, 3))), gzipSync(Buffer.from(ndjson(lines.slice(3)), 'utf8')).length]);
   });
 
   await test.step('23. Two concurrent deltas with the same startLine: one is applied, the other fails «upload-full» and is reported in failedUploads; the full re-upload leaves exactly one copy of every line', async () => {
@@ -880,5 +887,39 @@ test('@S-INGEST-02 first v2 upload: repository, branch, user, context; re-upload
     const stored = (await storedBody(db, sidCc, 'claude')) as Array<{ uuid: string }>;
     expect(stored).toEqual(lines);
     expect(new Set(stored.map((l) => l.uuid)).size, 'every line once').toBe(lines.length);
+  });
+
+  await test.step('24. Transcript binary stub: a full upload and an append delta with PNG / JPEG / PDF payloads are stored as stubs; an append onto a row stored before the change (payloads written straight into logs.body) keeps the stored lines as they are and stubs only the delta', async () => {
+    const sidImg = `sess-img-${run}`;
+    const first = imageTranscript(sidImg, { at: new Date(at('19:00:00')) });
+    const more = imageTranscript(sidImg, { prefix: 'more', at: new Date(at('19:05:00')) });
+    await send(key.key, sidImg, 'claude', ndjson(first));
+    await queueA();
+    const stored = await storedBody(db, sidImg, 'claude');
+    expect(payloadsIn(JSON.stringify(stored)), 'no payload stored by a full upload').toEqual([]);
+    expect(stored, 'every record kept, payloads as stubs').toEqual(stubbedRows(first));
+    await appendOk(sidImg, first.length, more);
+    await queueA();
+    expect(await storedBody(db, sidImg, 'claude'), 'the delta is stubbed too').toEqual(stubbedRows([...first, ...more]));
+
+    // A row stored before the change: the ingest path would stub it, so its payload body is
+    // written straight into the row (the body trigger moves body_rev, nothing else changes).
+    const sidOld = `sess-img-old-${run}`;
+    const oldRows = imageTranscript(sidOld, { at: new Date(at('19:10:00')) });
+    await send(key.key, sidOld, 'claude', ndjson(oldRows));
+    await queueA();
+    await db.query(
+      `UPDATE logs l SET body = $2::jsonb FROM sessions s
+        WHERE s.id = l.session_id AND s.session_id = $1 AND l.log_type = 'claude'`,
+      [sidOld, JSON.stringify(oldRows)],
+    );
+    expect(payloadsIn(JSON.stringify(await storedBody(db, sidOld, 'claude'))), 'the seeded row holds payloads').toEqual(['png', 'jpeg', 'pdf']);
+    const oldMore = imageTranscript(sidOld, { prefix: 'more', at: new Date(at('19:15:00')) });
+    await appendOk(sidOld, oldRows.length, oldMore);
+    await queueA();
+    const after = (await storedBody(db, sidOld, 'claude')) ?? [];
+    expect(after, 'stored + delta').toHaveLength(oldRows.length + oldMore.length);
+    expect(after.slice(0, oldRows.length), 'the stored lines are not rewritten').toEqual(oldRows);
+    expect(after.slice(oldRows.length), 'only the delta is stubbed').toEqual(stubbedRows(oldMore));
   });
 });

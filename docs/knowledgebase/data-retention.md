@@ -194,7 +194,13 @@ developer's disk, and never touches the database. It exists because `otel-receiv
 - **Rule:** delete every `*.jsonl` in that directory whose `mtimeMs` is older than
   `retentionDays × 86400000`, plus any **zero-byte** `*.jsonl` regardless of age — `listJsonlFiles()`
   filters empty files out of the upload pass, so without this they would never be reconsidered.
-  The current session's own file is never deleted.
+  The current session's own file is never deleted. Neither is a chunk the run failed to upload, nor
+  a chunk with a record in `<otelDir>/otel-blocked.json` (blocked by a WAF or proxy in every
+  encoding), whatever its age.
+- **Blocked-chunk disk guard:** the only thing that deletes a recorded blocked chunk. Per repo, it
+  deletes records older than 90 days and, oldest first, records beyond 1 GiB in total, each with an
+  `otel blocked: deleted …` line in `hook.log` and named in the `otel-chunks-blocked`
+  recommendation. Rules: [algorithms/hook-otel-blocked-chunks.md](algorithms/hook-otel-blocked-chunks.md).
 - **Locking:** none of its own. It runs inside the `acquireUploadLock(telemetryDir, …)` that
   `main()` already holds, and the otel directory lives inside `telemetryDir`, so it is already
   serialised against a concurrent `prompt-upload-hook.js` run of the same project.

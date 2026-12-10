@@ -143,8 +143,11 @@ fields is in [What is collected](data-collection.md#what-is-collected).
    Gzip, chunks under 1 MB that resume after a break, only new lines when possible.
    Failed uploads stay on disk and retry ([Background log uploads](otel-architecture.md#background-log-uploads)).
 10. **Receiver → Log Hub server** (HTTPS POST `/api/v2/otel-realtime`, `X-API-Key`). On by default:
-   OTEL logs and spans while the session runs. For this the receiver also holds the API key, in
-   memory and in `~/.artisyn/otel/registry.json` in the user profile.
+   OTEL logs and spans while the session runs. For this the receiver reads the API key from the
+   repository's `.artisyn/config/log-hub.local.json` and keeps it in memory only. Since hook 4.1
+   `~/.artisyn/otel/registry.json` in the user profile holds only the path of that file
+   (`keyPath`), never the key; an entry an older receiver wrote with a key is rewritten without it.
+   A session of an older hook still sends its key to the receiver, which keeps it in memory only.
 11. **Hook → `claude -p`** (optional, off until enabled per repository). The hook asks the server
    whether [post-turn analysis](data-collection.md#post-turn-analysis) is on, then runs a local
    `claude -p` with turn aggregates and a size-capped sample of prompt texts.

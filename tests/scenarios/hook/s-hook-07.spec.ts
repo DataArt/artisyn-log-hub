@@ -55,6 +55,14 @@
 // the re-queue: repo X's `max-attempts` record comes back as one `stop` job and uploads, while repo
 // Z's `upload-rejected` record stays in `failed/`.
 //
+// Steps 34–39 (2026-12-10 receiver registry without the API key, hook 4.1.0): a register with
+// `realtime.keyPath` streams with the key read from that file (a sent `apiKey` ignored), an old
+// hook's `realtime.apiKey` is used from memory only; `registry.json` never holds a key, also after
+// a seeded old-format entry is loaded; after restarts the key comes from the (derived) `keyPath`; a
+// renamed-away key file stops realtime with one log line and it resumes when the file is back; a
+// moved repo streams from its new location; a real SessionStart in a nested repo registers its
+// nested `keyPath`; and no file under `~/.artisyn/` ever holds a key value.
+//
 // Replaces:
 //   - hook/.claude/telemetry_tool/__tests__/otel-receiver.test.js (45; one representative per class)
 //   - hook/.claude/telemetry_tool/__tests__/otel-register.test.js — receiver side of register (≈ 6)
@@ -252,10 +260,12 @@ function killUploaderOf(home: string | undefined): void {
 }
 
 test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tricks and huge bodies @mode-a', async () => {
-  test.setTimeout(420_000);
+  test.setTimeout(600_000);
   const dirs = tempDirs();
   const receivers: ReceiverProcess[] = [];
   let hub: FakeLogHub | undefined;
+  let keyHub: FakeLogHub | undefined;
+  let keyHome: string | undefined;
   let collector: FakeCollector | undefined;
   try {
     const toolDir = copyToolDir(dirs);
@@ -1100,8 +1110,15 @@ test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tric
         expect(lock, 'the stale uploader lock was retaken').toMatchObject({ pid: second.child.pid });
         expect(new Set(slowHub.uploads()), 'the same uploads as an uninterrupted run').toEqual(new Set(['artisyn/kj-1', 'claude/kj-1']));
         expect(slowHub.requests.every((r) => r.headers['x-api-key'] === 'k-hook07-kill')).toBe(true);
-        expect(readHookLog(q.qRepo, 'send-logs-hook.js').some((l) => l.includes(`run-job done: ${q.job}`))).toBe(true);
-        expect(fs.existsSync(path.join(telemetryDir(q.qRepo), '.upload.lock')), 'the dead uploader’s repo lock is freed').toBe(false);
+        // runJob() deletes the job first, then writes the `run-job done` line and only then frees the
+        // repo upload lock (its finally), in the uploader process: wait for both instead of reading
+        // them the instant the queue empties.
+        await expect
+          .poll(() => readHookLog(q.qRepo, 'send-logs-hook.js').some((l) => l.includes(`run-job done: ${q.job}`)), { timeout: 10_000 })
+          .toBe(true);
+        await expect
+          .poll(() => fs.existsSync(path.join(telemetryDir(q.qRepo), '.upload.lock')), { message: 'the dead uploader’s repo lock is freed', timeout: 10_000 })
+          .toBe(false);
         await stopReceiver(second);
       } finally {
         await slowHub.close();
@@ -1292,8 +1309,209 @@ test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tric
         await rqHub.close();
       }
     });
+
+    // ---- Steps 34–39: the keyless registry (task 2026-12-10-receiver-registry-no-apikey, hook 4.1.0).
+    // A fourth fake home with its own fake Log Hub. Repo K registers like a 4.1.0 hook
+    // (`realtime.keyPath`, plus a stray `apiKey` the receiver must ignore), repo O like a 4.0.0 hook
+    // (`realtime.apiKey`, no `keyPath`). Every key value is distinct, so the header of a realtime
+    // request names the file (or register) it came from, and step 39 can grep for each of them.
+    const kHome = dirs.make('key-home');
+    keyHome = kHome;
+    const kState = await writeSharedState(kHome);
+    const kAuth = { token: kState.token, home: kHome };
+    let kPort = kState.port;
+    const kHub = await startFakeLogHub((req) =>
+      req.path === '/api/v2/otel-realtime'
+        ? { status: 200, body: JSON.stringify({ accepted: { calls: 0, spans: 0 }, cursor: 'v1.1', minIntervalMs: 5000 }) }
+        : { status: 201, body: JSON.stringify({ warnings: [] }) },
+    );
+    keyHub = kHub;
+    const kRegistryFile = path.join(kState.stateDir, 'registry.json');
+    const kLog = () => fs.readFileSync(path.join(kState.stateDir, 'receiver.log'), 'utf8');
+    const kRegistry = (): Record<string, Record<string, unknown>> => {
+      try {
+        const parsed: unknown = JSON.parse(fs.readFileSync(kRegistryFile, 'utf8'));
+        if (!isRecord(parsed) || !isRecord(parsed.sessions)) return {};
+        const out: Record<string, Record<string, unknown>> = {};
+        for (const [id, entry] of Object.entries(parsed.sessions)) if (isRecord(entry)) out[id] = entry;
+        return out;
+      } catch {
+        return {};
+      }
+    };
+    const keyFile = (root: string) => path.join(root, '.artisyn', 'config', 'log-hub.local.json');
+    /** The realtime batches of one session: the `x-api-key` each carried, in arrival order. */
+    const rtKeys = (sid: string): string[] =>
+      kHub.requests
+        .filter((r) => r.path === '/api/v2/otel-realtime')
+        .filter((r) => {
+          const raw = r.headers['content-encoding'] === 'gzip' ? zlib.gunzipSync(r.body) : r.body;
+          const parsed: unknown = JSON.parse(raw.toString('utf8'));
+          return isRecord(parsed) && parsed.sessionId === sid;
+        })
+        .map((r) => String(r.headers['x-api-key'] ?? ''));
+    let kSeq = 0;
+    const kSend = async (sid: string) => {
+      kSeq += 1;
+      const res = await rawRequest(kPort, '/v1/logs', logsBody([{ sessionId: sid, nano: `17356896000000${String(90000 + kSeq)}` }]));
+      expect(res.status, res.body).toBe(200);
+    };
+    /** Sends one record of `sid` and returns the key of the next realtime batch of that session. */
+    const nextBatchKey = async (sid: string): Promise<string> => {
+      const before = rtKeys(sid).length;
+      await kSend(sid);
+      await expect.poll(() => rtKeys(sid).length, { timeout: 20_000, message: `a realtime batch of ${sid}` }).toBeGreaterThan(before);
+      return rtKeys(sid)[before];
+    };
+    const kRegister = async (sid: string, repo: SharedRepo, realtime: Record<string, unknown>) => {
+      const res = await authedRequest(kPort, '/artisyn/register', {
+        sessionId: sid, gitRoot: repo.root, otelDir: repo.otelDir, hookVersion: repo.hookVersion, contract: 1,
+        repoKey: repoKeyOf(repo.root), signals: repo.signals, uploader: repo.uploader, realtime,
+      }, kAuth);
+      expect(res.status, res.body).toBe(200);
+    };
+    let kReceiver: (ReceiverProcess & { port: number }) | undefined;
+    const kStart = async () => {
+      kReceiver = await startSharedReceiver(toolDir, { home: kHome, stateDir: kState.stateDir, port: kPort });
+      receivers.push(kReceiver);
+      kPort = kReceiver.port;
+    };
+    const kStop = async () => {
+      const bye = await authedRequest(kPort, '/artisyn/shutdown', {}, kAuth);
+      expect(bye.status, bye.body).toBe(200);
+      expect(await waitForExit(kReceiver!)).toBe(0);
+    };
+    const repoK = makeSharedRepo(dirs, 'key-k', '4.1.0', { logs: true, metrics: true, spans: false });
+    const repoO = makeSharedRepo(dirs, 'key-o', '4.0.0', { logs: true, metrics: true, spans: false });
+    writeConfig(repoK.root, { base: { serverUrl: kHub.url }, local: { apiKey: 'k-file-K' } });
+    writeConfig(repoO.root, { base: { serverUrl: kHub.url }, local: { apiKey: 'k-file-O' } });
+    const rtK = { enabled: true, serverUrl: kHub.url, intervalMs: 5000, keyPath: keyFile(repoK.root), apiKey: 'k-stray-K' };
+    const rtO = { enabled: true, serverUrl: kHub.url, intervalMs: 5000, apiKey: 'k-reg-O' };
+
+    await test.step('34. FR-1 / FR-5: a 4.1.0 register (keyPath and a stray apiKey) streams with the key from K’s file, a 4.0.0 register (apiKey, no keyPath) with its registered key; the debounced persist writes no key — K holds its keyPath (keySource keyPath), O the keyPath derived from its gitRoot (keySource register)', async () => {
+      await kStart();
+      await kRegister('rk', repoK, rtK);
+      await kRegister('ro', repoO, rtO);
+      expect(await nextBatchKey('rk'), 'a valid keyPath wins over a sent apiKey').toBe('k-file-K');
+      expect(await nextBatchKey('ro'), 'an old hook’s key is used from memory').toBe('k-reg-O');
+      await expect.poll(() => Object.keys(kRegistry()).sort(), { timeout: 10_000 }).toEqual(['rk', 'ro']);
+      const saved = kRegistry();
+      expect(saved.rk.realtime).toEqual({ enabled: true, serverUrl: kHub.url, apiKey: '', intervalMs: 5000, keyPath: keyFile(repoK.root), keySource: 'keyPath' });
+      expect(saved.ro.realtime).toEqual({ enabled: true, serverUrl: kHub.url, apiKey: '', intervalMs: 5000, keyPath: keyFile(repoO.root), keySource: 'register' });
+      const raw = fs.readFileSync(kRegistryFile, 'utf8');
+      for (const key of ['k-file-K', 'k-stray-K', 'k-reg-O', 'k-file-O']) expect(raw, key).not.toContain(key);
+    });
+
+    await test.step('35. FR-2 / FR-1 / FR-4: after a restart K streams with its file key and O with the key of its derived keyPath file; a registry.json seeded with an old-format entry (realtime.apiKey, no keyPath) loads, that key keeps streaming from memory, and the next debounced persist rewrites the entry keyless with the derived keyPath', async () => {
+      await kStop();
+      await kStart();
+      expect(kLog()).toMatch(/registry-load sessions=2 expired=0(?! keyed)/);
+      expect(await nextBatchKey('rk')).toBe('k-file-K');
+      expect(await nextBatchKey('ro'), 'after a restart an old hook’s key comes from its derived keyPath').toBe('k-file-O');
+
+      await kStop();
+      const seeded: unknown = JSON.parse(fs.readFileSync(kRegistryFile, 'utf8'));
+      if (!isRecord(seeded) || !isRecord(seeded.sessions) || !isRecord(seeded.sessions.ro)) throw new Error('registry.json has no ro entry');
+      // What a 4.0.0 receiver wrote: the key on disk, no keyPath / keySource.
+      seeded.sessions.ro.realtime = { enabled: true, serverUrl: kHub.url, apiKey: 'k-seed-O', intervalMs: 5000 };
+      fs.writeFileSync(kRegistryFile, JSON.stringify(seeded), 'utf8');
+      await kStart();
+      expect(kLog()).toMatch(/registry-load sessions=2 expired=0 keyed=1/);
+      expect(await nextBatchKey('ro'), 'the loaded key is used from memory').toBe('k-seed-O');
+      await expect.poll(() => fs.readFileSync(kRegistryFile, 'utf8').includes('k-seed-O'), { timeout: 15_000, message: 'the seeded key is rewritten away' }).toBe(false);
+      const after = kRegistry();
+      expect(after.ro.realtime).toEqual({ enabled: true, serverUrl: kHub.url, apiKey: '', intervalMs: 5000, keyPath: keyFile(repoO.root), keySource: 'register' });
+      for (const [id, entry] of Object.entries(after)) {
+        expect(isRecord(entry.realtime) ? entry.realtime.apiKey : null, `${id}: no persisted entry holds a key`).toBe('');
+      }
+    });
+
+    await test.step('36. FR-2: K’s log-hub.local.json renamed away — no realtime request and exactly one receiver.log line naming the keyPath (never a key); restored — realtime resumes with no register', async () => {
+      const file = keyFile(repoK.root);
+      const aside = `${file}.aside`;
+      const unavailable = () => kLog().split(/\r?\n/).filter((l) => l.includes('rt-key-unavailable'));
+      const before = rtKeys('rk').length;
+      fs.renameSync(file, aside);
+      await kSend('rk');
+      await expect.poll(() => unavailable().length, { timeout: 20_000, message: 'one rt-key-unavailable line' }).toBe(1);
+      await kSend('rk');
+      // Longer than one realtime interval: a flush with a key would have sent by now.
+      await new Promise((resolve) => setTimeout(resolve, 7000));
+      expect(rtKeys('rk').length, 'no realtime request without a key').toBe(before);
+      expect(unavailable(), 'logged once per (keyPath, signature)').toHaveLength(1);
+      expect(unavailable()[0]).toContain(`keyPath=${file}`);
+      fs.renameSync(aside, file);
+      expect(await nextBatchKey('rk'), 'resumes by itself once the file is back').toBe('k-file-K');
+      expect(unavailable()).toHaveLength(1);
+    });
+
+    await test.step('37. FR-3: repo K moved to another folder and registered again from there — records land in the new otelDir and realtime uses the key file at the new location; nothing is recreated at the old one', async () => {
+      const movedRoot = dirs.make('key-k-moved');
+      fs.cpSync(repoK.root, movedRoot, { recursive: true });
+      rmrf(repoK.root);
+      const moved: SharedRepo = {
+        ...repoK,
+        root: movedRoot,
+        toolDir: path.join(movedRoot, 'plugin', 'scripts'),
+        otelDir: path.join(movedRoot, 'telemetry', 'otel'),
+        uploader: path.join(movedRoot, 'fake-uploader', 'send-logs-hook.js'),
+        sweepCalls: path.join(movedRoot, 'sweep-calls.log'),
+      };
+      writeConfig(movedRoot, { local: { apiKey: 'k-file-K-moved' } });
+      const linesBefore = hasSession(moved.otelDir, 'rk') ? sessionLines(moved.otelDir, 'rk').length : 0;
+      await kRegister('rk', moved, { ...rtK, keyPath: keyFile(movedRoot) });
+      expect(await nextBatchKey('rk')).toBe('k-file-K-moved');
+      expect(sessionLines(moved.otelDir, 'rk').length).toBeGreaterThan(linesBefore);
+      expect(fs.existsSync(repoK.root), 'no ghost tree at the old location').toBe(false);
+      await expect.poll(() => kRegistry().rk?.realtime ?? null, { timeout: 10_000 }).toMatchObject({ keyPath: keyFile(movedRoot), keySource: 'keyPath', apiKey: '' });
+    });
+
+    await test.step('38. FR-1: a real 4.1.0 SessionStart from a subfolder of a nested repo (plugin installed in it, inside an outer repo with its own key) registers a keyPath under the nested installed root and no key; realtime uses the nested key before and after a receiver restart', async () => {
+      const outer = makeFakeGitRepo(dirs, { remote: 'git@git.arrakis.test:o/outer.git' });
+      writeConfig(outer, { base: { ...QUIET_HOOK_CONFIG, serverUrl: kHub.url }, local: { apiKey: 'k-outer' } });
+      const inner = path.join(outer, 'inner');
+      fs.cpSync(makeFakeGitRepo(dirs, { remote: 'git@git.arrakis.test:o/inner.git' }), inner, { recursive: true });
+      const tool = copyToolDirTo(path.join(inner, '.artisyn', 'marketplace', 'plugins', 'log-hub-hooks', 'scripts'));
+      writeConfig(inner, { base: { ...QUIET_HOOK_CONFIG, otelEnabled: true, serverUrl: kHub.url }, local: { apiKey: 'k-inner' } });
+      const cwd = path.join(inner, 'src', 'deep');
+      fs.mkdirSync(cwd, { recursive: true });
+      const sid = 'nested-38';
+      const run = await runScript(tool, 'lifecycle-hook.js', { hook_event_name: 'SessionStart', session_id: sid, cwd, source: 'startup' }, { home: kHome, timeoutMs: 120_000 });
+      expect(run.code, run.stderr).toBe(0);
+      await expect.poll(() => isRecord(kRegistry()[sid]), { timeout: 15_000, message: `${sid} registered and persisted` }).toBe(true);
+      const entry = kRegistry()[sid];
+      expect(normalizePath(String(entry.gitRoot))).toBe(normalizePath(inner));
+      const rt = isRecord(entry.realtime) ? entry.realtime : {};
+      expect(normalizePath(String(rt.keyPath)), 'keyPath under the nested installed root').toBe(normalizePath(keyFile(inner)));
+      expect(rt).toMatchObject({ keySource: 'keyPath', apiKey: '', serverUrl: kHub.url });
+      expect(await nextBatchKey(sid)).toBe('k-inner');
+      await kStop();
+      await kStart();
+      expect(await nextBatchKey(sid), 'after a restart too').toBe('k-inner');
+    });
+
+    await test.step('39. NFR security: after the 4.1.0 and 4.0.0 registers, the seeded old entry, restarts and realtime sends, no file anywhere under ~/.artisyn/ (registry, receiver.log, repos.json, upload/, any .tmp) holds any key value', async () => {
+      await kStop();
+      const keys = ['k-file-K', 'k-stray-K', 'k-reg-O', 'k-file-O', 'k-seed-O', 'k-file-K-moved', 'k-inner', 'k-outer'];
+      const files: string[] = [];
+      const walk = (dir: string) => {
+        for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+          const p = path.join(dir, e.name);
+          if (e.isDirectory()) walk(p);
+          else if (e.isFile()) files.push(p);
+        }
+      };
+      walk(path.join(kHome, '.artisyn'));
+      expect(files.map((f) => path.basename(f))).toEqual(expect.arrayContaining(['registry.json', 'receiver.log']));
+      for (const file of files) {
+        const text = fs.readFileSync(file, 'latin1');
+        for (const key of keys) expect(text.includes(key), `${key} in ${path.relative(kHome, file)}`).toBe(false);
+      }
+    });
   } finally {
     for (const r of receivers) await stopReceiver(r);
+    killUploaderOf(keyHome);
+    await keyHub?.close();
     await hub?.close();
     await collector?.close();
     dirs.cleanup();

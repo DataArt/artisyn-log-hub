@@ -19,30 +19,28 @@
  */
 
 const crypto = require('crypto');
-const fs = require('fs');
 const path = require('path');
-const zlib = require('zlib');
 
 const { hookLog } = require('./hook-log');
 const { sanitizeNdjson } = require('./ndjson-sanitize');
+const { stripUploadBody } = require('./binary-stub');
 const {
   MANIFEST_V2_NAME, appendStateOf, failedUploadManifestKeys, paramsSha256, readManifestV2,
 } = require('./upload-skip');
 const {
   CHUNK_SIZE_BYTES,
   bodyContentSha256,
+  encodingLadder,
   formatServerOrigin,
-  isLoopbackServerUrl,
-  isEncodingRejection,
-  isGzipUnsupported,
+  readJsonStateFile,
   readPendingUploads,
+  sendOnLadder,
+  serverStateKey,
   uploadFile,
+  writeJsonStateFileAtomic,
 } = require('./upload-logs');
 
 const HOOK_FILE = 'append-upload.js';
-
-/** A delta smaller than this is sent uncompressed: gzip would save too little to be worth it. */
-const APPEND_GZIP_MIN_BYTES = 16384;
 
 /**
  * The largest uncompressed delta sent to the append route. A pre-append server parses an unknown
@@ -119,25 +117,23 @@ function stateAfterFull(buf) {
 }
 
 /**
- * The encoding of a delta (Design Decision 16). Pure. Gzip only when the delta is at least
- * `APPEND_GZIP_MIN_BYTES`, the server has not rejected gzip in this process, the server is not
- * loopback and the gzipped body is actually smaller.
+ * The first encoding of a delta (Design Decision 16, revised by plan 2026-12-10-otel-loss-waf-heal):
+ * the first entry of its encoding ladder, regardless of size. Pure. Plain for a loopback server or
+ * while gzip is latched off in this process; zstd when the server advertised it, it is not refused
+ * and this Node has it; gzip otherwise.
  *
- * @param {{ plainBytes: number, gzipBytes?: number|null, gzipUnsupported: boolean, loopback: boolean }} input
- * @returns {'gzip'|'identity'}
+ * @param {{ gzipUnsupported: boolean, loopback: boolean, zstdAdvertised?: boolean,
+ *   zstdAvailable?: boolean, zstdRefused?: boolean }} input
+ * @returns {'zstd'|'gzip'|'identity'}
  */
 function chooseAppendEncoding(input) {
-  const { plainBytes, gzipBytes, gzipUnsupported, loopback } = input;
-  if (!(plainBytes >= APPEND_GZIP_MIN_BYTES)) return 'identity';
-  if (gzipUnsupported) return 'identity';
-  if (loopback) return 'identity';
-  if (typeof gzipBytes !== 'number' || !(gzipBytes < plainBytes)) return 'identity';
-  return 'gzip';
-}
-
-/** @param {string} serverUrl @returns {string} the cooldown file's key for this server */
-function appendOffKey(serverUrl) {
-  return String(serverUrl || '').trim().replace(/\/+$/, '');
+  return encodingLadder({
+    loopback: !!input.loopback,
+    gzipUnsupported: !!input.gzipUnsupported,
+    zstdAdvertised: !!input.zstdAdvertised,
+    zstdAvailable: !!input.zstdAvailable,
+    zstdRefused: !!input.zstdRefused,
+  })[0];
 }
 
 /**
@@ -145,13 +141,7 @@ function appendOffKey(serverUrl) {
  * @returns {Record<string, number>} the cooldown map; empty when missing or malformed
  */
 function readAppendOff(telemetryDir) {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(path.join(telemetryDir, APPEND_OFF_FILE), 'utf8'));
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
-  } catch {
-    // missing or malformed — counts as "not off"
-  }
-  return {};
+  return readJsonStateFile(telemetryDir, APPEND_OFF_FILE) || {};
 }
 
 /**
@@ -163,7 +153,7 @@ function readAppendOff(telemetryDir) {
  * @returns {boolean}
  */
 function isAppendOff(telemetryDir, serverUrl, now) {
-  const until = readAppendOff(telemetryDir)[appendOffKey(serverUrl)];
+  const until = readAppendOff(telemetryDir)[serverStateKey(serverUrl)];
   return typeof until === 'number' && Number.isFinite(until) && until > now;
 }
 
@@ -182,22 +172,8 @@ function markAppendOff(telemetryDir, serverUrl, now) {
     // Expired or malformed entries are dropped, so the file never grows without bound.
     if (typeof until === 'number' && Number.isFinite(until) && until > now) clean[key] = until;
   }
-  clean[appendOffKey(serverUrl)] = now + APPEND_OFF_MS;
-  const filePath = path.join(telemetryDir, APPEND_OFF_FILE);
-  const tmpPath = `${filePath}.tmp`;
-  try {
-    fs.mkdirSync(telemetryDir, { recursive: true });
-    fs.writeFileSync(tmpPath, JSON.stringify(clean), 'utf8');
-    fs.renameSync(tmpPath, filePath);
-    return true;
-  } catch {
-    try {
-      fs.unlinkSync(tmpPath);
-    } catch {
-      // never existed, or already gone
-    }
-    return false;
-  }
+  clean[serverStateKey(serverUrl)] = now + APPEND_OFF_MS;
+  return writeJsonStateFileAtomic(telemetryDir, APPEND_OFF_FILE, clean);
 }
 
 /**
@@ -240,7 +216,7 @@ function failureReason(result) {
  *   timeoutMs: number, hookSessionId: string|null, cwd: string|null, telemetryDir: string }} ctx
  * @returns {Promise<{ kind: 'none', newState: AppendState }
  *   | { kind: 'appended', result: object, newState: AppendState, records: number, startLine: number,
- *       plainBytes: number, wireBytes: number, encoding: 'gzip'|'identity' }
+ *       plainBytes: number, wireBytes: number, encoding: 'zstd'|'gzip'|'identity' }
  *   | { kind: 'full-needed', reason: string }>}
  *   `full-needed`: the caller runs its existing full upload and stores `stateAfterFull(buf)`.
  */
@@ -255,40 +231,41 @@ async function uploadWithAppend(ctx) {
     if (plan.kind === 'full') return { kind: 'full-needed', reason: plan.reason };
     if (plan.kind === 'none') return { kind: 'none', newState: plan.newState };
 
-    const delta = plan.delta;
+    // Binary payloads (base64 images / PDFs) are replaced with stubs in the delta that is sent
+    // (algorithm doc transcript-binary-stub.md). The append state in `plan.newState` stays over
+    // the raw file; the record count does not change, so `startLine` / `appendLines` still hold.
+    const delta = stripUploadBody(ctx.namespace, plan.delta).body;
     const plainBytes = delta.length;
     if (plainBytes > APPEND_MAX_PLAIN_BYTES) return { kind: 'full-needed', reason: 'over-budget' };
 
-    const gzipUnsupported = isGzipUnsupported();
-    const loopback = isLoopbackServerUrl(ctx.serverUrl);
-    let gzipped = null;
-    if (plainBytes >= APPEND_GZIP_MIN_BYTES && !gzipUnsupported && !loopback) {
-      gzipped = zlib.gzipSync(delta);
-    }
-    let encoding = chooseAppendEncoding({
-      plainBytes,
-      gzipBytes: gzipped ? gzipped.length : null,
-      gzipUnsupported,
-      loopback,
-    });
-    let wireBody = encoding === 'gzip' && gzipped ? gzipped : delta;
-    if (wireBody.length > CHUNK_SIZE_BYTES) return { kind: 'full-needed', reason: 'over-budget' };
-
-    // DD-24: the hash of the uncompressed delta, the same on a gzipped attempt and a plain retry.
+    // DD-24: the hash of the uncompressed (stripped) delta actually sent, the same in every
+    // encoding of the ladder.
     const contentSha256 = bodyContentSha256(delta);
-    const send = (body, enc) => uploadFile(
-      ctx.serverUrl, ctx.apiKey, ctx.namespace, ctx.sessionId, body, ctx.timeoutMs,
-      ctx.hookSessionId, ctx.cwd, ctx.parentSessionId || null, ctx.workflowRunId || null, null,
-      enc === 'gzip' ? 'gzip' : null, null, ctx.agentMeta || null, contentSha256, plan.startLine,
-    );
-
-    let result = await send(wireBody, encoding);
-    if (!result.success && encoding === 'gzip' && isEncodingRejection(result)) {
-      // Same delta, same URL — only the encoding changes (as `uploadFileMaybeCompressed` does).
-      encoding = 'identity';
-      wireBody = delta;
-      result = await send(wireBody, encoding);
-    }
+    let lastWireBytes = 0;
+    // The delta goes down its encoding ladder (as `uploadFileMaybeCompressed` does): the same delta
+    // and URL, only the encoding changes, before today's `full-needed` fallback.
+    const sent = await sendOnLadder({
+      serverUrl: ctx.serverUrl,
+      telemetryDir: ctx.telemetryDir,
+      body: delta,
+      label: `${ctx.manifestKey} (append)`,
+      hookSessionId: ctx.hookSessionId,
+      cwd: ctx.cwd,
+      send: async (wire, enc) => {
+        // A plain delta is at most APPEND_MAX_PLAIN_BYTES; a compressed one past the budget (an
+        // incompressible delta plus framing) is answered like an over-budget delta.
+        if (wire.length > CHUNK_SIZE_BYTES) return { success: false, reason: 'over-budget', statusCode: null, overBudget: true };
+        lastWireBytes = wire.length;
+        return uploadFile(
+          ctx.serverUrl, ctx.apiKey, ctx.namespace, ctx.sessionId, wire, ctx.timeoutMs,
+          ctx.hookSessionId, ctx.cwd, ctx.parentSessionId || null, ctx.workflowRunId || null, null,
+          enc === 'identity' ? null : enc, null, ctx.agentMeta || null, contentSha256, plan.startLine,
+        );
+      },
+    });
+    const result = sent.result;
+    const encoding = sent.encoding;
+    if (result.overBudget) return { kind: 'full-needed', reason: 'over-budget' };
 
     if (!result.success) {
       const reason = failureReason(result);
@@ -311,7 +288,7 @@ async function uploadWithAppend(ctx) {
       records: plan.records,
       startLine: plan.startLine,
       plainBytes,
-      wireBytes: wireBody.length,
+      wireBytes: lastWireBytes,
       encoding,
     };
   } catch (err) {
@@ -369,12 +346,13 @@ function failedUploadsIncludeKey(failedUploads, manifestKey) {
  * so a scenario can compare them with the delta size.
  * @param {string} manifestKey
  * @param {{ records: number, startLine: number, plainBytes: number, wireBytes: number,
- *   encoding: 'gzip'|'identity' }} appended
+ *   encoding: 'zstd'|'gzip'|'identity' }} appended
  * @returns {string}
  */
 function formatAppendResultLine(manifestKey, appended) {
   const { records, startLine, plainBytes, wireBytes, encoding } = appended;
-  const wire = encoding === 'gzip' ? `${plainBytes} B → ${wireBytes} B gz` : `${plainBytes} B uncompressed`;
+  const wire = encoding === 'gzip' ? `${plainBytes} B → ${wireBytes} B gz`
+    : encoding === 'zstd' ? `${plainBytes} B → ${wireBytes} B zst` : `${plainBytes} B uncompressed`;
   return `${manifestKey}: appended ${records} lines from line ${startLine}: ${wire}`;
 }
 
@@ -391,7 +369,6 @@ function formatAppendFallbackLine(manifestKey, reason) {
 }
 
 module.exports = {
-  APPEND_GZIP_MIN_BYTES,
   APPEND_MAX_PLAIN_BYTES,
   APPEND_OFF_MS,
   APPEND_OFF_FILE,

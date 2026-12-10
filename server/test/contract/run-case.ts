@@ -130,6 +130,8 @@ const FULL_REF = /^@([A-Za-z][\w]*(?:\.[\w]+)?)$/;
 
 /** Resolves `@ref` strings (deeply) against world-v1. */
 export function resolveRefs(value: unknown): unknown {
+  // A binary body (a gzip / zstd upload) is sent byte for byte.
+  if (Buffer.isBuffer(value)) return value;
   if (typeof value === 'string') {
     const m = FULL_REF.exec(value);
     if (!m) return value;

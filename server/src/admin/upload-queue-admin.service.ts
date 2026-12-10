@@ -1,7 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, asc, eq, sql } from 'drizzle-orm';
-import * as fs from 'fs';
 import * as path from 'path';
+import type { Readable } from 'stream';
+import { plainBodyName, type StagedBodyRow } from '../logs/staged-body';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
 import { uploadQueue } from '../database/schema/index';
@@ -101,16 +102,24 @@ export class UploadQueueAdminService {
   }
 
   /**
-   * Resolves the staged file behind one queue row, so an admin can download it
-   * and analyze why processing failed. Returns null when the row is gone or
-   * its staged file no longer exists on disk (e.g. already cleared). For a
-   * `partially_uploaded` row this is the chunk part-file the row points at.
+   * Opens the staged body behind one queue row, so an admin can download it and analyze why
+   * processing failed. Always the plain body: compressed staged files are inflated on the fly
+   * and a slice set is read as one body, through the one staged-file reader
+   * (`UploadQueueService.openStagedBody`). A `partially_uploaded` row gives the slices that
+   * have arrived. Returns null when the row is gone or its staged files no longer exist on disk
+   * (e.g. already cleared).
    */
-  async resolveStagedFile(
+  async openStagedFile(
     id: number,
-  ): Promise<{ filePath: string; fileName: string } | null> {
+  ): Promise<{ stream: Readable; fileName: string } | null> {
     const [row] = await this.db
-      .select({ fileName: uploadQueue.fileName, userId: uploadQueue.userId })
+      .select({
+        fileName: uploadQueue.fileName,
+        userId: uploadQueue.userId,
+        uploadId: uploadQueue.uploadId,
+        totalChunks: uploadQueue.totalChunks,
+        status: uploadQueue.status,
+      })
       .from(uploadQueue)
       .where(eq(uploadQueue.id, id))
       .limit(1);
@@ -118,21 +127,21 @@ export class UploadQueueAdminService {
 
     // fileName is server-generated; the containment-checked staging helper (FR-9) still
     // refuses any name that would leave the staging dir.
-    const fileName = path.basename(row.fileName);
-    let filePath: string;
+    const stagedRow: StagedBodyRow = {
+      userId: row.userId,
+      fileName: path.basename(row.fileName),
+      uploadId: row.uploadId,
+      totalChunks: row.totalChunks,
+    };
     try {
-      filePath = await this.uploadQueueService.locateStagedFile(
-        row.userId,
-        fileName,
-      );
+      const opened = await this.uploadQueueService.openStagedBody(stagedRow, {
+        presentSlicesOnly: row.status === 'partially_uploaded',
+      });
+      return { stream: opened.stream, fileName: plainBodyName(stagedRow) };
     } catch {
+      // Missing files, an invalid name or an ambiguous slice set: nothing to download.
       return null;
     }
-    const exists = await fs.promises
-      .stat(filePath)
-      .then((s) => s.isFile())
-      .catch(() => false);
-    return exists ? { filePath, fileName } : null;
   }
 
   /**
@@ -146,6 +155,8 @@ export class UploadQueueAdminService {
         id: uploadQueue.id,
         fileName: uploadQueue.fileName,
         userId: uploadQueue.userId,
+        uploadId: uploadQueue.uploadId,
+        totalChunks: uploadQueue.totalChunks,
       })
       .from(uploadQueue)
       .where(eq(uploadQueue.status, 'failed'));
@@ -159,7 +170,8 @@ export class UploadQueueAdminService {
       // truth for "cleared". A missing file (ENOENT) is expected if it was
       // already removed some other way; any other unlink failure is not
       // worth aborting the whole batch over either.
-      await this.uploadQueueService.unlinkStagedFile(row.userId, row.fileName);
+      // The one deleter: a single file or every slice of a chunked upload.
+      await this.uploadQueueService.unlinkStagedBody(row);
     }
 
     await this.db.delete(uploadQueue).where(eq(uploadQueue.status, 'failed'));

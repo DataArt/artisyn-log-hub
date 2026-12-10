@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="760" viewBox="0 0 1120 760" font-family="Segoe UI, system-ui, sans-serif">
+  <style>
+    .mono { font-family: Consolas, 'JetBrains Mono', monospace; }
+    .muted { fill: #6b7280; }
+    .fg { fill: #111827; }
+    .note { fill: #7c3aed; font-size: 11px; font-style: italic; }
+  </style>
+  <rect width="1120" height="760" fill="#ffffff"/>
+
+  <!-- Title -->
+  <text x="24" y="32" font-size="18" font-weight="600" class="fg">FR-6 — cost mismatch hint names the telemetry-coverage reasons</text>
+  <text x="24" y="52" font-size="12" class="muted">Session → Info tab → TOKENS &amp; COST (CostReconciliation, variant "table"), hovering "* why the costs differ". Same text in the mismatch chip title, the Summary cost tile and the header warning.</text>
+
+  <!-- Session panel frame -->
+  <rect x="24" y="72" width="620" height="664" rx="6" fill="#ffffff" stroke="#e5e7eb"/>
+  <!-- Tabs bar -->
+  <rect x="24" y="72" width="620" height="38" rx="6" fill="#ffffff" stroke="#e5e7eb"/>
+  <text x="44" y="96" font-size="13" class="muted">Summary</text>
+  <text x="116" y="96" font-size="13" class="muted">Statistics</text>
+  <text x="196" y="96" font-size="13" class="muted">Call Tree</text>
+  <text x="272" y="96" font-size="13" class="muted">OTEL</text>
+  <text x="326" y="96" font-size="13" class="muted">More ⌄</text>
+  <text x="398" y="96" font-size="13" font-weight="600" class="fg">Info</text>
+  <rect x="390" y="106" width="44" height="2" fill="#111827"/>
+
+  <!-- Section header -->
+  <text x="44" y="140" font-size="12" font-weight="600" fill="#374151">⌄  TOKENS &amp; COST</text>
+  <text x="44" y="164" font-size="12" class="muted">Model</text>
+  <text x="200" y="164" font-size="13" class="mono fg">claude-opus-4-7</text>
+
+  <!-- condensed token table placeholder -->
+  <text x="44" y="194" font-size="11" fill="#374151" font-weight="600">Item</text>
+  <text x="380" y="194" font-size="11" fill="#374151" font-weight="600" text-anchor="end">Tokens</text>
+  <text x="624" y="194" font-size="11" fill="#374151" font-weight="600" text-anchor="end">Cost</text>
+  <line x1="44" y1="200" x2="624" y2="200" stroke="#e5e7eb"/>
+  <text x="44" y="220" font-size="12" class="muted">Input / Output / Cache …</text>
+  <text x="380" y="220" font-size="12" class="mono fg" text-anchor="end">…</text>
+  <text x="624" y="220" font-size="12" class="mono fg" text-anchor="end">…</text>
+  <text x="44" y="246" font-size="12" font-weight="600" class="fg">Total tokens</text>
+
+  <!-- Reconciliation rows -->
+  <text x="44" y="282" font-size="12" class="muted">Main thread</text>
+  <text x="624" y="282" font-size="13" class="mono fg" text-anchor="end">$10.31</text>
+  <text x="44" y="306" font-size="12" class="muted">Sub-agents</text>
+  <text x="624" y="306" font-size="13" class="mono fg" text-anchor="end">$7.21</text>
+  <text x="44" y="330" font-size="12" class="muted">Utility calls</text>
+  <text x="624" y="330" font-size="13" class="mono fg" text-anchor="end">$0.93</text>
+  <line x1="44" y1="340" x2="624" y2="340" stroke="#d1d5db" stroke-width="2"/>
+  <text x="44" y="360" font-size="12" font-weight="600" class="fg">Calculated total</text>
+  <text x="624" y="360" font-size="13" font-weight="600" class="mono fg" text-anchor="end">$18.45</text>
+  <text x="44" y="384" font-size="12" font-weight="600" class="fg">Telemetry total</text>
+  <!-- mismatch chip (existing) -->
+  <rect x="146" y="372" width="108" height="18" rx="3" fill="#fef3c7" stroke="#f59e0b" stroke-opacity="0.5"/>
+  <text x="154" y="385" font-size="10" fill="#b45309">⚠ mismatch $5.75</text>
+  <text x="624" y="384" font-size="13" font-weight="600" class="mono fg" text-anchor="end">$12.70</text>
+  <!-- NEW: coverage line under the mismatch -->
+  <rect x="40" y="396" width="588" height="22" rx="3" fill="#ede9fe" fill-opacity="0.45"/>
+  <text x="44" y="411" font-size="11" fill="#374151">Telemetry incomplete: OTEL started 1 h 10 min late · 90 calls ($5.75) not in telemetry</text>
+  <text x="44" y="436" font-size="10" fill="#6b7280" text-decoration="underline">* why the costs differ</text>
+  <text x="44" y="452" class="note">NEW one-line summary (only when a coverage fact applies); the full text is in the tooltip →</text>
+
+  <!-- Max context etc -->
+  <text x="44" y="486" font-size="12" class="muted">Max context used</text>
+  <text x="200" y="486" font-size="13" class="mono fg">412,330</text>
+  <text x="44" y="508" font-size="12" class="muted">Cache read ratio</text>
+  <text x="200" y="508" font-size="13" class="mono fg">91.2%</text>
+
+  <!-- Summary tile (compact variant) -->
+  <text x="44" y="548" font-size="12" font-weight="600" fill="#374151">Summary tab cost tile (compact variant) — same facts</text>
+  <rect x="44" y="560" width="300" height="160" rx="6" fill="#ffffff" stroke="#16a34a" stroke-width="2"/>
+  <text x="62" y="584" font-size="12" fill="#374151" text-decoration="underline">Cost</text>
+  <text x="62" y="612" font-size="20" font-weight="700" class="mono fg">$18.45</text>
+  <text x="62" y="634" font-size="11" class="mono fg">$18.45 <tspan class="muted" font-family="Segoe UI">calculated ·</tspan> $12.70 <tspan class="muted" font-family="Segoe UI">telemetry</tspan></text>
+  <rect x="62" y="642" width="108" height="16" rx="3" fill="#fef3c7" stroke="#f59e0b" stroke-opacity="0.5"/>
+  <text x="70" y="654" font-size="10" fill="#b45309">⚠ mismatch $5.75</text>
+  <text x="62" y="676" font-size="11" class="mono muted">main $10.31 · sub-agents $7.21</text>
+  <text x="62" y="690" font-size="11" class="mono muted">utility $0.93</text>
+  <text x="62" y="708" font-size="10" fill="#6b7280" text-decoration="underline">* why the costs differ — telemetry incomplete</text>
+
+  <!-- Tooltip (opened) -->
+  <line x1="146" y1="432" x2="664" y2="432" stroke="#9ca3af" stroke-dasharray="4 3"/>
+  <rect x="664" y="96" width="432" height="452" rx="6" fill="#ffffff" stroke="#d1d5db"/>
+  <rect x="664" y="96" width="432" height="452" rx="6" fill="none" stroke="#111827" stroke-opacity="0.06" stroke-width="6"/>
+  <text x="680" y="120" font-size="12" font-weight="600" class="fg">The shown cost is Log Hub's.</text>
+  <text x="680" y="138" font-size="12" class="fg">Claude Code reported $12.70, Log Hub computed $18.45.</text>
+
+  <text x="680" y="166" font-size="11" font-weight="600" fill="#7c2d12">TELEMETRY IS INCOMPLETE</text>
+  <!-- reason 1 -->
+  <circle cx="686" cy="186" r="3" fill="#d97706"/>
+  <text x="696" y="190" font-size="12" class="fg">OTEL started at 10:30, 1 h 10 min after the session;</text>
+  <text x="696" y="206" font-size="12" class="fg"><tspan class="mono">90</tspan> calls (<tspan class="mono">$5.75</tspan>) before that are not in telemetry.</text>
+  <text x="696" y="222" font-size="11" class="muted">Set up OTEL before starting a session.</text>
+  <!-- reason 2 -->
+  <circle cx="686" cy="246" r="3" fill="#d97706"/>
+  <text x="696" y="250" font-size="12" class="fg"><tspan class="mono">N</tspan> more calls (<tspan class="mono">$X</tspan>) after OTEL started are missing</text>
+  <text x="696" y="266" font-size="12" class="fg">from telemetry.</text>
+  <!-- reason 3 -->
+  <circle cx="686" cy="290" r="3" fill="#d97706"/>
+  <text x="696" y="294" font-size="12" class="fg"><tspan class="mono">M</tspan> realtime calls (<tspan class="mono">$Y</tspan>) were never confirmed by a chunk.</text>
+  <!-- reason 4 -->
+  <circle cx="686" cy="318" r="3" fill="#d97706"/>
+  <text x="696" y="322" font-size="12" class="fg"><tspan class="mono">K</tspan> OTEL chunks failed to upload.</text>
+  <text x="696" y="338" font-size="11" class="muted">Check the hook's failed uploads (hook status).</text>
+
+  <!-- verdict -->
+  <rect x="680" y="352" width="400" height="38" rx="4" fill="#f0fdf4" stroke="#bbf7d0"/>
+  <text x="692" y="368" font-size="12" fill="#14532d">The missing calls explain the difference —</text>
+  <text x="692" y="383" font-size="12" fill="#14532d">trust the calculated cost.</text>
+
+  <text x="680" y="414" font-size="11" font-weight="600" fill="#374151">OTHER POSSIBLE CAUSES</text>
+  <text x="680" y="432" font-size="12" class="muted">Claude Code doesn't know this model and priced it as</text>
+  <text x="680" y="448" font-size="12" class="muted">another one (update Claude Code), or the Log Hub price is</text>
+  <text x="680" y="464" font-size="12" class="muted">outdated (check Admin → Model Pricing).</text>
+
+  <text x="680" y="496" class="note">Only reasons that apply are listed (facts from FR-5); each names its fix.</text>
+  <text x="680" y="512" class="note">Green verdict only when the coverage gap is within the mismatch</text>
+  <text x="680" y="526" class="note">tolerance of the delta; otherwise the "other causes" block leads.</text>
+
+  <!-- Legend -->
+  <text x="664" y="590" font-size="12" font-weight="600" fill="#374151">Legend</text>
+  <rect x="664" y="602" width="14" height="14" fill="#ede9fe" fill-opacity="0.45" stroke="#c4b5fd"/>
+  <text x="686" y="614" font-size="11" class="muted">new element</text>
+  <rect x="664" y="624" width="14" height="14" fill="#fef3c7" stroke="#f59e0b"/>
+  <text x="686" y="636" font-size="11" class="muted">existing mismatch chip (unchanged)</text>
+  <text x="664" y="664" font-size="11" class="muted">Sample numbers (OTEL set up mid-session).</text>
+  <text x="664" y="680" font-size="11" class="muted">No coverage facts → today's text, unchanged.</text>
+</svg>

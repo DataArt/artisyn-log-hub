@@ -236,6 +236,13 @@ function sessionReadScenarios(
       'GET /api/v1/repositories/:repoId/sessions/:sid/okf-usage',
       `${p}/okf-usage`,
     ],
+    // 2026-12-10 otel-loss-waf-heal (FR-5): the cost hint's coverage facts — one tree walk over
+    // `session_request_ids`, priced per call, plus the root's `otel_calls` per request id.
+    [
+      'otel:session-coverage',
+      'GET /api/v1/repositories/:repoId/sessions/:sid/otel-coverage',
+      `${p}/otel-coverage`,
+    ],
   ];
   return list.map(([name, description, path]) =>
     getScenario(name + suffix, description + note, path, run),

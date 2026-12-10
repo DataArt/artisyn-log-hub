@@ -2036,9 +2036,40 @@ function buildStatements(): WorldStatement[] {
   out.push(
     insert(
       'session_request_ids',
-      ['session_id', 'request_id'],
+      [
+        'session_id',
+        'request_id',
+        'call_at',
+        'input_tokens',
+        'output_tokens',
+        'cache_read_tokens',
+        'cache_write_5m_tokens',
+        'cache_write_1h_tokens',
+        'input_tokens_fast',
+        'output_tokens_fast',
+        'web_search_requests',
+      ],
+      // Migration 0110 call facts (F25 OTEL coverage, 2026-12-10 otel-loss-waf-heal): only s01's
+      // calls carry them (call time = the turn's answer time, tokens = the turn's usage); every
+      // other session keeps NULL, as rows written before the migration do.
       SESSIONS.flatMap((s) =>
-        s.turns.map((_t, i) => [S[s.key].id, `req_${s.key}_${i + 1}`]),
+        s.turns.map((t, i) => {
+          const base = [S[s.key].id, `req_${s.key}_${i + 1}`];
+          if (s.key !== 's01') return [...base, ...Array<null>(9).fill(null)];
+          const u = t.usage;
+          return [
+            ...base,
+            t.answeredAt,
+            u.input,
+            u.output,
+            u.cacheRead ?? 0,
+            u.cacheWrite5m ?? 0,
+            u.cacheWrite1h ?? 0,
+            0,
+            0,
+            0,
+          ];
+        }),
       ),
     ),
   );

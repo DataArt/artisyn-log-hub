@@ -7,6 +7,7 @@ import { ConfirmDialog } from '../../ui/confirm-dialog';
 import { cn } from '../../lib/cn';
 import { useAuth } from '../../context/AuthContext';
 import { SessionDetailHeader } from './SessionDetailHeader';
+import { SessionCoverageProvider } from '../../hooks/useSessionOtelCoverage';
 import { deriveSessionUsage } from './session-log/usage/session-usage-derive';
 import { computeTreeCodeImpact } from './session-log/tree-code-impact';
 import type { ParsedSession } from './session-log/types';
@@ -255,8 +256,15 @@ export function SessionDetailPane({
     onLensSwitch,
   );
 
+  // FR-6: the cost hints of the header and the tabs fetch this session's OTEL coverage facts
+  // lazily, on one cache key.
+  const coverageScope = useMemo(
+    () => ({ repoId, sessionId: selectedSession.sessionId, teamId }),
+    [repoId, selectedSession.sessionId, teamId],
+  );
+
   return (
-    <>
+    <SessionCoverageProvider value={coverageScope}>
       <SessionDetailHeader
         session={selectedSession}
         parsedLogs={parsedLogs}
@@ -371,6 +379,6 @@ export function SessionDetailPane({
           </SessionPartsProvider>
         </SessionSecretsProvider>
       </div>
-    </>
+    </SessionCoverageProvider>
   );
 }

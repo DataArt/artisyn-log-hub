@@ -5,9 +5,11 @@ flowing. You do this once per repository.
 
 ## Prerequisites
 
-- **Node.js** — a current LTS line (22, 24 or 26), patched to at least 22.23.5 / 24.22.3 / 26.13.1.
+- **Node.js** — a current LTS line (22, 24 or 26), patched to at least 22.24.0 / 24.24.0 / 26.15.0.
   The hook still starts on Node.js 18.19+, but 18 and 20 are end-of-life and get no security fixes.
-- **Git** (the project must be a git repository)
+- **Git** (the project must be a git repository; start Claude Code inside it — from hook 4.3.0 a
+  session started in a folder outside git is not recorded, and a session that later moves into
+  another repository is still recorded under the one it was started in)
 - **Claude Code** installed and working in the project
 - An account on this Log Hub server
 
@@ -29,6 +31,33 @@ OTEL data (the OTEL tabs) starts with your second Claude Code session, because C
 the OTEL settings the first session wrote only when it starts. If you already send OTEL to a
 collector of your own, the hook leaves it alone; run the installer to choose whether Log Hub
 proxies, keeps or replaces it.
+
+**Keeping Claude Code away from your API key** (hook 4.1 or newer). The installer, and every
+Claude Code session after it, adds two `Read` deny rules to the `permissions.deny` list of the
+project's `.claude/settings.local.json`, so Claude Code's `Read` tool cannot open the files that
+hold or name your key:
+
+```json
+{ "permissions": { "deny": [
+  "Read(~/.artisyn/otel/registry.json)",
+  "Read(//c/src/my-project/.artisyn/config/log-hub.local.json)"
+] } }
+```
+
+The second rule is the absolute path of your project's `log-hub.local.json`, with forward slashes
+and the Windows drive written as `c/`. Your own rules and settings stay as they are, nothing is
+added twice, and the committed `.claude/settings.json` is never changed. If you start Claude Code
+in a subdirectory of the project or in a linked git worktree, the session writes the same rules
+into that directory's `.claude/settings.local.json` as well (Claude Code on Windows reads only the
+local settings of the directory it was started in). Such a file in a subdirectory may show up as
+untracked in `git status`; it holds only paths, no secret, and you may add it to `.gitignore`. If
+`settings.local.json` is not valid JSON, it is left untouched and `hook.log` says so. Uninstall
+removes the two rules from the project root's file; copies in subdirectories or worktrees stay
+(they only block reading a file).
+
+These rules are a guard rail, not a sandbox: they stop the `Read` tool and, per the Claude Code
+documentation, the `Bash` file commands Claude Code recognises (such as `cat`), but not every
+`Bash` read — a script or program that opens the file itself still can.
 
 ## Step 2 — Run a first session
 
@@ -78,8 +107,12 @@ An orange dot with "N issues" in the sidebar means something on this page needs 
   session runs, so the OTEL tabs update almost live. To turn that off, set
   `"otelRealtime": false` in `.artisyn/config/log-hub.json`; the OTEL data then arrives with the
   regular upload at the end of each turn.
+- **Upgrading replaces an older receiver** (hook 4.1 or newer): when the background OTEL receiver
+  still runs an older version, the upgrade stops it so the new one starts; otherwise the next
+  Claude Code session does it. See [OTEL architecture](otel-architecture.md#one-receiver-for-all-your-repositories).
 - **Uninstall:** run the same installer command with `uninstall` — it removes the hook and its
-  configuration from the project.
+  configuration from the project, including the two `Read` deny rules in the project root's
+  `.claude/settings.local.json`.
 
 ## Troubleshooting
 

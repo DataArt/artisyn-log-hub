@@ -6,7 +6,7 @@ tags:
   - hooks
   - api
   - otel
-generated: { by: "claude-code", at: "2026-12-09T18:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-11T12:00:00+04:00" }
 ---
 
 # Hook API Versioning (v2 logs upload, v1 removed)
@@ -87,31 +87,34 @@ mechanism feeds).
 | `>= 3.4.0` | unchanged — `prompt_start` no longer carries `context`; the `log-hub.json` `context` key is not read | unchanged | As `>= 3.3.0`; nothing changes for any server. A newer server ignores `prompt_start.context` from older hooks (stores the line verbatim, no projection) and takes session tags from OTEL resource attributes instead — see "`context` removed — session tags from OTEL" below |
 | `>= 3.5.0` | unchanged routes — the `harness-snapshot` line sends personal entries as metadata only; config is read only from the installed root (`serverUrl` / `apiKey` still from either config file, the local one winning) | unchanged | As `>= 3.4.0`; every server stores the metadata-only snapshot as it stores a full one, so no server change is needed and the hook keeps working against old servers. A server with the 2026-12-04 hardening also strips those bodies for non-owners of sessions uploaded by older hooks — see "Hostile-repository hardening and the ingest contract (hook `3.5.0`+)" below |
 | `>= 3.6.0` | unchanged routes — the `harness-snapshot` line gains optional top-level `denyReadRules: {rule, source: 'user'\|'project'\|'local'}[]` (the `Read(...)` entries of `permissions.deny`; the uploaded body carries only `project` entries, and omits the field when there are none) | unchanged | As `>= 3.5.0`; an older server stores the body verbatim and ignores the field. A server with the transcript secret audit reads it only when present and uses it as a repo's default secret-file list; an older hook sends none and the setting page says why. The snapshot id changes only when a `Read(...)` deny rule exists — see `algorithms/harness-snapshot.md` rule 13 |
+| `>= 4.2.0` | unchanged routes — `claude` / `claude-subagent` bodies (full, chunked and append) carry base64 binary payloads as stubs: `source` `{type:"base64", media_type, data:"", bytes, width?, height?}`, `toolUseResult.file` `{…, base64:"", bytes, width?, height?}`; `contentSha256` and the chunked-resume hash cover the stripped body sent, the append state (`appendBytes` / `appendLines` / `appendSha256`) still the raw local file | unchanged | As `>= 3.3.0`; the stub is ordinary JSON, so an older server stores it and counts the image with 0 bytes and no dimensions. A newer server strips uploads of older hooks itself, so their rows look the same — see [transcript-binary-stub](algorithms/transcript-binary-stub.md) |
+| `>= 4.3.0` | unchanged routes and shapes — a session that moved out of its launch repo reports the launch repo's values (`git` block, register `gitRoot`, job `cwd` / `gitRoot`); a session launched outside any git checkout sends nothing | unchanged | As `>= 4.2.0`; every receiver and server accepts the values, since only their content changes. A sibling repo no longer gets a repository row from a moved session; the server's `git: null` + `cwd` path stays for older hooks — see "Session anchor" under "Hostile-repository hardening" and the `4.3.0` row of "Hook-side behaviour history" |
 
-The route requires `ApiKeyAuthGuard` (the `X-API-Key` header) and accepts this body encoding
-(`express.text()`, `Content-Type: application/x-ndjson`/`application/json`/`text/plain`, 2500MB
-limit by default — overridable via `LOGS_MAX_BODY_MB`, see `server/src/common/logs-body-limit.ts`)
-— `logs.module.ts`'s `configure()` registers that middleware for `LOG_INGEST_ROUTES`
-(`POST api/v2/logs` and, since the append change, `POST api/v2/logs/append`). Note that in practice the parser that consumes the hook's `application/x-ndjson`
-body is the one `AppModule.configure()` applies to `forRoutes('*')`, which wins the race against
-`LogsModule`'s — which is why the gzip sniffer below is registered in `AppModule`, not `LogsModule`.
+The route requires `ApiKeyAuthGuard` (the `X-API-Key` header). Since 2026-12-10
+(otel-loss-waf-heal FR-11) it reads its body as **raw bytes**: `logs.module.ts`'s `configure()`
+registers `express.raw({ type: ['application/x-ndjson', 'text/plain'] })` at `getLogsBodyLimit()`
+(2500 MB by default, `LOGS_MAX_BODY_MB`, see `server/src/common/logs-body-limit.ts`) for
+`LOG_INGEST_ROUTES` (`POST api/v2/logs` and `POST api/v2/logs/append`). Every hook sends
+`application/x-ndjson`; any other media type reaches the controller without a body and gets the
+empty-body 400 (an older server parsed a JSON / urlencoded body and gave the same 400).
 
-The route additionally accepts a **gzip-compressed** request body, in either of its two
-forms, and neither is a contract change (same URL, params, statuses, response shapes):
+The route accepts a **gzip- or zstd-compressed** request body, in either of its two forms:
 
-- with `Content-Encoding: gzip` — inflated by `body-parser` itself (its `inflate` option defaults to
-  `true` and nothing here disables it), no server code involved;
-- with that header stripped by an intermediary — detected by the `inflateSniffedGzip` middleware
-  (`server/src/logs/gzip-sniff.middleware.ts`, registered in `AppModule.configure()` for
-  `LOG_INGEST_ROUTES`, i.e. `POST api/v2/logs` and `POST api/v2/logs/append`) from the `1f 8b` magic bytes and inflated before the
-  body parser sees it.
+- with `Content-Encoding: gzip` / `zstd` (zstd only when the server's zlib has it; the answer
+  header `X-LogHub-Accept-Encoding: zstd, gzip` says so);
+- with that header stripped by an intermediary — recognised by the `1f 8b` / `28 b5 2f fd` magic.
 
-Two new failure responses come with it: `400 Malformed gzip request body` for a body
-that starts with the gzip magic but fails to inflate (previously such a body produced a `201` over a
-mangled string), and `413` when it inflates past `LOGS_MAX_BODY_MB` — matching what the
-declared-`Content-Encoding` path already did, since `raw-body` counts decompressed bytes there. An
-old hook that only ever sends plain bodies is completely unaffected: the middleware returns
-immediately for a non-gzip body, having unshifted the two bytes it peeked.
+`readIngestEncodingHeader` (`server/src/logs/gzip-sniff.middleware.ts`, registered in
+`AppModule.configure()` ahead of `LogsModule`'s parser) answers 415 for any other encoding,
+remembers the declared header and removes it, so body-parser never inflates. The controller's
+`checkIngestBody` then answers synchronously, without inflating: `400 Malformed <encoding>
+request body` when a declared body lacks its magic, `413` when the inflated size the body declares
+(gzip ISIZE, zstd `Frame_Content_Size`) passes `LOGS_MAX_BODY_MB` or its declared ratio passes
+`LOGS_MAX_GZIP_RATIO` past 16 MiB, and the empty-body 400 (also for a declared size of 0). The
+body is staged as received (`.raw.gz` / `.raw.zst` / `.raw`) and the upload-queue worker inflates
+it under the same bounds; a body that lies about its size or is corrupt past its magic is answered
+`201` and its row fails later as `error_kind = 'file'` (the hook's broken-file warning). An old
+hook that only ever sends plain or honest gzip bodies gets every answer it had before.
 
 ### Per-route body limits
 
@@ -120,7 +123,7 @@ from body-parser):
 
 | Routes | Limit | Registered in |
 |---|---|---|
-| Log ingest — `LOG_INGEST_ROUTES` (`POST api/v2/logs`, `POST api/v2/logs/append`; v1 was removed) | `getLogsBodyLimit()` (`LOGS_MAX_BODY_MB`, default 2500 MB) | `LogsModule.configure()` — json, `text({type:['application/x-ndjson','text/plain']})` and urlencoded |
+| Log ingest — `LOG_INGEST_ROUTES` (`POST api/v2/logs`, `POST api/v2/logs/append`; v1 was removed) | `getLogsBodyLimit()` (`LOGS_MAX_BODY_MB`, default 2500 MB) on the wire; the declared inflated size is checked by the controller | `LogsModule.configure()` — `raw({type:['application/x-ndjson','text/plain']})` (2026-12-10; json / text / urlencoded before) |
 | Hook JSON APIs — `HOOK_API_ROUTES` (`POST api/v2/turn-end-cost-advisor`, `POST api/v2/session-attribution`, `POST api/v1/log-echo`, `POST api/v2/otel-realtime`) | `HOOK_API_BODY_LIMIT` = 1,048,576 bytes | `AppModule.configure()` |
 | Everything else | `GLOBAL_BODY_LIMIT` = 512,000 bytes | `AppModule.configure()` — the global json/urlencoded/text parsers `.exclude()` both lists above |
 
@@ -130,7 +133,7 @@ larger body to one of the hook JSON APIs gets a `413`. Before this split every r
 new hook-called `POST` route is added, add it to `HOOK_API_ROUTES`, or it silently falls under the
 500 KB global limit.
 
-Every parser (and the gzip sniffer, session and passport) is wrapped in `throwMiddlewareErrors()`
+Every parser (and the ingest encoding middleware, session and passport) is wrapped in `throwMiddlewareErrors()`
 (`server/src/common/middleware-errors.ts`). Without it a `next(err)` reaches
 `@nestjs/serve-static`'s Express error handler, which rewrites any error on an `/api/*` route to
 `404 Cannot POST …` — so a 413 or a malformed-body 400 arrived as 404. The wrapper throws inside
@@ -241,13 +244,34 @@ There are two modes, chosen by the hook alone (`resolveOtelPort`): **shared** wh
   `send-logs-hook.js` under `gitRoot` or `~/.claude/plugins/` (else
   `400 reason:'uploader-not-allowed'`). A future contract adds fields and bumps `contract` only for
   a change an old receiver would misread.
+- **`realtime.keyPath` instead of `realtime.apiKey` (hook `4.1.0`+, still contract 1).** A hook
+  `4.1.0`+ sends `realtime:{enabled, serverUrl, intervalMs, keyPath}` — `keyPath` = the absolute
+  path of the installed root's `.artisyn/config/log-hub.local.json` — and no `apiKey`. A receiver
+  `4.1.0`+ with a valid `keyPath` reads the target from that file and its sibling `log-hub.json`
+  and ignores any `apiKey`; without one (an older hook) it keeps the sent `apiKey` in memory only.
+  `registry.json` entries persist `apiKey: ""` plus `keyPath` / `keySource`; an old-format entry
+  (a key, no `keyPath`) loads and is rewritten keyless at the next flush. Cross-version:
+  - older receiver + new hook: the unknown `keyPath` is dropped (`normalizeRealtime`), uploads are
+    unaffected, realtime for that repo is off until the receiver is replaced (below);
+  - older receiver loading a new-format registry: sees `apiKey: ""` (its `sha256` of the field
+    does not throw), ignores the extra fields, no realtime for those entries until a re-register;
+  - new receiver + older hook: the key from the body, in memory; after a receiver restart the key
+    comes from the derived `<gitRoot>/.artisyn/config/log-hub.local.json`.
 - **Capabilities** = `['shared','auth-v1','spans','realtime','forward','session-status']`, plus
   `'upload-queue-v1'` since `3.0.0` (below). A hook
   compares them with what the session needs (`session-status` always, `spans` with traces,
-  `realtime` when on). Anything missing → **one `warn` per session and nothing else**: the older
-  receiver keeps running and serving, and the newer code takes over after its idle-exit. A shared
-  receiver is never stopped, killed or restarted by a hook. New behaviour is therefore always
+  `realtime` when on). Anything missing → **one `warn` per session**: the older receiver keeps
+  running and serving until it is replaced (below) or idle-exits. New behaviour is still always
   announced as a new capability string, never by changing an existing one.
+- **Replacing an older shared receiver (hook `4.1.0`+).** Hooks `2.30.0`–`4.0.x` never stop, kill
+  or restart a shared receiver. A hook `4.1.0`+, at `SessionStart` and at the `UserPromptSubmit`
+  re-arm only, stops a shared receiver whose hello `receiverVersion` is **older** than its own (an
+  unknown version is never older) with the authenticated `POST /artisyn/shutdown`, spawns its own
+  copy and waits up to 90 s for a hello; per OS user at most once a minute, and not again after 3
+  failures for the same version pair (`~/.artisyn/otel/receiver-replace.json`). The installer
+  `4.1.0`+ does the same at install / upgrade. Since only a newer hook stops an older receiver and
+  older hooks stop none, two versions on one machine never take turns restarting it. Details:
+  [otel-receiver.md](otel-receiver.md) § "Replacing an older shared receiver".
 - **Session status.** Asked at `Stop` and `SessionEnd`. A receiver without the `session-status`
   capability, or a `404`, makes the hook report `reason:'unknown'`, `detail:'no-session-status'`.
   An unknown session → `registered:false` with zero counts.
@@ -303,7 +327,13 @@ cannot be optional — it *is* the owner check.
     the winner), one token, both `repos.json` entries (lock) and the newer `bin/`;
   - the per-user files keep their `version:1` shapes; the new `~/.artisyn/otel/.bootstrap.lock` and the
     repo-local `otelPortPin` key are ignored by older hooks and installers.
-- **A shared receiver of an older `2.30.x`** meets a newer hook: capability `warn` only (above).
+- **A shared receiver of an older `2.30.x`** meets a newer hook: capability `warn` (above); a hook
+  `4.1.0`+ also replaces it at the next `SessionStart` or prompt.
+- **Mixed `4.0.x` / `4.1.0` hooks (FR-5, FR-8).** A `4.0.x` receiver accepts the `4.1.0` register
+  body (it drops `keyPath`, so that repo has no realtime until the receiver is replaced) and loads a
+  keyless `registry.json`; a `4.1.0` receiver serves a `4.0.x` hook with the key from its body. Both
+  hooks upload through either receiver. The `4.1.0` hook replaces a `4.0.x` receiver; a `4.0.x`
+  hook never touches a `4.1.0` one. Pinned by `s-compat-01` with a frozen `4.0.0` fixture.
 - Pinned by `s-compat-01` with the frozen `2.28.0` fixture (the last released per-project hook) and a
   frozen `3.x` fixture, on a fresh fake home with no installer run.
 
@@ -591,6 +621,20 @@ URL and `telemetryDir` rules in `artisyn-hooks-installer/src/hardening.ts`.
   `resolveTelemetryDir` uses the same root. Upload jobs carry `CLAUDE_PROJECT_DIR` (`JOB_ENV_KEYS`),
   and an `--otel-sweep` run drops the receiver's inherited one, so a receiver started by another
   project's session never redirects a job.
+- **Session anchor (hook `4.3.0`+).** The installed root fixes config, but until `4.3.0` the
+  per-session values (`hook.log` and state, `prompt_start.git`, the OTEL register `gitRoot` /
+  `repoKey`, the upload job `cwd` / `gitRoot`, the transcript slug) still followed the payload
+  `cwd`'s git root, so a session that `cd`'d into a sibling repo had its register and every `Stop`
+  job refused as `uploader-not-allowed`. Since `4.3.0` every entry point resolves the payload `cwd`
+  once (`resolveSessionCwd` in `hook-guards.js`) against the **launch repo** — `resolveInstalledRoot`
+  of the launch dir (`CLAUDE_PROJECT_DIR`, else the install root), never of the current cwd. A cwd
+  in the launch repo (any subfolder, a strict linked worktree, a non-git folder under it, anything
+  under an `ARTISYN_PROJECT_ROOT` that contains the launch dir) is kept as is; any other cwd — a
+  sibling repo, **a nested clone or submodule inside the launch repo** — is replaced by the launch
+  dir, so git runs there and a worktree launch keeps its `worktreeRoot` / branch. A launch dir with
+  no `.git` at or above it and outside any override makes every entry point a silent no-op (exit 0,
+  no output, no file, no upload). Details: [hook-system-overview.md](hook-system-overview.md)
+  § "Path resolution".
 - **`serverUrl` / `apiKey` merge unchanged (backward compatibility).** Both config files are read
   and the local one wins per key, exactly as before 3.5.0, with no warning — a teammate who gets
   hook 3.5.0 through `git pull` with `serverUrl` only in the tracked `log-hub.json` keeps
@@ -631,12 +675,16 @@ What a hook must send so the hardened server accepts an upload. Every released h
 | Rule | Answer when broken |
 |---|---|
 | `X-API-Key` valid | `401`, before the body is read |
-| `Content-Encoding` absent, `identity` or `gzip` (`br`, `zstd`, anything else) | `415` |
+| `Content-Encoding` absent, `identity` or `gzip` (`br`, `deflate`, anything else); `zstd` too on `POST /api/v2/logs` (+ append, chunked slices) and `POST /api/v2/otel-realtime` when the server's zlib has it (2026-12-10; the answer header `X-LogHub-Accept-Encoding` says which) | `415` |
+| A declared `gzip` / `zstd` body starts with that encoding's magic | `400 Malformed <encoding> request body` (synchronous) |
 | `type` one of `artisyn`, `claude`, `claude-subagent`, `claude-otel`, `tool-calls` | `400` naming the field |
 | `sessionId` matches `^[A-Za-z0-9._:@-]{1,255}$` | `400` naming the field |
 | `uploadId` (chunked uploads) is a UUID | `400` |
-| Inflated body within `LOGS_MAX_BODY_MB` (default 2500, 64 in public mode) | `413` |
-| Gzip ratio within `LOGS_MAX_GZIP_RATIO` (default 100) once past 16 MiB inflated | `413` |
+| Body not empty: not blank when plain, declared inflated size not 0 when compressed | `400 Request body must not be empty` |
+| Wire size within `LOGS_MAX_BODY_MB` (default 2500, 64 in public mode) | `413` |
+| Declared inflated size (gzip ISIZE, zstd `Frame_Content_Size`, plain length) within `LOGS_MAX_BODY_MB` | `413` (synchronous, from the declaration; nothing is inflated on the request path since 2026-12-10) |
+| Declared ratio (declared size ÷ wire size) within `LOGS_MAX_GZIP_RATIO` (default 100) once past 16 MiB | `413` (synchronous) |
+| The real inflated size / ratio within the same limits, and the stream not corrupt past its magic | Since 2026-12-10 (FR-11 of otel-loss-waf-heal): `201`, then the staged row fails in the worker as `error_kind = 'file'` (the hook's broken-file warning). Only a body that lies about its size (patched ISIZE, a zstd frame without `Frame_Content_Size`) or is truncated gets here; before, it was a synchronous `413` / `400` |
 | The source has not failed key validation more than `API_KEY_FAIL_LIMIT` times in 10 min | `429` + `Retry-After` (a valid key is never throttled) |
 
 | Combination | Behaviour |
@@ -666,6 +714,14 @@ the payload is byte-for-byte what it was.
 
 Both inputs end up on the **same** repository row, so mixing old and new hooks in one folder does
 not split it. The identity format and the backfill are in [repo-identity.md](repo-identity.md).
+
+**Hook `4.3.0`+ sends nothing for a non-git launch.** A session whose launch dir
+(`CLAUDE_PROJECT_DIR`, else the payload `cwd`) is not inside a git checkout and not under
+`ARTISYN_PROJECT_ROOT` is a silent no-op for every entry point, so these hooks never send a
+`git: null` + `cwd` line. A `4.3.0` session that `cd`s into a non-git folder outside its launch
+repo is anchored at the launch repo and sends its `git` block. Only hooks `2.21.0`–`4.2.x` still
+send the top-level `cwd`; the server keeps handling it for them, and already stored non-git
+sessions stay as they are.
 
 ### 2. Receiver ↔ uploader: `send-logs-hook.js --otel-sweep`
 
@@ -912,8 +968,8 @@ the 0-based record index they start at. Server side: [upload-queue.md](upload-qu
   `workflowRunId`, `agentDescription`, `workflowPhase`, `snapshotId` / `snapshotFull`,
   `okfSnapshotId` / `okfSnapshotFull`, `contentSha256` of the delta, `uploadFeedback`) plus the
   required `startLine`; no chunk params. The hook sends no snapshot params here. Body: NDJSON,
-  optionally gzipped — the route is in `LOG_INGEST_ROUTES` (`server/src/common/body-limits.ts`),
-  so it gets the logs body limit, the text / NDJSON parsers and the gzip sniffer.
+  optionally gzip- or zstd-compressed — the route is in `LOG_INGEST_ROUTES` (`server/src/common/body-limits.ts`),
+  so it gets the logs body limit, the raw-body parser, the encoding middleware and the synchronous body checks (staged as received).
 - **Checks, in order** (all `400`):
   1. `Missing sessionId query parameter` / `Missing type query parameter` (as `POST /api/v2/logs`);
   2. `Append is supported only for claude and claude-subagent logs`;
@@ -1098,4 +1154,7 @@ user's machine. Only facts not already covered by the sections above; current be
 | `3.2.0` | Manifest v2 `.claude-logs.sent.v2` (size, pre-read mtime, params hash, `tool-calls` fingerprint) next to the unchanged `.claude-logs.sent`, skip rule `decideUploadSkip` ([algorithms/hook-upload-skip.md](algorithms/hook-upload-skip.md)); the prompt upload and the `SessionEnd` flush record the current session's own `claude` transcript; `contentSha256` on single uploads / chunk 0 and `sha256` in `.claude-logs.pending` (resume only on an equal hash); `uploadFeedback=1` on every request, `failedUploads` re-sent, `sessionDeleted` logged (see the two sections above); 201 read cap 2000 bytes → 64 KiB | Skips a file on equal size alone, so a same-length rewrite or a late `.meta.json` change is never re-sent; the next `Stop` re-sends the transcript the prompt upload already sent; resumes a pending chunked upload on equal size; a server-side ingest failure is re-sent only when the file changes; reads only `.claude-logs.sent` and writes it as before, so it coexists with `3.2.0` (the v2 entries it does not refresh are re-adopted or re-sent once) |
 | `3.3.0` | Append uploads of `claude` / `claude-subagent` files (`append-upload.js`, `POST /api/v2/logs/append`); v2 manifest entries gain optional `appendBytes` / `appendLines` / `appendSha256`; `append-off.json` 1 h cooldown per server after a `404` / `413`; `sanitizeNdjson()` returns `records`; `recordScopedClaudeUpload()` takes an optional append state; `uploadFile()` an optional `appendStartLine` (see the section above) | Sends the whole transcript every time it grows. Reads a v2 manifest written by `3.3.0` (its `readManifestV2` ignores unknown fields) and writes entries without the append fields, after which `3.3.0` does one full upload of that file and re-learns the state |
 | `4.0.0` | Per-user state bootstrap (`user-state-bootstrap.js`, `user-otel-settings.js`): the first `SessionStart` in a home creates `port.json`, `token`, the repo's `repos.json` entry, `bin/` (never downgraded) and, when no OTEL connection is configured, the user OTEL keys with `forward.json` `mode:'none'`; the session runs shared at once. A new repo-local key `otelPortPin`; a new lock `~/.artisyn/otel/.bootstrap.lock`. The 4.0.0 installer writes the home only by running the bootstrap CLI (`--installer`). No server API change (see "Why old hooks keep working") | Needs an installer run per home for shared mode: without `port.json` it runs the per-project receiver with one `warn`; reads the state a 4.0.0 hook wrote unchanged; an older installer may rewrite `bin/` with an older copy, which the next 4.0.0 session upgrades |
+| `4.1.0` | The shared receiver keeps no API key: the register body's `realtime` carries `keyPath` (the installed root's `log-hub.local.json`) instead of `apiKey`, the receiver reads the key from that file and persists `registry.json` entries with `apiKey: ""` + `keyPath` + `keySource` (old-format entries rewritten at the next flush); the self-bootstrap merges `Read(~/.artisyn/otel/registry.json)` and `Read(//<keyPath>)` into `permissions.deny` of `.claude/settings.local.json` (installed root and a subdirectory / linked-worktree launch dir; uninstall removes them from the root's file); `SessionStart` and the `UserPromptSubmit` re-arm replace an older shared receiver (authenticated shutdown, own copy spawned, hello awaited up to 90 s, per-user throttle and back-off in `~/.artisyn/otel/receiver-replace.json`), the installer does the same at install; `SessionStart` / `UserPromptSubmit` hook entries carry `"timeout": 120`. Register contract stays 1; no server API change | Sends `realtime.apiKey`: a `4.1.0` receiver keeps it in memory only and later reads it from the derived `<gitRoot>/.artisyn/config/log-hub.local.json`; a `4.0.x` receiver drops a `4.1.0` hook's `keyPath` (no realtime for that repo until replaced) and still writes keys into `registry.json` until replaced. Never stops a shared receiver, so it cannot fight a `4.1.0` hook; writes no deny rules |
+| `4.1.1` | WAF-aware sends (otel-loss-waf-heal, GH-229): every send to a non-loopback server is compressed whatever its size (zstd level 3 when the server's `X-LogHub-Accept-Encoding` lists it and the Node has `zlib.zstdCompressSync`, else gzip; loopback stays plain); a non-2xx answer is a Log Hub error only when its body is JSON with a numeric `statusCode` (`isLogHubError`), anything else is an intermediary; an intermediary 400 / 401 / 403 / 415 (upload) or 400 / 401 / 403 / 404 (realtime), a 415 or a `Malformed <enc> request body` 400 is answered by one resend of the same body in the next untried encoding of the ladder zstd → gzip → plain (plain → gzip when plain went first, never stopped by `gzipUnsupported`); a realtime batch refused by an intermediary in every encoding is dropped and counted (10 in a row disable the channel, reason `blocked by an intermediary`); an OTEL chunk refused that way is recorded in `<otelDir>/otel-blocked.json` and retried with a 1 h → 24 h backoff (at most 20 per run, kept from the prune, 1 GB / 90-day guard, recommendation `otel-chunks-blocked`); new local files `<telemetryDir>/server-encodings.json` (24 h) and a zstd ratio in `gzip-stat.json`; a `.pending-uploads` record with zstd slices stores `sha256z`. No new server route | Sends gzip only above its 8 KB / 16 KB gates (plain below them); reads a non-JSON 403 as a server refusal (realtime off for 1 h on a WAF page); retries a WAF-blocked chunk on every run; ignores the advertisement header and the new files; never resumes a `sha256z` record, so it restarts that upload |
+| `4.3.0` | Session anchor (`resolveSessionCwd`, `hook-guards.js`, GH-236): every entry point (`telemetry-hook.js`, `lifecycle-hook.js`, `send-logs-hook.js` Stop / SessionEnd, `post-turn-analysis-hook.js`, `tool-wrap-powershell.js`) replaces the payload `cwd` by the launch dir when the session left its launch repo, so a session that `cd`s into a **sibling repo** keeps registering, queueing and uploading under the launch repo (register `gitRoot` / `repoKey`, job `cwd` / `gitRoot`, `hook.log` and state, transcript slug, `prompt_start.git`, SessionStart `git`, post-turn analysis, tool-monitoring config) and creates no `.artisyn/` in the sibling; a session that `cd`s into a **nested clone or submodule** inside the launch repo now reports the outer launch repo; a session staying in the repo or its linked worktree sends byte-identical values. A launch dir outside any git checkout (and outside `ARTISYN_PROJECT_ROOT`) makes every entry point a **silent no-op**: no `hook.log`, no `.artisyn/`, no uploads, no receiver, no bootstrap. `hook.log`: one `warn` `session moved out of launch repo: launchRepo=… cwdGitRoot=… CLAUDE_PROJECT_DIR=… — anchored to …` per session per cwd root (key `session-moved:<root>` in `otel-session-warnings.json`); `queued:` gains `gitRoot=` / `uploader=`; the non-200 register warning appends `gitRoot=` / `uploader=`. No payload shape, receiver or server change | Anchors config at the install root but the per-session values at the payload `cwd`'s git root: in a sibling repo every register and `Stop` job is refused as `uploader-not-allowed` (jobs parked in `failed/`), `hook.log` and state land in the sibling's `.artisyn/`, and the session is linked to both repositories; a nested checkout is reported as itself; a non-git launch is uploaded as `git: null` + `cwd` (a local-path repository) |
 | `3.5.0` | Config only from the installed root, `requireHttps` only from `log-hub.local.json`, http warning / `requireHttps` refusal, `telemetryDir` inside the root, unapproved project MCP servers never probed, shell-free probes and `claude -p` with a minimal probe env, model allow-pattern, metadata-only personal snapshot entries (see "Hostile-repository hardening" above) | Reads config at the payload `cwd`'s git root (a nested repo can redirect it), probes every `.mcp.json` server (through a shell on Windows), sends full personal skill / rule / user MCP bodies (a hardened server strips them for non-owners) |

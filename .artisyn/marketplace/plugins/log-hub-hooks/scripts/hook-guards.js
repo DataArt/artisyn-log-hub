@@ -11,6 +11,11 @@
  *         `<root>/.artisyn/marketplace/…`;
  *      3. `CLAUDE_PROJECT_DIR` (set by Claude Code for every hook), anchored at its git root;
  *      4. the git root of `cwd` — the pre-3.5.0 rule, kept for callers outside Claude Code.
+ *  - `resolveSessionCwd(payloadCwd)` (hook 4.3.0): the session anchor — the cwd every hook entry
+ *    point uses instead of the payload `cwd`. A session that `cd`s out of its launch repo (a
+ *    sibling repo, a nested clone or submodule) is anchored at the launch dir; a launch dir outside
+ *    any git checkout makes the entry point a silent no-op (FR-6). `logSessionMove` writes the
+ *    once-per-session `warn` line of a move.
  *  - `classifyServerUrl(url)`: plain `http://` to a non-loopback host is "insecure" (FR-20).
  *  - `checkTelemetryDir(value, root)`: UNC paths and paths outside the installed root are rejected.
  *  - `isValidModelName(name)`: the FR-22 allow-pattern for the `claude --model` value.
@@ -26,6 +31,7 @@ const path = require('path');
 const { getGitRoot } = require('./git-context');
 const { projectRootOverride } = require('./project-root-override');
 const { claudeConfigDir } = require('./claude-config-dir');
+const { isPathInside, isLinkedWorktreeOf } = require('./session-files');
 
 // ---------------------------------------------------------------------------
 // Installed root (FR-19)
@@ -76,6 +82,185 @@ function resolveInstalledRoot(cwd, opts = {}) {
   const projectDir = typeof env.CLAUDE_PROJECT_DIR === 'string' ? env.CLAUDE_PROJECT_DIR.trim() : '';
   if (projectDir) return getGitRoot(path.resolve(projectDir));
   return getGitRoot(base);
+}
+
+// ---------------------------------------------------------------------------
+// Session anchor (hook 4.3.0, 2026-12-10-hook-mixed-repo-anchor)
+// ---------------------------------------------------------------------------
+
+/**
+ * `fs.realpathSync.native` of `p` (expands Windows 8.3 short names and symlinks, so a payload cwd
+ * and a git-reported root compare equal), falling back to `path.resolve(p)` when the folder does
+ * not exist or cannot be read.
+ * @param {string} p
+ * @returns {string}
+ */
+function canonicalPath(p) {
+  const resolved = path.resolve(p);
+  try {
+    return fs.realpathSync.native(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+/**
+ * Whether `a` and `b` name the same folder (whole segments, case-folded on win32).
+ * @param {string|null} a
+ * @param {string|null} b
+ * @returns {boolean}
+ */
+function samePath(a, b) {
+  if (!a || !b) return false;
+  return isPathInside(a, b) && isPathInside(b, a);
+}
+
+/**
+ * The folder holding the nearest `.git` entry (directory or worktree/submodule file) at or above
+ * `dir`, or `null` when there is none up to the filesystem root. Fs reads only — no git spawn.
+ * @param {string} dir
+ * @returns {string|null}
+ */
+function nearestGitDir(dir) {
+  let current = path.resolve(dir);
+  for (;;) {
+    if (fs.existsSync(path.join(current, '.git'))) return current;
+    const parent = path.dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+}
+
+/**
+ * The base folder of a repo-local install (`<base>/.artisyn/marketplace/…`, `<base>/.git` present)
+ * as the fs shows it — the fs-only twin of `scriptInstallRoot` (which asks git for the root), used
+ * by the session anchor's fast path. `null` for a non-repo-local install.
+ * @param {string} scriptDir
+ * @returns {string|null}
+ */
+function scriptBaseDir(scriptDir) {
+  const parts = path.resolve(scriptDir).split(path.sep);
+  for (let i = parts.length - 2; i >= 1; i--) {
+    if (parts[i] !== '.artisyn' || parts[i + 1] !== 'marketplace') continue;
+    const candidate = parts.slice(0, i).join(path.sep) || path.sep;
+    const base = /^[A-Za-z]:$/.test(candidate) ? `${candidate}${path.sep}` : candidate;
+    return fs.existsSync(path.join(base, '.git')) ? base : null;
+  }
+  return null;
+}
+
+/**
+ * The session anchor: the cwd every hook entry point uses instead of the payload `cwd`.
+ *
+ * A session belongs to the repo it was launched in (`CLAUDE_PROJECT_DIR`; the install root
+ * `resolveInstalledRoot` evaluates against it). A payload cwd inside that repo — same checkout,
+ * a strict linked worktree of it (`gitdir:` under `<root>/.git/worktrees/`), a non-git folder under
+ * it, anything under an `ARTISYN_PROJECT_ROOT` override that contains the launch dir — is kept as
+ * is. Any other cwd (a sibling repo, a nested clone or submodule inside the launch repo) means the
+ * session moved: the cwd becomes the launch dir (`CLAUDE_PROJECT_DIR`, else the install root), so
+ * git keeps running there and a worktree launch keeps its own `worktreeRoot` / branch.
+ *
+ *  - `noLaunchRepo`: the launch dir (`CLAUDE_PROJECT_DIR`, else the payload cwd, else the process
+ *    cwd) has no `.git` at or above it and no override contains it — the hook was installed
+ *    bypassing the installer; the entry point exits 0 and does nothing at all (FR-6). Fs-only.
+ *  - Fast path (no git spawn): the launch dir sits in the install repo as the fs shows it (its
+ *    nearest `.git` folder is the repo-local script's base folder, or — non-repo-local install —
+ *    it is in any checkout) and the payload cwd is the launch dir or under it with no `.git` in
+ *    between. `installRoot` is `null` then.
+ *  - Slow path: `resolveInstalledRoot(launchDir)` (the only git spawn), then an fs-only verdict.
+ *  - Fail-open: any exception returns the payload cwd unchanged.
+ *
+ * `cwd` is the payload's own string when it is kept (byte-identical downstream values), the
+ * resolved launch dir when the session moved.
+ * @param {string|null} payloadCwd
+ * @param {{ env?: Record<string, string|undefined>, scriptDir?: string }} [opts]
+ * @returns {{ cwd: string|null, payloadCwd: string|null, launchDir: string|null,
+ *   installRoot: string|null, cwdRoot: string|null, moved: boolean, noLaunchRepo: boolean }}
+ */
+function resolveSessionCwd(payloadCwd, opts = {}) {
+  const rawCwd = typeof payloadCwd === 'string' && payloadCwd ? payloadCwd : null;
+  let resolvedPayload = null;
+  try {
+    const env = opts.env || process.env;
+    const scriptDir = opts.scriptDir || __dirname;
+    resolvedPayload = path.resolve(rawCwd || process.cwd());
+    const keptCwd = rawCwd || resolvedPayload;
+    const projectDir = typeof env.CLAUDE_PROJECT_DIR === 'string' ? env.CLAUDE_PROJECT_DIR.trim() : '';
+    const launchBase = projectDir ? path.resolve(projectDir) : resolvedPayload;
+    const result = (fields) => ({
+      cwd: keptCwd, payloadCwd: resolvedPayload, launchDir: launchBase, installRoot: null,
+      cwdRoot: null, moved: false, noLaunchRepo: false, ...fields,
+    });
+
+    const payloadCanon = canonicalPath(resolvedPayload);
+    const launchCanon = canonicalPath(launchBase);
+    const override = projectRootOverride(launchBase, env);
+    const launchGitDir = nearestGitDir(launchCanon);
+    if (!override && !launchGitDir) return result({ noLaunchRepo: true });
+
+    if (override) {
+      // The override is the anchor: anything under it is inside (nested repos included).
+      if (isPathInside(payloadCanon, canonicalPath(override))) return result({});
+      const installRoot = resolveInstalledRoot(launchBase, { env, scriptDir });
+      return result({
+        cwd: projectDir ? launchBase : installRoot,
+        launchDir: projectDir ? launchBase : installRoot,
+        installRoot,
+        cwdRoot: nearestGitDir(payloadCanon),
+        moved: true,
+      });
+    }
+
+    const base = scriptBaseDir(scriptDir);
+    const launchInInstallRepo = base ? samePath(launchGitDir, canonicalPath(base)) : true;
+    if (launchInInstallRepo && isPathInside(payloadCanon, launchCanon)
+      && samePath(nearestGitDir(payloadCanon), launchGitDir)) {
+      return result({});
+    }
+
+    const installRoot = resolveInstalledRoot(launchBase, { env, scriptDir });
+    const launchDir = projectDir ? launchBase : installRoot;
+    const rootCanon = canonicalPath(installRoot);
+    const cwdGitDir = nearestGitDir(payloadCanon);
+    const inside = cwdGitDir
+      ? samePath(cwdGitDir, rootCanon) || isLinkedWorktreeOf(payloadCanon, rootCanon, { strict: true })
+      : isPathInside(payloadCanon, rootCanon);
+    if (inside) return result({ launchDir, installRoot });
+    return result({ cwd: launchDir, launchDir, installRoot, cwdRoot: cwdGitDir, moved: true });
+  } catch {
+    return {
+      cwd: rawCwd, payloadCwd: resolvedPayload, launchDir: null, installRoot: null,
+      cwdRoot: null, moved: false, noLaunchRepo: false,
+    };
+  }
+}
+
+/**
+ * The FR-4 `warn` line of a moved session — once per session per distinct cwd checkout root
+ * (`claimSessionWarning` key `session-moved:<cwdRoot>`, `session-moved:none` for a non-git cwd),
+ * written into the launch repo's `hook.log`. No-op for a session that did not move. Never throws.
+ * @param {ReturnType<typeof resolveSessionCwd>} anchor
+ * @param {string} hookFile
+ * @param {string|null} sessionId
+ * @param {{ env?: Record<string, string|undefined> }} [opts]
+ */
+function logSessionMove(anchor, hookFile, sessionId, opts = {}) {
+  try {
+    if (!anchor || !anchor.moved) return;
+    // Lazy: hook-log / throttle-state are not needed on the common (not moved) path.
+    const { hookLog } = require('./hook-log');
+    const { claimSessionWarning } = require('./throttle-state');
+    const key = `session-moved:${anchor.cwdRoot || 'none'}`;
+    if (!claimSessionWarning(sessionId, key, anchor.cwd)) return;
+    const env = opts.env || process.env;
+    const projectDir = typeof env.CLAUDE_PROJECT_DIR === 'string' && env.CLAUDE_PROJECT_DIR.trim()
+      ? env.CLAUDE_PROJECT_DIR.trim() : '(unset)';
+    hookLog(hookFile, sessionId, 'warn',
+      `session moved out of launch repo: launchRepo=${anchor.installRoot} cwdGitRoot=${anchor.cwdRoot || 'none'} ` +
+      `CLAUDE_PROJECT_DIR=${projectDir} — anchored to ${anchor.cwd}`, anchor.cwd);
+  } catch {
+    // logging must never fail the hook
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -274,6 +459,8 @@ function isProjectMcpServerApproved(name, approvals) {
 module.exports = {
   resolveInstalledRoot,
   scriptInstallRoot,
+  resolveSessionCwd,
+  logSessionMove,
   isLoopbackHost,
   classifyServerUrl,
   isUncPath,

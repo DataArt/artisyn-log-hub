@@ -54,6 +54,8 @@ const PROJECT_IDENTITY = /[\w.-]+\/artisyn-log-hub\b/gi;
 const ALLOW = [
   { rule: 'user-name', file: /(?:^|\/)package\.json$/, match: /^\s*"author":/,
     reason: 'the published npm packages name their author' },
+  { rule: 'company', file: /^user-docs\/about\.md$/, match: /^Copyright \(c\) \d{4} /,
+    reason: 'the About article quotes the project LICENSE, whose copyright line names its holder' },
 ];
 
 /** Findings of one line: one per matching term rule, after the project identity is removed. */

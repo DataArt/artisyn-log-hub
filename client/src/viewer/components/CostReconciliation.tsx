@@ -2,12 +2,7 @@ import type { CostBreakdown } from '../../models/repositories';
 import { cn } from '../lib/cn';
 import { formatCost } from '../lib/format';
 import { costDiscrepancyHint, unpricedModelIds } from '../lib/cost-hints';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '../ui/tooltip';
+import { MismatchNote } from './CostCoverageHint';
 import { NoPricingBadge } from './NoPricingBadge';
 
 interface Props {
@@ -53,40 +48,6 @@ function MismatchChip({ breakdown }: { breakdown: CostBreakdown }) {
       <span aria-hidden="true">⚠</span> mismatch
       {delta != null && ` ${formatCost(delta)}`}
     </span>
-  );
-}
-
-/**
- * One muted line under a flagged mismatch; hovering it shows why the two figures differ and
- * what to do (`costDiscrepancyHint`). The calculated total is the shown session cost; the
- * telemetry figure Claude Code reports is only a cross-check.
- */
-function MismatchNote({ breakdown }: { breakdown: CostBreakdown }) {
-  if (!breakdown.mismatch) return null;
-  return (
-    <TooltipProvider delayDuration={150}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span
-            tabIndex={0}
-            className="w-fit cursor-help text-[10px] leading-snug text-muted-foreground/70 underline decoration-dotted underline-offset-2"
-            data-testid="cost-mismatch-note"
-          >
-            * why the costs differ
-          </span>
-        </TooltipTrigger>
-        <TooltipContent
-          className="max-w-xs text-left"
-          data-testid="cost-mismatch-note-hint"
-        >
-          The shown cost is Log Hub&apos;s.{' '}
-          {costDiscrepancyHint(
-            breakdown.telemetryCost,
-            breakdown.calculatedCost,
-          )}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
   );
 }
 
@@ -173,7 +134,9 @@ export function CostReconciliation({
             )}
           </span>
         )}
-        <MismatchNote breakdown={breakdown} />
+        {breakdown.mismatch && (
+          <MismatchNote breakdown={breakdown} variant="compact" />
+        )}
       </div>
     );
   }
@@ -245,7 +208,7 @@ export function CostReconciliation({
         {hasTelemetry && breakdown.mismatch && (
           <tr>
             <td colSpan={2} className="pt-1">
-              <MismatchNote breakdown={breakdown} />
+              <MismatchNote breakdown={breakdown} variant="table" />
             </td>
           </tr>
         )}

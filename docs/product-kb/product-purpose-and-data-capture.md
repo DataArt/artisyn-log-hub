@@ -6,7 +6,7 @@ tags:
   - product
   - privacy
   - hook
-generated: { by: "human:denistsyplakov", at: "2026-11-03T00:00:00+04:00" }
+generated: { by: "claude-opus-5-5", at: "2026-12-10T23:50:00+04:00" }
 ---
 
 # Product Purpose and Full Data Capture
@@ -44,6 +44,15 @@ identity (`tool_name`, `tool_input`, ids) and only a small derived `edit_result`
 output (`tool_response`) is not shipped, because the metric needs four derived numbers rather than file
 contents or command output (see `hook-system-overview.md`, "Scripts worth knowing about", `edit-result-counts.js`). That narrowing is a
 product/metric decision, not a privacy measure.
+
+**Binary payloads become stubs (owner-approved exception, 2026-12-10).** Images and PDFs that Claude Code
+writes into a transcript as base64 (screenshots, pasted images, `Read` of an image or a PDF) are replaced by a
+small stub — decoded size and, for PNG / JPEG, width and height — by the hook (from `4.2.0`) and by the server
+ingest (for every hook version) before upload and storage. Every record stays; only the payload string is
+emptied. The reason is volume, not privacy: Log Hub never displays or analyses the bytes, the image statistics
+(count, size, vision-token estimate) come from the stub, and these payloads are often most of a session's
+bytes. It is the one exception to "transcripts are uploaded as Claude Code wrote them" and must not be read as
+a precedent for redacting text content. Rules and shapes: `docs/knowledgebase/algorithms/transcript-binary-stub.md`.
 
 ## Hard exception: user and local files are sent as metadata only
 

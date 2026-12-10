@@ -175,10 +175,17 @@ Most repository routes are only `session`-guarded; the real check is in the hand
   are rate-limited per IP/email — see [authorization-and-authentificaiton.md](authorization-and-authentificaiton.md).
 - **No GET mutates state** under a cookie session (e.g. export download leaves the job in
   place) — checked by the `security-check` skill.
-- **Ingest order** on `LOG_INGEST_ROUTES` and `HOOK_API_ROUTES` (`app.module.ts`): API-key
-  precheck (401 / 429 before any body byte is inflated or parsed; session and passport middleware
-  do not run there) → `Content-Encoding` check (415 for anything but `gzip` / `identity` / absent)
-  → streamed bounded inflate (`logs/gzip-sniff.middleware.ts`) → parsers. Failed keys per source
+- **Ingest order** on `LOG_INGEST_ROUTES` and `HOOK_API_ROUTES` (`app.module.ts`):
+  `X-LogHub-Accept-Encoding` answer header (`/api/v2/logs*` and `/api/v2/otel-realtime` only, so
+  every answer including the precheck's 401 / 429 carries it: `zstd, gzip` where the route takes
+  zstd and the server's zlib has it, else `gzip`) → API-key precheck (401 / 429 before any body
+  byte is inflated or parsed; session and passport middleware do not run there) →
+  `Content-Encoding` check, split per route (415 for anything but `gzip` / `identity` / absent;
+  `/api/v2/otel-realtime` also takes `zstd`) → streamed bounded inflate
+  (`logs/gzip-sniff.middleware.ts` on top of the shared `logs/body-encoding.ts`, see
+  [algorithms/ingest-body-inflate.md](algorithms/ingest-body-inflate.md); `otel-realtime` has its
+  own pre-parser that inflates declared or sniffed gzip / zstd under 1 MiB and parses the JSON) →
+  parsers. Failed keys per source
   over `API_KEY_FAIL_LIMIT` per 10 min → 429 + `Retry-After` (`api-keys/api-key-fail-throttle.ts`,
   one summary log line per window); a valid key is never throttled.
 - **Body limits** (`common/body-limits.ts`, `common/logs-body-limit.ts`; oversize → 413):
@@ -306,7 +313,7 @@ controller itself. Several controllers share the `api/v1/repositories` prefix �
 | `logs/budgets/budgets.controller.ts` (`RepositoryBudgetsController`) | `/api/v1/repositories` | `:repoId/budgets*` (CRUD, `events`) and `:repoId/spend*` (Spend tab, `spend/sessions`), personal or `?teamId` | `logs/budgets/budgets.types.ts`, client `viewer/api.ts` · `f26` |
 | `logs/budgets/budgets.controller.ts` (`TeamBudgetsController`) | `/api/v1/teams` | `:teamId/budgets*` and `:teamId/spend*` (whole-team scope) | `logs/budgets/budgets.types.ts` · `f26` |
 | `logs/budgets/budget-notices.controller.ts` | `/api/v1/budget-notices` | Caller's budget threshold notices (bell tray, banner) and read marking | `logs/budgets/budgets.types.ts` · `f26` |
-| `logs/otel/otel-facts.controller.ts` | `/api/v1/repositories` | Repo and session OTEL tabs | `logs/otel/otel-facts.types.ts` · `f25` |
+| `logs/otel/otel-facts.controller.ts` | `/api/v1/repositories` | Repo and session OTEL tabs; session OTEL coverage (`…/sessions/:sessionId/otel-coverage`: same scope as the session tab, but out of scope → 404, not an empty answer) | `logs/otel/otel-facts.types.ts` · `f25` |
 | `logs/otel/otel-live.controller.ts` (`OtelLiveController`) | `/api/v1/otel/live` | OTEL Live view: `status` (header entry) and the live tree (`node`, `panel`, `tz`), user-wide | `logs/otel/otel-live.types.ts`, client `models/otel-live.ts` · `f25` |
 | `logs/tool-monitoring/tool-monitoring.controller.ts` | `/api/v1/repositories` | Tools/MCP tab config, summary, calls | `tool-monitoring.types.ts` · `f24` |
 | `logs/repository-export-import.controller.ts` | `/api/v1/repositories` | Export, import, bootstrap import (background jobs) | inline + `logs/export-import-zip.ts`, client `models/export-import.ts` · `f23` |

@@ -11,14 +11,16 @@
 // regular `claude-otel` chunk upload (projected by the server's 5 s drain) and the 2.29.0 realtime
 // channel `POST /api/v2/otel-realtime`.
 //
-// Three tests:
+// Four tests:
 //   1. chunks — repository and session tabs: AC-1–AC-5, AC-9, AC-12, AC-13 (upgrade half), AC-19,
 //      AC-21–AC-23, the no-OTEL empty state and the visual checks (sparklines, sorted tooltip,
 //      «realtime off» banner, the repository banner from `hook_version`);
 //   2. live — realtime batches into an open session tab: AC-6, AC-8, AC-16–AC-18, AC-25, AC-26
 //      («gap then fill» too), and the idle indicator with a mocked clock (FR-10b);
 //   3. team — the team tab of a restricted team: AC-27, AC-28, the seven-people fold, the team
-//      realtime notice and slow banner.
+//      realtime notice and slow banner;
+//   4. coverage — shapes A and B of 2026-12-10 otel-loss-waf-heal: the coverage facts route (FR-5),
+//      the coverage cost hint in the Info tab (FR-6) and the stale realtime notice (FR-7).
 //
 // Task 2026-10-30-otel-shared-receiver adds to test 1 why a session has no OTEL — the reason
 // panel of every DD-31 reason with its help link, the generic `no-status` panel and the partial
@@ -69,6 +71,7 @@ import {
 } from '../fixtures/otel/otel-lines';
 import { OTEL_SESSION_POLL_MS } from '../../../client/src/viewer/pages/repository/otel/otel.constants';
 import { createApiKey } from '../helpers/api-key';
+import { insertRow } from '../helpers/db-seed';
 import {
   advancePoll,
   lastDays,
@@ -1579,5 +1582,190 @@ test('@S-OTEL-01 team OTEL tab: two repositories, shared session counted once, r
     await uploadOtelChunk(api, owner.apiKey, shared, bulkOtelLines(shared, `t${run}`, floor5m(new Date(Date.now() - 6 * HOUR_MS))), { db, userId: owner.user.id });
     await waitForOtelProjected(db, shared);
     await expectJsonGzipPair(stand.url, owner.user, `/api/v1/teams/${teamId}/otel/facts?${bulkFactsQuery()}`, true);
+  });
+});
+
+// =============================================================================================
+// 4. Coverage: why the telemetry total is short (2026-12-10 otel-loss-waf-heal, FR-5 / FR-6 / FR-7)
+// =============================================================================================
+//
+// Synthetic sessions of the two observed shapes, six transcript calls each (one call a minute,
+// 100 000 input tokens of a seeded model at $10 / M input = $1.00 a call) and OTEL `api_request`
+// records at the same times with cost_usd 1.0:
+//   - shape B (OTEL started late): OTEL only for calls 5 and 6 → calls 1–4 «before OTEL start»;
+//   - shape A (lost chunks): a chunk confirms calls 1–2, a realtime batch brings calls 4–5 that no
+//     chunk ever confirms, calls 3 and 6 never reach OTEL, and one failed OTEL chunk is recorded;
+//     its OTEL state is then aged 25 h (realtime silent, session ended) and 15 min.
+
+/** The coverage facts route's answer (`GET …/sessions/:sessionId/otel-coverage`). */
+interface CoverageAnswer {
+  facts: {
+    otelStartAt: string | null;
+    firstTranscriptCallAt: string;
+    transcriptCallsMissingFromOtel: {
+      beforeOtelStart: { calls: number; costUsdMicros: string };
+      afterOtelStart: { calls: number; costUsdMicros: string };
+    };
+    otelStartedLate: { otelStartAt: string; firstCallAt: string } | null;
+    unconfirmedRealtimeCalls: { calls: number; costUsdMicros: string };
+    failedOtelChunks: number;
+  } | null;
+}
+
+async function otelCoverage(user: ScenarioUser, repoId: number, sessionId: string): Promise<CoverageAnswer> {
+  const res = await user.api.get(`/api/v1/repositories/${repoId}/sessions/${encodeURIComponent(sessionId)}/otel-coverage`);
+  expect(res.status(), await res.text()).toBe(200);
+  return (await res.json()) as CoverageAnswer;
+}
+
+test('@S-OTEL-01 coverage facts, the cost hint and the stale realtime notice for shapes A and B @mode-a', async ({ api, db, users, page }) => {
+  test.setTimeout(240_000);
+  const run = randomBytes(4).toString('hex');
+  const owner = await users.user('user', { label: 'otel01-cov' });
+  const key = await createApiKey(owner.api);
+  const queue = { db, userId: owner.id };
+  const repoUrl = `https://git.arrakis.test/scn/${run}/otel-coverage`;
+  // The `r` keeps the id from ending in `-` + 8 digits (a `-YYYYMMDD` snapshot suffix).
+  const model = `scn-cov-r${run}`;
+  const base = floor5m(new Date(Date.now() - 3 * HOUR_MS));
+  const callAt = (i: number) => plus(base, 60 + i * 60);
+  const reqId = (sid: string, i: number) => `${sid}-req-${i + 1}`;
+  const otelCall = (sid: string, i: number) => apiRequestLine(sid, {
+    requestId: reqId(sid, i), querySource: 'repl_main_thread', model, at: callAt(i), costUsd: 1, input: 100_000, output: 0,
+  });
+  /** artisyn + claude logs of six calls; the assistant line's timestamp is the call time. */
+  const uploadSession = async (sid: string) => {
+    const artisyn = [{ event: 'prompt_start', timestamp: base.toISOString(), session_id: sid, prompt: `coverage ${sid}`, git: { repo: repoUrl, branch: 'main' } }];
+    const claude: object[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      claude.push(
+        { type: 'user', uuid: `${sid}-u${i}`, ...(i > 0 ? { parentUuid: `${sid}-a${i - 1}` } : {}), sessionId: sid, timestamp: plus(callAt(i), -10).toISOString(), message: { role: 'user', content: [{ type: 'text', text: i === 0 ? `coverage ${sid}` : `go on ${i}` }] } },
+        { type: 'assistant', uuid: `${sid}-a${i}`, parentUuid: `${sid}-u${i}`, sessionId: sid, requestId: reqId(sid, i), timestamp: callAt(i).toISOString(), message: { id: `msg-${sid}-${i}`, role: 'assistant', model, usage: { input_tokens: 100_000, output_tokens: 0 }, content: [{ type: 'text', text: 'Done.' }] } },
+      );
+    }
+    for (const [type, rows] of [['artisyn', artisyn], ['claude', claude]] as const) {
+      const res = await api.post('/api/v2/logs', {
+        params: { sessionId: sid, type },
+        headers: { 'Content-Type': 'application/x-ndjson', 'X-API-Key': key.key },
+        data: rows.map((r) => JSON.stringify(r)).join('\n') + '\n',
+      });
+      expect(res.status(), `${type} of ${sid}`).toBe(201);
+    }
+    await waitForQueueIdle(db, owner.id);
+  };
+  const sb = `otel01-${run}-shape-b`;
+  const sa = `otel01-${run}-shape-a`;
+  /** The session's mismatch flag and the two totals, as the sessions list carries them. */
+  const breakdown = async (repoId: number, sid: string) => {
+    const list = (await (await owner.api.get(`/api/v1/repositories/${repoId}/sessions`)).json()) as Array<{
+      sessionId: string;
+      costBreakdown: { calculatedCost: number | null; telemetryCost: number | null; mismatch: boolean } | null;
+    }>;
+    return list.find((r) => r.sessionId === sid)?.costBreakdown ?? null;
+  };
+
+  const repoId = await test.step('setup: a model priced at $10 / M input tokens; shape B (OTEL for calls 5–6 only) and shape A (chunk for 1–2, realtime-only 4–5, a recorded failed chunk)', async () => {
+    await insertRow(db, 'model_pricing', {
+      model_id: model, price_in: 10, price_out: 10, price_cache_r: 1, price_cache_w: 10, price_cache_w_5m: 10, price_cache_w_1h: 10,
+      price_web_search: 0.01, effective_from: new Date(Date.now() - 30 * 24 * HOUR_MS).toISOString().slice(0, 10), source: 'anthropic',
+    });
+    await uploadSession(sb);
+    await uploadOtelChunk(api, key.key, sb, [otelCall(sb, 4), otelCall(sb, 5)], queue);
+    await waitForOtelProjected(db, sb);
+
+    await uploadSession(sa);
+    await uploadOtelChunk(api, key.key, sa, [otelCall(sa, 0), otelCall(sa, 1)], queue);
+    await waitForOtelProjected(db, sa);
+    await sendRealtime(api, key.key, { sessionId: sa, receiverId: `rcv-${run}`, batchSeq: 1, lines: [otelCall(sa, 3), otelCall(sa, 4)] });
+    await insertRow(db, 'otel_failed_chunks', { queue_row_id: 900_000_000 + Math.floor(Math.random() * 1_000_000), user_id: owner.id, session_id: sa, reason: 'ingest-error', detail: 'Malformed NDJSON: scenario' });
+    return ownRepoId(owner.api, repoUrl);
+  });
+
+  await test.step('FR-5 (shape B). the coverage route: four calls ($4) before the OTEL start, otelStartedLate with both times, nothing after, no unconfirmed calls, no failed chunks', async () => {
+    const { facts } = await otelCoverage(owner, repoId, sb);
+    expect(facts).toEqual({
+      otelStartAt: callAt(4).toISOString(),
+      firstTranscriptCallAt: callAt(0).toISOString(),
+      transcriptCallsMissingFromOtel: {
+        beforeOtelStart: { calls: 4, costUsdMicros: '4000000' },
+        afterOtelStart: { calls: 0, costUsdMicros: '0' },
+      },
+      otelStartedLate: { otelStartAt: callAt(4).toISOString(), firstCallAt: callAt(0).toISOString() },
+      unconfirmedRealtimeCalls: { calls: 0, costUsdMicros: '0' },
+      failedOtelChunks: 0,
+    });
+  });
+
+  await test.step('FR-5 (shape A). four calls missing after the OTEL start — two of them the unconfirmed realtime ones — and one failed chunk; no «started late» claim', async () => {
+    const { facts } = await otelCoverage(owner, repoId, sa);
+    expect(facts).toEqual({
+      otelStartAt: callAt(0).toISOString(),
+      firstTranscriptCallAt: callAt(0).toISOString(),
+      transcriptCallsMissingFromOtel: {
+        beforeOtelStart: { calls: 0, costUsdMicros: '0' },
+        afterOtelStart: { calls: 4, costUsdMicros: '4000000' },
+      },
+      otelStartedLate: null,
+      unconfirmedRealtimeCalls: { calls: 2, costUsdMicros: '2000000' },
+      failedOtelChunks: 1,
+    });
+  });
+
+  await test.step('FR-5. a tree with a NULL call time (a row of an older server) has no facts', async () => {
+    await db.query(
+      `UPDATE session_request_ids SET call_at = NULL
+        WHERE request_id = $1 AND session_id = (SELECT id FROM sessions WHERE session_id = $2)`,
+      [reqId(sb, 0), sb],
+    );
+    expect((await otelCoverage(owner, repoId, sb)).facts).toBeNull();
+    await db.query(
+      `UPDATE session_request_ids SET call_at = $1
+        WHERE request_id = $2 AND session_id = (SELECT id FROM sessions WHERE session_id = $3)`,
+      [callAt(0).toISOString(), reqId(sb, 0), sb],
+    );
+    expect((await otelCoverage(owner, repoId, sb)).facts?.otelStartedLate).not.toBeNull();
+  });
+
+  await test.step('FR-6 (shape B). Info tab: the one-line summary names the late start and the missing calls; the hint lists the reason with its fix and the green verdict ($2 + $4 = $6)', async () => {
+    await expect.poll(async () => (await breakdown(repoId, sb))?.mismatch, { timeout: 15_000 }).toBe(true);
+    expect(await breakdown(repoId, sb)).toMatchObject({ calculatedCost: 6, telemetryCost: 2 });
+    await openSession(page, owner, repoId, sb, { tab: 'info' });
+    await expect(page.getByTestId('cost-coverage-summary')).toHaveText('Telemetry incomplete: OTEL started 4 min late · 4 calls ($4.0000) not in telemetry');
+    await page.getByTestId('cost-mismatch-note').first().hover();
+    const hint = page.getByTestId('cost-mismatch-note-hint');
+    await expect(hint).toContainText('Claude Code reported $2.0000, Log Hub computed $6.0000.');
+    await expect(hint.getByTestId('cost-coverage-reason-started-late')).toContainText('4 min after the session; 4 calls ($4.0000) before that are not in telemetry.');
+    await expect(hint.getByTestId('cost-coverage-reason-started-late')).toContainText('Set up OTEL before starting a session.');
+    await expect(hint.getByTestId('cost-coverage-verdict')).toHaveText('The missing calls explain the difference — trust the calculated cost.');
+  });
+
+  const saRoot = async () => (await db.query<{ id: number }>('SELECT id FROM sessions WHERE session_id = $1', [sa])).rows[0].id;
+
+  await test.step('FR-6 (shape A). Info tab: the missing, unconfirmed and failed-chunk reasons with numbers and the hook fix once', async () => {
+    // Ended (so the summary is stable) but not stale yet.
+    await db.query("UPDATE otel_session_state SET rt_last_at = now() - interval '15 minutes', chunk_last_at = now() - interval '20 minutes' WHERE session_id = $1", [await saRoot()]);
+    await expect.poll(async () => (await breakdown(repoId, sa))?.mismatch, { timeout: 15_000 }).toBe(true);
+    await openSession(page, owner, repoId, sa, { tab: 'info' });
+    await expect(page.getByTestId('cost-coverage-summary')).toHaveText(/^Telemetry incomplete: 4 calls \(\$4\.0000\) not in telemetry · 1 OTEL chunk failed$/);
+    await page.getByTestId('cost-mismatch-note').first().hover();
+    const hint = page.getByTestId('cost-mismatch-note-hint');
+    await expect(hint.getByTestId('cost-coverage-reason-missing-after')).toContainText('2 calls ($2.0000) after OTEL started are missing from telemetry.');
+    await expect(hint.getByTestId('cost-coverage-reason-unconfirmed')).toContainText('2 realtime calls ($2.0000) were never confirmed by a chunk.');
+    await expect(hint.getByTestId('cost-coverage-reason-failed-chunks')).toContainText(/1 OTEL chunk failed to upload\.\s*Check the hook's failed uploads \(hook status\)\./);
+    await expect(hint.getByText("Check the hook's failed uploads (hook status).")).toHaveCount(1);
+  });
+
+  await test.step('FR-7. an ended session idle for 15 min still says «not yet confirmed»; once realtime has been silent over 24 h the notice says the calls ($2.00) arrived only in realtime; the session route carries unconfirmedCostUsdMicros', async () => {
+    const snap = await sessionOtel(owner, repoId, sa);
+    expect(snap.status.realtime).toMatchObject({ active: false, unconfirmedCalls: 2, unconfirmedCostUsdMicros: '2000000' });
+    await openSession(page, owner, repoId, sa, { tab: 'otel' });
+    const notice = page.getByTestId('otel-notice-unconfirmed');
+    await expect(notice).toContainText('Includes 2 calls received in realtime and not yet confirmed');
+
+    await db.query("UPDATE otel_session_state SET rt_last_at = now() - interval '25 hours', chunk_last_at = now() - interval '26 hours' WHERE session_id = $1", [await saRoot()]);
+    await page.reload();
+    await expect(notice).toContainText("2 calls ($2.00) arrived only in realtime and have not been delivered by the hook's regular upload so far");
+    await expect(notice).toContainText('Realtime has been silent for over 24 h.');
+    await expect(notice).not.toContainText('not yet confirmed');
   });
 });

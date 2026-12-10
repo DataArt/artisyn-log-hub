@@ -26,6 +26,9 @@
 // sweeps the now-orphan `okf_snapshots` row (step 9). Since 2026-11-21 nothing writes
 // `session_okf_event` / `session_okf_pointer` rows, so they are not asserted.
 //
+// Step 10 (2026-12-10 strip transcript images, algorithm doc transcript-binary-stub.md): a
+// hand-made archive whose claude.jsonl carries base64 image / PDF payloads imports as stubs.
+//
 // Replaces:
 //   - tests/e2e/repo-export-import.spec.ts (4: round trip and three «visibility» tests)
 //   - client/src/viewer/__tests__/components/ImportExportSection.test.tsx (3)
@@ -36,12 +39,14 @@ import fs from 'fs';
 import type { Page } from '@playwright/test';
 import { test, expect } from '../fixtures';
 import { createApiKey } from '../helpers/api-key';
-import { ndjson, postLogs } from '../helpers/ingest';
+import { imageTranscript, payloadsIn, stubbedRows } from '../fixtures/binary/binary-payloads';
+import { importZip } from '../helpers/export-import';
+import { ndjson, postLogs, storedBody } from '../helpers/ingest';
 import { okfSnapshotBody, uploadOkfSessionTree } from '../helpers/okf';
 import { ownRepoId, promptSessionBodies, uploadPromptSession, uploadSubagent } from '../helpers/prompt-session';
 import { waitForQueueIdle } from '../helpers/queue';
 import { addTeamRepo, browserAs, createTeam, inviteAndAccept, skipNewUserNudge } from '../helpers/teams';
-import { readZip } from '../helpers/zip';
+import { buildExportZip, buildZip, readZip } from '../helpers/zip';
 
 interface SessionRow {
   sessionId: string;
@@ -294,5 +299,27 @@ test('@S-REPO-09 owner exports a repository to zip and imports it into another o
     expect(await okfRows(sid('refactor'))).toBe(0);
     expect(await boundOkfSnapshot(sid('refactor'))).toBeNull();
     expect(await okfSnapshotRows(), 'no session references the snapshot any more').toBe(0);
+  });
+
+  await test.step('10. transcript binary stub: an archive whose claude.jsonl carries PNG / JPEG / PDF payloads (an export made before the change) imports as stubs; every record is kept', async () => {
+    const imgSid = sid('img');
+    const archive = buildExportZip({
+      sourceRepoUrl: urlA,
+      sessions: [{ sessionId: imgSid, prompt: `Images ${run}`, repoUrl: urlA, userEmail: owner.email }],
+    });
+    const entries = readZip(archive);
+    const claudeName = `sessions/${imgSid}/claude.jsonl`;
+    const imgRows = imageTranscript(imgSid);
+    const plain = entries.get(claudeName)!.toString('utf8');
+    const plainRows = plain.split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l) as unknown);
+    entries.set(claudeName, Buffer.from(plain + ndjson(imgRows), 'utf8'));
+    const zip = buildZip([...entries].map(([name, data]) => ({ name, data })));
+    expect(payloadsIn(zip.toString('latin1')), 'the archive carries the payloads').toEqual(['png', 'jpeg', 'pdf']);
+
+    await importZip(owner.api, repoB, zip);
+    await waitForQueueIdle(db, owner.id);
+    const stored = await storedBody(db, imgSid, 'claude');
+    expect(payloadsIn(JSON.stringify(stored)), 'no payload stored by the import').toEqual([]);
+    expect(stored, 'every record kept, payloads as stubs').toEqual([...plainRows, ...stubbedRows(imgRows)]);
   });
 });

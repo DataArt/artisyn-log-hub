@@ -3,9 +3,9 @@
  * examples block runs against the real total, unpriced-model list, warning, mismatch,
  * sub-agent and budget tree-cost functions.
  */
+import { costMismatch } from '@loghub/pricing';
 import { loadExamples } from '../../../scripts/algo-docs/load-examples.cjs';
 import {
-  costMismatch,
   otelComputedDiscrepancy,
   resolveSessionTotalCost,
   selectBudgetTreeCostMicros,

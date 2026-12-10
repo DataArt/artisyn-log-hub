@@ -3,7 +3,7 @@ type: reference
 title: Release Pipeline
 description: How a release is published - push to the release branch runs .github/workflows/release.yml, which computes the version from the root package.json line and the git tags, builds the multi-arch GHCR image, builds and scans the install kit, attests everything and publishes the GitHub Release; plus the install scripts, verification commands, the local test bundle and the owner rollout checklist
 tags: [ci, release, github-actions, docker, ghcr, install]
-generated: { by: "human:denistsyplakov", at: "2026-10-28" }
+generated: { by: "claude-code", at: "2026-12-10T13:20:00+04:00" }
 ---
 
 # Release Pipeline
@@ -28,8 +28,8 @@ that pins the image tag, and Docker pulls it.
 
 Every `actions/setup-node` step in `.github/workflows/` (`checks.yml`, `release.yml`,
 `security-scans.yml`, `security-report.yml`, `virustotal.yml`) uses `node-version: 26`, the same
-major line as the `Dockerfile` (`node:26.14.0-slim` build stages, `node:26.14.0-alpine3.24` runtime) and
-`docker-dev/Dockerfile` (`ARG NODE_VERSION=26.14.0`). Checks and builds therefore run on the major
+major line as the `Dockerfile` (`node:26.15.0-slim` build stages, `node:26.15.0-alpine3.24` runtime) and
+`docker-dev/Dockerfile` (`ARG NODE_VERSION=26.15.0`). Checks and builds therefore run on the major
 line the product runs on.
 
 - CI pins only the major line, not the patch: `setup-node` resolves it to the latest 26.x on each

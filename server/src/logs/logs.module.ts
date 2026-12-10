@@ -11,6 +11,7 @@ import { ApiKeysModule } from '../api-keys/api-keys.module';
 import { LOG_INGEST_ROUTES } from '../common/body-limits';
 import { throwMiddlewareErrors } from '../common/middleware-errors';
 import { getLogsBodyLimit } from '../common/logs-body-limit';
+import { INGEST_BODY_TYPES } from './gzip-sniff.middleware';
 import { MailModule } from '../mail/mail.module';
 import { SessionsModule } from '../sessions/sessions.module';
 import { TeamsModule } from '../teams/teams.module';
@@ -211,20 +212,18 @@ import { WorkflowsBackfillService } from './workflows-backfill.service';
 export class LogsModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {
     // The log-ingest routes are excluded from the global GLOBAL_BODY_LIMIT parsers in
-    // app.module.ts and parse here at the logs limit. Root-module
-    // middleware (the gzip sniffer) is registered before this module's.
+    // app.module.ts and read their body here as raw bytes, capped at the logs limit on the
+    // wire. Root-module middleware (`readIngestEncodingHeader`) runs first and removes
+    // `Content-Encoding`, so body-parser never inflates (FR-11 of 2026-12-10-otel-loss-waf-heal;
+    // not `inflate: false`, which answers 415 to every declared encoding). The controller
+    // validates and stages the bytes as received.
     // throwMiddlewareErrors keeps a parser's 413/400 from being rewritten to 404.
     const limit = getLogsBodyLimit();
     consumer
       .apply(
-        throwMiddlewareErrors(express.json({ limit })),
         throwMiddlewareErrors(
-          express.text({
-            type: ['application/x-ndjson', 'text/plain'],
-            limit,
-          }),
+          express.raw({ type: [...INGEST_BODY_TYPES], limit }),
         ),
-        throwMiddlewareErrors(express.urlencoded({ extended: true, limit })),
       )
       .forRoutes(...LOG_INGEST_ROUTES);
   }

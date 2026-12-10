@@ -1,4 +1,3 @@
-import { AlertTriangle } from 'lucide-react';
 import type { RepositorySession } from '../../../models/repositories';
 import type { ModelPricingMap } from '../../../models/pricing';
 import type { SessionLogsData } from '../../api';
@@ -8,11 +7,8 @@ import { formatDuration, formatInt } from './session-log/log-parser';
 import { CostBreakdownTooltip } from '../../components/CostBreakdownTooltip';
 import { NoPricingBadge } from '../../components/NoPricingBadge';
 import { UtilityCallsMarker } from '../../components/UtilityCallsMarker';
-import {
-  costDiscrepancyHint,
-  noPriceHint,
-  unpricedModelIds,
-} from '../../lib/cost-hints';
+import { CostDiscrepancyIcon } from '../../components/CostCoverageHint';
+import { noPriceHint, unpricedModelIds } from '../../lib/cost-hints';
 import { cn } from '../../lib/cn';
 import { formatCost, formatLocalTimestamp } from '../../lib/format';
 import { computeSessionInfoDerived } from './session-log/session-info-derive';
@@ -279,16 +275,7 @@ export function SessionDetailHeader({
                 </span>
               )}
               {session.hasCostDiscrepancy && (
-                <span
-                  data-testid="cost-discrepancy-icon"
-                  title={costDiscrepancyHint(
-                    session.costBreakdown.telemetryCost,
-                    session.costBreakdown.calculatedCost,
-                  )}
-                  className="cursor-help"
-                >
-                  <AlertTriangle className="size-3.5 shrink-0 text-amber-500" />
-                </span>
+                <CostDiscrepancyIcon breakdown={session.costBreakdown} />
               )}
               {session.costBreakdown.costExcludesUtilityCalls === true && (
                 <UtilityCallsMarker />

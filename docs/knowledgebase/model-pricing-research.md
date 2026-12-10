@@ -5,7 +5,7 @@ description: "Where to look up current Claude model pricing and context-window v
 tags:
   - pricing
   - database
-generated: { by: "human:denistsyplakov", at: "2026-11-03T00:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-10T13:20:00+04:00" }
 ---
 
 # Researching Model Pricing & Context Length
@@ -271,6 +271,18 @@ dateless rows `claude-sonnet-4-5`, `claude-sonnet-4`, `claude-opus-4` and `claud
 `0092_model_pricing_fable_5_2.sql` (2026-11-10) adds Fable 5.2 and Mythos 5.2 ($8 / $40, 1M context,
 effective 2026-11-09) for installations without the daily Anthropic fetch. It never overrides an
 existing row and only fills NULL `chars_per_token` / `context_length` on rows the fetch already wrote.
+`0109_model_pricing_sonnet_haiku_5_5.sql` (2026-12-10) adds Claude Sonnet 5.5 ($2 / $10, cache hits
+$0.10 = 0.05×, effective 2026-09-28) and Claude Haiku 5.5 (effective 2026-10-07), the first seeded row
+with a prompt-length tier: base $0.10 / $0.50 (cache hits $0.01) and, above 100,000 prompt tokens,
+$0.50 / $2.50 (cache hits $0.05) in `tiers`. Same never-override rules as 0092.
+
+**A pricing migration must flag the stored costs it re-prices.** A runtime pricing write
+(`writeEffectivePrices`) marks `session_costs` rows `stale` through `markModelSessionsStale()`, and the
+`SessionCostRecomputeService` sweeper recomputes them. A migration that inserts a `model_pricing` row
+bypasses that, so sessions already stored as `unknown-model` stay unpriced until their next ingest. 0109
+therefore ends with an `UPDATE session_costs SET stale = true` using the same predicate as
+`markModelSessionsStale()` (same model, `price_date >= effective_from`, no other row of the model taking
+effect in between). 0092 predates this rule and has no such step.
 
 **Store the dateless (alias) id.** Every cost lookup — server SQL (`REGEXP_REPLACE(model, '-[0-9]{8}$', '')`)
 and both client parsers (`.replace(/-\d{8}$/, '')`) — strips a `-YYYYMMDD` suffix before matching,

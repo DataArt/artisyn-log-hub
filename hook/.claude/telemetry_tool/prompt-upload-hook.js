@@ -44,6 +44,7 @@ const { collectScopedFiles } = require('./session-files');
 const { hookLog } = require('./hook-log');
 const { uploadFileMaybeCompressed, uploadFileChunked, CHUNK_SIZE_BYTES, acquireUploadLock, releaseUploadLock, describeUploadLockHolder, formatServerOrigin } = require('./upload-logs');
 const { sanitizeNdjson, formatDroppedLines } = require('./ndjson-sanitize');
+const { stripUploadBody } = require('./binary-stub');
 const { readSessionSnapshot, forgetSnapshot } = require('./harness-state');
 const { recordScopedClaudeUpload, forgetFailedUploads } = require('./upload-skip');
 const {
@@ -144,7 +145,8 @@ function applyUploadFeedback(telemetryDir, result, manifestKey, sessionId, cwd) 
  * still describes the file only the new lines go to the append route (`append-upload.js`).
  *
  * DD-26 scoped-path recording: after a 201 for the session's own `claude` transcript, and only
- * when `sanitizeNdjson` dropped no line (so the bytes sent are the file's bytes), its entry goes
+ * when `sanitizeNdjson` dropped no line (so the records sent are the file's records — binary
+ * payloads replaced with stubs by `binary-stub.js` do not count as a change), its entry goes
  * into both manifests (`.claude-logs.sent` and `.claude-logs.sent.v2`) with the read size and the
  * pre-read mtime, so the next `Stop` does not re-send an unchanged transcript. The `artisyn` file
  * is never recorded here (the full scan's body carries prepends this path does not). The caller
@@ -252,6 +254,11 @@ async function runUploads(cwd, sessionId, serverUrl, apiKey, timeoutMs, telemetr
       continue;
     }
 
+    // Binary payloads in a transcript go out as stubs (transcript-binary-stub.md). No line is
+    // dropped by it, so the manifest recording below (gated on no sanitize drop) still applies,
+    // with the raw read size and append state.
+    body = stripUploadBody(namespace, body).body;
+
     // DD-19: the artisyn file, and only when a snapshot id has already been recorded for this
     // session, gets the ref prepended and the query params sent — never `snapshotFull`, since this
     // path must stay fast (no catalog build, no probe) even on the id's first appearance here.
@@ -268,7 +275,7 @@ async function runUploads(cwd, sessionId, serverUrl, apiKey, timeoutMs, telemetr
     // itself whether the single request it sends is gzipped.
     const result = bodyBytes > CHUNK_SIZE_BYTES
       ? await uploadFileChunked(serverUrl, apiKey, namespace, sessionId, body, timeoutMs, sessionId, cwd, null, null, telemetryDir, manifestKey, snapshotQuery)
-      : await uploadFileMaybeCompressed(serverUrl, apiKey, namespace, sessionId, body, timeoutMs, sessionId, cwd, null, null, snapshotQuery);
+      : await uploadFileMaybeCompressed(serverUrl, apiKey, namespace, sessionId, body, timeoutMs, sessionId, cwd, null, null, snapshotQuery, null, telemetryDir);
     const { success, reason, unknownSnapshotId } = result;
 
     applyUploadFeedback(telemetryDir, result, manifestKey, sessionId, cwd);

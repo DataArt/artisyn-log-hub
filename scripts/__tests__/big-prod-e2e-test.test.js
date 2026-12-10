@@ -167,6 +167,11 @@ describe('evidence', () => {
     const { checkIsolation } = await load('lib/evidence.mjs');
     const r = checkIsolation(init, ['global-skill', 'java-refactor'], ['add-jsdoc', 'java-refactor']);
     assert.equal(r.status, 'pass', r.detail);
+    // claude.ai org plugins follow the account into the isolated config: allowed and named.
+    const plugins = [...init.plugins, { name: 'org-tool', source: 'org-tool@synced' }];
+    const synced = checkIsolation({ ...init, plugins }, [], []);
+    assert.equal(synced.status, 'pass', synced.detail);
+    assert.match(synced.detail, /org-tool@synced/);
   });
 
   test('checkIsolation fails on an MCP server', async () => {

@@ -36,6 +36,7 @@ import {
   sessionToolUsage,
   sessions,
   turnEndAdvisorRuns,
+  otelFailedChunks,
   userFavoriteSessions,
 } from '../database/schema/index';
 import { deleteOrphanHarnessSnapshots } from '../logs/harness-snapshot';
@@ -414,6 +415,11 @@ export class SessionsService {
       await tx
         .delete(turnEndAdvisorRuns)
         .where(inArray(turnEndAdvisorRuns.sessionId, sessionIdStrings));
+      // f3. otel_failed_chunks (FR-4 records of failed OTEL chunk uploads) is keyed by the
+      // session_id string with no FK either.
+      await tx
+        .delete(otelFailedChunks)
+        .where(inArray(otelFailedChunks.sessionId, sessionIdStrings));
     }
 
     // g. Clear the harness (DD-11) and OKF snapshot references on these sessions — must run

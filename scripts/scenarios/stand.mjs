@@ -439,6 +439,8 @@ export async function startStand({
     return {
       mode, url, port, schema, runId, runDir, logFile, pid: child.pid, child, databaseUrl, labelsFile, coverageDir, adminEmail,
       oidc, mockOidc,
+      // public/static the stand serves: tmp/scenarios/stand/… for the built stand, server/dist-scn/… with --dev.
+      staticDir: path.join(standDir, 'public', 'static'),
     };
   } catch (err) {
     if (child) await stopProcess(child);

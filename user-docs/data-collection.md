@@ -78,10 +78,14 @@ The hook collects and uploads four kinds of data:
   and session start/end. Each event also carries the repository URL, branch,
   and git user name, plus any custom context labels you configured. Credentials embedded in the
   git remote URL (for example `https://user:token@host/org/repo.git`) are stripped before
-  upload — only `https://host/org/repo.git` is sent (hook 2.20.0 and later). When you work in a
-  folder that is not a git repository, there is no repository URL to send, so the prompt and
-  session-start events carry that folder's full local path (`cwd`) instead; the server uses it to
-  group those sessions under a local repository tied to your account (hook 2.21.0 and later).
+  upload — only `https://host/org/repo.git` is sent (hook 2.20.0 and later). The repository is
+  the one the session was started in: if the session later moves into another repository (a
+  sibling folder or a nested checkout), its events, transcripts and local files stay with the
+  repository it was started in (hook 4.3.0 and later). A session started in a folder that is not
+  a git repository is not recorded at all by hook 4.3.0 and later — nothing is uploaded and
+  nothing is written locally. Hooks from 2.21.0 up to 4.2.x still upload such sessions with the
+  folder's full local path (`cwd`) in place of a repository URL; the server groups them under a
+  local repository tied to your account.
 - **Claude Code transcripts** — the session logs Claude Code writes on your machine, uploaded
   exactly as they are, never modified. This includes every prompt, tool input and result, the
   contents of files Claude read and command output, and earlier sessions of the project that

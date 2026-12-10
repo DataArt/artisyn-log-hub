@@ -5,7 +5,7 @@
 # the image and fails the build if any of them is missing. PowerShell 7.4.6 (pwsh) is installed from
 # the pinned release tarball, so the `pwsh` fidelity rows run here too (GH-149). The repo and this
 # project are mounted at run time (/repo read-only, /work read-write), nothing is copied in.
-FROM node:22.23.5-bookworm
+FROM node:22.24.0-bookworm
 ARG PWSH_VERSION=7.4.6
 RUN apt-get update \
  && apt-get install -y --no-install-recommends libicu72 \

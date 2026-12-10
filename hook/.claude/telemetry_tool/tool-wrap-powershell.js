@@ -57,6 +57,7 @@ const path = require('path');
 const {loadConfig} = require('./env-context');
 const {hookLog} = require('./hook-log');
 const {claimSessionWarning} = require('./throttle-state');
+const {resolveSessionCwd, logSessionMove} = require('./hook-guards');
 const toolWrapConfig = require('./tool-wrap-config');
 const {toolMentionRegex, normalizeToolName, CAPTURE_LIMIT_BYTES, STDIN_CAPTURE_LIMIT_BYTES} =
   require('./tool-wrap-names');
@@ -327,8 +328,18 @@ if (require.main === module) {
         // malformed or empty stdin
       }
     }
+    if (!input || typeof input !== 'object') input = {};
+    // Session anchor (hook 4.3.0): here in main, never inside `planPowerShellWrap` (the fidelity
+    // algo test calls it with a non-git project dir). A launch outside any git checkout is a
+    // silent no-op (FR-6); a moved session reads its config / session dir from the launch repo.
+    const anchor = resolveSessionCwd(input.cwd || null);
+    if (anchor.noLaunchRepo) {
+      process.exit(0);
+    }
     sessionId = input.session_id || null;
-    cwd = input.cwd || null;
+    cwd = anchor.cwd;
+    input = { ...input, cwd };
+    logSessionMove(anchor, HOOK_FILE, sessionId);
     const plan = planPowerShellWrap(input);
     if (plan && plan.updatedInput) {
       const out = JSON.stringify({

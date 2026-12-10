@@ -5,6 +5,11 @@
  *
  * Bump it on any change to the NDJSON parser, null stripping, `extractClaudeStats` or
  * `writeClaudeDerived` — every stored transcript is then re-processed on its next upload.
+ *
+ * Not bumped for binary-payload stubs (2026-12-10-strip-transcript-images): the extractor now
+ * reads a stub's `bytes` first and falls back to the base64 data, so for every body stored
+ * before the change (no stubs there) its output is identical — re-deriving would gain nothing
+ * and would only rewrite pre-change rows on re-upload.
  */
 export const INGEST_VERSION = 1;
 

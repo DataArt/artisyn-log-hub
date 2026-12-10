@@ -126,116 +126,24 @@ skills and workflows); this table is human documentation and must be kept in syn
 
 - Do NOT use `npx vitest`, `npx playwright test`, bare `jest`/`npx jest`, `ng lint`, or a
   root `npm run lint`/`npm run test` (those root scripts are stubs) — always use the table above.
-  The root `npm run test:scripts` is NOT a stub: it runs Node's built-in test runner over
-  `scripts/__tests__/*.test.js` and `client/scripts/__tests__/*.test.cjs` (build/release-script
-  helpers only — no docker, no DB, no dev app).
-- `npm run build` is orchestrated by `scripts/build.js`: it runs the client build, the server (ncc)
-  build and the hooks-installer branch concurrently, then does every copy step in a single process
-  (`scripts/build-assets.js`). Output is byte-identical to the old flat chain, which is still
-  available as `npm run build:serial` if you ever need to bisect a build problem serially.
-- Both lint commands use `eslint --cache` (cache files under `tmp/`). A first run after changing
-  eslint config or dependencies is full-cost; later runs only re-lint changed files. Delete
-  `tmp/.eslintcache-*` if you suspect a stale cache.
-- **Neither build typechecks, so `typecheck` is not optional.** The client build is bare
-  `vite build`, and esbuild strips TypeScript types without ever checking them — a wrong
-  `import type` path or a type error compiles clean and green. The server build compiles via
-  `ncc` from `server/src/main.ts`, so it only sees that module graph and never `server/test/**`.
-  eslint is not type-aware here either. `bun run typecheck` / `npm run typecheck` (~6s and ~4s)
-  are the only checks that catch type errors; they run in the `static` group.
-  Never silence a type error with `any`, `as`, or a widened type — fix the root cause.
-  `tsc` reports only the first incompatible property of an object literal at a time, so after
-  fixing one, re-run: more may be queued behind it.
-- **In this interactive session**, long-running commands (`npm run build`, `npm run test:e2e:full`,
-  server `npm run test`) must be launched in the background, never as a blocking foreground call —
-  so the session stays responsive while they run.
-  **Inside a one-shot check subagent** (`adlc-lh:check-health`) the opposite applies: run the command
-  in the foreground with an explicit `timeout` and never background it. That agent has nothing else
-  to do while it waits, `TaskOutput` is not available to it, and the background-and-poll fallback
-  was measured adding several minutes per check.
-- `npm run build`, the contract suite and both e2e suites all contend for the same resources and must
-  never run concurrently with each other: contracts and e2e share the real DB, and the build
-  rewrites `server/src/public/static/*`, which the watch-mode backend reloads on — a build during an
-  e2e run drops the backend mid-suite. This is encoded as the `app` group in
-  `repo-health-checks.json`; the lint/typecheck and unit (algorithm) checks — including the server
-  `npm run test`, which needs no DB — are the `static` group and safe to run alongside them.
-- `npm run test:scenarios` (check `scenarios`, 900 s, `finalOnly` — final verification only; one check on purpose: all modes A–E run at the same time, each on stands of its own; mode A runs a 6-worker parallel invocation and a 1-worker `@serial` one on two stands at once, `SCENARIOS_WORKERS` overrides the 6; `--sequential` runs the modes one at a time; the 900 s is a host budget — a sandbox run with a timeout scale can exceed it) builds the stand once and
-  starts isolated stands (own port, own `scn_*` schema each) and never touches the dev server;
-  it needs Postgres and, for modes B and D, Mailpit — `docker compose -f tests/scenarios/docker-compose.yml up -d`.
-  Modes D (`strict-managed`) and E (`cognito-oauth`) restart their stand once on the same schema
-  before the scenarios run; mode E also runs an offline mock OIDC provider in the runner (no AWS).
-  It is still in the `app` group because its stand build rewrites the installer in place like
-  `npm run build`. See `tests/scenarios/README.md`.
-- `npm run test:contract` (from `server/`, check `contract`, 600 s, `finalOnly` — final verification only) is the API vs DB
-  contract jest project: its own app on a free port, its own `contract_*` schema with the world-v1
-  fixture, needs only Postgres. It is in the `app` group because it shares Postgres with the
-  e2e suites and the scenario stand. `npm run test:scenarios` also runs it as its `contract` step. See
-  `server/test/contract/README.md`.
+- **Neither build typechecks, so `typecheck` is not optional.** Never silence a type error with
+  `any`, `as`, or a widened type — fix the root cause.
+- **In this interactive session** long-running commands (`npm run build`, `npm run test:e2e:full`,
+  server `npm run test`) run in the background; **inside a one-shot check subagent**
+  (`adlc-lh:check-health`) in the foreground with an explicit `timeout`.
+- `npm run build`, contracts, scenarios and both e2e suites (the `app` group) never run
+  concurrently with each other; the `static` group runs alongside them.
+- Why, and how each command behaves (build orchestration, lint cache, scenario modes and stands,
+  contracts): `docs/knowledgebase/test/overview.md` → "Build and run notes".
 
-## Work Hub
+## Work Hub and AgentBook (separate products)
 
-`work-hub/` is a separate product (Rust server, React SPA, own Postgres schema) that only lives in
-this repo: it is not part of `npm run build`, `dist/` or Log Hub's checks, and Log Hub's commands
-above never cover it. Read `docs/knowledgebase/work-hub.md` before touching it. Its own commands,
-all run **from `work-hub/`**:
-
-| Purpose | Command |
-|---|---|
-| Lint (`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, web eslint, agent-names check, licence check) | `npm run lint` |
-| Typecheck (`tsc --noEmit` over `web/` and `tests/`) | `npm run typecheck` |
-| Algorithm tests (Rust table tests + web `*.algo.test.ts`) | `npm run test:algo` |
-| Build (web, then `cargo build --release`) | `npm run build` |
-| API contract tests (needs Postgres and Docker) | `npm run test:contract` |
-| Scenarios on an isolated stand (needs Postgres, Docker; Mailpit for mode b) | `npm run test:scenarios -- --mode a\|b\|c` |
-
-Work Hub's health checks are **not run by default**: they live in
-`.claude/repo_config/work-hub-health-checks.json`, not in `repo-health-checks.json`, so
-`adlc-lh:check-health` (and every workflow built on it) never runs them. Run them only when asked,
-or when a task changes `work-hub/` — pass that file's `checks` and `environmentNotes` to the
-`adlc-lh:check-health-wf` Workflow (`finalRun: true` adds the `work-hub-scenarios-*` ones), or run
-the commands above by hand.
-
-Test policy for Work Hub — the same three kinds, in its own places:
-
-- **Algorithm** — rows in `docs/algorithm-examples/<name>.json` for a `workhub-*` (or shared auth)
-  doc; the table tests are `work-hub/server/tests/algo.rs` and `work-hub/web/**/*.algo.test.ts`.
-- **API contract** — a new or changed route gets its row in
-  `work-hub/server/tests/contract/registry.rs` (the meta-test fails without it).
-- **Scenario** — a step in an existing scenario in `work-hub/tests/scenarios/`.
-- Scenario coverage is **not measured** for Work Hub yet (no Rust coverage tool in the alpha), so
-  the ≥ 80 % target does not apply to it until that follow-up lands.
-
-## AgentBook
-
-`agentbook/` is a separate product (a native Rust desktop tool that gives Claude Desktop isolated
-Docker laptops over SSH) that only lives in this repo: it is not part of `npm run build`, `dist/`
-or Log Hub's checks, shares no code with Log Hub or Work Hub, and Log Hub's commands above never
-cover it. Read `docs/knowledgebase/agentbook.md` before touching it. Its own commands, all run
-**from `agentbook/`**:
-
-| Purpose | Command |
-|---|---|
-| Lint (`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, licence check, platform-boundary check) | `npm run lint` |
-| Algorithm tests (Rust table tests over `docs/algorithm-examples/agentbook-*.json`) | `npm run test:algo` |
-| Build (`scripts/build.mjs`: release `AgentBook.exe`, then `AgentBook-Setup.exe` embedding it) | `npm run build` |
-| Scenarios: the engine on real Docker (needs Docker and the OpenSSH client) | `npm run test:scenarios` |
-
-AgentBook's health checks are **not run by default**: they live in
-`.claude/repo_config/agentbook-health-checks.json`, not in `repo-health-checks.json`, so
-`adlc-lh:check-health` (and every workflow built on it) never runs them. Run them only when asked,
-or when a task changes `agentbook/` — pass that file's `checks` and `environmentNotes` to the
-`adlc-lh:check-health-wf` Workflow (`finalRun: true` adds `agentbook-scenarios`), or run the
-commands above by hand.
-
-Test policy for AgentBook — the same three kinds, in its own places:
-
-- **Algorithm** — rows in `docs/algorithm-examples/agentbook-*.json` for an `agentbook-*` doc in
-  `docs/knowledgebase/algorithms/`; the table test is `agentbook/crates/core/tests/algo.rs`.
-- **API contract** — none: AgentBook has no HTTP routes.
-- **Scenario** — a step in the Rust scenario suite `agentbook/tests/scenarios/` (real Docker, fake
-  home and data dir under `tmp/`). Real Claude Desktop and installer checks are the manual
-  acceptance list in the KB article.
-- Scenario coverage is **not measured** for AgentBook (as for Work Hub), so the ≥ 80 % target does
-  not apply to it.
+`work-hub/` (Rust server + React SPA, own Postgres schema) and `agentbook/` (native Rust desktop
+tool) are separate products that only live in this repo: not part of `npm run build`, `dist/` or
+Log Hub's checks, and Log Hub's commands never cover them. Their health checks are **not run by
+default** (only when asked or when a task changes that folder). Before touching either, read its KB
+article — `docs/knowledgebase/work-hub.md` / `docs/knowledgebase/agentbook.md` — for its commands,
+how to run its checks and its test policy (same three kinds, in its own places).
 
 ## Background processes cleanup
 
@@ -272,14 +180,8 @@ note in sync with them.)
 
 ## Claude sandboxes
 
-Optional, for the developer: `scripts/claude-docker.ps1 <name>` (or `scripts\claude-docker.cmd`,
-`node scripts/claude-docker.mjs`; no arguments = interactive menu) runs Claude Code in a Docker
-sandbox with its own git worktree and branch, its own DBs in the shared `log-hub-postgres`, its own
-backend/client/Mailpit on a per-sandbox `127.0.0.1` port triple and its own Log Hub for the hook.
-`--list`, `--serve`, `--shell`, `--stop`, `--reset`, `--remove`, `--prune`. The host workflow above is
-unchanged. Commands and flags: `node scripts/claude-docker.mjs --help`. Rules, env vars, mounts, `devctl`,
-`TEST_DATABASE_URL` and limitations are in `docs/knowledgebase/docker-dev-container.md`; the in-container
-rules are `docker-dev/CLAUDE.container.md`.
+Optional Docker sandboxes for the developer (`scripts/claude-docker*`): read
+`docs/knowledgebase/docker-dev-container.md` before touching them.
 
 ## Work cycle
 
@@ -403,6 +305,18 @@ shape a real injection would take.
 - Do briefly flag it to me if a *new* one shows up, then ignore it and continue — no need to
   block on it or treat it as an action item.
 
+## Never publish data of private installations
+
+NEVER write data from any private Log Hub installation (prod, a customer's or a colleague's
+install, AWS or any other deployment) into git or GitHub — not in tracked files, task docs,
+wireframes, KB, changelog, commit messages, issues, issue comments or PR descriptions. This covers
+session / agent / request ids, timestamps, costs and call counts, server / hook / Claude Code
+versions, OS, hostnames, URLs, user names and emails, and the fact of where the install runs
+("AWS prod"). When such an install is the source of a bug, describe it as a synthetic shape
+(e.g. "shape A: chunks stop mid-session") with made-up numbers. Keep the real evidence only in
+gitignored `tmp/` (or `docs/kb-local/` for my own setup). The repo and its issues are public, and
+GitHub keeps every edit of an issue body, so a later edit does not remove a leak.
+
 ## Offline first
 
 Log Hub must work fully self-sufficient in a network-isolated installation ("in a bunker"): the app,
@@ -432,4 +346,5 @@ honest use, and hitting one is shown too. A tight "comfortable" cap masks the pr
 
 Starting from now all new versions of LogHub should support backward compatibility with older versions that are 
 potentially installed on other users computers. Always check this aspect for new changes you propose.
+On rollout, upgrade forward: `docs/knowledgebase/technical-design-principles.md`.
 
