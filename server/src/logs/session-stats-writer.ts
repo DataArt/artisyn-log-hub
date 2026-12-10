@@ -8,7 +8,7 @@ import {
 } from '../database/schema/index';
 import { registerUnpricedModels } from '../model-pricing/unpriced-model-registry';
 import type { OtelStatusEvent } from './artisyn-extractor';
-import type { ClaudeStats } from './claude-extractor';
+import type { ClaudeStats, RequestCallFacts } from './claude-extractor';
 import type { SessionCallTokens } from './cost.sql';
 import { SESSION_LIST_FLAGS_VERSION } from './session-list-flags';
 import { WORKFLOWS_VERSION } from './workflow-extractor';
@@ -161,28 +161,48 @@ const REQUEST_ID_MAX = 255;
  * Callers must pass a transaction handle (or wrap the call in one) so readers never see the
  * session with its ids deleted but not yet re-inserted. Ids are cut to the varchar(255) width
  * and empty ones dropped, matching the backfill; `onConflictDoNothing` absorbs any duplicate.
+ *
+ * `calls` (`ClaudeStats.requestCalls`, migration 0110) carries each id's call time, model and
+ * tokens into the row's call columns. An id with no entry (or a caller that passes none) keeps
+ * those columns NULL — the same state as a row written by an older server.
  */
 export async function replaceSessionRequestIds(
   db: DrizzleDb,
   sessionRowId: number,
   ids: string[],
+  calls?: ReadonlyMap<string, RequestCallFacts>,
 ): Promise<void> {
   await db
     .delete(sessionRequestIds)
     .where(eq(sessionRequestIds.sessionId, sessionRowId));
-  const distinct = [
-    ...new Set(
-      ids.filter((id) => id !== '').map((id) => id.slice(0, REQUEST_ID_MAX)),
-    ),
-  ];
-  for (let i = 0; i < distinct.length; i += REQUEST_IDS_BATCH) {
+  // Cut id → first original id with that cut, so the facts follow the row onConflictDoNothing keeps.
+  const distinct = new Map<string, string>();
+  for (const id of ids) {
+    if (id === '') continue;
+    const cut = id.slice(0, REQUEST_ID_MAX);
+    if (!distinct.has(cut)) distinct.set(cut, id);
+  }
+  const rows = [...distinct].map(([requestId, original]) => {
+    const f = calls?.get(original);
+    return {
+      sessionId: sessionRowId,
+      requestId,
+      callAt: f !== undefined && f.callAt !== null ? new Date(f.callAt) : null,
+      model: f?.model ?? null,
+      inputTokens: f?.inputTokens ?? null,
+      outputTokens: f?.outputTokens ?? null,
+      cacheReadTokens: f?.cacheReadTokens ?? null,
+      cacheWrite5mTokens: f?.cacheWrite5mTokens ?? null,
+      cacheWrite1hTokens: f?.cacheWrite1hTokens ?? null,
+      inputTokensFast: f?.inputTokensFast ?? null,
+      outputTokensFast: f?.outputTokensFast ?? null,
+      webSearchRequests: f?.webSearchRequests ?? null,
+    };
+  });
+  for (let i = 0; i < rows.length; i += REQUEST_IDS_BATCH) {
     await db
       .insert(sessionRequestIds)
-      .values(
-        distinct
-          .slice(i, i + REQUEST_IDS_BATCH)
-          .map((requestId) => ({ sessionId: sessionRowId, requestId })),
-      )
+      .values(rows.slice(i, i + REQUEST_IDS_BATCH))
       .onConflictDoNothing();
   }
 }

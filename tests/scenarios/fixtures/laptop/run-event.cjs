@@ -9,8 +9,10 @@
 //   - plugin: absolute plugin root inside the container;
 //   - input:  the hook event JSON (`hook_event_name`, `session_id`, `cwd`, …);
 //   - cut:    optional power cut { queueDir, file, timeoutMs }: while the hooks run (and after),
-//             poll `queueDir` for a job claim (`*.claim`); on the first one write
-//             { cutAt, claims, runs } to `file`, then SIGKILL every process of the container
+//             poll `queueDir` for a job claim (`*.claim`); on the first one freeze every other
+//             process (`kill(-1, SIGSTOP)`), re-read the claims — a job that released its claim
+//             in the meantime resumes (`SIGCONT`) and polling goes on — then write
+//             { cutAt, claims, runs } to `file` and SIGKILL every process of the container
 //             (`kill(-1)`, which spares only PID 1 and this process) — the moment the power goes.
 //             No claim within `timeoutMs` → `file` gets { cutAt: null } and nothing is killed.
 //
@@ -85,15 +87,31 @@ function claimsIn(dir) {
   }
 }
 
+/** `kill(-1, signal)`: every process of the container except PID 1 and this one. */
+function signalAll(signal) {
+  try {
+    process.kill(-1, signal);
+  } catch {
+    /* ESRCH: nothing else runs */
+  }
+}
+
 /** Polls for a job claim and cuts the power on the first one (see the header). */
 async function watchAndCut(cut, runs) {
   const deadline = Date.now() + (cut.timeoutMs || 20000);
   while (Date.now() < deadline) {
-    const claims = claimsIn(cut.queueDir);
-    if (claims.length > 0) {
-      writeDurable(cut.file, JSON.stringify({ cutAt: new Date().toISOString(), claims, runs }) + '\n');
-      process.kill(-1, 'SIGKILL');
-      return true;
+    if (claimsIn(cut.queueDir).length > 0) {
+      // Freeze everything first: an offline job releases its claim within milliseconds, and the
+      // durable write below (fsync) is slow enough to race it. Frozen, the queue dir is exactly
+      // what the SIGKILL leaves on disk.
+      signalAll('SIGSTOP');
+      const claims = claimsIn(cut.queueDir);
+      if (claims.length > 0) {
+        writeDurable(cut.file, JSON.stringify({ cutAt: new Date().toISOString(), claims, runs }) + '\n');
+        process.kill(-1, 'SIGKILL');
+        return true;
+      }
+      signalAll('SIGCONT');
     }
     await new Promise((resolve) => setImmediate(resolve));
   }

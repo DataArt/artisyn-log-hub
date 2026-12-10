@@ -1141,6 +1141,7 @@ const HELP_ARTICLES: Array<[string, string]> = [
   ['responsibility-matrix', 'Artisyn Log Hub — Responsibility Matrix (RACI)'],
   ['third-party-components', 'Third-Party Components & Licenses'],
   ['changelog', 'Changelog'],
+  ['about', 'About Log Hub'],
 ];
 
 /** Pages whose source is not `user-docs/<slug>.md` (nav.json `source`, DD-2). */

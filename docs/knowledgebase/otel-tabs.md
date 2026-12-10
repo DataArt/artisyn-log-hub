@@ -207,6 +207,7 @@ State fields (server clock): `rt_last_at` (last realtime batch), `chunk_last_at`
 | State | Rule | Notice |
 |---|---|---|
 | unconfirmed | rows without the chunk bit | "Includes N calls received in realtime and not yet confirmed …" |
+| unconfirmed, stale (session tab only, FR-7 of 2026-12-10 otel-loss-waf-heal) | unconfirmed and `isRealtimeStale`: not `status.live`, `realtime.active` false and `lastRealtimeAt` older than `OTEL_REALTIME_STALE_MS` (24 h, the hook's blocked-chunk backoff cap); no "last chunk after last realtime" clause, so a session whose chunks stopped mid-session qualifies | amber "N calls ($…) arrived only in realtime and have not been delivered by the hook's regular upload so far …" — "($…)" only with `realtime.unconfirmedCostUsdMicros`. Repository / team notices never use it |
 | `chunkDelayed` | `rt_last_at − chunk_last_at > OTEL_CHUNK_DELAY_MS` (10 min), or no chunk and realtime older than that | "The regular upload is delayed …" |
 | `gap` | a batch with `batchSeq > rt_batch_seq + 1` for the same receiver, or `droppedLines > 0` (a lower / equal `batchSeq` is a replay: no gap) | "Some realtime data was missed …" |
 | filled | a session delta carrying `fill` rows | "Filled N calls / M spans from the regular upload." (session tab only) |
@@ -377,7 +378,8 @@ calls (no OTEL)" with a tooltip from `cost-hints.ts`) shows next to the cost in
 |---|---|---|
 | `POST /api/v2/otel-realtime` | API key | hook `2.29.0`+; [hook-api-versioning.md](hook-api-versioning.md) |
 | `GET /api/v1/repositories/:repoId/otel/facts` | session | `from`/`to` ≤ 93 days, filters, `interval`, `stackBy` (+ `skill\|mcpServer\|effort\|speed`), `tz`, `teamId`; + `coverage`, `planMix` |
-| `GET /api/v1/repositories/:repoId/sessions/:sessionId/otel` | session | snapshot or `since=` delta, `stackBy` (+ the same 4); + `status.otelStatus`, `status.costExcludesUtilityCalls`, `plan` |
+| `GET /api/v1/repositories/:repoId/sessions/:sessionId/otel` | session | snapshot or `since=` delta, `stackBy` (+ the same 4); + `status.otelStatus`, `status.costExcludesUtilityCalls`, `plan`; + optional `status.realtime.unconfirmedCostUsdMicros` (OTEL-reported cost of the unconfirmed calls, present whenever the root has OTEL data) |
+| `GET /api/v1/repositories/:repoId/sessions/:sessionId/otel-coverage` | session | `{ facts }` — the tree's transcript calls missing from OTEL (before / after the OTEL start), unconfirmed realtime calls, late start, failed chunks; `facts: null` when a request id has no call time or the tree has none; optional `teamId`; out of scope / unknown → 404 ([algorithms/otel-coverage.md](algorithms/otel-coverage.md)). Client: `useSessionOtelCoverageQuery` / `useSessionCoverageFacts` (`client/src/viewer/hooks/useSessionOtelCoverage.tsx`, `retry: false`, one cache key per session, scope from `SessionCoverageProvider` in `SessionDetailPane`) fetched only when a mismatch hint renders; `costCoverageHint` (`client/src/viewer/lib/cost-coverage-hint.ts`) builds the reasons and the verdict `!costMismatch(telemetry + missing, calculated)`, rendered by `client/src/viewer/components/CostCoverageHint.tsx` (Info / Summary note, header / Summary icon). Loading, 404, error or no reason → today's `costDiscrepancyHint` |
 | `GET /api/v1/teams/:teamId/otel/facts` | session | + `repoId[]`, `userId[]`, `stackBy=person\|repository\|…\|skill\|mcpServer\|effort\|speed`; + `coverage`, `planMix` |
 | `GET /api/v1/repositories/:repoId/sessions` | session | (existing list) + `costBreakdown.costExcludesUtilityCalls` and `costBreakdown.subagentCostFromOtel` per item and the `otelReason=<key>` filter (root sessions without OTEL data whose `COALESCE(otel_reason,'no-status')` equals it; unknown or repeated value → `400`) |
 | `GET …/sessions/:sessionId/logs`, `…/logs/delta` | session | (existing) + `subagentStats[*].otelCostUsd` |
@@ -684,7 +686,9 @@ same run — but that route only enqueues (the upload queue writes later), while
 writes synchronously, hence about 3× the latency. With the default 5 s interval a running session
 sends about one realtime POST per 5 s. The session snapshot and empty-delta cases (`otel:session-snapshot`,
 `otel:session-empty-delta`) need the perf seed session and did not run in this measurement;
-re-run `npm run perf` against a seeded database to fill them in.
+re-run `npm run perf` against a seeded database to fill them in. The coverage route has its own
+cases `otel:session-coverage` and `otel:session-coverage-heavy` (the heavy seed session), each
+with a 500 ms p95 budget in `server/perf-tests/budgets.json`.
 
 ## Tests
 

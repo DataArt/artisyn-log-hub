@@ -24,15 +24,29 @@
 // match the stored record count fails as `upload-full`: no warning, delivered once through
 // `failedUploads`, then deleted.
 //
+// Steps 12–16 (2026-12-10-otel-loss-waf-heal): FR-11 — slices are staged as received
+// (`<uploadId>.chunk<N>[.gz|.zst]`), never concatenated on the request path, and inflated in
+// order by the worker; a legacy reassembled `<uploadId>.raw` row still ingests; nothing staged
+// survives completion, expiry, a foreign-session rejection, healing or a session delete. FR-4 — a
+// `claude-otel` row that ends `failed` leaves one `otel_failed_chunks` record (never for an
+// `upload-full`), a completed reprocess drops it, a session delete purges it. The stand's staging
+// dir is `<STAND_RUN_DIR>/upload-queue/u<userId>/`.
+//
 // Replaces:
 //   - server/test/upload-queue.e2e-spec.ts blocks «chunked uploads» (5), «async staging» (3),
 //     v1-unmodified (1)
 //   - server/test/logs-gzip.e2e-spec.ts block «compressed chunked uploads» (2)
 //   - server/src/logs/upload-queue.service.spec.ts (chunk assembly and staging: 8)
 import { createHash, randomBytes, randomUUID } from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
+import type { Pool } from 'pg';
+import { constants as zlibConstants, gzipSync, zstdCompressSync } from 'zlib';
 import { test, expect } from '../fixtures';
+import { apiRequestLine, chunkBody } from '../fixtures/otel/otel-lines';
 import { createApiKey } from '../helpers/api-key';
 import {
+  holdSessionTreeLock,
   logRowCount,
   measurementOutcomes,
   ndjson,
@@ -76,8 +90,9 @@ test('@S-INGEST-04 a big session over v2 in chunks: retry, foreign parameters, b
   db,
   users,
   page,
+  stand,
 }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(360_000);
   const run = randomBytes(4).toString('hex');
   const repoUrl = `https://git.arrakis.test/scn/${run}/chunks`;
   const owner = await users.user('admin', { label: 'ing04' });
@@ -355,5 +370,199 @@ test('@S-INGEST-04 a big session over v2 in chunks: retry, foreign parameters, b
     expect((await uploadFullRows()).rows, 'deleted after delivery').toHaveLength(0);
     expect((await feedback()).failedUploads, 'and never again').toEqual([]);
     await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000 });
+    expect(await failedChunkRecords(db, S), 'a claude upload-full row is never an OTEL record').toEqual([]);
+  });
+
+  // ---------------------------------------------------------------------------------------------
+  // FR-11 (2026-12-10-otel-loss-waf-heal): slices are staged as received, in their own encoding,
+  // and the worker streams them in order; one reader and one deleter for every staged file.
+  // ---------------------------------------------------------------------------------------------
+  const stagingRoot = path.join(stand.runDir, 'upload-queue');
+  /** Staged files (any user subdir, any suffix) whose name contains `needle`. */
+  const stagedFiles = (needle: string): string[] => {
+    const out: string[] = [];
+    const walk = (dir: string) => {
+      if (!fs.existsSync(dir)) return;
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (e.isDirectory()) walk(path.join(dir, e.name));
+        else if (e.name.includes(needle)) out.push(e.name);
+      }
+    };
+    walk(stagingRoot);
+    return out.sort();
+  };
+  const claudeLines = (sessionId: string, n: number): object[] =>
+    Array.from({ length: n }, (_, i) => ({
+      type: 'user', uuid: `${sessionId}-${i}`, sessionId, timestamp: ts(i),
+      message: { role: 'user', content: [{ type: 'text', text: `строка ${i} 🧩 ${'z'.repeat(200)}` }] },
+    }));
+
+  await test.step('12. FR-11 mixed slice encodings: gzip slice 0, slice 1 plain then resent gzipped (replaces its plain file), zstd slice 2 → ingested byte-exactly; while the worker is held the admin download is the plain body and a late duplicate of the last slice is answered {complete: true} without a write; afterwards no staged file of the upload is left', async () => {
+    expect(stand.runDir, 'the runner passes STAND_RUN_DIR').not.toBe('');
+    const M = `sess-mixed-${run}`;
+    const mLines = claudeLines(M, 300);
+    const body = Buffer.from(ndjson(mLines), 'utf8');
+    const [p0, p1, p2] = splitOnLines(body, 3);
+    const uid = randomUUID();
+    const send = (index: number, part: Buffer, enc: 'identity' | 'gzip' | 'zstd') =>
+      postLogs(api, key, { sessionId: M, type: 'claude', uploadId: uid, chunkIndex: index, totalChunks: 3, ...(index === 0 ? { totalSize: body.length } : {}) },
+        enc === 'gzip' ? gzipSync(part) : enc === 'zstd' ? zstdWithSize(part) : part,
+        enc === 'identity' ? {} : { 'Content-Encoding': enc });
+    expect(await (await send(0, p0, 'gzip')).json()).toEqual({ complete: false });
+    expect((await send(1, p1, 'identity')).status()).toBe(201);
+    expect(stagedFiles(uid)).toEqual([`${uid}.chunk0.gz`, `${uid}.chunk1`]);
+    expect(await (await send(1, p1, 'gzip')).json(), 'the resent slice').toEqual({ complete: false });
+    expect(stagedFiles(uid), 'the gzip resend replaced the plain file').toEqual([`${uid}.chunk0.gz`, `${uid}.chunk1.gz`]);
+    expect(await queueRow(uid)).toMatchObject({ chunksReceived: 2, totalChunks: 3 });
+
+    const release = await holdSessionTreeLock(db, M);
+    try {
+      expect(await (await send(2, p2, 'zstd')).json()).toEqual({ complete: true, warnings: [] });
+      expect(stagedFiles(uid), 'no concatenation on the request path').toEqual([`${uid}.chunk0.gz`, `${uid}.chunk1.gz`, `${uid}.chunk2.zst`]);
+      const row = await queueRow(uid);
+      expect(row?.status).toMatch(/^(pending|processing)$/);
+      const download = await owner.api.get(`/api/v1/admin/upload-queue/${row!.id}/file`);
+      expect(download.status()).toBe(200);
+      expect(sha256(await download.body()), 'the admin download is the plain body').toBe(sha256(body));
+      const late = await send(2, p2, 'zstd');
+      expect(late.status()).toBe(201);
+      expect(await late.json(), 'a late duplicate of the last slice').toMatchObject({ complete: true });
+      expect(stagedFiles(uid), 'the late slice wrote nothing').toEqual([`${uid}.chunk0.gz`, `${uid}.chunk1.gz`, `${uid}.chunk2.zst`]);
+    } finally {
+      await release();
+    }
+    await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000 });
+    expect(await storedBody(db, M, 'claude')).toEqual(mLines);
+    await expect.poll(() => processedSizes(db, M)).toEqual([body.length]);
+    expect(stagedFiles(uid), 'no staged slice left after completion').toEqual([]);
+  });
+
+  await test.step('13. FR-11: two concurrent last slices flip the row once — one ingest, one measurement; no staged file left', async () => {
+    const R = `sess-race-${run}`;
+    const rLines = claudeLines(R, 120);
+    const body = Buffer.from(ndjson(rLines), 'utf8');
+    const [p0, p1] = splitOnLines(body, 2);
+    const uid = randomUUID();
+    expect((await postLogs(api, key, { sessionId: R, type: 'claude', uploadId: uid, chunkIndex: 0, totalChunks: 2, totalSize: body.length }, p0)).status()).toBe(201);
+    const last = () => postLogs(api, key, { sessionId: R, type: 'claude', uploadId: uid, chunkIndex: 1, totalChunks: 2 }, gzipSync(p1), { 'Content-Encoding': 'gzip' });
+    const answers = await Promise.all([last(), last()]);
+    for (const a of answers) {
+      expect(a.status()).toBe(201);
+      expect(await a.json()).toMatchObject({ complete: true });
+    }
+    await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000 });
+    expect(await storedBody(db, R, 'claude')).toEqual(rLines);
+    await expect.poll(() => measurementOutcomes(db, R)).toEqual(['success']);
+    expect(stagedFiles(uid)).toEqual([]);
+  });
+
+  await test.step('14. FR-11 compat: a row an older server staged plain as one reassembled <uploadId>.raw is still ingested, and its file is deleted', async () => {
+    const L = `sess-legacy-${run}`;
+    const lLines = claudeLines(L, 50);
+    const body = Buffer.from(ndjson(lLines), 'utf8');
+    const uid = randomUUID();
+    const dir = path.join(stagingRoot, `u${owner.id}`);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${uid}.raw`), body);
+    await db.query(
+      `INSERT INTO upload_queue (file_name, size_bytes, session_id, log_type, user_id, status, upload_id, total_chunks)
+       VALUES ($1, $2, $3, 'claude', $4, 'pending', $5, 2)`,
+      [`${uid}.raw`, body.length, L, owner.id, uid],
+    );
+    await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000 });
+    expect(await storedBody(db, L, 'claude')).toEqual(lLines);
+    expect(stagedFiles(uid)).toEqual([]);
+  });
+
+  await test.step('15. FR-11: no staged file of any slice is left after a partial-upload expiry or a foreign-session rejection; the healed rows of step 10 left none either', async () => {
+    const X = `sess-expire-${run}`;
+    const uid = randomUUID();
+    const part = Buffer.from(ndjson(claudeLines(X, 5)), 'utf8');
+    expect((await postLogs(api, key, { sessionId: X, type: 'claude', uploadId: uid, chunkIndex: 0, totalChunks: 2, totalSize: part.length * 2 }, gzipSync(part), { 'Content-Encoding': 'gzip' })).status()).toBe(201);
+    expect(stagedFiles(uid)).toEqual([`${uid}.chunk0.gz`]);
+    await db.query("UPDATE upload_queue SET updated_at = now() - interval '2 days' WHERE upload_id = $1", [uid]);
+    await expect.poll(async () => (await queueRow(uid)) ?? null, { message: 'expired by the partial-upload sweep', timeout: 15_000 }).toBeNull();
+    expect(stagedFiles(uid)).toEqual([]);
+
+    // User B uploads a chunked claude log into A's session S: the queue rejects the foreign session.
+    const foreign = randomUUID();
+    const fBody = Buffer.from(ndjson(claudeLines(S, 10)), 'utf8');
+    const [f0, f1] = splitOnLines(fBody, 2);
+    expect((await postLogs(api, keyB, { sessionId: S, type: 'claude', uploadId: foreign, chunkIndex: 0, totalChunks: 2, totalSize: fBody.length }, gzipSync(f0), { 'Content-Encoding': 'gzip' })).status()).toBe(201);
+    expect((await postLogs(api, keyB, { sessionId: S, type: 'claude', uploadId: foreign, chunkIndex: 1, totalChunks: 2 }, f1)).status()).toBe(201);
+    await waitForQueueIdle(db, intruder.id, { timeoutMs: 60_000, allowFailed: true });
+    await expect.poll(() => stagedFiles(foreign), { message: 'foreign-session data is not kept', timeout: 15_000 }).toEqual([]);
+    expect(((await storedBody(db, S, 'claude')) ?? []).length, 'S is untouched').toBe(6000);
+    for (const label of ['v3', 'v3-resend', 'v2']) expect(stagedFiles(subId(label)), label).toEqual([]);
+  });
+
+  await test.step('16. FR-4: a failed claude-otel row leaves one otel_failed_chunks record, kept after a later successful upload; a quarantined row is recorded once; a quarantined row reprocessed to completion drops its record; deleting the session drops its records and its staged files', async () => {
+    const F = `sess-otelfail-${run}`;
+    expect((await postLogs(api, key, { sessionId: F, type: 'artisyn' }, ndjson([
+      { event: 'prompt_start', timestamp: ts(0), session_id: F, prompt: `otel fail ${run}`, git: { repo: repoUrl, branch: 'main' } },
+    ]))).status()).toBe(201);
+    const goodChunk = chunkBody([apiRequestLine(F, { at: new Date(start.getTime() + 60_000), requestId: `req-${run}-1`, querySource: 'repl_main_thread', model: 'claude-scn-model-a', input: 10, output: 5, costUsd: 0.001 })]);
+    expect((await postLogs(api, key, { sessionId: F, type: 'claude-otel' }, '{"signal":"logs"}\nNOT-JSON\n')).status()).toBe(201);
+    await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000, allowFailed: true });
+    // The record is written by its own statement right after the row turns `failed` (it must
+    // never block the queue update), so it is polled, not read once.
+    await expect
+      .poll(async () => (await failedChunkRecords(db, F)).map((r) => r.reason), { message: 'ingest error recorded', timeout: 15_000 })
+      .toEqual(['ingest-error']);
+    expect((await postLogs(api, key, { sessionId: F, type: 'claude-otel' }, goodChunk)).status()).toBe(201);
+    await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000, allowFailed: true });
+    expect((await failedChunkRecords(db, F)).map((r) => r.reason), 'insert-only: a later success keeps it').toEqual(['ingest-error']);
+
+    // A worker that died mid-row four times: a real staged chunk, its lease long gone.
+    const staged = `${Date.now()}-${randomUUID()}.raw`;
+    const dir = path.join(stagingRoot, `u${owner.id}`);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, staged), goodChunk);
+    const { rows } = await db.query<{ id: number }>(
+      `INSERT INTO upload_queue (file_name, size_bytes, session_id, log_type, user_id, status, attempts, updated_at)
+       VALUES ($1, $2, $3, 'claude-otel', $4, 'processing', 4, now() - interval '1 hour') RETURNING id`,
+      [staged, Buffer.byteLength(goodChunk), F, owner.id],
+    );
+    const quarantined = rows[0].id;
+    await expect
+      .poll(async () => (await failedChunkRecords(db, F)).map((r) => r.reason).sort(), { message: 'quarantine recorded', timeout: 15_000 })
+      .toEqual(['ingest-error', 'quarantine']);
+    // Further reclaim ticks never add a second record for the same row.
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect((await failedChunkRecords(db, F)).filter((r) => r.queue_row_id === String(quarantined))).toHaveLength(1);
+
+    expect((await owner.api.post('/api/v1/admin/upload-queue/reprocess-failed')).status()).toBeLessThan(300);
+    await expect
+      .poll(async () => (await db.query('SELECT 1 FROM upload_queue WHERE id = $1', [quarantined])).rows.length, { message: 'the reprocessed row completed', timeout: 30_000 })
+      .toBe(0);
+    await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000, allowFailed: true });
+    // Same order on completion: the row is deleted first, its record right after.
+    await expect
+      .poll(async () => (await failedChunkRecords(db, F)).map((r) => r.reason), { message: 'the completed row dropped its record', timeout: 15_000 })
+      .toEqual(['ingest-error']);
+    expect(stagedFiles(staged)).toEqual([]);
+
+    // A partial upload of F stays staged until the session is deleted.
+    const uid = randomUUID();
+    expect((await postLogs(api, key, { sessionId: F, type: 'claude', uploadId: uid, chunkIndex: 0, totalChunks: 2, totalSize: 64 }, gzipSync('{"type":"noop"}\n'), { 'Content-Encoding': 'gzip' })).status()).toBe(201);
+    expect(stagedFiles(uid)).toHaveLength(1);
+    expect((await owner.api.delete(`/api/v1/sessions/${F}`)).status()).toBe(204);
+    await expect.poll(() => failedChunkRecords(db, F), { message: 'records purged with the session', timeout: 30_000 }).toEqual([]);
+    await expect.poll(() => stagedFiles(uid), { message: 'staged files of the deleted session', timeout: 30_000 }).toEqual([]);
+    await expect.poll(async () => (await db.query('SELECT 1 FROM upload_queue WHERE session_id = $1', [F])).rows.length, { timeout: 30_000 }).toBe(0);
   });
 });
+
+/** The FR-4 records of a session, oldest first. */
+async function failedChunkRecords(db: Pool, sessionId: string): Promise<Array<{ queue_row_id: string; reason: string }>> {
+  const { rows } = await db.query<{ queue_row_id: string; reason: string }>(
+    'SELECT queue_row_id::text AS queue_row_id, reason FROM otel_failed_chunks WHERE session_id = $1 ORDER BY failed_at, queue_row_id',
+    [sessionId],
+  );
+  return rows;
+}
+
+/** zstd as the hook sends it: one-shot, with the content size in the frame. */
+function zstdWithSize(buf: Buffer): Buffer {
+  return zstdCompressSync(buf, { params: { [zlibConstants.ZSTD_c_contentSizeFlag]: 1 }, pledgedSrcSize: buf.length });
+}

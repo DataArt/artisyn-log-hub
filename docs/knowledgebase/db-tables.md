@@ -5,7 +5,7 @@ description: "Core ER diagram and the cross-table rules the DDL cannot show: ses
 tags:
   - database
   - schema
-generated: { by: "ai:claude", at: "2026-12-09T12:00:00+04:00" }
+generated: { by: "ai:claude", at: "2026-12-10T21:30:00+04:00" }
 ---
 
 # Database Structure — current state
@@ -57,7 +57,7 @@ This article keeps only what the DDL does not say: how tables relate in behaviou
 
 Tables keyed by a **string** session id with **no FK** (the session may not exist yet or may be
 purged already): `upload_queue`, `upload_queue_measurements`, `turn_end_advisor_runs`,
-`deleted_session_log`. Snapshot ids on `sessions` / `upload_queue` point at
+`otel_failed_chunks`, `deleted_session_log`. Snapshot ids on `sessions` / `upload_queue` point at
 `harness_snapshots` / `okf_snapshots` without an FK too.
 
 ## Sessions, ownership and deletion
@@ -117,8 +117,10 @@ a deleted session is rejected. Since 2026-11-23-session-logs-streaming (DD-28) t
 deletes the former **survivors** — `logs_otel`, `otel_api_calls`, `session_request_ids`,
 `session_tool_stats`, `session_harness_usage`, `session_changed_paths`, `session_cause_stats`,
 `session_attribution`, `session_attribution_runs`, `session_prompt_watermark`, and
-`turn_end_advisor_runs` by the `session_id` string (no FK, so it never cascades). Only
-`upload_queue_measurements` is kept. `SessionsService.markSessionTreeDeleted(tx, rootPk,
+`turn_end_advisor_runs` and `otel_failed_chunks` by the `session_id` string (no FK, so they never
+cascade). Only `upload_queue_measurements` is kept. `otel_failed_chunks` (migration 0110) is also
+swept hourly by the upload-queue worker: a record older than 30 days whose session id has no
+`sessions` row is deleted; its `user_id` FK cascades with the user. It is not exported. `SessionsService.markSessionTreeDeleted(tx, rootPk,
 deletedByUserId)` marks the root and its live descendants deleted and writes their
 `deleted_session_log` rows; `deleteSession` (under the tree's ingest lock) and the cleanup below
 both call it, then `purgeSessionChildData`.

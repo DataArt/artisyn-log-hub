@@ -69,9 +69,16 @@
 // 3.3.0 an unchanged transcript re-read by a scan (step 6c), a SessionEnd (step 7) or a job
 // (step 10b) finds nothing to append and sends no request for it.
 //
+// Step 28 (2026-12-10 strip transcript images, hook 4.2.0, algorithm doc transcript-binary-stub.md):
+// PNG / JPEG / PDF payloads in every transcript shape go out as stubs on the full route, the
+// append route and the SessionEnd flush; `contentSha256` covers the stripped body sent, while the
+// manifest and the append state stay over the raw file (an unchanged file is still skipped).
+//
 // Steps 12–15 cover the ARTISYN_PROJECT_ROOT override (git-context.js / project-root-override.js):
 // in a linked worktree it makes the worktree the project root, and it is ignored when unset or
-// when it does not contain the cwd.
+// when it does not contain the cwd. Steps 15b–15c (hook 4.3.0 session anchor): with the override
+// containing the launch dir, a cwd that leaves it is anchored at the override; a launch dir
+// (`CLAUDE_PROJECT_DIR`) outside any git checkout makes every entry script a silent no-op (FR-6).
 import { spawnSync } from 'child_process';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
@@ -114,6 +121,7 @@ import {
   type FakeReply,
 } from '../helpers/hook-process';
 import { callLines, otelTurn, spanLines } from '../fixtures/otel/otel-lines';
+import { imageTranscript, payloadsIn, stubbedRows, THINKING_SIGNATURE } from '../fixtures/binary/binary-payloads';
 
 const API_KEY = 'k-test-123456';
 const HARNESS_TYPES = ['harness-snapshot-ref', 'harness-snapshot'];
@@ -534,7 +542,7 @@ test('@S-HOOK-01 a Stop run uploads the right files in the right order and never
       handOffJob = jobs[0];
       expect(handOffJob).toMatch(SESSION_END_JOB);
       const queuedLine = readHookLog(repo, 'send-logs-hook.js').at(-1) ?? '';
-      const queued = /\[result\] queued: job=(\S+) elapsedMs=(\d+)/.exec(queuedLine);
+      const queued = /\[result\] queued: job=(\S+) gitRoot=.+ uploader=.+ elapsedMs=(\d+)/.exec(queuedLine);
       expect(queued, queuedLine).not.toBeNull();
       expect(queued![1]).toBe(handOffJob);
       // DD-1 aims at <= 500 ms; the hook's own measure stretches under the all-modes-at-once load
@@ -613,7 +621,7 @@ test('@S-HOOK-01 a Stop run uploads the right files in the right order and never
       expect(added).toHaveLength(1);
       expect(added[0]).toMatch(STOP_JOB);
       const queuedLine = readHookLog(repo, 'send-logs-hook.js').at(-1) ?? '';
-      const queued = /\[result\] queued: job=(\S+) elapsedMs=(\d+)/.exec(queuedLine);
+      const queued = /\[result\] queued: job=(\S+) gitRoot=.+ uploader=.+ elapsedMs=(\d+)/.exec(queuedLine);
       expect(queued, queuedLine).not.toBeNull();
       expect(queued![1]).toBe(added[0]);
       // DD-1 aims at <= 500 ms; the hook's own measure stretches under the all-modes-at-once load
@@ -795,8 +803,65 @@ test('@S-HOOK-01 a Stop run uploads the right files in the right order and never
       expect(fs.existsSync(workDir(elsewhere)), 'nothing written into the unrelated dir').toBe(false);
     });
 
+    await test.step('15b. session anchor (hook 4.3.0): ARTISYN_PROJECT_ROOT = the worktree with the launch dir in it, the cwd leaves it for a sibling repo → anchored at the override: the worktree’s config, work dir and git block, one move line; nothing read from or written into the sibling', async () => {
+      const sibling = makeFakeGitRepo(dirs, { remote: 'git@git.arrakis.test:scn/hook01/wt-sibling.git' });
+      writeConfig(sibling, { base: { ...QUIET_HOOK_CONFIG, serverUrl: hub!.url, sendLogsTimeoutMs: 5000 }, local: { apiKey: 'k-sibling-444444' } });
+      const env = { ARTISYN_PROJECT_ROOT: worktree, CLAUDE_PROJECT_DIR: worktree };
+      const input = { session_id: 'wt-leave', cwd: sibling };
+      hub!.requests.length = 0;
+      const prompt = await runScript(toolDir, 'telemetry-hook.js', { ...input, hook_event_name: 'UserPromptSubmit', prompt: 'leave' }, { home, env });
+      expect(prompt.code, prompt.stderr).toBe(0);
+      const stop = await runHook(toolDir, { ...input, hook_event_name: 'Stop' }, { home, env });
+      expect(stop.code, stop.stderr).toBe(0);
+      const requests = [...hub!.requests];
+      expect(requests.length).toBeGreaterThan(0);
+      for (const r of requests) expect(r.headers['x-api-key'], 'the override’s config').toBe(KEYS.worktree);
+      const gitInfo = uploadedGit(requests, 'wt-leave');
+      expect(normalizePath(String(gitInfo.root))).toBe(normalizePath(worktree));
+      expect(normalizePath(String(gitInfo.worktreeRoot))).toBe(normalizePath(worktree));
+      expect(gitInfo.branch).toBe('sandbox');
+      expect(fs.existsSync(workDir(sibling)), 'no work dir in the sibling').toBe(false);
+      const moved = readHookLog(worktree).filter((l) => l.includes('[wt-leave]') && l.includes('session moved out of launch repo'));
+      expect(moved, readHookLog(worktree).join('\n')).toHaveLength(1);
+      expect(moved[0]).toContain(`CLAUDE_PROJECT_DIR=${worktree}`);
+    });
+
+    await test.step('15c. FR-6 / AC-7 (hook 4.3.0): CLAUDE_PROJECT_DIR outside any git checkout, the cwd a configured repo → every entry script exits 0 with empty stdout and stderr; nothing uploaded, no hook.log, no work dir in the repo, no .artisyn/ in the launch dir or the home', async () => {
+      const launch = dirs.make('hook-nogit-launch');
+      const ngHome = makeFakeHome(dirs);
+      const ngRepo = makeFakeGitRepo(dirs, { remote: 'git@git.arrakis.test:scn/hook01/nogit-launch.git' });
+      writeConfig(ngRepo, { base: { ...QUIET_HOOK_CONFIG, serverUrl: hub!.url, sendLogsTimeoutMs: 5000 }, local: { apiKey: API_KEY } });
+      // A transcript an upload would pick up, so "nothing uploaded" is not just "nothing to upload".
+      fs.writeFileSync(path.join(claudeProjectDir(ngHome, ngRepo), 'nogit-launch.jsonl'), line({ type: 'user', sessionId: 'nogit-launch' }));
+      const env = { CLAUDE_PROJECT_DIR: launch };
+      const base = { session_id: 'nogit-launch', cwd: ngRepo };
+      hub!.requests.length = 0;
+      const runs: Array<[string, Record<string, unknown>]> = [
+        ['lifecycle-hook.js', { hook_event_name: 'SessionStart', source: 'startup' }],
+        ['telemetry-hook.js', { hook_event_name: 'UserPromptSubmit', prompt: 'hi' }],
+        ['tool-wrap-powershell.js', { hook_event_name: 'PreToolUse', tool_name: 'PowerShell', tool_input: { command: 'Get-Date' } }],
+        ['lifecycle-hook.js', { hook_event_name: 'PostToolUse', tool_name: 'Read', tool_input: { file_path: path.join(ngRepo, 'README.md') } }],
+        ['send-logs-hook.js', { hook_event_name: 'Stop' }],
+        ['post-turn-analysis-hook.js', { hook_event_name: 'Stop' }],
+        ['send-logs-hook.js', { hook_event_name: 'SessionEnd', reason: 'other' }],
+      ];
+      for (const [script, event] of runs) {
+        const res = await runScript(toolDir, script, { ...base, ...event }, { home: ngHome, env });
+        const label = `${script} / ${String(event.hook_event_name)}`;
+        expect(res.code, `${label}: ${res.stderr}`).toBe(0);
+        expect(res.stdout, label).toBe('');
+        expect(res.stderr, label).toBe('');
+      }
+      expect(hub!.requests.map((r) => `${r.type}/${r.sessionId}`), 'nothing uploaded').toEqual([]);
+      expect(fs.existsSync(workDir(ngRepo)), 'no work dir (no hook.log) in the repo').toBe(false);
+      expect(fs.existsSync(path.join(launch, '.artisyn')), 'no .artisyn/ in the launch dir').toBe(false);
+      expect(fs.existsSync(path.join(ngHome, '.artisyn')), 'no per-user state in the home').toBe(false);
+    });
+
     await test.step('16. AC-13 (old server): the receiver tries one realtime batch, gets 404 and goes silent; the chunks (logs and spans) still upload as claude-otel', async () => {
-      oldHub = await startFakeLogHub((req) => (req.path === '/api/v2/otel-realtime' ? { status: 404, body: '{"message":"Cannot POST"}' } : { status: 201, body: JSON.stringify({ warnings: [] }) }));
+      // The 404 body an older Log Hub (NestJS) really sends for a missing route: the hook tells a
+      // Log Hub answer from an intermediary's by its `statusCode` (otel-realtime-backoff rule 10).
+      oldHub = await startFakeLogHub((req) => (req.path === '/api/v2/otel-realtime' ? { status: 404, body: '{"message":"Cannot POST /api/v2/otel-realtime","error":"Not Found","statusCode":404}' } : { status: 201, body: JSON.stringify({ warnings: [] }) }));
       const repo = makeFakeGitRepo(dirs, { remote: 'git@git.arrakis.test:scn/hook01/old-server.git' });
       writeConfig(repo, { base: { ...QUIET_HOOK_CONFIG, serverUrl: oldHub.url, sendLogsTimeoutMs: 5000 }, local: { apiKey: API_KEY } });
       const otelDir = path.join(telemetryDir(repo), 'otel');
@@ -1244,6 +1309,68 @@ test('@S-HOOK-01 a Stop run uploads the right files in the right order and never
       });
     }
     fs.rmSync(appendOffFile, { force: true });
+
+    await test.step('28. transcript binary stub (hook 4.2.0): the full upload, the append delta and a SessionEnd flush carry stubs with bytes and PNG/JPEG dimensions, never a PNG / JPEG / PDF payload; contentSha256 covers the stripped body sent while the manifest and the append state describe the raw file, so an unchanged file is skipped', async () => {
+      const sha = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
+      const ndjsonOf = (rows: readonly object[]) => rows.map((r) => line(r)).join('');
+      const IMG = 'img-stub';
+      const first = imageTranscript(IMG);
+      fs.writeFileSync(transcriptOf(IMG), ndjsonOf(first));
+
+      // Full route (no append state yet): one small request, stubs only.
+      await apStop(IMG);
+      const full = claudeReqs(IMG);
+      expect(full.map((r) => r.path), 'one full upload').toEqual(['/api/v2/logs']);
+      const sent = bodyText(full[0]);
+      expect(payloadsIn(sent), 'no payload on the full route').toEqual([]);
+      expect(records(sent), 'every record kept, payloads replaced by stubs').toEqual(stubbedRows(first));
+      expect(sent, 'a thinking signature is not a payload').toContain(THINKING_SIGNATURE);
+      expect(full[0].query.get('contentSha256'), 'the hash of the stripped body actually sent').toBe(sha(sent));
+      const raw = fs.readFileSync(transcriptOf(IMG));
+      expect(v2Of(`claude/${IMG}.jsonl`), 'manifest and append state over the raw file').toMatchObject({
+        size: raw.length,
+        appendBytes: raw.length,
+        appendLines: first.length,
+        appendSha256: createHash('sha256').update(raw).digest('hex'),
+      });
+
+      // An unchanged file is skipped: stripping does not count as a change (DD-26 manifest).
+      await apStop(IMG);
+      expect(claudeReqs(IMG), 'nothing re-sent for the unchanged transcript').toEqual([]);
+
+      // Append route: only the new lines, stripped; the hash is the stripped delta's.
+      const more = imageTranscript(IMG, { prefix: 'more' });
+      fs.appendFileSync(transcriptOf(IMG), ndjsonOf(more));
+      await apStop(IMG);
+      const appended = appendReqs(IMG);
+      expect(appended, 'one append request').toHaveLength(1);
+      expect(claudeReqs(IMG).filter((r) => r.path !== APPEND_PATH), 'no full upload next to it').toEqual([]);
+      expect(appended[0].query.get('startLine')).toBe(String(first.length));
+      const delta = bodyText(appended[0]);
+      expect(payloadsIn(delta), 'no payload in the delta').toEqual([]);
+      expect(records(delta)).toEqual(stubbedRows(more));
+      expect(appended[0].query.get('contentSha256')).toBe(sha(delta));
+      const grown = fs.readFileSync(transcriptOf(IMG));
+      expect(v2Of(`claude/${IMG}.jsonl`)).toMatchObject({
+        appendBytes: grown.length,
+        appendLines: first.length + more.length,
+        appendSha256: createHash('sha256').update(grown).digest('hex'),
+      });
+
+      // SessionEnd flush of a session never uploaded before: its own transcript goes out stubbed.
+      const END = 'img-end';
+      const endRows = imageTranscript(END);
+      fs.writeFileSync(transcriptOf(END), ndjsonOf(endRows));
+      appendHub!.requests.length = 0;
+      const res = await runHook(toolDir, { hook_event_name: 'SessionEnd', session_id: END, cwd: apRepo }, { home: apHome });
+      expect(res.code, res.stderr).toBe(0);
+      const flushed = claudeReqs(END);
+      expect(flushed.map((r) => r.path), 'the SessionEnd flush sends the transcript').toEqual(['/api/v2/logs']);
+      const flushedBody = bodyText(flushed[0]);
+      expect(payloadsIn(flushedBody), 'no payload on the SessionEnd path').toEqual([]);
+      expect(records(flushedBody)).toEqual(stubbedRows(endRows));
+      expect(flushed[0].query.get('contentSha256')).toBe(sha(flushedBody));
+    });
   } finally {
     await stopReceiver(sharedReceiver);
     await stopReceiver(receiver);

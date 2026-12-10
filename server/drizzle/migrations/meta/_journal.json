@@ -764,6 +764,20 @@
       "when": 1796808000000,
       "tag": "0108_otel_reclass_queue_seq",
       "breakpoints": true
+    },
+    {
+      "idx": 109,
+      "version": "7",
+      "when": 1796894400000,
+      "tag": "0109_model_pricing_sonnet_haiku_5_5",
+      "breakpoints": true
+    },
+    {
+      "idx": 110,
+      "version": "7",
+      "when": 1796980800000,
+      "tag": "0110_otel_failed_chunks_and_call_facts",
+      "breakpoints": true
     }
   ]
 }

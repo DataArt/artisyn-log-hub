@@ -1,12 +1,12 @@
 ---
 type: "Architecture Guide"
 title: "Upload Queue (async log ingest, chunked upload, worker stats)"
-description: "How POST /api/v2/logs stages uploads and a cluster-safe scheduler ingests them: request-path guards (key before body, bounded inflate, metadata 400s, per-user contained staging paths), queue lifecycle and statuses (lost lease counts as an attempt, quarantine), chunked upload and reassembly, malformed-line tolerance, coalescing, hash skip, ordering guard, content hash, failure feedback and transcript re-extraction, append rows (POST /api/v2/logs/append, start_line, upload-full), the admin Upload Queue tab and its worker statistics, and the hook-side upload order and unchanged-file skip."
+description: "How POST /api/v2/logs stages uploads and a cluster-safe scheduler ingests them: request-path guards (key before body, header-only encoding check, raw body, metadata 400s, synchronous 400/413 from magic bytes and declared sizes, per-user contained staging paths), compressed staging as received, queue lifecycle and statuses (lost lease counts as an attempt, quarantine), chunked upload as a slice set (per-upload lock, mixed slice encodings, one-winner flip, late slices), the one staged-file reader (openStagedBody, worker inflate per staged file, typed file failures) and deleter (unlinkStagedBody), malformed-line tolerance, coalescing, hash skip, ordering guard, content hash, failure feedback and transcript re-extraction, append rows (POST /api/v2/logs/append, start_line, upload-full), the admin Upload Queue tab and its worker statistics, and the hook-side upload order and unchanged-file skip."
 tags:
   - server
   - hooks
   - upload
-generated: { by: "claude-code", at: "2026-12-04T20:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-10T21:30:00+04:00" }
 ---
 
 # Upload Queue
@@ -41,9 +41,12 @@ unlinks named files, and the admin disk-usage figure sizes only `logs/`. A new s
 
 ## Queue lifecycle
 
-1. **Stage.** `saveRawUpload()` writes the body to `<UPLOAD_QUEUE_DIR>/u<userId>/<epochMs>-<uuid>.raw`
-   (`UPLOAD_QUEUE_DIR` defaults to `upload-queue`, resolved against the process CWD and created
-   lazily; one subfolder per uploading user) and inserts a `pending` `upload_queue` row. The epoch
+1. **Stage.** `saveRawUpload()` writes the body **as received** (FR-11 of
+   2026-12-10-otel-loss-waf-heal: nothing is inflated on the request path) to
+   `<UPLOAD_QUEUE_DIR>/u<userId>/<epochMs>-<uuid>.raw[.gz|.zst]`, the suffix naming the body's
+   encoding (`UPLOAD_QUEUE_DIR` defaults to `upload-queue`, resolved against the process CWD and
+   created lazily; one subfolder per uploading user) and inserts a `pending` `upload_queue` row
+   whose `size_bytes` is the staged (possibly compressed) size, an indicator. The epoch
    prefix keeps files in received order; the UUID keeps them unique within one millisecond. A
    staging write failure is logged and answered with `500`, and no row is inserted; a failed row
    insert unlinks the file it just staged.
@@ -59,9 +62,10 @@ unlinks named files, and the admin disk-usage figure sizes only `logs/`. A new s
    queue is empty or `UPLOAD_QUEUE_TICK_BUDGET_MS` (default 500ms, `0` allowed) has passed, and
    always processes at least one row, so a burst of small `claude-otel` chunks drains in one tick.
    An in-process flag stops two ticks of the same process from overlapping.
-4. **Ingest.** The staged file is parsed and passed to `LogsService.upsert()`. On success the row is
-   deleted first, then a measurement is recorded and the file is unlinked (best effort — the row is
-   the source of truth). The ingest transaction takes two advisory xact locks first, always in this
+4. **Ingest.** The staged body is read through `openStagedBody` (inflated per staged file — see
+   "Staged-file reader and deleter"), parsed and passed to `LogsService.upsert()`. On success the row is
+   deleted first, then a measurement is recorded and the file set is unlinked through
+   `unlinkStagedBody` (best effort — the row is the source of truth). The ingest transaction takes two advisory xact locks first, always in this
    order: the session-owner lock, then the per-tree lock of `lockSessionTreeForIngest`
    (`session-tree.sql.ts`, keyed by the tree's top-ancestor `session_id`). The tree lock serialises
    uploads of one session tree across cluster workers: an `artisyn` upload re-normalises the
@@ -91,12 +95,34 @@ unlinks named files, and the admin disk-usage figure sizes only `logs/`. A new s
    status: `attempts` is the retry budget). This runs at bootstrap and at the start of every tick,
    and only touches lapsed leases, so a row another worker is still processing is never disturbed.
 
+**Failed OTEL chunk records** (`otel_failed_chunks`, migration 0110, 2026-12-10-otel-loss-waf-heal
+FR-4). Every `claude-otel` row that becomes `failed` leaves one record keyed by its
+`upload_queue.id`, with `reason` `ingest-error` (the processing catch; `upload-full` rows never
+reach it), `content-hash-mismatch` or `quarantine` and the error message (500 chars) as
+`detail`. The record outlives the queue row, which `deleteHealedFailedRows` or delivery may
+remove, so the session's OTEL coverage can count chunks lost on the server. The writers live in
+`logs/otel-failed-chunks.ts`:
+
+- `recordFailedOtelChunk` (`INSERT … SELECT … WHERE` not tombstoned `ON CONFLICT DO NOTHING`) runs
+  after the queue update and never throws — a failure is a `warn` line.
+- The quarantine writes its records in the same statement as the lease reclaim (a data-modifying
+  CTE over the rows that became `failed`). If that statement fails, the plain `UPDATE` runs
+  again without the records, so the queue update is never blocked.
+- No record for a tombstoned session (`sessions.deleted = true` or a `deleted_session_log` row
+  for the id); `claude-otel` rows carry the root id, so the direct check is enough.
+- `completeRow` deletes the record of its row id (an admin reprocess that now succeeds).
+- Records are purged with the session's child data (`purgeSessionChildData`, by the session id
+  string) and listed in `STILL_OWNS_SURVIVORS`; an hourly per-process throttled sweep in the
+  tick (`sweepOrphanFailedOtelChunks`, the `pruneMeasurements` pattern) deletes those older than
+  30 days with no `sessions` row. Queue answers, `failedUploads` and `deleteHealedFailedRows`
+  are unchanged.
+
 A tick-level DB error is logged and swallowed, and the next tick retries. On shutdown the
 scheduler stops the interval and awaits the in-flight tick before the DB pool closes.
 
 Admins manage failed rows from the Upload Queue tab: `DELETE /api/v1/admin/upload-queue/failed`
 clears them, `POST /api/v1/admin/upload-queue/reprocess-failed` re-queues them (with `attempts` reset to 0), and
-`GET /api/v1/admin/upload-queue/:id/file` downloads the staged file behind one row. That staged
+`GET /api/v1/admin/upload-queue/:id/file` downloads the plain body behind one row. That staged
 file is debugging data and sits outside the privacy boundary of the access model (the admin role
 otherwise grants no session-data access — see
 [authorization-and-authentificaiton.md](authorization-and-authentificaiton.md)); the Data Collection
@@ -110,26 +136,94 @@ and, on chunk 0, `totalSize`. The chunk size sits under the common 1 MB default 
 reverse proxies, which the hook cannot detect — see [hook-api-versioning.md](hook-api-versioning.md)
 § "Known limitation: a reverse proxy's own body-size cap is invisible to this app".
 
-- Each chunk is staged as its own file, `<uploadId>.chunk<N>`, so a retried chunk simply overwrites
-  its file. A retry of chunk 0 refreshes the existing row instead of inserting a second one.
-- Received counts (`chunks_received`, bytes) are derived by scanning the staging directory, not by
-  incrementing a counter, so retries cannot double-count.
-- The row stays `partially_uploaded` until the last chunk arrives. Then the chunks are reassembled
-  into `<uploadId>.raw`, the row points at it and flips to `pending`. A single-chunk upload also
-  starts as `partially_uploaded` and is flipped by the same reassembly in the same request: a
-  `pending` row naming `.chunk0` could be claimed by the worker while reassembly deletes that file
-  (EPERM on Windows, ENOENT on Linux), which showed up as a false "could not process upload"
-  warning.
+- Each chunk (slice) is staged as received as its own file, `<uploadId>.chunk<N>[.gz|.zst]`, the
+  suffix naming that slice's encoding, so one upload may mix slice encodings (FR-11 of
+  2026-12-10-otel-loss-waf-heal). The write goes to a temp name (`….tmp-<uuid>`) and is renamed
+  into place; the same index's file in any other encoding is then removed, so a slice resent in
+  another encoding replaces it. A retry of chunk 0 refreshes the existing row instead of inserting
+  a second one.
+- `saveChunk` is serialised per `uploadId` by a transaction-scoped advisory lock
+  (`pg_advisory_xact_lock(hashtextextended('upload-chunks:' || uploadId, 0))`; a row lock cannot
+  cover slice 0, which creates the row). The lock covers the status check, the slice write, the
+  other-encoding delete and the progress count.
+- Received counts (`chunks_received`, bytes) are derived by scanning the staging directory for the
+  **distinct** slice indexes in any encoding (`sliceNamePattern`; temp names never match), not by
+  incrementing a counter, so retries and re-encoded resends cannot double-count.
+- Slice files are written only while the row is `partially_uploaded`. The slice that completes the
+  set flips the row with `UPDATE … SET status = 'pending' WHERE status = 'partially_uploaded'`
+  (fresh `attempts`, no error), so exactly one request wins; nothing is concatenated. The row keeps
+  `file_name = <uploadId>.chunk0` (which marks it as a slice set) and `total_chunks`, and the worker
+  reads slices `0..total_chunks-1` in order through `openStagedBody`. A single-chunk upload also
+  starts as `partially_uploaded` and is flipped in the same request.
+- A late or duplicate slice while the row exists and is no longer `partially_uploaded` is answered
+  `{ complete: true }` idempotently and writes nothing. Once the completed row is deleted, a late
+  slice gets the answers below (`400 Unknown uploadId` for `chunkIndex > 0`; slice 0 opens a new
+  partial row that the TTL sweep removes).
+- Rows of an older server that already name a reassembled `<uploadId>.raw` are read as one file.
 - A chunk with `chunkIndex > 0` for an unknown `uploadId` is rejected with `400`.
 - `partially_uploaded` rows not touched by any chunk for `UPLOAD_QUEUE_PARTIAL_UPLOAD_TTL_MS`
   (default 24h) are deleted with their part-files, at most once per
   `UPLOAD_QUEUE_PARTIAL_UPLOAD_SWEEP_INTERVAL_MS` (default 10 min) per process.
-- If a row still names a `.chunkN` file that reassembly already removed, the worker reads
-  `<uploadId>.raw` instead. A missing file on a failed row gets a diagnostic listing of related
-  staging files appended to `error_message`.
+- If a row still names a `.chunkN` file whose slices are gone while `<uploadId>.raw` exists (an
+  older server died between unlinking the slices and repointing the row), the reader uses
+  `<uploadId>.raw` instead (stale-pointer recovery, inside `openStagedBody`). A missing file on a
+  failed row gets a diagnostic listing of related staging files appended to `error_message`
+  (`diagnoseMissingStagedBody`).
 
-The hook can also gzip a request body (`uploadFileMaybeCompressed`); the server's gzip sniffer
-decompresses it before staging.
+The hook can also gzip (or, against a server that advertises it, zstd) a request body
+(`uploadFileMaybeCompressed`); the server stages it compressed and the worker inflates it.
+
+## Staged-file reader and deleter (2026-12-10-otel-loss-waf-heal, FR-11)
+
+Every staged file is read through **one reader** and removed through **one deleter**, both on
+`UploadQueueService`, with the file-system-free pieces in `logs/staged-body.ts`. Nothing else
+opens or unlinks a staged file (the request-path writers `saveRawUpload` / `saveChunk` only write
+and clean up what they just wrote); `part-cache/` is never touched.
+
+- **What a row's body is.** A row is a **slice set** when `upload_id` and `total_chunks` are set
+  and `file_name` matches `<uploadId>.chunk<N>[.gz|.zst]` (`isSliceSetRow`): its body is slices
+  `0..total_chunks-1` in order, each in the encoding its suffix names. Any other row is **one
+  file**: a single upload `<epochMs>-<uuid>.raw[.gz|.zst]`, a legacy reassembled
+  `<uploadId>.raw`, or a legacy flat file of an older server. Each name is looked up in the
+  per-user folder, then the legacy flat folder. The encoding is read from the suffix
+  (`encodingOfStagedName`): `.gz` gzip, `.zst` zstd, none plain.
+- **`openStagedBody(row) → { stream, compressed }`** serves every reader: the worker parse, the
+  content-hash check, the admin file download. It resolves the files first, so a missing file
+  rejects at once with the real `ENOENT` (a `server` failure, with the diagnostic listing). A slice
+  index staged in two encodings fails as `StagedBodyCorruptError` rather than guess. The stream
+  then inflates **per staged file** through `boundedInflateStream`
+  ([algorithms/ingest-body-inflate.md](algorithms/ingest-body-inflate.md)) under the ingest limits
+  (`LOGS_MAX_BODY_MB`, `LOGS_MAX_GZIP_RATIO` past 16 MiB, zstd window 2^23); a chunked upload has
+  no total cap. A plain file is read as is (it was bounded on receipt, or is a legacy reassembled
+  body). The stale-pointer recovery (above) lives here. `readStagedBody` reads the whole body as
+  UTF-8 text for the worker.
+- **`unlinkStagedBody(row)`** removes the row's whole file set, best effort, at both locations: the
+  named file, and for a row with an `upload_id` every `<uploadId>.chunk<N>…` slice in any encoding
+  plus `<uploadId>.raw`. It serves scheduler complete, `failUploadFull`, `rejectForeignSession`
+  (foreign-session data must not be kept), `deleteSupersededRows`, `deleteHealedFailedRows` (both
+  select `upload_id` / `total_chunks` for it), `deleteQueueRowsForSessionIds` (any status), the
+  partial-upload TTL sweep and admin `clearFailed`. The failure paths that keep the file on purpose
+  (the ingest catch and `failContentHashMismatch`, for the admin download and reprocess) keep the
+  whole set; it goes with the row's later cleanup.
+- **Worker failure mapping.** The reader turns every decoder and limit error into typed errors
+  with **no `code` property** (`classifyUploadError` treats any string `code` as `server`), thrown
+  inside `processRow`'s ingest try, so they reach the existing ingest catch as `error_kind = 'file'`
+  (the hook's broken-file warning):
+  - `StagedBodyTooLargeError` → `body exceeds the allowed size after decompression`;
+  - `StagedBodyCorruptError` → `malformed gzip body` / `malformed zstd body`;
+  - a compressed body that inflates to blank → `StagedBodyEmptyError`, `Request body must not be
+    empty` (the request path's synchronous empty-body 400 sees only plain blanks).
+
+  A missing file (`ENOENT`) stays `server`; transient handling, healing, `failedUploads` and
+  warnings are unchanged.
+- **Sizes are indicators.** The worker passes the row's `size_bytes` to `LogsService.upsert`
+  (`bodyBytes` → `repositories.max_upload_bytes`) and to the measurements as it is: the staged
+  (possibly compressed) bytes of a single upload, `totalSize` for a chunked row. Inflated bytes are
+  not counted (owner decision: an admin figure off by 2–3× is fine).
+- **Admin download** (`GET /api/v1/admin/upload-queue/:id/file`): always the plain body, streamed
+  from `openStagedBody` — named without the encoding suffix, `<uploadId>.raw` for a slice set. A
+  `partially_uploaded` row gives the slices that have arrived. A body that does not inflate before
+  its first byte answers `422` with the reason; missing files answer `404`.
 
 ## Request-path guards (2026-12-04 hardening)
 
@@ -141,29 +235,47 @@ What runs before a body reaches staging, in order (`app.module.ts`; contract tab
    `API_KEY_FAIL_LIMIT` failed attempts per 10 min), body discarded unread (no `Connection: close`: closing the socket
    mid-upload resets it and the client sees ECONNRESET instead of the 401). Session
    and passport middleware do not run on these routes.
-2. **Encoding** (FR-8): a `Content-Encoding` other than `gzip` / `identity` / absent → 415.
-3. **Bounded inflate** (FR-8, `logs/gzip-sniff.middleware.ts`, `common/logs-body-limit.ts`): a
-   `createGunzip` stream with a running byte count replaces `gunzipSync`. Over `LOGS_MAX_BODY_MB`
-   inflated (default 2500, public 128) → 413; over `LOGS_MAX_GZIP_RATIO` (default 100) once past
-   16 MiB inflated → 413. Corrupt gzip stays `400 Malformed gzip request body`. Measured: the
-   highest real ratio was 36.6.
+2. **Encoding, header only** (FR-8; FR-10 / FR-11 of 2026-12-10-otel-loss-waf-heal,
+   `readIngestEncodingHeader` in `logs/gzip-sniff.middleware.ts`): a `Content-Encoding` other than
+   `zstd` (when the server's zlib has it) / `gzip` / `identity` / absent → 415. The declared header
+   is remembered for the controller and removed. Every answer of these routes carries
+   `X-LogHub-Accept-Encoding: zstd, gzip` (`gzip` without zstd), set ahead of step 1.
+3. **Raw body** (`logs.module.ts`): `express.raw({ type: ['application/x-ndjson', 'text/plain'],
+   limit: LOGS_MAX_BODY_MB })` reads the bytes unchanged; over the wire limit → 413. body-parser
+   sees no encoding, so it never inflates (not `inflate: false`, which answers 415 to every declared
+   encoding). Memory is bounded by the wire limit.
 4. **Metadata** (FR-10, `logs/upload-metadata.ts`): `type` in `artisyn`, `claude`,
    `claude-subagent`, `claude-otel`, `tool-calls`; `sessionId` matching `^[A-Za-z0-9._:@-]{1,255}$`;
    `uploadId` a UUID. Each 400 names the field. No released hook sends anything else, so the hook's
    "unknown 400 ⇒ stop gzip" latch is never hit.
+   Right after `sessionId` / `type` (and `startLine` on append), the controller calls
+   `checkIngestBody` (over the shared `logs/body-encoding.ts` —
+   [algorithms/ingest-body-inflate.md](algorithms/ingest-body-inflate.md)), which inflates nothing:
+   - no body, a blank plain body, or a declared inflated size of 0 → `400 Request body must not be
+     empty`;
+   - a declared gzip / zstd body without that encoding's magic → `400 Malformed <encoding> request
+     body` (an undeclared body is sniffed for the gzip / zstd magic — a proxy stripped the header);
+   - a declared inflated size (gzip ISIZE, zstd `Frame_Content_Size`) over `LOGS_MAX_BODY_MB`
+     (default 2500, public 64), or a declared size ÷ wire size over `LOGS_MAX_GZIP_RATIO` (default
+     100) once past 16 MiB → 413.
+   The other metadata / chunk / tombstone checks follow; only then is the buffer staged unchanged
+   with its encoding suffix. A body whose real inflated size or ratio breaks a limit despite its
+   declaration (patched ISIZE, a zstd frame without `Frame_Content_Size`), or that is corrupt past
+   its magic, is answered 201 and fails in the worker as an `error_kind = 'file'` row (see the
+   reader section above). Measured: the highest real ratio was 36.6.
 5. **Contained staging paths** (FR-9, `logs/staging-path.ts`): every staging read, write, list and
    unlink goes through `resolveStagingPath(stagingDir, userId, name)`, which allows only the staged
    name alphabet and throws when the result would leave the staging dir. New files go to the
    per-user `u<userId>/` subfolder; files staged flat by an older server are still read, listed and
    unlinked through the helper's legacy branch (`userId = null`) until they drain — nothing is moved
-   or rewritten. Chunk files (`<uploadId>.chunk<N>`) and reassembled `<uploadId>.raw` live in the
-   same per-user folder. Staging must never be inside the served `dist/public` (the container's
+   or rewritten. Slice files (`<uploadId>.chunk<N>[.gz|.zst]`) and legacy reassembled
+   `<uploadId>.raw` live in the same per-user folder. Staging must never be inside the served `dist/public` (the container's
    `/app/dist/upload-queue` is outside it).
 
 ## Harness snapshot known-check
 
 `POST /api/v2/logs` also accepts two optional query params that are orthogonal to staging and
-unrelated to the chunk-reassembly params above: `snapshotId` (64-char hex, the hook's harness
+unrelated to the chunked-upload params above: `snapshotId` (64-char hex, the hook's harness
 snapshot id — see `docs/knowledgebase/algorithms/harness-snapshot.md`) and `snapshotFull` (`'1'`
 when the uploaded body's `artisyn` file carries the full `harness-snapshot` line, not just a
 `harness-snapshot-ref`).

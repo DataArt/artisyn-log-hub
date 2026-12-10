@@ -1,3 +1,4 @@
+import { readBinaryInfo } from '@loghub/binary-stub';
 import type { RepoConfig } from '../../../../models/repositories';
 import type { WorkflowRun } from '../../../../models/workflows';
 import type { ModelPricingMap } from '../../../../models/pricing';
@@ -645,38 +646,6 @@ function globMatchCount(
   }
 }
 
-function parsePngDimensions(
-  base64: string,
-): { width: number; height: number } | null {
-  try {
-    // PNG: 8-byte signature + IHDR chunk (4 len + 4 type + 4 width + 4 height)
-    // First 24 bytes = 32 base64 chars
-    const header = atob(base64.slice(0, 32));
-    // PNG signature: bytes 1-3 are 'P','N','G'
-    if (
-      header.charCodeAt(1) !== 80 ||
-      header.charCodeAt(2) !== 78 ||
-      header.charCodeAt(3) !== 71
-    )
-      return null;
-    const width =
-      ((header.charCodeAt(16) << 24) |
-        (header.charCodeAt(17) << 16) |
-        (header.charCodeAt(18) << 8) |
-        header.charCodeAt(19)) >>>
-      0;
-    const height =
-      ((header.charCodeAt(20) << 24) |
-        (header.charCodeAt(21) << 16) |
-        (header.charCodeAt(22) << 8) |
-        header.charCodeAt(23)) >>>
-      0;
-    return width > 0 && height > 0 ? { width, height } : null;
-  } catch {
-    return null;
-  }
-}
-
 function estimateImageInputTokens(width: number, height: number): number {
   // Scale to fit within 1568×1568 (Claude's max image dimension)
   let w = width;
@@ -722,15 +691,26 @@ function extractImagesInTurn(
       for (const item of c) {
         const imgBlock = item as {
           type?: string;
-          source?: { type?: string; media_type?: string; data?: string };
+          source?: {
+            type?: string;
+            media_type?: string;
+            data?: string;
+            bytes?: unknown;
+            width?: unknown;
+            height?: unknown;
+          };
         };
         if (imgBlock.type !== 'image') continue;
         if (imgBlock.source?.type !== 'base64') continue;
-        const base64 = imgBlock.source.data ?? '';
         const mediaType = imgBlock.source.media_type ?? 'image/png';
-        const bytes = Math.floor((base64.length * 3) / 4);
+        // Stub fields (bytes/width/height) written by the hook or the server ingest strip come
+        // first; an unstripped payload falls back to decoding `data` (PNG and JPEG headers).
+        const info = readBinaryInfo(imgBlock.source);
+        const bytes = info?.bytes ?? 0;
         const dims =
-          mediaType === 'image/png' ? parsePngDimensions(base64) : null;
+          info?.width !== undefined && info.height !== undefined
+            ? { width: info.width, height: info.height }
+            : null;
         const estInputTokens =
           dims !== null
             ? estimateImageInputTokens(dims.width, dims.height)

@@ -556,8 +556,11 @@ function releaseClaim(jobPath) {
 // ── Run outcome and backoff (DD-12) ──────────────────────────────────────────
 
 /**
+ * The `blocked` bucket (OTEL chunks blocked by an intermediary, FR-3) is ignored on purpose: the
+ * outcome is decided as if those chunks were never in the run, so they never send the job to
+ * `failed/` and never keep it (or the receiver) retrying.
  * @param {{ uploaded?: number, retryableFailures?: number, permanentFailures?: number,
- *   aborted?: boolean }} result
+ *   blocked?: number, aborted?: boolean }} result
  * @returns {'done'|'retryable'|'permanent'}
  */
 function classifyRunOutcome(result) {

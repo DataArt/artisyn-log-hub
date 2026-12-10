@@ -7,7 +7,6 @@
  * `SessionDetailHeader.tsx:130-180` exactly; the peak-context tile carries
  * an amber progress bar.
  */
-import { AlertTriangle } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { RepositorySession } from '../../../../../models/repositories';
 import type { ModelPricingMap } from '../../../../../models/pricing';
@@ -15,11 +14,9 @@ import type { SessionLogsData } from '../../../../api';
 import { Card, CardContent } from '@/ui/card';
 import { CostBreakdownTooltip } from '../../../../components/CostBreakdownTooltip';
 import { NoPricingBadge } from '../../../../components/NoPricingBadge';
-import {
-  costDiscrepancyHint,
-  unpricedModelIds,
-} from '../../../../lib/cost-hints';
+import { unpricedModelIds } from '../../../../lib/cost-hints';
 import { CostReconciliation } from '../../../../components/CostReconciliation';
+import { CostDiscrepancyIcon } from '../../../../components/CostCoverageHint';
 import { UtilityCallsMarker } from '../../../../components/UtilityCallsMarker';
 import { cn } from '../../../../lib/cn';
 import { formatCost } from '../../../../lib/format';
@@ -197,16 +194,7 @@ export function SummaryExecutiveBand({
             </span>
           )}
           {session.hasCostDiscrepancy && (
-            <span
-              data-testid="cost-discrepancy-icon"
-              title={costDiscrepancyHint(
-                session.costBreakdown.telemetryCost,
-                session.costBreakdown.calculatedCost,
-              )}
-              className="cursor-help"
-            >
-              <AlertTriangle className="size-3.5 shrink-0 text-amber-500" />
-            </span>
+            <CostDiscrepancyIcon breakdown={session.costBreakdown} />
           )}
         </span>
       )}

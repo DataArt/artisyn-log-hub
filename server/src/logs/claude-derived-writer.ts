@@ -77,7 +77,12 @@ export async function writeClaudeDerived(
     hookEditRecords,
   );
   await upsertSessionStatsRow(tx, sessionRowId, stats);
-  await replaceSessionRequestIds(tx, sessionRowId, stats.requestIds);
+  await replaceSessionRequestIds(
+    tx,
+    sessionRowId,
+    stats.requestIds,
+    stats.requestCalls,
+  );
   await enqueueOtelReclass(tx, sessionRowId);
   await replaceSessionCallTokens(tx, sessionRowId, stats.callTokens);
   await recomputeSessionCosts(tx, [sessionRowId]);

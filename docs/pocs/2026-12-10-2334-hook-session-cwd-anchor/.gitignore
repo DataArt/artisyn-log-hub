@@ -1,0 +1,5 @@
+# sandbox repos, fake home and result files the PoC run creates
+work/
+# runtime garbage
+*.log
+.cache/

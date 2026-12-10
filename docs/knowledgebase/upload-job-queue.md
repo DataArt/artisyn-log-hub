@@ -6,7 +6,7 @@ tags:
   - hooks
   - otel
   - upload
-generated: { by: "human:denistsyplakov", at: "2026-11-18T23:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-11T12:00:00+04:00" }
 ---
 
 # Upload Job Queue
@@ -60,7 +60,7 @@ computed by hand (name grammar, freshness, decision, claims, outcome, backoff, u
    │ read heartbeat.json ────────►│◄──── heartbeat every 5 s ────│                              │
    │ fresh: ≤ 15 s, upload-queue-v1, uploadContract ≥ 1          │                              │
    │ write queue/<name>.json ────►│  (tmp + rename, no API key)  │                              │
-   │ log "queued: job=… elapsedMs=…" and exit (~200 ms)          │                              │
+   │ log "queued: job=… gitRoot=… uploader=… elapsedMs=…", exit  │                              │
                                   │──── fs.watch / 10 s poll ───►│ validate, isAllowedUploader  │
                                   │                              │ spawn node <job.uploader>    │
                                   │◄──── 'wx' claim ─────────────│   --run-job <job>            │
@@ -171,7 +171,11 @@ A run (`runJob`, DD-9):
 10. Classify (`classifyRunOutcome`) and apply the outcome to **every** claimed job: `done` deletes
     them; `retryable` rewrites each atomically (`attempts+1`, `nextAttemptAt = now +
     backoffMs(attempts+1)`, `lastError`) and releases its claim; `permanent` moves each to `failed/`
-    with `failedReason: 'upload-rejected'`.
+    with `failedReason: 'upload-rejected'`. The result's `blocked` bucket (OTEL chunks a WAF or
+    proxy refused in every encoding, and recorded ones not due this run — see
+    [otel-receiver.md](otel-receiver.md) § "Collection, upload and prune") is ignored, so blocked
+    chunks never move a job to `failed/` or keep it retrying; the detail shows `blocked=n` when
+    non-zero.
 11. Release the lock and exit with the code above.
 
 `hook.log` gets `run-job start: <name>` and `run-job <outcome>: <name> (<detail>)`; a coalesced job
@@ -230,7 +234,13 @@ deleted on its exit. `listening` says whether that process also has the OTLP por
 `decideHandOff({event, heartbeat, queueDirUsable})`:
 
 - **`queue`** — fresh heartbeat and a usable queue dir: write one job, log
-  `queued: job=<name> elapsedMs=<ms since process start>` and exit. No OTEL re-arm and no
+  `queued: job=<name> gitRoot=<job gitRoot> uploader=<job uploader path> elapsedMs=<ms since process start>`
+  and exit (`gitRoot` / `uploader` since hook 4.3.0 — what the receiver's `validateQueueJob` /
+  `isAllowedUploader` will judge, so an `uploader-not-allowed` rejection is readable from
+  `hook.log`; older hooks log `queued: job=<name> elapsedMs=<ms>`). Since 4.3.0 the job `cwd` /
+  `gitRoot` are the session's launch repo even when the session `cd`'d into another repo
+  ([hook-system-overview.md](hook-system-overview.md) § "Path resolution", session anchor), so the
+  uploader always lies inside `gitRoot`. No OTEL re-arm and no
   `otel-status` on this path: the job run writes `otel-status`, `lifecycle-hook.js` re-arms on
   every other event. Measured ≈ 150 ms in the hook, ≈ 200 ms wall.
 - **`session-end-fallback`** — `SessionEnd` otherwise: re-arm and `otel-status` as before, then
@@ -320,7 +330,8 @@ cleared on `connect` / `secureConnect`; fires as `ECONNTIMEOUT`). A result with 
 `unreachable: true`; `runUpload`, `runSessionEndFlush` and `runOtelSweep` stop at the first one and
 log `aborted: server unreachable (<code>) — <n> files left for the next run`. The response timeout
 after connecting stays per request (`sendLogsTimeoutMs`). These three functions return
-`{uploaded, retryableFailures, permanentFailures, aborted}`, which only `runJob` classifies.
+`{uploaded, retryableFailures, permanentFailures, blocked, aborted}`, which only `runJob`
+classifies (`blocked` is always 0 for `runSessionEndFlush`, which uploads no OTEL chunks).
 
 ## Phases and current state
 

@@ -4,7 +4,7 @@ title: Big pre-prod e2e test (manual skill)
 description: Manual, reproducible pre-prod run of the whole product on a disposable amd64 docker stand. It covers UI onboarding, hook install (current and previous release, local config, upgrade), eleven isolated claude -p sessions plus a legacy-hook session verified in the UI with per-scenario checks (Bash tab, denied calls, cost, work time, context growth, workflow agents, system context, worktree override), a UI-configured file-categories check, and team and admin visibility, and writes a report with screenshot evidence.
 resource: .claude/skills/big-prod-e2e-test/scripts/run.mjs
 tags: [testing, e2e, pre-prod, docker, playwright, hook, manual]
-generated: { by: "human:denistsyplakov", at: "2026-11-12T00:00:00Z" }
+generated: { by: "claude-opus-5-5", at: "2026-12-11T00:00:00Z" }
 ---
 
 # Purpose
@@ -72,12 +72,13 @@ The S1–S11 and L1 scenario models are test data and live in `scripts/scenarios
 | P5 | `hooks` | one-liner installer run in each repo with the isolated `CLAUDE_CONFIG_DIR`; `FR-LC`: `serverUrl` and `otelReceiverPort` live only in `log-hub.local.json`; `FR-UP`: java-lib (committed pre-split `log-hub.json`) upgrades cleanly; then prepares S11's linked worktree `ts-webapp-wt/` with its own OTEL port |
 | P5b | `legacy-hook` | `FR-OLD`: `git archive` of `PREV_RELEASE_REF` into `_prev-src/`, `npm ci`, the old `build-hooks-installer.js` into `_prev-hook/` (versions checked), then `npx <file-url tgz> install` into `legacy-hook/` with U3's key. A failure is an `FR-OLD` fail (`infra: <step>: …`), not an infra stop; L1 is then not run |
 | P5c | `node-lts` | `FR-NODE`: the plugin installed into `js-cli` on Node `18.19.0` (the `engines` floor) plus every even line alive today per `nodejs/Release` `schedule.json` (LTS, or Current due to become LTS; fallback 22/24/26 when offline), each in `docker run --rm --network none` from `public.ecr.aws/docker/library/node:<tag>-bookworm`, which gets a tarball of `hook/`, `scripts/algo-docs`, `docs/knowledgebase/algorithms` and `docs/algorithm-examples`: the hook algorithm tests and `scripts/node-lts/smoke.cjs` (SessionStart … SessionEnd stdin payloads; exit 0, clean stderr, `hook.log`, telemetry, OTEL receiver listening) in a CommonJS, an ESM (`"type": "module"`) and a package.json-less repo. Never stops the run; a failure is an `FR-NODE` fail. Matrix in `_state/node-lts.json` |
-| P6 | `teams` | `T-restricted` (U1 → U2) and `T-transparent` (U2 → U3): create, mode, invite, accept, link repos |
+| P6 | `teams` | `T-restricted` (U1 → U2) and `T-transparent` (U2 → U3): create, mode, invite, accept, manager (repos are linked in P9c) |
 | P7 | `smoke` | isolated `claude -p "Reply with OK"` must succeed |
 | P8 | sessions | S1–S11 `claude -p` sessions, retried up to 3× until the scenario is actually exercised; `FR-WT` right after S11; L1 last, only when P5b passed |
 | P9 | verify | wait for ingestion (and, for the `cost` check, up to 120 s for the telemetry cost), then a nested `claude -p` + Playwright MCP runs the scenario's verifier checks in the UI; `cost` and `workTime` are judged in JS; `FR-OLD` from L1 |
 | P9b | file-categories | U3 sets categories `sources` → `^src/` and `tests` → `^tests/` on dotnet-api through Settings → File Categories; API must return them (FR-FC1) and S7's `fileStatsByCategory` must have reads under both and equal, per category, the `{files, bytes}` computed from S7's own main transcript (FR-FC2): `files` = its `Read` calls, `bytes` = the `.length` of their `tool_result` text (line-number prefixes included, i.e. what entered the context, not the file size on disk), classified by the categories on repo-relative paths — `lib/filecategories.mjs` `expectedFileStats` mirrors the server's `extractFileStatsByCategory()` (`server/src/logs/claude-extractor.ts`); case `FC` |
-| P10 | visibility | rows V1–V8: personal "My Repos" lists, team session lists, and the admin row (no repo listed; the first of S1/S5/S6/S3 whose owner gets HTTP 200 on its logs, opened by the admin → 403). A failed row whose every expected session is `fail: not ingested` (or whose repos have no repo id) stays `fail`, with its detail prefixed `blocked by <ids> (not ingested) — ` |
+| P9c | team-repos | each team owner links the team repos through the Repositories tab, after ingestion: the server links only a URL a current member has uploaded sessions for (FR-3), so each repo first waits for its uploader's repository row; then waits for the team recompute. A repo that cannot be linked fails FR-7a and the run goes on to P10 |
+| P10 | visibility | rows V1–V8: personal "My Repos" lists, team session lists, and the admin row (no repo listed; the first of S1/S5/S6/S3 whose owner gets HTTP 200 on its logs, opened by the admin → 404, the server's "not yours answers like no such session" rule). A failed row whose every expected session is `fail: not ingested` (or whose repos have no repo id) stays `fail`, with its detail prefixed `blocked by <ids> (not ingested) — ` |
 | P11 | final | dev ports unchanged, `index.md` complete |
 | P12 | `teardown` | kill the hook's `otel-receiver.js` for the run dir; `docker compose down` (skipped with `--keep`); assert no containers |
 
@@ -287,6 +288,9 @@ stand is built from the working tree, so it always ships the current hook.
   from `server/.env` running, or `BIG_TEST_MCP_PG_URL` pointing at another one.
 - **An isolation failure** (`mcp_servers not empty`, `mcp server big-test-pg is failed`, a global skill, a foreign plugin): the nested
   session saw something from the user-level config. Check the `init` event in the attempt stream.
+  Plugins with source `<name>@synced` (claude.ai organization library, `auto_install`) are not a
+  failure: they follow the logged-in account into any `CLAUDE_CONFIG_DIR`, arrive in the background
+  (the first sessions may not list them) and are only named in the isolation detail.
 - **`FR-OLD` fails in P5b with `infra: <step>: …`** (`archive`, `npm ci`, `build`, `version`,
   `install`): the previous-release installer could not be built or installed, so L1 is
   `fail: legacy hook not installed`. Read `_state/prev-hook-build.log` and
@@ -312,6 +316,14 @@ stand is built from the working tree, so it always ships the current hook.
   both `log-hub.local.json` and `settings.local.json`. `FR-WT` fails when the S11 session id is not
   in the worktree's `ai_work_dir/hook.log` or is also in the main one; a later ts-webapp session in
   the main root also sweeps the worktree transcript, so S11 must stay the last ts-webapp session.
+- **S11 is `fail: not ingested` (logs HTTP 404) while `FR-WT` passes**: the worktree `hook.log`
+  shows `otel shared register … answered 400 reason=uploader-not-allowed` and the Stop /
+  SessionEnd jobs sit in `~/.artisyn/upload/failed/` with `failedReason: "uploader-not-allowed"`.
+  The plugin runs from the main checkout's marketplace (the user-level `extraKnownMarketplaces`
+  entry of the same `artisyn-<hash>` name wins over the worktree's relative one), while
+  `ARTISYN_PROJECT_ROOT` makes the job's `gitRoot` the worktree, so the shared uploader's
+  allow-list (`isAllowedUploader` in the hook's `otel-receiver.js`) rejects it. A product
+  defect, not a script one.
 - **S8's denied `Write` shows `✗ error` instead of `⊘ rejected`**: the result line lost its
   `toolDenialKind`, so the UI falls back to the plain `is_error` status. Check the line in the
   attempt stream / transcript (expected `toolDenialKind: "user-rejected"`) and whether the server

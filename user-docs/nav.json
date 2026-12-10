@@ -197,5 +197,15 @@
         "description": "Find what changed in each version of Log Hub: the release notes on the releases page and the notes file shipped with every release for offline installs."
       }
     ]
+  },
+  {
+    "section": "About",
+    "articles": [
+      {
+        "slug": "about",
+        "title": "About Log Hub",
+        "description": "What Log Hub is, how its versions are numbered, where to see the exact version of your installation, and its MIT license text."
+      }
+    ]
   }
 ]

@@ -1100,6 +1100,26 @@
         "4cce0e4096c99dff85b6a6ea7c5bdb3cc1ec92f70bf9b224b372fa8d53944bdb",
         "fbfb35f4453ac0c178f3ddd0a75305620c7947917867eff5506fc09c5bba276f"
       ]
+    },
+    {
+      "idx": 109,
+      "tag": "0109_model_pricing_sonnet_haiku_5_5",
+      "when": 1796894400000,
+      "sha256": "a5f18ea3be51b64dd45a438558e33b0912bd0682048429ca0c1fbc6d1ac96a72",
+      "acceptedHashes": [
+        "a5f18ea3be51b64dd45a438558e33b0912bd0682048429ca0c1fbc6d1ac96a72",
+        "d9b0e4086700b12e0130d152c09243f2c3ae29be3998bc010229cf4aea8bbb1f"
+      ]
+    },
+    {
+      "idx": 110,
+      "tag": "0110_otel_failed_chunks_and_call_facts",
+      "when": 1796980800000,
+      "sha256": "9046bae26712033da1fbf4b18e27b21b952ecca7001bb2338c144f2940c20806",
+      "acceptedHashes": [
+        "5b668707fcf48b304ba134daaf6a39594679ab39d3996ce7ed697d1954235309",
+        "9046bae26712033da1fbf4b18e27b21b952ecca7001bb2338c144f2940c20806"
+      ]
     }
   ]
 }

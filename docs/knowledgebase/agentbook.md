@@ -463,11 +463,22 @@ apk) or a `/bin/sh` "no such file" error (scratch, distroless) is mapped by
 
 ## Commands and checks
 
-All run from `agentbook/` (the CLAUDE.md "AgentBook" section is the canonical table):
-`npm run lint` (rustfmt, clippy `-D warnings`, `scripts/license-check.mjs`, `scripts/platform-check.mjs`), `npm run test:algo`,
-`npm run build` (`scripts/build.mjs`, both exes), `npm run test:scenarios`. The checks are in
-`.claude/repo_config/agentbook-health-checks.json` and are **not run by default** — it is not
-referenced from `repo-health-checks.json`. `agentbook/target` is ignored by `agentbook/.gitignore`.
+AgentBook is not part of `npm run build`, `dist/` or Log Hub's checks, and Log Hub's commands
+never cover it. Its own commands, all run **from `agentbook/`** (this table is the canonical list):
+
+| Purpose | Command |
+|---|---|
+| Lint (`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `scripts/license-check.mjs`, `scripts/platform-check.mjs`) | `npm run lint` |
+| Algorithm tests (Rust table tests over `docs/algorithm-examples/agentbook-*.json`) | `npm run test:algo` |
+| Build (`scripts/build.mjs`: release `AgentBook.exe`, then `AgentBook-Setup.exe` embedding it) | `npm run build` |
+| Scenarios: the engine on real Docker (needs Docker and the OpenSSH client) | `npm run test:scenarios` |
+
+**Health checks are not run by default.** They live in
+`.claude/repo_config/agentbook-health-checks.json`, not in `repo-health-checks.json`, so
+`adlc-lh:check-health` (and every workflow built on it) never runs them. Run them only when asked,
+or when a task changes `agentbook/`: pass that file's `checks` and `environmentNotes` to the
+`adlc-lh:check-health-wf` Workflow (`finalRun: true` adds `agentbook-scenarios`), or run the
+commands above by hand. `agentbook/target` is ignored by `agentbook/.gitignore`.
 
 The licence check uses Work Hub's permissive allowlist with **no reviewed exceptions** — in
 particular no font exception, so egui's bundled OFL / Ubuntu-font fonts must stay disabled.

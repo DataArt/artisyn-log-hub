@@ -532,6 +532,19 @@ export const sessionRequestIds = pgTable(
       .notNull()
       .references(() => sessions.id, { onDelete: 'cascade' }),
     requestId: varchar('request_id', { length: 255 }).notNull(),
+    // Migration 0110: per-call facts of the request id (first line's timestamp, model, the
+    // usage of its message's last line, web-search requests). All NULL on rows written before
+    // the migration or by an older server; no backfill.
+    callAt: timestamp('call_at', { withTimezone: true }),
+    model: varchar('model'),
+    inputTokens: bigint('input_tokens', { mode: 'number' }),
+    outputTokens: bigint('output_tokens', { mode: 'number' }),
+    cacheReadTokens: bigint('cache_read_tokens', { mode: 'number' }),
+    cacheWrite5mTokens: bigint('cache_write_5m_tokens', { mode: 'number' }),
+    cacheWrite1hTokens: bigint('cache_write_1h_tokens', { mode: 'number' }),
+    inputTokensFast: bigint('input_tokens_fast', { mode: 'number' }),
+    outputTokensFast: bigint('output_tokens_fast', { mode: 'number' }),
+    webSearchRequests: bigint('web_search_requests', { mode: 'number' }),
   },
   (table) => [
     primaryKey({
@@ -2281,6 +2294,42 @@ export const uploadQueueMeasurements = pgTable(
     // realistic sizes anyway, and indexing a random-UUID column costs page splits on every
     // insert on the upload hot path for zero reads.
     index('idx_upload_queue_measurements_finished_at').on(table.finishedAt),
+  ],
+);
+
+/** Why a `claude-otel` queue row failed (`otel_failed_chunks.reason`). */
+export type OtelFailedChunkReason =
+  | 'ingest-error'
+  | 'content-hash-mismatch'
+  | 'quarantine';
+
+/**
+ * Migration 0110: one row per `claude-otel` `upload_queue` row that failed on the server
+ * (ingest error, content-hash mismatch, quarantine). Insert-only; it outlives the queue row
+ * (which a later good upload heals away), so the session OTEL coverage can count chunks lost on
+ * the server. No FK to `upload_queue` or `sessions` (keyed by the session id string, like
+ * `turn_end_advisor_runs`): purged with the session's child data, deleted when the row
+ * completes on a reprocess, and swept after 30 days when no `sessions` row exists. Not exported.
+ */
+export const otelFailedChunks = pgTable(
+  'otel_failed_chunks',
+  {
+    queueRowId: integer('queue_row_id').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    sessionId: varchar('session_id', { length: 255 }).notNull(),
+    reason: varchar('reason', { length: 32 })
+      .notNull()
+      .$type<OtelFailedChunkReason>(),
+    detail: text('detail'),
+    failedAt: timestamp('failed_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index('idx_otel_failed_chunks_session_id').on(table.sessionId),
+    index('idx_otel_failed_chunks_failed_at').on(table.failedAt),
   ],
 );
 

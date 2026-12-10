@@ -22,10 +22,10 @@ const os = require('os');
 const path = require('path');
 
 /** Patched minimum per supported even line. */
-const NODE_PATCHED_MINIMUMS = Object.freeze({ 22: '22.23.5', 24: '24.22.3', 26: '26.13.1' });
+const NODE_PATCHED_MINIMUMS = Object.freeze({ 22: '22.24.0', 24: '24.24.0', 26: '26.15.0' });
 
 /** The security release the minimums come from. */
-const NODE_ADVISORY = 'November 2026';
+const NODE_ADVISORY = 'December 2026';
 
 /** Test-only env var that replaces `process.versions.node`. */
 const NODE_VERSION_OVERRIDE_ENV = 'ARTISYN_NODE_VERSION_OVERRIDE';
@@ -96,7 +96,7 @@ function classifyNodeVersion(v) {
   return { status: 'ok', line: major, target };
 }
 
-/** `22.23.5, 24.22.3 or 26.13.1` */
+/** `22.24.0, 24.24.0 or 26.15.0` */
 function targetVersionsText() {
   const list = Object.keys(NODE_PATCHED_MINIMUMS)
     .map(Number)

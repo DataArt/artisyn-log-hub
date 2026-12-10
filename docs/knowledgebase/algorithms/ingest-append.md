@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "Ingest append: when a staged delta is applied to the stored transcript"
 description: "Decides what the upload queue does with an append row (a delta of a claude / claude-subagent transcript staged by POST /api/v2/logs/append with a start_line): append it to the stored body, discard it as stale, or fail it as upload-full so the hook re-sends the whole file."
 tags: [algorithm, ingest, upload-queue, performance]
-generated: { by: "claude-code", at: "2026-11-24T20:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-10T23:50:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -29,7 +29,11 @@ whole file. A wrong `append` corrupts the transcript; a wrong `upload-full` cost
   `(session, log_type)`. Only `UploadQueueSchedulerService.processRow` passes `appendStartLine`,
   for a row with `upload_queue.start_line` set.
 - What each decision does: `append` → `lines = [...storedBody, ...deltaLines]` and the normal
-  upsert continues (derived rows see the full body; `body_sha256` is written NULL);
+  upsert continues (derived rows see the full body; `body_sha256` is written NULL). Only the
+  delta is stripped of binary payloads (`stripBinaryPayloads` of `@loghub/binary-stub`, algorithm
+  doc [transcript-binary-stub.md](transcript-binary-stub.md)) before it is appended; the stored
+  part is taken as it is, so a body stored before stubbing keeps its payloads and the line count
+  this decision compares never changes by stripping;
   `stale` → the upsert returns `superseded` and the row completes with a `superseded`
   measurement; `upload-full` → a module-private `AppendMismatch` rolls the transaction back and
   the worker calls `failUploadFull` ([../upload-queue.md](../upload-queue.md) § "Append rows").

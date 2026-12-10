@@ -170,6 +170,28 @@ export function readJson<T = Record<string, unknown>>(file: string): T {
   return JSON.parse(fs.readFileSync(file, 'utf8')) as T;
 }
 
+/**
+ * The cwd-independent `Read` deny rule for the shared receiver's registry that the hook's
+ * self-bootstrap writes into `.claude/settings.local.json` (hook 4.1.0, FR-6).
+ */
+export const DENY_REGISTRY_RULE = 'Read(~/.artisyn/otel/registry.json)';
+
+/**
+ * The `Read` deny rule for an absolute file, in Claude Code's absolute-path form: `//` + the path
+ * with `/` separators, a Windows drive `D:\x` as `//d/x` (hook 4.1.0, FR-6; PoC
+ * docs/pocs/2026-12-10-1357-cc-read-deny-paths).
+ */
+export function denyRuleFor(file: string): string {
+  const slashed = file.replace(/\\/g, '/');
+  const drive = /^([A-Za-z]):\/(.*)$/.exec(slashed);
+  return `Read(//${drive ? `${drive[1].toLowerCase()}/${drive[2]}` : slashed.replace(/^\/+/, '')})`;
+}
+
+/** The two deny rules of an installed root: the registry and the root's `log-hub.local.json`. */
+export function denyRulesOf(installedRoot: string): string[] {
+  return [DENY_REGISTRY_RULE, denyRuleFor(path.join(installedRoot, '.artisyn', 'config', 'log-hub.local.json'))];
+}
+
 /** Every regular file under `root` except `.git/`, as `relative/posix/path → sha256`. */
 export function treeHashes(root: string): Map<string, string> {
   const out = new Map<string, string>();

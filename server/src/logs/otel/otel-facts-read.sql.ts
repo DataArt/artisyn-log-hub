@@ -1118,20 +1118,34 @@ export async function readOtelStateRow(
   };
 }
 
-/** Unconfirmed (realtime-only, no chunk bit) calls and spans of one root (DD-14). */
+/**
+ * Unconfirmed (realtime-only, no chunk bit) calls and spans of one root (DD-14), plus the
+ * OTEL-reported cost of those calls (2026-12-10 otel-loss-waf-heal, FR-7: the stale notice's
+ * "($…)"), in integer micros as a decimal string.
+ */
 export async function countUnconfirmed(
   db: DrizzleDb,
   rootId: number,
-): Promise<{ calls: number; spans: number }> {
+): Promise<{ calls: number; spans: number; costUsdMicros: string }> {
   const result = await db.execute(sql`
-    SELECT
-      (SELECT COUNT(*) FROM otel_calls
-        WHERE session_id = ${rootId} AND (source_mask & ${OTEL_SOURCE_CHUNK_BIT}) = 0) AS calls,
-      (SELECT COUNT(*) FROM otel_spans
+    SELECT c.calls, c.cost, (SELECT COUNT(*) FROM otel_spans
         WHERE session_id = ${rootId} AND (source_mask & ${OTEL_SOURCE_CHUNK_BIT}) = 0) AS spans
+      FROM (SELECT COUNT(*) AS calls, COALESCE(SUM(cost_usd_micros), 0) AS cost
+              FROM otel_calls
+             WHERE session_id = ${rootId} AND (source_mask & ${OTEL_SOURCE_CHUNK_BIT}) = 0) c
   `);
-  const r = (result.rows as unknown as { calls: DbValue; spans: DbValue }[])[0];
-  return { calls: toNum(r?.calls), spans: toNum(r?.spans) };
+  const r = (
+    result.rows as unknown as {
+      calls: DbValue;
+      spans: DbValue;
+      cost: DbValue;
+    }[]
+  )[0];
+  return {
+    calls: toNum(r?.calls),
+    spans: toNum(r?.spans),
+    costUsdMicros: microsText(r?.cost),
+  };
 }
 
 /** First and last non-zero 5-minute bucket of one root — the session's span for `auto`. */

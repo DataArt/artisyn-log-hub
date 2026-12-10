@@ -1273,10 +1273,44 @@ export interface OtelSessionRealtimeStatus {
   active: boolean;
   unconfirmedCalls: number;
   unconfirmedSpans: number;
+  /**
+   * OTEL-reported cost of the unconfirmed calls, integer USD micros as a decimal string
+   * (2026-12-10 otel-loss-waf-heal, FR-7). Absent from older servers.
+   */
+  unconfirmedCostUsdMicros?: string;
   lastRealtimeAt: string | null;
   lastChunkAt: string | null;
   chunkDelayed: boolean;
   gap: boolean;
+}
+
+/** Count and transcript-priced cost (USD micros, decimal string) of a group of calls. */
+export interface OtelCoverageBucket {
+  calls: number;
+  costUsdMicros: string;
+}
+
+/**
+ * OTEL coverage facts of one session tree
+ * (`GET …/sessions/:sessionId/otel-coverage`, 2026-12-10 otel-loss-waf-heal, FR-5).
+ */
+export interface OtelCoverageFacts {
+  otelStartAt: string | null;
+  firstTranscriptCallAt: string;
+  transcriptCallsMissingFromOtel: {
+    beforeOtelStart: OtelCoverageBucket;
+    afterOtelStart: OtelCoverageBucket;
+  };
+  /** Only when calls before the OTEL start are missing and no OTEL chunk failed. */
+  otelStartedLate: { otelStartAt: string; firstCallAt: string } | null;
+  /** Realtime-only calls; a subset of `afterOtelStart`, never added to it again. */
+  unconfirmedRealtimeCalls: OtelCoverageBucket;
+  failedOtelChunks: number;
+}
+
+export interface SessionOtelCoverageResponse {
+  /** Null when the tree has no request ids or one of them has no call time. */
+  facts: OtelCoverageFacts | null;
 }
 
 export interface OtelSessionStatus {

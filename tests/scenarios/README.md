@@ -60,6 +60,7 @@ not available" message — never a silent skip. It creates exactly one container
 | `STAND_MODE` | runner → Playwright | — | `a`, `b`, `c` or `d` |
 | `STAND_SCHEMA` | runner → Playwright | — | the stand's schema, used by the `db` fixture |
 | `STAND_RUN_DIR` | runner → Playwright | — | the stand's working dir; its `upload-queue/` and `export-import/` sub-dirs are the stand's `UPLOAD_QUEUE_DIR` and `EXPORT_IMPORT_DIR` |
+| `STAND_STATIC_DIR` | runner → Playwright | `tmp/scenarios/stand/public/static` | the `public/static` the stand serves (installer tarball, `installer-version.json`, `latest-hook-version.json`): the built stand's, or `server/dist-scn/public/static` with `--dev`; read through `STAND_STATIC_DIR` of `helpers/hook-process.ts` |
 | `STAND_ADMIN_EMAIL` | runner → Playwright | empty | mode D only: the stand's `ADMIN_CONTACT_EMAIL`, the strict-managed bootstrap admin (`admin-d-<runId>@arrakis.test`); the fixture exposes it as `stand.adminEmail` |
 | `SCENARIOS_WORKERS` | you | not set (6; 2 when `LOG_HUB_TEST_TIMEOUT_SCALE` > 1) | workers of the mode A / mode C / corpus parallel invocation; a positive integer |
 | `SCENARIOS_STAND_WORKERS` | you | not set (1) | `2`…`8` starts every stand in the production cluster mode (`CLUSTER_MODE=primary`, `LOGHUB_WORKERS`). Opt-in: S-REPO-11 and S-INGEST-02 assert one-process behaviour and fail on a cluster stand |

@@ -25,6 +25,7 @@ const {loadConfig, resolveTelemetryDir, isCompactJson} = require('./env-context'
 const {getGitContext} = require('./git-context');
 const {writeTelemetry} = require('./write-telemetry');
 const {hookLog} = require('./hook-log');
+const {resolveSessionCwd, logSessionMove} = require('./hook-guards');
 const {spawnDetachedHidden} = require('./spawn-hidden');
 const {maybeReArmOtelSession} = require('./otel-register');
 const {claimThrottleSlot} = require('./throttle-state');
@@ -105,8 +106,14 @@ async function refreshToolWrapConfig(cwd, sessionId, config) {
 
     if (input.hook_event_name !== 'UserPromptSubmit') process.exit(0);
 
-    const cwd = input.cwd || null;
+    // Session anchor (hook 4.3.0): a session that moved out of its launch repo is anchored at the
+    // launch dir; a launch outside any git checkout is a silent no-op (FR-6) — nothing is read,
+    // logged, written or spawned.
+    const anchor = resolveSessionCwd(input.cwd || null);
+    if (anchor.noLaunchRepo) process.exit(0);
+    const cwd = anchor.cwd;
     const sessionId = input.session_id || null;
+    logSessionMove(anchor, HOOK_FILE, sessionId);
 
     hookLog(HOOK_FILE, sessionId, 'activate', 'UserPromptSubmit received', cwd);
 
@@ -180,10 +187,15 @@ async function refreshToolWrapConfig(cwd, sessionId, config) {
     // run to completion before this process exits — bounded ~2s on the fast path, several seconds
     // longer only when a restart actually fires.
     //
+    // `replaceOlder` (hook 4.1.0, FR-8) — ONLY this call site passes it: a shared receiver older
+    // than this hook is checked for ahead of the per-project re-arm throttle (so lifecycle and Stop
+    // re-arms cannot starve it) and replaced, waiting up to 90 s (the UserPromptSubmit hook entry
+    // has `timeout: 120`). Throttled per OS user, fail-soft.
+    //
     // The tool-wrap config refresh runs alongside it, so its bounded fetch
     // (at most `PROMPT_CONFIG_REFRESH_TIMEOUT_MS`, once a minute) adds no latency on top.
     await Promise.all([
-      maybeReArmOtelSession(config, sessionId, cwd, git, HOOK_FILE),
+      maybeReArmOtelSession(config, sessionId, cwd, git, HOOK_FILE, {replaceOlder: true}),
       refreshToolWrapConfig(cwd, sessionId, config),
     ]);
 

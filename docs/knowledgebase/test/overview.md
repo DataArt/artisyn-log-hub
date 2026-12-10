@@ -40,7 +40,7 @@ stand's mode B brings its own Mailpit).
 
 These are the ONLY approved commands. The source of truth is
 `.claude/repo_config/repo-health-checks.json`; [CLAUDE.md → "Test & build commands (canonical)"](../../../CLAUDE.md)
-and this table mirror it.
+and this table mirror it. How the commands behave and how to run them: [Build and run notes](#build-and-run-notes).
 
 | Purpose | Command | Run from | Health check |
 |---|---|---|---|
@@ -72,6 +72,53 @@ and this table mirror it.
 - Manual pipelines, not health checks: `npm run corpus:generate` (monthly corpus refresh, see
   [scenarios.md](./scenarios.md)) and `npm run corpus:bootstrap` (records and approves a local set;
   `tests/corpus/sets/` is gitignored and the corpus tests skip without a set).
+
+# Build and run notes
+
+- **Root `npm run test:scripts` is not a stub** (unlike a root `lint` / `test`): it runs Node's
+  built-in test runner over `scripts/__tests__/*.test.js` and `client/scripts/__tests__/*.test.cjs`
+  (build/release-script helpers only — no docker, no DB, no dev app).
+- **`npm run build`** is orchestrated by `scripts/build.js`: it runs the client build, the server
+  (ncc) build and the hooks-installer branch concurrently, then does every copy step in a single
+  process (`scripts/build-assets.js`). Output is byte-identical to the old flat chain, still
+  available as `npm run build:serial` to bisect a build problem serially.
+- **Lint cache.** Both lint commands use `eslint --cache` (cache files under `tmp/`). A first run
+  after changing eslint config or dependencies is full-cost; later runs only re-lint changed files.
+  Delete `tmp/.eslintcache-*` if you suspect a stale cache.
+- **Neither build typechecks, so `typecheck` is not optional.** The client build is bare
+  `vite build`; esbuild strips TypeScript types without checking them, so a wrong `import type` path
+  or a type error compiles clean. The server build compiles via `ncc` from `server/src/main.ts`, so
+  it only sees that module graph and never `server/test/**`. eslint is not type-aware here either.
+  `bun run typecheck` / `npm run typecheck` (~6 s and ~4 s, `static` group) are the only checks that
+  catch type errors. Never silence a type error with `any`, `as` or a widened type — fix the root
+  cause. `tsc` reports only the first incompatible property of an object literal at a time, so
+  after fixing one, re-run: more may be queued behind it.
+- **Foreground vs background.** In an interactive session, long-running commands
+  (`npm run build`, `npm run test:e2e:full`, server `npm run test`) run in the background so the
+  session stays responsive. Inside a one-shot check subagent (`adlc-lh:check-health`) the opposite
+  applies: run in the foreground with an explicit `timeout`, never backgrounded — that agent has
+  nothing else to do, `TaskOutput` is not available to it, and background-and-poll was measured
+  adding several minutes per check.
+- **Scenarios** (`npm run test:scenarios`, check `scenarios`, 900 s, `finalOnly`). One check on
+  purpose: all modes A–E run at the same time, each on stands of its own; mode A runs a 6-worker
+  parallel invocation and a 1-worker `@serial` one on two stands at once (`SCENARIOS_WORKERS`
+  overrides the 6); `--sequential` runs the modes one at a time. The 900 s is a host budget — a
+  sandbox run with a timeout scale can exceed it. The stand is built once; each stand has its own
+  port and `scn_*` schema and never touches the dev server. Needs Postgres and, for modes B and D,
+  Mailpit (`docker compose -f tests/scenarios/docker-compose.yml up -d`). Modes D
+  (`strict-managed`) and E (`cognito-oauth`) restart their stand once on the same schema before the
+  scenarios run; mode E also runs an offline mock OIDC provider in the runner (no AWS). It is in
+  the `app` group because its stand build rewrites the installer in place like `npm run build`.
+  While iterating, `--dev` uses the warm dev stand: a background supervisor
+  (`scripts/scenarios/dev-stand.mjs`, started by the first `--dev` run and left running) keeps
+  `server/dist-scn` compiled from the sources; stop it with
+  `node scripts/scenarios/dev-stand.mjs --stop`. See [scenarios.md](./scenarios.md) and
+  `tests/scenarios/README.md`.
+- **Contracts** (`npm run test:contract` from `server/`, check `contract`, 600 s, `finalOnly`): own
+  app on a free port, own `contract_*` schema with the world-v1 fixture, needs only Postgres. In
+  the `app` group because it shares Postgres with the e2e suites and the scenario stand;
+  `npm run test:scenarios` also runs it as its `contract` step. See
+  [contract-tests.md](./contract-tests.md) and `server/test/contract/README.md`.
 
 # Shared resources
 

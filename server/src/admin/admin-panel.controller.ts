@@ -95,25 +95,40 @@ export class AdminPanelController {
   }
 
   /**
-   * Downloads the staged file behind one upload-queue row (typically a failed
-   * one), so an admin can inspect the raw payload that failed to process.
+   * Downloads the staged body behind one upload-queue row (typically a failed
+   * one), so an admin can inspect the raw payload that failed to process. Always the plain
+   * body: a gzip / zstd staged file is inflated on the fly and a slice set is one body.
    */
   @Get('upload-queue/:id/file')
   async downloadUploadQueueFile(
     @Param('id', ParseIntPipe) id: number,
     @Res() res: Response,
   ) {
-    const file = await this.uploadQueueAdminService.resolveStagedFile(id);
+    const file = await this.uploadQueueAdminService.openStagedFile(id);
     if (!file) {
       throw new NotFoundException('Staged file not found');
     }
-    res.download(file.filePath, file.fileName, (err) => {
-      if (err) {
-        this.logger.warn(
-          `Upload-queue file download failed for id=${id}: ${err.message}`,
-        );
+    res.attachment(file.fileName);
+    res.type('application/octet-stream');
+    file.stream.on('error', (err: Error) => {
+      this.logger.warn(
+        `Upload-queue file download failed for id=${id}: ${err.message}`,
+      );
+      file.stream.unpipe(res);
+      if (res.headersSent) {
+        res.destroy(err);
+        return;
       }
+      // A body that does not inflate fails before its first byte: say so instead of a reset.
+      res
+        .status(422)
+        .type('application/json')
+        .removeHeader('Content-Disposition');
+      res.send({ statusCode: 422, message: err.message });
     });
+    // The client went away: stop reading the staged files.
+    res.on('close', () => file.stream.destroy());
+    file.stream.pipe(res);
   }
 
   @Get('logs-archive')

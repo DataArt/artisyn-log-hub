@@ -11,13 +11,13 @@ editing.
   even if you installed Claude Code with the native installer (which does not need Node itself). Any
   current LTS works; you do not need a specific version.
   **Security:** keep that Node.js patched. Node.js 18 and 20 are end-of-life and get no security fixes,
-  so use 22, 24 or 26 at no less than **22.23.5 / 24.22.3 / 26.13.1** (the November 2026 security
+  so use 22, 24 or 26 at no less than **22.24.0 / 24.24.0 / 26.15.0** (the December 2026 security
   releases, which fix high-severity HTTP/2 and TLS CVEs). The hook still starts on older
   Node.js (technical floor `18.19`), so an old install keeps working, but it runs on an unpatched runtime.
   **Node.js warning (since hook `3.0.0`):** when the `node` the hooks run with is end-of-life or misses those
   security fixes, Claude Code shows at session start, at most once a day per Node.js version (state in
-  `~/.artisyn/node-check.json`): `Log Hub: Node.js <v> is end-of-life — upgrade to Node.js 22.23.5, 24.22.3 or
-  26.13.1 or newer. Log Hub hooks keep working.` (or `… misses the November 2026 security fixes …`). The installer
+  `~/.artisyn/node-check.json`): `Log Hub: Node.js <v> is end-of-life — upgrade to Node.js 22.24.0, 24.24.0 or
+  26.15.0 or newer. Log Hub hooks keep working.` (or `… misses the December 2026 security fixes …`). The installer
   prints the same line. It never blocks anything; to clear it, install a patched Node.js LTS from nodejs.org (or with
   your version manager), make sure it is the `node` on `PATH`, and restart Claude Code. A Node.js line newer than the
   hook knows gets no warning.
@@ -93,6 +93,15 @@ stops on an error or is abandoned because the file changed before the rest was s
 admin sees in the server's Upload Queue tab, so a row stuck as `partially uploaded` can be traced back to the
 hook's log. `hook.log` rotates at 1 MB and keeps 3 files.
 
+**Realtime batches behind a WAF or proxy** (OTEL realtime channel): every batch to a non-loopback server is
+compressed — zstd when the server advertised it (`X-LogHub-Accept-Encoding`) and your Node has zstd, otherwise
+gzip. When something in front of Log Hub refuses a batch (an HTML or empty `400` / `401` / `403` / `404`, or a `415`),
+the receiver resends the same batch once in the next encoding (zstd → gzip → plain, or plain → gzip) and keeps the
+encoding that passed for an hour. A batch refused in every encoding is dropped from realtime only (it still arrives
+with the chunk upload); ten such batches in a row pause realtime for an hour (`receiver.log`: `blocked by an
+intermediary`). `receiver.log` quotes the refusing answer at most once per status per hour. A `401` / `403` / `404`
+from Log Hub itself (a revoked key, an older server) still pauses realtime for an hour as before.
+
 **Append uploads** (since hook `3.3.0`): a `claude` / `claude-subagent` transcript only grows, so once the hook has
 uploaded one it remembers in `.claude-logs.sent.v2` how much of the file the server holds and afterwards sends only
 the new complete lines to `POST /api/v2/logs/append` (gzipped from 16 KB up, never against a loopback `serverUrl`;
@@ -101,6 +110,13 @@ request, the server reporting the file as failed — falls back to the usual ful
 answers the append route with `404` (or `413`); the hook then turns append uploads off for that server for one hour
 (`<telemetry dir>/append-off.json`) and uploads in full, so a `3.3.0` hook works unchanged against an older server.
 No configuration knob.
+
+**Binary payloads are stubbed** (since hook `4.2.0`): before a `claude` / `claude-subagent` transcript is uploaded
+(full, append, `SessionEnd` and prompt uploads alike), every base64 image or document in it — screenshots, pasted
+images, read images and PDFs — is replaced by a small stub that keeps the block and records its decoded size
+(`bytes`) and, for PNG / JPEG, its `width` / `height`. No record is dropped or merged, a line that does not parse is
+sent unchanged, and the local transcript file is never modified. A server older than this stores the stubs as
+ordinary JSON. No configuration knob.
 
 **Telemetry-destination guard** (since hook `2.5.1`): `serverUrl` alone decides where session logs and the API key
 header are sent — nothing in the hook hardcodes a host. So when `--server-url` would repoint an install that already
@@ -138,8 +154,9 @@ npx "<server-origin>/static/artisyn-hooks-installer.tgz" install --server-url "<
    `proxy`/`keep`/`replace` (see [An existing OTEL collector](#an-existing-otel-collector)). An unparsable or
    wrong-typed `~/.claude/settings.json` aborts the run here with every file untouched.
 4. Works out the OTEL plan without writing anything yet: managed settings, then (when an OTEL collector of your
-   own is configured) your `proxy` / `keep` / `replace` choice. No receiver is stopped (since hook `2.30.0`): an
-   old per-project receiver keeps its own port until its idle exit.
+   own is configured) your `proxy` / `keep` / `replace` choice. No receiver is stopped here (since hook `2.30.0`):
+   an old per-project receiver keeps its own port until its idle exit, and an older shared receiver is stopped only
+   at step 10 (hook `4.1.0`+).
 5. Extracts the marketplace/plugin tree bundled inside the installer tarball into `.artisyn/marketplace/` (no
    network request to the server at this step) and renames the marketplace to this repo's own name,
    `artisyn-<8 hex>` — the first 8 hex digits of the SHA-256 of the normalised `origin` URL
@@ -157,8 +174,9 @@ npx "<server-origin>/static/artisyn-hooks-installer.tgz" install --server-url "<
    receiver port (`--otel-port` if given, else the port in `~/.artisyn/otel/port.json`, else a freshly allocated
    random port) and creates or updates `port.json`, `~/.artisyn/otel/token` (the receiver's shared secret), this
    repo's entry in `~/.artisyn/otel/repos.json`, the receiver copy in `~/.artisyn/otel/bin/` (`otel-receiver.js`,
-   `version.json`, `otel-ensure-receiver.js`; never replaced by an older copy) and the user-scope OTEL keys. The
-   local file's `otelReceiverPort` is then overwritten with the port the bootstrap returned (hooks older than
+   `version.json`, `otel-ensure-receiver.js`; never replaced by an older copy) and the user-scope OTEL keys. Since
+   hook `4.1.0` it also merges two `Read` deny rules into this repo's `.claude/settings.local.json` (see
+   [Configuration](#configuration)). The local file's `otelReceiverPort` is then overwritten with the port the bootstrap returned (hooks older than
    `2.30.0` still read it).
 7. Ensures `.artisyn/config/log-hub.local.json` is git-ignored (via `.artisyn/config/.gitignore`); hard-aborts with
    a remediation message if that file is already tracked by git.
@@ -183,8 +201,10 @@ npx "<server-origin>/static/artisyn-hooks-installer.tgz" install --server-url "<
     then an authenticated `POST /artisyn/session-status`) against whatever answers on the shared port, spawning
     `~/.artisyn/otel/bin/otel-receiver.js` first when nothing answers. Non-fatal like step 9 — on failure it prints
     the exact foreground command to reproduce the problem and names `~/.artisyn/otel/receiver.log`; it never
-    re-allocates the port. An older shared receiver that lacks `session-status` passes, and is replaced by the new
-    code after its idle exit.
+    re-allocates the port. Before the smoke test (hook `4.1.0`+) a running shared receiver older than the installed
+    hook is stopped (authenticated shutdown), so the smoke test starts the new `bin/` copy; a failed stop is one
+    warning, never an install failure. An older shared receiver that still answers and lacks `session-status` passes,
+    and the next Claude Code session replaces it.
 11. If a pre-plugin install (`.claude/telemetry_tool/`) is detected, migrates it automatically — see Migration below.
 12. Prints a success message describing what was registered and what to do next.
 
@@ -279,8 +299,12 @@ key is ours while it points at a loopback receiver (`http(s)://127.0.0.1|localho
 port in the installer's allocation range or recorded in `~/.artisyn/otel/port.json` / `otel-port.json` / `log-hub.local.json` / `log-hub.json`. Any other key is ours
 while it holds the installer's value and every endpoint key in the same file is ours. An endpoint repointed at your
 own collector is left untouched, with a `Note:` line saying so, and so are the exporter keys beside it. An `env`
-block left empty by the removal is dropped; `.claude/settings.local.json` is rewritten (with a `.bak`) only when a
-key was actually removed, and is never deleted.
+block left empty by the removal is dropped. The two Log Hub `Read` deny rules (hook `4.1.0`+,
+`Read(~/.artisyn/otel/registry.json)` and `Read(//<path>/.artisyn/config/log-hub.local.json)`) are removed from
+`.claude/settings.local.json` the same way — every other rule stays, an emptied `deny` / `permissions` is dropped;
+copies a session wrote into a subdirectory's or a linked worktree's `.claude/settings.local.json` are left (they only
+deny a path). `.claude/settings.local.json` is rewritten (with a `.bak`) only when something was actually removed,
+and is never deleted.
 
 **Per-user OTEL state (hook `2.30.0`+).** This repo's entry is removed from `~/.artisyn/otel/repos.json`. While other
 repos are still listed, nothing else in the user scope changes (`Kept the per-user OTEL receiver and the OTEL keys in
@@ -375,6 +399,8 @@ The installer extracts this tree, generated at build time from `hook/.claude/tel
         │   ├── okf-snapshot.js
         │   ├── okf-state.js
         │   ├── ndjson-sanitize.js
+        │   ├── binary-stub.js
+        │   ├── otel-blocked.js
         │   ├── code-inventory.js
         │   ├── edit-result-counts.js
         │   ├── claude-config-dir.js
@@ -431,13 +457,15 @@ As shipped in the tarball; the installer replaces `"name"` with this repo's `art
 All 15 events wired — the hook is monitoring/logging only and never blocks or denies a tool call (the `PreToolUse`
 guardrail was removed in `2.19.0`): `telemetry-hook.js` on `UserPromptSubmit`, `tool-wrap-powershell.js` on
 `PreToolUse` (matcher `PowerShell`, hook `2.27.0`+), `lifecycle-hook.js` on the 12 remaining lifecycle events, and
-`send-logs-hook.js` + `post-turn-analysis-hook.js` on `Stop`:
+`send-logs-hook.js` + `post-turn-analysis-hook.js` on `Stop`. Since hook `4.1.0` the `SessionStart` and
+`UserPromptSubmit` entries carry `"timeout": 120`: either may replace an older running shared OTEL receiver and wait
+up to 90 s for the new one to answer; every other event keeps Claude Code's default timeout:
 
 ```json
 {
   "hooks": {
     "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/telemetry-hook.js"], "statusMessage": "Recording prompt..." }] }
+      { "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/telemetry-hook.js"], "statusMessage": "Recording prompt...", "timeout": 120 }] }
     ],
     "PreToolUse": [
       { "matcher": "PowerShell", "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/tool-wrap-powershell.js"], "statusMessage": "Preparing tool monitoring..." }] }
@@ -449,7 +477,7 @@ guardrail was removed in `2.19.0`): `telemetry-hook.js` on `UserPromptSubmit`, `
       { "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/lifecycle-hook.js"], "statusMessage": "Recording tool failure..." }] }
     ],
     "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/lifecycle-hook.js"], "statusMessage": "Recording session start..." }] }
+      { "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/lifecycle-hook.js"], "statusMessage": "Recording session start...", "timeout": 120 }] }
     ],
     "SessionEnd": [
       { "hooks": [
@@ -494,7 +522,7 @@ guardrail was removed in `2.19.0`): `telemetry-hook.js` on `UserPromptSubmit`, `
 `prompt-upload-hook.js`, `otel-receiver.js`, `otel-register.js`, `otel-endpoint-check.js`, `otel-restart.js`, `otel-status.js`,
 `otel-ensure-receiver.js`, `user-state.js`, `user-state-bootstrap.js`, `user-otel-settings.js`, `managed-settings.js`, `session-files.js`,
 `throttle-state.js`, `claude-invoke-async.js`, `skill-catalog.js`, `harness-snapshot.js`, `harness-git-status.js`, `post-turn-analysis-worker.js`, `advisor-evidence.js`,
-`session-attribution-state.js`, `process-marker.js`, `harness-state.js`, `okf-snapshot.js`, `okf-state.js`, `ndjson-sanitize.js`, `code-inventory.js`,
+`session-attribution-state.js`, `process-marker.js`, `harness-state.js`, `okf-snapshot.js`, `okf-state.js`, `ndjson-sanitize.js`, `binary-stub.js`, `otel-blocked.js`, `code-inventory.js`,
 `edit-result-counts.js`, `claude-config-dir.js`, `project-root-override.js`, `tool-wrap-names.js`, `tool-wrap-config.js`,
 `tool-wrap-shims.js`, `tool-wrap-tee.js`, `tool-wrap-records.js`, `upload-skip.js`, `append-upload.js`, `upload-queue.js` and `node-version-check.js` are **not** wired to any event — they are detached child processes / shared modules
 launched by the hooks above, so they never appear in `hooks.json`. The one exception is `otel-ensure-receiver.js`:
@@ -561,7 +589,9 @@ Config lives in two project-local JSON files under the **installed project root*
 `ARTISYN_PROJECT_ROOT` when it contains the hook's `cwd` (see below), else the git root of a repo-local install
 (the scripts under `<root>/.artisyn/marketplace/…`), else the git root of `CLAUDE_PROJECT_DIR` (set by Claude Code),
 else the git root of the hook's `cwd`. A nested or cloned repository the session `cd`s into never supplies config.
-Older hooks read the config at the git root of the payload `cwd`.
+Older hooks read the config at the git root of the payload `cwd`. Since hook `4.3.0` the whole session — not only its
+config — stays with the repository it was launched in, and a session launched outside any git repository is not
+recorded at all (see "A session that moves to another repository" below).
 
 - `.artisyn/config/log-hub.json` — tracked, non-secret settings shared by every checkout.
 - `.artisyn/config/log-hub.local.json` — gitignored per-developer settings: `apiKey`, `serverUrl`,
@@ -591,6 +621,23 @@ Hardening checks (hook `3.5.0`+):
   (`denyReadRules`), used by Log Hub as the repo's default "secret files" list. Only the entries of the project's
   `.claude/settings.json` are uploaded; those in `~/.claude/settings.json` and `.claude/settings.local.json` are
   personal and stay on the machine (they only affect the snapshot id).
+- Since hook `4.1.0` the per-user bootstrap (every `SessionStart` and the installer) merges two `Read` deny rules
+  into `permissions.deny` of `.claude/settings.local.json`, so Claude Code's own `Read` tool cannot open the API key:
+  `Read(~/.artisyn/otel/registry.json)` and `Read(//<absolute path of the installed root's
+  .artisyn/config/log-hub.local.json>)` (forward slashes, a Windows drive `D:\` written as `d/`, e.g.
+  `Read(//d/src/repo/.artisyn/config/log-hub.local.json)`). It writes the installed root's file and — when the session
+  was launched in a subdirectory of it or in a linked worktree of the same repository — that launch directory's
+  `.claude/settings.local.json` too (Claude Code on Windows reads only the launch directory's local file); such a file
+  in a subdirectory may show as untracked in `git status`. Missing rules are added, nothing is duplicated, your own
+  rules and keys stay as they are, no backup is written, and the tracked `.claude/settings.json` is never touched. An
+  unparsable `settings.local.json` is left byte for byte with one `warn` in `hook.log`. The rules cover the `Read`
+  tool only; a `Bash` command or a script that opens the file directly is not stopped by them. Adding them changes
+  the harness snapshot id once (local deny rules count towards it; their content is not uploaded).
+- Since hook `4.1.0` the shared receiver no longer keeps the API key: a session registers the path of the installed
+  root's `log-hub.local.json` (`keyPath`) instead, and the receiver reads the realtime target (`serverUrl`, `apiKey`,
+  …) from that file and its sibling `log-hub.json` when it streams. `~/.artisyn/otel/registry.json` stores
+  `apiKey: ""` plus that path; an entry an older receiver wrote with a key is rewritten without it. A session of an
+  older hook still sends its key; the receiver keeps it in memory only.
 
 `log-hub.local.json` overrides `log-hub.json` per top-level key (whole-value replacement, including arrays — no
 merge/concatenation). An explicit `null` in the local file means "absent", falling through to the base file's
@@ -617,6 +664,37 @@ meant for an environment that can see only one worktree (e.g. a dev sandbox cont
 is not available. When the `cwd` is outside the directory, or the variable is unset or blank, the variable is
 ignored and nothing changes, so a container-wide value does not affect other repos run from the same environment.
 It is read from the hook process's environment (inherited from Claude Code), not from the config files.
+
+### A session that moves to another repository (hook `4.3.0`+)
+
+Starting Claude Code in one repository (for example a "harness" repository with your skills, `CLAUDE.md` and MCP
+config) and then changing other repositories from that session is normal. The session belongs to the repository it
+was **launched** in — the directory Claude Code passes as `CLAUDE_PROJECT_DIR` (else the installed root), resolved to
+its project root by the rules above. Everything the session records goes there, wherever its working directory is:
+
+- A working directory inside the launch repository — any subfolder, a non-git folder under it, a linked worktree of
+  it, or anything under an `ARTISYN_PROJECT_ROOT` that contains the launch directory — is used as is. Such sessions
+  record exactly what older hooks recorded.
+- Any other working directory — a sibling repository, a folder outside the launch repository, and also a **nested
+  clone or submodule inside it** — is replaced by the launch directory. The uploaded git context (remote, root,
+  worktree root, branch), the OTEL receiver registration, the upload jobs, `hook.log` and all local state, the
+  transcript lookup under `~/.claude/projects/` and the harness snapshot all come from the launch repository, so a
+  session launched in a linked worktree keeps that worktree's branch. No `.artisyn/` folder is created in the
+  repository the session moved into, and Log Hub shows the session under the launch repository only. The first time
+  a session moves into a given repository, `hook.log` gets one line:
+  `session moved out of launch repo: launchRepo=<root> cwdGitRoot=<root or none> CLAUDE_PROJECT_DIR=<dir or (unset)> — anchored to <dir>`.
+- **A session launched outside any git repository** (no `.git` at or above the launch directory, and not under
+  `ARTISYN_PROJECT_ROOT`) is not recorded: every hook script exits at once without output, writes no `hook.log`,
+  creates no `.artisyn/` folder, uploads nothing and starts no receiver. This happens only when the hook was enabled
+  without the installer (which always installs into a git repository); install it into a git repository to have
+  such work recorded.
+
+Older hooks keep the config at the installed root but take the rest from the git root of the working directory: in
+a sibling repository their OTEL registration and every end-of-turn upload job are refused by the receiver
+(`uploader-not-allowed`, the jobs end in `~/.artisyn/upload/failed/`), `hook.log` lands in the sibling's
+`.artisyn/ai_work_dir/`, and the session shows up under both repositories; a session launched in a non-git folder is
+uploaded under a local-path repository. Update the hook to fix this; already stored sessions stay as they are, and
+stray `.artisyn/` folders an older hook left behind can be deleted by hand.
 
 ### Test and diagnostics timing knobs (hook `3.7.0`+)
 
@@ -649,7 +727,7 @@ out-of-range value is ignored and the built-in default applies, so leaving them 
 | `otelTraces` | _(absent)_ | boolean | The installer's trace opt-in answer (hook `2.29.0`+, written by `--otel-traces` or its prompt). It does not switch anything at runtime — the trace `env` keys do; `true` only makes the `SessionStart` endpoint self-check also check `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`. Change it by re-running `install --otel-traces=yes|no`. |
 | `otelRealtime` | `true` | boolean | Realtime channel (hook `2.29.0`+): the OTEL receiver also forwards new log and span lines to `POST <serverUrl>/api/v2/otel-realtime` in small batches, so the OTEL tabs update during a session. Best-effort — the chunk files stay the durable copy and are uploaded on `Stop` as before. `false` turns it off. |
 | `otelRealtimeIntervalMs` | `5000` | number | Minimum gap between realtime batches per session; values below `5000` are raised to it, and a larger server-requested minimum wins. |
-| `otelRetentionDays` | `7` | number | `<telemetryDir>/otel/<session-id>/*.jsonl` chunks older than this (by mtime) are deleted at the end of a later `Stop` run, along with abandoned `.tmp` files and emptied session directories. A chunk whose upload failed in that same run is kept (since hook `2.21.0`), so a server outage at the cutoff never discards it. `0` means "use the default". |
+| `otelRetentionDays` | `7` | number | `<telemetryDir>/otel/<session-id>/*.jsonl` chunks older than this (by mtime) are deleted at the end of a later `Stop` run, along with abandoned `.tmp` files and emptied session directories. A chunk whose upload failed in that same run is kept (since hook `2.21.0`), so a server outage at the cutoff never discards it. A chunk a WAF or proxy blocked in every encoding (a record in `<otelDir>/otel-blocked.json`) is kept whatever its age; only the blocked-chunk disk guard (1 GB / 90 days per repo, each deletion logged in `hook.log`) deletes it. `0` means "use the default". |
 | `mcpProbeTimeoutMs` | `3000` | number | Per-server timeout for the `Stop`-hook's live MCP `tools/list` probe (each configured stdio-transport MCP server is probed sequentially, so total added latency is bounded by this value × the number of configured servers). |
 | `turnEndCostAdvisorModel` | `"sonnet"` | string | Claude model used for the Turn-End Cost Advisor branch's `claude -p` call (hook `2.9.0`+). |
 | `turnEndCostAdvisorLlmTimeoutMs` | `600000` | number | Timeout for the advisor branch's LLM call (10 min — it runs detached, off the interactive path, and may itself read several files/skills worth of context); on timeout the run is recorded as `failed` (fail-open). |
@@ -687,7 +765,8 @@ normal `Stop` upload then ships as a fourth log namespace (`claude-otel`, alongs
 `.claude/settings.json` and `.claude/settings.local.json`: they must be in the user scope (`~/.claude/settings.json`)
 or in managed settings. A user-scope endpoint names one port for every project, so one receiver serves every repo of
 the OS user. Each hook registers its session (`POST /artisyn/register`, with this repo's git root, chunk directory,
-uploader and realtime target), and the receiver files every record under the repo that registered its
+uploader and realtime target — since hook `4.1.0` with the path of `log-hub.local.json` instead of the API key, see
+[Configuration](#configuration)), and the receiver files every record under the repo that registered its
 `session.id`. A record that arrives before its session registers waits in a small in-memory spool (5 min, 5000
 records); a record without a session id is routed by its `artisyn.repo` resource attribute (see
 [the `env` block](#the-otel-env-block)). The receiver binds `127.0.0.1` only and authenticates every
@@ -701,8 +780,9 @@ Per-user state lives in `~/.artisyn/otel/` (resolved from the home directory on 
 | `port.json` | hook bootstrap (older installers) | `{version:1, port, allocatedAt}` — the shared receiver port |
 | `token` | hook bootstrap (older installers) | 64 hex chars, the receiver's shared secret |
 | `repos.json` | hook bootstrap (older installers) | every installed repo: `repoKey`, git root, chunk dir, uploader, traces, hook version |
-| `registry.json` | receiver | registered sessions (24 h TTL), persisted across receiver restarts |
-| `.bootstrap.lock` | hook bootstrap | `{pid, startedAt, version}` while a bootstrap updates `repos.json`, `bin/` or the user settings; a stale one is taken over |
+| `registry.json` | receiver | registered sessions (24 h TTL), persisted across receiver restarts. Since hook `4.1.0` it holds no API key: each entry's realtime target is stored with `apiKey: ""` plus `keyPath` (the repo's `.artisyn/config/log-hub.local.json`) and `keySource`; the receiver reads the key from that file. An entry an older receiver wrote with a key is rewritten without it |
+| `receiver-replace.json` | hook bootstrap helpers (hook `4.1.0`+) | `{lastAttemptAt, hookVersion, failures}` — the once-a-minute throttle and the 3-failure back-off of replacing an older shared receiver (see "Replacing an older shared receiver" under [Receiver diagnostics](#receiver-diagnostics)); written under `.bootstrap.lock`, removed by the last uninstall |
+| `.bootstrap.lock` | hook bootstrap | `{pid, startedAt, version}` while a bootstrap updates `repos.json`, `bin/`, the user settings or `receiver-replace.json`; a stale one is taken over |
 | `forward.json` | hook bootstrap (older installers) | `mode:'none'` when a session wrote the OTEL keys, or the `proxy`/`keep`/`replace` choice made in the installer and the backup of your original collector keys |
 | `receiver.log` | receiver | the shared receiver log (1 MiB truncate, never uploaded) |
 | `claude-version.json` | hook | cached Claude Code version |
@@ -987,19 +1067,35 @@ that's still occupied after the whole sequence simply leaves the existing (possi
 as before `2.17.0` — nothing about this ever blocks a hook or a tool call. An old receiver predating `2.17.0` has no
 `/artisyn/shutdown` route and answers `404`, which is treated identically to "nothing to wait for".
 
-This auto-restart applies to the per-project fallback only. **A shared receiver is never restarted by a hook**
-(since `2.30.0`): it serves other repos and sessions too. A newer hook uses an older running shared receiver as is
-and writes one `warn` per session for each capability it lacks (`spans` with traces on, `realtime`,
-`session-status`); the newer code takes over after the receiver's idle exit. The first hook that finds no receiver
-spawns its own plugin copy of `otel-receiver.js` ("first spawner wins"). To switch at once, run
-`--restart-otel-receiver` (see [Install](#1-install)).
+This auto-restart applies to the per-project fallback only. A shared receiver serves other repos and sessions too,
+so hooks `2.30.0`–`4.0.x` never restart it: they use an older running shared receiver as is and write one `warn` per
+session for each capability it lacks (`spans` with traces on, `realtime`, `session-status`).
+
+**Replacing an older shared receiver (since hook `4.1.0`).** At `SessionStart`, and at the `UserPromptSubmit` re-arm
+(checked ahead of the once-a-minute re-arm throttle, so busy turns cannot starve it), the hook compares the shared
+receiver's `receiverVersion` from the hello with its own version. When the receiver is **older** (an unknown version
+never is), the hook stops it with the authenticated `POST /artisyn/shutdown`, spawns its own plugin copy of
+`otel-receiver.js` and waits up to 90 s for a hello, then registers with whatever answers. A same-version or newer
+receiver is never touched, and hooks older than `4.1.0` never stop a shared receiver, so two versions never take turns
+restarting it. The attempt is throttled per OS user to once a minute and, after 3 failed replacements of the same
+receiver/hook version pair, not retried until one of the versions changes — both kept in
+`~/.artisyn/otel/receiver-replace.json` under the bootstrap lock; the `Stop` and lifecycle re-arms never replace.
+`hook.log` gets `otel shared receiver <old> is older than hook <new> — replacing it` and then
+`otel shared receiver replaced: <old> → <new>`, or one `warn` per session when the replacement failed (the session
+keeps working with whatever answers). That is why the `SessionStart` and `UserPromptSubmit` entries carry
+`"timeout": 120`. The first hook that finds no receiver spawns its own plugin copy of `otel-receiver.js` ("first
+spawner wins"). To switch at once, run `--restart-otel-receiver` (see [Install](#1-install)).
 
 ### Install/upgrade and the running receiver
 
 Up to hook `2.29.0`, `install` and `upgrade` stopped the project's receiver before extracting
-the new plugin tree. Since hook `2.30.0` they stop nothing: the shared receiver keeps serving the other repos and
-already holds its code in memory, and an old per-project receiver is left to its idle exit. Only uninstalling the
-last repo stops the shared receiver.
+the new plugin tree. Hooks `2.30.0`–`4.0.x` stop nothing: the shared receiver keeps serving the other repos and
+already holds its code in memory, and an old per-project receiver is left to its idle exit. Since hook `4.1.0`
+`install` / `upgrade` stop a running shared receiver whose `receiverVersion` is older than the installed hook (after
+the settings are written, before the receiver smoke test, which then starts the new `~/.artisyn/otel/bin/` copy); a
+failed stop is one warning and never fails the install — the next Claude Code session replaces the receiver. A
+same-version or newer shared receiver and an old per-project receiver are still left alone. Uninstalling the last
+repo stops the shared receiver.
 
 ---
 
@@ -1054,7 +1150,9 @@ Where things live (per OS user):
   only ran out of time, tries or uploader runs (`failedReason` `over-age`, `max-attempts`, `uploader-crash`)
   retry automatically once the server is reachable: the uploader puts them back in the queue after its next
   successful upload and every 30 minutes (`job-requeued` in `receiver.log`).
-- **Which path did a run take?** `hook.log` lines: `queued: job=… elapsedMs=…` (handed off), `queued (fallback): lock
+- **Which path did a run take?** `hook.log` lines: `queued: job=… gitRoot=… uploader=… elapsedMs=…` (handed off;
+  `gitRoot` / `uploader` since hook `4.3.0` — the receiver runs the job only when the uploader lies inside that
+  root or under `~/.claude/plugins/`; older hooks log `queued: job=… elapsedMs=…`), `queued (fallback): lock
   busy`, `run-job start` / `run-job done|retryable|permanent|busy|dropped` (the background run), `stuck jobs taken
   over: <n>` (an in-process `Stop` uploaded jobs no uploader ran for 5 min), `aborted: server unreachable`.
 - **Claude Code itself:** run `/status` in Claude Code. Since Claude Code `2.1.327` it lists broken agent, skill,

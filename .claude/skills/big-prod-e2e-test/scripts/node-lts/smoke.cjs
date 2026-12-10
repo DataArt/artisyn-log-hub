@@ -121,6 +121,10 @@ function buildRepo(work, pluginSrc, kind, port) {
   writeJson(path.join(cfgDir, 'log-hub.local.json'), {
     apiKey: 'smoke-test-key',
     serverUrl: 'http://127.0.0.1:9',
+    // Hook >= 4.0 runs one shared receiver per OS user on the port in ~/.artisyn/otel/port.json;
+    // on a fresh home its first SessionStart takes `otelPortPin` (what the installer's --otel-port
+    // writes). Older hooks ignore the pin and use the per-project `otelReceiverPort`.
+    otelPortPin: Number(port),
     otelReceiverPort: Number(port),
   });
   fs.writeFileSync(path.join(cfgDir, '.gitignore'), 'log-hub.local.json\n', 'utf8');
@@ -269,9 +273,19 @@ function main() {
     // Let detached children (otel receiver, post-turn worker) start, log, and fail-open.
     sleepMs(5000);
 
+    // Probe the port the hook actually chose: the shared port.json (hook >= 4.0) wins over the pin.
+    let receiverPort = Number(args.port);
+    let portSource = 'arg';
+    try {
+      const pj = JSON.parse(fs.readFileSync(path.join(require('os').homedir(), '.artisyn', 'otel', 'port.json'), 'utf8'));
+      if (Number.isInteger(pj.port) && pj.port > 0 && pj.port < 65536) { receiverPort = pj.port; portSource = 'port.json'; }
+    } catch { /* no shared state: pre-4.0 per-project receiver */ }
+    if (portSource === 'port.json' && receiverPort !== Number(args.port)) {
+      result.notes.push(`shared port.json holds ${receiverPort}, not the pinned ${args.port}`);
+    }
     const receivers = findProcesses('otel-receiver.js');
-    const listening = canConnect(args.port);
-    result.receiver = { processes: receivers.length, listening, port: Number(args.port) };
+    const listening = canConnect(receiverPort);
+    result.receiver = { processes: receivers.length, listening, port: receiverPort, portSource };
 
     const workDir = path.join(repo, '.artisyn', 'ai_work_dir');
     const logFiles = listFiles(workDir).filter((f) => /\.log(\.\d+)?$/.test(f));
@@ -294,7 +308,7 @@ function main() {
     }
 
     const stepsOk = result.steps.every((s) => s.exit === 0 && s.errors.length === 0);
-    if (!listening) result.notes.push(`otel receiver not listening on ${args.port}`);
+    if (!listening) result.notes.push(`otel receiver not listening on ${receiverPort} (${portSource})`);
     if (result.telemetryFiles === 0) result.notes.push('no telemetry *.jsonl written');
     result.ok = stepsOk && fs.existsSync(hookLog) && result.hookLogErrors.length === 0 && listening && result.telemetryFiles > 0;
   } catch (err) {

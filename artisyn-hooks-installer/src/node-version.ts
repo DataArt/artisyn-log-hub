@@ -9,13 +9,13 @@
 
 /** Patched minimum per supported even line. */
 export const NODE_PATCHED_MINIMUMS: Readonly<Record<number, string>> = Object.freeze({
-  22: '22.23.5',
-  24: '24.22.3',
-  26: '26.13.1',
+  22: '22.24.0',
+  24: '24.24.0',
+  26: '26.15.0',
 });
 
 /** The security release the minimums come from. */
-export const NODE_ADVISORY = 'November 2026';
+export const NODE_ADVISORY = 'December 2026';
 
 /** Test-only env var that replaces `process.versions.node`. */
 export const NODE_VERSION_OVERRIDE_ENV = 'ARTISYN_NODE_VERSION_OVERRIDE';
@@ -75,7 +75,7 @@ export function classifyNodeVersion(v: string): NodeVersionClass {
   return { status: 'ok', line: major, target };
 }
 
-/** `22.23.5, 24.22.3 or 26.13.1` */
+/** `22.24.0, 24.24.0 or 26.15.0` */
 export function targetVersionsText(): string {
   const list = Object.keys(NODE_PATCHED_MINIMUMS)
     .map(Number)

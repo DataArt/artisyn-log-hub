@@ -17,6 +17,8 @@
 //   receiver.log         receiver
 //   claude-version.json  hook
 //   .bootstrap.lock      hook bootstrap  {pid, startedAt, version}
+//   receiver-replace.json hook (user-state-bootstrap.js, under .bootstrap.lock)
+//                        {lastAttemptAt, hookVersion, failures} — older-receiver replacement throttle
 //   bin/                 hook bootstrap  otel-receiver.js, version.json, otel-ensure-receiver.js
 //
 // The dir is resolved per call from `os.homedir()` — never cached — so a fake HOME/USERPROFILE (the
@@ -37,6 +39,7 @@ export const STATE_FILE_NAMES = {
   receiverLog: 'receiver.log',
   claudeVersion: 'claude-version.json',
   bootstrapLock: '.bootstrap.lock',
+  receiverReplace: 'receiver-replace.json',
   binDir: 'bin',
 } as const;
 

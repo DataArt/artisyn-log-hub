@@ -14,6 +14,7 @@
 // The SQL below is written from the documented rules, not copied from otel-facts-read.sql.ts:
 // one sub-query per metric over the scoped roots' non-zero buckets of the window.
 import { WORLD_V1_S01_PLAN } from '../fixtures/world-v1.sql';
+import { isoSql } from './oracle-sql';
 import type {
   CallCase,
   ContractCase,
@@ -330,6 +331,8 @@ function s01Status() {
       // Every s01 call and span carries the chunk bit (2).
       unconfirmedCalls: 0,
       unconfirmedSpans: 0,
+      // 2026-12-10 otel-loss-waf-heal (FR-7): the OTEL cost of the unconfirmed calls (none).
+      unconfirmedCostUsdMicros: '0',
       lastRealtimeAt: '2026-01-10T10:06:05.000Z',
       lastChunkAt: '2026-01-10T10:10:00.000Z',
       // rt_last_at - chunk_last_at < 0, far below OTEL_CHUNK_DELAY_MS.
@@ -1312,6 +1315,173 @@ const sessionRows: ContractCase[] = [
   },
 ];
 
+// -------------------------------------------------------------------------------------------
+// Session OTEL coverage (2026-12-10 otel-loss-waf-heal, FR-5)
+
+const SESSION_COVERAGE =
+  'GET /api/v1/repositories/:repoId/sessions/:sessionId/otel-coverage' as const;
+
+/**
+ * The coverage facts of root `$1` (a `sessions.id`) from the documented rules: the call facts of
+ * the root's and its children's `session_request_ids`, each priced at its own session's model as
+ * of the root's first log date (USD per million tokens; web search per request), rounded to
+ * micros; a call is confirmed with an `otel_calls` row with the chunk bit (2), seen with any row;
+ * the OTEL start is the root's earliest `otel_calls.event_time`; failed chunks are the owner's
+ * `otel_failed_chunks` records of the tree's session ids. World: s01's two calls carry facts;
+ * `req_s01_1` (10:05) is confirmed, `req_s01_2` (10:30, 1.00 USD at world-model-a's 2026 rates)
+ * has no OTEL row and is after the start (10:05).
+ */
+const COVERAGE_SQL = `
+  WITH tree AS (
+    SELECT id, session_id FROM sessions WHERE id = $1
+    UNION
+    SELECT c.id, c.session_id FROM sessions c
+     WHERE NOT c.deleted
+       AND c.parent_session_id = (SELECT session_id FROM sessions WHERE id = $1)
+  ),
+  calls AS (
+    SELECT r.request_id, r.call_at,
+           round((r.input_tokens * p.price_in + r.output_tokens * p.price_out
+                  + r.cache_read_tokens * p.price_cache_r
+                  + r.cache_write_5m_tokens * p.price_cache_w_5m
+                  + r.cache_write_1h_tokens * p.price_cache_w_1h)
+                 + r.web_search_requests * p.price_web_search * 1000000)::bigint AS cost,
+           EXISTS (SELECT 1 FROM otel_calls o WHERE o.session_id = $1
+                     AND o.request_id = r.request_id AND (o.source_mask & 2) <> 0) AS confirmed,
+           EXISTS (SELECT 1 FROM otel_calls o WHERE o.session_id = $1
+                     AND o.request_id = r.request_id) AS seen
+      FROM session_request_ids r
+      JOIN tree t ON t.id = r.session_id
+      JOIN session_stats ss ON ss.session_id = r.session_id
+      LEFT JOIN LATERAL (
+        SELECT * FROM model_pricing mp
+         WHERE mp.model_id = ss.model
+           AND mp.effective_from <= (SELECT min(l.start_time)::date FROM logs l WHERE l.session_id = $1)
+         ORDER BY mp.effective_from DESC LIMIT 1) p ON true
+  ),
+  start AS (SELECT min(event_time) AS t FROM otel_calls WHERE session_id = $1),
+  failed AS (
+    SELECT count(*) AS n FROM otel_failed_chunks f
+     WHERE f.session_id IN (SELECT session_id FROM tree)
+       AND f.user_id = (SELECT l.user_id FROM logs l WHERE l.session_id = $1
+                          AND l.log_type = 'artisyn' LIMIT 1)
+  ),
+  sorted AS (
+    SELECT c.*, (NOT c.seen AND ((SELECT t FROM start) IS NULL OR c.call_at < (SELECT t FROM start)))
+             AS before
+      FROM calls c
+  ),
+  agg AS (
+    SELECT count(*) FILTER (WHERE before) AS b_calls,
+           coalesce(sum(cost) FILTER (WHERE before), 0) AS b_cost,
+           count(*) FILTER (WHERE NOT confirmed AND NOT before) AS a_calls,
+           coalesce(sum(cost) FILTER (WHERE NOT confirmed AND NOT before), 0) AS a_cost,
+           count(*) FILTER (WHERE seen AND NOT confirmed) AS u_calls,
+           coalesce(sum(cost) FILTER (WHERE seen AND NOT confirmed), 0) AS u_cost,
+           min(call_at) AS first_call
+      FROM sorted
+  )
+  SELECT (SELECT t FROM start) AS otel_start, agg.first_call,
+         jsonb_build_object(
+           'beforeOtelStart', jsonb_build_object('calls', agg.b_calls, 'costUsdMicros', agg.b_cost::text),
+           'afterOtelStart', jsonb_build_object('calls', agg.a_calls, 'costUsdMicros', agg.a_cost::text)
+         ) AS missing,
+         CASE WHEN agg.b_calls > 0 AND (SELECT n FROM failed) = 0 AND (SELECT t FROM start) IS NOT NULL
+              THEN jsonb_build_object('otelStartAt', ${isoSql('(SELECT t FROM start)')},
+                                      'firstCallAt', ${isoSql('agg.first_call')})
+         END AS late,
+         jsonb_build_object('calls', agg.u_calls, 'costUsdMicros', agg.u_cost::text) AS unconfirmed,
+         (SELECT n FROM failed) AS failed
+    FROM agg`;
+
+const COVERAGE_READ: ReadSpec = {
+  sql: COVERAGE_SQL,
+  args: ['@s01.id'],
+  shape: 'object',
+  path: 'facts',
+  fields: {
+    otelStartAt: { col: 'otel_start', as: 'iso?' },
+    firstTranscriptCallAt: { col: 'first_call', as: 'iso' },
+    transcriptCallsMissingFromOtel: { col: 'missing', as: 'json' },
+    otelStartedLate: { col: 'late', as: 'json' },
+    unconfirmedRealtimeCalls: { col: 'unconfirmed', as: 'json' },
+    failedOtelChunks: { col: 'failed', as: 'number' },
+  },
+  strict: true,
+};
+
+const coverageRows: ContractCase[] = [
+  {
+    // Shape fixture: one confirmed call, one transcript call OTEL never saw after the start.
+    id: 'F25-session-coverage',
+    route: SESSION_COVERAGE,
+    actor: 'owner',
+    params: S01,
+    expect: {
+      status: 200,
+      bodyMatches: {
+        facts: {
+          otelStartAt: '2026-01-10T10:05:00.000Z',
+          firstTranscriptCallAt: '2026-01-10T10:05:00.000Z',
+          transcriptCallsMissingFromOtel: {
+            beforeOtelStart: { calls: 0, costUsdMicros: '0' },
+            afterOtelStart: { calls: 1, costUsdMicros: '1000000' },
+          },
+          otelStartedLate: null,
+          unconfirmedRealtimeCalls: { calls: 0, costUsdMicros: '0' },
+          failedOtelChunks: 0,
+        },
+      },
+    },
+    read: COVERAGE_READ,
+  },
+  {
+    // A member of transparent T1 sees the owner's s01 in the team view: the same facts.
+    id: 'F25-session-coverage-team-member',
+    route: SESSION_COVERAGE,
+    actor: 'member',
+    params: S01,
+    query: { teamId: '@T1.id' },
+    expect: { status: 200 },
+    read: COVERAGE_READ,
+  },
+  {
+    // The manager of restricted T2 is a co-owner of the acknowledged owner's sessions.
+    id: 'F25-session-coverage-team-manager',
+    route: SESSION_COVERAGE,
+    actor: 'manager',
+    params: S01,
+    query: { teamId: '@T2.id' },
+    expect: { status: 200 },
+    read: COVERAGE_READ,
+  },
+  {
+    // The member's s06 is outside the owner's personal R1 scope: 404 (not the OTEL tab's empty
+    // answer — without facts there is nothing to render).
+    id: 'F25-session-coverage-out-of-scope',
+    route: SESSION_COVERAGE,
+    actor: 'owner',
+    params: { repoId: '@R1.id', sessionId: '@s06.sessionId' },
+    expect: { status: 404 },
+  },
+  {
+    id: 'F25-session-coverage-foreign-repo',
+    route: SESSION_COVERAGE,
+    actor: 'outsider',
+    params: S01,
+    expect: { status: 404 },
+  },
+  {
+    // s02's request id has no call time (written before migration 0110): no facts.
+    id: 'F25-session-coverage-no-call-facts',
+    route: SESSION_COVERAGE,
+    actor: 'owner',
+    params: { repoId: '@R1.id', sessionId: '@s02.sessionId' },
+    expect: { status: 200, bodyMatches: { facts: null } },
+    noDb: true,
+  },
+];
+
 const TEAM_FACTS = 'GET /api/v1/teams/:teamId/otel/facts' as const;
 
 const teamRows: ContractCase[] = [
@@ -1949,6 +2119,7 @@ export const f25Otel: ContractFamily = {
     ...realtimeRows,
     ...repoRows,
     ...sessionRows,
+    ...coverageRows,
     ...teamRows,
     ...attributionRows,
     ...planRows,

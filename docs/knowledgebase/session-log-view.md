@@ -5,7 +5,7 @@ description: "Session log view (Logs tab): the /logs payload contract (agent- pr
 tags:
   - client
   - logs
-generated: { by: "claude-code", at: "2026-11-23T00:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-10T23:50:00+04:00" }
 ---
 
 # Session Log View
@@ -780,7 +780,15 @@ Each qualifying user event renders:
 - Rules section (omitted if empty): rule name + estimated tokens
 - Tools section (omitted if empty): tool call rows (`StatusBadge`: status and permission badges); the preview cell (`tool-call-row-preview`) leads with `input.description` when it is a non-empty string, then the remaining input as muted `key=value` text; clicking opens `ToolCallDetailModal`
 - Files section (omitted if empty): grouped by category (`'code'` first, then others); Glob entries append `(N)` — the raw `globMatchCount`, no unit word; a failed / rejected call shows a red ✗ / amber ⊘ before the path (`title` = `error`) plus its permission badges; a row with a call (`toolUseId` found in `allToolCalls`) is clickable and opens `ToolCallDetailModal`
-- Images section (omitted if empty)
+- Images section (omitted if empty): one `ImageRow` per `image` block inside a `tool_result`
+  (`extractImagesInTurn` in `log-parser.ts`; pasted images are not counted). Size, width and height
+  come from `readBinaryInfo` of `@loghub/binary-stub`: the stub fields (`bytes` / `width` /
+  `height`) that the hook (4.2.0+) or the server ingest wrote in place of the base64 payload, else
+  — for a body stored before stubbing — decoded from the base64 `data`, so a stubbed and an
+  unstripped copy of the same image show the same row. PNG and JPEG get `W×H` and `~N tok`
+  (`estimateImageInputTokens`, [llm-call-math.md](llm-call-math.md) §4); other formats show the size
+  only. Stub shape: [log-schema/user-message-types.md](log-schema/user-message-types.md) §4,
+  algorithm [transcript-binary-stub.md](algorithms/transcript-binary-stub.md)
 - Agent activations section (omitted if empty): `<AgentActivationItem>` per activation; Agent calls with neither an activation nor a sub-agent node (e.g. "Concurrent subagent limit reached", a background fork) are listed under the Agents header as compact clickable rows (`Agent` badge, description, `StatusBadge`)
 - Sub-agents section (omitted if empty): `<SubAgentNode depth={0}>` per root agent
 - Workflows section (omitted if `turn.workflows` is empty): purple left-border section; `<WorkflowNode>` per run; turn header also shows `⚡ N workflow(s) · duration` badge in purple when present

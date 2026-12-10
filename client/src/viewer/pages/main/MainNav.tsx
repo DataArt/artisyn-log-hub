@@ -1,6 +1,6 @@
 ﻿import { Suspense, useState } from 'react';
 import { lazyWithRetry } from '../../lib/lazy-retry';
-import { HelpCircle, House, LayoutGrid, Loader2 } from 'lucide-react';
+import { House, LayoutGrid, Loader2 } from 'lucide-react';
 import { logout } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { useAuthConfig } from '../../hooks/useAuthConfig';
@@ -103,8 +103,15 @@ export function MainNav() {
           setHelpLoaded(true);
         }}
         aria-label="Help"
+        className="group"
       >
-        <HelpCircle className="size-4" />
+        <span
+          aria-hidden="true"
+          data-testid="nav-help-icon"
+          className="flex size-4 items-center justify-center rounded-full bg-blue-600 text-[11px] font-bold leading-none text-white group-hover:bg-blue-700 group-focus-visible:bg-blue-700 dark:bg-blue-500 dark:group-hover:bg-blue-600 dark:group-focus-visible:bg-blue-600"
+        >
+          ?
+        </span>
       </Button>
       <NotificationBell />
       {isNoAuthMode ? (

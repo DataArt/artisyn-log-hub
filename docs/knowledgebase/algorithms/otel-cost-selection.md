@@ -31,10 +31,12 @@ cost tooltip flags a mismatch between the calculated cost and telemetry.
 
 - Implementation: `server/src/logs/otel-cost.sql.ts` — `resolveSessionTotalCost`,
   `unpricedModelList`, `otelComputedDiscrepancy` (`OTEL_DISCREPANCY_THRESHOLD = 0.33`),
-  `costMismatch` (`COST_MISMATCH_TOLERANCE_USD = 0.5`, `COST_MISMATCH_TOLERANCE_RATIO = 0.01`),
   `selectSubagentCost` (rule 5, with `OTEL_SUBAGENT_COST_FIX_VERSION = '2.1.307'`,
   `ccVersionBeforeSql`, `subagentOtelCostSql`), `selectBudgetTreeCostMicros` (rule 6, budgets
   only; called by the budget spend read in `server/src/logs/budgets/`, no SQL twin).
+- `costMismatch` (`COST_MISMATCH_TOLERANCE_USD = 0.5`, `COST_MISMATCH_TOLERANCE_RATIO = 0.01`)
+  lives in `packages/pricing/src/mismatch.ts` (`@loghub/pricing`), shared by the server and the
+  client — one function, not a twin.
   The parts come from SQL in `server/src/logs/session-tree-cost.sql.ts` (`treeCostCtes`,
   `readTreeCost`), which every cost surface uses.
 - Twins: `selectSubagentCost` is the TypeScript twin of the rule-5 SQL in `treeCostCtes`
@@ -184,7 +186,11 @@ Rows (47): [`docs/algorithm-examples/otel-cost-selection.json`](../../algorithm-
   price" hint naming `costBreakdown.unpricedModels` when it is `null` for an unpriced model, and
   the warning icon (`hasCostDiscrepancy`) whose hint names both numbers.
 - Cost tooltip: the mismatch line (`costBreakdown.mismatch`), and the mismatch marker in the
-  sessions list.
+  sessions list. When it is shown and calculated > telemetry, the hint adds the session's OTEL
+  coverage reasons (`GET …/sessions/:sessionId/otel-coverage`, [otel-coverage.md](otel-coverage.md));
+  their missing cost is priced per call with the same tier rule as `costBreakdown`, and rule 4
+  over `telemetry + missing cost` vs `calculated` decides whether the missing calls explain the
+  difference.
 - Repository -> Sessions list cost column, the analytics timeline, the executive summary (an
   unpriced session is excluded from the sums and disclosed), the attribution breakdown (an
   unpriced session adds nothing), the turn-end advisor and the delete-time audit row — all

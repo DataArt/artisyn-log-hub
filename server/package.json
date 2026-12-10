@@ -28,6 +28,7 @@
   "dependencies": {
     "@azure/msal-node": "^7.1.0",
     "@loghub/bash-view": "file:../packages/bash-view",
+    "@loghub/binary-stub": "file:../packages/binary-stub",
     "@loghub/pricing": "file:../packages/pricing",
     "@loghub/tool-monitor": "file:../packages/tool-monitor",
     "@nestjs/common": "^11.2.10",

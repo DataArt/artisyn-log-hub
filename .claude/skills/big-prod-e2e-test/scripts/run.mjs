@@ -27,7 +27,7 @@ import {
 import { assertDown, buildImage, down, downCommand, killOtelReceivers, saveAppLogs, up, waitReady } from './lib/stand.mjs';
 import { createRepos, findClaudeMd, listFiles, mapFixturePath, seedLegacyLogHub } from './lib/repos.mjs';
 import {
-  acceptConsent, assertRole, getOneLiner, launch, newUserContext, redactOneLiner, signup,
+  acceptConsent, assertRole, getOneLiner, launch, login, newUserContext, redactOneLiner, signup,
 } from './lib/browser.mjs';
 import { checkLocalConfig, installHook } from './lib/hooks.mjs';
 import { buildPrevInstaller, installPrevHook } from './lib/legacy.mjs';
@@ -52,7 +52,7 @@ const AC_PHASES = Object.freeze({
   'FR-5': ['P2', 'P4'],
   'FR-6': ['P3'],
   'FR-7': ['P4', 'P5', 'P10'],
-  'FR-7a': ['P6'],
+  'FR-7a': ['P6', 'P9c'],
   'FR-8': ['P8'],
   'FR-9': ['P9'],
   'FR-9b': ['P10'],
@@ -173,7 +173,7 @@ async function phase(id, step, fn) {
   ctx.phasesRun.add(id);
   try {
     const detail = await fn();
-    if (step && !id.match(/^P(8|9|9b|10|11)$/)) recordInfra(ctx.report, step, 'pass', null, detail ?? null);
+    if (step && !id.match(/^P(8|9|9b|9c|10|11)$/)) recordInfra(ctx.report, step, 'pass', null, detail ?? null);
     log(step, `${id} done in ${Math.round((Date.now() - started) / 1000)}s${detail ? ` — ${detail}` : ''}`);
   } finally {
     saveReport();
@@ -526,7 +526,8 @@ function legacyHookReady() {
 
 // ---- P6 teams ---------------------------------------------------------------------------------------
 
-async function checkTeamsApi() {
+/** FR-7a through the API as each owner; `checkRepos` adds the linked-repo set (only after P9c). */
+async function checkTeamsApi({ checkRepos = true } = {}) {
   const problems = [];
   for (const [name, def] of Object.entries(TEAMS)) {
     const owner = USERS[def.owner];
@@ -560,6 +561,7 @@ async function checkTeamsApi() {
         if (!mm.disclosureAcknowledgedAt) problems.push(`${name}: ${manager.email} has no disclosureAcknowledgedAt`);
       }
     }
+    if (!checkRepos) continue;
     const repos = await api.getJson(`/api/v1/teams/${team.id}/repositories`);
     const urls = (Array.isArray(repos) ? repos.map((r) => r.repoUrl) : []).sort();
     const want = def.repos.map((r) => STORED_URL(r)).sort();
@@ -597,16 +599,13 @@ async function p6Teams() {
       if (res.status !== 200) throw new Error(`${name}: making ${def.manager} a manager returned HTTP ${res.status} ${res.text.slice(0, 200)}`);
       log(step, `${name}: ${def.manager} accepted and is a manager`);
     }
-    await openTeam(ownerPage, teamId, name);
-    for (const repo of def.repos) {
-      await linkRepo(ownerPage, REMOTE_URL(repo));
-      log(step, `${name}: linked ${repo}`);
-    }
-    ctx.state.teams[name] = { id: teamId, owner: def.owner, member: def.member, manager: def.manager ?? null, accessMode: def.accessMode, repos: [...def.repos] };
+    // Repos are linked in P9c, after ingestion: the server refuses a URL no team member has
+    // uploaded sessions for (FR-3), and the first upload happens in P8.
+    ctx.state.teams[name] = { id: teamId, owner: def.owner, member: def.member, manager: def.manager ?? null, accessMode: def.accessMode, repos: [] };
     saveState();
   }
-  const problems = await checkTeamsApi();
-  ac('FR-7a', 'P6', problems.length === 0, problems.length ? problems.join('; ') : 'both teams have the expected mode, member, manager and repos');
+  const problems = await checkTeamsApi({ checkRepos: false });
+  ac('FR-7a', 'P6', problems.length === 0, problems.length ? problems.join('; ') : 'both teams have the expected mode, member and manager');
   // The onboarding/team contexts are no longer needed; visibility opens fresh ones.
   for (const { context } of Object.values(ctx.pages)) await context.close().catch(() => {});
   ctx.pages = {};
@@ -879,6 +878,83 @@ async function p9bFileCategories() {
   log(step, `FC: ${out.case.status} — ${out.case.detail}`);
 }
 
+// ---- P9c team repos ---------------------------------------------------------------------------------
+
+const TEAM_REPO_WAIT_MS = 3 * 60 * 1000;
+
+/** Polls `probe()` every 2 s until truthy; returns its value or null after `timeoutMs`. */
+async function pollFor(probe, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const v = await probe().catch(() => null);
+    if (v) return v;
+    if (Date.now() >= deadline) return null;
+    await sleep(2000);
+  }
+}
+
+/**
+ * Links each team's repos through the owner's UI. Runs after P8/P9: the server only links a URL a
+ * current member has uploaded sessions for (FR-3), so each repo first waits for its uploader's
+ * `repositories` row. A repo that cannot be linked fails FR-7a and the run goes on, so P10 still
+ * evaluates every row (an unlinked repo shows up as a failed team row there).
+ */
+async function p9cTeamRepos() {
+  const step = 'team-repos';
+  if (!ctx.browser) ctx.browser = await launch();
+  const problems = [];
+  for (const [name, def] of Object.entries(TEAMS)) {
+    const team = ctx.state.teams[name];
+    if (!team?.id) {
+      problems.push(`${name}: no team id in run state (P6)`);
+      continue;
+    }
+    const { context, page } = await newUserContext(ctx.browser);
+    try {
+      await login(page, USERS[def.owner]);
+      await acceptConsent(page);
+      await openTeam(page, team.id, name);
+      for (const repo of def.repos) {
+        const uploader = USERS[REPOS[repo]];
+        const api = createApiClient(STAND_URL);
+        await api.login(uploader.email, uploader.password);
+        const found = await pollFor(() => api.findRepoByUrl(STORED_URL(repo)), TEAM_REPO_WAIT_MS);
+        if (!found) {
+          problems.push(`${name}: ${repo} not linked — ${uploader.email} has no repository row for it (no session uploaded)`);
+          continue;
+        }
+        try {
+          await linkRepo(page, REMOTE_URL(repo));
+          team.repos.push(repo);
+          log(step, `${name}: linked ${repo}`);
+        } catch (err) {
+          problems.push(`${name}: ${err.message}`);
+        }
+      }
+    } catch (err) {
+      problems.push(`${name}: ${err.message}`);
+    } finally {
+      await context.close().catch(() => {});
+      saveState();
+    }
+    // A new link queues the team's stats recompute; wait for it so P10 reads settled team views.
+    const ownerApi = createApiClient(STAND_URL);
+    await ownerApi.login(USERS[def.owner].email, USERS[def.owner].password);
+    const settled = await pollFor(async () => {
+      const rows = await ownerApi.getJson(`/api/v1/teams/${team.id}/repositories`);
+      return Array.isArray(rows) && rows.every((r) => !r.recomputePending);
+    }, TEAM_REPO_WAIT_MS);
+    if (!settled) log(step, `${name}: warning — team recompute still pending after ${TEAM_REPO_WAIT_MS / 1000}s`);
+  }
+  try {
+    problems.push(...(await checkTeamsApi()));
+  } catch (err) {
+    problems.push(`teams API check crashed: ${err.message}`);
+  }
+  ac('FR-7a', 'P9c', problems.length === 0, problems.length ? problems.join('; ') : 'every team has its expected repos linked');
+  if (problems.length) log(step, `FR-7a: ${problems.join('; ')}`);
+}
+
 // ---- P10 visibility ---------------------------------------------------------------------------------
 
 async function p10Visibility() {
@@ -1064,6 +1140,7 @@ async function main() {
       await phase('P8', 'sessions', p8Sessions);
       await phase('P9', 'verify', p9Verify);
       await phase('P9b', 'file-categories', p9bFileCategories);
+      await phase('P9c', 'team-repos', p9cTeamRepos);
       await phase('P10', 'visibility', p10Visibility);
       await phase('P11', 'final', p11Final);
     }

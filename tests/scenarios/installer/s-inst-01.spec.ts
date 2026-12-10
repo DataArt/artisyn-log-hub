@@ -59,6 +59,12 @@
 // reuses that port and keeps both repos.json entries. Step 8b removes `bin/version.json` first,
 // because the bootstrap never rewrites a complete `bin/` of the same version.
 //
+// Hook 4.1.0 (2026-12-10 receiver registry without the API key): step 6i checks the two `Read`
+// deny rules the install's bootstrap writes into `.claude/settings.local.json` (once across
+// reinstalls, none in `settings.json`, user rules and allows kept in place); step 6j that an
+// install stops an older shared receiver (the frozen 4.0.0) and verifies the installed one, and
+// leaves a same-version receiver running.
+//
 // Replaces:
 //   - artisyn-hooks-installer/src/__tests__/install.test.ts — `happy path`, `guardrail defaults`,
 //     `settings.json merge`, early `exits 1` (4), `CLI flags` summary messages (8),
@@ -84,15 +90,19 @@ import {
   repoKeyOf,
   runNodeScript,
   runPluginEvent,
+  sharedHello,
   startFakeLogHub,
   startReceiver,
+  startSharedReceiver,
   stopReceiver,
   tempDirs,
+  waitForExit,
   waitForPort,
   writeFakeClaude,
   type FakeLogHub,
 } from '../helpers/hook-process';
 import {
+  denyRulesOf,
   fakeClaudeCalls,
   patchedPluginArchive,
   readJson,
@@ -462,6 +472,64 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
       expect(readJson(path.join(later, '.artisyn', 'config', 'log-hub.local.json')).otelReceiverPort).toBe(otherPort);
     });
 
+    await test.step('6i, FR-6 (hook 4.1.0). .claude/settings.local.json holds the two Read deny rules once — the registry and this repo’s log-hub.local.json — after the install and the reinstalls of 5 and 6g; settings.json got none; rules and allows the user adds to the local file survive a reinstall in place, ours appended once after them', async () => {
+      const rules = denyRulesOf(repo);
+      const local = readJson<Record<string, unknown>>(localSettingsFile);
+      expect(local.permissions, 'once, after three installs').toEqual({ deny: rules });
+      expect(JSON.stringify(readJson(settingsFile).permissions), 'the tracked settings.json keeps exactly the user’s permissions').toBe(JSON.stringify(USER_SETTINGS.permissions));
+      const userPermissions = { allow: ['Bash(ls:*)'], deny: ['Bash(rm:*)', 'Read(./secrets/**)'] };
+      fs.writeFileSync(localSettingsFile, `${JSON.stringify({ ...local, permissions: userPermissions }, null, 2)}\n`);
+      const res = await runInstaller(cli, repo, ['install'], { home, fakeClaudeDir: fakeClaude.dir });
+      expect(res.code, res.output).toBe(0);
+      expect(readJson<Record<string, unknown>>(localSettingsFile).permissions).toEqual({ allow: userPermissions.allow, deny: [...userPermissions.deny, ...rules] });
+      const again = await runInstaller(cli, repo, ['install'], { home, fakeClaudeDir: fakeClaude.dir });
+      expect(again.code, again.output).toBe(0);
+      expect(readJson<Record<string, unknown>>(localSettingsFile).permissions, 'a reinstall adds nothing').toEqual({ allow: userPermissions.allow, deny: [...userPermissions.deny, ...rules] });
+    });
+
+    await test.step('6j, FR-8 (hook 4.1.0). the frozen 4.0.0 receiver runs on the shared port: install stops it (authenticated) and says so, and the post-install verify starts the installed version; a reinstall leaves that same-version receiver running', async () => {
+      await stopSharedReceiver(home);
+      const legacyTool = dirs.make('legacy-400');
+      fs.cpSync(path.join(REPO_ROOT, 'tests', 'fixtures', 'legacy-hooks', '4.0.0'), legacyTool, { recursive: true });
+      const stateDir = path.join(home, '.artisyn', 'otel');
+      const auth = { token: fs.readFileSync(stateFile(home, 'token'), 'utf8'), home };
+      const legacy = await startSharedReceiver(legacyTool, { home, stateDir, port: sharedPortOf(home) });
+      const shared = legacy.port;
+      const versionOnPort = async (): Promise<unknown> => {
+        try {
+          const hello = await sharedHello(shared, auth);
+          return hello.proofValid ? hello.res.json?.receiverVersion : null;
+        } catch {
+          return null;
+        }
+      };
+      try {
+        expect(await versionOnPort()).toBe('4.0.0');
+        const res = await runInstaller(cli, repo, ['install'], { home, fakeClaudeDir: fakeClaude.dir });
+        expect(res.code, res.output).toBe(0);
+        expect(res.stdout).toContain(`✓ Stopped the older shared OTEL receiver 4.0.0 on 127.0.0.1:${shared}`);
+        expect(await waitForExit(legacy, 15_000), 'the 4.0.0 receiver exited').toBe(0);
+        expect(fs.readFileSync(path.join(stateDir, 'receiver.log'), 'utf8'), 'an authenticated shutdown').not.toMatch(/auth-reject route=\/artisyn\/shutdown/);
+        const installed = readJson<{ version: string }>(path.join(plugin, 'scripts', 'version.json')).version;
+        // The verify spawns the installed bin/ copy (and kills it after the check).
+        expect(res.stdout).toContain(`✓ OTEL receiver verified on 127.0.0.1:${shared} (shared, receiver ${installed})`);
+
+        const current = await startSharedReceiver(path.join(plugin, 'scripts'), { home, stateDir, port: shared });
+        try {
+          expect(await versionOnPort()).toBe(installed);
+          const again = await runInstaller(cli, repo, ['install'], { home, fakeClaudeDir: fakeClaude.dir });
+          expect(again.code, again.output).toBe(0);
+          expect(again.stdout, 'a same-version receiver is never stopped').not.toContain('Stopped the older shared OTEL receiver');
+          expect(current.exitCode(), 'still running').toBeUndefined();
+          expect(await versionOnPort()).toBe(installed);
+        } finally {
+          await stopReceiver(current);
+        }
+      } finally {
+        await stopReceiver(legacy);
+      }
+    });
+
     // 6b and 6c re-run install in this repo, so they come after step 7's call count. 6c puts the
     // original port back, which 8b relies on.
     const portFile = stateFile(home, 'port.json');
@@ -549,7 +617,7 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
       }
     });
 
-    await test.step('10c. FR-19 (hook 3.5.0): a session that cd-ed into a nested repository with its own .artisyn/config still uploads with the installed root’s config — the nested serverUrl and key are never used', async () => {
+    await test.step('10c. FR-19 (hook 3.5.0): a session that cd-ed into a nested repository with its own .artisyn/config still uploads with the installed root’s config — the nested serverUrl and key are never used; since hook 4.3.0 (session anchor) a nested checkout counts as moved: the session is anchored at the outer launch repo, its prompt_start names the outer repo, hook.log has one move line and the nested repo gets no work dir', async () => {
       const nested = path.join(repo, 'vendor', 'nested');
       fs.mkdirSync(path.join(nested, '.artisyn', 'config'), { recursive: true });
       expect(spawnSync('git', ['init', '-q'], { cwd: nested }).status).toBe(0);
@@ -575,6 +643,37 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
         const heartbeat = path.join(home, '.artisyn', 'upload', 'heartbeat.json');
         if (fs.existsSync(heartbeat)) await stopSharedReceiver(home);
       }
+
+      // Hook 4.3.0: the prompt of the moved session writes the outer launch repo's git block into
+      // the outer repo's telemetry (what the next Stop uploads), never the nested repo's.
+      const prompt = pluginHookCommands(plugin, 'UserPromptSubmit').find((c) => c.args[0]?.endsWith('telemetry-hook.js'))!;
+      const promptRun = await runNodeScript(prompt.args[0], nested, JSON.stringify({ session_id: 's2', cwd: nested, hook_event_name: 'UserPromptSubmit', prompt: 'nested' }), {
+        home,
+        env: { CLAUDE_PLUGIN_ROOT: plugin, CLAUDE_PROJECT_DIR: repo },
+      });
+      expect(promptRun.code, promptRun.stderr).toBe(0);
+      // Its shared-mode re-arm may have started the shared receiver: stop it, so the later steps
+      // find the shared port free again.
+      const promptHeartbeat = path.join(home, '.artisyn', 'upload', 'heartbeat.json');
+      if (readHookLog(repo, 'telemetry-hook.js').some((l) => l.includes('[s2]') && l.includes('re-armed') && l.includes('status=ok'))) {
+        await expect.poll(() => fs.existsSync(promptHeartbeat), { timeout: 15_000 }).toBe(true);
+      }
+      if (fs.existsSync(promptHeartbeat)) await stopSharedReceiver(home);
+      const promptStart = fs
+        .readFileSync(path.join(telemetry, 's2.jsonl'), 'utf8')
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((l): unknown => JSON.parse(l))
+        .find((e) => typeof e === 'object' && e !== null && 'event' in e && e.event === 'prompt_start' && 'git' in e && e.git !== null);
+      const git = typeof promptStart === 'object' && promptStart !== null && 'git' in promptStart ? promptStart.git : null;
+      if (typeof git !== 'object' || git === null || !('root' in git) || !('repo' in git)) throw new Error(`s2: no prompt_start git block: ${JSON.stringify(promptStart)}`);
+      expect(git.repo, 'the outer repo’s remote').toBe(REMOTE);
+      expect(normalizePath(String(git.root)), 'the outer repo’s root').toBe(normalizePath(repo));
+      const moved = readHookLog(repo).filter((l) => l.includes('[s2]') && l.includes('session moved out of launch repo'));
+      expect(moved, readHookLog(repo).join('\n')).toHaveLength(1);
+      expect(moved[0]).toContain(`CLAUDE_PROJECT_DIR=${repo}`);
+      expect(normalizePath(/cwdGitRoot=(.+?) CLAUDE_PROJECT_DIR=/.exec(moved[0])?.[1] ?? ''), 'the nested checkout is named as the cwd git root').toBe(normalizePath(nested));
+      expect(fs.readdirSync(path.join(nested, '.artisyn')), 'the nested repo keeps only its config, no work dir').toEqual(['config']);
     });
 
     await test.step('10b, AC-7. a session with traces: the installed receiver writes the spans of a /v1/traces request to chunk files, and the installed hook’s --otel-sweep uploads them as claude-otel', async () => {
@@ -876,7 +975,7 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
         const second = repoFor('second');
         const secondRes = await installIn(second, { ARTISYN_NODE_VERSION_OVERRIDE: '22.23.4' });
         expect(secondRes.code, secondRes.output).toBe(0);
-        expect(secondRes.stderr).toContain('Warning: Log Hub: Node.js 22.23.4 misses the November 2026 security fixes — upgrade to Node.js 22.23.5, 24.22.3 or 26.13.1 or newer. Log Hub hooks keep working.');
+        expect(secondRes.stderr).toContain('Warning: Log Hub: Node.js 22.23.4 misses the December 2026 security fixes — upgrade to Node.js 22.24.0, 24.24.0 or 26.15.0 or newer. Log Hub hooks keep working.');
         expect(secondRes.stdout, 'the install still completes').toContain('Hooks are fully configured and ready to use.');
         expect(fs.readFileSync(qUserFile).equals(userAfterFirst), 'the second install changes nothing in ~/.claude/settings.json').toBe(true);
 

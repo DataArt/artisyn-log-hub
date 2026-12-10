@@ -24,6 +24,7 @@ const path = require('path');
 
 const { getGitContext } = require('./git-context');
 const { hookLog } = require('./hook-log');
+const { resolveSessionCwd, logSessionMove } = require('./hook-guards');
 const { spawnDetachedHidden } = require('./spawn-hidden');
 
 const HOOK_FILE = 'post-turn-analysis-hook.js';
@@ -45,25 +46,38 @@ const HOOK_SERVICE_ENV_VAR = 'ARTISYN_HOOK_SERVICE';
 
 function main() {
   let input = {};
+  let stdinError = null;
   if (!process.stdin.isTTY) {
     try {
       const raw = fs.readFileSync(process.stdin.fd, 'utf8');
       input = raw.trim() ? JSON.parse(raw) : {};
     } catch (err) {
-      hookLog(HOOK_FILE, null, 'warn', `exit: stdin unreadable or not JSON: ${err.message}`, null);
-      process.exit(0);
+      input = {};
+      stdinError = err;
     }
+  }
+  if (!input || typeof input !== 'object') input = {};
+
+  // Session anchor (hook 4.3.0): resolved before anything is logged; a launch outside any git
+  // checkout is a silent no-op (FR-6). The worker gets the anchored cwd as `--cwd`.
+  const anchor = resolveSessionCwd(input.cwd || null);
+  if (anchor.noLaunchRepo) process.exit(0);
+  const cwd = anchor.cwd;
+
+  if (stdinError) {
+    hookLog(HOOK_FILE, null, 'warn', `exit: stdin unreadable or not JSON: ${stdinError.message}`, cwd);
+    process.exit(0);
   }
 
   const hookEvent = input.hook_event_name;
   if (hookEvent !== 'Stop') {
     hookLog(HOOK_FILE, input.session_id || null, 'result',
-      `exit: hook_event_name=${hookEvent || '<none>'} is not Stop`, input.cwd || null);
+      `exit: hook_event_name=${hookEvent || '<none>'} is not Stop`, cwd);
     process.exit(0);
   }
 
-  const cwd = input.cwd || null;
   const sessionId = input.session_id || null;
+  logSessionMove(anchor, HOOK_FILE, sessionId);
   const transcriptPath = input.transcript_path || null;
 
   const hookService = (process.env[HOOK_SERVICE_ENV_VAR] || '').trim();

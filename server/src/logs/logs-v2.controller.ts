@@ -24,6 +24,10 @@ import { SNAPSHOT_ID_RE, isHarnessSnapshotKnown } from './harness-snapshot';
 import { OKF_SNAPSHOT_ID_RE, isOkfSnapshotKnown } from './okf/okf-snapshot';
 import { sanitizeAgentMeta } from './agent-meta-param';
 import {
+  checkIngestBody,
+  type AcceptedIngestBody,
+} from './gzip-sniff.middleware';
+import {
   assertUploadId,
   assertUploadLogType,
   assertUploadSessionId,
@@ -213,12 +217,8 @@ export class LogsV2Controller {
     // FR-10: before anything is staged.
     assertUploadSessionId(sessionId);
     assertUploadLogType(logType);
-    if (typeof rawBody !== 'string' || !rawBody.trim()) {
-      this.logger.warn(
-        `userId=${req.userId} empty body for sessionId=${sessionId}`,
-      );
-      throw new BadRequestException('Request body must not be empty');
-    }
+    // FR-11 (2026-12-10-otel-loss-waf-heal): the synchronous body answers, nothing inflated.
+    const body = this.acceptBody(rawBody, req, sessionId);
 
     // Chunked-upload params — all-or-nothing subset of
     // uploadId/chunkIndex/totalChunks. totalSize is only required on chunk 0.
@@ -267,7 +267,7 @@ export class LogsV2Controller {
           okfSnapshotFull,
           foreignSession,
         },
-        rawBody,
+        body,
         contentSha256,
         null,
         req,
@@ -369,7 +369,7 @@ export class LogsV2Controller {
     }
 
     const { complete } = await this.uploadQueueService.saveChunk(
-      rawBody,
+      body,
       {
         sessionId,
         logType,
@@ -476,12 +476,7 @@ export class LogsV2Controller {
       throw new BadRequestException('startLine must be a non-negative integer');
     }
     const startLine = Number(startLineRaw);
-    if (typeof rawBody !== 'string' || !rawBody.trim()) {
-      this.logger.warn(
-        `userId=${req.userId} empty body for sessionId=${sessionId} (append)`,
-      );
-      throw new BadRequestException('Request body must not be empty');
-    }
+    const body = this.acceptBody(rawBody, req, sessionId);
 
     const parsed = parseOptionalUploadParams(logType, {
       snapshotIdRaw,
@@ -512,12 +507,35 @@ export class LogsV2Controller {
         okfSnapshotFull: parsed.okfSnapshotFull,
         foreignSession,
       },
-      rawBody,
+      body,
       parsed.contentSha256,
       startLine,
       req,
       parsed.uploadFeedback,
     );
+  }
+
+  /**
+   * FR-11 (2026-12-10-otel-loss-waf-heal): the synchronous body answers of both upload routes
+   * (`checkIngestBody`: empty → 400, declared encoding without its magic → 400, declared
+   * inflated size or ratio over the limits → 413), logged like the other refusals. The body is
+   * never inflated here; it is staged as received.
+   */
+  private acceptBody(
+    rawBody: unknown,
+    req: Request & { userId: number },
+    sessionId: string,
+  ): AcceptedIngestBody {
+    try {
+      return checkIngestBody(req, rawBody);
+    } catch (err) {
+      this.logger.warn(
+        `userId=${req.userId} body refused for sessionId=${sessionId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      throw err;
+    }
   }
 
   /**
@@ -548,7 +566,7 @@ export class LogsV2Controller {
    */
   private async stageSingleUpload(
     params: SingleUploadParams,
-    rawBody: string,
+    body: AcceptedIngestBody,
     contentSha256: string | null,
     startLine: number | null,
     req: Request & { userId: number },
@@ -565,7 +583,7 @@ export class LogsV2Controller {
     // becomes a `failed` queue row + hook warning later, off the request
     // path, instead of aborting this request synchronously.
     await this.uploadQueueService.saveRawUpload(
-      rawBody,
+      body,
       {
         sessionId,
         logType: params.logType,

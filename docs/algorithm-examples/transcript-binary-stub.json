@@ -1,0 +1,215 @@
+[
+  {
+    "id": "BS-01",
+    "input": {"fn": "strip", "record": {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgoAAAANSUhEUgAAAoAAAAHgCAYAAAARIjNE"}}]}]}}},
+    "expected": {"stripped": 1, "record": {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "", "bytes": 33, "width": 640, "height": 480}}]}]}}},
+    "note": "Rule 1a, tool_result image: source.type base64 with non-empty data. Rule 2: bytes = floor(44*3/4) = 33. Rule 4: PNG signature, IHDR at bytes 12-15, width 0x00000280 = 640, height 0x000001E0 = 480. Rule 3: data emptied in place, keys type/media_type kept, bytes/width/height appended."
+  },
+  {
+    "id": "BS-02",
+    "input": {"fn": "strip", "record": {"type": "user", "message": {"content": [{"type": "tool_result", "content": [{"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "JVBERi0xLjQKJQ=="}}]}]}}},
+    "expected": {"stripped": 1, "record": {"type": "user", "message": {"content": [{"type": "tool_result", "content": [{"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "", "bytes": 12}}]}]}}},
+    "note": "Rule 1a covers any block type (document / PDF). bytes = floor(16*3/4) = 12. Rule 4: decoded bytes start '%PDF', neither PNG nor JPEG -> no width/height."
+  },
+  {
+    "id": "BS-03",
+    "input": {"fn": "strip", "record": {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "look"}, {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/4QAiAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/wAARCAEsAZADASIAAhEBAxEB/9k="}}]}}},
+    "expected": {"stripped": 1, "record": {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "look"}, {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "", "bytes": 78, "width": 400, "height": 300}}]}}},
+    "note": "Rule 1a, image pasted by the person (message.content[]). bytes = floor(104*3/4) = 78 (the formula counts the '=' pad). Rule 5: FF D8, APP0 len 16 -> next at 20, APP1 len 34 -> next at 56, SOF0 at byte 56 (base64 char ~75, past char 32): height 0x012C = 300, width 0x0190 = 400."
+  },
+  {
+    "id": "BS-04",
+    "input": {"fn": "strip", "record": {"type": "user", "toolUseResult": [{"type": "text", "text": "shot"}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgoAAAANSUhEUgAAAoAAAAHgCAYAAAARIjNE"}}]}},
+    "expected": {"stripped": 1, "record": {"type": "user", "toolUseResult": [{"type": "text", "text": "shot"}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "", "bytes": 33, "width": 640, "height": 480}}]}},
+    "note": "Rule 1a at toolUseResult[] (MCP tool result). Same PNG as BS-01: bytes 33, 640x480."
+  },
+  {
+    "id": "BS-05",
+    "input": {"fn": "strip", "record": {"type": "user", "toolUseResult": {"type": "image", "file": {"base64": "iVBORw0KGgoAAAANSUhEUgAAAoAAAAHgCAYAAAARIjNE", "type": "image/png", "originalSize": 2048, "dimensions": {"originalWidth": 640, "originalHeight": 480, "displayWidth": 640, "displayHeight": 480}}}}},
+    "expected": {"stripped": 1, "record": {"type": "user", "toolUseResult": {"type": "image", "file": {"base64": "", "type": "image/png", "originalSize": 2048, "dimensions": {"originalWidth": 640, "originalHeight": 480, "displayWidth": 640, "displayHeight": 480}, "bytes": 33, "width": 640, "height": 480}}}},
+    "note": "Rule 1b, Read of an image: toolUseResult.file with non-empty base64. base64 emptied in place, originalSize/dimensions kept, bytes = 33 and PNG 640x480 appended."
+  },
+  {
+    "id": "BS-06",
+    "input": {"fn": "strip", "record": {"type": "user", "toolUseResult": {"type": "text", "file": {"filePath": "docs/a.pdf", "base64": "JVBERi0xLjQKJQ==", "originalSize": 12}}}},
+    "expected": {"stripped": 1, "record": {"type": "user", "toolUseResult": {"type": "text", "file": {"filePath": "docs/a.pdf", "base64": "", "originalSize": 12, "bytes": 12}}}},
+    "note": "Rule 1b, Read of a PDF (no media type): the format is sniffed from bytes, '%PDF' -> no dims; bytes = floor(16*3/4) = 12."
+  },
+  {
+    "id": "BS-07",
+    "input": {"fn": "strip", "record": {"type": "api-request-blob", "hash": "h1", "message": {"content": [{"type": "thinking", "thinking": "x", "signature": "EqQBCkYIBRgCIkBase64LookingSignatureAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}, {"type": "tool_result", "content": [{"type": "image", "source": {"type": "base64", "data": "R0lGODlhAQABAIAAAA==", "media_type": "image/gif"}}]}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgoAAAANSUhEUgAAAoAAAAHgCAYAAAARIjNE"}}]}}},
+    "expected": {"stripped": 2, "record": {"type": "api-request-blob", "hash": "h1", "message": {"content": [{"type": "thinking", "thinking": "x", "signature": "EqQBCkYIBRgCIkBase64LookingSignatureAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}, {"type": "tool_result", "content": [{"type": "image", "source": {"type": "base64", "data": "", "media_type": "image/gif", "bytes": 15}}]}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "", "bytes": 33, "width": 640, "height": 480}}]}}},
+    "note": "api-request-blob: both payload copies are stubbed (stripped 2). The GIF has key order type,data,media_type, kept with data emptied in place; bytes = floor(20*3/4) = 15, GIF -> no dims. The thinking signature has no source -> untouched (rule 6). hash is not recomputed (rule 7)."
+  },
+  {
+    "id": "BS-08",
+    "input": {"fn": "strip", "record": {"type": "attachment", "attachment": {"type": "prompt", "prompt": [{"type": "text", "text": "see"}, {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "/9j/xAAFAAAA/8IAEQgAZADIAwEiAP/Z"}}]}}},
+    "expected": {"stripped": 1, "record": {"type": "attachment", "attachment": {"type": "prompt", "prompt": [{"type": "text", "text": "see"}, {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "", "bytes": 24, "width": 200, "height": 100}}]}}},
+    "note": "Rule 1a at attachment.prompt[]. bytes = floor(32*3/4) = 24. Rule 5: DHT (C4) at byte 2 is not a SOF, len 5 -> next at 9; SOF2 (progressive) at 9: height 0x0064 = 100, width 0x00C8 = 200."
+  },
+  {
+    "id": "BS-09",
+    "input": {"fn": "strip", "record": {"type": "user", "message": {"content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "", "bytes": 33, "width": 640, "height": 480}}]}, "toolUseResult": {"file": {"base64": "", "bytes": 12}}}},
+    "expected": {"unchanged": true, "stripped": 0},
+    "note": "Rule 3, idempotent: a stub has data '' / base64 '' (empty) -> not a payload; the same reference comes back."
+  },
+  {
+    "id": "BS-10",
+    "input": {"fn": "strip", "record": {"type": "user", "message": {"content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": ""}}, {"type": "image", "source": {"type": "base64", "data": 12345}}, {"type": "image", "source": {"type": "base64", "data": null}}]}, "toolUseResult": {"file": {"base64": 7}}}},
+    "expected": {"unchanged": true, "stripped": 0},
+    "note": "Rule 1: data must be a non-empty string; '' , a number and null are not payloads; toolUseResult.file.base64 = 7 is not a string -> untouched."
+  },
+  {
+    "id": "BS-11",
+    "input": {"fn": "strip", "record": {"type": "tool-calls", "stdout": "aGVsbG8gd29ybGQ=", "encoding": "base64", "file": {"base64": "aGVsbG8="}, "message": {"content": [{"type": "image", "source": {"type": "url", "url": "https://example.com/a.png", "data": "aGVsbG8="}}]}}},
+    "expected": {"unchanged": true, "stripped": 0},
+    "note": "Rule 6: stdout with encoding 'base64' has no source; a 'file' not under toolUseResult does not match rule 1b; source.type 'url' does not match rule 1a -> nothing stripped."
+  },
+  {
+    "id": "BS-12",
+    "input": {"fn": "strip", "record": {"type": "user", "toolUseResult": {"content": {"source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgoAAAANSUhEUgAAAoAAAAHgCAYAAAARIjNE"}}, "file": {"base64": "JVBERi0xLjQKJQ==", "filePath": "b.pdf"}}}},
+    "expected": {"stripped": 2, "record": {"type": "user", "toolUseResult": {"content": {"source": {"type": "base64", "media_type": "image/png", "data": "", "bytes": 33, "width": 640, "height": 480}}, "file": {"base64": "", "filePath": "b.pdf", "bytes": 12}}}},
+    "note": "Both rules in one record: a source nested in toolUseResult (1a: bytes 33, 640x480) and toolUseResult.file (1b: bytes 12, no dims) -> stripped 2."
+  },
+  {
+    "id": "BS-13",
+    "input": {"fn": "strip", "record": {"type": "user", "message": {"content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/4QAiAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/wAARCAEsAZADASIAAhEBAxEB/9k="}}]}}},
+    "expected": {"stripped": 1, "record": {"type": "user", "message": {"content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "", "bytes": 78, "width": 400, "height": 300}}]}}},
+    "note": "Rule 4: media_type says PNG but the bytes start FF D8 -> decoded as JPEG (400x300 as in BS-03); media_type is kept as written."
+  },
+  {
+    "id": "BS-14",
+    "input": {"fn": "strip", "record": {"type": "user", "message": {"content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "!!!!"}}]}}},
+    "expected": {"stripped": 1, "record": {"type": "user", "message": {"content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "", "bytes": 3}}]}}},
+    "note": "Rule 1a only needs a non-empty string: '!!!!' is stubbed; bytes = floor(4*3/4) = 3; undecodable -> no dims."
+  },
+  {
+    "id": "BS-15",
+    "input": {"fn": "strip", "record": null},
+    "expected": {"unchanged": true, "stripped": 0},
+    "note": "A non-object record (null) has no payload -> same value back."
+  },
+  {
+    "id": "BD-01",
+    "input": {"fn": "dimensions", "b64": "iVBORw0KGgoAAAANSUhEUgAAAoAAAAHg"},
+    "expected": {"dimensions": {"width": 640, "height": 480}},
+    "note": "Rule 4: 32 chars decode to 24 bytes = signature + IHDR length/type + width/height, exactly what the PNG reader needs: 640x480."
+  },
+  {
+    "id": "BD-02",
+    "input": {"fn": "dimensions", "b64": "iVBORw0KGgoAAAANSUhEUgAA"},
+    "expected": {"dimensions": null},
+    "note": "Rule 4: 24 chars = 18 bytes < 24 -> truncated PNG header -> null."
+  },
+  {
+    "id": "BD-03",
+    "input": {"fn": "dimensions", "b64": "/9j/4AAQSkZJRgABAQAAAQABAAD/4QAiAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/wAARCAEsAZADASIAAhEBAxEB/9k="},
+    "expected": {"dimensions": {"width": 400, "height": 300}},
+    "note": "Rule 5: SOF0 at byte 56 (past base64 char 32, so the 32-char PNG prefix could not find it): 400x300."
+  },
+  {
+    "id": "BD-04",
+    "input": {"fn": "dimensions", "b64": "R0lGODlhAQABAIAAAA=="},
+    "expected": {"dimensions": null},
+    "note": "Rule 4: GIF ('GIF89a') is neither PNG nor JPEG -> null."
+  },
+  {
+    "id": "BD-05",
+    "input": {"fn": "dimensions", "b64": "JVBERi0xLjQKJQ=="},
+    "expected": {"dimensions": null},
+    "note": "Rule 4: PDF -> null."
+  },
+  {
+    "id": "BD-06",
+    "input": {"fn": "dimensions", "b64": "!!!!"},
+    "expected": {"dimensions": null},
+    "note": "Rule 4: '!' is outside the alphabet, decoding stops at once, 0 bytes -> null."
+  },
+  {
+    "id": "BD-07",
+    "input": {"fn": "dimensions", "b64": "/9j/2gAIAQEAAD8A/9k="},
+    "expected": {"dimensions": null},
+    "note": "Rule 5: SOS (DA) comes before any SOF -> null."
+  },
+  {
+    "id": "BD-08",
+    "input": {"fn": "dimensions", "b64": ["/9j/4b/z", {"repeat": "AAAA", "times": 16379}, "/8AAEQgACgAUAwEi"]},
+    "expected": {"dimensions": {"width": 20, "height": 10}},
+    "note": "Rule 4 cap, inside: FF D8, APP1 len 2+3*16379 = 49139 -> SOF0 at byte 6+49137 = 49143; width bytes 49150-49151 are the last two of the 49152 bytes the 65536-char cap decodes (string is 65540 chars). height 0x000A = 10, width 0x0014 = 20."
+  },
+  {
+    "id": "BD-09",
+    "input": {"fn": "dimensions", "b64": ["/9j/4b/2", {"repeat": "AAAA", "times": 16380}, "/8AAEQgACgAUAwEi"]},
+    "expected": {"dimensions": null},
+    "note": "Rule 4 cap, outside: APP1 len 49142 -> SOF0 at byte 49146; its width bytes 49153-49154 lie past the 49152 decoded bytes -> null."
+  },
+  {
+    "id": "BR-01",
+    "input": {"fn": "read", "holder": {"type": "base64", "media_type": "image/png", "data": "", "bytes": 1234, "width": 10, "height": 20}},
+    "expected": {"info": {"bytes": 1234, "width": 10, "height": 20}},
+    "note": "Rule 8: stub fields first: bytes 1234, both dims positive integers -> kept."
+  },
+  {
+    "id": "BR-02",
+    "input": {"fn": "read", "holder": {"type": "base64", "media_type": "application/pdf", "data": "", "bytes": 99}},
+    "expected": {"info": {"bytes": 99}},
+    "note": "Rule 8: stub without dims -> bytes only."
+  },
+  {
+    "id": "BR-03",
+    "input": {"fn": "read", "holder": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgoAAAANSUhEUgAAAoAAAAHgCAYAAAARIjNE"}},
+    "expected": {"info": {"bytes": 33, "width": 640, "height": 480}},
+    "note": "Rule 8 fallback (row stored before the change): no bytes, data non-empty -> floor(44*3/4) = 33 and PNG 640x480."
+  },
+  {
+    "id": "BR-04",
+    "input": {"fn": "read", "holder": {"base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/4QAiAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/wAARCAEsAZADASIAAhEBAxEB/9k=", "type": "image/jpeg", "originalSize": 77}},
+    "expected": {"info": {"bytes": 78, "width": 400, "height": 300}},
+    "note": "Rule 8 fallback on a toolUseResult.file (base64 key): bytes = floor(104*3/4) = 78 (originalSize is not used), JPEG 400x300."
+  },
+  {
+    "id": "BR-05",
+    "input": {"fn": "read", "holder": {"base64": "", "filePath": "a.pdf", "bytes": 12}},
+    "expected": {"info": {"bytes": 12}},
+    "note": "Rule 8: toolUseResult.file stub -> bytes 12."
+  },
+  {
+    "id": "BR-06",
+    "input": {"fn": "read", "holder": {"type": "base64", "data": ""}},
+    "expected": {"info": null},
+    "note": "Rule 8: no valid bytes and no non-empty data/base64 -> null."
+  },
+  {
+    "id": "BR-07",
+    "input": {"fn": "read", "holder": {"type": "base64", "data": 5, "bytes": "12"}},
+    "expected": {"info": null},
+    "note": "Rule 8: bytes '12' is a string, not an integer; data 5 is not a string -> null."
+  },
+  {
+    "id": "BR-08",
+    "input": {"fn": "read", "holder": {"data": "", "bytes": 40, "width": 10, "height": 0}},
+    "expected": {"info": {"bytes": 40}},
+    "note": "Rule 8: dims are read only when both are positive integers; height 0 -> bytes only."
+  },
+  {
+    "id": "BL-01",
+    "only": "hook",
+    "input": {"fn": "ndjson", "lines": ["{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"data\":\"iVBOR"]},
+    "expected": {"unchanged": true, "stripped": 0},
+    "note": "Rule 9: the line contains 'base64' but is not valid JSON (cut mid-write) -> sent unchanged, the body is the same Buffer."
+  },
+  {
+    "id": "BL-02",
+    "only": "hook",
+    "input": {"fn": "ndjson", "lines": ["{ \"type\" : \"user\",  \"message\": {\"content\": \"hi\"} }", "{\"type\":\"assistant\",\"thinking\":\"base64 is a word here\"}"]},
+    "expected": {"unchanged": true, "stripped": 0},
+    "note": "Rule 9: line 1 has no 'base64' substring -> passed byte-identical (its odd spacing is not re-serialised); line 2 has the substring but no payload -> not re-serialised either."
+  },
+  {
+    "id": "BL-03",
+    "only": "hook",
+    "input": {"fn": "ndjson", "lines": ["{\"type\":\"summary\", \"summary\":\"x\"}", "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"application/pdf\",\"data\":\"JVBERi0xLjQKJQ==\"}}]}}", "{\"type\":\"assistant\"}"]},
+    "expected": {"stripped": 1, "lines": ["{\"type\":\"summary\", \"summary\":\"x\"}", "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"application/pdf\",\"data\":\"\",\"bytes\":12}}]}}", "{\"type\":\"assistant\"}"]},
+    "note": "Rule 9: only line 2 changes (PDF, bytes 12) and is re-serialised compactly (JSON.stringify); lines 1 and 3 stay byte-identical; the line count stays 3."
+  }
+]

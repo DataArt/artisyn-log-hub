@@ -53,9 +53,13 @@ const { readManagedOtel, SIGNAL_ENDPOINT_KEYS, GENERIC_ENDPOINT_KEY } = require(
 const { loadOtelScopes } = require('./otel-endpoint-check');
 const { readOtelStatusMark, writeOtelStatusMark } = require('./throttle-state');
 const { writeTelemetry } = require('./write-telemetry');
-const { uploadFile, uploadFileChunked, uploadFileMaybeCompressed, CHUNK_SIZE_BYTES, acquireUploadLockWithWait, releaseUploadLock, describeUploadLockHolder, formatServerOrigin } = require('./upload-logs');
+const { uploadFileChunked, uploadFileMaybeCompressed, CHUNK_SIZE_BYTES, acquireUploadLockWithWait, releaseUploadLock, describeUploadLockHolder, formatServerOrigin } = require('./upload-logs');
 const { collectScopedFiles, findProjectSlugDirs, transcriptBelongsToRepo } = require('./session-files');
 const { sanitizeNdjson, formatDroppedLines } = require('./ndjson-sanitize');
+const { stripUploadBody } = require('./binary-stub');
+const {
+  openBlockedRun, chunkKey, formatBlockedSummary, blockedRecommendationText, BLOCKED_RECOMMENDATION,
+} = require('./otel-blocked');
 const {
   uploadWithAppend, stateAfterFull, appendStateForEntry, readScopedAppendState, failedUploadsIncludeKey,
   formatAppendResultLine, formatAppendFallbackLine,
@@ -66,7 +70,7 @@ const {
 } = require('./upload-skip');
 const { buildProcessMarkerEnv, killProcessTree } = require('./process-marker');
 const { minimalEnv, resolveSpawn } = require('./safe-spawn');
-const { readMcpApprovals, isProjectMcpServerApproved } = require('./hook-guards');
+const { readMcpApprovals, isProjectMcpServerApproved, resolveSessionCwd, logSessionMove } = require('./hook-guards');
 const { readKnownSnapshots, rememberSnapshot, forgetSnapshot, recordSessionSnapshot } = require('./harness-state');
 const { buildHarnessSnapshot, toMetadataOnlyUpload, HARNESS_SNAPSHOT_SCHEMA_VERSION } = require('./harness-snapshot');
 const { buildCodeInventory } = require('./code-inventory');
@@ -536,14 +540,19 @@ function readAgentMeta(metaPath) {
  * in this very run, so expiring them now would turn a transient server outage that happened to
  * coincide with the retention cutoff into silent data loss. They are reconsidered next run.
  *
+ * Chunks listed in `blockedPaths` (a record in `otel-blocked.json`, FR-3) are never deleted here
+ * either, whatever their age: only the blocked-chunk disk guard (otel-blocked.js) may delete them.
+ * The record file itself sits in the otel dir root, which this walk never touches.
+ *
  * @param {string} otelDir
  * @param {number} retentionDays
  * @param {string|null} hookSessionId
  * @param {string|null} cwd - project dir, so an unlink failure can be surfaced in hook.log
  * @param {Set<string>} [failedPaths] - absolute chunk paths whose upload failed this run
+ * @param {Set<string>} [blockedPaths] - absolute chunk paths with a blocked record
  * @returns {{ deleted: number, failed: number, kept: number }}
  */
-function pruneOtelDir(otelDir, retentionDays, hookSessionId, cwd, failedPaths = new Set()) {
+function pruneOtelDir(otelDir, retentionDays, hookSessionId, cwd, failedPaths = new Set(), blockedPaths = new Set()) {
   const result = { deleted: 0, failed: 0, kept: 0 };
   const cutoffMs = Date.now() - retentionDays * 86400000;
 
@@ -587,7 +596,8 @@ function pruneOtelDir(otelDir, retentionDays, hookSessionId, cwd, failedPaths = 
       // A .tmp older than the cutoff is abandoned; a fresh one may be a write in flight.
       const abandonedTemp = isTemp && expired;
       const failedThisRun = isChunk && failedPaths.has(filePath);
-      const shouldDelete = isTemp ? abandonedTemp : !isCurrent && !failedThisRun && (expired || empty);
+      const blocked = isChunk && blockedPaths.has(filePath);
+      const shouldDelete = isTemp ? abandonedTemp : !isCurrent && !failedThisRun && !blocked && (expired || empty);
       if (!shouldDelete) {
         result.kept++;
         continue;
@@ -685,7 +695,7 @@ async function uploadOtelChunkNoManifest(chunk, serverUrl, apiKey, timeoutMs, cw
   const bodyBytes = Buffer.byteLength(body);
   const result = bodyBytes > CHUNK_SIZE_BYTES
     ? await uploadFileChunked(serverUrl, apiKey, 'claude-otel', sessionId, body, timeoutMs, null, cwd, null, null, telemetryDir, manifestKey)
-    : await uploadFileMaybeCompressed(serverUrl, apiKey, 'claude-otel', sessionId, body, timeoutMs, null, cwd, null, null);
+    : await uploadFileMaybeCompressed(serverUrl, apiKey, 'claude-otel', sessionId, body, timeoutMs, null, cwd, null, null, null, null, telemetryDir);
   // DD-25: the server flags the failures it reports as delivered, so act on them here too.
   applyScopedUploadFeedback(telemetryDir, result, manifestKey, null, cwd);
 
@@ -697,6 +707,9 @@ async function uploadOtelChunkNoManifest(chunk, serverUrl, apiKey, timeoutMs, cw
       statusCode: result.statusCode,
       unreachable: result.unreachable === true,
       errorCode: result.errorCode,
+      // FR-3: refused by an intermediary in every encoding — the caller records it as blocked.
+      blockedByIntermediary: result.blockedByIntermediary === true,
+      snippet: typeof result.snippet === 'string' ? result.snippet : '',
     };
   }
 
@@ -712,6 +725,54 @@ async function uploadOtelChunkNoManifest(chunk, serverUrl, apiKey, timeoutMs, cw
 }
 
 /**
+ * Open this run's blocked-chunk state (FR-3, otel-blocked.js) for the listed chunks and log a
+ * re-spread (hook version or server URL change) and the dropped records of vanished chunks.
+ * @param {string} otelDir
+ * @param {{ sessionId: string, name: string, filePath: string }[]} chunks - every chunk on disk
+ * @param {string} serverUrl
+ * @param {string|null} sessionId - for hook.log
+ * @param {string|null} cwd
+ */
+function openBlockedOtelRun(otelDir, chunks, serverUrl, sessionId, cwd) {
+  const run = openBlockedRun({ otelDir, hookVersion: getHookVersion(), serverUrl, chunks });
+  if (run.respread) {
+    hookLog(HOOK_FILE, sessionId, 'result',
+      'otel blocked: hook version or server changed — the blocked chunks are re-tried at spread times within 24 h', cwd);
+  }
+  if (run.droppedMissing > 0) {
+    hookLog(HOOK_FILE, sessionId, 'result',
+      `otel blocked: dropped ${run.droppedMissing} record(s) of chunks no longer on disk`, cwd);
+  }
+  return run;
+}
+
+/**
+ * Close this run's blocked-chunk state: the disk guard (each deletion logged), one atomic write of
+ * `otel-blocked.json`, the `blocked: n chunks, x MB, k attempted` summary line (when there are
+ * records, attempts or deletions) and the `otel-chunks-blocked` recommendation — upserted with the
+ * count, size and guard deletions, removed when there is nothing to report. Upload runs only; the
+ * SessionStart path never computes it.
+ * @param {ReturnType<typeof openBlockedRun>} run
+ * @param {string} serverUrl
+ * @param {string|null} sessionId
+ * @param {string|null} cwd
+ * @returns {ReturnType<ReturnType<typeof openBlockedRun>['finish']>}
+ */
+function finishBlockedOtelRun(run, serverUrl, sessionId, cwd) {
+  const summary = run.finish((level, message) => hookLog(HOOK_FILE, sessionId, level, message, cwd));
+  if (summary.active || summary.attempted > 0) {
+    hookLog(HOOK_FILE, sessionId, 'result', formatBlockedSummary(summary), cwd);
+  }
+  const text = blockedRecommendationText({ ...summary, target: formatServerOrigin(serverUrl) });
+  if (text) {
+    upsertRecommendation(cwd, { rule: BLOCKED_RECOMMENDATION, message: text, detectedAt: new Date().toISOString() });
+  } else {
+    removeRecommendation(cwd, BLOCKED_RECOMMENDATION);
+  }
+  return summary;
+}
+
+/**
  * `--otel-sweep` mode: ship the OTEL chunks the receiver wrote after the
  * session's last `Stop`, so the telemetry tail of a session is not stranded until the next session
  * in this project runs.
@@ -722,12 +783,19 @@ async function uploadOtelChunkNoManifest(chunk, serverUrl, apiKey, timeoutMs, cw
  * means a real upload run is already in progress (and will ship these chunks), so it just exits —
  * the receiver retries on its next quiet tick anyway.
  *
+ * Blocked chunks (FR-3, otel-blocked.js): a recorded chunk is attempted only when due (≤ 20 per
+ * run, earliest due first); a chunk blocked again — or for the first time — is (re)recorded and
+ * counted in the `blocked` bucket, never as a retryable or permanent failure. The run ends with the
+ * disk guard, one atomic write of `otel-blocked.json`, the `blocked:` summary line and the
+ * `otel-chunks-blocked` recommendation.
+ *
  * @param {string|null} cwd - the project's git root, passed by the receiver as `--cwd`
  * @returns {Promise<{ uploaded: number, retryableFailures: number, permanentFailures: number,
- *   aborted: boolean }>} the DD-9 run result; the `--otel-sweep` branch of `main()` ignores it
+ *   blocked: number, aborted: boolean }>} the DD-9 run result; the `--otel-sweep` branch of
+ *   `main()` ignores it
  */
 async function runOtelSweep(cwd) {
-  const out = { uploaded: 0, retryableFailures: 0, permanentFailures: 0, aborted: false };
+  const out = { uploaded: 0, retryableFailures: 0, permanentFailures: 0, blocked: 0, aborted: false };
   if (!cwd) {
     hookLog(HOOK_FILE, null, 'result', 'otel-sweep: exit, no --cwd given', null);
     return out;
@@ -759,24 +827,37 @@ async function runOtelSweep(cwd) {
   try {
     const otelDir = resolveOtelDir(cwd, config);
     // Write order, exactly as the Stop path ships them (see `listOtelChunks`).
-    const chunks = listOtelChunks(otelDir);
+    const allChunks = listOtelChunks(otelDir);
+    const blockedRun = openBlockedOtelRun(otelDir, allChunks, serverUrl, null, cwd);
+    // Recorded chunks that are not due this run are not attempted (FR-3).
+    const chunks = allChunks.filter((c) => {
+      if (!blockedRun.skip(chunkKey(c.sessionId, c.name))) return true;
+      out.blocked++;
+      return false;
+    });
     total = chunks.length;
-    for (let i = 0; i < chunks.length; i++) {
-      const result = await uploadOtelChunkNoManifest(
-        chunks[i], serverUrl, apiKey, config.sendLogsTimeoutMs, cwd, telemetryDir);
-      if (result.success) {
-        out.uploaded++;
-        continue;
+    try {
+      for (let i = 0; i < chunks.length; i++) {
+        const result = await uploadOtelChunkNoManifest(
+          chunks[i], serverUrl, apiKey, config.sendLogsTimeoutMs, cwd, telemetryDir);
+        const isBlocked = blockedRun.onResult(chunkKey(chunks[i].sessionId, chunks[i].name), result, chunks[i].size);
+        if (result.success) {
+          out.uploaded++;
+          continue;
+        }
+        failed++;
+        if (isBlocked) out.blocked++;
+        else if (isRetryableUploadFailure(result)) out.retryableFailures++;
+        else out.permanentFailures++;
+        if (result.unreachable) {
+          // DD-13: stop at the first unreachable result; the chunks stay on disk for the next run.
+          out.aborted = true;
+          hookLog(HOOK_FILE, null, 'result', formatAbortedLine(result, chunks.length - i), cwd);
+          break;
+        }
       }
-      failed++;
-      if (isRetryableUploadFailure(result)) out.retryableFailures++;
-      else out.permanentFailures++;
-      if (result.unreachable) {
-        // DD-13: stop at the first unreachable result; the chunks stay on disk for the next run.
-        out.aborted = true;
-        hookLog(HOOK_FILE, null, 'result', formatAbortedLine(result, chunks.length - i), cwd);
-        break;
-      }
+    } finally {
+      finishBlockedOtelRun(blockedRun, serverUrl, null, cwd);
     }
   } finally {
     releaseUploadLock(telemetryDir);
@@ -1155,7 +1236,9 @@ async function runJob(jobPath) {
     // Step 10 — classify (DD-12) and apply the outcome to every claimed job.
     const outcome = classifyRunOutcome(result);
     const detail = `uploaded=${result.uploaded} retryable=${result.retryableFailures}`
-      + ` permanent=${result.permanentFailures} aborted=${result.aborted}`
+      + ` permanent=${result.permanentFailures}`
+      + (result.blocked > 0 ? ` blocked=${result.blocked}` : '')
+      + ` aborted=${result.aborted}`
       + (claimed.length > 1 ? ` jobs=${claimed.length}` : '');
     if (outcome === 'done') {
       for (const c of claimed) deleteJob(c.path);
@@ -1189,20 +1272,23 @@ function elapsedSinceStartMs() {
  * Never throws.
  * @param {{ trigger: string, sessionId: string|null, cwd: string|null, config: Record<string, *>,
  *   transcriptPath: string|null, hookEvent: string }} input
- * @returns {string|null} the job file name, or null when it could not be written
+ * @returns {{ name: string, gitRoot: string, uploader: string }|null} the job file name plus the
+ *   job's `gitRoot` / `uploader` (named on the `queued:` line), or null when it could not be written
  */
 function enqueueUploadJob({ trigger, sessionId, cwd, config, transcriptPath, hookEvent }) {
   try {
     const now = Date.now();
     const jobCwd = cwd || process.cwd();
+    const uploader = path.resolve(__filename);
+    const gitRoot = getGitRoot(jobCwd);
     const job = buildJob({
       sessionId: sessionId || '',
       trigger,
       now,
       hookVersion: getHookVersion() || undefined,
-      uploader: path.resolve(__filename),
+      uploader,
       cwd: jobCwd,
-      gitRoot: getGitRoot(jobCwd),
+      gitRoot,
       telemetryDir: resolveTelemetryDir(cwd, config),
       transcriptPath,
       hookEvent,
@@ -1210,7 +1296,7 @@ function enqueueUploadJob({ trigger, sessionId, cwd, config, transcriptPath, hoo
       env: process.env,
     });
     const name = buildJobName({ sessionId: sessionId || '', trigger, now });
-    return writeJobAtomic(queueDir(), name, job) ? name : null;
+    return writeJobAtomic(queueDir(), name, job) ? { name, gitRoot, uploader } : null;
   } catch (err) {
     hookLog(HOOK_FILE, sessionId, 'error', `upload job could not be written: ${err.message}`, cwd);
     return null;
@@ -1261,22 +1347,35 @@ async function main() {
 
   // Read stdin
   let input = {};
+  let stdinError = null;
   if (!process.stdin.isTTY) {
     try {
       const raw = fs.readFileSync(process.stdin.fd, 'utf8');
       input = raw.trim() ? JSON.parse(raw) : {};
     } catch (err) {
-      // Exit here rather than falling through with `input = {}`: every main() path must write
-      // exactly one hook.log line, and falling through would emit a second one at the event guard
-      // below. `cwd` is unknowable when the payload did not parse, so the log dir is resolved from
-      // process.cwd() — the same resolution hookLog itself will use for this line.
-      hookLog(HOOK_FILE, null, 'warn',
-        `exit: stdin unreadable or not JSON: ${err.message} (logDir=${getWorkDirPath(null)})`, null);
-      process.exit(0);
+      input = {};
+      stdinError = err;
     }
   }
+  if (!input || typeof input !== 'object') input = {};
 
-  const cwd = input.cwd || null;
+  // Session anchor (hook 4.3.0): resolved before anything is logged. A launch outside any git
+  // checkout (CLAUDE_PROJECT_DIR, else the payload cwd, else the process cwd) is a silent no-op
+  // (FR-6) — not even the `exit:` lines below are written.
+  const anchor = resolveSessionCwd(input.cwd || null);
+  if (anchor.noLaunchRepo) process.exit(0);
+
+  if (stdinError) {
+    // Exit here rather than falling through with `input = {}`: every main() path must write
+    // exactly one hook.log line, and falling through would emit a second one at the event guard
+    // below. `cwd` is unknowable when the payload did not parse, so the log dir is resolved from
+    // process.cwd() anchored like any payload cwd (the launch repo when it left it).
+    hookLog(HOOK_FILE, null, 'warn',
+      `exit: stdin unreadable or not JSON: ${stdinError.message} (logDir=${getWorkDirPath(anchor.cwd)})`, anchor.cwd);
+    process.exit(0);
+  }
+
+  const cwd = anchor.cwd;
   const hookSessionId = input.session_id || null;
   // The directory hookLog writes into (hook-log.js resolves it exactly the same way). Naming it on
   // every main() line is what distinguishes "the hook never ran" from "its lines went to another
@@ -1293,6 +1392,7 @@ async function main() {
   }
 
   hookLog(HOOK_FILE, hookSessionId, 'activate', `${hookEvent} event received (logDir=${logDir})`, cwd);
+  logSessionMove(anchor, HOOK_FILE, hookSessionId);
 
   const config = loadConfig(cwd, { sessionId: hookSessionId });
   const serverUrl = (config.serverUrl || '').trim().replace(/\/$/, '');
@@ -1315,13 +1415,14 @@ async function main() {
       now: Date.now(),
     });
     if (decision === 'queue') {
-      const name = enqueueUploadJob({
+      const queued = enqueueUploadJob({
         trigger: isSessionEnd ? 'session-end' : 'stop',
         sessionId: hookSessionId, cwd, config, transcriptPath, hookEvent,
       });
-      if (name) {
+      if (queued) {
         hookLog(HOOK_FILE, hookSessionId, 'result',
-          `queued: job=${name} elapsedMs=${elapsedSinceStartMs()}`, cwd);
+          `queued: job=${queued.name} gitRoot=${queued.gitRoot} uploader=${queued.uploader} ` +
+          `elapsedMs=${elapsedSinceStartMs()}`, cwd);
         process.exit(0);
       }
       // The job write failed although the dir looked usable — fall back to the in-process run.
@@ -1364,12 +1465,12 @@ async function main() {
     telemetryDir, 2 * config.sendLogsOnPromptTimeoutMs, lockWaitMs, LOCK_POLL_INTERVAL_MS);
   if (!lockResult.acquired) {
     if (isSessionEnd && isQueueDirUsable()) {
-      const name = enqueueUploadJob({
+      const queued = enqueueUploadJob({
         trigger: 'session-end', sessionId: hookSessionId, cwd, config, transcriptPath, hookEvent,
       });
-      if (name) {
+      if (queued) {
         hookLog(HOOK_FILE, hookSessionId, 'result',
-          `queued (fallback): lock busy job=${name} (waited ${lockResult.waitedMs}ms${lockHolderSuffix(telemetryDir)})`, cwd);
+          `queued (fallback): lock busy job=${queued.name} (waited ${lockResult.waitedMs}ms${lockHolderSuffix(telemetryDir)})`, cwd);
         process.exit(0);
       }
     }
@@ -1520,7 +1621,9 @@ function applyScopedUploadFeedback(telemetryDir, result, manifestKey, sessionId,
  * recording): after a 201 for the ending session's own `claude` transcript, and only when
  * `sanitizeNdjson` would drop no line of it, its key goes into both manifests with the read size
  * and the pre-read mtime, so the next `Stop` does not re-send an unchanged transcript. Sanitizing
- * runs here only to detect drops — the raw body is still what is sent. Nothing else is recorded:
+ * runs here only to detect drops — the raw body is still what is sent, except that binary payloads
+ * in a transcript are replaced with stubs (`binary-stub.js`; stripping drops no line, so it does
+ * not block the recording). Nothing else is recorded:
  * never the `artisyn` file (the full scan's body carries prepends this flush does not), never
  * `tool-calls`. The server's upsert is idempotent, so any overlap is free.
  *
@@ -1533,11 +1636,16 @@ function applyScopedUploadFeedback(telemetryDir, result, manifestKey, sessionId,
  * @param {string} apiKey
  * @param {number} timeoutMs
  * @param {string} telemetryDir
+ * OTEL chunks are out of this flush's scope (`collectScopedFiles`), so it never attempts a blocked
+ * chunk (FR-3) — the ≤ 20-per-run bound holds trivially — and leaves `otel-blocked.json`, its
+ * summary line and the `otel-chunks-blocked` recommendation to the full runs; `blocked` is always 0.
+ *
  * @returns {Promise<{ uploaded: number, retryableFailures: number, permanentFailures: number,
- *   aborted: boolean }>} the DD-9 run result (`main()` ignores it; `runJob` classifies it)
+ *   blocked: number, aborted: boolean }>} the DD-9 run result (`main()` ignores it; `runJob`
+ *   classifies it)
  */
 async function runSessionEndFlush(cwd, sessionId, serverUrl, apiKey, timeoutMs, telemetryDir) {
-  const out = { uploaded: 0, retryableFailures: 0, permanentFailures: 0, aborted: false };
+  const out = { uploaded: 0, retryableFailures: 0, permanentFailures: 0, blocked: 0, aborted: false };
   if (!sessionId) {
     hookLog(HOOK_FILE, null, 'result', 'session-end flush: skipped, no session_id in payload', cwd);
     return out;
@@ -1611,15 +1719,19 @@ async function runSessionEndFlush(cwd, sessionId, serverUrl, apiKey, timeoutMs, 
       if (fallbackLine) hookLog(HOOK_FILE, sessionId, 'result', fallbackLine, cwd);
     }
 
-    const result = bodyBytes > CHUNK_SIZE_BYTES
-      ? await uploadFileChunked(serverUrl, apiKey, namespace, sessionId, body, timeoutMs, sessionId, cwd, null, null, telemetryDir, manifestKey)
-      : await uploadFile(serverUrl, apiKey, namespace, sessionId, body, timeoutMs, sessionId, cwd, null, null);
+    // Binary payloads in a transcript go out as stubs (transcript-binary-stub.md); `body` stays
+    // the raw read, which is what the manifest and the append state below describe.
+    const sendBody = stripUploadBody(namespace, body).body;
+    const sendBytes = sendBody.length;
+    const result = sendBytes > CHUNK_SIZE_BYTES
+      ? await uploadFileChunked(serverUrl, apiKey, namespace, sessionId, sendBody, timeoutMs, sessionId, cwd, null, null, telemetryDir, manifestKey)
+      : await uploadFileMaybeCompressed(serverUrl, apiKey, namespace, sessionId, sendBody, timeoutMs, sessionId, cwd, null, null, null, null, telemetryDir);
     // DD-25 feedback (a failed chunked upload can still carry `failedUploads` of earlier chunks).
     applyScopedUploadFeedback(telemetryDir, result, manifestKey, sessionId, cwd);
 
     if (result.success) {
       out.uploaded++;
-      hookLog(HOOK_FILE, sessionId, 'result', `${manifestKey}: uploaded ${(bodyBytes / 1024).toFixed(0)} KB`, cwd);
+      hookLog(HOOK_FILE, sessionId, 'result', `${manifestKey}: uploaded ${(sendBytes / 1024).toFixed(0)} KB`, cwd);
       // DD-26 scoped-path recording. Sanitizing only detects drops here: a body with a dropped
       // line is not what the full scan would send, so it is left for the next `Stop` to record.
       // The append state goes with it (Design Decisions 15, 19): none when the server reported
@@ -1856,10 +1968,26 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
   // Layout is <otelDir>/<sessionId>/<epochMs>-<seq>.jsonl, one file per inbound OTLP request.
   // Chunks are shipped in write order: the basename starts with a fixed-width epoch-ms stamp and
   // a zero-padded sequence, so a plain lexicographic sort across every session equals time order.
+  //
+  // Blocked chunks (FR-3): a chunk with a record in `otel-blocked.json` that is not among this
+  // run's ≤ 20 due ones is left out of the run (counted in the `blocked` bucket only); its key
+  // still counts as seen for the manifest prune.
+  /** @type {ReturnType<typeof openBlockedRun>|null} */
+  let blockedRun = null;
+  /** Manifest keys of blocked chunks left out of this run. */
+  const blockedSkippedKeys = new Set();
+  let blockedSkipped = 0;
   if (config && config.otelEnabled) {
     const otelDir = resolveOtelDir(cwd, config);
     if (fs.existsSync(otelDir)) prunableNamespaces.add('claude-otel');
-    for (const { sessionId, name, size, filePath } of listOtelChunks(otelDir)) {
+    const otelChunks = listOtelChunks(otelDir);
+    blockedRun = openBlockedOtelRun(otelDir, otelChunks, serverUrl, hookSessionId, cwd);
+    for (const { sessionId, name, size, filePath } of otelChunks) {
+      if (blockedRun.skip(chunkKey(sessionId, name))) {
+        blockedSkippedKeys.add(`claude-otel/${sessionId}/${name}`);
+        blockedSkipped++;
+        continue;
+      }
       filesToProcess.push({
         namespace: 'claude-otel',
         sessionId,
@@ -2516,6 +2644,12 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
       return { success: false, reason };
     }
 
+    // Binary payloads (base64 images / PDFs) in a transcript are replaced with stubs before upload
+    // (algorithm doc transcript-binary-stub.md, the one exception to "upload as is"). No record is
+    // dropped, so the manifests below still record the raw read (`readSize`, `rawBuf`): a session
+    // whose upload was only stripped is skipped on the next `Stop` like any other.
+    body = stripUploadBody(namespace, body).body;
+
     // For artisyn sessions only, prepend project-context events (harness-snapshot-ref, plus the
     // full harness-snapshot when unknown, plus any extraEvents such as the current-session
     // hook-status event). The artisyn log is the metadata carrier; the server merges it with the
@@ -2576,7 +2710,7 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
     // itself whether the single request it sends is gzipped.
     const result = bodyBytes > CHUNK_SIZE_BYTES
       ? await uploadFileChunked(serverUrl, apiKey, namespace, sessionId, body, timeoutMs, hookSessionId, cwd, parentSessionId || null, workflowRunId || null, telemetryDir, manifestKey, fileQuery, agentMeta)
-      : await uploadFileMaybeCompressed(serverUrl, apiKey, namespace, sessionId, body, timeoutMs, hookSessionId, cwd, parentSessionId || null, workflowRunId || null, fileQuery, agentMeta);
+      : await uploadFileMaybeCompressed(serverUrl, apiKey, namespace, sessionId, body, timeoutMs, hookSessionId, cwd, parentSessionId || null, workflowRunId || null, fileQuery, agentMeta, telemetryDir);
     const { success, reason, warnings, unknownSnapshotId, unknownOkfSnapshotId } = result;
     // Committed right away, so the next backlog file carries only the ref once the body landed.
     if (success && carriedBacklogOkf) commitOkfReport(unknownOkfSnapshotId);
@@ -2672,15 +2806,26 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
       statusCode: result.statusCode,
       unreachable: result.unreachable === true,
       errorCode: result.errorCode,
+      // FR-3: refused by an intermediary in every encoding (OTEL chunks become blocked records).
+      blockedByIntermediary: result.blockedByIntermediary === true,
+      snippet: typeof result.snippet === 'string' ? result.snippet : '',
     };
   }
 
-  /** DD-9 run result: per-file failures classified per DD-12, `aborted` per DD-13. */
-  const runResult = { uploaded: 0, retryableFailures: 0, permanentFailures: 0, aborted: false };
-  /** @param {{ success: boolean }} fileResult */
-  const countFailure = (fileResult) => {
+  /**
+   * DD-9 run result: per-file failures classified per DD-12, `aborted` per DD-13; `blocked` counts
+   * the OTEL chunks blocked by an intermediary this run plus the recorded ones left out (FR-3) —
+   * `classifyRunOutcome` ignores it.
+   */
+  const runResult = { uploaded: 0, retryableFailures: 0, permanentFailures: 0, blocked: blockedSkipped, aborted: false };
+  /**
+   * @param {{ success: boolean }} fileResult
+   * @param {boolean} [isBlocked] - an OTEL chunk recorded as blocked: neither retryable nor permanent
+   */
+  const countFailure = (fileResult, isBlocked = false) => {
     if (fileResult.success) return;
-    if (isRetryableUploadFailure(fileResult)) runResult.retryableFailures++;
+    if (isBlocked) runResult.blocked++;
+    else if (isRetryableUploadFailure(fileResult)) runResult.retryableFailures++;
     else runResult.permanentFailures++;
   };
 
@@ -2721,7 +2866,12 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
     const entry = mainPass[i];
     const fileResult = await processFile(entry, []);
     const { success, reason, warnings } = fileResult;
-    countFailure(fileResult);
+    const isOtelEntry = entry.namespace === 'claude-otel';
+    // FR-3: an OTEL chunk refused by an intermediary in every encoding gets (or updates) its
+    // blocked record; a success clears one. Transcripts never get a record.
+    const isBlocked = isOtelEntry && blockedRun !== null
+      && blockedRun.onResult(chunkKey(entry.sessionId, path.basename(entry.filePath)), fileResult, entry.size);
+    countFailure(fileResult, isBlocked);
     if (warnings && warnings.length > 0) {
       allWarnings.push(...warnings);
     }
@@ -2738,8 +2888,9 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
       break;
     }
     if (!success) {
-      if (entry.namespace === 'claude-otel') failedOtelPaths.add(entry.filePath);
-      nonUploadableLogs.push({ file: entry.filePath, reason });
+      if (isOtelEntry) failedOtelPaths.add(entry.filePath);
+      // Blocked chunks stay local to the hook: the server is not told (FR-3).
+      if (!isBlocked) nonUploadableLogs.push({ file: entry.filePath, reason });
       if (reason && reason.startsWith('timeout after')) {
         hadTimeoutFailure = true;
         upsertRecommendation(cwd, {
@@ -2757,6 +2908,11 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
   const seenManifestKeys = new Set(
     filesToProcess.map((f) => f.manifestKey ?? `${f.namespace}/${path.basename(f.filePath)}`),
   );
+  for (const key of blockedSkippedKeys) seenManifestKeys.add(key);
+
+  // FR-3: close the blocked-chunk state before the hook-status event is built, so the event carries
+  // this run's `otel-chunks-blocked` recommendation; its kept paths shield the chunks from the prune.
+  const blockedSummary = blockedRun ? finishBlockedOtelRun(blockedRun, serverUrl, hookSessionId, cwd) : null;
   const prunedEntries = pruneManifest(seenManifestKeys);
   if (prunedEntries > 0 || prunedV2Entries > 0) {
     // Force the write even if no upload happened this run: a pure-pruning run still shrank the map.
@@ -2834,7 +2990,8 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
   if (config && config.otelEnabled) {
     const otelDir = resolveOtelDir(cwd, config);
     const retentionDays = resolveOtelNumber(config, 'otelRetentionDays');
-    const pruned = pruneOtelDir(otelDir, retentionDays, hookSessionId, cwd, failedOtelPaths);
+    const pruned = pruneOtelDir(otelDir, retentionDays, hookSessionId, cwd, failedOtelPaths,
+      blockedSummary ? blockedSummary.keptPaths : new Set());
     hookLog(HOOK_FILE, hookSessionId, 'result',
       `otel prune: deleted=${pruned.deleted} kept=${pruned.kept} failed=${pruned.failed} retentionDays=${retentionDays}`,
       cwd);

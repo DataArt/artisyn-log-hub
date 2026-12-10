@@ -5,7 +5,7 @@ description: "Current behaviour of the Claude Code hook: where its source lives 
 tags:
   - hooks
   - otel
-generated: { by: "claude-code", at: "2026-12-09T18:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-11T12:00:00+04:00" }
 ---
 
 # Hook System Overview
@@ -173,6 +173,43 @@ rules you would not guess:
   The Claude sandbox launcher sets it because the main checkout is not mounted
   ([docker-dev-container.md](docker-dev-container.md)). The cwd-inside rule keeps child processes
   in unrelated repos (test fixture repos) unaffected even when the variable is set container-wide.
+- **Session anchor** (hook 4.3.0, `resolveSessionCwd` in `hook-guards.js`, GH-236). A session
+  belongs to the repo it was **launched** in. Every entry point — `telemetry-hook.js`,
+  `lifecycle-hook.js` (all events), `send-logs-hook.js` (Stop / SessionEnd), `post-turn-analysis-hook.js`,
+  `tool-wrap-powershell.js` — resolves the payload `cwd` once, before any other work, and passes
+  the result on; downstream code keeps taking `cwd`. `--run-job` (uses the already anchored
+  `job.cwd`), `--otel-sweep` (the registered `gitRoot`) and children given `--cwd` do not resolve
+  again.
+  - **Launch repo** = `resolveInstalledRoot` evaluated against the launch dir (`CLAUDE_PROJECT_DIR`,
+    else the install root of the payload cwd), never against the current cwd, so it does not change
+    when the session moves.
+  - **Kept** (byte-identical values): a cwd in the launch repo's checkout (any subfolder, a non-git
+    folder under it), a strict linked worktree of it (`gitdir:` under `<root>/.git/worktrees/`), or
+    anything under an `ARTISYN_PROJECT_ROOT` that contains the launch dir (nested repos included).
+  - **Moved** → the cwd becomes the launch dir: a sibling repo, a non-git folder outside the launch
+    repo, a cwd outside the override, and also a **nested clone or submodule inside the launch repo**
+    (its nearest `.git` differs, and `.git/modules/` does not pass the strict worktree check). Git
+    then runs in the launch dir, so a worktree launch keeps its `worktreeRoot` / branch, and
+    `hook.log`, state, telemetry, the register `gitRoot`, the upload job `cwd` / `gitRoot`, the
+    transcript slug, `prompt_start.git` and the SessionStart `git` block all name the launch repo;
+    no `.artisyn/` is ever created in the repo the session moved into. The first entry point that
+    sees a move writes one `warn` per session per cwd checkout root (claim key
+    `session-moved:<root>` / `session-moved:none` in `otel-session-warnings.json`):
+    `session moved out of launch repo: launchRepo=<root> cwdGitRoot=<root|none> CLAUDE_PROJECT_DIR=<dir|(unset)> — anchored to <cwd>`.
+  - **Fast path** (no git spawn): when the launch dir sits in the install repo as far as the fs
+    shows (its nearest `.git` folder is the repo-local script's base folder, or — non-repo-local
+    install — it is in any checkout) and the cwd is the launch dir or under it with no `.git` in
+    between, the cwd is kept after an fs walk only. One `git rev-parse` costs ~38 ms on Windows, so
+    `PreToolUse` / `PostToolUse` of a session that never moves pay nothing extra. Otherwise the slow
+    path runs `resolveInstalledRoot` once and decides "moved" from the fs.
+  - **No launch repo → no-op (FR-6).** When the launch dir (`CLAUDE_PROJECT_DIR`, else the payload
+    `cwd`, else the process cwd) has no `.git` at or above it and no `ARTISYN_PROJECT_ROOT` contains
+    it, the hook was installed bypassing the installer: every entry point exits 0 silently — no
+    output, no `hook.log`, no `.artisyn/`, no uploads, no receiver, no bootstrap — wherever the
+    script itself is installed. Empty or invalid stdin in a non-git process cwd is a no-op too.
+  - Without `CLAUDE_PROJECT_DIR` the launch dir is the install root of the payload cwd; for a
+    repo-local install (script root wins) a cwd in another repo is anchored at the script's repo.
+  - Fail-open: any exception keeps the payload `cwd` unchanged.
 - **`ARTISYN_GIT_TIMEOUT_MS`** (hook 3.7.0, tests/diagnostics only): an integer 100…60000 in the
   environment replaces `GIT_DEFAULT_TIMEOUT_MS` (2000 ms), the default budget of `git()` /
   `gitWithInput()` in `git-context.js`; anything else is ignored. Never read from the config files.
@@ -197,7 +234,7 @@ fail.
 | Namespace | Source | Notes |
 |---|---|---|
 | `artisyn` | `<telemetryDir>/<session_id>.jsonl` | The hook's own events, plus lines injected at upload (below) |
-| `claude` | `<claudeConfigDir>/projects/<slug>/<session>.jsonl` | Claude Code transcripts, uploaded **as is** — never augmented |
+| `claude` | `<claudeConfigDir>/projects/<slug>/<session>.jsonl` | Claude Code transcripts, uploaded **as is** — never augmented, except that base64 binary payloads are replaced with stubs (hook `4.2.0`+, `binary-stub.js`) |
 | `claude-subagent` | `…/<session>/subagents/*.jsonl` and `…/subagents/workflows/<wf-id>/agent-*.jsonl` | `parentSessionId` = `agent-<parentAgentId>` from the sibling `<agent-id>.meta.json` (any nesting depth), falling back to the main session when the meta is missing; workflow agents also send `workflowRunId` = the `<wf-id>` folder name. Since `2.31.0` the same `.meta.json` read (`readAgentMeta`, one read per agent, fail-open) also gives `agentDescription` (its `description`) and `workflowPhase`, sanitised (`sanitizeAgentMeta`: trimmed, empty dropped, cut to 255 code points) and sent as query params only when non-empty, on the plain upload and every chunk — see [hook-api-versioning.md](hook-api-versioning.md) § "agentDescription / workflowPhase" |
 | `claude-otel` | `<telemetryDir>/otel/<session_id>/<epochMs>-<seq>.jsonl` | One immutable chunk per inbound OTLP request; gated on `otelEnabled`; collected unfiltered |
 | `tool-calls` | `<workDir>/tool-wrap/upload/<session_id>.jsonl` | Assembled by `tool-wrap-records.js` just before upload; the whole cumulative set is re-sent each time (the server keeps one per session) |
@@ -435,8 +472,9 @@ costs work, never correctness):
 | `.claude-logs.sent` | `send-logs-hook.js` | Upload manifest (size only; read by every hook version) |
 | `.claude-logs.sent.v2` | `send-logs-hook.js`, `upload-skip.js` | Upload manifest v2 (size, pre-read mtime, params hash, `tool-calls` fingerprint; hook `3.2.0`+; append state `appendBytes` / `appendLines` / `appendSha256`, hook `3.3.0`+) |
 | `append-off.json` | `append-upload.js` | Per-server 1 h cooldown of append uploads after a `404` / `413` (hook `3.3.0`+) |
-| `.claude-logs.pending` | `upload-logs.js` | In-progress chunked uploads (v2 JSON; an old positional file is ignored) |
-| `gzip-stat.json` | `upload-logs.js` | Last compression ratio, seeds the next slice-size prediction |
+| `.claude-logs.pending` | `upload-logs.js` | In-progress chunked uploads (v2 JSON; an old positional file is ignored; a record with a zstd slice stores `sha256z`, so an older hook restarts it) |
+| `gzip-stat.json` | `upload-logs.js` | Last compression ratio per encoding (`ratio` gzip, `zstd.ratio`), seeds the next slice-size prediction |
+| `server-encodings.json` | `upload-logs.js` | Per server: the `X-LogHub-Accept-Encoding` list from Log Hub answers (24 h) and a refused zstd (`zstdRefusedUntil`, 24 h); missing = gzip only. Algorithm: `algorithms/hook-upload-skip.md` rules 13–17 |
 | `.upload.lock` | `upload-logs.js` | Upload mutual exclusion |
 | `<session_id>.jsonl.lock` | `write-telemetry.js` | Per-append lock (WSL / network shares) |
 
@@ -468,7 +506,13 @@ Debugging procedure: the `hook-debugging` skill.
   security team / AV) can audit in the installed folder: no native binaries, `.node` addons, WASM,
   minified or bundled blobs. Performance-motivated native code belongs on the server.
 - **Never augment Claude Code's transcripts** — upload them as is; the hook's own knowledge goes
-  into `artisyn` lines (`.claude/rules/hook.md`).
+  into `artisyn` lines (`.claude/rules/hook.md`). One owner-approved exception (hook `4.2.0`+):
+  base64 binary payloads (images, PDFs) in a `claude` / `claude-subagent` upload are replaced with a
+  stub (`data`/`base64` emptied, `bytes` and PNG/JPEG `width`/`height` appended) by `binary-stub.js`
+  — on the full, append, `SessionEnd` and prompt uploads. Every record is kept, an unparsable line
+  goes out unchanged, the local file is never touched; `contentSha256` and the chunked-resume hash
+  cover the stripped body sent, while the append state and the upload-skip manifest stay over the
+  raw file (stripping is not a drop). Rule: [transcript-binary-stub](algorithms/transcript-binary-stub.md).
 - **HARD PRIVACY CONSTRAINT — never upload the content of user or local files.** Owner decision
   (2026-12-07); no feature, option or debug mode may relax it. Files in scope are those the hook
   reads itself that are personal to the developer:

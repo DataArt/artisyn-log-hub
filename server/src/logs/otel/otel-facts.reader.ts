@@ -22,6 +22,11 @@ import { costExcludesUtilityCallsSql } from '../otel-cost.sql';
 import type { TeamScope } from '../team-scope';
 import { pickOtelInterval } from './otel-classify';
 import {
+  computeOtelCoverage,
+  type OtelCoverageResponse,
+} from './otel-coverage';
+import { loadOtelCoverageInput } from './otel-coverage.sql';
+import {
   countUnconfirmed,
   isOtelTeamMember,
   loadFilterOptions,
@@ -373,7 +378,7 @@ export function computeOtelLiveness(
  */
 export function buildOtelSessionStatus(
   state: OtelStateRow | null,
-  unconfirmed: { calls: number; spans: number },
+  unconfirmed: { calls: number; spans: number; costUsdMicros?: string },
   now: Date,
   report: OtelStatusReport = NO_OTEL_STATUS_REPORT,
 ): OtelSessionStatus {
@@ -423,6 +428,9 @@ export function buildOtelSessionStatus(
       active: isRecent(rtLastAt, now, OTEL_SESSION_ENDED_MS),
       unconfirmedCalls: unconfirmed.calls,
       unconfirmedSpans: unconfirmed.spans,
+      ...(unconfirmed.costUsdMicros === undefined
+        ? {}
+        : { unconfirmedCostUsdMicros: unconfirmed.costUsdMicros }),
       lastRealtimeAt: rtLastAt === null ? null : rtLastAt.toISOString(),
       lastChunkAt: chunkLastAt === null ? null : chunkLastAt.toISOString(),
       chunkDelayed,
@@ -494,6 +502,13 @@ export interface SessionOtelInput {
   query: SessionOtelQuery;
   requesterUserId: number;
   now?: Date;
+}
+
+/** Input of {@link OtelFactsReader.getSessionOtelCoverage}. */
+export interface SessionOtelCoverageInput {
+  scope: OtelReadScope;
+  /** `sessions.session_id` of any node of the tree (DD-1 resolves the root). */
+  sessionId: string;
 }
 
 const ZERO_KPI_SUMS: OtelKpiSums = {
@@ -831,7 +846,7 @@ export class OtelFactsReader {
         const since = parsed !== null && parsed <= state.seq ? parsed : null;
         const unconfirmed =
           state.rtLastAt === null
-            ? { calls: 0, spans: 0 }
+            ? { calls: 0, spans: 0, costUsdMicros: '0' }
             : await countUnconfirmed(tx, root.rootId);
         const status = buildOtelSessionStatus(state, unconfirmed, now, report);
         const interval = await this.sessionInterval(tx, root.rootId, query);
@@ -928,6 +943,30 @@ export class OtelFactsReader {
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
+  }
+
+  /**
+   * The session OTEL coverage facts (2026-12-10 otel-loss-waf-heal, FR-5): the same root
+   * resolution and scope as {@link getSessionOtel}, but a session that is unknown or outside the
+   * caller's scope answers null — the controller turns that into a 404.
+   */
+  async getSessionOtelCoverage(
+    input: SessionOtelCoverageInput,
+  ): Promise<OtelCoverageResponse | null> {
+    const root = await resolveOtelRoot(this.db, input.sessionId);
+    if (root === null) return null;
+    const owner = await loadScopedRootOwner(
+      this.db,
+      input.scope,
+      root.rootSessionId,
+    );
+    if (!owner.inScope) return null;
+    const coverage = await loadOtelCoverageInput(
+      this.db,
+      root.rootId,
+      owner.ownerId,
+    );
+    return { facts: computeOtelCoverage(coverage) };
   }
 
   /** The session chart interval: explicit, or `auto` over the session's bucket span (DD-18). */

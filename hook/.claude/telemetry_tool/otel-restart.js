@@ -5,15 +5,17 @@
  *
  * `otel-receiver.js` never relaunches itself: a stale (older-version) receiver only ever exits when
  * something else asks it to. This module is that "something else" — it is required by
- * `otel-register.js`'s restart trigger (a `200` register response reporting an older
- * `receiverVersion` than this hook's own) and, via its TypeScript mirror
+ * `otel-register.js`'s restart triggers (legacy: a `200` register response reporting an older
+ * `receiverVersion` than this hook's own; shared, hook 4.1.0: a hello reporting one — with the
+ * authenticated `sendShutdown` callback below) and, via its TypeScript mirror
  * `artisyn-hooks-installer/src/otel-restart.ts`, by the installer's stop-before-install step. Both
  * callers need the exact same sequence, so it is written once here and ported once there — the two
  * codebases cannot `require`/`import` each other.
  *
  * The sequence (`stopReceiverAndWait`), matching the receiver's own contract exactly:
  *
- *   1. `POST /artisyn/shutdown {gitRoot, sessionId}` at `port`. Anything other than a `200` — no
+ *   1. `POST /artisyn/shutdown {gitRoot, sessionId}` at `port` (or the caller's `sendShutdown`
+ *      callback, which a shared receiver needs). Anything other than a `200` — no
  *      response at all (nothing listening, or an old pre-2.3.0 receiver 404ing the unknown path),
  *      a `409` (the port belongs to a different project's receiver), or any other status — is
  *      treated as "nothing to wait for" and returns immediately. This is the fail-open convention
@@ -312,23 +314,33 @@ function sleep(ms) {
  * call itself failing or being refused, resolves `stopped: false` with a `reason` describing why,
  * and the caller is expected to proceed regardless (an occupied port simply makes a freshly spawned
  * receiver exit 0 on `EADDRINUSE`).
+ *
+ * `opts.sendShutdown` (same meaning and default as in the TS twin `otel-restart.ts`) replaces step 1's
+ * unauthenticated `postShutdown` call: the shared receiver (DD-9) only accepts an authenticated
+ * shutdown, which the caller sends (`otel-register.js` → `sharedAuthedPost(…, SHUTDOWN_PATH, {})`).
+ * It resolves the answer's `{status, ok}`, or `null` on a transport failure; a rejection or throw
+ * counts as `null`. Absent → today's unauthenticated `postShutdown` (the legacy per-project path).
  * @param {number} port
  * @param {string} gitRoot
  * @param {string|null} [sessionId]
  * @param {{shutdownTimeoutMs?: number, graceMs?: number, gracePollIntervalMs?: number,
- *   portFreeRetries?: number, portFreeRetryIntervalMs?: number}} [opts]
+ *   portFreeRetries?: number, portFreeRetryIntervalMs?: number,
+ *   sendShutdown?: () => Promise<{status: number, ok: boolean}|null>}} [opts]
  * @returns {Promise<{stopped: boolean, reason?: string}>}
  */
 async function stopReceiverAndWait(port, gitRoot, sessionId, opts) {
+  const { sendShutdown, ...timing } = opts || {};
   const o = Object.assign({
     shutdownTimeoutMs: SHUTDOWN_TIMEOUT_MS,
     graceMs: SHUTDOWN_GRACE_MS,
     gracePollIntervalMs: GRACE_POLL_INTERVAL_MS,
     portFreeRetries: PORT_FREE_RETRIES,
     portFreeRetryIntervalMs: PORT_FREE_RETRY_INTERVAL_MS,
-  }, opts || {});
+  }, timing);
 
-  const response = await postShutdown(port, gitRoot, sessionId, o.shutdownTimeoutMs);
+  const response = typeof sendShutdown === 'function'
+    ? await Promise.resolve().then(() => sendShutdown()).catch(() => null)
+    : await postShutdown(port, gitRoot, sessionId, o.shutdownTimeoutMs);
   if (!response) return { stopped: false, reason: 'transport-error' };
   if (response.status === 409) return { stopped: false, reason: 'owner-mismatch' };
   // Any non-200/409 status (404 from a pre-shutdown-route receiver, 400, 5xx, …) is treated

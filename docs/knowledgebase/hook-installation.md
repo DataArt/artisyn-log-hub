@@ -1,11 +1,11 @@
 ---
 type: "Installation Guide"
 title: "Hook Installation Guide"
-description: "Install, upgrade, or uninstall the hook as a Claude Code plugin via npx, the JSON config reference, the per-user OTEL port and state (~/.artisyn/otel, ~/.artisyn/upload, node-check.json, ARTISYN_NODE_VERSION_OVERRIDE), the user-scope OTEL keys in ~/.claude/settings.json with validation and backup, the .claude/settings.local.json mirror and resource attributes, the foreign-collector proxy/keep/replace flow, managed settings, migration from the pre-plugin install, and verification steps."
+description: "Install, upgrade, or uninstall the hook as a Claude Code plugin via npx, the JSON config reference, the per-user OTEL port and state (~/.artisyn/otel, ~/.artisyn/upload, node-check.json, ARTISYN_NODE_VERSION_OVERRIDE), the user-scope OTEL keys in ~/.claude/settings.json with validation and backup, the .claude/settings.local.json mirror and resource attributes, the Read deny rules for the API key files, the install-time stop of an older shared receiver, the foreign-collector proxy/keep/replace flow, managed settings, migration from the pre-plugin install, and verification steps."
 tags:
   - hooks
   - otel
-generated: { by: "claude-code", at: "2026-12-09T18:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-10T18:00:00+04:00" }
 ---
 
 # Hook Installation Guide
@@ -30,7 +30,7 @@ file-copying or `.claude/settings.json` hand-editing step.
 
 Prerequisites:
 - Node.js in PATH — any current LTS release (the user-facing promise in `hook/INSTALL_HOOK.md`; the
-  technical floor is `engines >=18.19`; the docs recommend a patched 22.23.5 / 24.22.3 / 26.13.1 or later
+  technical floor is `engines >=18.19`; the docs recommend a patched 22.24.0 / 24.24.0 / 26.15.0 or later
   because 18 and 20 are EOL — a recommendation only, nothing enforces it). The hook runs with the user's own `node`; see the
   "Runs on every current Node.js LTS" principle in [hook-system-overview.md](hook-system-overview.md)
 - Git installed; project must be a git repository
@@ -88,7 +88,10 @@ npx "<server-origin>/static/artisyn-hooks-installer.tgz" install --server-url "<
    re-pins `port.json`, `token`, this repo's `repos.json` entry, `bin/`, the user OTEL keys, `forward.json`
    and (in `proxy` mode) the DD-21 entry — see [otel-receiver.md](otel-receiver.md) § "Per-user state
    bootstrap". The end result in the current home is the same as with older installers (installer for
-   hook `2.30.0`–`3.x` wrote these files itself, from TypeScript). See "OTEL settings" below.
+   hook `2.30.0`–`3.x` wrote these files itself, from TypeScript). See "OTEL settings" below. Since hook
+   `4.1.0` the same bootstrap run also merges the two `Read` deny rules into this repo's
+   `.claude/settings.local.json` (see "`Read` deny rules for the key files" below) — the installer has no
+   TypeScript writer of its own for them.
 5. Writes/merges `.artisyn/config/log-hub.json` (shared, non-per-developer settings; a legacy `otelReceiverPort`
    in it is removed) and `.artisyn/config/log-hub.local.json` — always written (installer `1.0.75`+): it gets
    `otelReceiverPort` (always overwritten from the port the bootstrap returned), `otelPortPin` when `--otel-port`
@@ -108,8 +111,13 @@ npx "<server-origin>/static/artisyn-hooks-installer.tgz" install --server-url "<
    `claude` not on `PATH`) is non-fatal: a warning prints both exact commands to run manually, in order.
 9. Post-install check of the home (hook `4.0.0`+, `verifyUserState`): every piece the bootstrap result lists
    plus `port.json` (with the returned port), `token`, this repo's `repos.json` entry and `bin/` must exist in
-   the real home; a missing piece is one problem line, non-fatal. Then the OTEL receiver smoke test — since
-   hook `2.30.0` the shared handshake (`verifyInstalledReceiver`):
+   the real home; a missing piece is one problem line, non-fatal. Since hook `4.1.0`, next
+   (`stopOlderSharedReceiver`): a hello on the shared port; a `receiverVersion` older than the installed
+   `version.json` (`compareHookVersions`; an unknown version never is) → `stopSharedReceiver(port)`
+   (authenticated shutdown, then the port wait), printing `✓ Stopped the older shared OTEL receiver …`, or one
+   `Warning: could not stop the older shared OTEL receiver … — the next Claude Code session replaces it` — never
+   an install failure. Then the OTEL receiver smoke test — since hook `2.30.0` the shared handshake
+   (`verifyInstalledReceiver`), which after such a stop spawns the new `bin/` copy:
    a hello with proof check against the receiver on the shared port, spawning `~/.artisyn/otel/bin/otel-receiver.js`
    with the shared argv when none answers, then an authenticated `session-status`. A listener that fails the
    proof is reported as "not this user's Log Hub receiver". Required but non-fatal, like step 8: on failure it
@@ -177,6 +185,8 @@ is reused, so upgrading never moves the shared port; the first upgraded repo of 
 writes the shared port into `otelReceiverPort` (`log-hub.local.json`), the user file and the local mirror,
 **deletes** `.artisyn/config/otel-port.json`, and does **not** stop the old per-project receiver
 (`stopExistingReceiverIfRunning` is no longer called): it keeps its old port, receives nothing new and idle-exits.
+A running **shared** receiver older than the upgraded hook is stopped (hook `4.1.0`+, install step 9), so the
+smoke test starts the new `bin/` copy.
 The old per-project port stays "owned" for this run (`readRecordedOtelPorts`), so the endpoints that still point at
 it are rewritten as stale. The trace
 answer (hook `2.29.0`+) comes from the stored `otelTraces` in `log-hub.json` without asking; an install that
@@ -216,7 +226,12 @@ loopback port outside the Artisyn range) stays, together with the exporter/proto
 `Note: .claude/<file> env.<KEY> is "<value>", which is not an Artisyn loopback receiver — leaving it untouched.`
 line names it. A file is rewritten (after its `.bak`) only when at least one key was removed and is never deleted;
 an `env` block left empty by the removal is dropped entirely. `settings.local.json` is cleaned whether or not
-`settings.json` exists.
+`settings.json` exists. In the same pass (hook `4.1.0`+) the two installer-owned `Read` deny rules are removed
+from the installed root's `.claude/settings.local.json` (`stripInstallerDenyRules` / `isInstallerDenyRule`:
+`Read(~/.artisyn/otel/registry.json)` and any `Read(//<anything>/.artisyn/config/log-hub.local.json)`); every
+other rule keeps its place, and an emptied `deny` / `permissions` is dropped like an emptied `env`. Copies a
+session wrote into a subdirectory's or a linked worktree's `.claude/settings.local.json` are left (they only deny a
+path).
 
 **Per-user OTEL state** (installer for hook `2.30.0`+, DD-27, AC-B2). `uninstall` removes this repo's entry from
 `~/.artisyn/otel/repos.json`. While other repos remain, nothing else changes there and it prints
@@ -229,7 +244,8 @@ Removing the **last** entry (`removeUserOtelState`):
   `withUserEnsureHook`); the write is validated and backed up like every other user-file write;
 - stops the shared receiver (authenticated shutdown, then the port wait);
 - unlinks the listed state files one by one (`port.json`, `token`, `repos.json`, `registry.json`,
-  `forward.json`, `receiver.log`, `claude-version.json` and the three `bin/` files), then `rmdir`s `bin/` and
+  `forward.json`, `receiver.log`, `claude-version.json`, a leftover `.bootstrap.lock`, `receiver-replace.json`
+  (hook `4.1.0`+) and the three `bin/` files — `STATE_FILES_TO_REMOVE`), then `rmdir`s `bin/` and
   `otel/` **non-recursively** — a folder holding anything Log Hub did not create is kept and named.
 
 `~/.claude/settings.json.artisyn-bak` is kept: it is the user's safety copy, and the message names it.
@@ -479,7 +495,9 @@ install removes it from there). The legacy per-project record `.artisyn/config/o
 install and upgrade.
 
 The rest of the per-user state dir (`token`, `repos.json`, `registry.json`, `forward.json`, `receiver.log`,
-`claude-version.json`, `bin/`) is described in [otel-receiver.md](otel-receiver.md) § "User-level state".
+`claude-version.json`, `receiver-replace.json`, `bin/`) is described in [otel-receiver.md](otel-receiver.md) §
+"User-level state". Since hook `4.1.0` `registry.json` holds no API key (`apiKey: ""` plus the `keyPath` of the
+repo's `log-hub.local.json`).
 `repos.json` gets one entry per installed repo: `{repoKey, gitRoot, otelDir, uploader, traces, installedAt,
 hookVersion}` (written by the hook's bootstrap since 4.0.0; before by `upsertRepoEntry` in the installer's
 `user-state.ts`); the receiver uses it to route records that carry an `artisyn.repo` tag before their session
@@ -489,13 +507,14 @@ registered.
 
 | Path | Written by | What |
 |---|---|---|
-| `~/.artisyn/otel/` | hook (bootstrap, 4.0.0+), receiver; older installers | the shared receiver: `port.json`, `token`, `repos.json`, `registry.json`, `.bootstrap.lock`, `forward.json`, `receiver.log`, `claude-version.json`, `bin/` ([otel-receiver.md](otel-receiver.md) § "User-level state"). Stays OTEL-only |
+| `~/.artisyn/otel/` | hook (bootstrap, 4.0.0+), receiver; older installers | the shared receiver: `port.json`, `token`, `repos.json`, `registry.json` (keyless since 4.1.0), `.bootstrap.lock`, `forward.json`, `receiver.log`, `claude-version.json`, `receiver-replace.json` (4.1.0+: throttle and back-off of replacing an older shared receiver, written by the bootstrap helpers under `.bootstrap.lock`), `bin/` ([otel-receiver.md](otel-receiver.md) § "User-level state"). Stays OTEL-only |
 | `~/.artisyn/upload/` | hook, receiver | the upload job queue (hook `3.0.0`+): `queue/` (jobs, their `.claim` files), `failed/` (jobs that gave up — no data lost), `heartbeat.json` (the uploader's 5 s heartbeat), `uploader.lock`, `spawn.mark` ([upload-job-queue.md](upload-job-queue.md)) |
 | `~/.artisyn/node-check.json` | hook | `{nodeVersion, shownAt}` — the once-per-24-h throttle of the `SessionStart` Node.js warning ([algorithms/node-version-check.md](algorithms/node-version-check.md)) |
 
 The hook's bootstrap creates `port.json`, `token`, the `repos.json` entry and `bin/` on the first
 `SessionStart` in a home and on every install (the installer runs it), whatever `otelEnabled` says; `upload/`
-and `node-check.json` are created by the hook on first use. The installer creates nothing under the home:
+and `node-check.json` are created by the hook on first use, `receiver-replace.json` on the first attempt to
+replace an older shared receiver. The installer creates nothing under the home:
 since hook `4.0.0` there is no `~/.artisyn/installer/` either (the downgrade guard unpacks into `os.tmpdir()`).
 
 **A teammate who only cloned the repo** (hook `4.0.0`+) does not need to run the installer for the shared
@@ -635,6 +654,40 @@ mirror also gets `OTEL_RESOURCE_ATTRIBUTES` = the user-scope value (if any) + th
 `artisyn.repo` entry is replaced). A local value replaces the user value in Claude Code, so the user's own
 attributes are carried over. The `repoKey` tag lets the shared receiver route records to this repo before the
 session registers; it is a hash, so no local path reaches a foreign collector.
+
+#### `Read` deny rules for the key files (hook `4.1.0`+)
+
+So that Claude Code's own `Read` tool cannot open the Log Hub API key, the hook's self-bootstrap (every
+`SessionStart`, and the installer through its `--installer` bootstrap run) merges two rules into
+`permissions.deny` of `.claude/settings.local.json`:
+
+- `Read(~/.artisyn/otel/registry.json)` — `~/` is the home directory (on Windows `%USERPROFILE%`);
+- `Read(//<posix keyPath>)` — the absolute path of the installed root's `.artisyn/config/log-hub.local.json`, with
+  forward slashes and a Windows drive `D:\x` written `d/x` (e.g. `Read(//d/src/repo/.artisyn/config/log-hub.local.json)`,
+  `Read(//home/u/repo/.artisyn/config/log-hub.local.json)`). Claude Code reads `//` as an absolute path.
+
+**Where.** The installed root's `.claude/settings.local.json` and — at `SessionStart`, when different — the launch
+directory's (`CLAUDE_PROJECT_DIR`, else the session's `cwd`), but only when that directory lies inside the
+installed root or is a linked worktree of the same repository: Claude Code on Windows reads only the launch
+directory's local settings file, while macOS / Linux read the repository root's. A session launched anywhere else
+never gets a `.claude/` folder. A `settings.local.json` the hook creates in a subdirectory or a worktree is not
+covered by any `.gitignore` the hook writes (it touches neither `.gitignore` nor `info/exclude`), so it may show as
+untracked in `git status`; it holds only paths, no secret. The tracked `.claude/settings.json` is never written.
+
+**How.** Missing rules are appended (pure `mergeDenyReadRules` + `denyRuleStrings` in
+`user-state-bootstrap.js`), nothing is duplicated, every other rule and key stays, the write is atomic (tmp +
+rename) and makes **no** backup. An unparsable file, or a `permissions` / `deny` of the wrong type, is left byte for
+byte with one `warn` in `hook.log`. The step runs even when the per-user steps failed. Since local deny rules count
+towards the harness snapshot id, each repo uploads one new snapshot once; its content is unchanged (only `project`
+rules are uploaded).
+
+**What they do not cover.** The rules stop Claude Code's `Read` tool; the current Claude Code docs say a `Read`
+deny also covers the `Bash` file commands Claude Code recognises (such as `cat`), but not every `Bash` read — a
+script or interpreter that opens the file itself (`node -e …`, a test that loads the config) is not stopped. They
+lower the chance of the key landing in a transcript; they are not a sandbox.
+
+**Uninstall** removes the two shapes from the installed root's file only (see "Uninstall"); copies in
+subdirectory / worktree launch directories are left, since they only deny a path.
 
 #### User-scope OTEL keys: `~/.claude/settings.json` (hook `2.30.0`+)
 

@@ -41,6 +41,20 @@
 // 4-element `[mtimeMs, size, sha256, meta]` entries of `okf-state.json`; step 5 that an unchanged
 // run leaves `okf-state.json` untouched; step 5b that a legacy 3-element entry is refilled once.
 //
+// Receiver registry without the API key (hook 4.1.0, 2026-12-10, FR-6 / FR-8): step 1b checks the
+// built plugin's `timeout: 120` on the SessionStart / UserPromptSubmit entries and that step 1's
+// SessionStart self-healed a previously installed repo with the two `Read` deny rules in
+// `.claude/settings.local.json` even though the per-user steps failed; step 14 the subdirectory and
+// linked-worktree launch dirs, a launch dir outside the installed root (nothing created), a broken
+// `settings.local.json` (left byte for byte, one warning) and that no backup, `.gitignore` or
+// `info/exclude` change is made.
+//
+// Session anchor (hook 4.3.0, 2026-12-10-hook-mixed-repo-anchor): step 15 runs a session launched
+// in the installed repo whose later events carry a sibling repo as their cwd (`CLAUDE_PROJECT_DIR`
+// = the launch dir) in its own bootstrapped home — register, jobs, transcript, sub-agent and OTEL
+// data all go to the launch repo (AC-1…AC-4, AC-6); step 14 checks that a worktree launch that
+// moves keeps its worktree git block and that staying sessions write what they wrote before (AC-5).
+//
 // Replaces:
 //   - server/test/hook-state.e2e-spec.ts (11)
 //   - tests/e2e/hook-state.spec.ts (2)
@@ -67,9 +81,11 @@ import {
   isRecord,
   makeFakeGitRepo,
   makeFakeHome,
+  normalizePath,
   pathWith,
   pluginHookCommands,
   QUIET_HOOK_CONFIG,
+  rawRequest,
   readHookLog,
   readRecommendations,
   runPluginEvent,
@@ -86,6 +102,7 @@ import {
   type HookInput,
 } from '../helpers/hook-process';
 import { ndjson, postLogs, storedBody } from '../helpers/ingest';
+import { denyRulesOf, readJson } from '../helpers/installer';
 import { ownRepoId, rangeAround } from '../helpers/prompt-session';
 import { waitForQueueIdle } from '../helpers/queue';
 import { logTurns, openSession, summaryTile, usd4 } from '../helpers/session-view';
@@ -185,7 +202,8 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
   users,
   page,
 }) => {
-  test.setTimeout(300_000);
+  // Step 15 (the moved session: bootstrap, two receiver-run jobs, server checks) adds ~1 min.
+  test.setTimeout(420_000);
   const run = runToken();
   const dirs = tempDirs();
   const latestFile = path.join(STAND_STATIC_DIR, 'latest-hook-version.json');
@@ -355,6 +373,27 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
       });
       const stopRuns = await fire({ hook_event_name: 'Stop', transcript_path: transcript });
       expect(stopRuns, 'send-logs-hook and post-turn-analysis-hook').toHaveLength(2);
+    });
+
+    await test.step('1b. hook 4.1.0 (FR-6 / FR-8): every SessionStart and UserPromptSubmit command entry carries timeout 120; step 1’s SessionStart in this previously installed repo added both Read deny rules to .claude/settings.local.json once, kept the user’s key there, wrote no backup and left settings.json alone — although the per-user steps failed (uncreatable ~/.artisyn/otel)', async () => {
+      const hooksJson: unknown = JSON.parse(fs.readFileSync(path.join(plugin, 'hooks', 'hooks.json'), 'utf8'));
+      const groups = isRecord(hooksJson) && isRecord(hooksJson.hooks) ? hooksJson.hooks : {};
+      for (const event of ['SessionStart', 'UserPromptSubmit']) {
+        const entries = (Array.isArray(groups[event]) ? groups[event] : []).flatMap((g: unknown) => (isRecord(g) && Array.isArray(g.hooks) ? g.hooks : []));
+        expect(entries.length, `${event} has command entries`).toBeGreaterThan(0);
+        for (const entry of entries) expect(isRecord(entry) ? entry.timeout : null, `${event}: ${JSON.stringify(entry)}`).toBe(120);
+      }
+      const local: unknown = JSON.parse(fs.readFileSync(path.join(repo, '.claude', 'settings.local.json'), 'utf8'));
+      expect(local).toEqual({
+        enabledMcpjsonServers: ['fake-mcp'],
+        permissions: { deny: denyRulesOf(repo) },
+      });
+      expect(fs.readdirSync(path.join(repo, '.claude')).filter((n) => /bak/i.test(n)), 'no backup file').toEqual([]);
+      const tracked = path.join(repo, '.claude', 'settings.json');
+      expect(fs.existsSync(tracked) ? fs.readFileSync(tracked, 'utf8') : '', 'never the tracked settings.json').not.toContain('Read(');
+      const log = readHookLog(repo).filter((l) => l.includes(sid));
+      expect(log.some((l) => l.includes('user-state bootstrap: state-dir')), 'the per-user steps failed').toBe(true);
+      expect(log.filter((l) => l.includes('deny rules: added Read deny rules')), log.join('\n')).toHaveLength(1);
     });
 
     const repoId = await test.step('3. within 10 s: repository chain, the session of the key owner on feature/chain', async () => {
@@ -728,7 +767,7 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
       await expect(page.getByText('rule: broken-upload-file')).toHaveCount(0);
     });
 
-    await test.step('13. Node.js advisory (hook 3.0.0, DD-15/DD-16): SessionStart on Node 20.11.0 with otelEnabled and no OTEL exporter env prints ONE JSON object whose systemMessage holds the OTEL warning and the Node warning; a second SessionStart shows no Node warning (24 h throttle) and, since hook 4.0.0, no OTEL warning either (the first session wrote the user OTEL keys); 26.13.1 shows none', async () => {
+    await test.step('13. Node.js advisory (hook 3.0.0, DD-15/DD-16): SessionStart on Node 20.11.0 with otelEnabled and no OTEL exporter env prints ONE JSON object whose systemMessage holds the OTEL warning and the Node warning; a second SessionStart shows no Node warning (24 h throttle) and, since hook 4.0.0, no OTEL warning either (the first session wrote the user OTEL keys); 26.15.0 shows none', async () => {
       // Its own repo and home, so the throttle file and step 1's SessionStart do not interfere. No
       // port.json in the home: since hook 4.0.0 the first SessionStart bootstraps the per-user state
       // there (FR-10) and runs shared, writing the OTEL keys into the fake home's user settings.
@@ -769,7 +808,7 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
         const parts = String(first).split('\n\n');
         expect(parts, String(first)).toHaveLength(2);
         expect(parts[0]).toMatch(/^Artisyn log-hub: OTEL telemetry of this session will be lost/);
-        expect(parts[1]).toBe('Log Hub: Node.js 20.11.0 is end-of-life — upgrade to Node.js 22.23.5, 24.22.3 or 26.13.1 or newer. Log Hub hooks keep working.');
+        expect(parts[1]).toBe('Log Hub: Node.js 20.11.0 is end-of-life — upgrade to Node.js 22.24.0, 24.24.0 or 26.15.0 or newer. Log Hub hooks keep working.');
         const state: unknown = JSON.parse(fs.readFileSync(path.join(nHome, '.artisyn', 'node-check.json'), 'utf8'));
         expect(state).toMatchObject({ nodeVersion: '20.11.0' });
         // Hook 4.0.0: the first session bootstrapped the home and wrote the user OTEL keys.
@@ -782,13 +821,290 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
         expect(second ?? '', 'throttled: no Node warning within 24 h').not.toMatch(nodeWarning);
         expect(second ?? '', 'the OTEL keys the first session wrote are in effect now').not.toMatch(otelLost);
 
-        const patched = await sessionStart(`h09n3-${run}`, '26.13.1');
+        const patched = await sessionStart(`h09n3-${run}`, '26.15.0');
         expect(patched ?? '', 'a patched Node gets no warning').not.toMatch(nodeWarning);
         expect(readHookLog(nRepo, 'lifecycle-hook.js').filter((l) => l.includes('node-version warning shown'))).toHaveLength(1);
       } finally {
         // The shared receiver the bootstrapped SessionStart spawned (uploader role, 10-min idle).
         killUploaderOf(nHome);
       }
+    });
+
+    await test.step('14. FR-6: Read deny rules per launch dir — a subdirectory session and a linked-worktree session each get both rules (the installed root’s key file) in their own .claude/settings.local.json next to the root’s, once; a launch dir outside the installed root gets no .claude/; a broken root settings.local.json is left byte for byte with one warning and the session completes; no backup files, .gitignore and info/exclude untouched', async () => {
+      const dRepo = makeFakeGitRepo(dirs, { remote: `git@git.arrakis.test:e2e/${run}/deny.git` });
+      const dHome = makeFakeHome(dirs);
+      receiverHomes.push(dHome);
+      const dPlugin = await installBuiltPlugin(stand.url, dRepo);
+      writeStandConfig(dRepo, stand.url, key.key);
+      const readOrNull = (file: string) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null);
+      const excludeFile = path.join(dRepo, '.git', 'info', 'exclude');
+      const gitignoreFile = path.join(dRepo, '.gitignore');
+      const excludeBefore = readOrNull(excludeFile);
+      const gitignoreBefore = readOrNull(gitignoreFile);
+      const rules = denyRulesOf(dRepo);
+      const localSettings = (dir: string) => path.join(dir, '.claude', 'settings.local.json');
+      const denyOf = (dir: string): unknown => {
+        const parsed: unknown = JSON.parse(fs.readFileSync(localSettings(dir), 'utf8'));
+        return isRecord(parsed) && isRecord(parsed.permissions) ? parsed.permissions.deny : undefined;
+      };
+      const start = async (sessionId: string, launchDir: string) => {
+        const runs = await runPluginEvent(
+          dPlugin,
+          { hook_event_name: 'SessionStart', source: 'startup', session_id: sessionId, cwd: launchDir },
+          { home: dHome, env: { ...env, CLAUDE_PROJECT_DIR: launchDir } },
+        );
+        for (const r of runs) expect(r.code, `${sessionId}: ${r.stderr}`).toBe(0);
+      };
+
+      const sub = path.join(dRepo, 'packages', 'app');
+      fs.mkdirSync(sub, { recursive: true });
+      await start(`h09d1-${run}`, sub);
+      expect(denyOf(dRepo), 'the installed root').toEqual(rules);
+      expect(denyOf(sub), 'the subdirectory launch dir').toEqual(rules);
+      await start(`h09d2-${run}`, sub);
+      expect(denyOf(sub), 'a second session adds nothing').toEqual(rules);
+      expect(denyOf(dRepo)).toEqual(rules);
+
+      const wt = path.join(dirs.make('deny-wt'), 'wt');
+      execFileSync('git', ['worktree', 'add', '-q', '-b', `wt-${run}`, wt], { cwd: dRepo, stdio: 'ignore' });
+      await start(`h09d3-${run}`, wt);
+      expect(denyOf(wt), 'the worktree denies the main checkout’s key file').toEqual(rules);
+
+      // AC-5 (hook 4.3.0, session anchor): git runs in the launch dir. A session launched in the
+      // worktree that `cd`s into a sibling repo still writes the worktree's git block (root,
+      // worktreeRoot, branch) — the very block a session staying in the worktree writes; a session
+      // staying in a subfolder of the main checkout writes the main checkout's, as before. The
+      // prompt_start line is what the Stop uploads; it lands in the installed root's telemetry dir.
+      const dSibling = makeFakeGitRepo(dirs, { remote: `git@git.arrakis.test:e2e/${run}/deny-sibling.git` });
+      const promptGit = async (sessionId: string, launchDir: string, cwd: string): Promise<Record<string, unknown>> => {
+        const runs = await runPluginEvent(
+          dPlugin,
+          { hook_event_name: 'UserPromptSubmit', session_id: sessionId, cwd, prompt: 'ac-5' },
+          { home: dHome, env: { ...env, CLAUDE_PROJECT_DIR: launchDir } },
+        );
+        for (const r of runs) expect(r.code, `${sessionId}: ${r.stderr}`).toBe(0);
+        const file = path.join(telemetryDir(dRepo), `${sessionId}.jsonl`);
+        const lines: unknown[] = fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean).map((l): unknown => JSON.parse(l));
+        const promptStart = lines.find((e) => isRecord(e) && e.event === 'prompt_start');
+        if (!isRecord(promptStart) || !isRecord(promptStart.git)) throw new Error(`${sessionId}: no prompt_start git block in ${file}`);
+        return promptStart.git;
+      };
+      const gitView = (g: Record<string, unknown>) => ({
+        repo: g.repo,
+        root: normalizePath(String(g.root)),
+        worktreeRoot: normalizePath(String(g.worktreeRoot)),
+        branch: g.branch,
+      });
+      const stayWt = gitView(await promptGit(`h09w1-${run}`, wt, wt));
+      expect(stayWt, 'a session staying in the worktree: the worktree’s block, as before').toEqual({
+        repo: `git@git.arrakis.test:e2e/${run}/deny.git`,
+        root: normalizePath(dRepo),
+        worktreeRoot: normalizePath(wt),
+        branch: `wt-${run}`,
+      });
+      const movedWt = gitView(await promptGit(`h09w2-${run}`, wt, dSibling));
+      expect(movedWt, 'a worktree launch that moved into the sibling keeps worktreeRoot and branch').toEqual(stayWt);
+      const staySub = gitView(await promptGit(`h09w3-${run}`, sub, sub));
+      expect(staySub, 'a session staying in the main checkout: unchanged').toEqual({
+        repo: `git@git.arrakis.test:e2e/${run}/deny.git`,
+        root: normalizePath(dRepo),
+        worktreeRoot: normalizePath(dRepo),
+        branch: 'main',
+      });
+      expect(fs.existsSync(path.join(dSibling, '.artisyn')), 'nothing written into the sibling').toBe(false);
+      const movedLines = readHookLog(dRepo).filter((l) => l.includes('session moved out of launch repo'));
+      expect(movedLines.filter((l) => l.includes(`h09w2-${run}`)), movedLines.join('\n')).toHaveLength(1);
+      expect(movedLines.filter((l) => l.includes(`h09w1-${run}`) || l.includes(`h09w3-${run}`)), 'staying sessions never log a move').toEqual([]);
+
+      const outside = dirs.make('deny-outside');
+      await start(`h09d4-${run}`, outside);
+      expect(fs.existsSync(path.join(outside, '.claude')), 'no .claude/ outside the installed root').toBe(false);
+
+      const broken = '{ "permissions": { "deny": [ "Bash(rm:*)", broken';
+      fs.writeFileSync(localSettings(dRepo), broken);
+      await start(`h09d5-${run}`, dRepo);
+      expect(fs.readFileSync(localSettings(dRepo), 'utf8'), 'byte for byte').toBe(broken);
+      const warns = readHookLog(dRepo).filter((l) => l.includes(`h09d5-${run}`) && l.includes('user-state bootstrap: deny-rules:'));
+      expect(warns, readHookLog(dRepo).join('\n')).toHaveLength(1);
+      expect(warns[0]).toContain('was left unchanged');
+
+      for (const dir of [dRepo, sub, wt]) {
+        expect(fs.readdirSync(path.join(dir, '.claude')).filter((n) => /bak/i.test(n)), `${dir}: no backup file`).toEqual([]);
+      }
+      expect(readOrNull(excludeFile), 'info/exclude untouched').toBe(excludeBefore);
+      expect(readOrNull(gitignoreFile), '.gitignore untouched').toBe(gitignoreBefore);
+    });
+
+    await test.step('15. session anchor (hook 4.3.0, AC-1/2/3/4/6): a session launched in the installed repo that cd-ed into a sibling git repo without a hook — prompts, a tool call, a sub-agent and two Stops with the sibling as payload cwd — registers with the launch repo, both Stop jobs run, its transcript, sub-agent and OTEL record reach the server under the launch repository only; the sibling gets no .artisyn/ and no repository row, a foreign transcript in the sibling’s project folder is never uploaded, and hook.log names the move once', async () => {
+      // Its own repo pair and a fresh home the SessionStart bootstraps (shared receiver, uploader
+      // role), so every Stop is handed to the receiver as a job — the setup where the receiver used
+      // to refuse the moved session's register and jobs with `uploader-not-allowed` (the repo-local
+      // uploader is not inside the sibling's git root).
+      const mRemote = `git@git.arrakis.test:e2e/${run}/moved-launch.git`;
+      const mRepoUrl = `https://git.arrakis.test/e2e/${run}/moved-launch`;
+      const mRepo = makeFakeGitRepo(dirs, { remote: mRemote, branch: 'feature/moved' });
+      const sibling = makeFakeGitRepo(dirs, { remote: `git@git.arrakis.test:e2e/${run}/moved-sibling.git` });
+      const mHome = makeFakeHome(dirs);
+      receiverHomes.push(mHome);
+      const mPlugin = await installBuiltPlugin(stand.url, mRepo);
+      writeStandConfig(mRepo, stand.url, key.key, { otelEnabled: true, otelRealtime: false });
+      const msid = `h09m-${run}`;
+      const mAgent = `agent-${run}m1`;
+      const foreignSid = `h09f-${run}`;
+      const mEnv = { ...env, CLAUDE_PROJECT_DIR: mRepo };
+      const mFire = async (input: HookInput, timeoutMs = 60_000) => {
+        const runs = await runPluginEvent(mPlugin, { ...input, session_id: msid }, { home: mHome, env: mEnv, timeoutMs });
+        for (const r of runs) expect(r.code, `${String(input.hook_event_name)}: ${r.stderr}`).toBe(0);
+      };
+      const sidLines = () => readHookLog(mRepo).filter((l) => l.includes(`[${msid}]`));
+
+      // Claude Code writes the session's transcripts under the launch dir's project slug.
+      const t0 = Date.now() - 5 * 60_000;
+      const at = (s: number) => new Date(t0 + s * 1000).toISOString();
+      const mTranscript = path.join(claudeProjectDir(mHome, mRepo), `${msid}.jsonl`);
+      const turn = (n: number, cwd: string, prompt: string) => [
+        { type: 'user', uuid: `m-u${n}`, sessionId: msid, timestamp: at(n * 60), cwd, gitBranch: 'feature/moved', message: { role: 'user', content: prompt } },
+        {
+          type: 'assistant', uuid: `m-a${n}`, parentUuid: `m-u${n}`, sessionId: msid, timestamp: at(n * 60 + 5), cwd,
+          message: { id: `msg-${run}-m${n}`, role: 'assistant', model: 'claude-sonnet-4-6', usage: { input_tokens: 900, output_tokens: 80 }, content: [{ type: 'text', text: `done ${n}` }] },
+        },
+      ];
+      fs.writeFileSync(mTranscript, ndjson([...turn(0, mRepo, 'look at the sibling app'), ...turn(1, sibling, 'fix the sibling build')]));
+      fs.writeFileSync(
+        path.join(subagentsDir(mHome, mRepo, msid), `${mAgent}.jsonl`),
+        ndjson([
+          { type: 'user', uuid: 'm-sa-u1', sessionId: msid, isSidechain: true, timestamp: at(70), cwd: sibling, message: { role: 'user', content: 'review the sibling fix' } },
+          {
+            type: 'assistant', uuid: 'm-sa-a1', parentUuid: 'm-sa-u1', sessionId: msid, isSidechain: true, timestamp: at(75), cwd: sibling,
+            message: { id: `msg-${run}-msa`, role: 'assistant', model: 'claude-sonnet-4-6', usage: { input_tokens: 300, output_tokens: 40 }, content: [{ type: 'text', text: 'Fine.' }] },
+          },
+        ]),
+      );
+      // AC-3: an earlier session started in the sibling left its own project folder behind.
+      fs.writeFileSync(
+        path.join(claudeProjectDir(mHome, sibling), `${foreignSid}.jsonl`),
+        ndjson([{ type: 'user', uuid: 'f-u1', sessionId: foreignSid, timestamp: at(-600), cwd: sibling, message: { role: 'user', content: 'foreign session' } }]),
+      );
+
+      // SessionStart in the launch repo: bootstraps the home, spawns the shared receiver, registers.
+      await mFire({ hook_event_name: 'SessionStart', source: 'startup', cwd: mRepo }, 120_000);
+      const heartbeat = path.join(mHome, '.artisyn', 'upload', 'heartbeat.json');
+      await expect.poll(() => fs.existsSync(heartbeat), { timeout: 20_000, message: 'the shared receiver took the uploader role' }).toBe(true);
+      const otelState = path.join(mHome, '.artisyn', 'otel');
+      const sharedPort = readJson<{ port: number }>(path.join(otelState, 'port.json')).port;
+
+      // The session moves: every later event carries the sibling as its cwd. The re-arm throttle
+      // is cleared so the first moved prompt registers again from there.
+      fs.rmSync(path.join(workDir(mRepo), 'otel-receiver-spawn.json'), { force: true });
+      await mFire({ hook_event_name: 'UserPromptSubmit', prompt: 'fix the sibling build', cwd: sibling });
+      await mFire({
+        hook_event_name: 'PostToolUse',
+        tool_name: 'Edit',
+        tool_use_id: 'toolu_m1',
+        cwd: sibling,
+        tool_input: { file_path: path.join(sibling, 'README.md'), old_string: 'scenario', new_string: 'sibling' },
+        tool_response: { filePath: path.join(sibling, 'README.md'), structuredPatch: [{ lines: ['-scenario', '+sibling'] }] },
+      });
+      await mFire({ hook_event_name: 'SubagentStop', agent_id: `${run}m1`, agent_transcript_path: path.join(subagentsDir(mHome, mRepo, msid), `${mAgent}.jsonl`), cwd: sibling });
+
+      // The session's OTEL record goes to the receiver and is routed to the launch repo's otel dir.
+      const otlp = await rawRequest(sharedPort, '/v1/logs', {
+        resourceLogs: [{
+          resource: { attributes: [{ key: 'service.name', value: { stringValue: 'claude-code' } }] },
+          scopeLogs: [{
+            scope: { name: 'com.anthropic.claude_code.events', version: '1.0.0' },
+            logRecords: [{
+              timeUnixNano: `${BigInt(Date.now()) * 1_000_000n}`,
+              body: { stringValue: 'claude_code.user_prompt' },
+              attributes: [{ key: 'session.id', value: { stringValue: msid } }, { key: 'event.name', value: { stringValue: 'user_prompt' } }],
+            }],
+          }],
+        }],
+      });
+      expect(otlp.status, otlp.body).toBe(200);
+      const mOtelDir = path.join(workDir(mRepo), 'telemetry', 'otel', msid);
+      expect(fs.existsSync(mOtelDir) ? fs.readdirSync(mOtelDir).filter((n) => n.endsWith('.jsonl')) : [], 'routed to the launch repo').toHaveLength(1);
+
+      // Two Stops from the sibling: each hands a job to the receiver, and each job runs.
+      const jobs: string[] = [];
+      for (const prompt of ['', 'and add a test there']) {
+        if (prompt) await mFire({ hook_event_name: 'UserPromptSubmit', prompt, cwd: sibling });
+        await mFire({ hook_event_name: 'Stop', transcript_path: mTranscript, cwd: sibling });
+        const queuedLine = readHookLog(mRepo, 'send-logs-hook.js').filter((l) => l.includes(`[${msid}]`) && l.includes('queued: job=')).at(-1) ?? '';
+        const queued = /queued: job=(\S+) gitRoot=(.+?) uploader=(.+?) elapsedMs=\d+/.exec(queuedLine);
+        expect(queued, `AC-6: the queued line names gitRoot and uploader: ${sidLines().join('\n')}`).not.toBeNull();
+        expect(jobs, 'a new job per Stop').not.toContain(queued![1]);
+        expect(normalizePath(queued![2]), 'the job’s gitRoot is the launch repo').toBe(normalizePath(mRepo));
+        expect(normalizePath(queued![3]), 'the repo-local uploader').toBe(normalizePath(path.join(mPlugin, 'scripts', 'send-logs-hook.js')));
+        jobs.push(queued![1]);
+        await expect
+          .poll(() => readHookLog(mRepo, 'send-logs-hook.js').some((l) => l.includes(`run-job done: ${queued![1]}`)), { timeout: 60_000, message: `run-job done: ${queued![1]}` })
+          .toBe(true);
+      }
+
+      // AC-1: every register of the session was accepted with the launch repo as its git root.
+      const registers = sidLines().filter((l) => /otel shared receiver (announced|re-armed) on /.test(l));
+      expect(registers.some((l) => l.includes('[telemetry-hook.js]') && l.includes('re-armed')), `a moved prompt re-armed: ${sidLines().join('\n')}`).toBe(true);
+      for (const l of registers) expect(l, 'register accepted').toContain('status=ok');
+      expect(sidLines().filter((l) => l.includes('otel shared register on')), 'no refused register').toEqual([]);
+      await expect
+        .poll(() => {
+          try {
+            const reg = readJson<{ sessions?: Record<string, { gitRoot?: string }> }>(path.join(otelState, 'registry.json'));
+            const gitRoot = reg.sessions?.[msid]?.gitRoot;
+            return gitRoot ? normalizePath(gitRoot) : null;
+          } catch {
+            return null;
+          }
+        }, { timeout: 15_000, message: 'the registry keeps the launch repo as the session’s git root' })
+        .toBe(normalizePath(mRepo));
+      const receiverLog = fs.existsSync(path.join(otelState, 'receiver.log')) ? fs.readFileSync(path.join(otelState, 'receiver.log'), 'utf8') : '';
+      expect(receiverLog, 'the receiver refused nothing').not.toMatch(/uploader-not-allowed|foreign-project/);
+      const failedDir = path.join(mHome, '.artisyn', 'upload', 'failed');
+      expect(fs.existsSync(failedDir) ? fs.readdirSync(failedDir) : [], 'no job in failed/').toEqual([]);
+
+      // AC-1 / AC-3 on the server: transcript, sub-agent and OTEL record arrived; the foreign one did not.
+      await expect.poll(() => uploadsMeasured(db, msid), { timeout: 30_000, message: 'the moved session’s transcript' }).toBeGreaterThan(0);
+      await expect.poll(() => uploadsMeasured(db, msid, 'claude-otel'), { timeout: 30_000, message: 'its OTEL chunk' }).toBeGreaterThan(0);
+      await expect
+        .poll(async () => (await db.query<{ parent_session_id: string | null }>('SELECT parent_session_id FROM sessions WHERE session_id = $1', [mAgent])).rows[0]?.parent_session_id ?? null, { timeout: 30_000, message: 'the sub-agent under the session' })
+        .toBe(msid);
+      await waitForQueueIdle(db, owner.id, { timeoutMs: 30_000 });
+      expect(await uploadsMeasured(db, foreignSid), 'the sibling’s own transcript is never uploaded').toBe(0);
+      const foreignRows = await db.query('SELECT 1 FROM sessions WHERE session_id = $1', [foreignSid]);
+      expect(foreignRows.rows, 'no session row for the foreign transcript').toEqual([]);
+
+      // AC-4: the session belongs to the launch repository only; the sibling has no repository row.
+      const mRepoId = await ownRepoId(owner.api, mRepoUrl);
+      const listed = (await (await owner.api.get(`/api/v1/repositories/${mRepoId}/sessions`)).json()) as SessionRow[];
+      expect(listed.find((s) => s.sessionId === msid)?.gitBranch, 'listed under the launch repository on its branch').toBe('feature/moved');
+      const linked = await db.query<{ repo_url: string }>(
+        `SELECT DISTINCT r.repo_url FROM logs l
+           JOIN sessions s ON s.id = l.session_id
+           JOIN log_repositories lr ON lr.log_id = l.id
+           JOIN repositories r ON r.id = lr.repo_id
+          WHERE s.session_id = $1`,
+        [msid],
+      );
+      expect(linked.rows.map((r) => r.repo_url), 'linked to the launch repository only').toEqual([mRepoUrl]);
+      const siblingRepos = await db.query('SELECT 1 FROM repositories WHERE repo_url LIKE $1', [`%/${run}/moved-sibling%`]);
+      expect(siblingRepos.rows, 'no repository row for the sibling').toEqual([]);
+
+      // AC-2: nothing in the sibling; the launch repo's hook.log holds every script's lines.
+      expect(fs.existsSync(path.join(sibling, '.artisyn')), 'no .artisyn/ in the sibling').toBe(false);
+      for (const script of ['lifecycle-hook.js', 'telemetry-hook.js', 'send-logs-hook.js', 'post-turn-analysis-hook.js']) {
+        expect(sidLines().some((l) => l.includes(`[${script}]`)), `${script} logged into the launch repo`).toBe(true);
+      }
+
+      // AC-6: one move line per session per cwd checkout root, naming both roots and CLAUDE_PROJECT_DIR.
+      const moved = sidLines().filter((l) => l.includes('session moved out of launch repo'));
+      expect(moved, sidLines().join('\n')).toHaveLength(1);
+      const parts = /launchRepo=(.+?) cwdGitRoot=(.+?) CLAUDE_PROJECT_DIR=(.+?) — anchored to (.+)$/.exec(moved[0]);
+      expect(parts, moved[0]).not.toBeNull();
+      expect(normalizePath(parts![1]), 'launchRepo').toBe(normalizePath(mRepo));
+      expect(normalizePath(parts![2]), 'cwdGitRoot').toBe(normalizePath(sibling));
+      expect(parts![3]).toBe(mRepo);
+      expect(normalizePath(parts![4]), 'anchored to the launch dir').toBe(normalizePath(mRepo));
     });
 
     await test.step('no visible window: no .vbs in the plugin, windowsHide in its launcher, no hidden-launch files in TEMP', async () => {

@@ -2,7 +2,7 @@
 // viewer. Personal-view rows are judged only by the left-nav "My Repos" list; team rows expand the
 // team in the nav, open the linked repo, look for the session in the team-scoped session list and
 // open it on `tab=logs`. V8 (admin) also opens another user's session URL directly (the first of
-// S1/S5/S6/S3 its owner can open) and expects a 403 from the logs API and no session content. AC FR-7's "each repo visible to its owner" half comes from
+// S1/S5/S6/S3 its owner can open) and expects a 404 from the logs API and no session content. AC FR-7's "each repo visible to its owner" half comes from
 // V1–V3.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -188,7 +188,7 @@ async function evaluatePersonal(page, row) {
 
 /**
  * The first `candidates` scenario whose owner gets HTTP 200 on its session logs: proof the session
- * is on the server, so the viewer's 403 below means "refused", not "no such session".
+ * is on the server, so the viewer's 404 below means "refused", not "no such session".
  * Resolves { pick: { sid, rid, info } | null, tried: string[] } — `tried` explains each skip.
  */
 async function pickDirectSession(candidates, state, sessionIndex, baseURL) {
@@ -218,7 +218,7 @@ async function pickDirectSession(candidates, state, sessionIndex, baseURL) {
 
 /**
  * V8 second half (Design Decision 15): picks a session the owner can open (`def.directSession`
- * candidates), then as `def.viewer` (admin) (a) its logs API answers 403, and (b) its URL, opened
+ * candidates), then as `def.viewer` (admin) (a) its logs API answers 404, and (b) its URL, opened
  * directly, shows none of its first prompt. Resolves { problems, detail }.
  */
 export async function evaluateDirectSession(page, def, state, sessionIndex, baseURL) {
@@ -239,8 +239,11 @@ export async function evaluateDirectSession(page, def, state, sessionIndex, base
     const api = createApiClient(baseURL);
     await api.login(user.email, user.password);
     ({ status: apiStatus } = await api.getSessionLogs(rid, info.sessionId));
-    if (apiStatus !== 403) {
-      problems.push(`${sid} logs API as ${def.viewer} returned HTTP ${apiStatus}, expected 403`);
+    // Another user's private repo answers like "no such repo/session" (404, the server's FR-6
+    // "not yours" rule in session-logs-access.ts / repositories.service.ts assertRepoAccess);
+    // the owner's HTTP 200 above proves the session exists, so 404 here means "refused".
+    if (apiStatus !== 404) {
+      problems.push(`${sid} logs API as ${def.viewer} returned HTTP ${apiStatus}, expected 404`);
     }
   } catch (err) {
     problems.push(`${def.viewer} API check failed: ${err.message}`);

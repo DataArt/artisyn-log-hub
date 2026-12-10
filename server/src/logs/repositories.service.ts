@@ -1554,7 +1554,12 @@ export class RepositoriesService {
       // yet re-inserted.
       await this.db.transaction(async (tx) => {
         await upsertSessionStatsRow(tx, row.sessionId, stats);
-        await replaceSessionRequestIds(tx, row.sessionId, stats.requestIds);
+        await replaceSessionRequestIds(
+          tx,
+          row.sessionId,
+          stats.requestIds,
+          stats.requestCalls,
+        );
         await enqueueOtelReclass(tx, row.sessionId);
         await replaceSessionCallTokens(tx, row.sessionId, stats.callTokens);
         await recomputeSessionCosts(tx, [row.sessionId]);

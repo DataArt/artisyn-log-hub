@@ -9,6 +9,7 @@ import {
   FIXTURES_DIR,
   GLOBAL_HARNESS_DIRS,
   MODEL_DATE_SUFFIX_RE,
+  SYNCED_PLUGIN_SOURCE_RE,
 } from './config.mjs';
 
 const SUBAGENT_FILE_RE = /^agent-.*\.jsonl$/;
@@ -109,7 +110,8 @@ function entryName(e) {
  *  - `init.mcp_servers` holds exactly the scenario's own servers (`allowedMcp`), each
  *    `connected` — empty for every scenario without an `mcp` config;
  *  - `init.slash_commands` / `init.skills` contain no global harness name (fixture names excepted);
- *  - every `init.plugins[].source` matches ALLOWED_PLUGIN_SOURCE_RE or ends with `@builtin`.
+ *  - every `init.plugins[].source` matches ALLOWED_PLUGIN_SOURCE_RE or ends with `@builtin` or
+ *    `@synced` (claude.ai org plugins that follow the account, see SYNCED_PLUGIN_SOURCE_RE).
  * Returns { status: 'pass'|'fail', detail }.
  */
 export function checkIsolation(init, globalNames = [], fixtureNames = [], allowedMcp = []) {
@@ -144,7 +146,12 @@ export function checkIsolation(init, globalNames = [], fixtureNames = [], allowe
   const plugins = Array.isArray(init.plugins) ? init.plugins : [];
   const extra = plugins
     .map((p) => (typeof p === 'string' ? p : (p?.source ?? p?.name ?? '?')))
-    .filter((src) => !ALLOWED_PLUGIN_SOURCE_RE.test(src) && !BUILTIN_PLUGIN_SOURCE_RE.test(src));
+    .filter(
+      (src) =>
+        !ALLOWED_PLUGIN_SOURCE_RE.test(src) &&
+        !BUILTIN_PLUGIN_SOURCE_RE.test(src) &&
+        !SYNCED_PLUGIN_SOURCE_RE.test(src),
+    );
   if (extra.length > 0) problems.push(`unexpected plugins: ${uniqSorted(extra).join(', ')}`);
 
   if (problems.length > 0) return { status: 'fail', detail: problems.join('; ') };

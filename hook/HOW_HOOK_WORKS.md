@@ -504,7 +504,8 @@ The shared OTEL receiver (one per OS user, `~/.artisyn/otel/`) is also the user'
 runs it writes `~/.artisyn/upload/heartbeat.json` every 5 s. A `Stop` or `SessionEnd` that finds a fresh heartbeat
 (≤ 15 s old) does not upload at all: it writes one small job file into `~/.artisyn/upload/queue/`
 (`<session>_<UTC time>_<stop|session-end>_<pid>-<rand>.json` — paths, session id and the repo's non-secret env;
-**never the API key**), logs `queued: job=<name> elapsedMs=<ms>` and exits in a fraction of a second, so Claude Code
+**never the API key**), logs `queued: job=<name> gitRoot=<root> uploader=<path> elapsedMs=<ms>` (hooks before `4.3.0`:
+`queued: job=<name> elapsedMs=<ms>`) and exits in a fraction of a second, so Claude Code
 no longer shows "Uploading logs…" for the upload. The receiver then runs
 `node <that repo's send-logs-hook.js> --run-job <job>` — the job's own repo's hook version — which reads the repo
 config, takes the per-repo upload lock and writes the session's `otel-status` line:
@@ -538,7 +539,7 @@ its `hook-status` event as `uploadQueue: {mode, stuckTakenOver, failedJobs}`. Pr
 
 | `hook.log` line | Meaning | What uploads the files |
 |---|---|---|
-| `queued: job=<name> elapsedMs=<ms>` | handed off to the shared receiver | the receiver's `--run-job` run, seconds later |
+| `queued: job=<name> gitRoot=<root> uploader=<path> elapsedMs=<ms>` | handed off to the shared receiver (the receiver runs it only when `uploader` lies inside `gitRoot` or under `~/.claude/plugins/`; `gitRoot` / `uploader` since hook `4.3.0`) | the receiver's `--run-job` run, seconds later |
 | `queued (fallback): lock busy job=<name> …` | `SessionEnd` met a busy upload lock for 800 ms | the next uploader run of the queue |
 | `skipped: upload lock held (…)` | another upload of this repo is running (`Stop` waited 2 s) | the running upload or the next trigger |
 | `exit: serverUrl or apiKey not configured` | uploading is not set up for this repo | nothing until it is configured |
@@ -590,10 +591,16 @@ re-litigated per call site. The request carries `Content-Encoding: gzip` and a `
 **compressed** length. Chunk query params (`totalSize` in particular) always describe **uncompressed** bytes, so the
 server's reassembly and its `upload_queue.size_bytes` stay truthful regardless of encoding.
 
-Server side, `POST /api/v2/logs` (the only upload route) accepts either form: a declared `Content-Encoding:
-gzip` is inflated by body-parser, and a body whose header a proxy stripped is still detected by its `1f 8b` magic
-bytes and inflated by the `inflateSniffedGzip` middleware. A body that starts with those bytes but fails to inflate
-answers `400 Malformed gzip request body`; one that inflates past `LOGS_MAX_BODY_MB` answers `413`.
+Server side, `POST /api/v2/logs` and `/append` inflate nothing on the request path (the server
+side of hook `4.1.1`'s zstd contract, see `docs/knowledgebase/hook-api-versioning.md`). The `readIngestEncodingHeader` middleware answers `415` to a `Content-Encoding` other than
+`zstd` / `gzip` / `identity`, `express.raw` reads the bytes unchanged, and the controller's `checkIngestBody` checks
+them before the body is staged as received (`.raw`, `.raw.gz` or `.raw.zst`); the queue worker inflates it later.
+A body whose header a proxy stripped is still recognised by its gzip (`1f 8b`) or zstd magic bytes. A declared
+gzip / zstd body without that magic answers `400 Malformed <encoding> request body`, an empty body `400`, and a
+declared inflated size over `LOGS_MAX_BODY_MB` (or a declared ratio over `LOGS_MAX_GZIP_RATIO`) `413`. A body that
+breaks a limit despite its declaration, or is corrupt past its magic, is answered `201` and fails in the worker as a
+`file` row. Older servers inflated on the request path and answered the same `400` / `413` synchronously. Every
+answer carries `X-LogHub-Accept-Encoding` (`zstd, gzip` or `gzip`), which the hook uses to pick its encoding.
 
 ### Chunked upload (bodies over `CHUNK_SIZE_BYTES`)
 

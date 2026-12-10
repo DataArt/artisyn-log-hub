@@ -10,6 +10,27 @@ import { uploadQueue, uploadQueueMeasurements } from '../database/schema/index';
 import { findSessionOwnerId } from './logs.service';
 import { formatFailedUploadWarning } from './upload-error';
 import { resolveStagingPath } from './staging-path';
+import type { Readable } from 'stream';
+import {
+  GZIP_RATIO_ENFORCED_AFTER_BYTES,
+  getLogsBodyLimitBytes,
+  getLogsMaxGzipRatio,
+} from '../common/logs-body-limit';
+import {
+  encodingOfStagedName,
+  stagedSuffixFor,
+  type BodyEncoding,
+  type InflateLimits,
+} from './body-encoding';
+import {
+  inflateStagedFiles,
+  isSliceSetRow,
+  sliceNamePattern,
+  StagedBodyCorruptError,
+  uploadFilePattern,
+  type StagedBodyRow,
+  type StagedFile,
+} from './staged-body';
 
 /**
  * Most `failedUploads` entries one upload response carries (DD-25 of
@@ -81,6 +102,15 @@ export interface SaveRawUploadMeta {
   workflowPhase?: string | null;
 }
 
+/**
+ * An upload body as the request path accepted it (FR-11): the bytes as received and the
+ * encoding they are in. Staged unchanged, the encoding in the file name.
+ */
+export interface StagedUploadBody {
+  bytes: Buffer;
+  encoding: BodyEncoding;
+}
+
 export interface SaveChunkMeta {
   sessionId: string;
   logType: string;
@@ -123,9 +153,21 @@ async function isFile(filePath: string): Promise<boolean> {
     .catch(() => false);
 }
 
-/** Escapes regex metacharacters so a caller-supplied `uploadId` can be used literally inside a `RegExp`. */
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** The worker's per-staged-file inflate limits: the ingest routes' own. */
+function stagedInflateLimits(): InflateLimits {
+  return {
+    maxBytes: getLogsBodyLimitBytes(),
+    maxRatio: getLogsMaxGzipRatio(),
+    ratioAfterBytes: GZIP_RATIO_ENFORCED_AFTER_BYTES,
+  };
+}
+
+/** A staged body opened by {@link UploadQueueService.openStagedBody}. */
+export interface OpenedStagedBody {
+  /** The plain body, inflated per staged file under the ingest limits. */
+  stream: Readable;
+  /** At least one of its staged files is gzip / zstd. */
+  compressed: boolean;
 }
 
 /**
@@ -172,7 +214,10 @@ export class UploadQueueService {
    * (files staged before per-user staging drain from there), else the per-user path (so a
    * read reports ENOENT on the current location).
    */
-  async locateStagedFile(userId: number, name: string): Promise<string> {
+  private async locateStagedFile(
+    userId: number,
+    name: string,
+  ): Promise<string> {
     const current = this.stagingPath(userId, name);
     if (await isFile(current)) return current;
     const legacy = this.stagingPath(null, name);
@@ -181,18 +226,185 @@ export class UploadQueueService {
   }
 
   /**
-   * Best-effort unlink of a staged file at both its per-user and its legacy location. A missing
-   * file or an invalid name is not an error.
+   * The row's staged files in read order (FR-11 of 2026-12-10-otel-loss-waf-heal):
+   *
+   * - a slice set (`file_name` = `<uploadId>.chunk<N>[.gz|.zst]`, see `isSliceSetRow`): slices
+   *   `0..total_chunks-1`, each in whatever encoding it was staged in. An index staged in two
+   *   encodings fails as {@link StagedBodyCorruptError} rather than guess.
+   * - anything else (a single upload `<epochMs>-<uuid>.raw[.gz|.zst]`, a legacy reassembled
+   *   `<uploadId>.raw`, a legacy flat file): that one file.
+   *
+   * Stale-pointer recovery: a slice-set row whose slices are gone while `<uploadId>.raw` exists
+   * (an older server died between unlinking the slices and repointing the row at the reassembled
+   * file) reads `<uploadId>.raw`. `presentSlicesOnly` (the admin download of a
+   * `partially_uploaded` row) returns the slices that exist instead of failing.
+   *
+   * A missing file rejects with the real file-system `ENOENT` error (a `server` failure).
    */
-  async unlinkStagedFile(userId: number, name: string): Promise<void> {
-    for (const owner of [userId, null]) {
+  private async resolveStagedFiles(
+    row: StagedBodyRow,
+    presentSlicesOnly: boolean,
+  ): Promise<StagedFile[]> {
+    if (!isSliceSetRow(row)) {
+      const filePath = await this.locateStagedFile(row.userId, row.fileName);
+      // Throws the genuine ENOENT when the file is in neither location.
+      await fs.promises.stat(filePath);
+      return [
+        {
+          name: row.fileName,
+          filePath,
+          encoding: encodingOfStagedName(row.fileName),
+        },
+      ];
+    }
+
+    const uploadId = row.uploadId as string;
+    const totalChunks = row.totalChunks as number;
+    const pattern = sliceNamePattern(uploadId);
+    const byIndex = new Map<number, StagedFile[]>();
+    for (const entry of await this.listStagedEntries(row.userId)) {
+      const match = pattern.exec(entry.name);
+      if (!match) continue;
+      const index = Number(match[1]);
+      if (index < 0 || index >= totalChunks) continue;
+      const list = byIndex.get(index) ?? [];
+      list.push({
+        name: entry.name,
+        filePath: entry.filePath,
+        encoding: encodingOfStagedName(entry.name),
+      });
+      byIndex.set(index, list);
+    }
+
+    const files: StagedFile[] = [];
+    let missingIndex: number | null = null;
+    for (let index = 0; index < totalChunks; index++) {
+      const list = byIndex.get(index) ?? [];
+      if (list.length > 1) {
+        throw new StagedBodyCorruptError(
+          `slice ${index} of upload ${uploadId} is staged in more than one encoding`,
+        );
+      }
+      if (list.length === 0) {
+        if (missingIndex === null) missingIndex = index;
+        continue;
+      }
+      files.push(list[0]);
+    }
+    if (missingIndex === null) return files;
+
+    const rawName = `${uploadId}.raw`;
+    const rawPath = await this.locateStagedFile(row.userId, rawName);
+    if (await isFile(rawPath)) {
+      this.logger.warn(
+        `Recovered stale pointer for uploadId=${uploadId}: ${row.fileName} was already gone, found and used ${rawName} instead`,
+      );
+      return [{ name: rawName, filePath: rawPath, encoding: 'identity' }];
+    }
+    if (presentSlicesOnly && files.length > 0) return files;
+    // Throws the genuine ENOENT for the first missing slice.
+    await fs.promises.stat(
+      this.stagingPath(row.userId, `${uploadId}.chunk${missingIndex}`),
+    );
+    return files;
+  }
+
+  /**
+   * The one reader of staged files (FR-11): the plain body of a queue row, inflated per staged
+   * file under the ingest limits (`LOGS_MAX_BODY_MB`, `LOGS_MAX_GZIP_RATIO` past 16 MiB, the
+   * zstd window cap). Serves the worker parse and content-hash check and the admin file
+   * download. Resolves only once every file is found (else rejects with `ENOENT`); the stream
+   * then fails with `StagedBodyTooLargeError` / `StagedBodyCorruptError` (no `code`, so they are
+   * `file` failures) for a body that breaks a limit or does not inflate.
+   */
+  async openStagedBody(
+    row: StagedBodyRow,
+    options: { presentSlicesOnly?: boolean } = {},
+  ): Promise<OpenedStagedBody> {
+    const files = await this.resolveStagedFiles(
+      row,
+      options.presentSlicesOnly === true,
+    );
+    return {
+      stream: inflateStagedFiles(files, stagedInflateLimits()),
+      compressed: files.some((file) => file.encoding !== 'identity'),
+    };
+  }
+
+  /** {@link openStagedBody}, read whole: the plain body as text (UTF-8, as it was staged). */
+  async readStagedBody(
+    row: StagedBodyRow,
+  ): Promise<{ text: string; compressed: boolean }> {
+    const opened = await this.openStagedBody(row);
+    const chunks: Buffer[] = [];
+    for await (const chunk of opened.stream) chunks.push(chunk as Buffer);
+    return {
+      text: Buffer.concat(chunks).toString('utf8'),
+      compressed: opened.compressed,
+    };
+  }
+
+  /**
+   * The one deleter of staged files (FR-11): best-effort removes the row's whole file set at
+   * both its per-user and its legacy location — the named file, and for a chunked upload every
+   * `<uploadId>.chunk<N>` slice in any encoding plus the legacy reassembled `<uploadId>.raw`. A
+   * missing file, a missing directory or an invalid name is not an error.
+   */
+  async unlinkStagedBody(row: StagedBodyRow): Promise<void> {
+    for (const owner of [row.userId, null]) {
       let target: string;
       try {
-        target = this.stagingPath(owner, name);
+        target = this.stagingPath(owner, row.fileName);
       } catch {
-        return;
+        break;
       }
       await fs.promises.unlink(target).catch(() => {});
+    }
+    if (!row.uploadId) return;
+
+    let entries: Array<{ name: string; filePath: string }>;
+    try {
+      entries = await this.listStagedEntries(row.userId);
+    } catch (err) {
+      this.logger.warn(
+        `Failed to read staging dir while cleaning up files of uploadId=${row.uploadId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return;
+    }
+    const pattern = uploadFilePattern(row.uploadId);
+    await Promise.all(
+      entries
+        .filter((entry) => pattern.test(entry.name))
+        .map((entry) => fs.promises.unlink(entry.filePath).catch(() => {})),
+    );
+  }
+
+  /**
+   * Best-effort context for an `ENOENT` on a row's staged body: the staged names in the row's
+   * per-user and legacy dirs that start with its `uploadId` (chunked uploads) or `sessionId`.
+   * Stored in the failed row's `errorMessage` so the admin Upload Queue tab shows enough to
+   * diagnose a missing file without shell access.
+   */
+  async diagnoseMissingStagedBody(row: {
+    userId: number;
+    uploadId: string | null;
+    sessionId: string;
+  }): Promise<string> {
+    try {
+      const entries = await this.listStagedEntries(row.userId);
+      const prefix = row.uploadId ?? row.sessionId;
+      const matches = entries
+        .map((entry) => entry.name)
+        .filter((name) => name.startsWith(prefix));
+      return matches.length > 0
+        ? `related files found in staging dir: ${matches.join(', ')}`
+        : `no related files found in staging dir for prefix=${prefix}`;
+    } catch (err) {
+      return `could not list staging dir for diagnosis: ${
+        err instanceof Error ? err.message : String(err)
+      }`;
     }
   }
 
@@ -230,11 +442,15 @@ export class UploadQueueService {
   }
 
   /**
-   * Writes the raw upload body to a staging file and inserts a `pending`
+   * Writes the upload body to a staging file exactly as received and inserts a `pending`
    * `upload_queue` row referencing it. On a write failure, logs via
    * `Logger.error` (surfaces in the admin Error Logs tab)
    * before rethrowing so the caller (`LogsV2Controller`) can 500 without
    * ever inserting a queue row for a file that doesn't exist.
+   *
+   * FR-11 (2026-12-10-otel-loss-waf-heal): nothing is inflated here. The file name carries the
+   * body's encoding (`<epochMs>-<uuid>.raw`, `.raw.gz`, `.raw.zst`) and the worker inflates it
+   * through `openStagedBody`. `size_bytes` is the staged (as-received) size, an indicator.
    *
    * `contentSha256` (DD-24) is the sha256 hex the hook declared for the body; a malformed value
    * is ignored. The queue worker fails the row with `content-hash-mismatch` when the staged body
@@ -244,22 +460,21 @@ export class UploadQueueService {
    * delta starting at that 0-based line of the stored log. `null` marks a full upload.
    */
   async saveRawUpload(
-    rawBody: string,
+    body: StagedUploadBody,
     meta: SaveRawUploadMeta,
     contentSha256: string | null = null,
     startLine: number | null = null,
   ): Promise<void> {
-    const bodyBytes = Buffer.byteLength(rawBody, 'utf8');
     // Leading epoch-millis timestamp keeps filenames
     // sorted in received order; trailing UUID keeps uniqueness under
     // concurrent uploads landing in the same millisecond.
-    const fileName = `${Date.now()}-${randomUUID()}.raw`;
+    const fileName = `${Date.now()}-${randomUUID()}.raw${stagedSuffixFor(body.encoding)}`;
     let filePath: string;
 
     try {
       await this.ensureUserStagingDir(meta.userId);
       filePath = this.stagingPath(meta.userId, fileName);
-      await fs.promises.writeFile(filePath, Buffer.from(rawBody, 'utf8'));
+      await fs.promises.writeFile(filePath, body.bytes);
     } catch (err) {
       this.logger.error(
         `Failed to stage upload for sessionId=${meta.sessionId} logType=${meta.logType}: ${
@@ -273,7 +488,7 @@ export class UploadQueueService {
     try {
       await this.db.insert(uploadQueue).values({
         fileName,
-        sizeBytes: bodyBytes,
+        sizeBytes: body.bytes.length,
         sessionId: meta.sessionId,
         logType: meta.logType,
         userId: meta.userId,
@@ -295,31 +510,182 @@ export class UploadQueueService {
   }
 
   /**
-   * Stages one chunk of a chunked upload (`${uploadId}.chunk${chunkIndex}`
-   * in `resolveStagingDir()`), derives
-   * `chunksReceived`/`bytesReceived` from disk,
-   * upserts the single `upload_queue` row for `uploadId`, and reassembles
-   * into `${uploadId}.raw` once every chunk has arrived.
-   * Resolves `{complete: true}` only on the chunk that completes the
-   * set.
+   * Stages one slice of a chunked upload as received (FR-11 of 2026-12-10-otel-loss-waf-heal):
+   * `<uploadId>.chunk<N>[.gz|.zst]`, the suffix naming the slice's own encoding, so one upload
+   * may mix slice encodings. Nothing is concatenated or inflated; the worker reads slices
+   * `0..total_chunks-1` in order through `openStagedBody`.
    *
-   * `contentSha256` (DD-24) is the sha256 hex of the WHOLE reassembled body, taken from chunk 0
+   * Serialised per `uploadId` by a transaction-scoped advisory lock (a row lock cannot cover
+   * slice 0, which creates the row). Under it:
+   *
+   * - a row that exists and is no longer `partially_uploaded` (the set is complete, the worker
+   *   owns it) → `{ complete: true }`, nothing written: a late or duplicate slice is idempotent;
+   * - otherwise the slice is written to a temp name and renamed into place, and the same index's
+   *   file in any other encoding is removed (a slice resent in another encoding replaces it);
+   * - progress is the set of distinct slice indexes on disk (temp names never count);
+   * - slice 0 creates the `partially_uploaded` row (pointing at `<uploadId>.chunk0`, which marks
+   *   it as a slice set), later slices refresh its counters;
+   * - the slice that completes the set flips the row with
+   *   `UPDATE … SET status = 'pending' WHERE status = 'partially_uploaded'`, so exactly one
+   *   request wins; it answers `{ complete: true }`.
+   *
+   * `contentSha256` (DD-24) is the sha256 hex of the WHOLE plain body, taken from chunk 0
    * only (ignored on later chunks and when malformed).
    */
   async saveChunk(
-    rawBody: string,
+    body: StagedUploadBody,
     meta: SaveChunkMeta,
     contentSha256?: string | null,
   ): Promise<{ complete: boolean }> {
     const declaredSha256 =
       meta.chunkIndex === 0 ? normalizeContentSha256(contentSha256) : null;
-    const chunkFileName = `${meta.uploadId}.chunk${meta.chunkIndex}`;
-    let chunkPath: string;
+    const sliceBase = `${meta.uploadId}.chunk${meta.chunkIndex}`;
+    const suffix = stagedSuffixFor(body.encoding);
 
+    return this.db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtextextended(${'upload-chunks:' + meta.uploadId}, 0))`,
+      );
+      const [existing] = await tx
+        .select({ id: uploadQueue.id, status: uploadQueue.status })
+        .from(uploadQueue)
+        .where(
+          and(
+            eq(uploadQueue.uploadId, meta.uploadId),
+            eq(uploadQueue.userId, meta.userId),
+          ),
+        )
+        .limit(1);
+
+      if (existing && existing.status !== 'partially_uploaded') {
+        this.logger.log(
+          `Late slice ignored: uploadId=${meta.uploadId} chunkIndex=${meta.chunkIndex} row status=${existing.status}`,
+        );
+        return { complete: true };
+      }
+      if (!existing && meta.chunkIndex > 0) {
+        // The controller validates this before ever calling saveChunk() with chunkIndex > 0 —
+        // reaching here means the row disappeared between validation and staging (e.g. the
+        // partial-upload sweep); surface it as a hard failure rather than fabricating a row.
+        throw new Error(
+          `No upload_queue row found for uploadId=${meta.uploadId} (chunkIndex=${meta.chunkIndex})`,
+        );
+      }
+
+      const slicePath = await this.writeSlice(meta, sliceBase, suffix, body);
+      const { chunksReceived, bytesReceived } = await this.deriveChunkProgress(
+        meta.userId,
+        meta.uploadId,
+        meta.totalChunks,
+      );
+
+      let rowId: number;
+      if (existing) {
+        rowId = existing.id;
+        await tx
+          .update(uploadQueue)
+          .set({
+            chunksReceived,
+            ...(meta.chunkIndex === 0 ? { totalChunks: meta.totalChunks } : {}),
+            ...(declaredSha256 !== null
+              ? { contentSha256: declaredSha256 }
+              : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(uploadQueue.id, existing.id));
+      } else {
+        try {
+          const [inserted] = await tx
+            .insert(uploadQueue)
+            .values({
+              fileName: `${meta.uploadId}.chunk0`,
+              sizeBytes: meta.totalSize ?? bytesReceived,
+              sessionId: meta.sessionId,
+              logType: meta.logType,
+              userId: meta.userId,
+              parentSessionId: meta.parentSessionId,
+              workflowRunId: meta.workflowRunId,
+              // Always `partially_uploaded`, even for a single slice: only the completing slice
+              // flips the row to `pending`, so the worker never claims an incomplete set.
+              status: 'partially_uploaded',
+              uploadId: meta.uploadId,
+              chunksReceived,
+              totalChunks: meta.totalChunks,
+              harnessSnapshotId: meta.harnessSnapshotId,
+              okfSnapshotId: meta.okfSnapshotId,
+              agentDescription: meta.agentDescription ?? null,
+              workflowPhase: meta.workflowPhase ?? null,
+              contentSha256: declaredSha256,
+            })
+            .returning({ id: uploadQueue.id });
+          rowId = inserted.id;
+        } catch (err) {
+          // FR-10: without the row nothing would ever expire or drain the staged slice.
+          await fs.promises.unlink(slicePath).catch(() => {});
+          throw err;
+        }
+      }
+
+      if (chunksReceived < meta.totalChunks) {
+        return { complete: false };
+      }
+
+      const flipped = await tx
+        .update(uploadQueue)
+        .set({
+          status: 'pending',
+          chunksReceived: meta.totalChunks,
+          // A completed slice set is a new body: a fresh attempt budget, no stale error.
+          attempts: 0,
+          errorMessage: null,
+          errorKind: null,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(uploadQueue.id, rowId),
+            eq(uploadQueue.status, 'partially_uploaded'),
+          ),
+        )
+        .returning({ id: uploadQueue.id });
+      if (flipped.length > 0) {
+        this.logger.log(
+          `Upload uploadId=${meta.uploadId} complete: ${meta.totalChunks} slice(s) staged, queued as pending`,
+        );
+      }
+      return { complete: true };
+    });
+  }
+
+  /**
+   * Writes one slice under a temp name and renames it to `<sliceBase><suffix>`, then removes the
+   * same index's file in every other encoding (both staging locations), so an index never keeps
+   * two encodings. Resolves the slice's path. Runs under `saveChunk`'s per-upload lock.
+   */
+  private async writeSlice(
+    meta: SaveChunkMeta,
+    sliceBase: string,
+    suffix: '' | '.gz' | '.zst',
+    body: StagedUploadBody,
+  ): Promise<string> {
+    const sliceName = `${sliceBase}${suffix}`;
+    let slicePath: string;
     try {
       await this.ensureUserStagingDir(meta.userId);
-      chunkPath = this.stagingPath(meta.userId, chunkFileName);
-      await fs.promises.writeFile(chunkPath, Buffer.from(rawBody, 'utf8'));
+      slicePath = this.stagingPath(meta.userId, sliceName);
+      // The temp name never matches `sliceNamePattern`, so progress never counts it; the
+      // deleter's `uploadFilePattern` still removes a leftover one with the upload.
+      const tempPath = this.stagingPath(
+        meta.userId,
+        `${sliceName}.tmp-${randomUUID()}`,
+      );
+      try {
+        await fs.promises.writeFile(tempPath, body.bytes);
+        await fs.promises.rename(tempPath, slicePath);
+      } catch (err) {
+        await fs.promises.unlink(tempPath).catch(() => {});
+        throw err;
+      }
     } catch (err) {
       this.logger.error(
         `Failed to stage chunk uploadId=${meta.uploadId} chunkIndex=${meta.chunkIndex}/${meta.totalChunks}: ${
@@ -330,93 +696,27 @@ export class UploadQueueService {
       throw err;
     }
 
-    const { chunksReceived, bytesReceived } = await this.deriveChunkProgress(
-      meta.userId,
-      meta.uploadId,
-      meta.totalChunks,
+    const otherNames = (['', '.gz', '.zst'] as const)
+      .filter((other) => other !== suffix)
+      .map((other) => `${sliceBase}${other}`);
+    await Promise.all(
+      otherNames.flatMap((name) =>
+        [meta.userId, null].map((owner) =>
+          fs.promises.unlink(this.stagingPath(owner, name)).catch(() => {}),
+        ),
+      ),
     );
-
-    if (meta.chunkIndex === 0) {
-      // Always `partially_uploaded`, even for a single chunk: only `reassembleChunks` flips the row
-      // to `pending`, once it points at `${uploadId}.raw`. A `pending` row naming `.chunk0` could be
-      // claimed by the scheduler while reassembly unlinks that file (EPERM on Windows, ENOENT on
-      // Linux) and would surface as a false "could not process upload" warning.
-      const initialStatus = 'partially_uploaded';
-      const existing = await this.findRowByUploadId(meta.uploadId, meta.userId);
-
-      if (existing) {
-        // Idempotent retry of chunk 0 — the row
-        // already exists, just refresh the derived counters.
-        await this.db
-          .update(uploadQueue)
-          .set({
-            chunksReceived,
-            totalChunks: meta.totalChunks,
-            ...(declaredSha256 !== null
-              ? { contentSha256: declaredSha256 }
-              : {}),
-            updatedAt: new Date(),
-          })
-          .where(eq(uploadQueue.id, existing.id));
-      } else {
-        try {
-          await this.db.insert(uploadQueue).values({
-            fileName: chunkFileName,
-            sizeBytes: meta.totalSize ?? bytesReceived,
-            sessionId: meta.sessionId,
-            logType: meta.logType,
-            userId: meta.userId,
-            parentSessionId: meta.parentSessionId,
-            workflowRunId: meta.workflowRunId,
-            status: initialStatus,
-            uploadId: meta.uploadId,
-            chunksReceived,
-            totalChunks: meta.totalChunks,
-            harnessSnapshotId: meta.harnessSnapshotId,
-            okfSnapshotId: meta.okfSnapshotId,
-            agentDescription: meta.agentDescription ?? null,
-            workflowPhase: meta.workflowPhase ?? null,
-            contentSha256: declaredSha256,
-          });
-        } catch (err) {
-          // FR-10: without the row nothing would ever expire or drain the staged chunk.
-          await fs.promises.unlink(chunkPath).catch(() => {});
-          throw err;
-        }
-      }
-    } else {
-      const existing = await this.findRowByUploadId(meta.uploadId, meta.userId);
-
-      if (!existing) {
-        // The controller validates this before ever
-        // calling saveChunk() with chunkIndex > 0 — reaching here means the
-        // row disappeared between validation and staging (e.g. concurrent
-        // cleanup); surface it as a hard failure rather than silently
-        // fabricating a row.
-        throw new Error(
-          `No upload_queue row found for uploadId=${meta.uploadId} (chunkIndex=${meta.chunkIndex})`,
-        );
-      }
-
-      await this.db
-        .update(uploadQueue)
-        .set({ chunksReceived, updatedAt: new Date() })
-        .where(eq(uploadQueue.id, existing.id));
-    }
-
-    if (chunksReceived < meta.totalChunks) {
-      return { complete: false };
-    }
-
-    await this.reassembleChunks(meta);
-    return { complete: true };
+    // A same-named slice left in the legacy flat dir would shadow nothing (the per-user one is
+    // listed first), but is removed too so the set stays unambiguous.
+    await fs.promises.unlink(this.stagingPath(null, sliceName)).catch(() => {});
+    return slicePath;
   }
 
   /**
-   * Scans `resolveStagingDir()` for `${uploadId}.chunk*` part-files matching
-   * indices `0..totalChunks-1` and sums their sizes — deliberately derived
-   * from disk on every call rather than incremented, so duplicate/retried
-   * chunk requests are naturally idempotent.
+   * Scans the staging dirs for the upload's slices (`<uploadId>.chunk<N>` in any encoding,
+   * indexes `0..totalChunks-1`) and counts the DISTINCT indexes, summing their sizes —
+   * deliberately derived from disk on every call rather than incremented, so duplicate,
+   * retried or re-encoded slice requests are naturally idempotent. Temp names never match.
    */
   private async deriveChunkProgress(
     userId: number,
@@ -437,116 +737,26 @@ export class UploadQueueService {
       throw err;
     }
 
-    const chunkPattern = new RegExp(
-      `^${escapeRegExp(uploadId)}\\.chunk(\\d+)$`,
-    );
-    let chunksReceived = 0;
+    const pattern = sliceNamePattern(uploadId);
+    const seen = new Set<number>();
     let bytesReceived = 0;
 
     for (const entry of entries) {
-      const match = chunkPattern.exec(entry.name);
+      const match = pattern.exec(entry.name);
       if (!match) {
         continue;
       }
       const idx = Number(match[1]);
-      if (idx < 0 || idx >= totalChunks) {
+      if (idx < 0 || idx >= totalChunks || seen.has(idx)) {
         continue;
       }
-      const stat = await fs.promises.stat(entry.filePath);
-      chunksReceived += 1;
+      const stat = await fs.promises.stat(entry.filePath).catch(() => null);
+      if (!stat) continue;
+      seen.add(idx);
       bytesReceived += stat.size;
     }
 
-    return { chunksReceived, bytesReceived };
-  }
-
-  /**
-   * Concatenates chunk part-files `0..totalChunks-1` in order into
-   * `${uploadId}.raw`, flips the row to `pending` pointing at that file, and
-   * only then deletes the now-superseded part-files. A
-   * mismatch against the `totalSize` recorded at `chunkIndex===0` is logged
-   * as a warning, not fatal — the on-disk bytes always win.
-   *
-   * The DB update **must** happen before the part-files are unlinked, not
-   * after: this file used to write `finalFileName`, delete the chunk
-   * part-files, and only then repoint the row at `finalFileName`. If the
-   * process died in that window (e.g. a deploy restart killing it mid-tick),
-   * the row was left pointing at a `.chunkN` file that had already been
-   * deleted, which surfaced later as `UploadQueueSchedulerService` failing
-   * every retry with `ENOENT: ... chunk0` — permanently, since nothing ever
-   * repoints a `pending`/`failed` row. Updating the row first means a crash
-   * in this method can only ever leave harmless leftover files on disk
-   * (either the reassembled file before the row is updated, or stray
-   * part-files after it), never a row pointing at a file that doesn't exist.
-   */
-  private async reassembleChunks(meta: SaveChunkMeta): Promise<void> {
-    const chunkPaths = await Promise.all(
-      Array.from({ length: meta.totalChunks }, (_, i) =>
-        this.locateStagedFile(meta.userId, `${meta.uploadId}.chunk${i}`),
-      ),
-    );
-
-    const buffers = await Promise.all(
-      chunkPaths.map((chunkPath) => fs.promises.readFile(chunkPath)),
-    );
-    const combined = Buffer.concat(buffers);
-    const finalFileName = `${meta.uploadId}.raw`;
-
-    await this.ensureUserStagingDir(meta.userId);
-    await fs.promises.writeFile(
-      this.stagingPath(meta.userId, finalFileName),
-      combined,
-    );
-
-    if (meta.totalSize !== undefined && meta.totalSize !== combined.length) {
-      this.logger.warn(
-        `Reassembled upload uploadId=${meta.uploadId} size mismatch: totalSize=${meta.totalSize} actual=${combined.length}`,
-      );
-    }
-
-    const row = await this.findRowByUploadId(meta.uploadId, meta.userId);
-    if (!row) {
-      this.logger.error(
-        `Cannot finalize reassembly — no upload_queue row found for uploadId=${meta.uploadId}; leaving chunk part-files in place for manual inspection`,
-      );
-      return;
-    }
-
-    await this.db
-      .update(uploadQueue)
-      .set({
-        fileName: finalFileName,
-        sizeBytes: combined.length,
-        status: 'pending',
-        chunksReceived: meta.totalChunks,
-        // A freshly reassembled body is a new file: a fresh attempt budget, no stale error.
-        attempts: 0,
-        errorMessage: null,
-        errorKind: null,
-        updatedAt: new Date(),
-      })
-      .where(eq(uploadQueue.id, row.id));
-
-    const unlinkResults = await Promise.allSettled(
-      chunkPaths.map((chunkPath) => fs.promises.unlink(chunkPath)),
-    );
-    let removedCount = 0;
-    unlinkResults.forEach((result, i) => {
-      if (result.status === 'fulfilled') {
-        removedCount += 1;
-      } else {
-        this.logger.warn(
-          `Failed to remove chunk part-file ${chunkPaths[i]} after reassembly: ${
-            result.reason instanceof Error
-              ? result.reason.message
-              : String(result.reason)
-          }`,
-        );
-      }
-    });
-    this.logger.log(
-      `Reassembled uploadId=${meta.uploadId} into ${finalFileName} (${combined.length} bytes); removed ${removedCount}/${meta.totalChunks} chunk part-file(s)`,
-    );
+    return { chunksReceived: seen.size, bytesReceived };
   }
 
   /**
@@ -705,6 +915,8 @@ export class UploadQueueService {
     if (!COALESCED_LOG_TYPES.includes(row.logType)) return 0;
     const deleted = await this.db.execute<{
       file_name: string;
+      upload_id: string | null;
+      total_chunks: number | null;
       size_bytes: string | number;
       received_at: Date | string;
     }>(sql`${sql.raw(NO_LOG_MARKER)}
@@ -720,12 +932,19 @@ export class UploadQueueService {
           AND start_line IS NULL
         FOR UPDATE SKIP LOCKED
       )
-      RETURNING file_name, size_bytes, received_at
+      RETURNING file_name, upload_id, total_chunks, size_bytes, received_at
     `);
     if (deleted.rows.length === 0) return 0;
 
     await Promise.all(
-      deleted.rows.map((r) => this.unlinkStagedFile(row.userId, r.file_name)),
+      deleted.rows.map((r) =>
+        this.unlinkStagedBody({
+          userId: row.userId,
+          fileName: r.file_name,
+          uploadId: r.upload_id,
+          totalChunks: r.total_chunks,
+        }),
+      ),
     );
 
     const now = new Date();
@@ -760,7 +979,11 @@ export class UploadQueueService {
    * @returns the number of rows deleted
    */
   async deleteHealedFailedRows(row: SupersedingRow): Promise<number> {
-    const deleted = await this.db.execute<{ file_name: string }>(sql`
+    const deleted = await this.db.execute<{
+      file_name: string;
+      upload_id: string | null;
+      total_chunks: number | null;
+    }>(sql`
       DELETE FROM upload_queue
       WHERE id IN (
         SELECT id FROM upload_queue
@@ -772,10 +995,17 @@ export class UploadQueueService {
           AND received_at < ${row.receivedAt}
         FOR UPDATE SKIP LOCKED
       )
-      RETURNING file_name
+      RETURNING file_name, upload_id, total_chunks
     `);
     await Promise.all(
-      deleted.rows.map((r) => this.unlinkStagedFile(row.userId, r.file_name)),
+      deleted.rows.map((r) =>
+        this.unlinkStagedBody({
+          userId: row.userId,
+          fileName: r.file_name,
+          uploadId: r.upload_id,
+          totalChunks: r.total_chunks,
+        }),
+      ),
     );
     return deleted.rows.length;
   }
@@ -789,13 +1019,9 @@ export class UploadQueueService {
    * cascade. Runs inside the caller's transaction (`tx`) so the queue-row
    * deletion and the rest of the purge commit/rollback together.
    *
-   * Best-effort unlinks each row's staged file(s) before the row is deleted:
-   * a `partially_uploaded` row has no single staged file yet,
-   * so every `${uploadId}.chunk*` part-file is removed
-   * instead — unless `uploadId` was never set (chunk 0 hasn't landed), in
-   * which case there is nothing staged under that name yet and file cleanup
-   * is skipped. Any other status unlinks `row.fileName` directly, mirroring
-   * `UploadQueueAdminService.clearFailed()`'s pattern.
+   * Best-effort unlinks each row's staged file set before the row is deleted, through the one
+   * deleter `unlinkStagedBody` — for any status: a single file, or every slice of a chunked
+   * upload (`partially_uploaded` or a completed slice set) plus the legacy `<uploadId>.raw`.
    */
   async deleteQueueRowsForSessionIds(
     tx: DrizzleDb,
@@ -809,8 +1035,8 @@ export class UploadQueueService {
       .select({
         id: uploadQueue.id,
         fileName: uploadQueue.fileName,
-        status: uploadQueue.status,
         uploadId: uploadQueue.uploadId,
+        totalChunks: uploadQueue.totalChunks,
         userId: uploadQueue.userId,
       })
       .from(uploadQueue)
@@ -821,15 +1047,7 @@ export class UploadQueueService {
     }
 
     for (const row of rows) {
-      if (row.status === 'partially_uploaded') {
-        if (!row.uploadId) {
-          // Chunk 0 never landed — nothing staged under this row yet.
-          continue;
-        }
-        await this.unlinkChunkPartFiles(row.userId, row.uploadId);
-      } else {
-        await this.unlinkStagedFile(row.userId, row.fileName);
-      }
+      await this.unlinkStagedBody(row);
     }
 
     await tx.delete(uploadQueue).where(
@@ -864,44 +1082,15 @@ export class UploadQueueService {
         ),
       )
       .returning({
+        fileName: uploadQueue.fileName,
         uploadId: uploadQueue.uploadId,
+        totalChunks: uploadQueue.totalChunks,
         userId: uploadQueue.userId,
       });
 
     for (const row of expired) {
-      if (row.uploadId) {
-        await this.unlinkChunkPartFiles(row.userId, row.uploadId);
-      }
+      await this.unlinkStagedBody(row);
     }
     return expired.length;
-  }
-
-  /**
-   * Best-effort removes every `${uploadId}.chunk*` part-file from `dir` — a
-   * missing/unreadable dir or a missing individual file is not an error
-   * (mirrors `clearFailed()`'s tolerance for already-removed files).
-   */
-  private async unlinkChunkPartFiles(
-    userId: number,
-    uploadId: string,
-  ): Promise<void> {
-    let entries: Array<{ name: string; filePath: string }>;
-    try {
-      entries = await this.listStagedEntries(userId);
-    } catch (err) {
-      this.logger.warn(
-        `Failed to read staging dir while cleaning up chunk files for uploadId=${uploadId}: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
-      return;
-    }
-
-    const chunkPattern = new RegExp(`^${escapeRegExp(uploadId)}\\.chunk\\d+$`);
-    await Promise.all(
-      entries
-        .filter((entry) => chunkPattern.test(entry.name))
-        .map((entry) => fs.promises.unlink(entry.filePath).catch(() => {})),
-    );
   }
 }

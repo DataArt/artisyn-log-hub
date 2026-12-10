@@ -6,11 +6,11 @@ artisyn-log-hub server. Installation, configuration and the full list of setting
 [HOW_HOOK_WORKS.md](./HOW_HOOK_WORKS.md).
 
 Requirements on each developer machine: Claude Code and `node` on PATH (the hooks run with it).
-**Node.js:** 22, 24 or 26 recommended, patched to at least 22.23.5 / 24.22.3 / 26.13.1 (the November
+**Node.js:** 22, 24 or 26 recommended, patched to at least 22.24.0 / 24.24.0 / 26.15.0 (the November
 2026 security releases; 18 and 20 are end-of-life and get no fixes); 18.19 minimum. Since hook
 `3.0.0` the hook warns about an end-of-life or unpatched Node.js at session start (at most once a day
 per Node.js version, `~/.artisyn/node-check.json`), and the installer prints the same warning:
-`Log Hub: Node.js <v> is end-of-life — upgrade to Node.js 22.23.5, 24.22.3 or 26.13.1 or newer. Log
+`Log Hub: Node.js <v> is end-of-life — upgrade to Node.js 22.24.0, 24.24.0 or 26.15.0 or newer. Log
 Hub hooks keep working.` It never blocks anything; install a patched Node.js LTS, make sure it is the
 `node` on `PATH` and restart Claude Code to clear it.
 
@@ -30,7 +30,9 @@ warning; running the installer there asks whether to proxy, keep or replace it.
 
 The plugin wires these Claude Code hook events (`hooks/hooks.json`). Each script appends local
 records to `<telemetryDir>/<session_id>.jsonl` (default `.artisyn/ai_work_dir/telemetry/`) or uploads
-what has been collected.
+what has been collected. Since hook `4.3.0` a session is always recorded under the repository it was
+launched in, even after it `cd`s into another repository, and a session launched outside any git
+repository is not recorded at all (INSTALL_HOOK.md § "A session that moves to another repository").
 
 | Claude Code event | Script | What it does |
 |---|---|---|

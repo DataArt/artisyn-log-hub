@@ -5,8 +5,25 @@
  *
  * The ONLY writer of the per-user state under `~/.artisyn/otel/`: `port.json`, `token`, this repo's
  * `repos.json` entry and `bin/`, plus (through `user-otel-settings.js`) the user-level OTEL keys,
- * `forward.json` and the DD-21 entry. Whatever exists is reused; nothing is rewritten except a
- * `bin/` that is older than this hook and, in installer mode only, the re-pins below.
+ * `forward.json` and the DD-21 entry, and (hook 4.1.0, through `claimReceiverReplace` /
+ * `recordReceiverReplaceResult`, called by `otel-register.js`) `receiver-replace.json`. Whatever
+ * exists is reused; nothing is rewritten except a `bin/` that is older than this hook and, in
+ * installer mode only, the re-pins below.
+ *
+ * Receiver replacement (hook 4.1.0, FR-8): a hook that finds the shared receiver running an older
+ * version stops it and starts its own copy. `decideReceiverReplace` (pure) gates that per OS user:
+ * at most one attempt per `RECEIVER_REPLACE_THROTTLE_MS`, and none after
+ * `RECEIVER_REPLACE_MAX_FAILURES` failed attempts for the same `(receiverVersion, hookVersion)`.
+ * The state file's read-decide-write runs under `.bootstrap.lock`.
+ *
+ * Read deny rules (hook 4.1.0, FR-6) — a per-project step, outside the lock, that runs whatever the
+ * per-user steps did: `Read(~/.artisyn/otel/registry.json)` and `Read(//<posix keyPath>)` (the
+ * installed root's `.artisyn/config/log-hub.local.json`) are merged into `permissions.deny` of
+ * `.claude/settings.local.json` in the installed root and, in session mode, in the launch dir when
+ * it lies inside the root or is a linked worktree of it (`denyRuleTargetDirs`). Merge only
+ * (`mergeDenyReadRules`, pure): user rules and keys kept, nothing duplicated, a bad file left
+ * byte-for-byte with one warning, no backup. Never `.claude/settings.json`, `.gitignore` or
+ * `info/exclude`.
  *
  * Two modes:
  *  - `session` — from `SessionStart`. Time-budgeted (`budgetMs`, 1000 by default): the port probe
@@ -23,7 +40,8 @@
  *             signals?, sessionId?, config?, env?, homeDir? }
  *   result: { ok, port, created: string[], upgraded: string[], warnings: {step, message}[],
  *             settingsWritten: boolean, settingsSkippedReason?: 'foreign'|'managed'|'invalid-json'|'already-set',
- *             notes?: string[] (installer mode: what the user settings step did, for the installer to print) }
+ *             notes?: string[] (installer mode: what the user settings step did, for the installer to print),
+ *             denyRulesWritten: string[] (the `settings.local.json` files the deny-rule step changed) }
  *   `created` / `upgraded` name the pieces: `port.json`, `token`, `repos`, `bin`, `user-settings`,
  *   `forward.json`, `dd21`.
  *
@@ -32,8 +50,9 @@
  * JSON on stdout. Exit 0 = it ran (even with warnings); non-zero = it crashed.
  *
  * Lock: `~/.artisyn/otel/.bootstrap.lock` `{pid, startedAt, version}`, created with `wx`; it guards
- * the read-modify-write of `repos.json`, the `bin/` copy and the user settings write. A lock whose
- * pid is dead or that is older than `LOCK_STALE_MS` is taken over.
+ * the read-modify-write of `repos.json`, the `bin/` copy, the user settings write and
+ * `receiver-replace.json`. A lock whose pid is dead or that is older than `LOCK_STALE_MS` is taken
+ * over.
  *
  * Twin of the installer's former port allocation (`install.ts` `resolveSharedOtelPort` /
  * `allocateOtelPort`): same range, step, probe count, fallback and two-check probe.
@@ -49,6 +68,7 @@ const { hookLog, getHookVersion, exitIfSelfCheck } = require('./hook-log');
 const { claimSessionWarning } = require('./throttle-state');
 const { loadConfig, resolveOtelDir } = require('./env-context');
 const { resolveInstalledRoot } = require('./hook-guards');
+const { getGitRoot } = require('./git-context');
 const {
   otelStateDir,
   stateFilePath,
@@ -96,6 +116,22 @@ const PORT_RACE_READ_DELAY_MS = 10;
 const BIN_FILES = ['otel-receiver.js', 'otel-ensure-receiver.js', 'version.json'];
 
 const LOGS_ENDPOINT_RE = /^https?:\/\/(?:127\.0\.0\.1|localhost):(\d{1,5})\/v1\/logs$/;
+
+// Replacing an older shared receiver (hook 4.1.0): one attempt per OS user per minute, and no more
+// attempts after this many failures for the same (receiverVersion, hookVersion) pair.
+const RECEIVER_REPLACE_THROTTLE_MS = 60000;
+const RECEIVER_REPLACE_MAX_FAILURES = 3;
+// How long a claim / record waits for `.bootstrap.lock`; a lock not taken counts as throttled.
+const RECEIVER_REPLACE_LOCK_WAIT_MS = 300;
+// Bound of the `failures` map (oldest keys dropped first) — versions only ever move on.
+const RECEIVER_REPLACE_MAX_KEYS = 32;
+
+// `Read` deny rules (hook 4.1.0, FR-6). The registry rule is cwd-independent (`~/` is the home dir).
+const DENY_REGISTRY_READ_RULE = 'Read(~/.artisyn/otel/registry.json)';
+// Where a repo's realtime key lives, relative to its installed root. Twin: `KEY_PATH_SEGMENTS` in
+// otel-register.js (not imported: otel-register.js requires this module).
+const DENY_KEY_PATH_SEGMENTS = ['.artisyn', 'config', 'log-hub.local.json'];
+const LOCAL_SETTINGS_SEGMENTS = ['.claude', 'settings.local.json'];
 
 // ---------------------------------------------------------------------------
 // Pure decisions
@@ -182,6 +218,129 @@ function binUpgradeDecision(binVersion, filesComplete, hookVersion) {
   if (bin && compareVersions(bin, hook) > 0) return 'keep';
   if (!filesComplete || !bin) return 'copy';
   return compareVersions(bin, hook) < 0 ? 'copy' : 'keep';
+}
+
+/**
+ * The `failures` key of one `(receiverVersion, hookVersion)` pair.
+ * @param {*} receiverVersion
+ * @param {*} hookVersion
+ * @returns {string}
+ */
+function receiverReplaceKey(receiverVersion, hookVersion) {
+  return `${String(receiverVersion)}|${String(hookVersion)}`;
+}
+
+/**
+ * `receiver-replace.json` as read (anything unusable → the empty state):
+ * `{lastAttemptAt: number (epoch ms, 0 = never), hookVersion: string, failures: {key: n}}`.
+ * Pure.
+ * @param {*} raw
+ * @returns {{ lastAttemptAt: number, hookVersion: string, failures: Record<string, number> }}
+ */
+function normalizeReceiverReplaceState(raw) {
+  const state = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const failures = {};
+  if (state.failures && typeof state.failures === 'object' && !Array.isArray(state.failures)) {
+    for (const [key, value] of Object.entries(state.failures)) {
+      if (typeof value === 'number' && Number.isInteger(value) && value > 0) failures[key] = value;
+    }
+  }
+  return {
+    lastAttemptAt: typeof state.lastAttemptAt === 'number' && Number.isFinite(state.lastAttemptAt) && state.lastAttemptAt > 0
+      ? state.lastAttemptAt : 0,
+    hookVersion: typeof state.hookVersion === 'string' ? state.hookVersion : '',
+    failures,
+  };
+}
+
+/**
+ * Whether this hook replaces the shared receiver now (hook 4.1.0, FR-8). Pure; first match wins:
+ *   - either version is not `MAJOR.MINOR.PATCH`, or the receiver is not OLDER than the hook
+ *     (same, newer or unknown)                                          → `skip-not-older`
+ *   - `failures["<receiverVersion>|<hookVersion>"]` ≥ `RECEIVER_REPLACE_MAX_FAILURES` (3)
+ *                                                                       → `skip-backoff`
+ *   - the last attempt (any versions) was less than `RECEIVER_REPLACE_THROTTLE_MS` (60 s) ago
+ *     (`0 ≤ now − lastAttemptAt < 60000`; a `lastAttemptAt` in the future does not throttle)
+ *                                                                       → `skip-throttled`
+ *   - otherwise                                                         → `replace`
+ * `state` is the raw file content (normalised here, so `null` / garbage is the empty state).
+ * @param {{ receiverVersion: *, hookVersion: *, state: *, now: number }} input
+ * @returns {{ decision: 'replace'|'skip-not-older'|'skip-throttled'|'skip-backoff' }}
+ */
+function decideReceiverReplace(input) {
+  const receiver = parseVersion(input.receiverVersion);
+  const hook = parseVersion(input.hookVersion);
+  if (!receiver || !hook || compareVersions(receiver, hook) >= 0) return { decision: 'skip-not-older' };
+  const state = normalizeReceiverReplaceState(input.state);
+  const failures = state.failures[receiverReplaceKey(input.receiverVersion, input.hookVersion)] || 0;
+  if (failures >= RECEIVER_REPLACE_MAX_FAILURES) return { decision: 'skip-backoff' };
+  const since = Number(input.now) - state.lastAttemptAt;
+  if (state.lastAttemptAt > 0 && since >= 0 && since < RECEIVER_REPLACE_THROTTLE_MS) return { decision: 'skip-throttled' };
+  return { decision: 'replace' };
+}
+
+/**
+ * Claude Code's absolute-path form of `p` for a permission rule: `//` + the POSIX path without its
+ * leading `/`; a Windows drive `D:\x\y` becomes `//d/x/y` (lower-case drive, as in the Claude Code
+ * docs' example — the PoC showed the case does not matter). `null` for a relative / empty path.
+ * @param {*} p
+ * @returns {string|null}
+ */
+function absoluteRulePath(p) {
+  if (typeof p !== 'string' || !p) return null;
+  const slashed = p.replace(/\\/g, '/');
+  const drive = /^([A-Za-z]):\/(.*)$/.exec(slashed);
+  if (drive) return `//${drive[1].toLowerCase()}/${drive[2].replace(/\/+/g, '/')}`;
+  if (!slashed.startsWith('/')) return null;
+  return `//${slashed.replace(/^\/+/, '').replace(/\/+/g, '/')}`;
+}
+
+/**
+ * The `Read` deny rules for the files that hold or name a repo's Log Hub API key (hook 4.1.0,
+ * FR-6): the shared receiver's registry and the repo's `log-hub.local.json` (`keyPath`, absolute).
+ * A relative / missing `keyPath` yields only the registry rule.
+ * Twin: the installer's uninstall rule-shape matcher (`install.ts`), which removes exactly these
+ * two shapes — `DENY_REGISTRY_READ_RULE` and `Read(//<anything>/.artisyn/config/log-hub.local.json)`.
+ * @param {*} keyPath
+ * @returns {string[]}
+ */
+function denyRuleStrings(keyPath) {
+  const rules = [DENY_REGISTRY_READ_RULE];
+  const abs = absoluteRulePath(keyPath);
+  if (abs) rules.push(`Read(${abs})`);
+  return rules;
+}
+
+/**
+ * Add the missing `rules` to `settings.permissions.deny` (appended in order, never duplicated);
+ * every other key, the existing rules and their order are kept. A `permissions` that is not an
+ * object or a `deny` that is not an array is left alone (`changed: false`, `invalid` names it) —
+ * Claude Code would reject such a file, and the user's value is not ours to replace.
+ * @param {*} settings - the parsed `settings.local.json` (a plain object)
+ * @param {string[]} rules
+ * @returns {{ next: Record<string, *>, changed: boolean, invalid?: string }}
+ */
+function mergeDenyReadRules(settings, rules) {
+  const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const base = isObject(settings) ? settings : {};
+  const permissions = base.permissions;
+  if (permissions !== undefined && !isObject(permissions)) {
+    return { next: base, changed: false, invalid: '"permissions" must be an object' };
+  }
+  const deny = permissions ? permissions.deny : undefined;
+  if (deny !== undefined && !Array.isArray(deny)) {
+    return { next: base, changed: false, invalid: '"permissions.deny" must be an array' };
+  }
+  const current = Array.isArray(deny) ? deny : [];
+  const missing = [];
+  for (const rule of Array.isArray(rules) ? rules : []) {
+    if (typeof rule === 'string' && rule && !current.includes(rule) && !missing.includes(rule)) missing.push(rule);
+  }
+  if (missing.length === 0) return { next: base, changed: false };
+  return {
+    next: { ...base, permissions: { ...(permissions || {}), deny: [...current, ...missing] } },
+    changed: true,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -435,6 +594,88 @@ function acquireLock(stateDir, deadline) {
 }
 
 // ---------------------------------------------------------------------------
+// receiver-replace.json (hook 4.1.0) — called by otel-register.js
+// ---------------------------------------------------------------------------
+
+/**
+ * Run `fn(file)` on `receiver-replace.json` under `.bootstrap.lock` (short wait). Resolves
+ * `{ok: false, reason}` when the lock is not taken or anything throws; never throws.
+ * @template T
+ * @param {{ homeDir?: string }} stateOpts
+ * @param {(file: string) => T} fn
+ * @returns {{ ok: true, value: T } | { ok: false, reason: string }}
+ */
+function withReceiverReplaceState(stateOpts, fn) {
+  try {
+    const lock = acquireLock(otelStateDir(stateOpts.homeDir), Date.now() + RECEIVER_REPLACE_LOCK_WAIT_MS);
+    if (!lock.ok) return { ok: false, reason: lock.reason };
+    try {
+      return { ok: true, value: fn(stateFilePath('receiverReplace', stateOpts)) };
+    } finally {
+      lock.release();
+    }
+  } catch (err) {
+    return { ok: false, reason: errorText(err) };
+  }
+}
+
+/**
+ * Claim the per-user slot of one receiver replacement: read `receiver-replace.json`, decide with
+ * `decideReceiverReplace` and, on `replace`, record `lastAttemptAt` / `hookVersion` — all under
+ * `.bootstrap.lock`. A lock that cannot be taken, a write that fails or any error counts as
+ * `skip-throttled` (no replacement without a recorded attempt). Never throws.
+ * @param {{ receiverVersion: *, hookVersion: *, now?: number, homeDir?: string }} opts
+ * @returns {{ decision: 'replace'|'skip-not-older'|'skip-throttled'|'skip-backoff', reason?: string }}
+ */
+function claimReceiverReplace(opts) {
+  const now = typeof opts.now === 'number' ? opts.now : Date.now();
+  const versions = { receiverVersion: opts.receiverVersion, hookVersion: opts.hookVersion, now };
+  // Nothing to claim (and no lock to take) when the receiver is not older.
+  if (decideReceiverReplace({ ...versions, state: null }).decision === 'skip-not-older') return { decision: 'skip-not-older' };
+  const stateOpts = opts.homeDir ? { homeDir: opts.homeDir } : {};
+  const run = withReceiverReplaceState(stateOpts, (file) => {
+    const raw = readJsonObject(file);
+    const { decision } = decideReceiverReplace({ ...versions, state: raw });
+    if (decision !== 'replace') return { decision };
+    const state = normalizeReceiverReplaceState(raw);
+    const next = { ...(raw || {}), lastAttemptAt: now, hookVersion: String(opts.hookVersion), failures: state.failures };
+    if (!atomicWriteJson(file, next)) return { decision: 'skip-throttled', reason: `could not write ${file}` };
+    return { decision: 'replace' };
+  });
+  return run.ok ? run.value : { decision: 'skip-throttled', reason: run.reason };
+}
+
+/**
+ * Record the outcome of a replacement claimed with `claimReceiverReplace`: a failure adds one to
+ * `failures["<receiverVersion>|<hookVersion>"]` (the back-off after `RECEIVER_REPLACE_MAX_FAILURES`),
+ * a success clears that key. Under `.bootstrap.lock`; never throws.
+ * @param {{ receiverVersion: *, hookVersion: *, success: boolean, homeDir?: string }} opts
+ * @returns {boolean} whether the file was written
+ */
+function recordReceiverReplaceResult(opts) {
+  const stateOpts = opts.homeDir ? { homeDir: opts.homeDir } : {};
+  const key = receiverReplaceKey(opts.receiverVersion, opts.hookVersion);
+  const run = withReceiverReplaceState(stateOpts, (file) => {
+    const raw = readJsonObject(file);
+    const state = normalizeReceiverReplaceState(raw);
+    const failures = { ...state.failures };
+    if (opts.success) {
+      if (!(key in failures)) return false;
+      delete failures[key];
+    } else {
+      // Re-inserted last, so the bound below drops the oldest keys first.
+      const count = (failures[key] || 0) + 1;
+      delete failures[key];
+      failures[key] = count;
+      const keys = Object.keys(failures);
+      for (let i = 0; i < keys.length - RECEIVER_REPLACE_MAX_KEYS; i++) delete failures[keys[i]];
+    }
+    return atomicWriteJson(file, { ...(raw || {}), lastAttemptAt: state.lastAttemptAt, hookVersion: state.hookVersion, failures });
+  });
+  return run.ok && run.value === true;
+}
+
+// ---------------------------------------------------------------------------
 // repos.json
 // ---------------------------------------------------------------------------
 
@@ -527,6 +768,66 @@ function userLogsEndpoint(env) {
 }
 
 // ---------------------------------------------------------------------------
+// `Read` deny rules in `.claude/settings.local.json` (hook 4.1.0, FR-6)
+// ---------------------------------------------------------------------------
+
+/** `path.relative`-based containment; case-insensitive on Windows. */
+function relationOf(parent, child) {
+  const norm = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
+  const rel = path.relative(norm(parent), norm(child));
+  if (rel === '') return 'same';
+  if (rel.startsWith('..') || path.isAbsolute(rel)) return 'outside';
+  return 'inside';
+}
+
+function isDirectory(p) {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The project dirs whose `.claude/settings.local.json` gets the deny rules: the installed root
+ * always; in session mode also the launch dir (`CLAUDE_PROJECT_DIR`, else the hook's cwd) when it
+ * differs from the root and lies inside it or is a linked worktree of the same repo (same git
+ * common dir) — Claude Code on Windows applies only the launch dir's local settings (PoC
+ * 2026-12-10). Any other launch dir gets nothing, so no `.claude/` is created in a foreign tree.
+ * @param {{ root: string, installer: boolean, cwd: string, env: Record<string, string|undefined> }} input
+ * @returns {string[]}
+ */
+function denyRuleTargetDirs(input) {
+  const dirs = [path.resolve(input.root)];
+  if (input.installer) return dirs;
+  const projectDir = typeof input.env.CLAUDE_PROJECT_DIR === 'string' ? input.env.CLAUDE_PROJECT_DIR.trim() : '';
+  const launch = path.resolve(projectDir || input.cwd);
+  const relation = relationOf(input.root, launch);
+  if (relation === 'same' || !isDirectory(launch)) return dirs;
+  if (relation === 'inside' || relationOf(input.root, getGitRoot(launch)) === 'same') dirs.push(launch);
+  return dirs;
+}
+
+/**
+ * Merge `rules` into one `settings.local.json`. A missing file is created (with its `.claude/`); an
+ * unreadable / unparsable / wrongly-shaped file is left byte-for-byte. No backup file: the change
+ * is an additive merge of two strings, and a backup would litter subdirectory / worktree launch
+ * dirs with files no uninstall removes. Throws on an I/O failure of the write.
+ * @param {string} file
+ * @param {string[]} rules
+ * @returns {{ status: 'written'|'unchanged'|'invalid', reason?: string }}
+ */
+function ensureDenyRulesInFile(file, rules) {
+  const read = readUserSettings(file);
+  if (!read.valid) return { status: 'invalid', reason: read.raw === null ? 'it could not be read' : 'it is not a valid JSON object' };
+  const merged = mergeDenyReadRules(read.existing, rules);
+  if (merged.invalid) return { status: 'invalid', reason: merged.invalid };
+  if (!merged.changed) return { status: 'unchanged' };
+  atomicWriteFile(file, JSON.stringify(merged.next, null, 2) + '\n');
+  return { status: 'written' };
+}
+
+// ---------------------------------------------------------------------------
 // The bootstrap
 // ---------------------------------------------------------------------------
 
@@ -548,7 +849,8 @@ const STEP_FIXES = {
  *   homeDir?: string }} [opts]
  * @returns {Promise<{ ok: boolean, port: number|null, created: string[], upgraded: string[],
  *   warnings: Array<{step: string, message: string}>, settingsWritten: boolean,
- *   settingsSkippedReason?: 'foreign'|'managed'|'invalid-json'|'already-set', notes?: string[] }>}
+ *   settingsSkippedReason?: 'foreign'|'managed'|'invalid-json'|'already-set', notes?: string[],
+ *   denyRulesWritten: string[] }>}
  */
 async function bootstrapUserState(opts = {}) {
   const mode = opts.mode === 'installer' ? 'installer' : 'session';
@@ -560,7 +862,7 @@ async function bootstrapUserState(opts = {}) {
   const budgetMs = typeof opts.budgetMs === 'number' && opts.budgetMs > 0 ? opts.budgetMs : SESSION_BUDGET_MS;
   const deadline = installer ? null : start + budgetMs;
   const stateOpts = opts.homeDir ? { homeDir: opts.homeDir } : {};
-  const result = { ok: false, port: null, created: [], upgraded: [], warnings: [], settingsWritten: false };
+  const result = { ok: false, port: null, created: [], upgraded: [], warnings: [], settingsWritten: false, denyRulesWritten: [] };
   let failed = false;
 
   const warn = (step, message, { failure = true } = {}) => {
@@ -717,9 +1019,56 @@ async function bootstrapUserState(opts = {}) {
     }
   } catch (err) {
     warn('bootstrap', `unexpected error: ${errorText(err)}`);
+  } finally {
+    // Runs whatever the per-user steps did (an early return, a failure or a used-up budget): it is
+    // per-project, outside `.bootstrap.lock`, and costs a few `stat`s and at most two small writes.
+    ensureDenyRules({ cwd, env, installer, sessionId, result, warn });
   }
   result.ok = result.port !== null && !failed;
   return result;
+}
+
+/**
+ * The deny-rule step (FR-6): `Read(~/.artisyn/otel/registry.json)` and `Read(//<keyPath>)` into
+ * `.claude/settings.local.json` of each `denyRuleTargetDirs` dir — never `.claude/settings.json`,
+ * never `.gitignore` / `info/exclude`. Fail-soft: a bad file or a failed write is one warning
+ * (non-failure: it does not change `result.ok`). Never throws.
+ * @param {{ cwd: string, env: Record<string, string|undefined>, installer: boolean,
+ *   sessionId: string|null, result: { denyRulesWritten?: string[] },
+ *   warn: (step: string, message: string, opts?: { failure?: boolean }) => void }} ctx
+ */
+function ensureDenyRules(ctx) {
+  const { cwd, env, installer, sessionId, result, warn } = ctx;
+  try {
+    const root = resolveInstalledRoot(cwd, { env });
+    const rules = denyRuleStrings(path.resolve(root, ...DENY_KEY_PATH_SEGMENTS));
+    const written = [];
+    for (const dir of denyRuleTargetDirs({ root, installer, cwd, env })) {
+      const file = path.join(dir, ...LOCAL_SETTINGS_SEGMENTS);
+      try {
+        const outcome = ensureDenyRulesInFile(file, rules);
+        if (outcome.status === 'written') {
+          written.push(file);
+        } else if (outcome.status === 'invalid') {
+          warn('deny-rules', `${file} was left unchanged because ${outcome.reason}, so the Read deny rules for the `
+            + 'Log Hub key files were not added — fix: correct the file (or delete it), the next session adds them', { failure: false });
+        }
+      } catch (err) {
+        warn('deny-rules', `could not write the Read deny rules to ${file} (${errorText(err)}) — fix: make the file `
+          + 'writable, the next session retries', { failure: false });
+      }
+    }
+    result.denyRulesWritten = written;
+    if (!installer && written.length > 0) {
+      try {
+        hookLog(HOOK_FILE, sessionId, 'result', `deny rules: added Read deny rules for the Log Hub key files to ${written.join(', ')}`, cwd);
+      } catch {
+        // logging never fails the bootstrap
+      }
+    }
+  } catch (err) {
+    warn('deny-rules', `unexpected error: ${errorText(err)}`, { failure: false });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -778,9 +1127,18 @@ module.exports = {
   LOCK_FILE,
   LOCK_STALE_MS,
   BIN_FILES,
+  RECEIVER_REPLACE_THROTTLE_MS,
+  RECEIVER_REPLACE_MAX_FAILURES,
   chooseOtelPort,
   binUpgradeDecision,
   parseVersion,
   isLockStale,
+  acquireLock,
+  DENY_REGISTRY_READ_RULE,
+  decideReceiverReplace,
+  claimReceiverReplace,
+  recordReceiverReplaceResult,
+  denyRuleStrings,
+  mergeDenyReadRules,
   bootstrapUserState,
 };

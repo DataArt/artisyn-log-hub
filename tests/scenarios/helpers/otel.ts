@@ -383,7 +383,16 @@ export interface SessionOtel {
     otelHookVersion: string | null;
     /** Kept on the wire for older clients; always false since 2026-12-09 (nothing is masked). */
     attributesMasked: boolean;
-    realtime: { active: boolean; unconfirmedCalls: number; unconfirmedSpans: number; gap: boolean; chunkDelayed: boolean };
+    realtime: {
+      active: boolean;
+      unconfirmedCalls: number;
+      unconfirmedSpans: number;
+      gap: boolean;
+      chunkDelayed: boolean;
+      lastRealtimeAt?: string | null;
+      /** OTEL-reported cost of the unconfirmed calls (2026-12-10 otel-loss-waf-heal, FR-7); absent on older servers. */
+      unconfirmedCostUsdMicros?: string;
+    };
     otelStatus: OtelStatusDto | null;
     costExcludesUtilityCalls: boolean;
   };

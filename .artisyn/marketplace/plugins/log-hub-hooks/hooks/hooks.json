@@ -9,7 +9,8 @@
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/scripts/telemetry-hook.js"
             ],
-            "statusMessage": "Recording prompt..."
+            "statusMessage": "Recording prompt...",
+            "timeout": 120
           }
         ]
       }
@@ -66,7 +67,8 @@
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/scripts/lifecycle-hook.js"
             ],
-            "statusMessage": "Recording session start..."
+            "statusMessage": "Recording session start...",
+            "timeout": 120
           }
         ]
       }

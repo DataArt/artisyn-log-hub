@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" font-family="Segoe UI, Inter, Arial, sans-serif">
+  <rect width="1200" height="760" fill="#9ca3af" fill-opacity="0.35"/>
+  <text x="24" y="28" font-size="16" font-weight="700" fill="#111827">Help modal: new "About" section (FR-2 / AC-2)</text>
+  <text x="24" y="46" font-size="11" fill="#374151">Wireframe, light theme. Same HelpModal layout as today; sidebar shown scrolled to the bottom. Placement, slug and content set are open questions.</text>
+
+  <!-- Dialog -->
+  <rect x="60" y="64" width="1080" height="672" rx="8" fill="#ffffff" stroke="#111827" stroke-width="1"/>
+  <text x="80" y="96" font-size="18" font-weight="600" fill="#111827">Help</text>
+  <text x="1112" y="96" font-size="16" fill="#374151">×</text>
+  <line x1="60" y1="112" x2="1140" y2="112" stroke="#e5e7eb"/>
+
+  <!-- Sidebar -->
+  <rect x="60.5" y="112.5" width="220" height="623" fill="#f9fafb"/>
+  <line x1="280" y1="112" x2="280" y2="736" stroke="#e5e7eb"/>
+  <text x="76" y="138" font-size="9" font-weight="700" fill="#6b7280" letter-spacing="0.5">DATA AND SECURITY</text>
+  <text x="80" y="164" font-size="13" fill="#6b7280">Data collection notice</text>
+  <text x="80" y="194" font-size="13" fill="#6b7280">Secret audit</text>
+  <text x="80" y="224" font-size="13" fill="#6b7280">Data collection &amp; upload</text>
+  <text x="80" y="254" font-size="13" fill="#6b7280">Trust model</text>
+  <text x="80" y="284" font-size="13" fill="#6b7280">Deployment architecture &amp;</text>
+  <text x="80" y="300" font-size="13" fill="#6b7280">data flow</text>
+  <text x="80" y="330" font-size="13" fill="#6b7280">Component reference</text>
+  <text x="80" y="360" font-size="13" fill="#6b7280">Responsibility matrix (RACI)</text>
+  <text x="80" y="390" font-size="13" fill="#6b7280">Third-party components</text>
+  <text x="80" y="420" font-size="13" fill="#6b7280">How the hook works</text>
+
+  <text x="76" y="456" font-size="9" font-weight="700" fill="#6b7280" letter-spacing="0.5">CHANGELOG</text>
+  <text x="80" y="482" font-size="13" fill="#6b7280">Changelog</text>
+
+  <!-- New About section -->
+  <rect x="64" y="500" width="212" height="70" rx="4" fill="none" stroke="#2563eb" stroke-dasharray="4 3"/>
+  <text x="76" y="520" font-size="9" font-weight="700" fill="#6b7280" letter-spacing="0.5">ABOUT</text>
+  <rect x="61" y="532" width="219" height="28" fill="#eff6ff"/>
+  <rect x="61" y="532" width="3" height="28" fill="#3b82f6"/>
+  <text x="80" y="551" font-size="13" font-weight="600" fill="#1d4ed8">About Log Hub</text>
+  <text x="76" y="590" font-size="10" fill="#2563eb">NEW: last section, after Changelog</text>
+  <text x="76" y="604" font-size="10" fill="#2563eb">(position / title / slug "about" TBD)</text>
+
+  <!-- Content pane -->
+  <text x="312" y="158" font-size="26" font-weight="800" fill="#111827">About Artisyn Log Hub</text>
+  <text x="312" y="190" font-size="13" fill="#374151">Self-hosted telemetry and cost analytics for Claude Code sessions: record every session of a</text>
+  <text x="312" y="208" font-size="13" fill="#374151">repository, see what it cost and why, and tune your setup.</text>
+
+  <text x="312" y="248" font-size="17" font-weight="700" fill="#111827">This installation</text>
+  <rect x="312" y="262" width="520" height="132" rx="6" fill="#ffffff" stroke="#e5e7eb"/>
+  <line x1="312" y1="295" x2="832" y2="295" stroke="#f3f4f6"/>
+  <line x1="312" y1="328" x2="832" y2="328" stroke="#f3f4f6"/>
+  <line x1="312" y1="361" x2="832" y2="361" stroke="#f3f4f6"/>
+  <text x="328" y="283" font-size="12" fill="#6b7280">Server version</text>
+  <text x="480" y="283" font-size="12" font-weight="600" fill="#111827" font-family="Consolas, monospace">v4.0.0</text>
+  <text x="328" y="316" font-size="12" fill="#6b7280">Built</text>
+  <text x="480" y="316" font-size="12" fill="#111827">12/01/2026, 10:00:00</text>
+  <text x="328" y="349" font-size="12" fill="#6b7280">Commit</text>
+  <text x="480" y="349" font-size="12" fill="#111827" font-family="Consolas, monospace">abc1234</text>
+  <text x="328" y="382" font-size="12" fill="#6b7280">Hook (latest offered)</text>
+  <text x="480" y="382" font-size="12" fill="#111827" font-family="Consolas, monospace">4.0.0</text>
+  <rect x="852" y="262" width="260" height="98" rx="6" fill="#fffbeb" stroke="#fcd34d"/>
+  <text x="864" y="282" font-size="11" font-weight="700" fill="#92400e">Only if About is a dynamic panel</text>
+  <text x="864" y="300" font-size="11" fill="#92400e">Values come from the same source as</text>
+  <text x="864" y="316" font-size="11" fill="#92400e">the top-nav build tooltip. A failed</text>
+  <text x="864" y="332" font-size="11" fill="#92400e">request shows "unknown". A static</text>
+  <text x="864" y="348" font-size="11" fill="#92400e">Markdown article omits this block.</text>
+
+  <text x="312" y="436" font-size="17" font-weight="700" fill="#111827">License</text>
+  <text x="312" y="462" font-size="13" fill="#374151">Open-source license name and a copyright line (text TBD).</text>
+
+  <text x="312" y="504" font-size="17" font-weight="700" fill="#111827">See also</text>
+  <circle cx="324" cy="528" r="2.5" fill="#6b7280"/>
+  <text x="336" y="532" font-size="13" fill="#2563eb" text-decoration="underline">Changelog</text>
+  <text x="404" y="532" font-size="13" fill="#374151"> — what changed in each version</text>
+  <circle cx="324" cy="556" r="2.5" fill="#6b7280"/>
+  <text x="336" y="560" font-size="13" fill="#2563eb" text-decoration="underline">Third-party components</text>
+  <text x="478" y="560" font-size="13" fill="#374151"> — bundled open-source components and licenses</text>
+
+  <text x="312" y="608" font-size="11" fill="#6b7280">In-help links open the article inside the modal (offline, no external URL needed).</text>
+</svg>

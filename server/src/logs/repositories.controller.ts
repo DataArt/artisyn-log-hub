@@ -84,9 +84,9 @@ import {
 } from './session-tree-metrics.sql';
 import { EDIT_WRITE_TOOL_NAMES } from './edit-tools';
 import { textList } from './analytics/scoped-sessions.sql';
+import { costMismatch } from '@loghub/pricing';
 import {
   costExcludesUtilityCallsSql,
-  costMismatch,
   otelCostsCte,
   otelComputedDiscrepancy,
   type CostBreakdown,
@@ -2861,7 +2861,11 @@ export class RepositoriesController {
             cl.session_id AS session_row_id,
             COUNT(*) AS image_count,
             COALESCE(SUM(
-              CASE WHEN img->'source'->>'data' IS NOT NULL
+              -- A stubbed payload carries its decoded size in source.bytes (see
+              -- transcript-binary-stub.md); otherwise the base64 length formula.
+              CASE WHEN jsonb_typeof(img->'source'->'bytes') = 'number'
+                   THEN floor((img->'source'->>'bytes')::numeric)::bigint
+                   WHEN img->'source'->>'data' IS NOT NULL
                    THEN length(img->'source'->>'data') * 3 / 4
                    ELSE 0 END
             ), 0) AS image_total_bytes
