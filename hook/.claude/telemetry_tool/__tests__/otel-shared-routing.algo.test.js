@@ -3,7 +3,8 @@
 /**
  * Table test for docs/knowledgebase/algorithms/otel-shared-routing.md against the shared receiver's
  * `routeRecord`, `normalizeSignals`, the pending spool, `validateRegisterPayload`,
- * `forwardHeaders`, `forwardHealth`, `forwardBackoffMs` and `resolveForwardBackoffMinMs`.
+ * `forwardHeaders`, `forwardHealth`, `forwardBackoffMs`, `resolveForwardBackoffMinMs` and (hook 4.1.0)
+ * the registry's on-disk projection `toPersistedEntry`.
  */
 
 const { test } = require('node:test');
@@ -24,6 +25,7 @@ const {
   forwardHealth,
   forwardBackoffMs,
   resolveForwardBackoffMinMs,
+  toPersistedEntry,
 } = require('../otel-receiver');
 
 const UPLOADER_NAME = 'send-logs-hook.js';
@@ -98,6 +100,7 @@ function runRegister(input) {
       contract: result.value.contract,
       repoKeyLength: result.value.repoKey.length,
       uploaderSet: result.value.uploader !== null,
+      realtime: result.value.realtime,
     };
   } finally {
     // Only the temp dir this row created itself.
@@ -125,6 +128,9 @@ for (const row of loadExamples('otel-shared-routing')) {
         break;
       case 'register':
         assert.deepEqual(pick(runRegister(input), row.expected), row.expected);
+        break;
+      case 'persist':
+        assert.deepEqual({ realtime: toPersistedEntry(input.entry).realtime }, row.expected);
         break;
       case 'forwardHeaders':
         assert.deepEqual(forwardHeaders(input.headers), row.expected);

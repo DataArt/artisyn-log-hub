@@ -20,6 +20,14 @@ export const OTEL_IDLE_STOP_MS = 600_000;
  */
 export const OTEL_SESSION_ENDED_MS = 600_000;
 
+/**
+ * An ended session's unconfirmed realtime calls stop reading "totals may still change" once the
+ * last realtime call is older than this (2026-12-10 otel-loss-waf-heal, FR-7). Equals the hook's
+ * blocked-chunk backoff cap (FR-3, `hook-otel-blocked-chunks`): past it the hook has given up
+ * retrying for the day, so the data is final for now. A cross-cutting rule, not a twin.
+ */
+export const OTEL_REALTIME_STALE_MS = 24 * 3_600_000;
+
 /** How long a new / updated row, bar or KPI stays highlighted (Visual/UX notes). */
 export const OTEL_HIGHLIGHT_MS = 2_000;
 

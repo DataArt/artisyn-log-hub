@@ -43,11 +43,14 @@ export const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
 export const HOOK_SOURCE_DIR = path.join(REPO_ROOT, 'hook', '.claude', 'telemetry_tool');
 
 /**
- * `public/static` of the stand bundle the runner builds (tmp/scenarios/stand, impl-plan DD C1).
+ * `public/static` of the stand the scenarios run against. The runner passes it in
+ * `STAND_STATIC_DIR`: tmp/scenarios/stand/public/static for the built stand (impl-plan DD C1),
+ * server/dist-scn/public/static with `--dev`. Without the runner it falls back to the built stand.
  * The installer controller writes its `latest-hook-version.json` baseline here, not into the dev
  * server's server/src/public/static.
  */
-export const STAND_STATIC_DIR = path.join(REPO_ROOT, 'tmp', 'scenarios', 'stand', 'public', 'static');
+export const STAND_STATIC_DIR =
+  process.env.STAND_STATIC_DIR || path.join(REPO_ROOT, 'tmp', 'scenarios', 'stand', 'public', 'static');
 
 /**
  * Slack for the start-up of a hook's Node process in a wall-clock bound measured from outside
@@ -486,7 +489,8 @@ export interface FakeRequest {
 
 /** What the hub does with one request. */
 export type FakeReply =
-  | { status: number; body?: string | Buffer }
+  /** `headers` are added to (or override) the default `Content-Type: application/json`. */
+  | { status: number; body?: string | Buffer; headers?: Record<string, string> }
   /** Accept the connection, never answer (the client's timeout must fire). */
   | 'hang'
   /** Destroy the socket without a response. */
@@ -538,7 +542,7 @@ export async function startFakeLogHub(responder: FakeResponder = () => OK_REPLY)
           req.socket.destroy();
           return;
         }
-        res.writeHead(reply.status, { 'Content-Type': 'application/json' });
+        res.writeHead(reply.status, { 'Content-Type': 'application/json', ...(reply.headers ?? {}) });
         res.end(reply.body ?? '');
       });
     });

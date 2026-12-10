@@ -19,9 +19,11 @@ import { validateAuthStartupConfig } from './auth/config/auth-startup-validation
 import { enforceSecureConfig } from './auth/config/secure-config-gate';
 import {
   GLOBAL_BODY_LIMIT,
+  GZIP_ONLY_HOOK_API_ROUTES,
   HOOK_API_BODY_LIMIT,
   HOOK_API_ROUTES,
   LOG_INGEST_ROUTES,
+  OTEL_REALTIME_ROUTE,
 } from './common/body-limits';
 import { LoadGovernorModule } from './common/load-governor/load-governor.module';
 import { apiGzipMinBytes, createJsonGzipMiddleware } from './common/json-gzip';
@@ -42,7 +44,10 @@ import { DatabaseModule } from './database/database.module';
 import { HealthModule } from './health/health.module';
 import { InstallerModule } from './installer/installer.module';
 import {
-  inflateSniffedGzip,
+  advertiseLogsEncodings,
+  advertiseRealtimeEncodings,
+  readIngestEncodingHeader,
+  preparseOtelRealtimeBody,
   rejectUnsupportedContentEncoding,
 } from './logs/gzip-sniff.middleware';
 import { ApiKeyPrecheckMiddleware } from './api-keys/api-key-precheck.middleware';
@@ -194,6 +199,12 @@ export class AppModule implements NestModule, BeforeApplicationShutdown {
       .apply(createJsonGzipMiddleware({ thresholdBytes: apiGzipMinBytes() }))
       .forRoutes('*');
 
+    // X-LogHub-Accept-Encoding (FR-10 of 2026-12-10-otel-loss-waf-heal) on every answer of the
+    // ingest and realtime routes, registered ahead of the API-key precheck so its 401 / 429 and
+    // every later 413 / 415 / 400 carry it too.
+    consumer.apply(advertiseLogsEncodings).forRoutes(...LOG_INGEST_ROUTES);
+    consumer.apply(advertiseRealtimeEncodings).forRoutes(OTEL_REALTIME_ROUTE);
+
     // FR-7: the ingest and hook-API routes authenticate by API key only. The key is checked
     // here, before the inflater and every body parser below, so an anonymous or bad-key
     // request gets 401 (429 over the failed-key limit) with its body never inflated or parsed;
@@ -250,12 +261,13 @@ export class AppModule implements NestModule, BeforeApplicationShutdown {
       .exclude(...LOG_INGEST_ROUTES, ...HOOK_API_ROUTES)
       .forRoutes('*');
 
-    // Must precede the log-route body parsers registered by LogsModule (root-module
-    // middleware is registered first): a gzip body whose Content-Encoding was stripped by
-    // a proxy has to be inflated before it gets utf8-decoded.
-    // FR-8: streamed, size- and ratio-bounded inflation; 415 for br/zstd/deflate.
+    // Must precede the log-route body parser registered by LogsModule (root-module middleware
+    // is registered first). FR-11 of 2026-12-10-otel-loss-waf-heal: header only — 415 for an
+    // encoding other than zstd / gzip / identity, the declared encoding remembered for the
+    // controller and `Content-Encoding` removed, so LogsModule's `express.raw()` reads the bytes
+    // unchanged. Nothing is inflated on the request path; the upload-queue worker inflates.
     consumer
-      .apply(throwMiddlewareErrors(inflateSniffedGzip))
+      .apply(throwMiddlewareErrors(readIngestEncodingHeader))
       .forRoutes(...LOG_INGEST_ROUTES);
 
     // Body limits. The log-ingest routes parse at
@@ -263,9 +275,17 @@ export class AppModule implements NestModule, BeforeApplicationShutdown {
     // everything else gets GLOBAL_BODY_LIMIT. Oversize bodies are answered with 413,
     // malformed ones with 400 — via throwMiddlewareErrors, which keeps serve-static's
     // error handler from rewriting either to 404.
+    // The encoding rule is split per route: otel-realtime takes zstd through its own pre-parser
+    // (bounded inflate + JSON parse, Content-Encoding removed), the other hook-API routes keep
+    // gzip / identity and body-parser's own gzip inflation.
+    consumer
+      .apply(throwMiddlewareErrors(rejectUnsupportedContentEncoding))
+      .forRoutes(...GZIP_ONLY_HOOK_API_ROUTES);
+    consumer
+      .apply(throwMiddlewareErrors(preparseOtelRealtimeBody))
+      .forRoutes(OTEL_REALTIME_ROUTE);
     consumer
       .apply(
-        throwMiddlewareErrors(rejectUnsupportedContentEncoding),
         throwMiddlewareErrors(express.json({ limit: HOOK_API_BODY_LIMIT })),
         throwMiddlewareErrors(
           express.urlencoded({ extended: true, limit: HOOK_API_BODY_LIMIT }),

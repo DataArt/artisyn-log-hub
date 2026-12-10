@@ -362,6 +362,12 @@ export interface OtelSessionRealtimeStatus {
   active: boolean;
   unconfirmedCalls: number;
   unconfirmedSpans: number;
+  /**
+   * OTEL-reported cost of the unconfirmed calls, integer USD micros as a decimal string
+   * (2026-12-10 otel-loss-waf-heal, FR-7). Present whenever the root has OTEL data; absent
+   * without it and from older servers.
+   */
+  unconfirmedCostUsdMicros?: string;
   lastRealtimeAt: string | null;
   lastChunkAt: string | null;
   chunkDelayed: boolean;

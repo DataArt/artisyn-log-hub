@@ -84,6 +84,23 @@
 // upgraded but never downgraded; a foreign collector is left byte for byte with one warn; an
 // unwritable state dir degrades to the legacy mode with one warn and still uploads.
 //
+// Steps 26–32 (2026-12-10 receiver registry without the API key, hook 4.1.0, FR-5 / FR-8; a
+// second test of this file, no stand): the frozen 4.0.0 receiver loads the keyless registry and
+// accepts the 4.1.0 register body; a 4.1.0 SessionStart replaces it (authenticated shutdown, own
+// copy), at most once per 60 s, never a same-version one; a 4.0.0 hook shares the new receiver and
+// streams with its registered key while nothing persists a key; a receiver started mid-session is
+// replaced at the UserPromptSubmit re-arm; a replacement that still comes up older leaves a
+// receiver answering and backs off after 3 failures; a key only in the tracked log-hub.json streams.
+//
+// Steps 33–34 (2026-12-10 otel-loss-waf-heal, FR-8; in the first test, after step 25): the frozen
+// 4.0.0 hook (same upload and gzip code as 3.7.1; no 3.7.x fixture exists) against the new server
+// that stages bodies as received, and the current hook against a fake older Log Hub that never
+// advertises zstd — it only ever sends gzip.
+//
+// Step 35 (2026-12-10 strip transcript images): the frozen 4.0.0 hook uploads base64 image / PDF
+// payloads as is; the new server stores stubs and derives the same image stats as from the
+// current hook's (already stubbed) upload.
+//
 // Replaces:
 //   - server/test/upload-queue.e2e-spec.ts — «v1 unmodified» (1)
 //   - server/test/logs.e2e-spec.ts — empty-response checks (2)
@@ -91,6 +108,7 @@
 import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
+import * as zlib from 'zlib';
 import { test, expect } from '../fixtures';
 import { createApiKey } from '../helpers/api-key';
 import {
@@ -102,6 +120,7 @@ import {
   isRecord,
   makeFakeGitRepo,
   makeFakeHome,
+  QUIET_HOOK_CONFIG,
   rawRequest,
   readHookLog,
   REPO_ROOT,
@@ -111,6 +130,7 @@ import {
   runToken,
   sharedHello,
   spawnReceiver,
+  startFakeLogHub,
   startSharedReceiver,
   stopReceiver,
   subagentsDir,
@@ -120,6 +140,7 @@ import {
   writeConfig,
   writeSharedState,
   writeStandConfig,
+  type FakeLogHub,
   type HookRun,
   type ReceiverProcess,
   type TempDirs,
@@ -128,6 +149,7 @@ import { ndjson, queueRowCount, sessionRowCount, storedBody } from '../helpers/i
 import { writeClaudeSettings } from '../helpers/installer';
 import { uploadOkfSessionTree } from '../helpers/okf';
 import { callLines, chunkBody, floor5m, otelTurn, transcriptBodies } from '../fixtures/otel/otel-lines';
+import { COUNTED_IMAGES, imageTranscript, payloadsIn, stubbedRows } from '../fixtures/binary/binary-payloads';
 import { repoFacts, sessionOtel, waitForOtelProjected } from '../helpers/otel';
 import { ownRepoId } from '../helpers/prompt-session';
 import { waitForQueueIdle } from '../helpers/queue';
@@ -1166,6 +1188,101 @@ test('@S-COMPAT-01 frozen 1.6.2, 2.6.1 and 2.28.0 hooks against the current serv
       expectRunOk(await runScript(hook4, 'send-logs-hook.js', { hook_event_name: 'Stop', session_id: sid, cwd: repo }, { home: rHome, timeoutMs: 60_000 }), 'Stop in legacy mode');
       await reachedServer(sid);
     });
+
+    // Steps 33–34 (2026-12-10 otel-loss-waf-heal, FR-8): the server now stages bodies as received
+    // and advertises zstd; the hook compresses every remote send and steps down its encoding
+    // ladder. Both URLs below address loopback in a form the hooks do not treat as loopback
+    // (`[::ffff:127.0.0.1]`), so they compress exactly as for a remote server.
+    const remote = (url: string) => `http://[::ffff:127.0.0.1]:${new URL(url).port}`;
+
+    await test.step('33. FR-8: the frozen 4.0.0 hook (the last before this change; same upload and gzip code as 3.7.1) against the new server as a remote one — a full upload and an append, gzipped above its size gates, are accepted and the stored body equals the file', async () => {
+      const legacy40 = copyFrozenHook(dirs, '4.0.0');
+      expect(legacy40.frozen.version).toBe('4.0.0');
+      const repo = makeFakeGitRepo(dirs, { remote: `git@git.arrakis.test:compat/${run}/v40-waf.git` });
+      const home = makeFakeHome(dirs);
+      writeStandConfig(repo, remote(stand.url), key.key, { sendLogsTimeoutMs: 15_000 });
+      const sid = `c40w-${run}`;
+      const file = path.join(claudeProjectDir(home, repo), `${sid}.jsonl`);
+      // ≈ 40 KB: over 4.0.0's 16 KB append and 8 KB realtime gates, so it sends gzip.
+      const rows = transcriptLines(sid, 'main', repo, 20, 1000);
+      fs.writeFileSync(file, ndjson(rows));
+      const stop = () => runScript(legacy40.toolDir, 'send-logs-hook.js', { hook_event_name: 'Stop', session_id: sid, cwd: repo }, { home, timeoutMs: 60_000 });
+      expectRunOk(await stop(), '4.0.0 first Stop');
+      expect(lastDone(readHookLog(repo, 'send-logs-hook.js')).failed).toBe(0);
+      await waitForQueueIdle(db, owner.id);
+      expect(await storedBody(db, sid, 'claude')).toEqual(rows);
+
+      const more = transcriptLines(sid, 'main', repo, 40, 1000).slice(rows.length).map((r, i) => ({ ...r, uuid: `g${i}` }));
+      fs.appendFileSync(file, ndjson(more));
+      expectRunOk(await stop(), '4.0.0 second Stop');
+      expect(lastDone(readHookLog(repo, 'send-logs-hook.js')).failed).toBe(0);
+      await waitForQueueIdle(db, owner.id);
+      expect(await storedBody(db, sid, 'claude'), 'the append delta landed').toEqual([...rows, ...more]);
+    });
+
+    await test.step('34. FR-8: the current hook against a fake older Log Hub (no X-LogHub-Accept-Encoding, zstd → 415): every upload goes gzip, never zstd, nothing fails; the append delta goes gzip too', async () => {
+      const older = await startFakeLogHub((req) =>
+        req.headers['content-encoding'] === 'zstd'
+          ? { status: 415, body: JSON.stringify({ statusCode: 415, message: 'Unsupported Content-Encoding: zstd', error: 'Unsupported Media Type' }) }
+          : { status: 201, body: JSON.stringify({ warnings: [] }) },
+      );
+      try {
+        const current = copyToolDir(dirs);
+        const repo = makeFakeGitRepo(dirs, { remote: `git@git.arrakis.test:compat/${run}/old-hub.git` });
+        const home = makeFakeHome(dirs);
+        writeStandConfig(repo, remote(older.url), key.key, { sendLogsTimeoutMs: 15_000 });
+        const sid = `cnew-old-${run}`;
+        const file = path.join(claudeProjectDir(home, repo), `${sid}.jsonl`);
+        fs.writeFileSync(file, ndjson(transcriptLines(sid, 'main', repo, 3)));
+        const stop = () => runScript(current, 'send-logs-hook.js', { hook_event_name: 'Stop', session_id: sid, cwd: repo }, { home, timeoutMs: 60_000 });
+        expectRunOk(await stop(), 'current Stop, first');
+        fs.appendFileSync(file, ndjson([{ type: 'user', uuid: 'late', sessionId: sid, timestamp: new Date().toISOString(), message: { role: 'user', content: 'one more' } }]));
+        expectRunOk(await stop(), 'current Stop, second');
+        const uploads = older.requests.filter((r) => r.path.startsWith('/api/v2/logs'));
+        expect(uploads.length).toBeGreaterThan(0);
+        expect(uploads.map((r) => r.headers['content-encoding']), 'an older hub never gets zstd').toEqual(uploads.map(() => 'gzip'));
+        expect(uploads.filter((r) => r.path === '/api/v2/logs/append' && r.type === 'claude')).toHaveLength(1);
+        expect(lastDone(readHookLog(repo, 'send-logs-hook.js')).failed).toBe(0);
+      } finally {
+        await older.close();
+      }
+    });
+
+    await test.step('35. transcript binary stub: the frozen 4.0.0 hook uploads a transcript with PNG, JPEG and PDF payloads as is — the new server stores stubs only, and session_stats image count / bytes equal those of the same transcript uploaded by the current hook (stubbed by the hook)', async () => {
+      const imageStats = async (sid: string) =>
+        (
+          await db.query<{ count: number; bytes: string }>(
+            `SELECT ss.image_count AS count, ss.image_total_bytes::text AS bytes
+               FROM session_stats ss JOIN sessions s ON s.id = ss.session_id WHERE s.session_id = $1`,
+            [sid],
+          )
+        ).rows[0] ?? null;
+      const legacy40 = copyFrozenHook(dirs, '4.0.0');
+      const hooks = [
+        { label: '4.0.0', toolDir: legacy40.toolDir, sid: `c40img-${run}`, rows: imageTranscript(`c40img-${run}`) },
+        { label: 'current', toolDir: copyToolDir(dirs), sid: `cnewimg-${run}`, rows: imageTranscript(`cnewimg-${run}`) },
+      ];
+      for (const h of hooks) {
+        const repo = makeFakeGitRepo(dirs, { remote: `git@git.arrakis.test:compat/${run}/img-${h.label}.git` });
+        const home = makeFakeHome(dirs);
+        writeStandConfig(repo, stand.url, key.key, { sendLogsTimeoutMs: 15_000 });
+        fs.writeFileSync(path.join(claudeProjectDir(home, repo), `${h.sid}.jsonl`), ndjson(h.rows));
+        expectRunOk(
+          await runScript(h.toolDir, 'send-logs-hook.js', { hook_event_name: 'Stop', session_id: h.sid, cwd: repo }, { home, timeoutMs: 60_000 }),
+          `${h.label} Stop`,
+        );
+        expect(lastDone(readHookLog(repo, 'send-logs-hook.js')).failed).toBe(0);
+      }
+      await waitForQueueIdle(db, owner.id);
+      for (const h of hooks) {
+        const stored = await storedBody(db, h.sid, 'claude');
+        expect(payloadsIn(JSON.stringify(stored)), `${h.label}: no payload stored`).toEqual([]);
+        expect(stored, `${h.label}: every record kept, payloads as stubs`).toEqual(stubbedRows(h.rows));
+      }
+      const legacyStats = await imageStats(hooks[0].sid);
+      expect(legacyStats, 'the tool_result images of the transcript').toEqual({ count: COUNTED_IMAGES.count, bytes: String(COUNTED_IMAGES.bytes) });
+      expect(await imageStats(hooks[1].sid), 'the same numbers as the current hook’s upload').toEqual(legacyStats);
+    });
   } finally {
     for (const home of bootHomes) killUploaderOf(home);
     killUploaderOf(queueHome);
@@ -1175,6 +1292,285 @@ test('@S-COMPAT-01 frozen 1.6.2, 2.6.1 and 2.28.0 hooks against the current serv
     await proxy?.close();
     await lockProxy?.close();
     await appendProxy?.close();
+    dirs.cleanup();
+  }
+});
+
+// Steps 26–32 (2026-12-10 receiver registry without the API key, hook 4.1.0, FR-5 / FR-8): the
+// frozen 4.0.0 hook (tag v1.6.7) and its receiver next to the current hook in one fake home. Nothing
+// here talks to the stand: the repos point at a fake Log Hub, whose realtime requests show which
+// key each session streamed with. The current hook runs from `<home>/.claude/plugins/…`, so its
+// `send-logs-hook.js` is an allowed uploader; the frozen copy too.
+test('@S-COMPAT-01 hook 4.1.0 next to the frozen 4.0.0: keyless registry across versions and the forced replacement of an older receiver @mode-a', async () => {
+  test.setTimeout(480_000);
+  const dirs = tempDirs();
+  const handles: ReceiverProcess[] = [];
+  let hub: FakeLogHub | undefined;
+  const mHome = makeFakeHome(dirs);
+  const mState = await writeSharedState(mHome);
+  const auth = { token: mState.token, home: mHome };
+  let port = mState.port;
+  try {
+    hub = await startFakeLogHub((req) =>
+      req.path === '/api/v2/otel-realtime'
+        ? { status: 200, body: JSON.stringify({ accepted: { calls: 0, spans: 0 }, cursor: 'v1.1', minIntervalMs: 5000 }) }
+        : { status: 201, body: JSON.stringify({ warnings: [] }) },
+    );
+    const fakeHub = hub;
+    const plugins = path.join(mHome, '.claude', 'plugins');
+    const hook41 = copyToolDirTo(path.join(plugins, 'log-hub-hooks', 'scripts'));
+    const version41 = String(readJsonOrNull(path.join(hook41, 'version.json'))?.version);
+    const frozen40 = path.join(plugins, 'log-hub-hooks-400', 'scripts');
+    fs.cpSync(path.join(LEGACY_DIR, '4.0.0'), frozen40, { recursive: true, filter: (p) => path.basename(p) !== 'FROZEN.json' });
+    expect(String(readJsonOrNull(path.join(frozen40, 'version.json'))?.version)).toBe('4.0.0');
+    expect(version41, 'the current hook is newer than the frozen one').not.toBe('4.0.0');
+
+    const stateDir = mState.stateDir;
+    const registryFile = path.join(stateDir, 'registry.json');
+    const replaceFile = path.join(stateDir, 'receiver-replace.json');
+    const receiverLog = () => {
+      try {
+        return fs.readFileSync(path.join(stateDir, 'receiver.log'), 'utf8');
+      } catch {
+        return '';
+      }
+    };
+    const starts = () => (receiverLog().match(/ start listening on /g) ?? []).length;
+    const registry = (): Record<string, Record<string, unknown>> => {
+      const sessions = readJsonOrNull(registryFile)?.sessions;
+      const out: Record<string, Record<string, unknown>> = {};
+      if (isRecord(sessions)) for (const [id, entry] of Object.entries(sessions)) if (isRecord(entry)) out[id] = entry;
+      return out;
+    };
+    const helloVersion = async (): Promise<unknown> => {
+      const hello = await sharedHello(port, auth);
+      return hello.proofValid ? hello.res.json?.receiverVersion : `no answer (${hello.res.status})`;
+    };
+    const startReceiverFrom = async (toolDir: string): Promise<ReceiverProcess> => {
+      const receiver = await startSharedReceiver(toolDir, { home: mHome, stateDir, port });
+      handles.push(receiver);
+      port = receiver.port;
+      return receiver;
+    };
+    /** Authenticated shutdown of whatever answers, then wait until the port is free. */
+    const stopAnswering = async () => {
+      const bye = await authedRequest(port, '/artisyn/shutdown', {}, auth);
+      expect(bye.status, bye.body).toBe(200);
+      const answers = async () => {
+        try {
+          return (await sharedHello(port, auth)).res.status === 200;
+        } catch {
+          return false; // ECONNRESET / ECONNREFUSED while it goes down
+        }
+      };
+      await expect.poll(answers, { timeout: 15_000, message: 'the receiver went down' }).toBe(false);
+    };
+    const ageReplaceAttempt = (msAgo: number) => {
+      const state = readJsonOrNull(replaceFile) ?? {};
+      fs.writeFileSync(replaceFile, JSON.stringify({ ...state, lastAttemptAt: Date.now() - msAgo }), 'utf8');
+    };
+    const failuresOf = (pair: string) => {
+      const failures = readJsonOrNull(replaceFile)?.failures;
+      return isRecord(failures) && typeof failures[pair] === 'number' ? failures[pair] : 0;
+    };
+    const repoWith = (name: string, base: Record<string, unknown>, apiKey?: string) => {
+      const repo = makeFakeGitRepo(dirs, { remote: `git@git.arrakis.test:compat/mixed/${name}.git` });
+      writeConfig(repo, {
+        base: { ...QUIET_HOOK_CONFIG, otelEnabled: true, serverUrl: fakeHub.url, sendLogsTimeoutMs: 5000, ...base },
+        ...(apiKey !== undefined ? { local: { apiKey } } : {}),
+      });
+      return repo;
+    };
+    const repoN = repoWith('new', {}, 'k-new');
+    const repoL = repoWith('legacy', {}, 'k-legacy');
+    const sessionStart = async (toolDir: string, repo: string, sid: string) => {
+      const res = await runScript(toolDir, 'lifecycle-hook.js', { hook_event_name: 'SessionStart', session_id: sid, cwd: repo, source: 'startup' }, { home: mHome, timeoutMs: 150_000 });
+      expectRunOk(res, `SessionStart ${sid}`);
+    };
+    const promptSubmit = async (toolDir: string, repo: string, sid: string) => {
+      const res = await runScript(toolDir, 'telemetry-hook.js', { hook_event_name: 'UserPromptSubmit', session_id: sid, cwd: repo, prompt: 'compat: mixed versions' }, { home: mHome, timeoutMs: 150_000 });
+      expectRunOk(res, `UserPromptSubmit ${sid}`);
+    };
+    const sidLog = (repo: string, sid: string) => readHookLog(repo).filter((l) => l.includes(sid));
+    /** One OTLP log record of `sid`; then the session's `received.logs` grows (routed, not pending). */
+    let seq = 0;
+    const routes = async (sid: string) => {
+      const before = await authedRequest(port, '/artisyn/session-status', { sessionId: sid }, auth);
+      expect(before.json, `${sid} is registered`).toMatchObject({ registered: true });
+      const received = (json: unknown) => (isRecord(json) && isRecord(json.received) ? Number(json.received.logs) : NaN);
+      seq += 1;
+      const body = {
+        resourceLogs: [{
+          resource: { attributes: [{ key: 'service.name', value: { stringValue: 'claude-code' } }] },
+          scopeLogs: [{
+            scope: { name: 'com.anthropic.claude_code.events', version: '1.0.0' },
+            logRecords: [{
+              timeUnixNano: `17356896000000${String(70000 + seq)}`,
+              body: { stringValue: 'claude_code.user_prompt' },
+              attributes: [{ key: 'session.id', value: { stringValue: sid } }, { key: 'event.name', value: { stringValue: 'user_prompt' } }],
+            }],
+          }],
+        }],
+      };
+      expect((await rawRequest(port, '/v1/logs', body)).status).toBe(200);
+      const after = await authedRequest(port, '/artisyn/session-status', { sessionId: sid }, auth);
+      expect(received(after.json), `${sid}: the record was routed to its repo`).toBe(received(before.json) + 1);
+    };
+    const rtKeys = (sid: string): string[] =>
+      fakeHub.requests
+        .filter((r) => r.path === '/api/v2/otel-realtime')
+        .filter((r) => {
+          const raw = r.headers['content-encoding'] === 'gzip' ? zlib.gunzipSync(r.body) : r.body;
+          const parsed: unknown = JSON.parse(raw.toString('utf8'));
+          return isRecord(parsed) && parsed.sessionId === sid;
+        })
+        .map((r) => String(r.headers['x-api-key'] ?? ''));
+    /** Routes one record of `sid` and returns the key of its next realtime batch. */
+    const streamsWith = async (sid: string): Promise<string> => {
+      const before = rtKeys(sid).length;
+      await routes(sid);
+      await expect.poll(() => rtKeys(sid).length, { timeout: 20_000, message: `a realtime batch of ${sid}` }).toBeGreaterThan(before);
+      return rtKeys(sid)[before];
+    };
+
+    let legacy: ReceiverProcess | undefined;
+
+    await test.step('26. FR-5: the frozen 4.0.0 receiver loads a registry.json the 4.1.0 receiver wrote (keyPath, apiKey "") without an error and routes its session; it accepts a 4.1.0 register body (keyPath, no apiKey) and persists no key from it', async () => {
+      await startReceiverFrom(hook41);
+      await sessionStart(hook41, repoN, 'mn-1');
+      await expect.poll(() => registry()['mn-1']?.realtime ?? null, { timeout: 15_000 }).toMatchObject({ apiKey: '', keySource: 'keyPath' });
+      await stopAnswering();
+
+      const logBefore = receiverLog().length;
+      legacy = await startReceiverFrom(frozen40);
+      expect(await helloVersion()).toBe('4.0.0');
+      const since = receiverLog().slice(logBefore);
+      expect(since).toMatch(/registry-load sessions=1 expired=0/);
+      expect(since, 'no error line while loading the new-format registry').not.toMatch(/error/i);
+      await routes('mn-1');
+
+      // The 4.1.0 body, as the current hook builds it, registered with the 4.0.0 receiver.
+      const res = await authedRequest(port, '/artisyn/register', {
+        sessionId: 'mn-direct', gitRoot: repoN, otelDir: path.join(repoN, '.artisyn', 'ai_work_dir', 'telemetry', 'otel'), hookVersion: version41,
+        contract: 1, signals: { logs: true, metrics: true, spans: false },
+        realtime: { enabled: true, serverUrl: fakeHub.url, intervalMs: 5000, keyPath: path.join(repoN, '.artisyn', 'config', 'log-hub.local.json') },
+      }, auth);
+      expect(res.status, res.body).toBe(200);
+      await routes('mn-direct');
+    });
+
+    await test.step('27. FR-8: with the 4.0.0 receiver running, a 4.1.0 SessionStart stops it (authenticated), starts its own copy and registers there; receiver-replace.json records the attempt; that session streams with the key from its log-hub.local.json', async () => {
+      const startsBefore = starts();
+      await sessionStart(hook41, repoN, 'mn-2');
+      expect(await waitForExit(legacy!, 15_000), 'the 4.0.0 receiver was shut down').toBe(0);
+      expect(await helloVersion()).toBe(version41);
+      expect(starts(), 'one new receiver').toBe(startsBefore + 1);
+      const log = sidLog(repoN, 'mn-2');
+      expect(log.some((l) => l.includes(`otel shared receiver replaced: 4.0.0 → ${version41}`)), log.join('\n')).toBe(true);
+      expect(receiverLog(), 'the hook used the authenticated shutdown').not.toMatch(/auth-reject route=\/artisyn\/shutdown/);
+      expect(Number(readJsonOrNull(replaceFile)?.lastAttemptAt)).toBeGreaterThan(Date.now() - 120_000);
+      expect(failuresOf(`4.0.0|${version41}`)).toBe(0);
+      expect(await streamsWith('mn-2')).toBe('k-new');
+    });
+
+    await test.step('28. FR-5: a frozen 4.0.0 SessionStart in another repo of the same home registers with the 4.1.0 receiver and never stops it; both sessions route and stream — 4.0.0 with its registered key (memory only), 4.1.0 with its file key — and registry.json holds neither key', async () => {
+      const startsBefore = starts();
+      await sessionStart(frozen40, repoL, 'ml-1');
+      expect(await helloVersion()).toBe(version41);
+      expect(starts(), 'a 4.0.0 hook never restarts a receiver').toBe(startsBefore);
+      expect(await streamsWith('ml-1')).toBe('k-legacy');
+      expect(await streamsWith('mn-2')).toBe('k-new');
+      await expect.poll(() => isRecord(registry()['ml-1']), { timeout: 15_000 }).toBe(true);
+      const raw = fs.readFileSync(registryFile, 'utf8');
+      expect(raw).not.toContain('k-legacy');
+      expect(raw).not.toContain('k-new');
+      expect(registry()['ml-1'].realtime).toMatchObject({ apiKey: '', keySource: 'register' });
+    });
+
+    await test.step('29. FR-8: a receiver of the same version is never restarted; a 4.0.0 receiver within 60 s of the last attempt is left running (skip-throttled) and a 4.1.0 SessionStart registers with it — its persisted entry shows the 4.1.0 body carried no apiKey', async () => {
+      const startsBefore = starts();
+      await sessionStart(hook41, repoN, 'mn-3');
+      expect(starts(), 'same version: not restarted').toBe(startsBefore);
+      expect(sidLog(repoN, 'mn-3').some((l) => l.includes('replacing it')), 'no replacement').toBe(false);
+
+      await stopAnswering();
+      legacy = await startReceiverFrom(frozen40);
+      ageReplaceAttempt(1000);
+      await sessionStart(hook41, repoN, 'mn-4');
+      const log = sidLog(repoN, 'mn-4');
+      expect(log.some((l) => l.includes(`older than hook ${version41} — replacement skip-throttled`)), log.join('\n')).toBe(true);
+      expect(legacy.exitCode(), 'the 4.0.0 receiver keeps running').toBeUndefined();
+      expect(await helloVersion()).toBe('4.0.0');
+      await routes('mn-4');
+      // The 4.0.0 receiver persists the register's realtime as sent: no apiKey in the 4.1.0 body.
+      await expect.poll(() => registry()['mn-4']?.realtime ?? null, { timeout: 15_000 }).toMatchObject({ apiKey: '' });
+    });
+
+    await test.step('30. FR-8: the 4.0.0 receiver started mid-session is replaced at the next UserPromptSubmit re-arm once 60 s passed since the last attempt; both the 4.0.0 hook’s session and the 4.1.0 one keep routing without the 4.0.0 hook re-registering', async () => {
+      ageReplaceAttempt(61_000);
+      await promptSubmit(hook41, repoN, 'mn-4');
+      expect(await waitForExit(legacy!, 15_000), 'replaced at the prompt').toBe(0);
+      expect(await helloVersion()).toBe(version41);
+      const log = sidLog(repoN, 'mn-4');
+      expect(log.some((l) => l.includes(`otel shared receiver replaced: 4.0.0 → ${version41}`)), log.join('\n')).toBe(true);
+      await routes('mn-4');
+      // No 4.0.0 hook ran since step 28: ml-1 routes from the registry the receivers handed on.
+      await routes('ml-1');
+    });
+
+    await test.step('31. FR-8: when the copy a hook starts is still older (a broken install), a receiver answers after each attempt and records keep flowing; each failed attempt warns once; after 3 failures for the same version pair the hook stops trying', async () => {
+      // The current hook whose own receiver copy is the 4.0.0 one (it reads its version from the
+      // frozen version.json): every replacement it starts comes up older than the hook — a failure.
+      const broken = copyToolDirTo(path.join(plugins, 'log-hub-hooks-broken', 'scripts'));
+      const versionRead = "path.join(__dirname, 'version.json')";
+      const frozenReceiver = fs.readFileSync(path.join(frozen40, 'otel-receiver.js'), 'utf8');
+      expect(frozenReceiver.split(versionRead)).toHaveLength(2);
+      fs.writeFileSync(path.join(broken, 'otel-receiver.js'), frozenReceiver.replace(versionRead, JSON.stringify(path.join(frozen40, 'version.json'))), 'utf8');
+      await stopAnswering();
+      legacy = await startReceiverFrom(frozen40);
+      const pair = `4.0.0|${version41}`;
+      for (let i = 1; i <= 3; i += 1) {
+        const sid = `mb-${i}`;
+        ageReplaceAttempt(61_000);
+        await sessionStart(broken, repoN, sid);
+        const log = sidLog(repoN, sid);
+        expect(log.filter((l) => l.includes('could not be replaced')), log.join('\n')).toHaveLength(1);
+        expect(await helloVersion(), 'a receiver still answers').toBe('4.0.0');
+        expect(failuresOf(pair)).toBe(i);
+        await routes(sid);
+      }
+      expect(legacy.exitCode(), 'the first attempt stopped the scenario’s receiver').toBe(0);
+      const startsBefore = starts();
+      ageReplaceAttempt(61_000);
+      await sessionStart(broken, repoN, 'mb-4');
+      const log = sidLog(repoN, 'mb-4');
+      expect(log.some((l) => l.includes('replacement skip-backoff')), log.join('\n')).toBe(true);
+      expect(log.some((l) => l.includes('replacing it'))).toBe(false);
+      expect(starts(), 'backed off: nothing restarted').toBe(startsBefore);
+      expect(failuresOf(pair)).toBe(3);
+      await routes('mb-4');
+    });
+
+    await test.step('32. FR-5: a repo whose API key is only in the tracked log-hub.json (no log-hub.local.json) streams with it, also after a receiver restart', async () => {
+      await stopAnswering();
+      await startReceiverFrom(hook41);
+      const repoT = repoWith('tracked', { apiKey: 'k-tracked' });
+      expect(fs.existsSync(path.join(repoT, '.artisyn', 'config', 'log-hub.local.json'))).toBe(false);
+      await sessionStart(hook41, repoT, 'mt-1');
+      expect(await streamsWith('mt-1')).toBe('k-tracked');
+      await stopAnswering();
+      await startReceiverFrom(hook41);
+      expect(await streamsWith('mt-1'), 'after a restart').toBe('k-tracked');
+    });
+  } finally {
+    try {
+      await authedRequest(port, '/artisyn/shutdown', {}, auth);
+    } catch {
+      // nothing answers
+    }
+    for (const h of handles) await stopReceiver(h);
+    killUploaderOf(mHome);
+    await hub?.close();
     dirs.cleanup();
   }
 });

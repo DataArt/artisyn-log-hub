@@ -221,7 +221,8 @@ export async function acceptInvite(page, teamName, { email = null } = {}) {
   if (email) {
     await openTeam(page, teamId, teamName);
     await openTab(page, 'Members');
-    const memberRow = page.locator('li').filter({ has: page.getByText(email, { exact: true }) });
+    // The viewer's own row reads "<email> (you)", so match the email as a substring of the row.
+    const memberRow = page.getByTestId('team-member-row').filter({ hasText: email });
     try {
       await memberRow.first().waitFor({ state: 'visible' });
     } catch {
@@ -232,8 +233,12 @@ export async function acceptInvite(page, teamName, { email = null } = {}) {
 }
 
 /**
- * On the current team's Repositories tab, links a repo by URL (before or after ingestion) and
- * waits for its row, shown under the server-normalized URL. Returns { storedUrl }.
+ * On the current team's Repositories tab, links a repo by URL and waits for its row, shown under
+ * the server-normalized URL. Returns { storedUrl }.
+ *
+ * Only after ingestion: the server (FR-3, `teams.service.ts` `hasMemberData`) refuses a URL no
+ * current team member has uploaded sessions for. A server error shown under the form fails at
+ * once instead of being polled to the timeout.
  */
 export async function linkRepo(page, url) {
   const storedUrl = storedRepoUrl(url);
@@ -245,11 +250,11 @@ export async function linkRepo(page, url) {
   await input.waitFor({ state: 'visible' });
   await input.fill(url);
   await page.getByRole('button', { name: 'Add', exact: true }).click();
-  await waitUntil(async () => {
-    if ((await row.count()) > 0) return true;
+  const outcome = await waitUntil(async () => {
+    if ((await row.count()) > 0) return { ok: true };
     const err = await firstText(page.locator('form').locator('xpath=following-sibling::p[contains(@class,"text-destructive")]'));
-    if (err) throw new Error(err);
-    return false;
+    return err ? { ok: false, err } : null;
   }, `link repo ${url}: no "${storedUrl}" row on the Repositories tab`);
+  if (!outcome.ok) throw new Error(`link repo ${url}: the server refused it — ${outcome.err}`);
   return { storedUrl };
 }

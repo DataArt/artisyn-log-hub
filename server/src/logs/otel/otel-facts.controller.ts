@@ -3,6 +3,7 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  NotFoundException,
   Param,
   ParseIntPipe,
   Query,
@@ -14,6 +15,7 @@ import { SessionAuthGuard } from '../../auth/guards/session-auth.guard';
 import { RepositoriesService, type AuthUser } from '../repositories.service';
 import type { TeamScope } from '../team-scope';
 import { isValidOtelTimeZone } from './otel-classify';
+import type { OtelCoverageResponse } from './otel-coverage';
 import type { OtelReadScope } from './otel-facts-read.sql';
 import { OTEL_MAX_PERIOD_DAYS } from './otel-facts.constants';
 import { OtelFactsReader } from './otel-facts.reader';
@@ -205,6 +207,9 @@ export function parseSessionOtelQuery(raw: RawQuery): SessionOtelQuery {
  * - `GET :repoId/sessions/:sessionId/otel` — the session tab, snapshot or `since=` delta. It
  *   follows the session's usual visibility (no analytics gate); a session outside the scope
  *   answers with an empty response, never 404.
+ * - `GET :repoId/sessions/:sessionId/otel-coverage` — the session's OTEL coverage facts
+ *   (2026-12-10 otel-loss-waf-heal, FR-5), same scope as the session tab; a session that is
+ *   unknown or outside the scope is a 404 (only the optional `teamId` is read from the query).
  */
 @Controller('api/v1/repositories')
 @UseGuards(SessionAuthGuard)
@@ -285,5 +290,26 @@ export class OtelFactsController {
       query,
       requesterUserId: user.id,
     });
+  }
+
+  @Get(':repoId/sessions/:sessionId/otel-coverage')
+  async getSessionOtelCoverage(
+    @Req() req: Request,
+    @Param('repoId', ParseIntPipe) repoId: number,
+    @Param('sessionId') sessionId: string,
+    @Query() raw: RawQuery,
+  ): Promise<OtelCoverageResponse> {
+    if (sessionId.length === 0 || sessionId.length > TEXT_MAX_CHARS) {
+      throw new BadRequestException('sessionId is invalid');
+    }
+    const teamId = teamIdParam(raw);
+    const user = req.user as AuthUser;
+    const { scope } = await this.resolveReadScope(user, repoId, teamId);
+    const coverage = await this.reader.getSessionOtelCoverage({
+      scope,
+      sessionId,
+    });
+    if (coverage === null) throw new NotFoundException();
+    return coverage;
   }
 }

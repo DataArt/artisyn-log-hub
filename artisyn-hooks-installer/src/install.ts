@@ -847,8 +847,9 @@ async function applyHooksUpdate(
   // shared port) counts as ours when the repo-local settings merge below judges which values are
   // stale. The per-user shared port itself (DD-4, DD-25) comes from the hook's bootstrap below.
   //
-  // No receiver is stopped any more (DD-25): an old per-project receiver keeps its own port until
-  // its idle-exit, and a running shared receiver serves every repo of this user.
+  // An old per-project receiver keeps its own port until its idle-exit (DD-25); a running shared
+  // receiver serves every repo of this user and is stopped only when it is older than the hook
+  // being installed (FR-8, `stopOlderSharedReceiver` before the receiver verify below).
   const ownedPorts = readRecordedOtelPorts(cwd);
   const pinnedPort = overrides['OTEL_PORT'] ? Number(overrides['OTEL_PORT']) : undefined;
 
@@ -990,6 +991,9 @@ async function applyHooksUpdate(
   // that cannot start must never be reported as "ready to use".
   problems.push(...verifyHookScriptsLoad(cwd));
   if (bootstrap.result) problems.push(...verifyUserState(cwd, bootstrap.result, otelPort));
+  // FR-8: a running shared receiver older than this hook is stopped, so the verify below starts the
+  // new `bin/` copy. Never fails the install.
+  await stopOlderSharedReceiver(otelPort, newVersion);
   if (!(await verifyInstalledReceiver(otelPort))) {
     problems.push(`the OTEL receiver could not be verified on 127.0.0.1:${otelPort}`);
   }
@@ -1361,6 +1365,8 @@ export async function runUninstall(): Promise<void> {
   }
   removePluginSettingsKeys(claudeDir, marketplaceName, ownedPorts, { keepMarketplace });
   // Unconditional — `settings.local.json` holds the OTEL keys whether or not `settings.json` exists.
+  // Also drops the two Read deny rules the hook wrote there; copies in subdirectory / worktree
+  // launch dirs are left (they only deny a path).
   removeOtelEnvKeys(claudeDir, 'settings.local.json', ownedPorts);
   removeStoredOtelPort(cwd);
 
@@ -2220,11 +2226,12 @@ export async function verifyInstalledReceiver(port: number): Promise<boolean> {
       return false;
     }
     if (status.kind === 'unsupported') {
-      // An older shared receiver without `session-status` still proved it holds our token; it is
-      // replaced by the new code after its idle-exit.
+      // An older shared receiver without `session-status` still proved it holds our token. It is
+      // still running only because `stopOlderSharedReceiver` could not stop it; the next Claude Code
+      // session of this hook replaces it (FR-8).
       console.log(
         `✓ OTEL receiver verified on 127.0.0.1:${port} (receiver ${status.receiverVersion ?? 'unknown'}, ` +
-        `${status.detail}; restarts with the new version after its idle-exit)`,
+        `${status.detail}; the next Claude Code session replaces it with the installed version)`,
       );
       return true;
     }
@@ -2657,28 +2664,80 @@ function stripOwnedOtelEnvKeys(
   return { env: Object.keys(next).length > 0 ? next : undefined, removed };
 }
 
+// The `Read` deny rules the hook's self-bootstrap writes into `.claude/settings.local.json` (hook
+// 4.1.0, FR-6): the shared receiver's registry and the repo's `log-hub.local.json` by absolute path
+// (`//<posix path>`, a Windows drive as `//d/...`). Twin: `DENY_REGISTRY_READ_RULE` /
+// `denyRuleStrings` in hook/.claude/telemetry_tool/user-state-bootstrap.js — this matcher accepts
+// exactly the two shapes those produce, for any repo path, and nothing else.
+const INSTALLER_DENY_REGISTRY_RULE = 'Read(~/.artisyn/otel/registry.json)';
+const INSTALLER_DENY_KEY_FILE_RULE_RE = /^Read\(\/\/(?:.*\/)?\.artisyn\/config\/log-hub\.local\.json\)$/;
+
+/** `true` for a deny rule of one of the two installer-owned shapes. */
+export function isInstallerDenyRule(rule: unknown): boolean {
+  return typeof rule === 'string' && (rule === INSTALLER_DENY_REGISTRY_RULE || INSTALLER_DENY_KEY_FILE_RULE_RE.test(rule));
+}
+
+/**
+ * `settings` without the installer-owned deny rules: every other rule keeps its place, an emptied
+ * `permissions.deny` is deleted, and so is a `permissions` left empty by that. A `permissions`
+ * that is not an object or a `deny` that is not an array is left alone (`removed: 0`).
+ */
+export function stripInstallerDenyRules(settings: Record<string, unknown>): { settings: Record<string, unknown>; removed: number } {
+  const permissions = settings['permissions'];
+  if (!isPlainObject(permissions) || !Array.isArray(permissions['deny'])) return { settings, removed: 0 };
+  const deny = permissions['deny'] as unknown[];
+  const kept = deny.filter(rule => !isInstallerDenyRule(rule));
+  const removed = deny.length - kept.length;
+  if (removed === 0) return { settings, removed: 0 };
+  const nextPermissions: Record<string, unknown> = { ...permissions };
+  if (kept.length > 0) {
+    nextPermissions['deny'] = kept;
+  } else {
+    delete nextPermissions['deny'];
+  }
+  const next: Record<string, unknown> = { ...settings };
+  if (Object.keys(nextPermissions).length > 0) {
+    next['permissions'] = nextPermissions;
+  } else {
+    delete next['permissions'];
+  }
+  return { settings: next, removed };
+}
+
 // Uninstall-side cleanup of the Artisyn OTEL env keys in one `.claude/<fileName>` (Design
-// Decision 6). The file is rewritten — after a `.bak` snapshot — only when at least one key was
-// removed, and is never deleted; an absent file is a no-op. Same abort-on-invalid-JSON contract as
-// every other settings mutation.
+// Decision 6) and, in `settings.local.json`, of the two installer-owned `Read` deny rules
+// (`stripInstallerDenyRules`; an emptied `deny` / `permissions` goes like an emptied `env`). The file
+// is rewritten — after one `.bak` snapshot — only when something was removed, and is never deleted;
+// an absent file is a no-op. Same abort-on-invalid-JSON contract as every other settings mutation.
 function removeOtelEnvKeys(claudeDir: string, fileName: SettingsFileName, ownedPorts: Set<number>): void {
   const settingsPath = path.join(claudeDir, fileName);
   if (!fs.existsSync(settingsPath)) {
     return;
   }
   const { existing, raw } = readSettingsForMutation(claudeDir, fileName, { snapshot: false });
-  if (!isPlainObject(existing['env'])) {
-    return;
+  let next: Record<string, unknown> = { ...existing };
+  let removed = 0;
+  if (isPlainObject(existing['env'])) {
+    const stripped = stripOwnedOtelEnvKeys(existing['env'] as Record<string, unknown>, fileName, ownedPorts);
+    if (stripped.removed > 0) {
+      removed += stripped.removed;
+      if (stripped.env) {
+        next['env'] = stripped.env;
+      } else {
+        delete next['env'];
+      }
+    }
   }
-  const { env, removed } = stripOwnedOtelEnvKeys(existing['env'] as Record<string, unknown>, fileName, ownedPorts);
+  if (fileName === 'settings.local.json') {
+    const stripped = stripInstallerDenyRules(next);
+    if (stripped.removed > 0) {
+      removed += stripped.removed;
+      next = stripped.settings;
+      console.log(`  Removed ${stripped.removed} Log Hub Read deny rule(s) from .claude/${fileName}`);
+    }
+  }
   if (removed === 0) {
     return;
-  }
-  const next: Record<string, unknown> = { ...existing };
-  if (env) {
-    next['env'] = env;
-  } else {
-    delete next['env'];
   }
   if (raw !== null) {
     atomicWrite(`${settingsPath}.bak`, raw);
@@ -2871,8 +2930,11 @@ function removePluginSettingsKeys(
 // The state files the installer created or the receiver/hook wrote, unlinked one by one at the
 // last uninstall — never a recursive delete: anything else in the folder (a user's own file) keeps
 // it, and with it `bin/`/`otel/`.
-// `bootstrapLock` is the hook 4.0.0 bootstrap's lock file (normally gone, left by a killed run).
-const STATE_FILES_TO_REMOVE = ['port', 'token', 'repos', 'registry', 'forward', 'receiverLog', 'claudeVersion', 'bootstrapLock'] as const;
+// `bootstrapLock` is the hook 4.0.0 bootstrap's lock file (normally gone, left by a killed run);
+// `receiverReplace` is the hook 4.1.0 older-receiver replacement throttle (FR-8).
+const STATE_FILES_TO_REMOVE = [
+  'port', 'token', 'repos', 'registry', 'forward', 'receiverLog', 'claudeVersion', 'bootstrapLock', 'receiverReplace',
+] as const;
 
 // Asks the shared receiver to exit (authenticated shutdown) and waits for its port to be free.
 // Never throws. `null` = nothing answered on the port.
@@ -2887,6 +2949,36 @@ async function stopSharedReceiver(port: number): Promise<{ stopped: boolean; rea
   if (answer.kind === 'rejected') return { stopped: false, reason: `shutdown refused with HTTP ${answer.status}` };
   // Accepted: wait for the exit (grace poll, force-kill, confirm) the way every restart does.
   return stopReceiverAndWait(port, os.tmpdir(), null, { sendShutdown: async () => ({ status: 200, ok: true }) });
+}
+
+// Install / upgrade (FR-8): when this user's shared receiver answers hello with a `receiverVersion`
+// older than `hookVersion` (the hook just installed), it is stopped (`stopSharedReceiver`), so
+// `verifyInstalledReceiver` starts the new `bin/` copy and no session keeps running old receiver
+// code. A same, newer or unknown version (unknown is never "older"), no answer or a foreign
+// listener is left alone. Never throws and never fails the install: a failed stop is one warning,
+// and the next Claude Code session of the new hook replaces the receiver.
+async function stopOlderSharedReceiver(port: number, hookVersion: string): Promise<void> {
+  try {
+    const answer = await hello(port, { timeoutMs: OTEL_VERIFY_REQUEST_TIMEOUT_MS });
+    if (answer.status !== 'ok' || answer.receiverVersion === null) return;
+    const receiverVersion = answer.receiverVersion;
+    if ((compareHookVersions(receiverVersion, hookVersion) ?? 0) >= 0) return;
+    const result = await stopSharedReceiver(port);
+    if (result === null) return; // it exited on its own meanwhile
+    if (result.stopped) {
+      console.log(`✓ Stopped the older shared OTEL receiver ${receiverVersion} on 127.0.0.1:${port} (hooks v${hookVersion} start their own)`);
+      return;
+    }
+    console.warn(
+      `Warning: could not stop the older shared OTEL receiver ${receiverVersion} on 127.0.0.1:${port} ` +
+      `(${result.reason ?? 'unknown'}) — the next Claude Code session replaces it with v${hookVersion}.`,
+    );
+  } catch (err) {
+    console.warn(
+      `Warning: could not check or stop the shared OTEL receiver on 127.0.0.1:${port} ` +
+      `(${err instanceof Error ? err.message : String(err)}) — the next Claude Code session replaces an older one.`,
+    );
+  }
 }
 
 // The last-repo removal of the per-user OTEL state (DD-27): the user file gets the original

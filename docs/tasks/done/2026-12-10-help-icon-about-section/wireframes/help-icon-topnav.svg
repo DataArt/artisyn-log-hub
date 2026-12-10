@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="520" viewBox="0 0 1200 520" font-family="Segoe UI, Inter, Arial, sans-serif">
+  <rect width="1200" height="520" fill="#f3f4f6"/>
+  <text x="24" y="32" font-size="18" font-weight="700" fill="#111827">Top nav: blue Help icon with "?" (FR-1 / AC-1)</text>
+  <text x="24" y="54" font-size="12" fill="#6b7280">Wireframe, light theme. Layout matches the current MainNav; only the Help button changes. Icon style is an open question, so three candidates are shown.</text>
+
+  <!-- CURRENT -->
+  <text x="24" y="92" font-size="13" font-weight="700" fill="#374151">Current</text>
+  <rect x="24" y="102" width="1152" height="48" fill="#ffffff" stroke="#e5e7eb"/>
+  <circle cx="46" cy="126" r="9" fill="#3b4cc0"/>
+  <text x="64" y="131" font-size="14" font-weight="600" fill="#111827">[local] Artisyn Log Hub</text>
+  <text x="232" y="131" font-size="12" fill="#6b7280">dev</text>
+  <text x="280" y="131" font-size="14" font-weight="600" fill="#111827">⌂ Home</text>
+  <rect x="356" y="116" width="80" height="20" fill="none" stroke="#e5e7eb"/>
+  <text x="372" y="131" font-size="11" fill="#9ca3af">Live</text>
+  <text x="760" y="131" font-size="14" font-weight="600" fill="#111827">▦ All views</text>
+  <!-- outline grey help icon -->
+  <circle cx="878" cy="126" r="8" fill="none" stroke="#111827" stroke-width="1.6"/>
+  <text x="878" y="130.5" font-size="11" font-weight="700" fill="#111827" text-anchor="middle">?</text>
+  <g transform="translate(913,131)"><path d="M0 -3 h12 l-1.5 -2 v-4 a4.5 4.5 0 0 0 -9 0 v4 z M4.5 -1 a1.5 1.5 0 0 0 3 0" fill="none" stroke="#6b7280" stroke-width="1.3"/></g>
+  <text x="944" y="131" font-size="13" fill="#6b7280">user@example.test</text>
+  <text x="1086" y="131" font-size="14" font-weight="600" fill="#111827">Edit email</text>
+  <rect x="862" y="110" width="32" height="32" rx="6" fill="none" stroke="#9ca3af" stroke-dasharray="3 3"/>
+  <text x="878" y="166" font-size="11" fill="#6b7280" text-anchor="middle">grey outline icon (lucide HelpCircle), ghost button</text>
+
+  <!-- PROPOSED -->
+  <text x="24" y="210" font-size="13" font-weight="700" fill="#374151">Proposed (option B shown in place)</text>
+  <rect x="24" y="220" width="1152" height="48" fill="#ffffff" stroke="#e5e7eb"/>
+  <circle cx="46" cy="244" r="9" fill="#3b4cc0"/>
+  <text x="64" y="249" font-size="14" font-weight="600" fill="#111827">[local] Artisyn Log Hub</text>
+  <text x="232" y="249" font-size="12" fill="#6b7280">dev</text>
+  <text x="280" y="249" font-size="14" font-weight="600" fill="#111827">⌂ Home</text>
+  <rect x="356" y="234" width="80" height="20" fill="none" stroke="#e5e7eb"/>
+  <text x="372" y="249" font-size="11" fill="#9ca3af">Live</text>
+  <text x="760" y="249" font-size="14" font-weight="600" fill="#111827">▦ All views</text>
+  <circle cx="878" cy="244" r="10" fill="#2563eb"/>
+  <text x="878" y="249" font-size="13" font-weight="700" fill="#ffffff" text-anchor="middle">?</text>
+  <g transform="translate(913,249)"><path d="M0 -3 h12 l-1.5 -2 v-4 a4.5 4.5 0 0 0 -9 0 v4 z M4.5 -1 a1.5 1.5 0 0 0 3 0" fill="none" stroke="#6b7280" stroke-width="1.3"/></g>
+  <text x="944" y="249" font-size="13" fill="#6b7280">user@example.test</text>
+  <text x="1086" y="249" font-size="14" font-weight="600" fill="#111827">Edit email</text>
+  <!-- callout -->
+  <line x1="878" y1="258" x2="878" y2="292" stroke="#2563eb" stroke-width="1"/>
+  <rect x="740" y="292" width="276" height="44" rx="6" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="752" y="310" font-size="11" fill="#1e3a8a">Same position, same ghost button, aria-label "Help".</text>
+  <text x="752" y="326" font-size="11" fill="#1e3a8a">Opens the Help modal as today.</text>
+
+  <!-- OPTIONS -->
+  <text x="24" y="380" font-size="13" font-weight="700" fill="#374151">Icon style candidates (open question)</text>
+
+  <g>
+    <rect x="24" y="392" width="360" height="108" rx="8" fill="#ffffff" stroke="#e5e7eb"/>
+    <text x="40" y="414" font-size="12" font-weight="700" fill="#111827">A. Blue outline</text>
+    <circle cx="80" cy="452" r="10" fill="none" stroke="#2563eb" stroke-width="1.8"/>
+    <text x="80" y="456.5" font-size="12" font-weight="700" fill="#2563eb" text-anchor="middle">?</text>
+    <rect x="130" y="436" width="32" height="32" rx="6" fill="#f3f4f6"/>
+    <circle cx="146" cy="452" r="10" fill="none" stroke="#1d4ed8" stroke-width="1.8"/>
+    <text x="146" y="456.5" font-size="12" font-weight="700" fill="#1d4ed8" text-anchor="middle">?</text>
+    <text x="60" y="488" font-size="10" fill="#6b7280">rest</text>
+    <text x="126" y="488" font-size="10" fill="#6b7280">hover / focus</text>
+    <text x="200" y="448" font-size="10" fill="#6b7280">existing icon,</text>
+    <text x="200" y="462" font-size="10" fill="#6b7280">stroke in blue</text>
+  </g>
+
+  <g>
+    <rect x="420" y="392" width="360" height="108" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>
+    <text x="436" y="414" font-size="12" font-weight="700" fill="#111827">B. Filled blue circle, white "?"</text>
+    <circle cx="476" cy="452" r="10" fill="#2563eb"/>
+    <text x="476" y="456.5" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">?</text>
+    <rect x="526" y="436" width="32" height="32" rx="6" fill="#f3f4f6"/>
+    <circle cx="542" cy="452" r="10" fill="#1d4ed8"/>
+    <text x="542" y="456.5" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">?</text>
+    <text x="456" y="488" font-size="10" fill="#6b7280">rest</text>
+    <text x="522" y="488" font-size="10" fill="#6b7280">hover / focus</text>
+    <text x="596" y="448" font-size="10" fill="#6b7280">strongest signal,</text>
+    <text x="596" y="462" font-size="10" fill="#6b7280">shown in place above</text>
+  </g>
+
+  <g>
+    <rect x="816" y="392" width="360" height="108" rx="8" fill="#ffffff" stroke="#e5e7eb"/>
+    <text x="832" y="414" font-size="12" font-weight="700" fill="#111827">C. Blue button background</text>
+    <rect x="860" y="436" width="32" height="32" rx="6" fill="#2563eb"/>
+    <text x="876" y="456.5" font-size="14" font-weight="700" fill="#ffffff" text-anchor="middle">?</text>
+    <rect x="926" y="436" width="32" height="32" rx="6" fill="#1d4ed8"/>
+    <text x="942" y="456.5" font-size="14" font-weight="700" fill="#ffffff" text-anchor="middle">?</text>
+    <text x="864" y="488" font-size="10" fill="#6b7280">rest</text>
+    <text x="922" y="488" font-size="10" fill="#6b7280">hover / focus</text>
+    <text x="992" y="448" font-size="10" fill="#6b7280">no circle, bare "?"</text>
+    <text x="992" y="462" font-size="10" fill="#6b7280">on a filled button</text>
+  </g>
+</svg>

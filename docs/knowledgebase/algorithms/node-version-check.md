@@ -1,9 +1,9 @@
 ---
 type: "Algorithm"
 title: "Node.js version check"
-description: "Claude Code runs the Log Hub hooks with the user's own `node` from `PATH`. Node 18 and 20 and every odd line are end-of-life, and the supported lines 22 / 24 / 26 have a security release (November 2026) whose fixes an older patch level lacks."
+description: "Claude Code runs the Log Hub hooks with the user's own `node` from `PATH`. Node 18 and 20 and every odd line are end-of-life, and the supported lines 22 / 24 / 26 have a security release (December 2026) whose fixes an older patch level lacks."
 tags: [algorithm]
-generated: { by: "human:denistsyplakov", at: "2026-11-19T01:29:04+04:00" }
+generated: { by: "claude-code", at: "2026-12-10T13:20:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -22,8 +22,8 @@ hooks keep working either way: the check only advises.
 
 - Implementation: `hook/.claude/telemetry_tool/node-version-check.js` — `classifyNodeVersion`,
   `nodeWarningText`, `shouldShowNodeWarning`, `effectiveNodeVersion`, `checkNodeVersion`
-  (constants `NODE_PATCHED_MINIMUMS` = `{22: '22.23.5', 24: '24.22.3', 26: '26.13.1'}`,
-  `NODE_ADVISORY` = `'November 2026'`, `NODE_WARNING_INTERVAL_MS` = 86400000,
+  (constants `NODE_PATCHED_MINIMUMS` = `{22: '22.24.0', 24: '24.24.0', 26: '26.15.0'}`,
+  `NODE_ADVISORY` = `'December 2026'`, `NODE_WARNING_INTERVAL_MS` = 86400000,
   `NODE_VERSION_OVERRIDE_ENV` = `ARTISYN_NODE_VERSION_OVERRIDE`). Caller: `lifecycle-hook.js`
   (`SessionStart` `systemMessage`, merged with the OTEL endpoint warning).
 - Twins: `artisyn-hooks-installer/src/node-version.ts` — the same table, classification, text and
@@ -59,7 +59,7 @@ Every row has `input.kind`:
    (numerically, part by part) → `unpatched`.
 5. Otherwise → `ok`.
 6. **Text** (`nodeWarningText(v)`): `null` for `ok` and `unknown`; else
-   `Log Hub: Node.js <v> <problem> — upgrade to Node.js 22.23.5, 24.22.3 or 26.13.1 or newer. Log Hub hooks keep working.`,
+   `Log Hub: Node.js <v> <problem> — upgrade to Node.js 22.24.0, 24.24.0 or 26.15.0 or newer. Log Hub hooks keep working.`,
    where `<problem>` is `is end-of-life` (`eol`) or `misses the <NODE_ADVISORY> security fixes`
    (`unpatched`), and the targets are the table values in line order, the last one joined with
    `or`.

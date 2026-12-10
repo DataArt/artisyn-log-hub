@@ -54,6 +54,7 @@ import type {
   RepoOtelFactsResponse,
   SessionOtelParams,
   SessionOtelResponse,
+  SessionOtelCoverageResponse,
   TokenAnalyticsResponse,
   ToolAnalyticsResponse,
 } from '../models/repositories';
@@ -1118,6 +1119,21 @@ export async function fetchSessionOtel(
   const res = await apiFetch(qs ? `${base}?${qs}` : base, { signal });
   if (!res.ok) throw await readApiError(res);
   return res.json() as Promise<SessionOtelResponse>;
+}
+
+/**
+ * OTEL coverage facts of one session tree (2026-12-10 otel-loss-waf-heal, FR-5). An older server
+ * has no such route and answers 404; callers then keep today's cost hint.
+ */
+export async function fetchSessionOtelCoverage(
+  params: { repoId: number; sessionId: string; teamId?: number },
+  signal?: AbortSignal,
+): Promise<SessionOtelCoverageResponse> {
+  const base = `/api/v1/repositories/${params.repoId}/sessions/${encodeURIComponent(params.sessionId)}/otel-coverage`;
+  const url = params.teamId != null ? `${base}?teamId=${params.teamId}` : base;
+  const res = await apiFetch(url, { signal });
+  if (!res.ok) throw await readApiError(res);
+  return res.json() as Promise<SessionOtelCoverageResponse>;
 }
 
 // --- Tools/MCP monitoring --------------------------------------------------------

@@ -16,7 +16,10 @@
 // `claude_line_count`) and that recompute-all-sessions leaves the list unchanged, then
 // restores the original body for the later steps. Step 6a uploads its own small session (a background agent, a
 // <task-notification> and the main thread finishing after it): the turn's work time runs from the
-// prompt to the last answer. Step 6b uploads four real Claude Code captures of MCP calls moved to
+// prompt to the last answer. Step 6a2 (2026-12-10 strip transcript images) uploads a session with
+// PNG / JPEG / PDF payloads (stubbed by ingest) and seeds a copy whose stored body keeps them: the
+// Images section reads the same for both, the JPEG with its dimensions, and a part still revalidates
+// to 304. Step 6b uploads four real Claude Code captures of MCP calls moved to
 // the background (tests/scenarios/fixtures/bg-mcp, from the PoC docs/pocs/2026-11-09-1318-mcp-mock-old-new-cc)
 // and checks the badge, duration and output of the slow_echo / slow_fail modals (algorithm doc
 // tool-call-outcome.md rule 1a, TO-27…TO-31). Step 8c uploads one with a Workflow call rejected before launch and one
@@ -74,6 +77,7 @@ import { createApiKey } from '../helpers/api-key';
 import { standMode } from '../helpers/auth-mode';
 import { loadExpected, materializeGolden } from '../helpers/golden';
 import { ownRepoId, promptSessionBodies, uploadPromptSession, uploadSubagent, type PromptSession } from '../helpers/prompt-session';
+import { COUNTED_IMAGES, imageTranscript, JPEG_B64, PAYLOADS, payloadsIn, PNG_B64, visionTokens } from '../fixtures/binary/binary-payloads';
 import { holdSessionTreeLock } from '../helpers/ingest';
 import { waitForQueueIdle } from '../helpers/queue';
 import { expectJsonGzipPair, rawGet } from '../helpers/raw-http';
@@ -402,6 +406,98 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     await expect(turns.first()).toContainText(hms(310_000));
     await openSession(page, owner, repoId, s.sessionId, { tab: 'info' });
     await expect(infoValue(page, 'Autonomous work time')).toHaveText(hms(310_000));
+  });
+
+  await test.step('6a2. transcript binary stub: the Images section of a stubbed upload shows the same size, W×H and ~tokens as an unstripped body stored before the change; the JPEG gets its dimensions and tokens too; the parts route still answers 304 on revalidation', async () => {
+    const runId = randomBytes(4).toString('hex');
+    const repoUrl = `https://git.arrakis.test/scn/${runId}/ss03-img`;
+    const key = await createApiKey(owner.api);
+    const at = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const stubbed = `ss03-img-${runId}`;
+    const seeded = `ss03-img-old-${runId}`;
+    const rowsOf = new Map<string, Array<Record<string, unknown>>>();
+    for (const sessionId of [stubbed, seeded]) {
+      const rows = imageTranscript(sessionId, { at, prompt: `ss03 images ${runId}` });
+      rowsOf.set(sessionId, rows);
+      const bodies = {
+        artisyn: promptSessionBodies({ sessionId, prompt: `ss03 images ${runId}`, repoUrl, at }).artisyn,
+        claude: rows.map((r) => JSON.stringify(r)).join('\n') + '\n',
+      };
+      for (const type of ['artisyn', 'claude'] as const) {
+        const res = await api.post('/api/v2/logs', {
+          params: { sessionId, type },
+          headers: { 'Content-Type': 'application/x-ndjson', 'X-API-Key': key.key },
+          data: bodies[type],
+        });
+        expect(res.status(), `upload ${type} of ${sessionId}`).toBe(201);
+      }
+    }
+    await waitForQueueIdle(db, owner.id);
+    // A body stored before the change: the payloads written straight into the row (ingest would stub them).
+    await db.query(
+      `UPDATE logs l SET body = $2::jsonb FROM sessions s
+        WHERE s.id = l.session_id AND s.session_id = $1 AND l.log_type = 'claude'`,
+      [seeded, JSON.stringify(rowsOf.get(seeded))],
+    );
+    const repoId = await ownRepoId(owner.api, repoUrl);
+    const partOf = (sessionId: string) =>
+      `/api/v1/repositories/${repoId}/sessions/${encodeURIComponent(sessionId)}/logs/parts/${encodeURIComponent(sessionId)}/claude`;
+    const partText = async (sessionId: string) => {
+      const res = await owner.api.get(partOf(sessionId));
+      expect(res.status()).toBe(200);
+      return res.text();
+    };
+    expect(payloadsIn(await partText(stubbed)), 'the stubbed part has no payload').toEqual([]);
+    expect(payloadsIn(await partText(seeded)), 'the seeded part keeps its payloads').toEqual(['png', 'jpeg', 'pdf']);
+
+    /** The Images section of the session's only turn: summary, row texts and each row's tooltip values. */
+    const imagesView = async (sessionId: string) => {
+      await openSession(page, owner, repoId, sessionId, { tab: 'logs' });
+      const turn = logTurns(page).first();
+      // `hasText` is case-insensitive and the prompt header holds «images» too: match the section header's name.
+      const header = turn.getByRole('button', { name: /Images \d+ images? ·/ });
+      await expect(header).toBeVisible();
+      const summary = (await header.innerText()).replace(/\s+/g, ' ').trim();
+      await header.click();
+      const rows = header.locator('xpath=following-sibling::div[1]//tr');
+      await expect(rows).toHaveCount(2);
+      const out: Array<{ text: string; size: string; dims: string; tokens: string }> = [];
+      for (let i = 0; i < 2; i += 1) {
+        await rows.nth(i).hover();
+        const value = (label: string) => page.getByText(label, { exact: true }).locator('xpath=following-sibling::span[1]');
+        await expect(value('Size')).toBeVisible();
+        out.push({
+          text: (await rows.nth(i).innerText()).replace(/\s+/g, ' ').trim(),
+          size: await value('Size').innerText(),
+          dims: await value('Dimensions').innerText(),
+          tokens: await value('Est. input tokens').innerText(),
+        });
+        await page.mouse.move(0, 0);
+        await expect(page.getByText('Est. input tokens', { exact: true })).toHaveCount(0);
+      }
+      return { summary, rows: out };
+    };
+    const compact = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}K` : `${n}`);
+    const png = PAYLOADS.get(PNG_B64)!;
+    const jpeg = PAYLOADS.get(JPEG_B64)!;
+    const pngTok = visionTokens(png.width!, png.height!);
+    const jpegTok = visionTokens(jpeg.width!, jpeg.height!);
+    const view = await imagesView(stubbed);
+    expect(view.summary).toContain(`2 images · ${COUNTED_IMAGES.bytes} B · ~${compact(pngTok + jpegTok)} tok`);
+    expect(view.rows).toEqual([
+      { text: `img ${png.bytes} B · ~${compact(pngTok)} tok Read 3×2`, size: `${png.bytes} B`, dims: '3×2', tokens: `~${int(pngTok)}` },
+      { text: `img ${jpeg.bytes} B · ~${compact(jpegTok)} tok take screenshot 40×30`, size: `${jpeg.bytes} B`, dims: '40×30', tokens: `~${int(jpegTok)}` },
+    ]);
+    expect(await imagesView(seeded), 'the unstripped body reads the same').toEqual(view);
+
+    // Revalidation of the stubbed part: its ETag answers 304.
+    const first = await owner.api.get(partOf(stubbed));
+    expect(first.status()).toBe(200);
+    const etag = first.headers()['etag'];
+    expect(etag, 'the part has an ETag').toMatch(/^"\d+"$/);
+    const again = await owner.api.get(partOf(stubbed), { headers: { 'If-None-Match': etag } });
+    expect(again.status(), 'If-None-Match with the current ETag').toBe(304);
+    expect(pageErrors, pageErrors.join('\n')).toEqual([]);
   });
 
   await test.step('6b. MCP calls moved to the background (real captures, CC 2.1.211 and 2.1.319): the task notification decides the badge, ends the ⏱ duration and is the output; no notification → «⧗ background»; the old transcript is unchanged', async () => {

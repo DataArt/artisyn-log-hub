@@ -11,6 +11,10 @@ After adding, removing, or renaming any KB file, update this index.
 Each line says **when to read** the article and names its key files or terms, nothing more — the
 article itself holds the details. Keep new lines to one or two sentences.
 
+## Cross-cutting
+
+* [Technical Design Principles](technical-design-principles.md) - Read before designing an install, update, self-bootstrap or state-file change in any component: upgrade forward on rollout (replace older processes / copies, convert old state, add needed settings) and what "safely" means
+
 ## Client
 
 * [Client Components Structure](client-component-map.md) - Read when you do not know which folder holds a UI area (skip it for a change inside a file you already found): folder-level map of `client/src`, entry files, owning KB articles, and modules not where their name suggests (`tab-ids.ts`, session tab bar and lens, `MainNav`). Not a per-file list — find files with grep/glob
@@ -38,7 +42,7 @@ article itself holds the details. Keep new lines to one or two sentences.
 * [Session Export, Import and Statistics Export](session-export-import.md) - Read before touching repository export/import or the statistics export: zip format, `export_import_jobs`, import validation and merge
 * [System Info & Cluster](system-info-and-cluster.md) - Read before touching `server/src/cluster/` (worker launch, `CLUSTER_MODE`), the System Info API/tab or the `ai-tool-versions` scheduler
 * [Static Asset Serving](static-asset-serving.md) - Read before touching how the built SPA or server static files are served: the three `static-dir.ts` runtime layouts (installer 404 trap), brotli/gzip precompression, `Accept-Encoding` negotiation, `/assets/` cache policy, gzip of large `/api` JSON answers (`json-gzip.ts`), the server never writing into the served static dir at runtime
-* [Repo-Local Packages](repo-local-packages.md) - Read before touching `packages/` (`@loghub/pricing`, `@loghub/bash-view`, `@loghub/recommendations`) or sharing code between server and client: linking, alias, Docker, package rules
+* [Repo-Local Packages](repo-local-packages.md) - Read before touching `packages/` (`@loghub/pricing`, `@loghub/bash-view`, `@loghub/binary-stub`, `@loghub/recommendations`) or sharing code between server and client: linking, alias, Docker, package rules
 
 ## Database
 
@@ -96,6 +100,7 @@ article itself holds the details. Keep new lines to one or two sentences.
 * [Cost Formula](algorithms/cost-formula.md) - Read before touching the per-call cost formula or its twins (`@loghub/pricing`, hook `post-turn-analysis-worker.js`)
 * [Budget Spend Math](algorithms/budget-spend-math.md) - Read before touching `budget-math.ts`: budget forecast / runs-out-in, anomaly days, costly sessions (2σ / 3σ) and which crossed threshold gets a notice vs is superseded
 * [Work Time](algorithms/work-time.md) - Read before touching session work-time (idle gaps) in `claude-extractor.ts` or its hook twin
+* [Transcript Binary Stub](algorithms/transcript-binary-stub.md) - Read before touching how base64 images / PDFs in transcripts are stripped to a stub (`@loghub/binary-stub`, hook `binary-stub.js`, server ingest) or how image bytes / PNG-JPEG dimensions are read back
 * [Advisor Evidence](algorithms/advisor-evidence.md) - Read before touching the hook's `advisor-evidence.js` (per-call price, cache rebuilds, cost per prompt, queued prompts) or what the Turn-End Cost Advisor is shown
 * [Upload Error Classify](algorithms/upload-error-classify.md) - Read before touching how ingest errors are classified (`upload-error.ts`)
 * [Secure Config Gate](algorithms/secure-config-gate.md) - Read before touching `REQUIRE_SECURE_CONFIG` (public mode), its startup refusals (`secure-config-gate.ts`) or any hardening limit resolved by `resolveLimit` in `common/secure-config.ts`
@@ -107,8 +112,10 @@ article itself holds the details. Keep new lines to one or two sentences.
 * [OTEL Shared Routing](algorithms/otel-shared-routing.md) - Read before touching the shared receiver's `routeRecord`, pending spool, register validation or forwarding
 * [OTEL Status Reason](algorithms/otel-status-reason.md) - Read before touching `otel-status.js` (effective scope, config warnings, ok / partial / none, reasons)
 * [Upload Job Queue rules](algorithms/upload-job-queue.md) - Read before touching the table-tested queue rules in `upload-queue.js` or their `otel-receiver.js` twins: job name grammar, heartbeat freshness, `decideHandOff`, claims and stuck jobs, `classifyRunOutcome`, `backoffMs`, unreachable codes
+* [Hook Blocked OTEL Chunks](algorithms/hook-otel-blocked-chunks.md) - Read before touching `otel-blocked.js`, `otel-blocked.json`, the receiver's `hasPendingChunks` / `dueBlockedPaths` or how `send-logs-hook.js` handles a `blockedByIntermediary` OTEL chunk: backoff 1 h → 24 h, ≤ 20 per run, re-spread after a hook/server change, prune exemption, 1 GB / 90-day disk guard, `otel-chunks-blocked` recommendation
 * [Hook User State Bootstrap](algorithms/hook-user-state-bootstrap.md) - Read before touching the hook 4.0.0 bootstrap's pure decisions: `chooseOtelPort` (pin / endpoint / prime-step walk), `binUpgradeDecision` (never downgrade `bin/`) and `decideSessionSettingsWrite` (when a session may write the user OTEL keys)
 * [Node Version Check](algorithms/node-version-check.md) - Read before touching `node-version-check.js` or the installer's `node-version.ts`: `NODE_PATCHED_MINIMUMS`, eol / unpatched / unknown classification, the warning text and its per-day throttle
+* [OTEL Coverage](algorithms/otel-coverage.md) - Read before touching `computeOtelCoverage` or the `otel-coverage` route: which transcript calls count as missing before / after the OTEL start, unconfirmed realtime calls, the late-start rule and the no-facts-unless-complete rule
 * [OTEL Live Tree](algorithms/otel-live-tree.md) - Read before touching the Live view's node-key grammar or `buildOtelLiveTree` (placement under teams / No team, retention, DISTINCT-root totals, agent liveness)
 * [Workflow Agent Rows](algorithms/workflow-agent-rows.md) - Read before touching the "#" numbering in the workflow Agents table
 * [Session List Flags](algorithms/session-list-flags.md) - Read before touching `session_stats` `main_model` / `has_workflow` / `has_main_assistant`
@@ -130,9 +137,10 @@ article itself holds the details. Keep new lines to one or two sentences.
 * [Log Retention](algorithms/log-retention.md) - Read before touching `planLogCleanup` / `LogRetentionService`: which `logs/app-*` / `sql-*` files are deleted by age and size cap
 * [Worker Count](algorithms/worker-count.md) - Read before touching `computeInstanceCount` / `resolveInstanceCount` or sizing a small host: cluster worker count from CPUs and memory (container limit or RAM), the `LOGHUB_WORKERS` override
 * [Rebuild Load Governor](algorithms/rebuild-load-governor.md) - Read before touching `decideRebuildPace`, `RebuildGovernor.admit()` or `CpuLoadSampler`: run / slope / pause / drain-mode pacing of background rebuilds by CPU load (`REBUILD_*` env vars)
+* [Ingest Body Inflate](algorithms/ingest-body-inflate.md) - Read before touching `body-encoding.ts` or `gzip-sniff.middleware.ts`: gzip / zstd / plain detection (declared, sniffed, mismatch, 415), the declared inflated size (ISIZE, zstd Frame_Content_Size) and the bounded inflate limits (size, ratio, zstd window 2^23)
 * [Ingest Hash Skip](algorithms/ingest-hash-skip.md) - Read before touching `decideIngestSkip`, `INGEST_VERSION`, `LogsService.checkUnchanged` or the `body_sha256` / `stats_edit_sha256` columns: when an identical upload is dropped unparsed
 * [Ingest Append](algorithms/ingest-append.md) - Read before touching `decideIngestAppend`, the append mode of `LogsService.upsert` or `upload_queue.start_line`: when a staged transcript delta is appended, discarded as stale or failed as `upload-full`
-* [Hook Upload Skip](algorithms/hook-upload-skip.md) - Read before touching `decideUploadSkip`, `.claude-logs.sent` / `.claude-logs.sent.v2`, `toolCallsFingerprint`, pending-upload resume or `append-upload.js` (`planAppend`, `stateAfterFull`, `chooseAppendEncoding`): when the hook skips re-sending a collected file and when it sends only the new lines
+* [Hook Upload Skip](algorithms/hook-upload-skip.md) - Read before touching `decideUploadSkip`, `.claude-logs.sent` / `.claude-logs.sent.v2`, `toolCallsFingerprint`, pending-upload resume or `append-upload.js` (`planAppend`, `stateAfterFull`, `chooseAppendEncoding`) or the upload encoding ladder (`isLogHubError`, `encodingRetry`, zstd → gzip → plain, `server-encodings.json`): when the hook skips re-sending a collected file, when it sends only the new lines, and how it steps encodings after a refusal
 * [Executable-Config Guard](algorithms/executable-config-guard.md) - Read before touching `checkConfigGuard` (`scripts/ci/config-guard.js`) or its allowlist
 * [Security Scan Summary](algorithms/security-scan-summary.md) - Read before touching `scripts/ci/security-summary.js`: row validation, PR block, badge
 

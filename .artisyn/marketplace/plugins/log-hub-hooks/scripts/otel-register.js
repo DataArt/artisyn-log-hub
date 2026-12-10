@@ -37,10 +37,22 @@
  *   2. Only on "no answer": spawn this plugin's own `otel-receiver.js` with the DD-7 shared argv
  *      ("first spawner wins"), then retry hello for `SPAWN_HELLO_RETRY_MS`; still nothing (the
  *      spawned copy hit `EADDRINUSE` against something that is not a receiver) → `port-conflict`.
- *   3. An authenticated `POST /artisyn/register` with the DD-10 request (`x-artisyn-auth`).
+ *   3. Hook 4.1.0+, at `SessionStart` and at the `UserPromptSubmit` re-arm only (`replaceOlder`):
+ *      when the hello reports a `receiverVersion` older than this hook's own,
+ *      `replaceOlderSharedReceiver` stops it with an authenticated `POST /artisyn/shutdown`
+ *      (`stopReceiverAndWait` with the `sendShutdown` callback), spawns this plugin's own copy and
+ *      polls hello for up to `RECEIVER_REPLACE_WAIT_MS` (90 s). Gated per OS user by
+ *      `receiver-replace.json` (one attempt a minute, a back-off after 3 failures for the same
+ *      version pair — `claimReceiverReplace` in user-state-bootstrap.js). Same-version, newer or
+ *      unknown-version receivers are never stopped, and hooks < 4.1.0 never stop a shared receiver,
+ *      so two hook versions cannot ping-pong. Every failure is fail-soft: the session registers
+ *      with whatever answers, plus one `warn`.
+ *   4. An authenticated `POST /artisyn/register` with the DD-10 request (`x-artisyn-auth`). Its
+ *      `realtime` carries `keyPath` (the installed root's `log-hub.local.json`), never the API key.
  *
- * The shared path never stops or restarts a receiver: an older receiver that lacks a capability
- * this session needs gets one `warn` per session (FR-A10) and is replaced only after its idle-exit.
+ * Elsewhere (the lifecycle and `Stop` re-arms, the upload-queue spawn) the shared path does not
+ * stop a receiver: an older receiver that lacks a capability this session needs gets one `warn`
+ * per session (FR-A10) and is replaced at the next `SessionStart` / prompt, or after its idle-exit.
  */
 
 const crypto = require('crypto');
@@ -51,6 +63,7 @@ const path = require('path');
 
 const { resolveOtelDir, resolveOtelPort, resolveOtelNumber } = require('./env-context');
 const { getGitRoot } = require('./git-context');
+const { resolveInstalledRoot } = require('./hook-guards');
 const { hookLog, getHookVersion } = require('./hook-log');
 const { spawnDetachedHidden } = require('./spawn-hidden');
 const { stopReceiverAndWait } = require('./otel-restart');
@@ -60,7 +73,13 @@ const {
   OTEL_RESPAWN_THROTTLE_MS,
   OTEL_SPAWN_STATE_FILE,
 } = require('./throttle-state');
-const { otelStateDir, readOrCreateToken, repoKey, ownerHash, stateFilePath } = require('./user-state');
+const { otelStateDir, readOrCreateToken, readJsonObject, repoKey, ownerHash, stateFilePath } = require('./user-state');
+
+// `user-state-bootstrap.js` (the only writer of `receiver-replace.json`) is required lazily: it
+// pulls in the user-settings modules, which only the rare replacement path needs.
+function userStateBootstrap() {
+  return require('./user-state-bootstrap');
+}
 
 const HOOK_FILE = 'otel-register.js';
 
@@ -112,6 +131,16 @@ const SESSION_STATUS_TIMEOUT_MS = 2000;
 const SPAWN_HELLO_RETRY_MS = 2000;
 // Pause between those retries.
 const SPAWN_HELLO_POLL_MS = 150;
+// Replacing an older shared receiver (hook 4.1.0): how long hello is polled after the stop and the
+// spawn of this plugin's own copy (a cold Node start behind an antivirus scan can take long), and
+// the pause between polls. The `SessionStart` / `UserPromptSubmit` hook entries carry
+// `timeout: 120` so this fits.
+const RECEIVER_REPLACE_WAIT_MS = 90000;
+const REPLACE_HELLO_POLL_MS = 500;
+
+// Where a repo's realtime key lives, relative to its installed root (hook 4.1.0 `keyPath`). Twin:
+// `KEY_PATH_SUFFIX` (`isValidKeyPath`) in otel-receiver.js.
+const KEY_PATH_SEGMENTS = ['.artisyn', 'config', 'log-hub.local.json'];
 
 // The sweep entry point a shared registration names as its `uploader` (DD-10).
 const UPLOADER_SCRIPT = 'send-logs-hook.js';
@@ -140,22 +169,25 @@ function buildOwnerPayload(cwd, gitContext) {
 }
 
 /**
- * The realtime target a shared registration carries (DD-19): the project's own server, API key and
- * `otelRealtime*` settings, so the shared receiver never reads a repo's config files. `null` when no
- * server is configured.
+ * The realtime target a shared registration carries (DD-19, hook 4.1.0): the project's server and
+ * `otelRealtime*` settings plus `keyPath` — the absolute path of the installed root's
+ * `.artisyn/config/log-hub.local.json`, from which a receiver >= 4.1.0 reads the API key (and the
+ * whole target) itself. The API key is never sent, so it never reaches the receiver's registry; the
+ * non-secret fields are only an echo for older receivers. `null` when no server is configured.
  * @param {Record<string, *>|null} config
- * @returns {{ enabled: boolean, serverUrl: string, apiKey: string, intervalMs: number }|null}
+ * @param {string|null} [cwd] - resolves the installed root (`resolveInstalledRoot`)
+ * @returns {{ enabled: boolean, serverUrl: string, intervalMs: number, keyPath: string }|null}
  */
-function buildRealtimeTarget(config) {
+function buildRealtimeTarget(config, cwd) {
   const c = config || {};
   const serverUrl = typeof c.serverUrl === 'string' ? c.serverUrl.trim().replace(/\/+$/, '') : '';
   if (!serverUrl) return null;
   return {
     enabled: c.otelRealtime !== false,
     serverUrl,
-    apiKey: typeof c.apiKey === 'string' ? c.apiKey.trim() : '',
     intervalMs: typeof c.otelRealtimeIntervalMs === 'number' && Number.isFinite(c.otelRealtimeIntervalMs)
       ? c.otelRealtimeIntervalMs : 0,
+    keyPath: path.resolve(resolveInstalledRoot(cwd || null), ...KEY_PATH_SEGMENTS),
   };
 }
 
@@ -169,7 +201,8 @@ function buildRealtimeTarget(config) {
  * Shared-receiver fields (DD-10, hook 2.30.0+; unknown to a legacy receiver, which ignores them —
  * but see `legacyRegistrationPayload`, the legacy path never sends them): `otelDir`, `contract`,
  * `repoKey`, `signals` (logs + metrics when `otelEnabled`, spans only when `otelTraces === true`),
- * `uploader` (this plugin's own `send-logs-hook.js`, absolute) and the `realtime` target.
+ * `uploader` (this plugin's own `send-logs-hook.js`, absolute) and the `realtime` target (with
+ * `keyPath`, never the API key — hook 4.1.0).
  * @param {string|null} sessionId
  * @param {string|null} cwd
  * @param {{ remote: string|null, root: string, branch: string|null, user: string|null }|null} gitContext
@@ -177,7 +210,7 @@ function buildRealtimeTarget(config) {
  * @returns {{ sessionId: string|null, gitRoot: string, repo: string, hookVersion: string|null,
  *   otelDir: string, contract: number, repoKey: string,
  *   signals: { logs: boolean, metrics: boolean, spans: boolean }, uploader: string,
- *   realtime: { enabled: boolean, serverUrl: string, apiKey: string, intervalMs: number }|null }}
+ *   realtime: { enabled: boolean, serverUrl: string, intervalMs: number, keyPath: string }|null }}
  */
 function buildRegistrationPayload(sessionId, cwd, gitContext, config) {
   const owner = buildOwnerPayload(cwd, gitContext);
@@ -196,7 +229,7 @@ function buildRegistrationPayload(sessionId, cwd, gitContext, config) {
       spans: enabled && !!config && config.otelTraces === true,
     },
     uploader: path.join(__dirname, UPLOADER_SCRIPT),
-    realtime: buildRealtimeTarget(config),
+    realtime: buildRealtimeTarget(config, cwd),
   };
 }
 
@@ -288,7 +321,8 @@ function parseResponseBody(raw) {
  * @param {string|null} sessionId
  * @param {string|null} cwd
  * In shared mode (`opts.mode === 'shared'`) none of that applies: see `handleSharedRegisterResponse`
- * — it never stops or restarts a receiver.
+ * — the register answer never stops or restarts a receiver; an older shared receiver is replaced
+ * before the register, from its hello (`replaceOlderSharedReceiver`).
  * @param {Record<string, *>} [config] - required only on the restart branch, to rebuild the launch
  * @param {{ remote: string|null, root: string, branch: string|null, user: string|null }|null} [gitContext]
  * @param {{ mode?: 'shared'|'legacy', payload?: Record<string, *>, helloCapabilities?: string[] }} [opts]
@@ -363,8 +397,10 @@ function neededCapabilities(payload) {
 }
 
 /**
- * Handle one shared-mode register response. Never stops, restarts or spawns anything (DD-7): a
- * receiver older than this hook keeps running until its idle-exit.
+ * Handle one shared-mode register response. Never stops, restarts or spawns anything (DD-7): an
+ * older receiver is replaced, if at all, before the register (`replaceOlderSharedReceiver`); one
+ * that is still answering here (replacement throttled, backed off, failed, or not attempted on this
+ * event) keeps running.
  *  - `200`: compare the receiver's `capabilities` (falling back to the hello's) with what this
  *    session needs; anything missing → one `warn` per session (FR-A10).
  *  - anything else (`400` with a `reason`, `401` after a nonce race) → one `warn` line.
@@ -381,8 +417,13 @@ function handleSharedRegisterResponse(status, raw, port, sessionId, cwd, payload
   if (status !== 200) {
     const reason = typeof body.reason === 'string' ? ` reason=${body.reason}`
       : (typeof body.error === 'string' ? ` error=${body.error}` : '');
+    // `gitRoot` / `uploader` (hook 4.3.0): what the receiver judged — a `foreign-project` /
+    // `uploader-not-allowed` refusal is readable from this line alone.
+    const gitRoot = payload && typeof payload.gitRoot === 'string' ? payload.gitRoot : 'unknown';
+    const uploader = payload && typeof payload.uploader === 'string' ? payload.uploader : 'unknown';
     hookLog(HOOK_FILE, sessionId, 'warn',
-      `otel shared register on 127.0.0.1:${port} answered ${status}${reason} — this session is not registered`, cwd);
+      `otel shared register on 127.0.0.1:${port} answered ${status}${reason} — this session is not registered ` +
+      `gitRoot=${gitRoot} uploader=${uploader}`, cwd);
     return;
   }
   const capabilities = Array.isArray(body.capabilities) ? body.capabilities
@@ -392,7 +433,8 @@ function handleSharedRegisterResponse(status, raw, port, sessionId, cwd, payload
     const receiverVersion = typeof body.receiverVersion === 'string' ? body.receiverVersion : 'unknown';
     hookLog(HOOK_FILE, sessionId, 'warn',
       `otel receiver ${receiverVersion} on 127.0.0.1:${port} lacks capabilities ${missing.join(', ')} needed by ` +
-      `hook ${getHookVersion()} — it keeps running; the newer receiver takes over after its idle-exit`, cwd);
+      `hook ${getHookVersion()} — it keeps running for now; a newer hook replaces it at a later session start or ` +
+      'prompt, or the newer receiver takes over after its idle-exit', cwd);
   }
 }
 
@@ -684,36 +726,165 @@ async function helloAfterSpawn(port) {
 }
 
 /**
+ * Spawn this plugin's own `otel-receiver.js` with the shared launch (detached, hidden, neutral cwd).
+ * @param {ReturnType<typeof buildReceiverLaunch>} launch
+ * @param {string|null} sessionId
+ * @param {string|null} cwd
+ * @param {string} hookFile
+ * @param {string} what - log wording (`spawn`, `replacement spawn`)
+ */
+function spawnSharedReceiver(launch, sessionId, cwd, hookFile, what) {
+  spawnDetachedHidden(
+    path.join(__dirname, RECEIVER_SCRIPT),
+    launch.argv,
+    {
+      env: launch.env,
+      // Neutral cwd — see announceOtelSession.
+      cwd: os.tmpdir(),
+      onSpawned: ({ launcher, pid }) => hookLog(hookFile, sessionId, 'result',
+        `otel shared receiver ${what} dispatched via ${launcher}${pid ? ` pid=${pid}` : ''} on 127.0.0.1:${launch.port}`,
+        cwd),
+      onError: (err) => hookLog(hookFile, sessionId, 'error',
+        `spawn of ${RECEIVER_SCRIPT} failed (${err.message}) — the receiver was not launched`,
+        cwd),
+    },
+  );
+}
+
+/**
+ * Hello polled until something answers or `deadline` passes (`{status: 'none'}` then).
+ * @param {number} port
+ * @param {number} deadline - epoch ms
+ * @returns {Promise<SharedHandshake|{ status: string, detail?: string }>}
+ */
+async function helloUntil(port, deadline) {
+  for (;;) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return { status: 'none' };
+    const hs = await sharedHandshake(port, { timeoutMs: Math.max(100, Math.min(HELLO_TIMEOUT_MS, remaining)) });
+    if (hs.status !== 'none') return hs;
+    await delay(Math.min(REPLACE_HELLO_POLL_MS, Math.max(0, deadline - Date.now())));
+  }
+}
+
+/**
+ * Replace an older shared receiver (hook 4.1.0, FR-8), from an already verified hello:
+ *   1. `isOlderVersion(receiverVersion, HOOK_VERSION)` — same, newer or unknown → nothing happens;
+ *   2. `claimReceiverReplace` (user-state-bootstrap.js, under `.bootstrap.lock`): the per-user 60 s
+ *      throttle and the 3-failure back-off of this `(receiverVersion, hookVersion)` pair;
+ *   3. `stopReceiverAndWait` with the authenticated `sendShutdown` — `sharedAuthedPost(…,
+ *      SHUTDOWN_PATH, {})` with this hello's nonce — so a shared receiver never gets the legacy
+ *      unauthenticated shutdown;
+ *   4. unless the shutdown was answered with a refusal (the old receiver keeps the port), spawn this
+ *      plugin's own `otel-receiver.js` and poll hello until something answers or
+ *      `RECEIVER_REPLACE_WAIT_MS` (90 s) has passed;
+ *   5. record the outcome — success when the hello after it reports a version not older than this
+ *      hook — and on failure write one `warn` per session.
+ * The caller then registers with whatever answers. `handshake` in the result is the one to use next:
+ * the original one when nothing was stopped (its nonce is unspent), else the fresh hello's outcome
+ * (`{status: 'none'}` when nothing answered), or `null` after an unexpected error once the nonce was
+ * spent (the caller says hello again). Never throws, never fails the session.
+ * @param {number} port
+ * @param {SharedHandshake} handshake - a verified hello (`status: 'ok'`)
+ * @param {{ launch: ReturnType<typeof buildReceiverLaunch>, sessionId: string|null, cwd: string|null,
+ *   hookFile: string }} ctx
+ * @returns {Promise<{ replaced: boolean, handshake: SharedHandshake|{ status: string, detail?: string }|null }>}
+ */
+async function replaceOlderSharedReceiver(port, handshake, ctx) {
+  const { launch, sessionId, cwd, hookFile } = ctx;
+  let spent = false;
+  try {
+    const hookVersion = getHookVersion();
+    const receiverVersion = handshake && handshake.status === 'ok' ? handshake.receiverVersion : null;
+    if (!isOlderVersion(receiverVersion, hookVersion)) return { replaced: false, handshake };
+
+    const state = userStateBootstrap();
+    const claim = state.claimReceiverReplace({ receiverVersion, hookVersion });
+    if (claim.decision !== 'replace') {
+      hookLog(hookFile, sessionId, 'result',
+        `otel shared receiver ${receiverVersion} is older than hook ${hookVersion} — replacement ${claim.decision}` +
+        `${claim.reason ? ` (${claim.reason})` : ''}`, cwd);
+      return { replaced: false, handshake };
+    }
+
+    hookLog(hookFile, sessionId, 'result',
+      `otel shared receiver ${receiverVersion} on 127.0.0.1:${port} is older than hook ${hookVersion} — replacing it`, cwd);
+    spent = true;
+    const stop = await stopReceiverAndWait(port, os.tmpdir(), sessionId, {
+      sendShutdown: async () => {
+        const answer = await sharedAuthedPost(port, handshake, SHUTDOWN_PATH, {});
+        return answer.kind === 'answer' ? { status: answer.status, ok: answer.status === 200 } : null;
+      },
+    });
+    const refused = !stop.stopped && typeof stop.reason === 'string'
+      && (stop.reason === 'owner-mismatch' || stop.reason.startsWith('unexpected-status-'));
+
+    const started = Date.now();
+    let next;
+    if (refused) {
+      next = await sharedHandshake(port);
+    } else {
+      spawnSharedReceiver(launch, sessionId, cwd, hookFile, 'replacement spawn');
+      next = await helloUntil(port, started + RECEIVER_REPLACE_WAIT_MS);
+    }
+
+    const answeredVersion = next.status === 'ok' ? next.receiverVersion : null;
+    const success = next.status === 'ok' && parseVersionParts(answeredVersion) !== null
+      && !isOlderVersion(answeredVersion, hookVersion);
+    state.recordReceiverReplaceResult({ receiverVersion, hookVersion, success });
+
+    if (success) {
+      hookLog(hookFile, sessionId, 'result',
+        `otel shared receiver replaced: ${receiverVersion} → ${answeredVersion} on 127.0.0.1:${port}`, cwd);
+    } else if (claimSessionWarning(sessionId, 'otel-receiver-replace', cwd)) {
+      const outcome = next.status === 'ok' ? `receiver ${answeredVersion || 'unknown'} answers`
+        : (next.status === 'none' ? `nothing answered within ${Math.round(RECEIVER_REPLACE_WAIT_MS / 1000)} s`
+          : `hello ${next.status}${next.detail ? ` ${next.detail}` : ''}`);
+      hookLog(hookFile, sessionId, 'warn',
+        `otel shared receiver ${receiverVersion} on 127.0.0.1:${port} could not be replaced by hook ${hookVersion} ` +
+        `(stop: ${stop.stopped ? 'ok' : stop.reason || 'failed'}; ${outcome}) — this session registers with whatever ` +
+        'answers; retried at a later session start or prompt (after 3 failures not before a version changes)', cwd);
+    }
+    return { replaced: true, handshake: next };
+  } catch (err) {
+    try {
+      hookLog(hookFile, sessionId, 'error', `otel shared receiver replacement failed: ${err && err.message}`, cwd);
+    } catch {
+      // logging never fails the session
+    }
+    return { replaced: spent, handshake: spent ? null : handshake };
+  }
+}
+
+/**
  * The shared-mode announce (DD-7, DD-9, DD-10, DD-17): hello; spawn this plugin's receiver copy only
- * when nothing answers (then retry hello for `SPAWN_HELLO_RETRY_MS`); then an authenticated
- * register. Never stops or restarts a receiver. Never throws.
+ * when nothing answers (then retry hello for `SPAWN_HELLO_RETRY_MS`); with `opts.replaceOlder`
+ * (`SessionStart`, the `UserPromptSubmit` re-arm) replace a receiver older than this hook
+ * (`replaceOlderSharedReceiver`); then an authenticated register. Never throws.
  * @param {ReturnType<typeof buildReceiverLaunch>} launch
  * @param {Record<string, *>} config
  * @param {string|null} sessionId
  * @param {string|null} cwd
  * @param {{ remote: string|null, root: string, branch: string|null, user: string|null }|null} gitContext
  * @param {string} hookFile
+ * @param {{ replaceOlder?: boolean, handshake?: SharedHandshake }} [opts] - `handshake`: an unspent,
+ *   verified hello the caller already has (the re-arm's version check), used instead of a new one
  * @returns {Promise<{ status: string, detail?: string }>}
  */
-async function announceShared(launch, config, sessionId, cwd, gitContext, hookFile) {
-  let hs = await sharedHandshake(launch.port);
+async function announceShared(launch, config, sessionId, cwd, gitContext, hookFile, opts = {}) {
+  let hs = opts.handshake && opts.handshake.status === 'ok' ? opts.handshake : await sharedHandshake(launch.port);
   if (hs.status === 'none') {
-    spawnDetachedHidden(
-      path.join(__dirname, RECEIVER_SCRIPT),
-      launch.argv,
-      {
-        env: launch.env,
-        // Neutral cwd — see announceOtelSession.
-        cwd: os.tmpdir(),
-        onSpawned: ({ launcher, pid }) => hookLog(hookFile, sessionId, 'result',
-          `otel shared receiver spawn dispatched via ${launcher}${pid ? ` pid=${pid}` : ''} on 127.0.0.1:${launch.port}`,
-          cwd),
-        onError: (err) => hookLog(hookFile, sessionId, 'error',
-          `spawn of ${RECEIVER_SCRIPT} failed (${err.message}) — the receiver was not launched`,
-          cwd),
-      },
-    );
+    spawnSharedReceiver(launch, sessionId, cwd, hookFile, 'spawn');
     hs = await helloAfterSpawn(launch.port);
+  }
+
+  if (opts.replaceOlder && hs.status === 'ok') {
+    const replacement = await replaceOlderSharedReceiver(launch.port, hs, { launch, sessionId, cwd, hookFile });
+    hs = replacement.handshake || await sharedHandshake(launch.port);
+    if (replacement.replaced && hs.status === 'none') {
+      // Already warned by the replacement; not a port conflict (nothing holds the port).
+      return { status: 'no-receiver', detail: 'no-answer-after-replace' };
+    }
   }
 
   if (hs.status === 'no-token') {
@@ -929,21 +1100,27 @@ function buildReceiverLaunch(config, cwd, gitContext, opts = {}) {
  *
  * Nothing here can fail the caller: every parameter is passed as both argv and env, for the
  * cross-version reason documented on `buildReceiverLaunch()`.
+ *
+ * `opts.replaceOlder` (shared mode only): replace a shared receiver older than this hook before the
+ * register (`replaceOlderSharedReceiver`) — passed by the `SessionStart` call in lifecycle-hook.js
+ * and, through `maybeReArmOtelSession`, by the `UserPromptSubmit` re-arm only. `opts.handshake` is
+ * an unspent verified hello the caller already holds.
  * @param {Record<string, *>} config
  * @param {string|null} sessionId
  * @param {string|null} cwd
  * @param {{ remote: string|null, root: string, branch: string|null, user: string|null }|null} gitContext
  * @param {string} hookFile - calling script filename, for hook.log attribution
  * @param {string} verb - 'announced' or 're-armed', for the summary log line's wording
+ * @param {{ replaceOlder?: boolean, handshake?: SharedHandshake }} [opts]
  * @returns {Promise<{ mode: 'shared'|'legacy', port: number, status: string, detail: string|null }|null>}
  *   the receiver mode, port and announce outcome (`null` when the announce itself failed)
  */
-async function announceOtelSession(config, sessionId, cwd, gitContext, hookFile, verb) {
+async function announceOtelSession(config, sessionId, cwd, gitContext, hookFile, verb, opts = {}) {
   try {
     const launch = buildReceiverLaunch(config, cwd, gitContext, { sessionId });
 
     if (launch.mode === 'shared') {
-      const shared = await announceShared(launch, config, sessionId, cwd, gitContext, hookFile);
+      const shared = await announceShared(launch, config, sessionId, cwd, gitContext, hookFile, opts || {});
       hookLog(hookFile, sessionId, 'result',
         `otel shared receiver ${verb} on 127.0.0.1:${launch.port} (dir ${launch.otelDir}) status=${shared.status}` +
         `${shared.detail ? ` detail=${shared.detail}` : ''}`, cwd);
@@ -1026,17 +1203,65 @@ function isReceiverWanted(config, cwd, sessionId) {
  * @param {string|null} sessionId
  * @param {string|null} cwd
  * @param {{ remote: string|null, root: string, branch: string|null, user: string|null }|null} gitContext
+ *
+ * `opts.replaceOlder` — passed ONLY by the `UserPromptSubmit` call site in telemetry-hook.js (hook
+ * 4.1.0): before the per-project re-arm throttle, a shared-mode hello checks the receiver's version
+ * (`replaceCheckBeforeReArm`), so the frequent lifecycle and `Stop` re-arms, which claim that
+ * throttle slot, cannot starve it. When the receiver is older and the per-user replace state
+ * (`receiver-replace.json`, read only) would allow it, the re-arm runs at once with the replacement;
+ * otherwise the normal throttled re-arm follows. One loopback hello per prompt is the accepted cost.
  * @param {string} hookFile - calling script filename, for hook.log attribution
+ * @param {{ replaceOlder?: boolean }} [opts]
  * @returns {Promise<boolean>} whether an announce was dispatched (false = disabled or throttled)
  */
-async function maybeReArmOtelSession(config, sessionId, cwd, gitContext, hookFile) {
+async function maybeReArmOtelSession(config, sessionId, cwd, gitContext, hookFile, opts = {}) {
   if (!isReceiverWanted(config, cwd, sessionId)) return false;
+  if (opts && opts.replaceOlder) {
+    const handshake = await replaceCheckBeforeReArm(config, sessionId, cwd, gitContext);
+    if (handshake) {
+      await announceOtelSession(config, sessionId, cwd, gitContext, hookFile, 're-armed', { replaceOlder: true, handshake });
+      return true;
+    }
+  }
   if (!claimThrottleSlot(cwd, OTEL_SPAWN_STATE_FILE, OTEL_RESPAWN_THROTTLE_MS)) {
     hookLog(hookFile, sessionId, 'result', 'skipped: otel receiver re-arm throttled', cwd);
     return false;
   }
   await announceOtelSession(config, sessionId, cwd, gitContext, hookFile, 're-armed');
   return true;
+}
+
+/**
+ * The `UserPromptSubmit` re-arm's version check (hook 4.1.0), ahead of the per-project throttle:
+ * in shared mode, one hello; when it reports a receiver older than this hook and the per-user
+ * replace state allows an attempt now (`decideReceiverReplace` over `receiver-replace.json`, read
+ * without the lock — the claim itself re-decides under it), resolves that unspent handshake for the
+ * re-arm to replace with. Anything else (legacy mode, no answer, same/newer/unknown version,
+ * throttled, backed off, any error) → `null`. Never throws.
+ * @param {Record<string, *>} config
+ * @param {string|null} sessionId
+ * @param {string|null} cwd
+ * @param {{ remote: string|null, root: string, branch: string|null, user: string|null }|null} gitContext
+ * @returns {Promise<SharedHandshake|null>}
+ */
+async function replaceCheckBeforeReArm(config, sessionId, cwd, gitContext) {
+  try {
+    const launch = buildReceiverLaunch(config, cwd, gitContext, { sessionId, warn: false });
+    if (launch.mode !== 'shared') return null;
+    const hs = await sharedHandshake(launch.port);
+    if (hs.status !== 'ok') return null;
+    const hookVersion = getHookVersion();
+    if (!isOlderVersion(hs.receiverVersion, hookVersion)) return null;
+    const { decision } = userStateBootstrap().decideReceiverReplace({
+      receiverVersion: hs.receiverVersion,
+      hookVersion,
+      state: readJsonObject(stateFilePath('receiverReplace')),
+      now: Date.now(),
+    });
+    return decision === 'replace' ? hs : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -1105,6 +1330,7 @@ module.exports = {
   REGISTER_CONTRACT,
   REGISTER_PATH,
   REGISTER_TIMEOUT_MS,
+  RECEIVER_REPLACE_WAIT_MS,
   SESSION_STATUS_PATH,
   SESSION_STATUS_TIMEOUT_MS,
   SHARED_IDLE_TIMEOUT_MS,

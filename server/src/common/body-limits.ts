@@ -41,6 +41,23 @@ export const HOOK_API_ROUTES: ReadonlyArray<{
 ];
 
 /**
+ * The realtime OTEL route: the one hook-API route that takes zstd (FR-10 of
+ * 2026-12-10-otel-loss-waf-heal), through its own pre-parser.
+ */
+export const OTEL_REALTIME_ROUTE: {
+  path: string;
+  method: RequestMethod;
+} = HOOK_API_ROUTES.find((route) => route.path === 'api/v2/otel-realtime') ?? {
+  path: 'api/v2/otel-realtime',
+  method: RequestMethod.POST,
+};
+
+/** The hook-API routes that keep the gzip / identity encoding rule (415 for anything else). */
+export const GZIP_ONLY_HOOK_API_ROUTES = HOOK_API_ROUTES.filter(
+  (route) => route !== OTEL_REALTIME_ROUTE,
+);
+
+/**
  * Log-ingest POST routes. These parse at `getLogsBodyLimit()` in `LogsModule` and are
  * excluded from the global parsers. `api/v2/logs` (full) and `api/v2/logs/append`
  * (delta) are the upload routes: the v1 route was removed.

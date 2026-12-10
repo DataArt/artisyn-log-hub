@@ -236,7 +236,8 @@ Startup validation follows `algorithms/auth-startup-config.md` with `NODE_ENV` r
 
 ## Commands
 
-All from `work-hub/`. They are Work Hub's own and are listed in `CLAUDE.md` ("Work Hub").
+All from `work-hub/`. They are Work Hub's own (Log Hub's commands never cover `work-hub/`, and it
+is not part of `npm run build` or `dist/`); this table is the canonical list.
 
 | Command | What it does |
 |---|---|
@@ -244,9 +245,16 @@ All from `work-hub/`. They are Work Hub's own and are listed in `CLAUDE.md` ("Wo
 | `npm run typecheck` | `tsc --noEmit` over `web/` and `tests/` (`scripts/typecheck.mjs`) |
 | `npm run test:algo` | Rust algorithm table tests and web `*.algo.test.ts` |
 | `npm run build` | web build, then `cargo build --release` |
-| `npm run test:contract` | contract tests (`scripts/contract.mjs` → `cargo test --test contract`) |
-| `npm run test:scenarios -- --mode a\|b\|c [--grep <tag>]` | Playwright scenarios on an isolated stand |
+| `npm run test:contract` | contract tests (`scripts/contract.mjs` → `cargo test --test contract`; needs Postgres and Docker) |
+| `npm run test:scenarios -- --mode a\|b\|c [--grep <tag>]` | Playwright scenarios on an isolated stand (needs Postgres, Docker; Mailpit for mode b) |
 | `npm run dev` / `npm run start` / `npm run image [-- --git-proxy]` | run modes; build the default (or git proxy) image by hand |
+
+**Health checks are not run by default.** They live in
+`.claude/repo_config/work-hub-health-checks.json`, not in `repo-health-checks.json`, so
+`adlc-lh:check-health` (and every workflow built on it) never runs them. Run them only when asked,
+or when a task changes `work-hub/`: pass that file's `checks` and `environmentNotes` to the
+`adlc-lh:check-health-wf` Workflow (`finalRun: true` adds the `work-hub-scenarios-*` ones), or run
+the commands above by hand.
 
 **Licence check** (`scripts/license-check.mjs`, D20): every crate from `cargo metadata` and every
 installed `package.json` under `web/node_modules` and `node_modules` must have a licence on the

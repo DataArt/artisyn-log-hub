@@ -20,7 +20,7 @@ Background and the report layout: `docs/knowledgebase/test/big-prod-e2e-test.md`
 - **Phases:** P0 preflight → P1 build → P2 stand → P3 repos → P4 onboarding → P5 hooks →
   P5b legacy hook (builds the previous-release installer from git and installs it into
   `legacy-hook`) → P5c Node LTS (the installed plugin on every current Node.js LTS line in Docker)
-  → P6 teams → P7 smoke → P8 sessions → P9 verify → P9b file categories →
+  → P6 teams → P7 smoke → P8 sessions → P9 verify → P9b file categories → P9c team repos →
   P10 visibility → P11 final → P12 teardown.
 - **AC rows:** `FR-2` … `FR-11`, `FR-FC1`, `FR-FC2`, plus `FR-LC` (local hook config, P5),
   `FR-UP` (upgrade over a committed `log-hub.json`, P5), `FR-OLD` (previous-release hook, P5b + P9),
@@ -33,7 +33,7 @@ Background and the report layout: `docs/knowledgebase/test/big-prod-e2e-test.md`
   with `ARTISYN_PROJECT_ROOT`); every session starts at the project root (a subdirectory cwd is
   out of scope for now), and L1 (a session recorded by the previous-release hook).
 - **Visibility rows:** V1–V7 (personal and team lists) and V8 (admin sees no repo; another
-  user's session URL — the first of S1/S5/S6/S3 its owner can open — returns 403 with no session data)
+  user's session URL — the first of S1/S5/S6/S3 its owner can open — returns 404 with no session data)
   and V9 (U3, the manager of T-restricted — a co-owner since 2026-12-09 — sees the owner's sessions
   with their prompts).
 - **Run dir** (`<git-root>/../log_hub_big_test-<stamp>/`, never inside the repo): `_log_hub/`

@@ -536,8 +536,15 @@ function estimateImageInputTokens(width: number, height: number): number {
 
 - **Max dimension:** 1568 × 1568 (images larger on any side are scaled down proportionally).
 - **Formula:** `(w × h) / 750 + 1024` — the `+1024` is a fixed base cost.
-- PNG dimensions are extracted from the base64 header via `parsePngDimensions` in the same
-  file. Non-PNG images fall back to `bytes`-based estimation using `BYTES_PER_TOKEN`.
+- Size and dimensions come from `readBinaryInfo` of the shared package `@loghub/binary-stub`
+  (algorithm doc [transcript-binary-stub.md](algorithms/transcript-binary-stub.md)): the stub's
+  `bytes` / `width` / `height` when the hook or the server ingest replaced the payload with a stub,
+  else decoded from the base64 `data` of a body stored before stubbing.
+- **PNG and JPEG** dimensions are decoded (since 2026-12-10; before that only PNG, through a local
+  `parsePngDimensions`): PNG from the IHDR header, JPEG from the first SOFn segment within the first
+  `JPEG_SCAN_MAX_B64_CHARS` (65 536) base64 characters — the format is sniffed from the bytes, not
+  from `media_type`. Any other format (GIF, WebP) gets no dimensions and therefore no
+  `estInputTokens`; its row shows only the size (no byte-based token fallback).
 
 ---
 

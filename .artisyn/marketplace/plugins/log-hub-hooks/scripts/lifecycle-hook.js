@@ -16,6 +16,7 @@ const {loadConfig, resolveTelemetryDir, resolveOtelPort} = require('./env-contex
 const {getGitContext} = require('./git-context');
 const {writeTelemetry} = require('./write-telemetry');
 const {hookLog} = require('./hook-log');
+const {resolveSessionCwd, logSessionMove} = require('./hook-guards');
 const {announceOtelSession, isReceiverWanted, maybeReArmOtelSession} = require('./otel-register');
 const {deriveEditResultCounts} = require('./edit-result-counts');
 const {checkOtelEndpoints, snapshotUserSettingsEnv} = require('./otel-endpoint-check');
@@ -125,8 +126,14 @@ async function runUserStateBootstrap(cwd, sessionId, config) {
     const eventName = input.hook_event_name;
     if (!HANDLED_EVENTS.has(eventName)) process.exit(0);
 
-    const cwd = input.cwd || null;
+    // Session anchor (hook 4.3.0): every event — the SessionStart `git` block and bootstrap input
+    // included — uses the launch repo once the session moved out of it; a launch outside any git
+    // checkout is a silent no-op (FR-6): no log, no file, no bootstrap, no receiver, no output.
+    const anchor = resolveSessionCwd(input.cwd || null);
+    if (anchor.noLaunchRepo) process.exit(0);
+    const cwd = anchor.cwd;
     const sessionId = input.session_id || null;
+    logSessionMove(anchor, HOOK_FILE, sessionId);
 
     hookLog(HOOK_FILE, sessionId, 'activate', `${eventName} received`, cwd);
 
@@ -306,7 +313,10 @@ async function runUserStateBootstrap(cwd, sessionId, config) {
         }
       }
 
-      const announced = await announceOtelSession(config, sessionId, cwd, git, HOOK_FILE, 'announced');
+      // Hook 4.1.0 (FR-8): `replaceOlder` — a shared receiver older than this hook is stopped
+      // (authenticated) and replaced by this plugin's copy before the register, waiting up to 90 s
+      // for it (the SessionStart hook entry has `timeout: 120`). Throttled per OS user, fail-soft.
+      const announced = await announceOtelSession(config, sessionId, cwd, git, HOOK_FILE, 'announced', {replaceOlder: true});
 
       // Once per session: warn when Claude Code's exporter does not point at the port the receiver
       // just got armed on — otherwise every OTEL record of the session is dropped silently. Shown to

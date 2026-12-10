@@ -36,12 +36,14 @@ format where the two differ).
 | [otel-cost-selection](otel-cost-selection.md) | `server/src/logs/otel-cost.sql.ts` | jest |
 | [budget-spend-math](budget-spend-math.md) | `server/src/logs/budgets/budget-math.ts` | jest |
 | [otel-facts](otel-facts.md) | `server/src/logs/otel/otel-classify.ts`, `otel-records.ts`, `otel-query-source-dictionary.ts` | jest |
+| [otel-coverage](otel-coverage.md) | `server/src/logs/otel/otel-coverage.ts` (`computeOtelCoverage`); input loader `otel-coverage.sql.ts` | jest |
 | [otel-live-tree](otel-live-tree.md) | `server/src/logs/otel/otel-live-tree.ts` (`parseOtelLiveNodeKey`, `formatOtelLiveNodeKey`, `buildOtelLiveTree`) | jest |
 | [otel-trace-assembly](otel-trace-assembly.md) | `client/.../session-log/otel/otel-trace-assembly.ts` | vitest |
 | [otel-delta-merge](otel-delta-merge.md) | `client/.../repository/otel/otel-merge.ts` | vitest |
-| [otel-realtime-backoff](otel-realtime-backoff.md) | hook `otel-receiver.js` (`nextRealtimeDelay`) | `node --test` |
+| [otel-realtime-backoff](otel-realtime-backoff.md) | hook `otel-receiver.js` (`nextRealtimeDelay`, realtime encoding ladder: `decideRealtimeAnswer` & co.) | `node --test` |
 | [otel-shared-routing](otel-shared-routing.md) | hook `otel-receiver.js` (`routeRecord`, pending spool, `validateRegisterPayload`, `forwardHeaders`, `forwardHealth`, `forwardBackoffMs`) | `node --test` |
 | [upload-job-queue](upload-job-queue.md) | hook `upload-queue.js` (`buildJobName`, `parseJobName`, `listJobs`, `isHeartbeatFresh`, `decideHandOff`, `isClaimStale`, `isJobStuck`, `classifyRunOutcome`, `backoffMs`), `upload-logs.js` (`isUnreachableError`); twin `otel-receiver.js` | `node --test` |
+| [hook-otel-blocked-chunks](hook-otel-blocked-chunks.md) | hook `otel-blocked.js` (`blockedBackoffMs`, `dueBlockedPaths`, `respreadBlocked`, `recordBlockedAttempt`, `splitMissing`, `diskGuardVictims`, summary / recommendation text); twin `otel-receiver.js` (`dueBlockedPaths`, `hasPendingChunks`); callers `send-logs-hook.js` | `node --test` |
 | [node-version-check](node-version-check.md) | hook `node-version-check.js` (`classifyNodeVersion`, `nodeWarningText`, `shouldShowNodeWarning`, `effectiveNodeVersion`); twin `artisyn-hooks-installer/src/node-version.ts` (not table-tested) | `node --test` |
 | [hook-user-state-bootstrap](hook-user-state-bootstrap.md) | hook `user-state-bootstrap.js` (`chooseOtelPort`, `binUpgradeDecision`), `user-otel-settings.js` (`decideSessionSettingsWrite`, `hasConnectionKey`); former installer twin `resolveSharedOtelPort` deleted in 4.0.0 | `node --test` |
 | [otel-status-reason](otel-status-reason.md) | hook `otel-status.js` (`resolveEffectiveOtel`, `deriveConfigWarnings`, `deriveState`, `deriveReason`, `shouldWriteStatus`) | `node --test` |
@@ -55,9 +57,11 @@ format where the two differ).
 | [repo-url-normalization](repo-url-normalization.md) | `server/src/logs/repo-url-normalizer.ts` | jest |
 | [ndjson-tolerance](ndjson-tolerance.md) | hook `ndjson-sanitize.js`, `server/src/logs/ndjson-parser.ts` | `node --test`, jest |
 | [upload-error-classify](upload-error-classify.md) | `server/src/logs/upload-error.ts` | jest |
+| [transcript-binary-stub](transcript-binary-stub.md) | `packages/binary-stub/src/binary-stub.ts` (`@loghub/binary-stub`: `stripBinaryPayloads`, `imageDimensions`, `readBinaryInfo`; server and client); twin hook `binary-stub.js` (+ `stripNdjsonBinary`) | jest, `node --test` |
 | [ingest-hash-skip](ingest-hash-skip.md) | `server/src/logs/ingest-skip.ts` (`decideIngestSkip`), `ingest-version.ts` (`INGEST_VERSION`); caller `LogsService.checkUnchanged` | jest |
+| [ingest-body-inflate](ingest-body-inflate.md) | `server/src/logs/body-encoding.ts` (`detectBodyEncoding`, `declaredInflatedSize`, `boundedInflateStream`, staged-name suffixes); callers `logs/gzip-sniff.middleware.ts` | jest |
 | [ingest-append](ingest-append.md) | `server/src/logs/ingest-append.ts` (`decideIngestAppend`); caller `LogsService.upsert` (append mode, `UpsertIngestMeta.appendStartLine`) | jest |
-| [hook-upload-skip](hook-upload-skip.md) | hook `upload-skip.js` (`decideUploadSkip`, `canResumePending`, `paramsSha256`), `append-upload.js` (`planAppend`, `stateAfterFull`, `chooseAppendEncoding`); callers `send-logs-hook.js`, `prompt-upload-hook.js`, `upload-logs.js` | `node --test` |
+| [hook-upload-skip](hook-upload-skip.md) | hook `upload-skip.js` (`decideUploadSkip`, `canResumePending`, `paramsSha256`), `append-upload.js` (`planAppend`, `stateAfterFull`, `chooseAppendEncoding`), `upload-logs.js` (`isLogHubError`, `encodingRetry`, encoding ladder, `server-encodings.json`; twins in `otel-receiver.js`); callers `send-logs-hook.js`, `prompt-upload-hook.js`, `upload-logs.js` | `node --test` |
 | [log-retention](log-retention.md) | `server/src/log-retention/log-retention-plan.ts` | jest |
 | [worker-count](worker-count.md) | `server/src/common/instance-count.ts` (`computeInstanceCount`, `parseWorkerOverride`) | jest |
 | [rebuild-load-governor](rebuild-load-governor.md) | `server/src/common/load-governor/rebuild-pace.ts` (`decideRebuildPace`), driven by `rebuild-governor.ts` | jest |

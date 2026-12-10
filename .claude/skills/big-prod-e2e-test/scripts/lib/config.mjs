@@ -124,6 +124,11 @@ export const GLOBAL_HARNESS_DIRS = Object.freeze([
 // The installer names each repo's marketplace `artisyn-<8 hex>`; `artisyn` is the legacy shared name.
 export const ALLOWED_PLUGIN_SOURCE_RE = /^log-hub-hooks@artisyn(-[0-9a-f]{8})?$/;
 export const BUILTIN_PLUGIN_SOURCE_RE = /@builtin$/;
+// claude.ai organization plugins (`<name>@synced`, marketplace kind `org_library`,
+// `auto_install`) follow the logged-in account into any CLAUDE_CONFIG_DIR, so the isolated config
+// cannot keep them out; they arrive in the background, so the first sessions may not list them.
+// Not a leak of the developer's user-level config: allowed, but named in the isolation detail.
+export const SYNCED_PLUGIN_SOURCE_RE = /@synced$/;
 
 export const SESSION_EXTRA_ARGS = Object.freeze(['--strict-mcp-config']);
 

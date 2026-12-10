@@ -56,10 +56,17 @@ same port, and one receiver serves them all.
 
 - **Whoever comes first starts it.** The first session that finds no receiver starts one from its
   own copy of the hook, and every other repository then uses that receiver until it stops after 10
-  idle minutes. The next session, in any repository, starts it again.
+  idle minutes (or a newer hook replaces it, below). The next session, in any repository, starts it
+  again.
 - **Deleting or moving a repository breaks nothing.** The running receiver has already loaded its
   code and keeps all of its state in `~/.artisyn/otel/`, not in the repository it was started from.
   Data for a repository that no longer exists is dropped with one log line; the others carry on.
+- **An older receiver is replaced (hook 4.1).** When a session starts, or you send a prompt, and
+  the running receiver is older than the hook, the hook stops it and starts its own copy, waiting
+  up to 90 seconds for it to answer. It tries at most once a minute per OS user and gives up on a
+  version pair after 3 failures; the session goes on with whatever receiver answers. A receiver of
+  the same or a newer version is never touched, and hooks before 4.1 never stop one. Installing or
+  upgrading the hook does the same.
 - **Older hooks keep working.** A hook before 2.30.0 still runs its own receiver per project on its
   own port, side by side with the shared one.
 - **It runs even with OTEL off (hook 3.0.0).** The receiver is also the background uploader of your
@@ -225,8 +232,9 @@ so Claude Code no longer waits for "Uploading logs…".
 | `~/.artisyn/otel/port.json` | the receiver's port, chosen once per OS user (`--otel-port <n>` changes it) |
 | `~/.artisyn/otel/token` | the shared secret of the handshake, readable only by you |
 | `~/.artisyn/otel/repos.json` | the repositories this user installed the hook in |
-| `~/.artisyn/otel/registry.json` | registered sessions, kept across receiver restarts for 24 hours |
+| `~/.artisyn/otel/registry.json` | registered sessions, kept across receiver restarts for 24 hours. Since hook 4.1 it holds no API key, only the path of each repository's `.artisyn/config/log-hub.local.json`, from which the receiver reads the key |
 | `~/.artisyn/otel/forward.json` | your own collector's settings, for proxy mode and the uninstall restore |
+| `~/.artisyn/otel/receiver-replace.json` | when a session last replaced an older receiver, and how often that failed (hook 4.1) |
 | `~/.artisyn/otel/receiver.log` | the receiver's log (each line is also mirrored into the repository's own log) |
 | `~/.artisyn/otel/bin/` | a copy of the receiver used by the proxy-mode user hook |
 | `~/.artisyn/upload/queue/` | upload jobs waiting for the background uploader (hook 3.0.0) |

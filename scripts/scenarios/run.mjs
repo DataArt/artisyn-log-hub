@@ -7,7 +7,7 @@
 //   3. build the stand (skipped when its input hash is current, or with --skip-build);
 //   4. for each selected mode: startStand → playwright -c playwright.scenarios.config.ts
 //      --project mode-<x> [--project corpus on the mode-A stand] (STAND_URL / STAND_MODE / STAND_SCHEMA / STAND_RUN_DIR /
-//      STAND_ADMIN_EMAIL / STAND_OIDC_* in env) → stopStand. Modes D (strict-managed) and E (cognito-oauth) run in one pass; their stand has
+//      STAND_STATIC_DIR / STAND_ADMIN_EMAIL / STAND_OIDC_* in env) → stopStand. Modes D (strict-managed) and E (cognito-oauth) run in one pass; their stand has
 //      already restarted once when Playwright starts.
 //      Mode B runs in two passes on two fresh stands, because login backoff counts per IP and
 //      every scenario comes from 127.0.0.1 (DD C2): `--grep-invert @backoff`, then `--grep @backoff`
@@ -357,6 +357,8 @@ function runPlaywright(pass, stand, env, { prefixOutput = false } = {}) {
         STAND_URL: stand.url,
         STAND_MODE: stand.mode,
         STAND_SCHEMA: stand.schema,
+        // The stand's own public/static (differs between the built stand and --dev).
+        STAND_STATIC_DIR: stand.staticDir,
         STAND_RUN_DIR: stand.runDir,
         // Modes D and E: the bootstrap admin (ADMIN_CONTACT_EMAIL of the stand); empty elsewhere.
         STAND_ADMIN_EMAIL: stand.adminEmail ?? '',

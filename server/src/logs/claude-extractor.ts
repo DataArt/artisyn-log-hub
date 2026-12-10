@@ -1,4 +1,5 @@
 import { shellOfTool } from '@loghub/bash-view';
+import { readBinaryInfo } from '@loghub/binary-stub';
 import type { FileCategory, ServiceTierTokens } from '../database/schema/index';
 import type { RawChangedPath } from './change-surface/change-surface.types';
 import type { SessionCallTokens } from './cost.sql';
@@ -240,6 +241,54 @@ function parseTs(v: unknown): number {
   return Date.parse(s);
 }
 
+/**
+ * One transcript request id's own call facts (`ClaudeStats.requestCalls`).
+ *
+ * - `callAt`: the earliest valid `timestamp` of the request id's assistant lines (epoch ms),
+ *   `null` when none parses.
+ * - `model`: the first non-empty `message.model` of those lines.
+ * - Token fields: the usage of the LAST line of the message (`message.id`, `uuid` fallback) the
+ *   request id's last line belongs to — the same rule as the session totals, since a streamed
+ *   response writes a partial `output_tokens` on its earlier lines. `null` when no line of the
+ *   request id carries a usage object. Fast fields are the input/output tokens when
+ *   `usage.speed === 'fast'`, else 0; `webSearchRequests` is
+ *   `usage.server_tool_use.web_search_requests`.
+ */
+export interface RequestCallFacts {
+  callAt: number | null;
+  model: string | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cacheReadTokens: number | null;
+  cacheWrite5mTokens: number | null;
+  cacheWrite1hTokens: number | null;
+  inputTokensFast: number | null;
+  outputTokensFast: number | null;
+  webSearchRequests: number | null;
+}
+
+/** Facts of one usage object, as stored per request id. */
+function usageCallFacts(
+  usage: AnyRecord,
+): Omit<RequestCallFacts, 'callAt' | 'model'> {
+  const { write5m, write1h } = splitCacheCreationTokens(usage);
+  const isFast = asString(usage['speed']) === 'fast';
+  const serverToolUse = asRecord(usage['server_tool_use']);
+  return {
+    inputTokens: asNumber(usage['input_tokens']),
+    outputTokens: asNumber(usage['output_tokens']),
+    cacheReadTokens: asNumber(usage['cache_read_input_tokens']),
+    cacheWrite5mTokens: write5m,
+    cacheWrite1hTokens: write1h,
+    inputTokensFast: isFast ? asNumber(usage['input_tokens']) : 0,
+    outputTokensFast: isFast ? asNumber(usage['output_tokens']) : 0,
+    webSearchRequests:
+      serverToolUse !== null
+        ? asNumber(serverToolUse['web_search_requests'])
+        : 0,
+  };
+}
+
 export interface ClaudeStats {
   model: string | null;
   inputTokens: number;
@@ -336,6 +385,13 @@ export interface ClaudeStats {
    * tree to mark the matching OTEL call as a transcript (non-utility) call.
    */
   requestIds: string[];
+  /**
+   * Per-call facts of every entry of `requestIds`, keyed by request id (migration 0110,
+   * `session_request_ids` call columns). Filled before the sidechain skip, so a sidechain line in
+   * a main log keeps its request id with its own data. Usage follows the same "last line of the
+   * message" rule as the totals; see {@link RequestCallFacts}.
+   */
+  requestCalls: Map<string, RequestCallFacts>;
   /**
    * Per-call token counts (`session_call_tokens.calls`), columnar: index `i` of every
    * array is one deduplicated usage entry (`lastUsageByMessageId`, keyed by `message.id`
@@ -951,6 +1007,14 @@ export function extractClaudeStats(
 
   // Distinct transcript request ids, sidechain lines included.
   const requestIds = new Set<string>();
+  // Per-request-id call facts (ClaudeStats.requestCalls). Usage is looked up after the walk from
+  // `lastUsageByMessageKeyAll` — like `lastUsageByMessageId`, but sidechain lines included —
+  // under the message key of the request id's last line.
+  const requestLines = new Map<
+    string,
+    { callAt: number | null; model: string | null; messageKey: string | null }
+  >();
+  const lastUsageByMessageKeyAll = new Map<string, AnyRecord>();
 
   for (const line of lines) {
     const rec = line as AnyRecord;
@@ -961,7 +1025,39 @@ export function extractClaudeStats(
 
     if (type === 'assistant') {
       const requestId = asString(rec['requestId']);
-      if (requestId !== null && requestId !== '') requestIds.add(requestId);
+      if (requestId !== null && requestId !== '') {
+        requestIds.add(requestId);
+        const lineUsage = message !== null ? asRecord(message['usage']) : null;
+        let messageKey: string | null = null;
+        if (lineUsage !== null) {
+          messageKey =
+            asString(message?.['id']) ??
+            asString(rec['uuid']) ??
+            `#line-${lastUsageByMessageKeyAll.size}`;
+          lastUsageByMessageKeyAll.set(messageKey, lineUsage);
+        }
+        const lineTs = parseTs(rec['timestamp']);
+        const lineModel = message !== null ? asString(message['model']) : null;
+        const entry = requestLines.get(requestId);
+        if (entry === undefined) {
+          requestLines.set(requestId, {
+            callAt: isNaN(lineTs) ? null : lineTs,
+            model: lineModel !== null && lineModel !== '' ? lineModel : null,
+            messageKey,
+          });
+        } else {
+          if (
+            !isNaN(lineTs) &&
+            (entry.callAt === null || lineTs < entry.callAt)
+          ) {
+            entry.callAt = lineTs;
+          }
+          if (entry.model === null && lineModel !== null && lineModel !== '') {
+            entry.model = lineModel;
+          }
+          if (messageKey !== null) entry.messageKey = messageKey;
+        }
+      }
 
       // isSidechain=true marks sub-agent proxy events embedded in the main session
       // log — skip them there to avoid double-counting. In a claude-subagent log,
@@ -1174,10 +1270,15 @@ export function extractClaudeStats(
               if (img === null || img['type'] !== 'image') continue;
               const source = asRecord(img['source']);
               if (source === null || source['type'] !== 'base64') continue;
-              const data = asString(source['data']);
-              if (data !== null) {
+              // Stub `bytes` first (a stripped payload), else the base64 length formula. A
+              // string `data` without stub fields is still counted as before (an empty one with
+              // 0 bytes), so bodies stored before stubbing derive exactly what they did.
+              const info = readBinaryInfo(source);
+              if (info !== null) {
                 imageCount += 1;
-                imageTotalBytes += Math.floor((data.length * 3) / 4);
+                imageTotalBytes += info.bytes;
+              } else if (asString(source['data']) !== null) {
+                imageCount += 1;
               }
             }
           }
@@ -1380,6 +1481,30 @@ export function extractClaudeStats(
     }
   }
 
+  const requestCalls = new Map<string, RequestCallFacts>();
+  for (const [requestId, entry] of requestLines) {
+    const usage =
+      entry.messageKey !== null
+        ? lastUsageByMessageKeyAll.get(entry.messageKey)
+        : undefined;
+    requestCalls.set(requestId, {
+      callAt: entry.callAt,
+      model: entry.model,
+      ...(usage !== undefined
+        ? usageCallFacts(usage)
+        : {
+            inputTokens: null,
+            outputTokens: null,
+            cacheReadTokens: null,
+            cacheWrite5mTokens: null,
+            cacheWrite1hTokens: null,
+            inputTokensFast: null,
+            outputTokensFast: null,
+            webSearchRequests: null,
+          }),
+    });
+  }
+
   return {
     model: model ?? sidechainModel,
     inputTokens,
@@ -1415,6 +1540,7 @@ export function extractClaudeStats(
     ],
     claudeVersion: maxVersion(versions),
     requestIds: [...requestIds],
+    requestCalls,
     callTokens,
     listFlags: isSubagentLog ? null : computeSessionListFlags(lines),
     workflows: isSubagentLog ? null : extractWorkflows(lines),

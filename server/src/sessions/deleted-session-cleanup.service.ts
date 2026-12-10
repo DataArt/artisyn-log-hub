@@ -25,7 +25,7 @@ export const DELETED_SESSION_CLEANUP_BATCH = 200;
 
 /**
  * The `deleted = true` sessions that still own a row in a DD-28 survivor table (or a `logs`
- * row). `turn_end_advisor_runs` is keyed by the session id string.
+ * row). `turn_end_advisor_runs` and `otel_failed_chunks` are keyed by the session id string.
  */
 const STILL_OWNS_SURVIVORS = sql`(
   EXISTS (SELECT 1 FROM logs x WHERE x.session_id = s.id)
@@ -40,6 +40,7 @@ const STILL_OWNS_SURVIVORS = sql`(
   OR EXISTS (SELECT 1 FROM session_attribution_runs x WHERE x.session_id = s.id)
   OR EXISTS (SELECT 1 FROM session_prompt_watermark x WHERE x.session_id = s.id)
   OR EXISTS (SELECT 1 FROM turn_end_advisor_runs x WHERE x.session_id = s.session_id)
+  OR EXISTS (SELECT 1 FROM otel_failed_chunks x WHERE x.session_id = s.session_id)
 )`;
 
 /**

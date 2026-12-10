@@ -6,7 +6,7 @@ tags:
   - repositories
   - ingest
   - hooks
-generated: { by: "human:denistsyplakov", at: "2026-10-14T00:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-11T12:00:00+04:00" }
 ---
 
 # Repository Identity
@@ -26,9 +26,13 @@ object `{ repo, branch, user, root, worktreeRoot }`, where `repo` is `git.remote
 |---|---|---|
 | Git repo with a remote | The remote URL (SSH or HTTPS) | absent |
 | Git repo without a remote | The repo root — a **local path** | absent |
-| Not a git repo (`git: null`) | — | The session's cwd, a **local path** (hook `2.21.0`+ only) |
+| Not a git repo (`git: null`) | — | The session's cwd, a **local path** (hooks `2.21.0`–`4.2.x` only; hook `4.3.0`+ sends nothing at all for a non-git launch) |
 
-Older hooks send no `cwd`, so a non-git folder from them gets no repository at all. See
+Hooks older than `2.21.0` send no `cwd`, so a non-git folder from them gets no repository at all.
+Hook `4.3.0`+ is a silent no-op when the session is launched outside any git checkout (and outside
+`ARTISYN_PROJECT_ROOT`) — no line, no upload — and anchors a session that `cd`s into a non-git
+folder at its launch repo, so it never sends `git: null` either. The server keeps the `cwd` path
+for older hooks; already stored non-git sessions stay as they are. See
 [hook-api-versioning.md](hook-api-versioning.md) § "Telemetry tail sweep and the top-level `cwd`
 field".
 

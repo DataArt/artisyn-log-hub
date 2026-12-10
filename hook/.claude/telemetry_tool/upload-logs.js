@@ -11,15 +11,18 @@
  *   alignSliceBoundary() — newline-/UTF-8-safe end offset for a slice of an NDJSON body.
  *   readGzipRatio() / writeGzipRatio() — remembered compression ratio (`<telemetryDir>/gzip-stat.json`)
  *                          used to predict slice sizes on the next run.
- *   isEncodingRejection() / resetGzipSupport() / isGzipUnsupported() — classifier, reset and
- *                          getter for the process-level "this server does not accept gzip" flag.
+ *   resetGzipSupport() / isGzipUnsupported() — reset and getter for the process-level "this
+ *                          server does not accept gzip" flag.
+ *   isLogHubError() / encodingRetry() — the "who answered" rule and the ladder-step decision
+ *                          (twins in `otel-receiver.js`); encodingLadder() / nextLadderEncoding() /
+ *                          sendOnLadder() — the zstd → gzip → plain ladder; `server-encodings.json`
+ *                          remembers each server's `X-LogHub-Accept-Encoding` and refused zstd.
  *   planCompressedSlices() — adaptive slice plan for a chunked upload: predicts an uncompressed
  *                          slice length from a ratio, compresses, shrinks on overshoot.
  *   planIdentitySlices() — fixed-size newline-aligned plan used by the uncompressed fallback.
  *   uploadFile()         — single-request upload (chunk-aware via an optional chunkMeta param,
  *                          encoding-aware via an optional bodyEncoding param). Never compresses.
- *   uploadFileMaybeCompressed() — single-request upload that decides the encoding itself and
- *                          retries plain once if the server rejects the gzipped body.
+ *   uploadFileMaybeCompressed() — single-request upload down the body's encoding ladder.
  *   uploadFileChunked()  — splits a body >CHUNK_SIZE_BYTES into sequential chunk uploads sized so
  *                          each *request* stays under CHUNK_SIZE_BYTES on the wire, with
  *                          resumability across process restarts via a `.claude-logs.pending` file.
@@ -37,7 +40,9 @@
  * capability of the process's peer* ("this server rejected a gzipped body"), not per-project or
  * per-session state, so sharing it across every project handled by one process is exactly right —
  * it stops the hook from re-paying a rejected round-trip for each subsequent file. It is set only
- * by `isEncodingRejection()` and cleared only by `resetGzipSupport()` (used by tests).
+ * by an encoding refusal of gzip (`applyEncodingRefusal()`) or a plain pass after an intermediary
+ * refused gzip (`ladderSuccessMemory()`), and cleared only by `resetGzipSupport()` (used by
+ * tests). It never stops a refused plain body from being resent gzipped.
  */
 const fs = require('fs');
 const os = require('os');
@@ -125,6 +130,8 @@ const GZIP_STAT_FILE = 'gzip-stat.json';
 const GZIP_MIN_WIRE_BUDGET = 128 * 1024;
 /** Max 413-driven re-plans per `uploadFileChunked()` call. */
 const GZIP_MAX_BUDGET_RETRIES = 2;
+/** Max ladder restarts (to a less compact encoding) per `uploadFileChunked()` call. */
+const ENCODING_MAX_RESTARTS = 2;
 
 /**
  * DD-13 (plan `2026-11-18-receiver-upload-queue`): how long one request may take to *connect*
@@ -236,19 +243,22 @@ function alignSliceBoundary(body, start, targetEnd) {
 }
 
 /**
- * Read the remembered compression ratio from `<telemetryDir>/gzip-stat.json`.
+ * Read the remembered compression ratio of one encoding from `<telemetryDir>/gzip-stat.json`:
+ * gzip's in the top-level `ratio` (the only key older hooks read), zstd's in `zstd.ratio`.
  *
  * Degrades silently in the same way as `acquireUploadLock()`'s lock read: a missing, unreadable,
  * malformed or out-of-clamp value is simply "no memory yet", never an upload failure.
  *
  * @param {string} telemetryDir caller-supplied — never a hardcoded path.
+ * @param {'gzip'|'zstd'} [encoding] default gzip
  * @returns {number} the remembered ratio, or `GZIP_DEFAULT_RATIO`.
  */
-function readGzipRatio(telemetryDir) {
+function readGzipRatio(telemetryDir, encoding) {
   try {
     const raw = fs.readFileSync(path.join(telemetryDir, GZIP_STAT_FILE), 'utf8');
     const parsed = JSON.parse(raw);
-    const ratio = parsed && typeof parsed.ratio === 'number' ? parsed.ratio : NaN;
+    const holder = encoding === 'zstd' ? parsed && parsed.zstd : parsed;
+    const ratio = holder && typeof holder.ratio === 'number' ? holder.ratio : NaN;
     if (Number.isFinite(ratio) && ratio >= GZIP_RATIO_MIN && ratio <= GZIP_RATIO_MAX) {
       return ratio;
     }
@@ -259,7 +269,8 @@ function readGzipRatio(telemetryDir) {
 }
 
 /**
- * Best-effort write of the observed compression ratio to `<telemetryDir>/gzip-stat.json`.
+ * Best-effort write of the observed compression ratio of one encoding to
+ * `<telemetryDir>/gzip-stat.json`, keeping the other encoding's entry.
  *
  * Purely an optimisation for the *next* run's first slice prediction, so a failure to persist it is
  * logged and shrugged off — never propagated to the upload.
@@ -268,18 +279,28 @@ function readGzipRatio(telemetryDir) {
  * @param {number} ratio ignored unless finite and within [GZIP_RATIO_MIN, GZIP_RATIO_MAX].
  * @param {string|null} [sessionId]
  * @param {string|null} [cwd]
+ * @param {'gzip'|'zstd'} [encoding] default gzip
  */
-function writeGzipRatio(telemetryDir, ratio, sessionId, cwd) {
+function writeGzipRatio(telemetryDir, ratio, sessionId, cwd, encoding) {
   if (!Number.isFinite(ratio) || ratio < GZIP_RATIO_MIN || ratio > GZIP_RATIO_MAX) return;
-  try {
-    fs.mkdirSync(telemetryDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(telemetryDir, GZIP_STAT_FILE),
-      JSON.stringify({ ratio, updatedAt: new Date().toISOString() }),
-      'utf8',
-    );
-  } catch (err) {
-    hookLog(HOOK_FILE, sessionId || null, 'warn', `failed to write ${GZIP_STAT_FILE}: ${err.message}`, cwd || null);
+  const prev = readJsonStateFile(telemetryDir, GZIP_STAT_FILE) || {};
+  const updatedAt = new Date().toISOString();
+  const next = {};
+  if (typeof prev.ratio === 'number') {
+    next.ratio = prev.ratio;
+    next.updatedAt = prev.updatedAt;
+  }
+  if (prev.zstd && typeof prev.zstd === 'object' && typeof prev.zstd.ratio === 'number') {
+    next.zstd = { ratio: prev.zstd.ratio, updatedAt: prev.zstd.updatedAt };
+  }
+  if (encoding === 'zstd') {
+    next.zstd = { ratio, updatedAt };
+  } else {
+    next.ratio = ratio;
+    next.updatedAt = updatedAt;
+  }
+  if (!writeJsonStateFileAtomic(telemetryDir, GZIP_STAT_FILE, next)) {
+    hookLog(HOOK_FILE, sessionId || null, 'warn', `failed to write ${GZIP_STAT_FILE}`, cwd || null);
   }
 }
 
@@ -305,6 +326,10 @@ const V2_VALIDATION_MESSAGES = [
   'Append is supported only for claude and claude-subagent logs',
   'Missing startLine query parameter',
   'startLine must be a non-negative integer',
+  // `server/src/logs/upload-metadata.ts` (each message continues with what was expected).
+  'Invalid type query parameter',
+  'Invalid sessionId query parameter',
+  'Invalid uploadId query parameter',
 ];
 
 /**
@@ -317,46 +342,604 @@ function isGzipUnsupported() {
 }
 
 /**
- * Decide whether a failed `uploadFile()` result means "this server cannot accept a gzipped body",
- * and latch the process-level flag when it does.
- *
- * Deliberately narrow: only a request we actually sent compressed can be an encoding rejection, and
- * only `415` (the unambiguous answer), a `400` that is *not* one of the controller's own
- * parameter-validation complaints, or a `403` whose body is not the server's JSON. `413` is
- * excluded on purpose — that means the body was too big, which compression helps with rather than
- * causes; `401`/`404`/`429` never match either.
- *
- * The `403` case is a web application firewall in front of the server (e.g. AWS WAF's managed
- * rules on an ALB): it inspects the raw body, and a gzipped body is binary, so a few percent of
- * them happen to match a signature and get the edge's HTML `403 Forbidden` page. The same data sent
- * plain passes. Log Hub's own `403` is always a JSON body, so a non-JSON `403` to a gzipped body is
- * the edge, never the server, and resending plain is safe.
- *
- * @param {{success?: boolean, statusCode?: number|null, snippet?: string, sentEncoding?: string|null}} result
- * @returns {boolean}
- */
-function isEncodingRejection(result) {
-  if (!result || result.sentEncoding !== 'gzip') return false;
-  const statusCode = result.statusCode;
-  const snippet = typeof result.snippet === 'string' ? result.snippet : '';
-  let rejected = false;
-  if (statusCode === 415) {
-    rejected = true;
-  } else if (statusCode === 400) {
-    rejected = !V2_VALIDATION_MESSAGES.some((m) => snippet.includes(m));
-  } else if (statusCode === 403) {
-    rejected = !snippet.trimStart().startsWith('{');
-  }
-  if (rejected) gzipUnsupported = true;
-  return rejected;
-}
-
-/**
  * Clear the process-level gzip-unsupported flag. Exists for tests, which share one process across
  * cases and would otherwise leak a latched rejection from one case into the next.
  */
 function resetGzipSupport() {
   gzipUnsupported = false;
+}
+
+// ---------------------------------------------------------------------------
+// "Who answered" rule and the encoding ladder (plan 2026-12-10-otel-loss-waf-heal, FR-1..FR-3,
+// FR-10; algorithm doc docs/knowledgebase/algorithms/hook-upload-skip.md rules 11-17).
+// `isLogHubError` / `encodingRetry` have a built-ins-only twin in `otel-receiver.js`; the same
+// rows run against both copies.
+// ---------------------------------------------------------------------------
+
+/** How many bytes of a non-2xx answer are kept for the "who answered" rule (the raw body). */
+const RAW_ERROR_BODY_CAP = 65536;
+
+/** The statuses an intermediary (WAF, proxy) answers an upload with that the ladder steps over. */
+const UPLOAD_STATUS_SET = Object.freeze([400, 401, 403, 415]);
+
+/** The encodings, most compact first; `identity` is a plain body. */
+const ENCODING_COMPACTNESS = Object.freeze({ zstd: 2, gzip: 1, identity: 0 });
+
+/** The zstd level the hook compresses with (PoC 2026-12-10-1654-zstd-vs-brotli). */
+const ZSTD_LEVEL = 3;
+
+/** How long an advertisement (`X-LogHub-Accept-Encoding`) is believed after it was seen. */
+const SERVER_ENCODINGS_TTL_MS = 24 * 3_600_000;
+
+/** How long a refused zstd stays off for a server. */
+const ZSTD_REFUSE_MS = 24 * 3_600_000;
+
+/** An unchanged advertisement is re-stamped (and the file rewritten) at most this often. */
+const SERVER_ENCODINGS_REFRESH_MS = 3_600_000;
+
+/** `<telemetryDir>/server-encodings.json`: what each server advertised, and refused zstd. */
+const SERVER_ENCODINGS_FILE = 'server-encodings.json';
+
+/** The response header a Log Hub server advertises its ingest encodings with. */
+const ACCEPT_ENCODING_HEADER = 'x-loghub-accept-encoding';
+
+/**
+ * Whether an answer came from Log Hub itself (rule 11): a non-2xx status whose body parses as JSON
+ * with a numeric `statusCode`. Anything else (a WAF's HTML page, a proxy's text error) is an
+ * intermediary. A body cut off by `RAW_ERROR_BODY_CAP` does not parse; it still counts as Log Hub
+ * when it starts with `{` and carries a numeric `"statusCode"` field — a cut-off body is never an
+ * intermediary on parse failure alone.
+ * @param {number} status
+ * @param {string} bodyText the raw answer body (capped)
+ * @returns {boolean}
+ */
+function isLogHubError(status, bodyText) {
+  if (typeof status !== 'number' || (status >= 200 && status < 300)) return false;
+  const text = typeof bodyText === 'string' ? bodyText.trim() : '';
+  if (!text.startsWith('{')) return false;
+  try {
+    const parsed = JSON.parse(text);
+    return !!parsed && typeof parsed === 'object' && typeof parsed.statusCode === 'number';
+  } catch {
+    return /"statusCode"\s*:\s*-?\d/.test(text);
+  }
+}
+
+/**
+ * The `message` of a Log Hub error body, or '' when it has none (or is an array of messages).
+ * @param {string} bodyText
+ * @returns {string}
+ */
+function logHubMessage(bodyText) {
+  try {
+    const parsed = JSON.parse(typeof bodyText === 'string' ? bodyText : '');
+    return parsed && typeof parsed.message === 'string' ? parsed.message : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Classify one refused answer to a body sent in `sentEncoding` (rule 12).
+ * @param {'zstd'|'gzip'|'identity'|null} sentEncoding
+ * @param {number|null} status
+ * @param {string} bodyText the raw answer body (capped)
+ * @param {ReadonlyArray<number>} statusSet the calling side's intermediary status set
+ * @returns {{ retry: 'next'|null, logHub: boolean, intermediary: boolean, encodingRefusal: boolean }}
+ *   `encodingRefusal`: a 415 to a compressed body, or Log Hub's `Malformed <enc> request body`.
+ */
+function classifyEncodingAnswer(sentEncoding, status, bodyText, statusSet) {
+  const enc = sentEncoding === 'gzip' || sentEncoding === 'zstd' ? sentEncoding : 'identity';
+  const logHub = isLogHubError(status, bodyText);
+  const out = { retry: null, logHub, intermediary: false, encodingRefusal: false };
+  if (typeof status !== 'number' || (status >= 200 && status < 300)) return out;
+  const set = Array.isArray(statusSet) ? statusSet : [];
+  if (status === 415 && enc !== 'identity') {
+    out.retry = 'next';
+    out.encodingRefusal = true;
+    out.intermediary = !logHub && set.includes(415);
+    return out;
+  }
+  if (logHub) {
+    if (status === 400 && enc !== 'identity' && logHubMessage(bodyText) === `Malformed ${enc} request body`) {
+      out.retry = 'next';
+      out.encodingRefusal = true;
+    }
+    return out;
+  }
+  if (set.includes(status)) {
+    out.retry = 'next';
+    out.intermediary = true;
+  }
+  return out;
+}
+
+/**
+ * Whether a refused body is resent in the next untried encoding of its ladder (rule 12).
+ * @param {'zstd'|'gzip'|'identity'|null} sentEncoding
+ * @param {number|null} status
+ * @param {string} bodyText the raw answer body (capped)
+ * @param {ReadonlyArray<number>} statusSet the calling side's intermediary status set
+ * @returns {'next'|null}
+ */
+function encodingRetry(sentEncoding, status, bodyText, statusSet) {
+  return classifyEncodingAnswer(sentEncoding, status, bodyText, statusSet).retry;
+}
+
+/**
+ * The encoding ladder of one body (rule 13). Loopback is plain only. Otherwise zstd first when the
+ * server advertised it, it is not refused and this Node has it; then gzip, then plain — unless gzip
+ * is latched off for the run, when plain comes before gzip (gzip stays the plain body's fallback).
+ * @param {{ loopback: boolean, gzipUnsupported: boolean, zstdAdvertised?: boolean,
+ *   zstdAvailable?: boolean, zstdRefused?: boolean }} input
+ * @returns {Array<'zstd'|'gzip'|'identity'>}
+ */
+function encodingLadder(input) {
+  if (input.loopback) return ['identity'];
+  const ladder = input.zstdAdvertised && input.zstdAvailable && !input.zstdRefused ? ['zstd'] : [];
+  if (input.gzipUnsupported) ladder.push('identity', 'gzip');
+  else ladder.push('gzip', 'identity');
+  return ladder;
+}
+
+/**
+ * The encoding to resend a refused body in (rule 14): the first ladder entry after `current` not yet
+ * tried for this body; a refused plain body falls back to gzip when the ladder has it and gzip was
+ * not tried. Null when nothing is left — the ladder is exhausted.
+ * @param {ReadonlyArray<string>} ladder
+ * @param {string} current
+ * @param {Iterable<string>} tried the encodings already sent for this body (incl. `current`)
+ * @returns {'zstd'|'gzip'|'identity'|null}
+ */
+function nextLadderEncoding(ladder, current, tried) {
+  const done = new Set(tried);
+  done.add(current);
+  const at = ladder.indexOf(current);
+  for (let i = at + 1; i < ladder.length && at >= 0; i++) {
+    if (!done.has(ladder[i])) return ladder[i];
+  }
+  if (current === 'identity' && ladder.includes('gzip') && !done.has('gzip')) return 'gzip';
+  return null;
+}
+
+/**
+ * How a chunked upload takes a ladder step (rule 15): to a less compact encoding it restarts the
+ * whole file (slices sized for the more compact one can exceed the budget); to a more compact one
+ * (plain → gzip) it resends the same slice.
+ * @param {string} from
+ * @param {string} to
+ * @returns {'restart'|'slice'}
+ */
+function chunkedEncodingStep(from, to) {
+  return (ENCODING_COMPACTNESS[to] || 0) < (ENCODING_COMPACTNESS[from] || 0) ? 'restart' : 'slice';
+}
+
+/**
+ * Whether an exhausted ladder means "blocked by an intermediary" (rule 16): every step was refused
+ * by an intermediary status or by an encoding refusal, and at least one by an intermediary.
+ * @param {Array<{ intermediary: boolean, encodingRefusal: boolean }>} steps
+ * @returns {boolean}
+ */
+function isBlockedLadder(steps) {
+  if (!Array.isArray(steps) || steps.length === 0) return false;
+  return steps.every((s) => s.intermediary || s.encodingRefusal) && steps.some((s) => s.intermediary);
+}
+
+/**
+ * What a success after an intermediary refusal teaches (rule 16): zstd refused by an intermediary
+ * then gzip passing → zstd off for this server for 24 h; gzip refused by an intermediary then plain
+ * passing → gzip latched off for the run.
+ * @param {Iterable<string>} intermediaryRefused encodings an intermediary refused for this body
+ * @param {string} successEncoding
+ * @returns {{ refuseZstd: boolean, latchGzip: boolean }}
+ */
+function ladderSuccessMemory(intermediaryRefused, successEncoding) {
+  const refused = new Set(intermediaryRefused);
+  return {
+    refuseZstd: successEncoding === 'gzip' && refused.has('zstd'),
+    latchGzip: successEncoding === 'identity' && refused.has('gzip'),
+  };
+}
+
+/**
+ * `X-LogHub-Accept-Encoding` parsed into a list of lowercase encodings; null when absent.
+ * @param {unknown} value
+ * @returns {string[]|null}
+ */
+function parseAcceptEncodingHeader(value) {
+  const raw = Array.isArray(value) ? value.join(',') : value;
+  if (typeof raw !== 'string') return null;
+  const list = raw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  return list.length > 0 ? list : null;
+}
+
+/**
+ * The next `server-encodings.json` entry of one server after an answer (rule 17). Only a Log Hub
+ * answer (2xx, or `isLogHubError`) updates it: a missing header there means an older server, gzip
+ * only. An intermediary answer returns `prev` unchanged. A live `zstdRefusedUntil` is kept.
+ * @param {{ encodings: string[], seenAt: number, zstdRefusedUntil?: number }|null} prev
+ * @param {{ ok: boolean, logHub: boolean, acceptEncoding: string|string[]|null|undefined }} answer
+ * @param {number} now epoch ms
+ * @returns {{ encodings: string[], seenAt: number, zstdRefusedUntil?: number }|null}
+ */
+function nextServerEncodingsEntry(prev, answer, now) {
+  if (!answer || !(answer.ok || answer.logHub)) return prev;
+  const encodings = parseAcceptEncodingHeader(answer.acceptEncoding) || ['gzip'];
+  const next = { encodings, seenAt: now };
+  if (prev && typeof prev.zstdRefusedUntil === 'number' && prev.zstdRefusedUntil > now) {
+    next.zstdRefusedUntil = prev.zstdRefusedUntil;
+  }
+  if (prev && sameServerEncodings(prev, next) && now - prev.seenAt < SERVER_ENCODINGS_REFRESH_MS) return prev;
+  return next;
+}
+
+/**
+ * @param {{ encodings: string[], zstdRefusedUntil?: number }} a
+ * @param {{ encodings: string[], zstdRefusedUntil?: number }} b
+ * @returns {boolean} same advertisement and same refusal
+ */
+function sameServerEncodings(a, b) {
+  return JSON.stringify(a.encodings) === JSON.stringify(b.encodings)
+    && (a.zstdRefusedUntil || 0) === (b.zstdRefusedUntil || 0);
+}
+
+/**
+ * The entry with zstd refused until `now + ZSTD_REFUSE_MS` (rule 17).
+ * @param {{ encodings: string[], seenAt: number, zstdRefusedUntil?: number }|null} prev
+ * @param {number} now
+ * @returns {{ encodings: string[], seenAt: number, zstdRefusedUntil: number }}
+ */
+function withZstdRefused(prev, now) {
+  const base = prev || { encodings: ['gzip'], seenAt: 0 };
+  return { encodings: base.encodings, seenAt: base.seenAt, zstdRefusedUntil: now + ZSTD_REFUSE_MS };
+}
+
+/**
+ * What an entry says now (rule 17): advertised only within `SERVER_ENCODINGS_TTL_MS` of being seen;
+ * while refused, the advertisement is ignored.
+ * @param {{ encodings: string[], seenAt: number, zstdRefusedUntil?: number }|null} entry
+ * @param {number} now
+ * @returns {{ zstdAdvertised: boolean, zstdRefused: boolean }}
+ */
+function serverEncodingsView(entry, now) {
+  if (!entry) return { zstdAdvertised: false, zstdRefused: false };
+  const fresh = typeof entry.seenAt === 'number' && now - entry.seenAt < SERVER_ENCODINGS_TTL_MS && now >= entry.seenAt;
+  const zstdRefused = typeof entry.zstdRefusedUntil === 'number' && entry.zstdRefusedUntil > now;
+  return { zstdAdvertised: fresh && Array.isArray(entry.encodings) && entry.encodings.includes('zstd'), zstdRefused };
+}
+
+/**
+ * Whether a zstd frame declares its content size (`Frame_Content_Size`), which the server needs for
+ * its synchronous 413. True when the frame header descriptor has the FCS flag, or Single_Segment
+ * (then a 1-byte size is present).
+ * @param {Buffer} buf
+ * @returns {boolean}
+ */
+function hasZstdFrameContentSize(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 5) return false;
+  if (buf[0] !== 0x28 || buf[1] !== 0xb5 || buf[2] !== 0x2f || buf[3] !== 0xfd) return false;
+  return (buf[4] >> 6) !== 0 || (buf[4] & 0x20) !== 0;
+}
+
+/**
+ * zstd-compress one-shot with the pledged source size. Null when this Node has no zstd or the frame
+ * does not declare its size — that body is then sent gzip.
+ * @param {Buffer} buf
+ * @returns {Buffer|null}
+ */
+function zstdCompressWithSize(buf) {
+  if (typeof zlib.zstdCompressSync !== 'function') return null;
+  try {
+    const c = zlib.constants;
+    const params = {};
+    if (typeof c.ZSTD_c_compressionLevel === 'number') params[c.ZSTD_c_compressionLevel] = ZSTD_LEVEL;
+    if (typeof c.ZSTD_c_contentSizeFlag === 'number') params[c.ZSTD_c_contentSizeFlag] = 1;
+    const out = zlib.zstdCompressSync(buf, { params, pledgedSrcSize: buf.length });
+    return hasZstdFrameContentSize(out) ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+let zstdAvailableCache = null;
+
+/**
+ * Whether this Node can send zstd the server can size (probed once per process).
+ * @returns {boolean}
+ */
+function isZstdAvailable() {
+  if (zstdAvailableCache === null) {
+    zstdAvailableCache = zstdCompressWithSize(Buffer.from('{"probe":true}\n', 'utf8')) !== null;
+  }
+  return zstdAvailableCache;
+}
+
+/**
+ * `buf` in `encoding`. A zstd body the server could not size comes back gzip.
+ * @param {'zstd'|'gzip'|'identity'} encoding
+ * @param {Buffer} buf
+ * @returns {{ body: Buffer, encoding: 'zstd'|'gzip'|'identity' }}
+ */
+function encodeBody(encoding, buf) {
+  if (encoding === 'zstd') {
+    const z = zstdCompressWithSize(buf);
+    if (z) return { body: z, encoding: 'zstd' };
+    return { body: zlib.gzipSync(buf), encoding: 'gzip' };
+  }
+  if (encoding === 'gzip') return { body: zlib.gzipSync(buf), encoding: 'gzip' };
+  return { body: buf, encoding: 'identity' };
+}
+
+/** @param {string} enc @returns {string} the encoding as log lines name it (`identity` → `plain`) */
+function encodingName(enc) {
+  return enc === 'identity' ? 'plain' : enc;
+}
+
+/** @param {string} serverUrl @returns {string} the per-server key of the state files */
+function serverStateKey(serverUrl) {
+  return String(serverUrl || '').trim().replace(/\/+$/, '');
+}
+
+/**
+ * Read a JSON state file under `telemetryDir`; null when missing, unreadable or not a JSON object.
+ * Shared by `append-off.json`, `server-encodings.json` and `gzip-stat.json`.
+ * @param {string} telemetryDir
+ * @param {string} fileName
+ * @returns {Record<string, any>|null}
+ */
+function readJsonStateFile(telemetryDir, fileName) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(telemetryDir, fileName), 'utf8'));
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+  } catch {
+    // missing or malformed — the caller's default applies
+  }
+  return null;
+}
+
+/**
+ * Write a JSON state file under `telemetryDir` with temp file + rename. Never throws.
+ * @param {string} telemetryDir
+ * @param {string} fileName
+ * @param {unknown} value
+ * @returns {boolean} true when the file was written
+ */
+function writeJsonStateFileAtomic(telemetryDir, fileName, value) {
+  const filePath = path.join(telemetryDir, fileName);
+  const tmpPath = `${filePath}.${process.pid}.tmp`;
+  try {
+    fs.mkdirSync(telemetryDir, { recursive: true });
+    fs.writeFileSync(tmpPath, JSON.stringify(value), 'utf8');
+    fs.renameSync(tmpPath, filePath);
+    return true;
+  } catch {
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+      // never existed, or already gone
+    }
+    return false;
+  }
+}
+
+/** In-process copy of the entries, for callers that pass no `telemetryDir`. */
+const serverEncodingsMemory = new Map();
+
+/**
+ * @param {unknown} e
+ * @returns {{ encodings: string[], seenAt: number, zstdRefusedUntil?: number }|null}
+ */
+function normalizeServerEncodingsEntry(e) {
+  if (!e || typeof e !== 'object' || !Array.isArray(e.encodings) || typeof e.seenAt !== 'number') return null;
+  const out = { encodings: e.encodings.filter((x) => typeof x === 'string'), seenAt: e.seenAt };
+  if (typeof e.zstdRefusedUntil === 'number' && Number.isFinite(e.zstdRefusedUntil)) out.zstdRefusedUntil = e.zstdRefusedUntil;
+  return out;
+}
+
+/**
+ * The stored entry of one server (file when `telemetryDir` is given, else process memory).
+ * @param {string|null|undefined} telemetryDir
+ * @param {string} serverUrl
+ * @returns {{ encodings: string[], seenAt: number, zstdRefusedUntil?: number }|null}
+ */
+function loadServerEncodings(telemetryDir, serverUrl) {
+  const key = serverStateKey(serverUrl);
+  const mem = serverEncodingsMemory.get(key) || null;
+  if (!telemetryDir) return mem;
+  const file = readJsonStateFile(telemetryDir, SERVER_ENCODINGS_FILE);
+  const fromFile = file && file.v === 1 && file.servers && typeof file.servers === 'object'
+    ? normalizeServerEncodingsEntry(file.servers[key])
+    : null;
+  if (mem && (!fromFile || mem.seenAt > fromFile.seenAt || (mem.zstdRefusedUntil || 0) > (fromFile.zstdRefusedUntil || 0))) return mem;
+  return fromFile;
+}
+
+/**
+ * Store one server's entry when it changed; the file is rewritten atomically, expired entries of
+ * other servers dropped.
+ * @param {string|null|undefined} telemetryDir
+ * @param {string} serverUrl
+ * @param {{ encodings: string[], seenAt: number, zstdRefusedUntil?: number }|null} prev
+ * @param {{ encodings: string[], seenAt: number, zstdRefusedUntil?: number }|null} next
+ * @param {number} now
+ */
+function storeServerEncodings(telemetryDir, serverUrl, prev, next, now) {
+  if (!next || next === prev) return;
+  const key = serverStateKey(serverUrl);
+  serverEncodingsMemory.set(key, next);
+  if (!telemetryDir) return;
+  const file = readJsonStateFile(telemetryDir, SERVER_ENCODINGS_FILE);
+  const servers = {};
+  if (file && file.v === 1 && file.servers && typeof file.servers === 'object') {
+    for (const [k, v] of Object.entries(file.servers)) {
+      const e = normalizeServerEncodingsEntry(v);
+      if (!e) continue;
+      const live = now - e.seenAt < SERVER_ENCODINGS_TTL_MS || (e.zstdRefusedUntil || 0) > now;
+      if (live) servers[k] = e;
+    }
+  }
+  servers[key] = next;
+  writeJsonStateFileAtomic(telemetryDir, SERVER_ENCODINGS_FILE, { v: 1, servers });
+}
+
+/**
+ * Update the server's entry from one `uploadFile()` result (rule 17); intermediary answers and
+ * network errors leave it as it is.
+ * @param {string} serverUrl
+ * @param {string|null|undefined} telemetryDir
+ * @param {{ success?: boolean, logHubError?: boolean, acceptEncoding?: string|null }} result
+ * @param {number} now
+ */
+function observeUploadAnswer(serverUrl, telemetryDir, result, now) {
+  if (!result) return;
+  const prev = loadServerEncodings(telemetryDir, serverUrl);
+  const next = nextServerEncodingsEntry(prev, {
+    ok: result.success === true,
+    logHub: result.logHubError === true,
+    acceptEncoding: result.acceptEncoding,
+  }, now);
+  storeServerEncodings(telemetryDir, serverUrl, prev, next, now);
+}
+
+/**
+ * Remember that `serverUrl` refused zstd, for `ZSTD_REFUSE_MS`.
+ * @param {string} serverUrl
+ * @param {string|null|undefined} telemetryDir
+ * @param {number} now
+ */
+function refuseZstdFor(serverUrl, telemetryDir, now) {
+  const prev = loadServerEncodings(telemetryDir, serverUrl);
+  storeServerEncodings(telemetryDir, serverUrl, prev, withZstdRefused(prev, now), now);
+}
+
+/**
+ * The encoding ladder of a body sent to `serverUrl` now.
+ * @param {string} serverUrl
+ * @param {string|null|undefined} telemetryDir
+ * @param {number} [now]
+ * @returns {Array<'zstd'|'gzip'|'identity'>}
+ */
+function uploadEncodingLadder(serverUrl, telemetryDir, now) {
+  const view = serverEncodingsView(loadServerEncodings(telemetryDir, serverUrl), now === undefined ? Date.now() : now);
+  return encodingLadder({
+    loopback: isLoopbackServerUrl(serverUrl),
+    gzipUnsupported,
+    zstdAdvertised: view.zstdAdvertised,
+    zstdAvailable: isZstdAvailable(),
+    zstdRefused: view.zstdRefused,
+  });
+}
+
+/**
+ * The side effects of one refused answer: an encoding refusal of gzip latches gzip off for the run
+ * (the 3.7.1 plain resend), of zstd turns zstd off for the server for 24 h.
+ * @param {string} serverUrl
+ * @param {string|null|undefined} telemetryDir
+ * @param {string} sentEncoding
+ * @param {{ encodingRefusal: boolean }} cls
+ * @param {number} now
+ */
+function applyEncodingRefusal(serverUrl, telemetryDir, sentEncoding, cls, now) {
+  const effects = refusalEffects(sentEncoding, cls);
+  if (effects.latchGzip) gzipUnsupported = true;
+  if (effects.refuseZstd) refuseZstdFor(serverUrl, telemetryDir, now);
+}
+
+/**
+ * What one refused answer teaches at once (rule 16): an encoding refusal (415, `Malformed <enc>`)
+ * of gzip latches gzip off for the run; of zstd, refuses zstd for the server for 24 h. An
+ * intermediary answer alone teaches nothing here (see `ladderSuccessMemory`).
+ * @param {string|null} sentEncoding
+ * @param {{ encodingRefusal: boolean }} cls
+ * @returns {{ latchGzip: boolean, refuseZstd: boolean }}
+ */
+function refusalEffects(sentEncoding, cls) {
+  const refusal = !!(cls && cls.encodingRefusal);
+  return { latchGzip: refusal && sentEncoding === 'gzip', refuseZstd: refusal && sentEncoding === 'zstd' };
+}
+
+/**
+ * Whether a stored chunked plan may be resumed under this body's ladder: every slice encoding must
+ * still be in it (a zstd plan after zstd was refused restarts under a new uploadId).
+ * @param {Array<{ enc: string }>} slices
+ * @param {ReadonlyArray<string>} ladder
+ * @returns {boolean}
+ */
+function slicesFitLadder(slices, ladder) {
+  return Array.isArray(slices) && slices.every((sl) => ladder.includes(sl.enc));
+}
+
+/**
+ * The side effects of a success after intermediary refusals (`ladderSuccessMemory`).
+ * @param {string} serverUrl
+ * @param {string|null|undefined} telemetryDir
+ * @param {Set<string>} intermediaryRefused
+ * @param {string} successEncoding
+ * @param {number} now
+ */
+function applyLadderSuccess(serverUrl, telemetryDir, intermediaryRefused, successEncoding, now) {
+  if (intermediaryRefused.size === 0) return;
+  const memory = ladderSuccessMemory(intermediaryRefused, successEncoding);
+  if (memory.refuseZstd) refuseZstdFor(serverUrl, telemetryDir, now);
+  if (memory.latchGzip) gzipUnsupported = true;
+}
+
+/**
+ * Send one body (a single upload or an append delta) down its encoding ladder (Architecture
+ * decisions "Upload paths"): the first encoding, then — after an answer `encodingRetry` says
+ * `'next'` to — the same body once in each next untried encoding.
+ * @param {{ serverUrl: string, telemetryDir?: string|null, body: Buffer, label: string,
+ *   hookSessionId: string|null, cwd: string|null,
+ *   send: (wire: Buffer, encoding: 'zstd'|'gzip'|'identity') => Promise<object> }} ctx
+ * @returns {Promise<{ result: any, encoding: 'zstd'|'gzip'|'identity', requests: number,
+ *   wireBytes: number, steps: number, blockedByIntermediary: boolean }>}
+ */
+async function sendOnLadder(ctx) {
+  const ladder = uploadEncodingLadder(ctx.serverUrl, ctx.telemetryDir);
+  const tried = new Set();
+  const steps = [];
+  const intermediaryRefused = new Set();
+  let current = ladder[0];
+  let requests = 0;
+  let wireBytes = 0;
+  for (;;) {
+    const encoded = encodeBody(current, ctx.body);
+    current = encoded.encoding;
+    tried.add(current);
+    const result = await ctx.send(encoded.body, current);
+    requests++;
+    wireBytes += encoded.body.length;
+    const now = Date.now();
+    observeUploadAnswer(ctx.serverUrl, ctx.telemetryDir, result, now);
+    if (result.success) {
+      applyLadderSuccess(ctx.serverUrl, ctx.telemetryDir, intermediaryRefused, current, now);
+      return { result, encoding: current, requests, wireBytes, steps: steps.length, blockedByIntermediary: false };
+    }
+    const cls = classifyEncodingAnswer(current, result.statusCode, result.errorBody || '', UPLOAD_STATUS_SET);
+    applyEncodingRefusal(ctx.serverUrl, ctx.telemetryDir, current, cls, now);
+    if (cls.retry !== 'next') {
+      return { result, encoding: current, requests, wireBytes, steps: steps.length, blockedByIntermediary: false };
+    }
+    steps.push(cls);
+    if (cls.intermediary) intermediaryRefused.add(current);
+    const next = nextLadderEncoding(ladder, current, tried);
+    if (!next) {
+      const blocked = isBlockedLadder(steps);
+      hookLog(
+        HOOK_FILE, ctx.hookSessionId, 'warn',
+        `${ctx.label}: refused in every encoding (${[...tried].map(encodingName).join(', ')})${blocked ? ' — blocked by an intermediary' : ''}`,
+        ctx.cwd,
+      );
+      return { result, encoding: current, requests, wireBytes, steps: steps.length, blockedByIntermediary: blocked };
+    }
+    hookLog(
+      HOOK_FILE, ctx.hookSessionId, 'warn',
+      `${ctx.label}: HTTP ${result.statusCode} to a ${encodingName(current)} body from ${cls.intermediary ? 'an intermediary' : 'Log Hub'}`
+      + ` — resending ${encodingName(next)}`,
+      ctx.cwd,
+    );
+    current = next;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -392,12 +975,15 @@ function clampGzipRatio(ratio) {
  *   fall back to `GZIP_DEFAULT_RATIO`.
  * @param {number} wireBudget max bytes any single request may put on the wire (normally
  *   `CHUNK_SIZE_BYTES`; lowered by the caller after a 413).
- * @returns {{slices: Array<{s: number, e: number, enc: 'gzip'|'identity'}>, ratio: number}} the
- *   plan, plus the last accepted gzip slice's *observed* ratio (clamped) for the caller to
+ * @param {'gzip'|'zstd'} [encoding] the encoding the plan is made for (default gzip). A zstd slice
+ *   whose frame could not declare its size is planned gzip.
+ * @returns {{slices: Array<{s: number, e: number, enc: 'gzip'|'zstd'|'identity'}>, ratio: number}} the
+ *   plan, plus the last accepted compressed slice's *observed* ratio (clamped) for the caller to
  *   remember. Slices tile `body` exactly: `slices[0].s === 0`, `slices[i].e === slices[i+1].s`,
  *   and the last `e === body.length`.
  */
-function planCompressedSlices(body, startRatio, wireBudget) {
+function planCompressedSlices(body, startRatio, wireBudget, encoding) {
+  const planEncoding = encoding === 'zstd' ? 'zstd' : 'gzip';
   const budget = Number.isFinite(wireBudget) && wireBudget >= 1
     ? Math.floor(wireBudget)
     : CHUNK_SIZE_BYTES;
@@ -425,9 +1011,10 @@ function planCompressedSlices(body, startRatio, wireBudget) {
     // One initial attempt plus at most GZIP_MAX_RECOMPRESS shrink retries.
     for (let attempt = 0; attempt <= GZIP_MAX_RECOMPRESS; attempt++) {
       const e = alignSliceBoundary(body, s, s + target);
-      const compressedLength = zlib.gzipSync(body.subarray(s, e)).length;
+      const encoded = encodeBody(planEncoding, body.subarray(s, e));
+      const compressedLength = encoded.body.length;
       if (compressedLength <= budget) {
-        slices.push({ s, e, enc: 'gzip' });
+        slices.push({ s, e, enc: encoded.encoding });
         observedRatio = (e - s) / compressedLength;
         // Far under budget means the ratio was under-predicted: grow the next prediction.
         if (compressedLength < budget * GZIP_REGROW_FRACTION) {
@@ -497,8 +1084,8 @@ function planIdentitySlices(body, sliceSize) {
  * @param {{uploadId: string, chunkIndex: number, totalChunks: number, totalSize?: number}|null} [chunkMeta] -
  *   when present, the request is a chunked-upload chunk: appends `uploadId`/`chunkIndex`/`totalChunks`
  *   query params (and `totalSize` when present on the meta object — only chunk 0 sets it).
- * @param {'gzip'|null} [bodyEncoding] - when `'gzip'`, `body` is *already* a gzipped buffer and the
- *   request declares `Content-Encoding: gzip`. This function never compresses anything itself;
+ * @param {'gzip'|'zstd'|null} [bodyEncoding] - when `'gzip'` / `'zstd'`, `body` is *already* a
+ *   compressed buffer and the request declares that `Content-Encoding`. This function never compresses anything itself;
  *   `Content-Length` is always `Buffer.byteLength(body)` of the buffer it was handed, so an
  *   already-compressed body is described correctly with no other change.
  * @param {{snapshotId?: string, snapshotFull?: boolean, okfSnapshotId?: string, okfSnapshotFull?: boolean}|null} [snapshotQuery] - DD-7/DD-8 of the
@@ -522,8 +1109,12 @@ function planIdentitySlices(body, sliceSize) {
  *   `/api/v2/logs` route. A pre-append server answers the append route with 404.
  * @returns {Promise<{ success: boolean, reason: string|null, warnings?: string[], complete?: boolean,
  *   unknownSnapshotId?: string, unknownOkfSnapshotId?: string, statusCode?: number|null, snippet?: string,
- *   sentEncoding?: 'gzip'|null, unreachable?: boolean, errorCode?: string,
+ *   sentEncoding?: 'gzip'|'zstd'|null, unreachable?: boolean, errorCode?: string,
+ *   errorBody?: string, logHubError?: boolean, acceptEncoding?: string|null,
  *   failedUploads?: Array<{sessionId: string, type: string}>, sessionDeleted?: true }>}
+ *   `errorBody` is the raw non-2xx body (capped at `RAW_ERROR_BODY_CAP`), `logHubError` is
+ *   `isLogHubError()` of it, and `acceptEncoding` the `X-LogHub-Accept-Encoding` header of any
+ *   answer (null when absent).
  *   `failedUploads` / `sessionDeleted` (DD-25) come from a 201 body, parsed fail-open.
  *   `unreachable: true` (with `statusCode: null` and the `errorCode`) marks a DD-13 "server cannot
  *   be reached" error — see `isUnreachableError()`; it also covers the `UPLOAD_CONNECT_TIMEOUT_MS`
@@ -534,7 +1125,7 @@ function planIdentitySlices(body, sliceSize) {
  *   `snapshotQuery` this request sent; `unknownOkfSnapshotId` is the same answer for its OKF id.
  */
 function uploadFile(serverUrl, apiKey, namespace, sessionId, body, timeoutMs, hookSessionId, cwd, parentSessionId, workflowRunId, chunkMeta, bodyEncoding, snapshotQuery, agentMeta, contentSha256, appendStartLine) {
-  const sentEncoding = bodyEncoding === 'gzip' ? 'gzip' : null;
+  const sentEncoding = bodyEncoding === 'gzip' || bodyEncoding === 'zstd' ? bodyEncoding : null;
   const declaredSha256 = contentSha256 === undefined && !chunkMeta && sentEncoding === null
     ? bodyContentSha256(body)
     : contentSha256;
@@ -618,8 +1209,8 @@ function uploadFile(serverUrl, apiKey, namespace, sessionId, body, timeoutMs, ho
         'Content-Length': bodyBytes,
       },
     };
-    if (sentEncoding === 'gzip') {
-      options.headers['Content-Encoding'] = 'gzip';
+    if (sentEncoding) {
+      options.headers['Content-Encoding'] = sentEncoding;
     }
 
     // DD-13 connect timer: started with the request, cleared once the socket is connected (`connect`
@@ -635,6 +1226,10 @@ function uploadFile(serverUrl, apiKey, namespace, sessionId, body, timeoutMs, ho
 
     const req = transport.request(options, (res) => {
       clearConnectTimer();
+      // FR-10: the server's advertised ingest encodings, on every answer (null from an older
+      // server or an intermediary that answered itself).
+      const acceptHeader = res.headers ? res.headers[ACCEPT_ENCODING_HEADER] : undefined;
+      const acceptEncoding = typeof acceptHeader === 'string' ? acceptHeader : null;
       if (res.statusCode === 201) {
         // Buffer the response body (up to UPLOAD_RESPONSE_READ_CAP) so we can pick up any
         // `{ warnings, complete, failedUploads, sessionDeleted, … }` the server returned.
@@ -669,7 +1264,7 @@ function uploadFile(serverUrl, apiKey, namespace, sessionId, body, timeoutMs, ho
             // fail-open: no/invalid JSON body — treat as no warnings
             warnings = [];
           }
-          const result = { success: true, reason: null, warnings };
+          const result = { success: true, reason: null, warnings, sentEncoding, acceptEncoding };
           if (complete !== undefined) result.complete = complete;
           if (unknownSnapshotId !== undefined) result.unknownSnapshotId = unknownSnapshotId;
           if (unknownOkfSnapshotId !== undefined) result.unknownOkfSnapshotId = unknownOkfSnapshotId;
@@ -684,16 +1279,19 @@ function uploadFile(serverUrl, apiKey, namespace, sessionId, body, timeoutMs, ho
       // rejection reason (e.g. a body-parser "entity too large" message,
       // or a validation error) shows up in the hook log instead of just a
       // bare status code.
+      // The raw body (capped at RAW_ERROR_BODY_CAP) feeds the "who answered" rule; the 500-char
+      // whitespace-collapsed snippet is for logging only.
       const chunks = [];
       let received = 0;
       res.on('data', (chunk) => {
-        if (received < 2000) {
+        if (received < RAW_ERROR_BODY_CAP) {
           chunks.push(chunk);
           received += chunk.length;
         }
       });
       res.on('end', () => {
-        const snippet = Buffer.concat(chunks).toString('utf8').replace(/\s+/g, ' ').trim().slice(0, 500);
+        const errorBody = Buffer.concat(chunks).subarray(0, RAW_ERROR_BODY_CAP).toString('utf8');
+        const snippet = errorBody.replace(/\s+/g, ' ').trim().slice(0, 500);
         let hint = '';
         if (res.statusCode === 413) {
           hint = ' — payload exceeds the server\'s request body limit; this session file is too large to upload in one request';
@@ -712,6 +1310,9 @@ function uploadFile(serverUrl, apiKey, namespace, sessionId, body, timeoutMs, ho
           reason: `HTTP ${res.statusCode}${hint}`,
           statusCode: res.statusCode,
           snippet,
+          errorBody,
+          logHubError: isLogHubError(res.statusCode, errorBody),
+          acceptEncoding,
           sentEncoding,
         });
       });
@@ -816,6 +1417,10 @@ function isNonNegativeInt(value) {
  * same-size rewrite never continues an upload with the old bytes. An entry written by an older hook
  * has none and is never resumed (one restarted upload); older hooks ignore the extra field.
  *
+ * A slice may be `enc: 'zstd'`. A record with any zstd slice stores its hash as `sha256z` instead
+ * of `sha256` (read back into `sha256` here), so an older hook — which knows no zstd and never
+ * resumes a record without `sha256` — restarts it instead of resending zstd slices as plain.
+ *
  * @param {string} pendingPath
  * @returns {Map<string, {uploadId: string, totalSize: number, totalChunks: number,
  *   nextChunkIndex: number, slices: Array<{s: number, e: number, enc: 'gzip'|'identity'}>}>}
@@ -849,16 +1454,28 @@ function readPendingUploads(pendingPath) {
     }
     if (!contiguous) continue;
 
+    const normalized = slices.map((sl) => ({ s: sl.s, e: sl.e, enc: normalizeSliceEncoding(sl.enc) }));
+    // A record with a zstd slice stores its hash as `sha256z`, so an older hook (which knows no
+    // zstd and resumes only a record with `sha256`) restarts it instead of resending zstd as plain.
+    const hash = normalized.some((sl) => sl.enc === 'zstd') ? entry.sha256z : sha256;
     map.set(key, {
       uploadId,
       totalSize,
       totalChunks,
       nextChunkIndex,
-      slices: slices.map((sl) => ({ s: sl.s, e: sl.e, enc: sl.enc === 'gzip' ? 'gzip' : 'identity' })),
-      ...(typeof sha256 === 'string' && sha256 ? { sha256 } : {}),
+      slices: normalized,
+      ...(typeof hash === 'string' && hash ? { sha256: hash } : {}),
     });
   }
   return map;
+}
+
+/**
+ * @param {unknown} enc
+ * @returns {'gzip'|'zstd'|'identity'}
+ */
+function normalizeSliceEncoding(enc) {
+  return enc === 'gzip' || enc === 'zstd' ? enc : 'identity';
 }
 
 /**
@@ -876,17 +1493,19 @@ function writePendingUploads(telemetryDir, pendingPath, map, sessionId, cwd) {
     fs.mkdirSync(telemetryDir, { recursive: true });
     const entries = {};
     for (const [key, rec] of map) {
+      const slices = (Array.isArray(rec.slices) ? rec.slices : []).map((sl) => ({
+        s: sl.s,
+        e: sl.e,
+        enc: normalizeSliceEncoding(sl.enc),
+      }));
+      const hashKey = slices.some((sl) => sl.enc === 'zstd') ? 'sha256z' : 'sha256';
       entries[key] = {
         uploadId: rec.uploadId,
         totalSize: rec.totalSize,
         totalChunks: rec.totalChunks,
         nextChunkIndex: rec.nextChunkIndex,
-        ...(typeof rec.sha256 === 'string' && rec.sha256 ? { sha256: rec.sha256 } : {}),
-        slices: (Array.isArray(rec.slices) ? rec.slices : []).map((sl) => ({
-          s: sl.s,
-          e: sl.e,
-          enc: sl.enc === 'gzip' ? 'gzip' : 'identity',
-        })),
+        ...(typeof rec.sha256 === 'string' && rec.sha256 ? { [hashKey]: rec.sha256 } : {}),
+        slices,
       };
     }
     fs.writeFileSync(pendingPath, `${JSON.stringify({ version: 2, entries }, null, 2)}\n`, 'utf8');
@@ -918,8 +1537,11 @@ function writePendingUploads(telemetryDir, pendingPath, map, sessionId, cwd) {
  * chunk's `warnings` are surfaced, and any chunk failure (other than the three in-call restarts
  * below) marks the whole upload failed. On a failed chunk the branches are tried in this order:
  * (1) the legacy stale-`uploadId` restart, (2) a `413` budget re-plan (halve the wire budget and
- * restart, up to `GZIP_MAX_BUDGET_RETRIES` times), (3) an encoding rejection (re-plan uncompressed
- * and restart, once).
+ * restart, up to `GZIP_MAX_BUDGET_RETRIES` times), (3) a ladder step after an encoding refusal or
+ * an intermediary block (`encodingRetry` → `'next'`): to a less compact encoding the whole file is
+ * re-planned for it and restarted under a new uploadId (up to `ENCODING_MAX_RESTARTS` times); a
+ * refused plain slice is resent gzipped under the same chunkIndex. When the ladder is exhausted
+ * the result carries `blockedByIntermediary` per `isBlockedLadder`.
  *
  * @param {string} serverUrl
  * @param {string} apiKey
@@ -968,37 +1590,59 @@ async function uploadFileChunked(serverUrl, apiKey, namespace, sessionId, body, 
   const pendingPath = path.join(telemetryDir, '.claude-logs.pending');
   const pending = readPendingUploads(pendingPath);
   const loopback = isLoopbackServerUrl(serverUrl);
+  // The body's encoding ladder (rule 13); the plan is made for `planEncoding`, its first entry,
+  // and a step to a less compact encoding re-plans for that one.
+  const ladder = uploadEncodingLadder(serverUrl, telemetryDir);
+  let planEncoding = ladder[0];
 
   // The per-request on-the-wire budget for this call. Only ever lowered, by a 413.
   let wireBudget = CHUNK_SIZE_BYTES;
   let budgetRetries = 0;
   let encodingRestarts = 0;
+  /** Encodings this call restarted away from: a less compact step never goes back to them. */
+  const abandoned = new Set();
+  /** Every refusal that led to a ladder step, for `isBlockedLadder`. */
+  const steps = [];
+  /** Encodings an intermediary refused, for `ladderSuccessMemory`. */
+  const intermediaryRefused = new Set();
+  /** Per slice byte range `s:e`, the encodings already sent for it. */
+  const sliceTried = new Map();
+  /** A per-slice resend in a more compact encoding: `{index, enc}`, cleared once the slice passes. */
+  let sliceOverride = null;
 
   let wireBytes = 0;
   let requests = 0;
-  // True only when a gzipped body was rejected (now, or earlier in this process): sending plain to
-  // a loopback URL, or an `identity` slice inside an otherwise compressed plan, is a planned
+  // True only when a compressed body was rejected (now, or earlier in this process): sending plain
+  // to a loopback URL, or an `identity` slice inside an otherwise compressed plan, is a planned
   // outcome rather than a fallback.
   let fallback = gzipUnsupported && !loopback;
 
-  /** @returns {Array<{s: number, e: number, enc: 'gzip'|'identity'}>} a fresh plan at the current budget. */
+  /** @returns {Array<{s: number, e: number, enc: 'gzip'|'zstd'|'identity'}>} a fresh plan at the current budget. */
   const makePlan = () => {
-    if (gzipUnsupported || loopback) return planIdentitySlices(body, wireBudget);
-    const { slices: planned, ratio } = planCompressedSlices(body, readGzipRatio(telemetryDir), wireBudget);
-    // Only a plan that actually compressed something has an observed ratio worth remembering.
-    if (planned.some((sl) => sl.enc === 'gzip')) {
-      writeGzipRatio(telemetryDir, ratio, hookSessionId, cwd);
+    if (planEncoding === 'identity') return planIdentitySlices(body, wireBudget);
+    const { slices: planned, ratio } = planCompressedSlices(body, readGzipRatio(telemetryDir, planEncoding), wireBudget, planEncoding);
+    // Only a plan that actually compressed something in its encoding has a ratio worth remembering.
+    if (planned.some((sl) => sl.enc === planEncoding)) {
+      writeGzipRatio(telemetryDir, ratio, hookSessionId, cwd, planEncoding);
     }
     return planned;
   };
 
-  // A pending record only applies to the same bytes (sha256 and size) and only if it still has a
-  // chunk left to send (`canResumePending`); a resumed run replays its stored plan verbatim, so it
-  // can never announce a different `totalChunks` for an uploadId the server already knows. Anything
-  // else restarts from chunk 0 under a new uploadId.
+  // A pending record only applies to the same bytes (sha256 and size), only if it still has a
+  // chunk left to send (`canResumePending`) and only when every slice encoding is still in this
+  // body's ladder (a zstd plan after zstd was refused, say, restarts). A resumed run replays its
+  // stored plan verbatim, so it can never announce a different `totalChunks` for an uploadId the
+  // server already knows. Anything else restarts from chunk 0 under a new uploadId.
   const existing = pending.get(manifestKey);
-  const resumed = canResumePending(existing, totalSize, bodySha256);
+  const resumable = canResumePending(existing, totalSize, bodySha256);
+  const inLadder = !!existing && slicesFitLadder(existing.slices, ladder);
+  const resumed = resumable && inLadder;
 
+  if (resumed) {
+    // The stored plan's own encoding, for a later ladder step.
+    const compressed = existing.slices.find((sl) => sl.enc !== 'identity');
+    planEncoding = compressed ? compressed.enc : 'identity';
+  }
   let slices = resumed ? existing.slices : makePlan();
   let totalChunks = resumed ? existing.totalChunks : slices.length;
   let uploadId = resumed ? existing.uploadId : crypto.randomUUID();
@@ -1012,7 +1656,9 @@ async function uploadFileChunked(serverUrl, apiKey, namespace, sessionId, body, 
   if (existing && !resumed && typeof existing.uploadId === 'string') {
     const why = existing.totalSize !== totalSize
       ? `file changed (${existing.totalSize} → ${totalSize} B)`
-      : existing.sha256 !== bodySha256 ? 'file content changed' : 'pending record not resumable';
+      : existing.sha256 !== bodySha256 ? 'file content changed'
+        : resumable && !inLadder ? `slice encodings not in the current ladder (${ladder.join(' → ')})`
+          : 'pending record not resumable';
     hookLog(
       HOOK_FILE, hookSessionId, 'warn',
       `${manifestKey}: chunked upload ${existing.uploadId} abandoned at chunk ${existing.nextChunkIndex}/${existing.totalChunks}: ${why}`
@@ -1036,31 +1682,42 @@ async function uploadFileChunked(serverUrl, apiKey, namespace, sessionId, body, 
     uploadId = crypto.randomUUID();
     chunkIndex = 0;
     allowRestart = false;
+    sliceOverride = null;
   };
 
   while (chunkIndex < totalChunks) {
     const slice = slices[chunkIndex];
     const plainSlice = body.subarray(slice.s, slice.e);
-    const useGzip = slice.enc === 'gzip';
-    const chunkBody = useGzip ? zlib.gzipSync(plainSlice) : plainSlice;
+    const wantedEnc = sliceOverride && sliceOverride.index === chunkIndex ? sliceOverride.enc : slice.enc;
+    const encoded = encodeBody(wantedEnc, plainSlice);
+    const sentEnc = encoded.encoding;
+    const chunkBody = encoded.body;
+    const rangeKey = `${slice.s}:${slice.e}`;
+    if (!sliceTried.has(rangeKey)) sliceTried.set(rangeKey, new Set());
+    sliceTried.get(rangeKey).add(sentEnc);
     const chunkMeta = { uploadId, chunkIndex, totalChunks };
     if (chunkIndex === 0) chunkMeta.totalSize = totalSize;
 
     const result = await uploadFile(
       serverUrl, apiKey, namespace, sessionId, chunkBody, timeoutMs, hookSessionId, cwd,
-      parentSessionId, workflowRunId, chunkMeta, useGzip ? 'gzip' : null, snapshotQuery, agentMeta,
+      parentSessionId, workflowRunId, chunkMeta, sentEnc === 'identity' ? null : sentEnc, snapshotQuery, agentMeta,
       chunkIndex === 0 ? bodySha256 : null,
     );
     requests++;
     wireBytes += chunkBody.length;
     if (Array.isArray(result.failedUploads)) failedUploads.push(...result.failedUploads);
+    const answeredAt = Date.now();
+    observeUploadAnswer(serverUrl, telemetryDir, result, answeredAt);
 
     if (!result.success) {
-      // (1) A resumed chunk request (reusing a stored uploadId) that comes back 400 — e.g. the
-      // server-side row was cleaned up — is treated like a fresh upload attempt: discard the
-      // record, mint a new uploadId, restart from chunk 0, once, within this same call. Keeps
-      // precedence over the encoding branch, and the stored plan stays valid.
-      if (allowRestart && chunkIndex === startChunkIndex && result.statusCode === 400) {
+      const cls = classifyEncodingAnswer(sentEnc, result.statusCode, result.errorBody || '', UPLOAD_STATUS_SET);
+      applyEncodingRefusal(serverUrl, telemetryDir, sentEnc, cls, answeredAt);
+
+      // (1) A resumed chunk request (reusing a stored uploadId) that comes back with a Log Hub 400
+      // that is not an encoding refusal — e.g. `Unknown uploadId`, the server-side row was cleaned
+      // up — is treated like a fresh upload attempt: discard the record, mint a new uploadId,
+      // restart from chunk 0, once, within this same call. The stored plan stays valid.
+      if (allowRestart && chunkIndex === startChunkIndex && result.statusCode === 400 && cls.retry === null) {
         restartFresh(`resumed chunk ${chunkIndex} answered HTTP 400`);
         continue;
       }
@@ -1077,17 +1734,39 @@ async function uploadFileChunked(serverUrl, apiKey, namespace, sessionId, body, 
         continue;
       }
 
-      // (3) The peer cannot take a gzipped body: latch the process-level flag (done inside the
-      // classifier) and restart the whole file as plain slices, once per call.
-      if (isEncodingRejection(result)) {
-        if (encodingRestarts < 1) {
+      // (3) An encoding refusal or an intermediary block (rule 12): step down the ladder. To a less
+      // compact encoding the whole file restarts, re-planned for it (at most ENCODING_MAX_RESTARTS
+      // times); a refused plain slice is resent gzipped under the same chunkIndex (rule 15).
+      let exhausted = false;
+      if (cls.retry === 'next') {
+        steps.push(cls);
+        if (cls.intermediary) intermediaryRefused.add(sentEnc);
+        const tried = new Set(sliceTried.get(rangeKey));
+        if (sentEnc !== 'identity') for (const e of abandoned) tried.add(e);
+        const next = nextLadderEncoding(ladder, sentEnc, tried);
+        const step = next ? chunkedEncodingStep(sentEnc, next) : null;
+        const who = cls.intermediary ? 'an intermediary' : 'Log Hub';
+        if (step === 'restart' && encodingRestarts < ENCODING_MAX_RESTARTS) {
           encodingRestarts++;
           fallback = true;
-          restartFresh(`chunk ${chunkIndex}: server rejected gzip, re-sending plain`);
-          slices = planIdentitySlices(body, wireBudget);
+          abandoned.add(sentEnc);
+          planEncoding = next;
+          restartFresh(`chunk ${chunkIndex}: HTTP ${result.statusCode} to a ${encodingName(sentEnc)} slice from ${who}, re-sending ${encodingName(next)}`);
+          slices = makePlan();
           totalChunks = slices.length;
           continue;
         }
+        if (step === 'slice') {
+          fallback = true;
+          hookLog(
+            HOOK_FILE, hookSessionId, 'warn',
+            `${manifestKey}: chunk ${chunkIndex}/${totalChunks} of ${uploadId}: HTTP ${result.statusCode} to a ${encodingName(sentEnc)} slice from ${who} — resending it ${encodingName(next)}`,
+            cwd,
+          );
+          sliceOverride = { index: chunkIndex, enc: next };
+          continue;
+        }
+        exhausted = true;
       }
 
       const failed = {
@@ -1098,6 +1777,11 @@ async function uploadFileChunked(serverUrl, apiKey, namespace, sessionId, body, 
         requests,
         fallback,
       };
+      // FR-3: every step refused by an intermediary or an encoding refusal, at least one by an
+      // intermediary (rule 16). Chunk 6 records OTEL chunks with this result as blocked.
+      if (exhausted && isBlockedLadder(steps)) failed.blockedByIntermediary = true;
+      // The last answer's logging snippet, for the blocked record and the hook.log summary.
+      if (typeof result.snippet === 'string' && result.snippet) failed.snippet = result.snippet;
       // DD-12 classifies a failed file by its status code (null = network error / timeout).
       if (result.statusCode !== undefined) failed.statusCode = result.statusCode;
       // DD-13: an unreachable server stops the caller's whole run, not just this file.
@@ -1109,10 +1793,23 @@ async function uploadFileChunked(serverUrl, apiKey, namespace, sessionId, body, 
       hookLog(
         HOOK_FILE, hookSessionId, 'fail',
         `${manifestKey}: chunked upload ${uploadId} stopped at chunk ${chunkIndex}/${totalChunks} (${status}): ${result.reason}`
+        + (failed.blockedByIntermediary ? ' — blocked by an intermediary in every encoding' : '')
         + (chunkIndex > 0 ? ' — the next run resumes it only if the file is unchanged' : ''),
         cwd,
       );
       return withFeedback(failed);
+    }
+
+    // The slice passed: a per-slice resend's encoding becomes the slice's own (the pending record
+    // must name what the server holds), and a pass after an intermediary refusal is remembered.
+    if (slice.enc !== sentEnc) slices[chunkIndex] = { s: slice.s, e: slice.e, enc: sentEnc };
+    sliceOverride = null;
+    if (intermediaryRefused.size > 0) {
+      const memory = ladderSuccessMemory(intermediaryRefused, sentEnc);
+      applyLadderSuccess(serverUrl, telemetryDir, intermediaryRefused, sentEnc, answeredAt);
+      // Learned once per call: drop what was just applied.
+      if (memory.refuseZstd) intermediaryRefused.delete('zstd');
+      if (memory.latchGzip) intermediaryRefused.delete('gzip');
     }
 
     if (result.complete) {
@@ -1157,17 +1854,15 @@ async function uploadFileChunked(serverUrl, apiKey, namespace, sessionId, body, 
 }
 
 /**
- * Single-request upload that compresses the body when that is likely to pay off, and transparently
- * retries plain if the server turns out not to accept a gzipped body.
+ * Single-request upload down the body's encoding ladder (plan 2026-12-10-otel-loss-waf-heal,
+ * "Upload paths"): the first encoding of the ladder regardless of size (zstd when the server
+ * advertised it, else gzip; plain for a loopback server or while gzip is latched off), then the
+ * same body once in each next untried encoding after an encoding refusal or an intermediary block
+ * (`encodingRetry`), so at most two resends.
  *
- * Takes exactly the ten arguments the non-chunked call sites already pass — it decides the encoding
- * itself, so callers never mention gzip. The chunked/non-chunked routing decision upstream stays
- * the *uncompressed* `bodyBytes > CHUNK_SIZE_BYTES` test, so this function's body is always small
- * enough to send in one request either way.
- *
- * It sends plain when the flag is latched or the destination is loopback (no network to save), and
- * also when compressing did not actually help: gzip adds ~18 bytes of framing, so a near
- * incompressible body can come out *larger*.
+ * It decides the encoding itself, so callers never mention one. The chunked/non-chunked routing
+ * decision upstream stays the *uncompressed* `bodyBytes > CHUNK_SIZE_BYTES` test, so this
+ * function's body is always small enough to send in one request either way.
  *
  * @param {string} serverUrl
  * @param {string} apiKey
@@ -1184,49 +1879,42 @@ async function uploadFileChunked(serverUrl, apiKey, namespace, sessionId, body, 
  * @param {{agentDescription?: string|null, workflowPhase?: string|null}|null} [agentMeta] - DD-5 of
  *   plan `2026-10-21-workflow-agent-meta-labels`: sub-agent labels, forwarded to every
  *   `uploadFile()` call this function makes.
+ * @param {string|null} [telemetryDir] - where `server-encodings.json` lives; without it the
+ *   advertisement is remembered for this process only.
  * @returns {Promise<{ success: boolean, reason: string|null, warnings?: string[], wireBytes: number,
  *   plainBytes: number, requests: number, fallback: boolean, unknownSnapshotId?: string,
- *   unknownOkfSnapshotId?: string }>} the
- *   underlying `uploadFile()` result plus the same reporting fields as `uploadFileChunked()`;
- *   `requests` is 2 when the compressed attempt was rejected and the plain retry was made.
+ *   unknownOkfSnapshotId?: string, wireEncoding: 'zstd'|'gzip'|'identity',
+ *   blockedByIntermediary?: true }>} the last `uploadFile()` result plus the same reporting fields
+ *   as `uploadFileChunked()`; `requests` counts every encoding sent; `blockedByIntermediary` when
+ *   every step was refused by an intermediary or an encoding refusal, at least one by an
+ *   intermediary.
  */
-async function uploadFileMaybeCompressed(serverUrl, apiKey, namespace, sessionId, body, timeoutMs, hookSessionId, cwd, parentSessionId, workflowRunId, snapshotQuery, agentMeta) {
-  const plainBytes = Buffer.byteLength(body);
+async function uploadFileMaybeCompressed(serverUrl, apiKey, namespace, sessionId, body, timeoutMs, hookSessionId, cwd, parentSessionId, workflowRunId, snapshotQuery, agentMeta, telemetryDir) {
+  const plain = Buffer.isBuffer(body) ? body : Buffer.from(String(body), 'utf8');
+  const plainBytes = plain.length;
   const loopback = isLoopbackServerUrl(serverUrl);
-  let fallback = gzipUnsupported && !loopback;
-  // DD-24: the hash of the uncompressed body, the same on the gzipped attempt and the plain retry.
-  const contentSha256 = bodyContentSha256(body);
+  // DD-24: the hash of the uncompressed body, the same on every encoding of the ladder.
+  const contentSha256 = bodyContentSha256(plain);
 
-  let wireBody = body;
-  let encoding = null;
-  if (!gzipUnsupported && !loopback) {
-    const compressed = zlib.gzipSync(body);
-    if (compressed.length < plainBytes && compressed.length <= CHUNK_SIZE_BYTES) {
-      wireBody = compressed;
-      encoding = 'gzip';
-    }
-  }
-
-  const result = await uploadFile(
-    serverUrl, apiKey, namespace, sessionId, wireBody, timeoutMs, hookSessionId, cwd,
-    parentSessionId, workflowRunId, null, encoding, snapshotQuery, agentMeta, contentSha256,
-  );
-  let requests = 1;
-  let wireBytes = Buffer.byteLength(wireBody);
-
-  if (!result.success && encoding === 'gzip' && isEncodingRejection(result)) {
-    // Same body, same URL, same query params — only the encoding changes.
-    const retry = await uploadFile(
-      serverUrl, apiKey, namespace, sessionId, body, timeoutMs, hookSessionId, cwd,
-      parentSessionId, workflowRunId, null, null, snapshotQuery, agentMeta, contentSha256,
-    );
-    requests++;
-    wireBytes += plainBytes;
-    fallback = true;
-    return { ...retry, wireBytes, plainBytes, requests, fallback };
-  }
-
-  return { ...result, wireBytes, plainBytes, requests, fallback };
+  const sent = await sendOnLadder({
+    serverUrl,
+    telemetryDir,
+    body: plain,
+    label: `${namespace}/${sessionId}`,
+    hookSessionId,
+    cwd,
+    // Same body, same URL, same query params — only the encoding changes between steps.
+    send: (wire, enc) => uploadFile(
+      serverUrl, apiKey, namespace, sessionId, wire, timeoutMs, hookSessionId, cwd,
+      parentSessionId, workflowRunId, null, enc === 'identity' ? null : enc, snapshotQuery, agentMeta, contentSha256,
+    ),
+  });
+  const fallback = sent.steps > 0 || (gzipUnsupported && !loopback);
+  const out = {
+    ...sent.result, wireBytes: sent.wireBytes, plainBytes, requests: sent.requests, fallback, wireEncoding: sent.encoding,
+  };
+  if (sent.blockedByIntermediary) out.blockedByIntermediary = true;
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -1454,9 +2142,41 @@ module.exports = {
   alignSliceBoundary,
   readGzipRatio,
   writeGzipRatio,
-  isEncodingRejection,
   isGzipUnsupported,
   resetGzipSupport,
+  V2_VALIDATION_MESSAGES,
+  RAW_ERROR_BODY_CAP,
+  UPLOAD_STATUS_SET,
+  ENCODING_MAX_RESTARTS,
+  SERVER_ENCODINGS_FILE,
+  SERVER_ENCODINGS_TTL_MS,
+  ZSTD_REFUSE_MS,
+  isLogHubError,
+  classifyEncodingAnswer,
+  encodingRetry,
+  encodingLadder,
+  nextLadderEncoding,
+  chunkedEncodingStep,
+  isBlockedLadder,
+  ladderSuccessMemory,
+  parseAcceptEncodingHeader,
+  nextServerEncodingsEntry,
+  withZstdRefused,
+  serverEncodingsView,
+  hasZstdFrameContentSize,
+  zstdCompressWithSize,
+  isZstdAvailable,
+  encodeBody,
+  serverStateKey,
+  readJsonStateFile,
+  writeJsonStateFileAtomic,
+  loadServerEncodings,
+  observeUploadAnswer,
+  uploadEncodingLadder,
+  applyEncodingRefusal,
+  refusalEffects,
+  slicesFitLadder,
+  sendOnLadder,
   planCompressedSlices,
   planIdentitySlices,
   uploadFile,

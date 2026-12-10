@@ -97,6 +97,9 @@ Every row has `input.kind`, which picks the function:
    aborted})`): `retryable` when `aborted` or `retryableFailures > 0`; else `permanent` when
    `permanentFailures > 0 && uploaded === 0`; else `done`. (A failed file is retryable when its
    `statusCode` is null, ≥ 500 or 429; any other 4xx is permanent — counted by the uploader.)
+   The result's `blocked` bucket — OTEL chunks blocked by an intermediary in every encoding, and
+   recorded ones left out of the run ([hook-otel-blocked-chunks](hook-otel-blocked-chunks.md)) —
+   is ignored: the outcome is decided as if those chunks were never in the run.
 9. **Backoff** (`backoffMs(n)`): `k = n` when `n ≥ 1`, else 1; `min(30000 · 2^(k−1), 900000)`.
 10. **Exit codes and constants**: `JOB_EXIT` = `done` 0, `retryable` 10, `permanent` 11, `busy`
     12, `dropped` 13; the constants listed under Code are equal in both twins.
@@ -136,7 +139,8 @@ Every row has `input.kind`, which picks the function:
   sides: UQ-35, UQ-36.
 - Stuck on both sides of 5 min: UQ-38, UQ-39; a live claim protects an old job: UQ-40; a dead one
   does not: UQ-41; a non-job name: UQ-42.
-- Outcome precedence: UQ-44, UQ-45; partial success is done: UQ-47; nothing to do: UQ-48.
+- Outcome precedence: UQ-44, UQ-45; partial success is done: UQ-47; nothing to do: UQ-48; the
+  ignored `blocked` bucket: UQ-89 … UQ-92.
 - Backoff growth, cap and `n < 1`: UQ-49 … UQ-54, UQ-69 … UQ-71 (n = 1 … 7 all covered).
 - Job limits on both sides of 24 h and 10 attempts, and their precedence: UQ-72 … UQ-77.
 - Unreachable vs other network errors: UQ-57 … UQ-65.
@@ -145,7 +149,7 @@ Every row has `input.kind`, which picks the function:
 
 ## Examples
 
-Rows (88): [`docs/algorithm-examples/upload-job-queue.json`](../../algorithm-examples/upload-job-queue.json) — test data for the table test; the rules above are enough to understand the algorithm. Timestamps use `2026-11-18T19:33:01.123Z` (= 1795030381123) for job names and `now` = 1800000000000 (`2027-01-15T08:00:00.000Z`) for heartbeats and claims.
+Rows (92): [`docs/algorithm-examples/upload-job-queue.json`](../../algorithm-examples/upload-job-queue.json) — test data for the table test; the rules above are enough to understand the algorithm. Timestamps use `2026-11-18T19:33:01.123Z` (= 1795030381123) for job names and `now` = 1800000000000 (`2027-01-15T08:00:00.000Z`) for heartbeats and claims.
 
 ## Mutations
 
@@ -154,6 +158,7 @@ Rows (88): [`docs/algorithm-examples/upload-job-queue.json`](../../algorithm-exa
 - "Claim timeout compared with `≥`" -> UQ-35; "a dead pid ignored while the claim is young" -> UQ-34.
 - "Stuck ignores the claim" -> UQ-40.
 - "Permanent wins over retryable" -> UQ-45; "any permanent failure fails the job" -> UQ-47.
+- "blocked chunks counted as permanent" (the job lands in `failed/`) -> UQ-89.
 - "No backoff cap" -> UQ-52, UQ-71.
 - "Over age with `≥`" -> UQ-73; "attempts compared with `>`" -> UQ-76; "attempts checked first" -> UQ-77.
 - "`ECONNRESET` aborts the run" -> UQ-63.

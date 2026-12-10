@@ -31,7 +31,11 @@ If any file under `hook/.claude/telemetry_tool/` is added, removed, or modified:
 Hook writes artisyn logs. Only purpose of these logs is to provide info
 that is mission in AI Agent (claude logs). 
 
-Neve augment claude logs, always upload them as is. 
+Never augment claude logs, always upload them as is — with one owner-approved exception (hook 4.2.0+):
+base64 binary payloads (images, PDFs) in a `claude` / `claude-subagent` transcript are replaced with
+a stub (`data`/`base64` emptied, `bytes` and PNG/JPEG `width`/`height` appended) by `binary-stub.js`
+before upload. Every record is kept, an unparsable line goes out unchanged, the local file is never
+modified. Rule: `docs/knowledgebase/algorithms/transcript-binary-stub.md`. Nothing else may be changed.
 
 # Version bump
 

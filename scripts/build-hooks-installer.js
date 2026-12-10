@@ -148,6 +148,12 @@ const HOOK_JS_FILES = [
   'okf-state.js',
   // Pre-upload drop of malformed NDJSON lines, shared by both upload hooks.
   'ndjson-sanitize.js',
+  // Pre-upload stub of base64 binary payloads (images, PDFs) in transcripts (hook 4.2.0) —
+  // `require`d by send-logs-hook, prompt-upload-hook and append-upload.
+  'binary-stub.js',
+  // WAF-blocked OTEL chunk records (`otel-blocked.json`): backoff, due selection, re-spread and
+  // disk guard — `require`d at startup by send-logs-hook.
+  'otel-blocked.js',
   // Change surface: the throttled tracked-codebase measurement `send-logs-hook.js` ships as
   // a `code-inventory` event, and the per-edit-call line counts `lifecycle-hook.js` derives from
   // `tool_response`. Both are `require`d at hook startup — an install missing either dies with
@@ -349,23 +355,28 @@ function mkPluginCmd(scriptFile) {
   return { type: 'command', command: 'node', args: [`\${CLAUDE_PLUGIN_ROOT}/scripts/${scriptFile}`] };
 }
 
-function singleHook(scriptFile, statusMessage) {
-  return [{ hooks: [{ ...mkPluginCmd(scriptFile), statusMessage }] }];
+function singleHook(scriptFile, statusMessage, extra) {
+  return [{ hooks: [{ ...mkPluginCmd(scriptFile), statusMessage, ...(extra || {}) }] }];
 }
+
+// Hook 4.1.0: `SessionStart` and the `UserPromptSubmit` re-arm may replace an older shared OTEL
+// receiver (stop it, spawn the hook's own copy and wait up to 90 s for its hello), so their entries
+// carry a 120 s `timeout` instead of Claude Code's default. Every other event keeps the default.
+const RECEIVER_REPLACE_HOOK_TIMEOUT = { timeout: 120 };
 
 // 15 events (lifecycle-hook.js, except UserPromptSubmit/Stop, the second SessionEnd script and
 // PreToolUse) — matching hook/INSTALL_HOOK.md's documented event set exactly (see the drift check
 // below) and preserving every statusMessage documented there.
 const HOOKS_JSON = {
   hooks: {
-    UserPromptSubmit: singleHook('telemetry-hook.js', 'Recording prompt...'),
+    UserPromptSubmit: singleHook('telemetry-hook.js', 'Recording prompt...', RECEIVER_REPLACE_HOOK_TIMEOUT),
     // CLI tool wrapper for the PowerShell tool (DD-14 of the Tools/MCP tab plan): only PowerShell
     // calls, and it rewrites the command (`updatedInput`) only when it mentions a monitored tool;
     // otherwise it exits 0 silently. It never returns a permission decision.
     PreToolUse: [{ matcher: 'PowerShell', hooks: [{ ...mkPluginCmd('tool-wrap-powershell.js'), statusMessage: 'Preparing tool monitoring...' }] }],
     PostToolUse: singleHook('lifecycle-hook.js', 'Recording tool call...'),
     PostToolUseFailure: singleHook('lifecycle-hook.js', 'Recording tool failure...'),
-    SessionStart: singleHook('lifecycle-hook.js', 'Recording session start...'),
+    SessionStart: singleHook('lifecycle-hook.js', 'Recording session start...', RECEIVER_REPLACE_HOOK_TIMEOUT),
     // Two scripts on SessionEnd: lifecycle-hook.js writes the SessionEnd telemetry event, and
     // send-logs-hook.js then flushes this session's own artisyn/claude files. Without that flush
     // a session whose final `Stop` lost the upload lock never ships its own transcript, and a

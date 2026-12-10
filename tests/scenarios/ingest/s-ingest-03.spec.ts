@@ -19,6 +19,12 @@
 // Step 10 (2026-11-24-traffic-optimization): the 400s of `POST /api/v2/logs/append`, in the
 // controller's check order (type, startLine, body).
 //
+// Steps 12–14 (2026-12-10-otel-loss-waf-heal, FR-10 / FR-11): zstd is accepted and advertised
+// (`X-LogHub-Accept-Encoding`); a body is staged as received and inflated by the worker, so the
+// request path answers only from the declaration (magic bytes → 400, declared size → 413) and a
+// body that lies about its size or is corrupt past its magic is a 201 followed by a failed «file»
+// row. The recorded size is the staged size. Step 14 drives the real hook against the stand.
+//
 // Replaces:
 //   - server/test/logs.e2e-spec.ts (400 sessionId/type/empty, > 100 KB, 413, NUL ×2, limit: ≈ 11)
 //   - server/test/logs-gzip.e2e-spec.ts (13)
@@ -26,9 +32,12 @@
 //   (server/src/logs/ndjson-parser.spec.ts was folded into the ndjson-tolerance table test,
 //   docs/knowledgebase/algorithms/ndjson-tolerance.md)
 import { randomBytes, randomUUID } from 'crypto';
-import { gzipSync } from 'zlib';
+import * as fs from 'fs';
+import * as path from 'path';
+import { constants as zlibConstants, gzipSync, zstdCompressSync } from 'zlib';
 import { test, expect } from '../fixtures';
 import { createApiKey } from '../helpers/api-key';
+import { copyToolDir, makeFakeGitRepo, makeFakeHome, readHookLog, runHook, telemetryDir, tempDirs, writeStandConfig } from '../helpers/hook-process';
 import {
   logRowCount,
   ndjson,
@@ -56,8 +65,9 @@ test('@S-INGEST-03 hostile and huge bodies: empty, malformed, NUL, four gzip sha
   api,
   db,
   users,
+  stand,
 }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(420_000);
   const run = randomBytes(4).toString('hex');
   const owner = await users.user('admin', { label: 'ing03' });
   const key = (await createApiKey(owner.api)).key;
@@ -168,24 +178,25 @@ test('@S-INGEST-03 hostile and huge bodies: empty, malformed, NUL, four gzip sha
     valid.push('150kb');
   });
 
-  await test.step('5. One body T four ways: plain, gzip + Content-Encoding, gzip without the header → identical; broken gzip → 400', async () => {
+  await test.step('5. One body T four ways: plain, gzip + Content-Encoding, gzip without the header → identical; FR-11: a gzip-declared plain body → synchronous 400 «Malformed gzip request body»', async () => {
     const gz = gzipSync(Buffer.from(T, 'utf8'));
     await ok('gz-plain', T);
     await ok('gz-header', gz, { 'Content-Encoding': 'gzip' });
     await ok('gz-sniffed', gz);
-    const broken = Buffer.concat([Buffer.from([0x1f, 0x8b]), randomBytes(64)]);
-    await refusedWith(400, /^Malformed gzip request body$/, await post('gz-broken', broken), 'broken gzip');
+    // The first bytes do not match the declared encoding (a proxy inflated the body and kept the
+    // header): answered before anything is staged, so the 3.7.1 plain resend keeps working.
+    await refusedWith(400, /^Malformed gzip request body$/, await post('gz-mismatch', T, { 'Content-Encoding': 'gzip' }), 'gzip-declared plain body');
     await waitForQueueIdle(db, owner.id);
-    await nothingStored('gz-broken');
+    await nothingStored('gz-mismatch');
     const plain = await storedBody(db, sid('gz-plain'), 'artisyn');
     expect(plain).toHaveLength(2);
     expect(await storedBody(db, sid('gz-header'), 'artisyn')).toEqual(plain);
     expect(await storedBody(db, sid('gz-sniffed'), 'artisyn')).toEqual(plain);
-    const tBytes = Buffer.byteLength(T, 'utf8');
-    for (const name of ['gz-plain', 'gz-header', 'gz-sniffed']) {
-      await expect
-        .poll(() => processedSizes(db, sid(name)), { message: `${name}: size of the decompressed body` })
-        .toEqual([tBytes]);
+    // FR-11: the body is staged as received, so the recorded size is the staged (wire) size — an
+    // indicator, not the inflated size.
+    const sizes: Record<string, number> = { 'gz-plain': Buffer.byteLength(T, 'utf8'), 'gz-header': gz.length, 'gz-sniffed': gz.length };
+    for (const [name, size] of Object.entries(sizes)) {
+      await expect.poll(() => processedSizes(db, sid(name)), { message: `${name}: staged size` }).toEqual([size]);
     }
     valid.push('gz-plain', 'gz-header', 'gz-sniffed');
   });
@@ -204,11 +215,11 @@ test('@S-INGEST-03 hostile and huge bodies: empty, malformed, NUL, four gzip sha
     for (const name of ['big-plain', 'big-gz-header', 'big-gz-sniffed', 'bomb-header', 'bomb-sniffed']) await nothingStored(name);
   });
 
-  await test.step('6b. FR-8 / FR-9 (2026-12-04 public-deploy-hardening): br and zstd → 415; an unknown type and a bad sessionId → 400; a 3 MB body without a key or with a wrong key → 401, not 413 (refused before the body is read)', async () => {
-    for (const encoding of ['br', 'zstd']) {
-      await refusedWith(415, null, await post(`enc-${encoding}`, T, { 'Content-Encoding': encoding }), encoding);
-      await nothingStored(`enc-${encoding}`);
-    }
+  await test.step('6b. FR-8 / FR-9 (2026-12-04 public-deploy-hardening): br → 415, a zstd-declared plain body → 400 «Malformed zstd request body» (FR-10); an unknown type and a bad sessionId → 400; a 3 MB body without a key or with a wrong key → 401, not 413 (refused before the body is read)', async () => {
+    await refusedWith(415, null, await post('enc-br', T, { 'Content-Encoding': 'br' }), 'br');
+    await nothingStored('enc-br');
+    await refusedWith(400, /^Malformed zstd request body$/, await post('enc-zstd', T, { 'Content-Encoding': 'zstd' }), 'zstd-declared plain body');
+    await nothingStored('enc-zstd');
     await refusedWith(400, null, await postLogs(api, key, { sessionId: sid('bad-type'), type: 'evil' }, T), 'unknown type');
     await nothingStored('bad-type');
     await refusedWith(400, null, await postLogs(api, key, { sessionId: '../etc/passwd', type: 'artisyn' }, T), 'bad sessionId');
@@ -357,5 +368,110 @@ test('@S-INGEST-03 hostile and huge bodies: empty, malformed, NUL, four gzip sha
     expect(await logRowCount(db, sid('poison'))).toBe(0);
     await db.query('DELETE FROM upload_queue WHERE id = $1', [id]);
   });
+
+  await test.step('12. FR-10 / FR-11: zstd with Content-Encoding and with the header stripped → 201, staged as received and ingested exactly like T; an honest gzip or zstd bomb (declared size over the limit) → synchronous 413; X-LogHub-Accept-Encoding on 2xx and 4xx', async () => {
+    const tz = zstdWithSize(Buffer.from(T, 'utf8'));
+    const header = await post('zstd-header', tz, { 'Content-Encoding': 'zstd' });
+    expect(header.status(), await header.text()).toBe(201);
+    expect(header.headers()['x-loghub-accept-encoding']).toBe('zstd, gzip');
+    await ok('zstd-sniffed', tz);
+    await waitForQueueIdle(db, owner.id);
+    const plain = await storedBody(db, sid('gz-plain'), 'artisyn');
+    for (const name of ['zstd-header', 'zstd-sniffed']) {
+      expect(await storedBody(db, sid(name), 'artisyn'), name).toEqual(plain);
+      await expect.poll(() => processedSizes(db, sid(name)), { message: `${name}: staged size` }).toEqual([tz.length]);
+    }
+    const bombBody = Buffer.from(ndjson([{ event: 'note', pad: 'a'.repeat(3 * MB) }]));
+    const zBomb = zstdWithSize(bombBody);
+    expect(zBomb.length).toBeLessThan(64 * 1024);
+    const refusedZ = await post('zbomb-header', zBomb, { 'Content-Encoding': 'zstd' });
+    await refusedWith(413, null, refusedZ, 'zstd bomb with header');
+    expect(refusedZ.headers()['x-loghub-accept-encoding'], 'on a 413 too').toBe('zstd, gzip');
+    await refusedWith(413, null, await post('zbomb-sniffed', zBomb), 'zstd bomb without header');
+    const mismatch = await post('zstd-mismatch', T, { 'Content-Encoding': 'zstd' });
+    await refusedWith(400, /^Malformed zstd request body$/, mismatch, 'zstd-declared plain body');
+    expect(mismatch.headers()['x-loghub-accept-encoding'], 'on a 400 too').toBe('zstd, gzip');
+    const anon = await postLogs(api, null, { sessionId: sid('zstd-anon'), type: 'artisyn' }, tz, { 'Content-Encoding': 'zstd' });
+    expect(anon.status()).toBe(401);
+    expect(anon.headers()['x-loghub-accept-encoding'], 'on the API-key precheck 401 too').toBe('zstd, gzip');
+    for (const name of ['zbomb-header', 'zbomb-sniffed', 'zstd-mismatch', 'zstd-anon']) await nothingStored(name);
+  });
+
+  await test.step('13. FR-11: bodies that lie about their size (patched gzip ISIZE, zstd without Frame_Content_Size), a zstd frame asking for a window over the cap and a gzip corrupt past its magic → 201, then a failed «file» row each and a broken-file warning; nothing stored', async () => {
+    const bombBody = Buffer.from(ndjson([{ event: 'note', pad: 'a'.repeat(3 * MB) }]));
+    const lyingGz = gzipSync(bombBody);
+    lyingGz.writeUInt32LE(100, lyingGz.length - 4);
+    const lyingZstd = zstdCompressSync(bombBody, { params: { [zlibConstants.ZSTD_c_contentSizeFlag]: 0 } });
+    // A frame header without Single_Segment / FCS carries a Window_Descriptor in byte 5: exponent 17
+    // asks for a 2^27 window, over the server's ZSTD_d_windowLogMax of 23.
+    const wideWindow = zstdCompressSync(Buffer.from(T, 'utf8'), { params: { [zlibConstants.ZSTD_c_contentSizeFlag]: 0 } });
+    expect(wideWindow[4] & 0xe0, 'no FCS, no Single_Segment').toBe(0);
+    wideWindow[5] = 17 << 3;
+    const gzBroken = Buffer.concat([Buffer.from([0x1f, 0x8b]), randomBytes(64), Buffer.from([100, 0, 0, 0])]);
+    const cases: Array<[string, Buffer, Record<string, string>, RegExp]> = [
+      ['lie-gz', lyingGz, { 'Content-Encoding': 'gzip' }, /exceeds the allowed size after decompression/],
+      ['lie-zstd', lyingZstd, { 'Content-Encoding': 'zstd' }, /exceeds the allowed size after decompression/],
+      ['zstd-window', wideWindow, { 'Content-Encoding': 'zstd' }, /zstd/i],
+      ['gz-broken', gzBroken, {}, /gzip/i],
+    ];
+    for (const [name, body, headers] of cases) await ok(name, body, headers);
+    expect(await waitForQueueIdle(db, owner.id, { allowFailed: true })).toEqual({ failed: cases.length });
+    for (const [name, , , message] of cases) {
+      const { rows } = await db.query<{ error_message: string; error_kind: string | null }>(
+        'SELECT error_message, error_kind FROM upload_queue WHERE session_id = $1',
+        [sid(name)],
+      );
+      expect(rows, name).toHaveLength(1);
+      expect(rows[0].error_kind, name).toBe('file');
+      expect(rows[0].error_message, name).toMatch(message);
+      expect(await logRowCount(db, sid(name)), name).toBe(0);
+      expect(await sessionRowCount(db, sid(name)), name).toBe(0);
+    }
+    const next = await post('after-lies', T);
+    expect(next.status()).toBe(201);
+    const { warnings } = (await next.json()) as { warnings: string[] };
+    expect(warnings.some((w) => /^Hook uploaded broken file: /.test(w)), warnings.join('\n')).toBe(true);
+    expect((await owner.api.delete('/api/v1/admin/upload-queue/failed')).status()).toBe(200);
+    expect(await waitForQueueIdle(db, owner.id)).toEqual({});
+  });
+
+  await test.step('14. FR-11 sync answer: the real hook uploads a 6 MB artisyn file chunked to the stand as a remote server; its first gzip slice declares more than LOGS_MAX_BODY_MB (2) → synchronous 413, the hook halves its wire budget and the upload completes byte-exactly', async () => {
+    const dirs = tempDirs();
+    try {
+      const toolDir = copyToolDir(dirs);
+      const repo = makeFakeGitRepo(dirs, { remote: `git@git.arrakis.test:scn/${run}/ing03-hook.git` });
+      const home = makeFakeHome(dirs);
+      // The same stand, addressed so the hook does not see a loopback URL and compresses (gzip first:
+      // nothing is known about the server yet).
+      writeStandConfig(repo, `http://[::ffff:127.0.0.1]:${new URL(stand.url).port}`, key, { sendLogsTimeoutMs: 60_000 });
+      // ≈ 5× compressible lines: the first plan (default ratio 8, 900 KiB budget) settles on a
+      // ≈ 2.9 MB plain slice — over the 2 MB limit by its gzip ISIZE.
+      const rows: object[] = [];
+      for (let i = 0; rows.length * 260 < 6.2 * MB; i += 1) {
+        rows.push({ event: 'note', i, id: randomBytes(12).toString('hex'), text: `${'the quick brown fox jumps over the lazy dog '.repeat(3)}${randomBytes(20).toString('base64')}` });
+      }
+      fs.writeFileSync(path.join(telemetryDir(repo), `${sid('hook-413')}.jsonl`), ndjson(rows));
+      const res = await runHook(toolDir, { hook_event_name: 'Stop', session_id: sid('hook-cur'), cwd: repo }, { home, timeoutMs: 180_000 });
+      expect(res.code, res.stderr).toBe(0);
+      const log = readHookLog(repo).join('\n');
+      expect(log).toMatch(/answered HTTP 413, wire budget halved to \d+ B/);
+      expect(log).toMatch(new RegExp(`artisyn/${sid('hook-413')}\\.jsonl: chunked upload \\S+ complete at chunk`));
+      await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000 });
+      // The hook adds its own event lines to an artisyn upload; the file's lines arrive whole, in order.
+      const stored = (await storedBody(db, sid('hook-413'), 'artisyn')) ?? [];
+      expect(stored.filter((l) => isNote(l))).toEqual(rows);
+    } finally {
+      dirs.cleanup();
+    }
+  });
 });
+
+function isNote(line: unknown): boolean {
+  return typeof line === 'object' && line !== null && 'event' in line && line.event === 'note';
+}
+
+/** zstd as the hook sends it: one-shot, with the content size in the frame (`Frame_Content_Size`). */
+function zstdWithSize(buf: Buffer): Buffer {
+  return zstdCompressSync(buf, { params: { [zlibConstants.ZSTD_c_contentSizeFlag]: 1 }, pledgedSrcSize: buf.length });
+}
 

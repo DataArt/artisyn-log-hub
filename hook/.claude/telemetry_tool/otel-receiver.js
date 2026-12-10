@@ -259,8 +259,23 @@ const RT_MAX_BATCH_BYTES = 786432;
 const RT_MAX_LINE_BYTES = 262144;
 // Queued lines over all sessions of this receiver; on overflow the oldest are dropped and counted.
 const RT_BUFFER_MAX_LINES = 2000;
-// A body over this is gzipped.
-const RT_GZIP_MIN_BYTES = 8192;
+// The encoding ladder of a realtime batch (plan 2026-12-10-otel-loss-waf-heal; algorithm doc
+// otel-realtime-backoff.md rules 3-9). A non-loopback batch goes zstd (advertised, not refused, Node
+// has it) else gzip, whatever its size; loopback stays plain. An intermediary (WAF, proxy) answering
+// one of these statuses makes the same body go out again in the next untried encoding.
+const RT_STATUS_SET = Object.freeze([400, 401, 403, 404]);
+// The encoding that passed after a refusal is kept this long (or until the target changes).
+const RT_ENCODING_LATCH_MS = 3600000;
+// A refused zstd stays off for the channel this long; the advertisement is ignored meanwhile.
+const RT_ZSTD_REFUSE_MS = 24 * 3600000;
+// This many batches in a row dropped as blocked by an intermediary disable the channel.
+const RT_INTERMEDIARY_DISABLE_STREAK = 10;
+// At most one `rt-intermediary` line per channel and status in this window.
+const RT_INTERMEDIARY_LOG_MS = 3600000;
+// The answer snippet in `receiver.log`: one line, control characters escaped, at most this many bytes.
+const RT_SNIPPET_MAX_BYTES = 200;
+// The zstd level the hook compresses with (as upload-logs.js).
+const RT_ZSTD_LEVEL = 3;
 // Backoff after a 5xx, timeout or network error: min(RT_BACKOFF_BASE_MS·2^failures, RT_BACKOFF_MAX_MS).
 const RT_BACKOFF_BASE_MS = 5000;
 const RT_BACKOFF_MAX_MS = 60000;
@@ -1147,19 +1162,66 @@ function armIdleTimer() {
 // telemetry tail upload — the periodic sweep
 // ---------------------------------------------------------------------------
 
+/** `<otelDir>/otel-blocked.json` — the uploader's WAF-blocked chunk records (otel-blocked.js). */
+const OTEL_BLOCKED_FILE = 'otel-blocked.json';
+/** Twin of `BLOCKED_PER_RUN` in otel-blocked.js. */
+const BLOCKED_PER_RUN = 20;
+
+/**
+ * Twin of `dueBlockedPaths` in otel-blocked.js (the receiver requires no other hook module), pinned
+ * by otel-blocked-chunks.algo.test.js: paths of the due records of a parsed `otel-blocked.json`,
+ * earliest due first (ties by path), at most `limit`. A record is due when its `nextAttemptAt` is
+ * not a finite number (counts as 0) or is `≤ now`. A malformed file gives [].
+ * @param {unknown} file
+ * @param {number} now
+ * @param {number} [limit]
+ * @returns {string[]}
+ */
+function dueBlockedPaths(file, now, limit = BLOCKED_PER_RUN) {
+  if (!file || typeof file !== 'object' || file.v !== 1) return [];
+  const records = file.records;
+  if (!records || typeof records !== 'object' || Array.isArray(records)) return [];
+  const due = [];
+  for (const [key, r] of Object.entries(records)) {
+    if (!r || typeof r !== 'object' || Array.isArray(r)) continue;
+    const at = typeof r.nextAttemptAt === 'number' && Number.isFinite(r.nextAttemptAt) ? r.nextAttemptAt : 0;
+    if (at <= now) due.push({ key, at });
+  }
+  due.sort((a, b) => (a.at - b.at) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return due.slice(0, Math.max(0, limit)).map((d) => d.key);
+}
+
 /**
  * Whether any finished chunk (`<otelDir>/<session>/*.jsonl`) is waiting to be uploaded. `.tmp`
- * files are in-flight writes and do not count. Never throws.
+ * files are in-flight writes and do not count. A chunk with a blocked record in
+ * `otel-blocked.json` that is not due yet does not count either (FR-3), so the minute sweep starts
+ * no uploader just to skip it; a missing or corrupt file means no records. Never throws.
  * @param {string|null} otelDir
+ * @param {number} [now]
  * @returns {boolean}
  */
-function hasPendingChunks(otelDir) {
+function hasPendingChunks(otelDir, now = Date.now()) {
   if (!otelDir) return false;
   let entries;
   try {
     entries = fs.readdirSync(otelDir, { withFileTypes: true });
   } catch {
     return false;
+  }
+  /** @type {Record<string, unknown>|null} */
+  let records = null;
+  /** @type {Set<string>} */
+  let due = new Set();
+  if (entries.some((e) => e.isFile() && e.name === OTEL_BLOCKED_FILE)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(path.join(otelDir, OTEL_BLOCKED_FILE), 'utf8'));
+      if (parsed && parsed.v === 1 && parsed.records && typeof parsed.records === 'object' && !Array.isArray(parsed.records)) {
+        records = parsed.records;
+        due = new Set(dueBlockedPaths(parsed, now));
+      }
+    } catch {
+      records = null; // corrupt — no records
+    }
   }
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
@@ -1169,7 +1231,12 @@ function hasPendingChunks(otelDir) {
     } catch {
       continue;
     }
-    if (files.some((name) => name.endsWith('.jsonl'))) return true;
+    for (const name of files) {
+      if (!name.endsWith('.jsonl')) continue;
+      const key = `${entry.name}/${name}`;
+      const rec = records && Object.prototype.hasOwnProperty.call(records, key) ? records[key] : null;
+      if (!rec || typeof rec !== 'object' || Array.isArray(rec) || due.has(key)) return true;
+    }
   }
   return false;
 }
@@ -2226,12 +2293,14 @@ function requeueFailedJobs(now) {
 // A channel holds the queues, timers, backoff and auto-disable of one target. Legacy mode has one
 // channel (key `''`) whose target comes from the project config files (`readRealtimeTarget`). Shared
 // mode keys a channel by `normalizeGitRoot(gitRoot)` and takes its target from the latest
-// registration of that repo (DD-19); `RT_BUFFER_MAX_LINES` applies per channel.
+// registration of that repo (DD-19) — since hook 4.1.0 resolved through the registered `keyPath`
+// (`sharedRealtimeTarget`); `RT_BUFFER_MAX_LINES` applies per channel.
 // ---------------------------------------------------------------------------
 
 // The two config files the target is read from, under `<gitRoot>/.artisyn/config/` — the same pair
 // and the same "local wins, null means absent" shallow merge as env-context.js's `loadConfig`,
-// re-implemented here because this file may not require hook modules. Legacy mode only.
+// re-implemented here because this file may not require hook modules. Legacy mode, and in shared
+// mode the `keyPath` resolution (hook 4.1.0).
 const RT_CONFIG_DIR_SEGMENTS = ['.artisyn', 'config'];
 const RT_CONFIG_FILES = ['log-hub.json', 'log-hub.local.json'];
 
@@ -2285,6 +2354,12 @@ const rt = {
  * @property {number} disabledUntil 404/401/403 or a bad URL stop realtime until this time
  * @property {string|null} lastSignature
  * @property {boolean} failureLogged whether the current failure streak has been logged
+ * @property {{ encoding: 'zstd'|'gzip'|'identity', until: number }|null} encodingLatch the encoding
+ *   that last passed after a refusal, held for `RT_ENCODING_LATCH_MS`
+ * @property {boolean} zstdAdvertised the channel's last Log Hub answer advertised zstd
+ * @property {number} zstdRefusedUntil zstd refused: the advertisement is ignored until this time
+ * @property {number} intermediaryStreak batches in a row dropped as blocked by an intermediary
+ * @property {Map<number, number>} intermediaryLoggedAt per status: when an `rt-intermediary` line was last written
  */
 
 /**
@@ -2312,17 +2387,58 @@ function clampRealtimeInterval(value) {
 }
 
 /**
- * A JSON config file as a plain object; absent, unreadable, malformed or non-object ⇒ `{}`.
+ * A JSON config file as a plain object; absent, unreadable, malformed or non-object ⇒ `{}`. `state`
+ * tells which (for the hook 4.1.0 key-resolution log line only — never the content).
  * @param {string} file
- * @returns {Record<string, *>}
+ * @returns {{ value: Record<string, *>, state: 'ok'|'missing'|'unreadable'|'invalid' }}
  */
-function readConfigObject(file) {
+function readConfigFile(file) {
+  let text;
   try {
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
+    text = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    return { value: {}, state: err && err.code === 'ENOENT' ? 'missing' : 'unreadable' };
   }
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return { value: parsed, state: 'ok' };
+  } catch {
+    // falls through to `invalid`
+  }
+  return { value: {}, state: 'invalid' };
+}
+
+/**
+ * The realtime target of a config file pair `[log-hub.json, log-hub.local.json]`: shallow merge,
+ * local wins, a local `null` falls through, `requireHttps` from the local file only — as
+ * env-context.js's `loadConfig`. Reads both files; the caller caches by signature.
+ * @param {string[]} files
+ * @param {string} signature
+ * @returns {{ target: RealtimeTarget, localState: string }}
+ */
+function readRealtimeConfigFiles(files, signature) {
+  const shared = readConfigFile(files[0]);
+  const local = readConfigFile(files[1]);
+  const merged = { ...shared.value };
+  // Hook 3.5.0: requireHttps comes from the local file only (as env-context.js); serverUrl and
+  // apiKey merge as before — the local file wins.
+  delete merged.requireHttps;
+  for (const [key, value] of Object.entries(local.value)) {
+    if (value !== null) merged[key] = value;
+  }
+  let serverUrl = typeof merged.serverUrl === 'string' ? merged.serverUrl.trim().replace(/\/+$/, '') : '';
+  // FR-20: with requireHttps, plain http to a non-loopback host is refused (as env-context.js).
+  if (merged.requireHttps === true && isInsecureHttpUrl(serverUrl)) serverUrl = '';
+  return {
+    target: {
+      serverUrl,
+      apiKey: typeof merged.apiKey === 'string' ? merged.apiKey.trim() : '',
+      enabled: merged.otelRealtime !== false,
+      intervalMs: clampRealtimeInterval(merged.otelRealtimeIntervalMs),
+      signature,
+    },
+    localState: local.state,
+  };
 }
 
 /**
@@ -2366,7 +2482,8 @@ let rtTargetCache = null;
  * `.artisyn/config/log-hub.json` and `log-hub.local.json` under `gitRoot` (never `cwd`: this process
  * `chdir`s to `os.tmpdir()`). Shallow merge, local wins, a local `null` falls through — as
  * env-context.js's `loadConfig`. The files are re-read only when their mtime/size signature changes.
- * A shared receiver never reads repo files: its target comes with the registration.
+ * A shared receiver reads repo files only through a registration's `keyPath` (hook 4.1.0,
+ * `resolveKeyPathTarget`).
  * @param {string} gitRoot
  * @returns {RealtimeTarget}
  */
@@ -2378,31 +2495,121 @@ function readRealtimeTarget(gitRoot) {
   if (rtTargetCache && rtTargetCache.root === root && rtTargetCache.signature === signature) {
     return rtTargetCache.target;
   }
-
-  const merged = { ...readConfigObject(files[0]) };
-  // Hook 3.5.0: requireHttps comes from the local file only (as env-context.js); serverUrl and
-  // apiKey merge as before — the local file wins.
-  delete merged.requireHttps;
-  for (const [key, value] of Object.entries(readConfigObject(files[1]))) {
-    if (value !== null) merged[key] = value;
-  }
-  let serverUrl = typeof merged.serverUrl === 'string' ? merged.serverUrl.trim().replace(/\/+$/, '') : '';
-  // FR-20: with requireHttps, plain http to a non-loopback host is refused (as env-context.js).
-  if (merged.requireHttps === true && isInsecureHttpUrl(serverUrl)) serverUrl = '';
-  const target = {
-    serverUrl,
-    apiKey: typeof merged.apiKey === 'string' ? merged.apiKey.trim() : '',
-    enabled: merged.otelRealtime !== false,
-    intervalMs: clampRealtimeInterval(merged.otelRealtimeIntervalMs),
-    signature,
-  };
+  const { target } = readRealtimeConfigFiles(files, signature);
   rtTargetCache = { root, signature, target };
   return target;
 }
 
+// ---- shared mode: realtime key from `keyPath` (hook 4.1.0)
+//
+// The registry never holds a key on disk. A hook >= 4.1.0 registers `realtime.keyPath` — the
+// absolute path of the installed root's `.artisyn/config/log-hub.local.json` — and the receiver
+// reads the target from that file and its sibling `log-hub.json` (`keySource: 'keyPath'`). An older
+// hook still sends `realtime.apiKey`: that key is used while the entry is in memory, and a `keyPath`
+// derived from the registered `gitRoot` is persisted instead (`keySource: 'register'`).
+
+/** The file name a `keyPath` must end with (separators normalised to `/`). */
+const KEY_PATH_SUFFIX = `/${RT_CONFIG_DIR_SEGMENTS.join('/')}/${RT_CONFIG_FILES[1]}`;
+// Bounds of the per-`keyPath` target cache and of the "key unavailable" log-once set.
+const KEY_TARGET_CACHE_MAX = 1000;
+const KEY_UNAVAILABLE_LOGGED_MAX = 5000;
+
+/**
+ * @typedef {object} RegisteredRealtime
+ * @property {boolean} enabled
+ * @property {string} serverUrl
+ * @property {string} apiKey    an old hook's key, in memory only; always `""` on disk
+ * @property {number} intervalMs
+ * @property {string} keyPath   absolute path of the repo's `log-hub.local.json`
+ * @property {'keyPath'|'register'} keySource  `keyPath`: the whole target comes from the files;
+ *   `register`: the registered target, with only `apiKey` taken from the files when it is empty
+ */
+
+/**
+ * Whether a `keyPath` is usable: a string, absolute, ending (separator-normalised) in
+ * `.artisyn/config/log-hub.local.json`. Pure.
+ * @param {*} value
+ * @returns {boolean}
+ */
+function isValidKeyPath(value) {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed || !path.isAbsolute(trimmed)) return false;
+  return trimmed.replace(/\\/g, '/').endsWith(KEY_PATH_SUFFIX);
+}
+
+/**
+ * The `keyPath` derived from a registered `gitRoot` (old hooks send no `keyPath`), with the
+ * separator `gitRoot` uses. Pure.
+ * @param {string} gitRoot
+ * @returns {string}
+ */
+function deriveKeyPath(gitRoot) {
+  const root = String(gitRoot || '').trim();
+  const sep = root.includes('\\') ? '\\' : '/';
+  const base = root.replace(/[\\/]+$/, '');
+  return [base, ...RT_CONFIG_DIR_SEGMENTS, RT_CONFIG_FILES[1]].join(sep);
+}
+
+/** @type {Map<string, { signature: string, target: RealtimeTarget, localState: string }>} */
+const keyTargetCache = new Map();
+
+/** `<keyPath>\n<signature>` pairs whose "key unavailable" line was already logged (bounded). */
+const keyUnavailableLogged = new Set();
+
+/**
+ * The realtime target read from a `keyPath` and its sibling `log-hub.json`, cached per `keyPath`
+ * by the files' mtime+size signature: two `stat`s per call, a read only when a file changed.
+ * @param {string} keyPath
+ * @returns {{ target: RealtimeTarget, localState: string }}
+ */
+function resolveKeyPathTarget(keyPath) {
+  const files = [path.join(path.dirname(keyPath), RT_CONFIG_FILES[0]), keyPath];
+  const signature = configSignature(files);
+  const cached = keyTargetCache.get(keyPath);
+  if (cached && cached.signature === signature) return cached;
+  const resolved = readRealtimeConfigFiles(files, signature);
+  const entry = { signature, target: resolved.target, localState: resolved.localState };
+  if (!cached && keyTargetCache.size >= KEY_TARGET_CACHE_MAX) {
+    const oldest = keyTargetCache.keys().next();
+    if (!oldest.done) keyTargetCache.delete(oldest.value);
+  }
+  keyTargetCache.set(keyPath, entry);
+  return entry;
+}
+
+/**
+ * One `receiver.log` line per `(keyPath, signature)` when the key files yield no usable target:
+ * never per record, never the key. A fixed file has a new signature, so a later breakage logs again.
+ * @param {string} label  the channel's `repo=<repoKey> ` prefix
+ * @param {string} keyPath
+ * @param {string} signature
+ * @param {string} reason
+ */
+function logKeyUnavailable(label, keyPath, signature, reason) {
+  const key = `${keyPath}\n${signature}`;
+  if (keyUnavailableLogged.has(key)) return;
+  if (keyUnavailableLogged.size >= KEY_UNAVAILABLE_LOGGED_MAX) keyUnavailableLogged.clear();
+  keyUnavailableLogged.add(key);
+  receiverLog('rt-key-unavailable',
+    `${label}no realtime: ${reason} (keyPath=${keyPath}) — nothing is sent until the file is fixed; chunks still upload`);
+}
+
+/**
+ * Why a resolved target is not usable, or null when it is (or realtime is simply switched off).
+ * @param {RealtimeTarget} target
+ * @param {string} localState
+ * @returns {string|null}
+ */
+function keyUnavailableReason(target, localState) {
+  if (!target.enabled || (target.serverUrl && target.apiKey)) return null;
+  const missing = [!target.serverUrl ? 'no serverUrl' : '', !target.apiKey ? 'no apiKey' : ''].filter(Boolean).join(', ');
+  return localState === 'ok' ? missing : `${missing}; ${RT_CONFIG_FILES[1]} ${localState}`;
+}
+
 /**
  * Shared mode: the latest registration's realtime target and hook version per repo channel key.
- * @type {Map<string, { realtime: { enabled: boolean, serverUrl: string, apiKey: string, intervalMs: number }|null, hookVersion: string|null }>}
+ * @type {Map<string, { realtime: RegisteredRealtime|null, hookVersion: string|null }>}
  */
 const sharedRealtimeTargets = new Map();
 
@@ -2421,22 +2628,38 @@ function setSharedRealtimeTarget(target) {
 }
 
 /**
- * A shared channel's target, from the latest registration. The signature covers every field (the
- * key only as a hash), so a re-register with a fixed URL or key ends an auto-disable early.
+ * A shared channel's target, from the latest registration (hook 4.1.0: per its `keySource`).
+ * `keyPath`: everything from the key files. `register` with a key in memory (an old hook's
+ * register): the registered target as-is. `register` without one (loaded from disk): the persisted
+ * settings plus `apiKey` from the derived key files. The signature covers every resolved field (the
+ * key only as a hash), so a re-register or an edited key file with a fixed URL or key ends an
+ * auto-disable early. A target the files cannot complete is unusable (nothing is sent) and logged
+ * once per `(keyPath, signature)`.
  * @param {string} key
+ * @param {string} [label] the channel's log prefix
  * @returns {RealtimeTarget}
  */
-function sharedRealtimeTarget(key) {
+function sharedRealtimeTarget(key, label = '') {
   const known = sharedRealtimeTargets.get(key);
   const realtime = known ? known.realtime : null;
   if (!realtime) return { serverUrl: '', apiKey: '', enabled: false, intervalMs: RT_MIN_INTERVAL_MS, signature: '' };
-  const keyHash = crypto.createHash('sha256').update(realtime.apiKey).digest('hex').slice(0, 12);
+  let fields = { enabled: realtime.enabled, serverUrl: realtime.serverUrl, apiKey: realtime.apiKey, intervalMs: realtime.intervalMs };
+  const fromFiles = realtime.keySource === 'keyPath' || !realtime.apiKey;
+  if (fromFiles && isValidKeyPath(realtime.keyPath)) {
+    const resolved = resolveKeyPathTarget(realtime.keyPath);
+    fields = realtime.keySource === 'keyPath'
+      ? { enabled: resolved.target.enabled, serverUrl: resolved.target.serverUrl, apiKey: resolved.target.apiKey, intervalMs: resolved.target.intervalMs }
+      : Object.assign({}, fields, { apiKey: resolved.target.apiKey });
+    const reason = keyUnavailableReason(Object.assign({ signature: '' }, fields), resolved.localState);
+    if (reason) logKeyUnavailable(label, realtime.keyPath, resolved.signature, reason);
+  }
+  const keyHash = crypto.createHash('sha256').update(fields.apiKey).digest('hex').slice(0, 12);
   return {
-    serverUrl: realtime.serverUrl,
-    apiKey: realtime.apiKey,
-    enabled: realtime.enabled,
-    intervalMs: realtime.intervalMs,
-    signature: `${realtime.enabled}|${realtime.serverUrl}|${realtime.intervalMs}|${keyHash}`,
+    serverUrl: fields.serverUrl,
+    apiKey: fields.apiKey,
+    enabled: fields.enabled,
+    intervalMs: fields.intervalMs,
+    signature: `${fields.enabled}|${fields.serverUrl}|${fields.intervalMs}|${keyHash}`,
   };
 }
 
@@ -2465,6 +2688,11 @@ function realtimeChannel(key, label, resolveTarget) {
       disabledUntil: 0,
       lastSignature: null,
       failureLogged: false,
+      encodingLatch: null,
+      zstdAdvertised: false,
+      zstdRefusedUntil: 0,
+      intermediaryStreak: 0,
+      intermediaryLoggedAt: new Map(),
     };
     rt.channels.set(key, channel);
   }
@@ -2486,7 +2714,8 @@ function legacyRealtimeChannel() {
  */
 function sharedRealtimeChannel(target) {
   const key = normalizeGitRoot(target.gitRoot);
-  const channel = realtimeChannel(key, `repo=${target.repoKey} `, () => sharedRealtimeTarget(key));
+  const label = `repo=${target.repoKey} `;
+  const channel = realtimeChannel(key, label, () => sharedRealtimeTarget(key, label));
   const known = sharedRealtimeTargets.get(key);
   if (known) channel.hookVersion = known.hookVersion;
   return channel;
@@ -2520,12 +2749,14 @@ function retireRealtimeChannel(key) {
  */
 function currentRealtimeTarget(channel) {
   const target = channel.resolveTarget();
-  if (channel.lastSignature !== null && target.signature !== channel.lastSignature && channel.disabledUntil > 0) {
+  const changed = channel.lastSignature !== null && target.signature !== channel.lastSignature;
+  if (changed && channel.disabledUntil > 0) {
     channel.disabledUntil = 0;
     channel.failures = 0;
     channel.backoffUntil = 0;
-    receiverLog('rt-enable', `${channel.label}${runtime.shared ? 'registration changed' : 'project config changed'} — realtime channel re-enabled`);
+    receiverLog('rt-enable', `${channel.label}${runtime.shared ? 'registration or key file changed' : 'project config changed'} — realtime channel re-enabled`);
   }
+  if (changed) resetRealtimeEncodingState(channel);
   channel.lastSignature = target.signature;
   return target;
 }
@@ -2755,9 +2986,91 @@ function sendRealtimeBatch(channel, session, target, timeoutMs) {
   // The lines are already serialized: splice them in rather than parse and re-serialize them.
   const body = Buffer.from(`${head.slice(0, -1)},"lines":[${entries.map((e) => e.text).join(',')}]}`, 'utf8');
 
-  return postRealtime(target, body, timeoutMs).then((result) => {
-    applyRealtimeResult(channel, session, entries, batchSeq, reportedDropped, result);
+  // The encoding ladder runs here, on this same `body` — never through `requeueRealtimeBatch`, which
+  // would re-take the batch with new lines (a different body).
+  const ladder = realtimeEncodingLadder({
+    loopback: isLoopbackUrl(target.serverUrl),
+    zstdAdvertised: channel.zstdAdvertised,
+    zstdAvailable: isRealtimeZstdAvailable(),
+    zstdRefusedUntil: channel.zstdRefusedUntil,
+    latch: channel.encodingLatch,
+  }, Date.now());
+  const tried = [];
+  const steps = [];
+  const step = (encoding) => postRealtime(target, body, timeoutMs, encoding).then((result) => {
+    tried.push(encoding);
+    if (result.sentEncoding && result.sentEncoding !== encoding) tried.push(result.sentEncoding);
+    noteRealtimeAdvertisement(channel, result);
+    const decision = decideRealtimeAnswer({
+      status: result.status,
+      error: result.error,
+      bodyText: result.bodyText,
+      sentEncoding: result.sentEncoding || encoding,
+      ladder,
+      tried,
+      steps,
+      halved: session.halved,
+    });
+    if (decision.step) {
+      steps.push(decision.step);
+      if (decision.step.encoding === 'zstd' && decision.step.encodingRefusal) {
+        channel.zstdRefusedUntil = Date.now() + RT_ZSTD_REFUSE_MS;
+      }
+      if (decision.step.intermediary) logIntermediary(channel, result, decision);
+    }
+    if (decision.action === 'resend') return step(decision.encoding);
+    applyRealtimeResult(channel, session, entries, batchSeq, reportedDropped, result, decision, steps);
+    return undefined;
   });
+  return step(ladder[0]);
+}
+
+/**
+ * Forget a channel's encoding knowledge (latch, advertisement, zstd refusal, intermediary streak and
+ * log throttle) — on a target change.
+ * @param {RealtimeChannel} channel
+ */
+function resetRealtimeEncodingState(channel) {
+  channel.encodingLatch = null;
+  channel.zstdAdvertised = false;
+  channel.zstdRefusedUntil = 0;
+  channel.intermediaryStreak = 0;
+  channel.intermediaryLoggedAt = new Map();
+}
+
+/**
+ * Learn the advertisement from a Log Hub answer (2xx, or `isLogHubError`): zstd only when its
+ * `X-LogHub-Accept-Encoding` lists it (a missing header = an older server, gzip only). An
+ * intermediary answer never touches it.
+ * @param {RealtimeChannel} channel
+ * @param {{ status: number, bodyText?: string, acceptEncoding?: string|null }} result
+ */
+function noteRealtimeAdvertisement(channel, result) {
+  const ok = result.status >= 200 && result.status < 300;
+  if (!ok && !isLogHubError(result.status, result.bodyText || '')) return;
+  channel.zstdAdvertised = parseRealtimeAcceptEncoding(result.acceptEncoding).includes('zstd');
+}
+
+/**
+ * One `rt-intermediary` line per channel and status per `RT_INTERMEDIARY_LOG_MS`.
+ * @param {RealtimeChannel} channel
+ * @param {{ status: number, snippet?: string }} result
+ * @param {{ action: string, encoding?: string, step: { encoding: string } }} decision
+ */
+function logIntermediary(channel, result, decision) {
+  const now = Date.now();
+  if (!shouldLogIntermediary(channel.intermediaryLoggedAt.get(result.status), now)) return;
+  channel.intermediaryLoggedAt.set(result.status, now);
+  const what = decision.action === 'resend'
+    ? `resending as ${encodingLabel(decision.encoding)}`
+    : 'no encoding left — batch dropped (still in the chunk files)';
+  receiverLog('rt-intermediary',
+    `${channel.label}realtime batch refused by an intermediary (HTTP ${result.status}, ${encodingLabel(decision.step.encoding)}) — ${what}; answer: ${result.snippet || ''}`);
+}
+
+/** @param {string|undefined} enc @returns {string} `identity` → `plain` */
+function encodingLabel(enc) {
+  return enc === 'identity' ? 'plain' : String(enc);
 }
 
 /**
@@ -2806,95 +3119,464 @@ function disableRealtime(channel, reason) {
 }
 
 /**
- * Apply the server's answer to one batch (DD-13 status handling).
+ * Apply the final decision for one batch (DD-13 status handling; algorithm doc
+ * otel-realtime-backoff.md). `decision` comes from `decideRealtimeAnswer`; `steps` are the ladder's
+ * refused steps for this batch.
  * @param {RealtimeChannel} channel
  * @param {RealtimeSession} session
  * @param {RealtimeEntry[]} entries
  * @param {number} batchSeq
  * @param {number} reportedDropped - the `droppedLines` this batch carried
- * @param {{ status: number, body?: *, error?: string }} result
+ * @param {{ status: number, body?: *, bodyText?: string, sentEncoding?: string, error?: string }} result
+ * @param {{ action: string, reason?: string }} decision
+ * @param {Array<{ encoding: string, logHub: boolean, intermediary: boolean, encodingRefusal: boolean }>} [steps]
  */
-function applyRealtimeResult(channel, session, entries, batchSeq, reportedDropped, result) {
+function applyRealtimeResult(channel, session, entries, batchSeq, reportedDropped, result, decision, steps = []) {
   const status = result.status;
   const label = channel.label;
+  const now = Date.now();
+  const logHubSeen = decision.action === 'accept' || steps.some((s) => s.logHub)
+    || isLogHubError(status, result.bodyText || '');
+  channel.intermediaryStreak = nextIntermediaryStreak(channel.intermediaryStreak, decision.action, logHubSeen).streak;
 
-  if (status >= 200 && status < 300) {
-    session.dropped = Math.max(0, session.dropped - reportedDropped);
-    session.halved = false;
-    if (channel.failureLogged) receiverLog('rt-recovered', `${label}realtime channel reachable again after ${channel.failures} failure(s)`);
-    channel.failures = 0;
-    channel.backoffUntil = 0;
-    channel.failureLogged = false;
-    const body = result.body && typeof result.body === 'object' ? result.body : {};
-    if (typeof body.minIntervalMs === 'number' && Number.isFinite(body.minIntervalMs) && body.minIntervalMs > 0) {
-      channel.serverMinIntervalMs = Math.min(body.minIntervalMs, RT_SERVER_INTERVAL_CAP_MS);
+  switch (decision.action) {
+    case 'accept': {
+      const memory = realtimeSuccessMemory(steps, result.sentEncoding || 'identity', now);
+      if (memory.latch) channel.encodingLatch = memory.latch;
+      if (memory.refuseZstd) channel.zstdRefusedUntil = now + RT_ZSTD_REFUSE_MS;
+      session.dropped = Math.max(0, session.dropped - reportedDropped);
+      session.halved = false;
+      if (channel.failureLogged) receiverLog('rt-recovered', `${label}realtime channel reachable again after ${channel.failures} failure(s)`);
+      channel.failures = 0;
+      channel.backoffUntil = 0;
+      channel.failureLogged = false;
+      const body = result.body && typeof result.body === 'object' ? result.body : {};
+      if (typeof body.minIntervalMs === 'number' && Number.isFinite(body.minIntervalMs) && body.minIntervalMs > 0) {
+        channel.serverMinIntervalMs = Math.min(body.minIntervalMs, RT_SERVER_INTERVAL_CAP_MS);
+      }
+      if (body.ignored === 'deleted') stopRealtimeSession(channel, session, 'the session is deleted on the server');
+      return;
     }
-    if (body.ignored === 'deleted') stopRealtimeSession(channel, session, 'the session is deleted on the server');
-    return;
-  }
-
-  if (status === 404 || status === 401 || status === 403) {
-    session.dropped += entries.length;
-    session.retrySeq = batchSeq;
-    disableRealtime(channel, status === 404
-      ? 'server answered 404 (older Log Hub without the realtime route)'
-      : `server answered ${status} (API key rejected)`);
-    return;
-  }
-
-  if (status === 409) {
-    stopRealtimeSession(channel, session, 'server answered 409 (the session belongs to another user)');
-    return;
-  }
-
-  if (status === 413) {
-    if (!session.halved) {
+    case 'drop-blocked': {
+      // Only this batch is lost to realtime (it is in the chunk files); the server sees the gap
+      // through `droppedLines`. Ten in a row turn the channel off.
+      session.dropped += entries.length;
+      session.retrySeq = batchSeq;
+      if (channel.intermediaryStreak >= RT_INTERMEDIARY_DISABLE_STREAK) {
+        channel.intermediaryStreak = 0;
+        disableRealtime(channel, 'blocked by an intermediary');
+      }
+      return;
+    }
+    case 'disable':
+      session.dropped += entries.length;
+      session.retrySeq = batchSeq;
+      disableRealtime(channel, decision.reason || `server answered ${status}`);
+      return;
+    case 'stop-session':
+      stopRealtimeSession(channel, session, 'server answered 409 (the session belongs to another user)');
+      return;
+    case 'halve':
       session.halved = true;
       requeueRealtimeBatch(channel, session, entries, batchSeq);
       receiverLog('rt-too-large', `${label}session ${session.id}: batch of ${entries.length} line(s) answered 413 — retrying at half size`);
-    } else {
-      session.halved = false;
+      return;
+    case 'backoff':
+      requeueRealtimeBatch(channel, session, entries, batchSeq);
+      channel.backoffUntil = now + nextRealtimeDelay(channel.failures);
+      channel.failures++;
+      if (!channel.failureLogged) {
+        channel.failureLogged = true;
+        receiverLog('rt-fail', `${label}realtime send failed (${status === 0 ? result.error || 'network' : `HTTP ${status}`}) — retrying with backoff`);
+      }
+      return;
+    default: {
+      // 'drop': any other 4xx (a validation 400 in every encoding, a half-size 413, …) — resending
+      // the same lines cannot help. Counted once, at the end of the ladder.
+      if (status === 413) session.halved = false;
       session.dropped += entries.length;
       session.retrySeq = batchSeq;
-      receiverLog('rt-too-large', `${label}session ${session.id}: half-size batch of ${entries.length} line(s) answered 413 — dropped (still in the chunk files)`);
+      const what = status === 413 ? 'half-size batch' : 'batch';
+      receiverLog(status === 413 ? 'rt-too-large' : 'rt-rejected',
+        `${label}session ${session.id}: ${what} of ${entries.length} line(s) answered ${status} — dropped (still in the chunk files)`);
     }
-    return;
   }
+}
 
-  if (status === 0 && result.error === 'bad-url') {
-    session.dropped += entries.length;
-    session.retrySeq = batchSeq;
-    disableRealtime(channel, 'serverUrl is not a valid URL');
-    return;
+// --- "Who answered" rule: receiver-local twin of `upload-logs.js` (plan
+// 2026-12-10-otel-loss-waf-heal; algorithm doc hook-upload-skip.md rules 11-12). The receiver
+// requires no other hook module, so the two functions are copied here built-ins only; the same
+// rows of hook-upload-skip.json run against both copies (upload-skip.algo.test.js).
+
+/** How many bytes of a non-2xx answer are kept for the "who answered" rule (the raw body). */
+const RAW_ERROR_BODY_CAP = 65536;
+
+/**
+ * Whether an answer came from Log Hub itself: a non-2xx status whose body parses as JSON with a
+ * numeric `statusCode`. A body cut off by the cap still counts when it starts with `{` and carries
+ * a numeric `"statusCode"` field. Anything else is an intermediary (WAF page, proxy error).
+ * @param {number} status
+ * @param {string} bodyText the raw answer body (capped)
+ * @returns {boolean}
+ */
+function isLogHubError(status, bodyText) {
+  if (typeof status !== 'number' || (status >= 200 && status < 300)) return false;
+  const text = typeof bodyText === 'string' ? bodyText.trim() : '';
+  if (!text.startsWith('{')) return false;
+  try {
+    const parsed = JSON.parse(text);
+    return !!parsed && typeof parsed === 'object' && typeof parsed.statusCode === 'number';
+  } catch {
+    return /"statusCode"\s*:\s*-?\d/.test(text);
   }
-
-  if (status === 0 || status >= 500) {
-    requeueRealtimeBatch(channel, session, entries, batchSeq);
-    channel.backoffUntil = Date.now() + nextRealtimeDelay(channel.failures);
-    channel.failures++;
-    if (!channel.failureLogged) {
-      channel.failureLogged = true;
-      receiverLog('rt-fail', `${label}realtime send failed (${status === 0 ? result.error || 'network' : `HTTP ${status}`}) — retrying with backoff`);
-    }
-    return;
-  }
-
-  // Any other 4xx (400 malformed body, …): resending the same lines cannot help.
-  session.dropped += entries.length;
-  session.retrySeq = batchSeq;
-  receiverLog('rt-rejected', `${label}session ${session.id}: batch of ${entries.length} line(s) answered ${status} — dropped (still in the chunk files)`);
 }
 
 /**
- * POST one realtime body, gzipped when over `RT_GZIP_MIN_BYTES`, with a hard overall timeout.
- * Resolves `{ status, body }` for any HTTP answer and `{ status: 0, error }` for a timeout, a
- * network error or an unusable URL. Never rejects.
+ * Whether a refused body is resent in the next untried encoding of its ladder: a 415 to a
+ * compressed body, Log Hub's `Malformed <sentEncoding> request body` 400, or an intermediary answer
+ * whose status is in `statusSet` → `'next'`; anything else → null.
+ * @param {'zstd'|'gzip'|'identity'|null} sentEncoding
+ * @param {number|null} status
+ * @param {string} bodyText the raw answer body (capped)
+ * @param {ReadonlyArray<number>} statusSet the calling side's intermediary status set
+ * @returns {'next'|null}
+ */
+function encodingRetry(sentEncoding, status, bodyText, statusSet) {
+  const enc = sentEncoding === 'gzip' || sentEncoding === 'zstd' ? sentEncoding : 'identity';
+  if (typeof status !== 'number' || (status >= 200 && status < 300)) return null;
+  if (status === 415 && enc !== 'identity') return 'next';
+  if (isLogHubError(status, bodyText)) {
+    if (status !== 400 || enc === 'identity') return null;
+    let message = '';
+    try {
+      const parsed = JSON.parse(bodyText);
+      message = parsed && typeof parsed.message === 'string' ? parsed.message : '';
+    } catch {
+      // a cut-off Log Hub body carries no usable message
+    }
+    return message === `Malformed ${enc} request body` ? 'next' : null;
+  }
+  return Array.isArray(statusSet) && statusSet.includes(status) ? 'next' : null;
+}
+
+// --- Realtime encoding ladder and answer decision (plan 2026-12-10-otel-loss-waf-heal; algorithm doc
+// otel-realtime-backoff.md rules 3-12). Pure, exported for otel-realtime.algo.test.js.
+
+/**
+ * True when `url` addresses this same machine (receiver-local copy of upload-logs.js's
+ * `isLoopbackServerUrl`): compressing for it is pure loss.
+ * @param {string} url
+ * @returns {boolean}
+ */
+function isLoopbackUrl(url) {
+  const raw = typeof url === 'string' ? url.trim() : '';
+  if (!raw) return false;
+  let host;
+  try {
+    host = new URL(raw).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  } catch {
+    return false;
+  }
+  if (host === 'localhost' || host.endsWith('.localhost')) return true;
+  if (host === '::1' || host === '0:0:0:0:0:0:0:1') return true;
+  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+}
+
+/**
+ * `X-LogHub-Accept-Encoding` as a list of lowercase encodings; `[]` when absent.
+ * @param {unknown} value
+ * @returns {string[]}
+ */
+function parseRealtimeAcceptEncoding(value) {
+  const raw = Array.isArray(value) ? value.join(',') : value;
+  if (typeof raw !== 'string') return [];
+  return raw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+}
+
+/**
+ * The encoding ladder of one realtime batch (rule 3). Loopback: plain only. Otherwise zstd first when
+ * the channel's last Log Hub answer advertised it, it is not refused and this Node has it, then gzip,
+ * then plain. A live latch (rule 7) puts the encoding that last passed first: `identity` → plain then
+ * gzip, `gzip` → gzip then plain.
+ * @param {{ loopback: boolean, zstdAdvertised?: boolean, zstdAvailable?: boolean,
+ *   zstdRefusedUntil?: number, latch?: { encoding: string, until: number }|null }} input
+ * @param {number} now
+ * @returns {Array<'zstd'|'gzip'|'identity'>}
+ */
+function realtimeEncodingLadder(input, now) {
+  if (input.loopback) return ['identity'];
+  const latch = input.latch && typeof input.latch.until === 'number' && input.latch.until > now ? input.latch.encoding : null;
+  if (latch === 'identity') return ['identity', 'gzip'];
+  if (latch === 'gzip') return ['gzip', 'identity'];
+  const refused = typeof input.zstdRefusedUntil === 'number' && input.zstdRefusedUntil > now;
+  return input.zstdAdvertised && input.zstdAvailable && !refused ? ['zstd', 'gzip', 'identity'] : ['gzip', 'identity'];
+}
+
+/**
+ * The next untried encoding after `current` (rule 4): the next ladder entry not yet sent; a refused
+ * plain body falls back to gzip when the ladder has it. Null when the ladder is exhausted.
+ * @param {ReadonlyArray<string>} ladder
+ * @param {string} current
+ * @param {Iterable<string>} tried
+ * @returns {'zstd'|'gzip'|'identity'|null}
+ */
+function nextRealtimeEncoding(ladder, current, tried) {
+  const done = new Set(tried);
+  done.add(current);
+  const at = ladder.indexOf(current);
+  for (let i = at + 1; i < ladder.length && at >= 0; i++) {
+    if (!done.has(ladder[i])) return /** @type {'zstd'|'gzip'|'identity'} */ (ladder[i]);
+  }
+  if (current === 'identity' && ladder.includes('gzip') && !done.has('gzip')) return 'gzip';
+  return null;
+}
+
+/**
+ * Classify one refused realtime answer (rule 5). On top of the shared `encodingRetry` with the
+ * realtime status set, **any** Log Hub 400 to a compressed send is resent (`realtimeEncodingRetry`):
+ * an older server behind a proxy that strips or decodes `Content-Encoding` answers a JSON-parse 400,
+ * not `Malformed <enc>`. Such a 400, a 415 to a compressed body and Log Hub's `Malformed <enc>` are
+ * encoding refusals; a non-Log-Hub 400 / 401 / 403 / 404 is an intermediary.
+ * @param {'zstd'|'gzip'|'identity'|null} sentEncoding
+ * @param {number|null} status
+ * @param {string} bodyText the raw answer body (capped)
+ * @returns {{ retry: 'next'|null, logHub: boolean, intermediary: boolean, encodingRefusal: boolean }}
+ */
+function classifyRealtimeAnswer(sentEncoding, status, bodyText) {
+  const enc = sentEncoding === 'gzip' || sentEncoding === 'zstd' ? sentEncoding : 'identity';
+  const logHub = isLogHubError(/** @type {number} */ (status), bodyText);
+  const out = { retry: /** @type {'next'|null} */ (null), logHub, intermediary: false, encodingRefusal: false };
+  if (typeof status !== 'number' || (status >= 200 && status < 300)) return out;
+  const shared = encodingRetry(enc, status, bodyText, RT_STATUS_SET);
+  if (logHub) {
+    if (status === 400 && enc !== 'identity') {
+      out.retry = 'next';
+      out.encodingRefusal = true;
+    } else if (status === 415 && enc !== 'identity') {
+      out.retry = 'next';
+      out.encodingRefusal = true;
+    }
+    return out;
+  }
+  if (status === 415 && enc !== 'identity') {
+    out.retry = 'next';
+    out.encodingRefusal = true;
+    return out;
+  }
+  if (shared === 'next') {
+    out.retry = 'next';
+    out.intermediary = true;
+  }
+  return out;
+}
+
+/**
+ * `'next'` when a refused realtime batch is resent in the next untried encoding (rule 5).
+ * @param {'zstd'|'gzip'|'identity'|null} sentEncoding
+ * @param {number|null} status
+ * @param {string} bodyText
+ * @returns {'next'|null}
+ */
+function realtimeEncodingRetry(sentEncoding, status, bodyText) {
+  return classifyRealtimeAnswer(sentEncoding, status, bodyText).retry;
+}
+
+/**
+ * Whether an exhausted ladder means "blocked by an intermediary" (rule 6): every step refused by an
+ * intermediary or by an encoding refusal, and at least one by an intermediary.
+ * @param {Array<{ intermediary: boolean, encodingRefusal: boolean }>} steps
+ * @returns {boolean}
+ */
+function isBlockedRealtimeLadder(steps) {
+  if (!Array.isArray(steps) || steps.length === 0) return false;
+  return steps.every((s) => s.intermediary || s.encodingRefusal) && steps.some((s) => s.intermediary);
+}
+
+/**
+ * What to do with one realtime answer (rules 5, 6, 10). `steps` are the batch's earlier refused
+ * steps. Actions: `accept` (2xx), `resend` (in `encoding`), `drop-blocked`, `drop`, `disable` (with
+ * `reason`), `stop-session` (409), `halve` (first 413), `backoff` (5xx, timeout, network error).
+ * @param {{ status: number, error?: string, bodyText?: string, sentEncoding: string,
+ *   ladder: ReadonlyArray<string>, tried: Iterable<string>, steps: Array<object>, halved?: boolean }} input
+ * @returns {{ action: string, encoding?: string, reason?: string,
+ *   step?: { encoding: string, status: number, logHub: boolean, intermediary: boolean, encodingRefusal: boolean } }}
+ */
+function decideRealtimeAnswer(input) {
+  const status = input.status;
+  if (status >= 200 && status < 300) return { action: 'accept' };
+  const sent = input.sentEncoding === 'gzip' || input.sentEncoding === 'zstd' ? input.sentEncoding : 'identity';
+  const cls = classifyRealtimeAnswer(sent, status, input.bodyText || '');
+  if (cls.retry === 'next') {
+    const step = { encoding: sent, status, logHub: cls.logHub, intermediary: cls.intermediary, encodingRefusal: cls.encodingRefusal };
+    const next = nextRealtimeEncoding(input.ladder, sent, input.tried);
+    if (next) return { action: 'resend', encoding: next, step };
+    const all = [...(Array.isArray(input.steps) ? input.steps : []), step];
+    return { action: isBlockedRealtimeLadder(all) ? 'drop-blocked' : 'drop', step };
+  }
+  if (status === 404 || status === 401 || status === 403) {
+    // Only a Log Hub answer gets here: an intermediary's 401 / 403 / 404 always steps the ladder.
+    return {
+      action: 'disable',
+      reason: status === 404
+        ? 'server answered 404 (older Log Hub without the realtime route)'
+        : `server answered ${status} (API key rejected)`,
+    };
+  }
+  if (status === 409) return { action: 'stop-session' };
+  if (status === 413) return { action: input.halved ? 'drop' : 'halve' };
+  if (status === 0 && input.error === 'bad-url') return { action: 'disable', reason: 'serverUrl is not a valid URL' };
+  if (status === 0 || status >= 500) return { action: 'backoff' };
+  return { action: 'drop' };
+}
+
+/**
+ * What a success teaches the channel (rules 7, 8): after at least one refused step, the encoding that
+ * passed is latched for `RT_ENCODING_LATCH_MS`; zstd refused by an intermediary and a later encoding
+ * passing refuses zstd for `RT_ZSTD_REFUSE_MS`. A first-step success changes nothing.
+ * @param {Array<{ encoding: string, intermediary: boolean }>} steps the refused steps before the success
+ * @param {string} successEncoding
+ * @param {number} now
+ * @returns {{ latch: { encoding: string, until: number }|null, refuseZstd: boolean }}
+ */
+function realtimeSuccessMemory(steps, successEncoding, now) {
+  if (!Array.isArray(steps) || steps.length === 0) return { latch: null, refuseZstd: false };
+  return {
+    latch: { encoding: successEncoding, until: now + RT_ENCODING_LATCH_MS },
+    refuseZstd: successEncoding !== 'zstd' && steps.some((s) => s.encoding === 'zstd' && s.intermediary),
+  };
+}
+
+/**
+ * The channel's intermediary streak after a batch's final action (rule 9): a batch dropped as blocked
+ * adds one; a batch that ends on a 2xx or met any Log Hub answer resets it; anything else (a
+ * timeout, a proxy's 5xx) leaves it. `disable` when it reaches `RT_INTERMEDIARY_DISABLE_STREAK`.
+ * @param {number} streak
+ * @param {string} action the final `decideRealtimeAnswer` action
+ * @param {boolean} logHubSeen whether any answer of this batch came from Log Hub (or was a 2xx)
+ * @returns {{ streak: number, disable: boolean }}
+ */
+function nextIntermediaryStreak(streak, action, logHubSeen) {
+  const prev = typeof streak === 'number' && streak > 0 ? Math.floor(streak) : 0;
+  let next = prev;
+  if (action === 'drop-blocked') next = prev + 1;
+  else if (action === 'accept' || logHubSeen) next = 0;
+  return { streak: next, disable: next >= RT_INTERMEDIARY_DISABLE_STREAK };
+}
+
+/**
+ * Whether an `rt-intermediary` line may be written now (rule 11): never logged for this status on
+ * this channel, or last logged at least `RT_INTERMEDIARY_LOG_MS` ago.
+ * @param {number|undefined|null} lastLoggedAt
+ * @param {number} now
+ * @returns {boolean}
+ */
+function shouldLogIntermediary(lastLoggedAt, now) {
+  return typeof lastLoggedAt !== 'number' || now - lastLoggedAt >= RT_INTERMEDIARY_LOG_MS || now < lastLoggedAt;
+}
+
+/**
+ * The answer snippet for `receiver.log` (rule 12): the first `RT_SNIPPET_MAX_BYTES` bytes of the body
+ * on one line — whitespace runs collapsed to one space, other control characters escaped as `\xNN` —
+ * cut to at most `RT_SNIPPET_MAX_BYTES` UTF-8 bytes without splitting a character.
+ * @param {string|Buffer} body
+ * @returns {string}
+ */
+function realtimeSnippet(body) {
+  const buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : '', 'utf8');
+  let text = buf.subarray(0, RT_SNIPPET_MAX_BYTES).toString('utf8').replace(/\uFFFD+$/, '');
+  text = text.replace(/[ ]*[\t\n\r][\t\n\r ]*/g, ' ')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\x00-\x1f\x7f\u2028\u2029]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`)
+    .trim();
+  if (Buffer.byteLength(text, 'utf8') <= RT_SNIPPET_MAX_BYTES) return text;
+  let out = '';
+  let bytes = 0;
+  for (const ch of text) {
+    const n = Buffer.byteLength(ch, 'utf8');
+    if (bytes + n > RT_SNIPPET_MAX_BYTES) break;
+    out += ch;
+    bytes += n;
+  }
+  return out;
+}
+
+/**
+ * Whether a zstd frame declares its content size (receiver-local copy of upload-logs.js's
+ * `hasZstdFrameContentSize`): the FCS flag, or Single_Segment (a 1-byte size).
+ * @param {Buffer} buf
+ * @returns {boolean}
+ */
+function hasRealtimeZstdContentSize(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 5) return false;
+  if (buf[0] !== 0x28 || buf[1] !== 0xb5 || buf[2] !== 0x2f || buf[3] !== 0xfd) return false;
+  return (buf[4] >> 6) !== 0 || (buf[4] & 0x20) !== 0;
+}
+
+/**
+ * zstd one-shot with the pledged source size; null when this Node has no zstd or the frame does not
+ * declare its size (the batch then goes gzip).
+ * @param {Buffer} buf
+ * @returns {Buffer|null}
+ */
+function realtimeZstd(buf) {
+  const z = /** @type {any} */ (zlib);
+  if (typeof z.zstdCompressSync !== 'function') return null;
+  try {
+    const c = z.constants;
+    const params = {};
+    if (typeof c.ZSTD_c_compressionLevel === 'number') params[c.ZSTD_c_compressionLevel] = RT_ZSTD_LEVEL;
+    if (typeof c.ZSTD_c_contentSizeFlag === 'number') params[c.ZSTD_c_contentSizeFlag] = 1;
+    const out = z.zstdCompressSync(buf, { params, pledgedSrcSize: buf.length });
+    return hasRealtimeZstdContentSize(out) ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+let rtZstdAvailable = null;
+
+/** @returns {boolean} whether this Node can send zstd the server can size (probed once) */
+function isRealtimeZstdAvailable() {
+  if (rtZstdAvailable === null) rtZstdAvailable = realtimeZstd(Buffer.from('{"probe":true}', 'utf8')) !== null;
+  return rtZstdAvailable;
+}
+
+/**
+ * `buf` in `encoding`; a zstd body the server could not size comes back gzip, and a gzip failure
+ * comes back plain.
+ * @param {'zstd'|'gzip'|'identity'} encoding
+ * @param {Buffer} buf
+ * @returns {{ body: Buffer, encoding: 'zstd'|'gzip'|'identity' }}
+ */
+function encodeRealtimeBody(encoding, buf) {
+  if (encoding === 'zstd') {
+    const z = realtimeZstd(buf);
+    if (z) return { body: z, encoding: 'zstd' };
+    encoding = 'gzip';
+  }
+  if (encoding === 'gzip') {
+    try {
+      return { body: zlib.gzipSync(buf), encoding: 'gzip' };
+    } catch {
+      return { body: buf, encoding: 'identity' };
+    }
+  }
+  return { body: buf, encoding: 'identity' };
+}
+
+/**
+ * POST one realtime body in `encoding` (default: gzip), with a hard overall timeout. Resolves
+ * `{ status, body, bodyText, sentEncoding, snippet, acceptEncoding }` for any HTTP answer — `body`
+ * the parsed JSON or null, `bodyText` the raw answer capped at `RAW_ERROR_BODY_CAP` — and
+ * `{ status: 0, error, sentEncoding }` for a timeout, a network error or an unusable URL. Never rejects.
  * @param {{ serverUrl: string, apiKey: string }} target
  * @param {Buffer} rawBody
  * @param {number} timeoutMs
- * @returns {Promise<{ status: number, body?: *, error?: string }>}
+ * @param {'zstd'|'gzip'|'identity'} [encoding]
+ * @returns {Promise<{ status: number, body?: *, bodyText?: string, sentEncoding?: 'zstd'|'gzip'|'identity',
+ *   snippet?: string, acceptEncoding?: string|null, error?: string }>}
  */
-function postRealtime(target, rawBody, timeoutMs) {
+function postRealtime(target, rawBody, timeoutMs, encoding = 'gzip') {
   return new Promise((resolve) => {
     let settled = false;
     let timer = null;
@@ -2910,24 +3592,19 @@ function postRealtime(target, rawBody, timeoutMs) {
       url = new URL(`${target.serverUrl}${RT_ROUTE}`);
       if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('protocol');
     } catch {
-      done({ status: 0, error: 'bad-url' });
+      done({ status: 0, error: 'bad-url', sentEncoding: encoding });
       return;
     }
 
-    let payload = rawBody;
+    const encoded = encodeRealtimeBody(encoding, rawBody);
+    const payload = encoded.body;
+    const sentEncoding = encoded.encoding;
     const headers = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
       'X-API-Key': target.apiKey,
     };
-    if (rawBody.length > RT_GZIP_MIN_BYTES) {
-      try {
-        payload = zlib.gzipSync(rawBody);
-        headers['Content-Encoding'] = 'gzip';
-      } catch {
-        payload = rawBody;
-      }
-    }
+    if (sentEncoding !== 'identity') headers['Content-Encoding'] = sentEncoding;
     headers['Content-Length'] = String(payload.length);
 
     try {
@@ -2942,35 +3619,46 @@ function postRealtime(target, rawBody, timeoutMs) {
         const chunks = [];
         let size = 0;
         res.on('data', (chunk) => {
-          // The answer is a small JSON object; never buffer an unexpected large body.
-          if (size < 65536) {
-            chunks.push(chunk);
-            size += chunk.length;
+          // The answer is a small JSON object; never buffer more than the raw-body cap.
+          if (size < RAW_ERROR_BODY_CAP) {
+            const part = chunk.subarray(0, RAW_ERROR_BODY_CAP - size);
+            chunks.push(part);
+            size += part.length;
           }
         });
-        res.on('error', () => done({ status: 0, error: 'network' }));
+        res.on('error', () => done({ status: 0, error: 'network', sentEncoding }));
         res.on('end', () => {
+          const raw = Buffer.concat(chunks);
+          const bodyText = raw.toString('utf8');
           let parsed = null;
           try {
-            parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            parsed = JSON.parse(bodyText);
           } catch {
             parsed = null;
           }
-          done({ status: res.statusCode || 0, body: parsed });
+          const header = res.headers ? res.headers['x-loghub-accept-encoding'] : undefined;
+          done({
+            status: res.statusCode || 0,
+            body: parsed,
+            bodyText,
+            sentEncoding,
+            snippet: realtimeSnippet(raw),
+            acceptEncoding: Array.isArray(header) ? header.join(',') : (typeof header === 'string' ? header : null),
+          });
         });
       });
       timer = setTimeout(() => {
-        done({ status: 0, error: 'timeout' });
+        done({ status: 0, error: 'timeout', sentEncoding });
         try {
           req.destroy();
         } catch {
           // already gone
         }
       }, Math.max(1, timeoutMs));
-      req.on('error', (err) => done({ status: 0, error: err && err.code ? err.code : 'network' }));
+      req.on('error', (err) => done({ status: 0, error: err && err.code ? err.code : 'network', sentEncoding }));
       req.end(payload);
     } catch {
-      done({ status: 0, error: 'network' });
+      done({ status: 0, error: 'network', sentEncoding });
     }
   });
 }
@@ -3181,7 +3869,7 @@ function readSharedToken(stateDir) {
  * @property {string} repoKey
  * @property {{ logs: boolean, metrics: boolean, spans: boolean }} signals
  * @property {string|null} uploader
- * @property {{ enabled: boolean, serverUrl: string, apiKey: string, intervalMs: number }|null} realtime
+ * @property {RegisteredRealtime|null} realtime  on disk `apiKey` is always `""` (`toPersistedEntry`)
  * @property {string} registeredAt  ISO
  * @property {string} lastSeenAt    ISO — register and every routed record
  * @property {{ logs: number, metrics: number, spans: number }} received
@@ -3225,7 +3913,10 @@ function pruneRegistry(sessions, now) {
 
 /**
  * Load `<stateDir>/registry.json` into the in-memory registry, dropping expired entries. A missing
- * or malformed file is an empty registry.
+ * or malformed file is an empty registry. Each entry's `realtime` is normalised to the hook 4.1.0
+ * shape (`normalizeRealtime`, persisted rules); an entry an older receiver wrote with a key keeps
+ * that key in memory (`keySource: 'register'`), and the registry is rewritten keyless at the next
+ * debounced flush (FR-4).
  */
 function loadRegistry() {
   registry.clear();
@@ -3238,13 +3929,22 @@ function loadRegistry() {
   }
   const sessions = parsed && typeof parsed === 'object' ? parsed.sessions : null;
   const total = sessions && typeof sessions === 'object' ? Object.keys(sessions).length : 0;
-  for (const [sessionId, entry] of pruneRegistry(sessions, Date.now())) registry.set(sessionId, entry);
-  if (total > 0) receiverLog('registry-load', `sessions=${registry.size} expired=${total - registry.size}`);
+  let withKey = 0;
+  for (const [sessionId, entry] of pruneRegistry(sessions, Date.now())) {
+    const raw = entry.realtime;
+    if (raw && typeof raw === 'object' && typeof raw.apiKey === 'string' && raw.apiKey.trim()) withKey++;
+    entry.realtime = normalizeRealtime(raw, entry.gitRoot, { persisted: true });
+    registry.set(sessionId, entry);
+  }
+  if (total > 0) receiverLog('registry-load', `sessions=${registry.size} expired=${total - registry.size}${withKey ? ` keyed=${withKey}` : ''}`);
+  // An older receiver's file still holds keys: rewrite it without them.
+  if (withKey > 0) scheduleRegistryPersist();
 }
 
 /**
  * Write the registry now (tmp + rename, mode 0o600), dropping expired entries first. Cancels a
- * pending debounced write. Never throws.
+ * pending debounced write. Never throws. Writes `toPersistedEntry` projections, so neither the file
+ * nor its `.tmp` ever holds a key value (hook 4.1.0).
  */
 function flushRegistry() {
   if (registryPersistTimer) {
@@ -3258,7 +3958,7 @@ function flushRegistry() {
   }
   const file = path.join(runtime.stateDir, STATE_REGISTRY_FILE);
   const tmp = `${file}.${process.pid}.tmp`;
-  const body = { version: REGISTRY_FILE_VERSION, savedAt: new Date(now).toISOString(), sessions: Object.fromEntries(registry) };
+  const body = { version: REGISTRY_FILE_VERSION, savedAt: new Date(now).toISOString(), sessions: Object.fromEntries([...registry].map(([id, entry]) => [id, toPersistedEntry(entry)])) };
   try {
     fs.writeFileSync(tmp, JSON.stringify(body), { encoding: 'utf8', mode: 0o600 });
     fs.renameSync(tmp, file);
@@ -3351,18 +4051,56 @@ function normalizeSignals(value) {
 }
 
 /**
- * A register `realtime` target, or null when absent or unusable.
+ * A register (or persisted) `realtime` target, or null when absent or unusable. Pure.
+ *
+ * Hook 4.1.0: a valid `keyPath` (`isValidKeyPath`) makes the key come from that file —
+ * `keySource: 'keyPath'` and any `apiKey` next to it is dropped. Without one, the sent `apiKey` is
+ * kept (in memory only — `toPersistedEntry` never writes it) with `keySource: 'register'` and a
+ * `keyPath` derived from `gitRoot`. With `persisted`, a stored `keySource: 'register'` stays
+ * `register` even though its (derived) `keyPath` is valid: only a hook-sent `keyPath` makes a
+ * register's key ignored.
  * @param {*} value
- * @returns {{ enabled: boolean, serverUrl: string, apiKey: string, intervalMs: number }|null}
+ * @param {string} gitRoot
+ * @param {{ persisted?: boolean }} [options]
+ * @returns {RegisteredRealtime|null}
  */
-function normalizeRealtime(value) {
+function normalizeRealtime(value, gitRoot, options = {}) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const sentKeyPath = isValidKeyPath(value.keyPath);
+  const keySource = sentKeyPath && !(options.persisted && value.keySource === 'register') ? 'keyPath' : 'register';
   return {
     enabled: value.enabled !== false,
     serverUrl: typeof value.serverUrl === 'string' ? value.serverUrl.trim().replace(/\/+$/, '') : '',
-    apiKey: typeof value.apiKey === 'string' ? value.apiKey.trim() : '',
+    apiKey: keySource === 'register' && typeof value.apiKey === 'string' ? value.apiKey.trim() : '',
     intervalMs: clampRealtimeInterval(value.intervalMs),
+    keyPath: sentKeyPath ? value.keyPath.trim() : deriveKeyPath(gitRoot),
+    keySource,
   };
+}
+
+/**
+ * The on-disk form of a registry entry (hook 4.1.0): `realtime.apiKey` is always `""` (an older
+ * receiver hashes the field of a loaded entry, so it must stay a string) and `keyPath` /
+ * `keySource` are always set. Never holds a key value. Pure.
+ * @param {RegistryEntry} entry
+ * @returns {RegistryEntry}
+ */
+function toPersistedEntry(entry) {
+  const realtime = entry && entry.realtime && typeof entry.realtime === 'object'
+    ? normalizeRealtime(entry.realtime, entry.gitRoot, { persisted: true })
+    : null;
+  return Object.assign({}, entry, {
+    realtime: realtime
+      ? {
+        enabled: realtime.enabled,
+        serverUrl: realtime.serverUrl,
+        apiKey: '',
+        intervalMs: realtime.intervalMs,
+        keyPath: realtime.keyPath,
+        keySource: realtime.keySource,
+      }
+      : null,
+  });
 }
 
 /**
@@ -3407,7 +4145,7 @@ function validateRegisterPayload(payload, ownerHome) {
       repoKey: REPO_KEY_RE.test(sentKey) ? sentKey : repoKey(gitRoot),
       signals: normalizeSignals(field('signals')),
       uploader,
-      realtime: normalizeRealtime(field('realtime')),
+      realtime: normalizeRealtime(field('realtime'), gitRoot),
     },
   };
 }
@@ -3468,7 +4206,7 @@ const shared = {
  * @property {string|null} hookVersion  the registering hook's (registry) or the `repos.json` one (tag)
  * @property {string} repoKey
  * @property {string|null} uploader     registry only; a tag-routed repo's sweep uses `repos.json`
- * @property {{ enabled: boolean, serverUrl: string, apiKey: string, intervalMs: number }|null} realtime registry only
+ * @property {RegisteredRealtime|null} realtime registry only
  *
  * @typedef {object} ListedRepo
  * @property {string} repoKey
@@ -4973,7 +5711,31 @@ module.exports = {
   RT_MAX_BATCH_BYTES,
   RT_MAX_LINE_BYTES,
   RT_BUFFER_MAX_LINES,
-  RT_GZIP_MIN_BYTES,
+  // "who answered" rule twins of upload-logs.js (pinned by upload-skip.algo.test.js)
+  RAW_ERROR_BODY_CAP,
+  isLogHubError,
+  encodingRetry,
+  // realtime encoding ladder and answer decision (pinned by otel-realtime.algo.test.js)
+  RT_STATUS_SET,
+  RT_ENCODING_LATCH_MS,
+  RT_ZSTD_REFUSE_MS,
+  RT_INTERMEDIARY_DISABLE_STREAK,
+  RT_INTERMEDIARY_LOG_MS,
+  RT_SNIPPET_MAX_BYTES,
+  isLoopbackUrl,
+  realtimeEncodingLadder,
+  nextRealtimeEncoding,
+  classifyRealtimeAnswer,
+  realtimeEncodingRetry,
+  isBlockedRealtimeLadder,
+  decideRealtimeAnswer,
+  realtimeSuccessMemory,
+  nextIntermediaryStreak,
+  shouldLogIntermediary,
+  realtimeSnippet,
+  hasRealtimeZstdContentSize,
+  encodeRealtimeBody,
+  isRealtimeZstdAvailable,
   RT_BACKOFF_BASE_MS,
   RT_BACKOFF_MAX_MS,
   RT_DISABLE_MS,
@@ -5000,6 +5762,11 @@ module.exports = {
   isAllowedUploader,
   normalizeSignals,
   validateRegisterPayload,
+  // hook 4.1.0 keyless registry; pinned by otel-shared-routing.algo.test.js
+  normalizeRealtime,
+  toPersistedEntry,
+  isValidKeyPath,
+  deriveKeyPath,
   collectLogs,
   collectMetrics,
   collectSpans,
@@ -5044,6 +5811,11 @@ module.exports = {
   isClaimStale,
   backoffMs,
   JOB_EXIT,
+  // blocked OTEL chunks (FR-3); twin of otel-blocked.js, pinned by otel-blocked-chunks.algo.test.js
+  dueBlockedPaths,
+  hasPendingChunks,
+  OTEL_BLOCKED_FILE,
+  BLOCKED_PER_RUN,
   // failed/ re-queue (hook 3.0.0+, receiver only)
   isRequeueableFailure,
   requeueFailedJobs,

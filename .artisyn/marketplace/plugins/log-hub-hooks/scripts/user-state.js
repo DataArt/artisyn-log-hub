@@ -14,6 +14,10 @@
  *   forward.json         installer   {version:1, mode, fingerprint, signals, original, savedAt}
  *   receiver.log         receiver    shared diagnostics log
  *   claude-version.json  hook        {version, seenAt} (see otel-status.js)
+ *   receiver-replace.json hook (user-state-bootstrap.js, under .bootstrap.lock)
+ *                                    {lastAttemptAt, hookVersion, failures:{"<receiverVersion>|<hookVersion>": n}}
+ *                                    — the per-user throttle / back-off of replacing an older
+ *                                    shared receiver (hook 4.1.0)
  *   bin/                 installer   receiver copy and the user-level SessionStart hook
  *
  * The dir is resolved per call from `os.homedir()` — never cached — so a fake HOME/USERPROFILE (the
@@ -44,6 +48,8 @@ const STATE_FILE_NAMES = Object.freeze({
   forward: 'forward.json',
   receiverLog: 'receiver.log',
   claudeVersion: 'claude-version.json',
+  // Hook 4.1.0+. Twin: `user-state.ts` (removed by the last uninstall).
+  receiverReplace: 'receiver-replace.json',
   binDir: 'bin',
 });
 

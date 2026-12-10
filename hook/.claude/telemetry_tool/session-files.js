@@ -114,11 +114,16 @@ function isPathInside(child, root, platform = process.platform) {
  * Whether `dir` is (inside) a linked worktree of the repo whose main checkout is `gitRoot`: walks up
  * to the nearest `.git` and, when it is a file (`gitdir: <path>`), checks the target lies inside
  * `<gitRoot>/.git`. Filesystem reads only — no `git` spawn per transcript.
+ *
+ * `opts.strict` (hook 4.3.0, the session anchor of hook-guards.js `resolveSessionCwd`): the target
+ * must lie inside `<gitRoot>/.git/worktrees/` — a real linked worktree. Without it (transcript
+ * discovery, unchanged) a submodule's `gitdir: <gitRoot>/.git/modules/…` also counts.
  * @param {string} dir
  * @param {string} gitRoot
+ * @param {{ strict?: boolean }} [opts]
  * @returns {boolean}
  */
-function isLinkedWorktreeOf(dir, gitRoot) {
+function isLinkedWorktreeOf(dir, gitRoot, opts = {}) {
   try {
     let current = path.resolve(dir);
     for (;;) {
@@ -130,7 +135,7 @@ function isLinkedWorktreeOf(dir, gitRoot) {
         const match = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dotGit, 'utf8'));
         if (!match) return false;
         const target = path.resolve(current, match[1].trim());
-        return isPathInside(target, path.join(gitRoot, '.git'));
+        return isPathInside(target, opts.strict ? path.join(gitRoot, '.git', 'worktrees') : path.join(gitRoot, '.git'));
       }
       const parent = path.dirname(current);
       if (parent === current) return false;
@@ -268,4 +273,5 @@ module.exports = {
   transcriptBelongsToRepo,
   readTranscriptCwd,
   isPathInside,
+  isLinkedWorktreeOf,
 };

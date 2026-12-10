@@ -5,6 +5,11 @@
 // it. What the worker then writes (sessions, logs, stats) is proven by the ingest scenarios
 // (tests/scenarios/ingest/*) and the golden sessions (tests/golden/*).
 import { createHash } from 'node:crypto';
+import {
+  constants as zlibConstants,
+  gzipSync,
+  zstdCompressSync,
+} from 'node:zlib';
 import type { ContractFamily } from '../types';
 
 const NDJSON =
@@ -12,6 +17,29 @@ const NDJSON =
 
 /** sha256 hex of NDJSON as the hook declares it (2026-11-23 session-logs-streaming DD-24). */
 const NDJSON_SHA256 = createHash('sha256').update(NDJSON, 'utf8').digest('hex');
+
+// 2026-12-10-otel-loss-waf-heal (FR-10, FR-11) compressed bodies. One-shot compression is
+// deterministic, so every body (and its ISIZE / Frame_Content_Size) is fixed.
+const NDJSON_GZ = gzipSync(Buffer.from(NDJSON, 'utf8'));
+const NDJSON_ZST = zstdCompressSync(Buffer.from(NDJSON, 'utf8'));
+const EMPTY_GZ = gzipSync(Buffer.alloc(0));
+/** 3 MiB of NDJSON once inflated: over the contract app's LOGS_MAX_BODY_MB=2. */
+const OVERSIZE_NDJSON = Buffer.from(
+  NDJSON.repeat(Math.ceil((3 * 1024 * 1024) / Buffer.byteLength(NDJSON))),
+  'utf8',
+);
+const BOMB_GZ = gzipSync(OVERSIZE_NDJSON);
+const BOMB_ZST = zstdCompressSync(OVERSIZE_NDJSON);
+/** {@link BOMB_GZ} with its ISIZE trailer patched to claim the small NDJSON body. */
+const LYING_BOMB_GZ = ((): Buffer => {
+  const patched = Buffer.from(BOMB_GZ);
+  patched.writeUInt32LE(Buffer.byteLength(NDJSON), patched.length - 4);
+  return patched;
+})();
+/** The zstd bomb without Frame_Content_Size (a streaming compressor): no declared size. */
+const LYING_BOMB_ZST = zstdCompressSync(OVERSIZE_NDJSON, {
+  params: { [zlibConstants.ZSTD_c_contentSizeFlag]: 0 },
+});
 
 /** One hook `otel-status` line (2026-10-30 otel-shared-receiver, DD-16). */
 function otelStatusLine(
@@ -64,7 +92,12 @@ export const f15Ingest: ContractFamily = {
       query: { sessionId: 'w1-new-upload', type: 'claude' },
       headers: { 'Content-Type': 'application/x-ndjson' },
       body: NDJSON,
-      expect: { status: 201, bodyMatches: { warnings: [] } },
+      expect: {
+        status: 201,
+        bodyMatches: { warnings: [] },
+        // FR-10 of 2026-12-10-otel-loss-waf-heal: the ingest routes advertise zstd.
+        headers: { 'X-LogHub-Accept-Encoding': 'zstd, gzip' },
+      },
       write: {
         watch: ['upload_queue'],
         delta: {
@@ -77,6 +110,7 @@ export const f15Ingest: ContractFamily = {
                 `log_type = 'claude'`,
                 'user_id = @author.id',
                 `size_bytes = ${Buffer.byteLength(NDJSON)}`,
+                `file_name LIKE '%.raw'`,
                 'upload_id IS NULL',
                 'error_message IS NULL',
               ],
@@ -703,7 +737,8 @@ export const f15Ingest: ContractFamily = {
       expect: { status: 401 },
     },
     {
-      // Only gzip and identity are inflated; br / zstd would be decoded without the ratio cap.
+      // Only zstd, gzip and identity are accepted; br would be decoded without the ratio cap.
+      // The 415 carries the encodings the route takes.
       id: 'F15-upload-brotli',
       route: 'POST /api/v2/logs',
       actor: 'authorKey',
@@ -713,9 +748,136 @@ export const f15Ingest: ContractFamily = {
         'Content-Encoding': 'br',
       },
       body: NDJSON,
-      expect: { status: 415 },
+      expect: {
+        status: 415,
+        headers: { 'X-LogHub-Accept-Encoding': 'zstd, gzip' },
+      },
+    },
+    // --- 2026-12-10-otel-loss-waf-heal (FR-10, FR-11): a compressed body is staged as received,
+    // its encoding in the file name; nothing is inflated on the request path. The synchronous
+    // answers come from the magic bytes and the inflated size the body declares (gzip ISIZE,
+    // zstd Frame_Content_Size). A body that lies about its size is accepted (201) and fails
+    // later in the worker as a `file` row — the parked worker leaves it `pending` here; the
+    // failure itself is @S-INGEST-03.
+    {
+      id: 'F15-upload-gzip',
+      route: 'POST /api/v2/logs',
+      actor: 'authorKey',
+      query: { sessionId: 'w1-new-upload-gzip', type: 'claude' },
+      headers: {
+        'Content-Type': 'application/x-ndjson',
+        'Content-Encoding': 'gzip',
+      },
+      body: NDJSON_GZ,
+      expect: { status: 201, bodyMatches: { warnings: [] } },
+      write: {
+        watch: ['upload_queue'],
+        delta: {
+          inserted: [
+            {
+              table: 'upload_queue',
+              where: `session_id = 'w1-new-upload-gzip'`,
+              check: [
+                `status = 'pending'`,
+                `file_name LIKE '%.raw.gz'`,
+                `size_bytes = ${NDJSON_GZ.length}`,
+                'error_message IS NULL',
+              ],
+            },
+          ],
+        },
+      },
     },
     {
+      id: 'F15-upload-zstd-valid',
+      route: 'POST /api/v2/logs',
+      actor: 'authorKey',
+      query: { sessionId: 'w1-new-upload-zstd', type: 'claude' },
+      headers: {
+        'Content-Type': 'application/x-ndjson',
+        'Content-Encoding': 'zstd',
+      },
+      body: NDJSON_ZST,
+      expect: { status: 201, bodyMatches: { warnings: [] } },
+      write: {
+        watch: ['upload_queue'],
+        delta: {
+          inserted: [
+            {
+              table: 'upload_queue',
+              where: `session_id = 'w1-new-upload-zstd'`,
+              check: [
+                `status = 'pending'`,
+                `file_name LIKE '%.raw.zst'`,
+                `size_bytes = ${NDJSON_ZST.length}`,
+              ],
+            },
+          ],
+        },
+      },
+    },
+    {
+      // A proxy stripped `Content-Encoding`: the zstd magic is sniffed.
+      id: 'F15-upload-zstd-sniffed',
+      route: 'POST /api/v2/logs',
+      actor: 'authorKey',
+      query: { sessionId: 'w1-new-upload-zstd-sniffed', type: 'claude' },
+      headers: { 'Content-Type': 'application/x-ndjson' },
+      body: NDJSON_ZST,
+      expect: { status: 201 },
+      write: {
+        watch: ['upload_queue'],
+        delta: {
+          inserted: [
+            {
+              table: 'upload_queue',
+              where: `session_id = 'w1-new-upload-zstd-sniffed'`,
+              check: [`status = 'pending'`, `file_name LIKE '%.raw.zst'`],
+            },
+          ],
+        },
+      },
+    },
+    {
+      // A chunked slice is staged in its own encoding; the row still names `<uploadId>.chunk0`.
+      id: 'F15-upload-first-chunk-gzip',
+      route: 'POST /api/v2/logs',
+      actor: 'authorKey',
+      query: {
+        sessionId: 'w1-new-chunked-gzip',
+        type: 'claude',
+        uploadId: '00000000-0000-4000-8000-0000000f1503',
+        chunkIndex: '0',
+        totalChunks: '2',
+        totalSize: String(Buffer.byteLength(NDJSON) * 2),
+      },
+      headers: {
+        'Content-Type': 'application/x-ndjson',
+        'Content-Encoding': 'gzip',
+      },
+      body: NDJSON_GZ,
+      expect: { status: 201, bodyMatches: { complete: false } },
+      write: {
+        watch: ['upload_queue'],
+        delta: {
+          inserted: [
+            {
+              table: 'upload_queue',
+              where: `upload_id = '00000000-0000-4000-8000-0000000f1503'`,
+              check: [
+                `status = 'partially_uploaded'`,
+                `file_name = '00000000-0000-4000-8000-0000000f1503.chunk0'`,
+                'chunks_received = 1',
+                'total_chunks = 2',
+              ],
+            },
+          ],
+        },
+      },
+    },
+    {
+      // A zstd header on a plain body (a proxy inflated it and kept the header) → the mismatch
+      // 400, which the hook answers with a step down in its encoding ladder.
       id: 'F15-upload-zstd',
       route: 'POST /api/v2/logs',
       actor: 'authorKey',
@@ -725,7 +887,158 @@ export const f15Ingest: ContractFamily = {
         'Content-Encoding': 'zstd',
       },
       body: NDJSON,
-      expect: { status: 415 },
+      expect: {
+        status: 400,
+        bodyMatches: { message: 'Malformed zstd request body' },
+        headers: { 'X-LogHub-Accept-Encoding': 'zstd, gzip' },
+      },
+    },
+    {
+      id: 'F15-upload-gzip-mismatch',
+      route: 'POST /api/v2/logs',
+      actor: 'authorKey',
+      query: { sessionId: 'w1-new-upload', type: 'claude' },
+      headers: {
+        'Content-Type': 'application/x-ndjson',
+        'Content-Encoding': 'gzip',
+      },
+      body: NDJSON,
+      expect: {
+        status: 400,
+        bodyMatches: { message: 'Malformed gzip request body' },
+      },
+    },
+    {
+      // A gzip body that declares an inflated size of 0 is the empty-body 400.
+      id: 'F15-upload-gzip-empty',
+      route: 'POST /api/v2/logs',
+      actor: 'authorKey',
+      query: { sessionId: 'w1-new-upload', type: 'claude' },
+      headers: {
+        'Content-Type': 'application/x-ndjson',
+        'Content-Encoding': 'gzip',
+      },
+      body: EMPTY_GZ,
+      expect: {
+        status: 400,
+        bodyMatches: { message: 'Request body must not be empty' },
+      },
+    },
+    {
+      // An honest bomb: its ISIZE declares 3 MiB, over the contract app's LOGS_MAX_BODY_MB=2.
+      id: 'F15-upload-gzip-bomb',
+      route: 'POST /api/v2/logs',
+      actor: 'authorKey',
+      query: { sessionId: 'w1-new-upload', type: 'claude' },
+      headers: {
+        'Content-Type': 'application/x-ndjson',
+        'Content-Encoding': 'gzip',
+      },
+      body: BOMB_GZ,
+      expect: {
+        status: 413,
+        headers: { 'X-LogHub-Accept-Encoding': 'zstd, gzip' },
+      },
+    },
+    {
+      // The same through zstd: its Frame_Content_Size declares 3 MiB.
+      id: 'F15-upload-zstd-bomb',
+      route: 'POST /api/v2/logs',
+      actor: 'authorKey',
+      query: { sessionId: 'w1-new-upload', type: 'claude' },
+      headers: {
+        'Content-Type': 'application/x-ndjson',
+        'Content-Encoding': 'zstd',
+      },
+      body: BOMB_ZST,
+      expect: { status: 413 },
+    },
+    {
+      // A bomb whose ISIZE trailer is patched to claim a small body: accepted and staged as
+      // received; the worker's bounded inflate fails it as a `file` row.
+      id: 'F15-upload-gzip-lying-size',
+      route: 'POST /api/v2/logs',
+      actor: 'authorKey',
+      query: { sessionId: 'w1-new-upload-gzip-lying', type: 'claude' },
+      headers: {
+        'Content-Type': 'application/x-ndjson',
+        'Content-Encoding': 'gzip',
+      },
+      body: LYING_BOMB_GZ,
+      expect: { status: 201 },
+      write: {
+        watch: ['upload_queue'],
+        delta: {
+          inserted: [
+            {
+              table: 'upload_queue',
+              where: `session_id = 'w1-new-upload-gzip-lying'`,
+              check: [`status = 'pending'`, `file_name LIKE '%.raw.gz'`],
+            },
+          ],
+        },
+      },
+    },
+    {
+      // A zstd bomb without Frame_Content_Size declares no size: accepted, bounded by the worker.
+      id: 'F15-upload-zstd-no-content-size',
+      route: 'POST /api/v2/logs',
+      actor: 'authorKey',
+      query: { sessionId: 'w1-new-upload-zstd-no-size', type: 'claude' },
+      headers: {
+        'Content-Type': 'application/x-ndjson',
+        'Content-Encoding': 'zstd',
+      },
+      body: LYING_BOMB_ZST,
+      expect: { status: 201 },
+      write: {
+        watch: ['upload_queue'],
+        delta: {
+          inserted: [
+            {
+              table: 'upload_queue',
+              where: `session_id = 'w1-new-upload-zstd-no-size'`,
+              check: [`status = 'pending'`, `file_name LIKE '%.raw.zst'`],
+            },
+          ],
+        },
+      },
+    },
+    {
+      // A gzip append delta is staged compressed too.
+      id: 'F15-append-gzip',
+      route: 'POST /api/v2/logs/append',
+      actor: 'authorKey',
+      query: {
+        sessionId: 'w1-new-append-gzip',
+        type: 'claude',
+        startLine: '0',
+      },
+      headers: {
+        'Content-Type': 'application/x-ndjson',
+        'Content-Encoding': 'gzip',
+      },
+      body: NDJSON_GZ,
+      expect: {
+        status: 201,
+        headers: { 'X-LogHub-Accept-Encoding': 'zstd, gzip' },
+      },
+      write: {
+        watch: ['upload_queue'],
+        delta: {
+          inserted: [
+            {
+              table: 'upload_queue',
+              where: `session_id = 'w1-new-append-gzip'`,
+              check: [
+                `status = 'pending'`,
+                'start_line = 0',
+                `file_name LIKE '%.raw.gz'`,
+              ],
+            },
+          ],
+        },
+      },
     },
     {
       // The contract app runs with LOGS_MAX_BODY_MB=2 (setup/global-setup.ts); 3 MiB is over it.

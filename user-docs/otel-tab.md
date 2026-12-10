@@ -301,7 +301,11 @@ The hook sends OTEL data to Log Hub on two channels:
 The notices above the chart say where the data stands:
 
 - **Unconfirmed** — calls received in realtime and not yet confirmed by the regular upload. Totals
-  may still change a little.
+  may still change a little. On a session tab, once the session has ended and realtime has been
+  silent for over 24 hours, the notice turns amber: those calls (with their cost, when the server
+  reports it) have not been delivered by the hook's regular upload so far and are not in the
+  telemetry total. Check the hook's failed uploads (hook status) on the machine that ran the
+  session.
 - **Delayed** — the regular upload is late (for example the machine went to sleep). Missing data is
   filled when it arrives.
 - **Gap** — some realtime data was missed (connection problems). It is filled from the regular
