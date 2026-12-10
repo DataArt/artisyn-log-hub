@@ -624,7 +624,7 @@ Hardening checks (hook `3.5.0`+):
 - Since hook `4.1.0` the per-user bootstrap (every `SessionStart` and the installer) merges two `Read` deny rules
   into `permissions.deny` of `.claude/settings.local.json`, so Claude Code's own `Read` tool cannot open the API key:
   `Read(~/.artisyn/otel/registry.json)` and `Read(//<absolute path of the installed root's
-  .artisyn/config/log-hub.local.json>)` (forward slashes, a Windows drive `D:\` written as `d/`, e.g.
+  .artisyn/config/log-hub.local.json>)` (forward slashes, a Windows drive letter written in lower case without its colon, e.g.
   `Read(//d/src/repo/.artisyn/config/log-hub.local.json)`). It writes the installed root's file and — when the session
   was launched in a subdirectory of it or in a linked worktree of the same repository — that launch directory's
   `.claude/settings.local.json` too (Claude Code on Windows reads only the launch directory's local file); such a file
