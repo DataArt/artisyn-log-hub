@@ -6,7 +6,8 @@ description: "Read the per-call effort level Claude Code records in every transc
 
 # 2026-12-11: Effort Level per Call: Show It and Attribute Cost by Level
 
-**Status:** todo
+**Status:** done
+**Archived:** 2026-12-12
 **Priority:** medium
 **Type:** feature
 **Module(s):** server | client
