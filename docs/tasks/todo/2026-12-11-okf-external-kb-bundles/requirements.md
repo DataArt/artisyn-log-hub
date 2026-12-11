@@ -68,7 +68,9 @@ the other places.
   PostToolUse processes on shared state). External snapshot lines always ride on the root session's
   `artisyn` upload. "Outside the project root" means outside both the git repo root and the worktree
   root of the session (the server's candidate roots), so a linked-worktree session reading the main
-  checkout's KB stays in-repo.
+  checkout's KB stays in-repo. A folder access to an external path (Glob, Grep with a folder
+  `path`, `grep -r <dir>`, `ls`) triggers too: the FR-2 walk starts at that folder (for Glob, the
+  pattern's static prefix).
 - FR-2. **Quick check.** From the file's folder, look for `index.md` (any case) whose front matter
   carries `okf_version` (the same test as rule 3 of `okf-snapshot.md`, same 8192-byte head). If
   that folder's `index.md` is missing or not OKF, step to the parent folder and repeat. The walk
@@ -102,6 +104,22 @@ the other places.
   section per external bundle (keyed by its normalised absolute root), under one total entry cap
   shared by all external sections, least-recently-used section dropped first, so an unchanged
   external KB costs one `stat` per file and no reads on later uploads.
+  - **Unit.** The unit of an external snapshot, its key, binding and `OKF_EXTERNAL_BUNDLES_MAX` is
+    the **external root** (the outermost OKF index of FR-2). Its line holds a `bundles[]` array like
+    `okf-snapshot`; nested OKF indexes are bundles inside it, each labelled with its own absolute
+    root path. When a newly found root contains an already bound root, the inner binding stays
+    (grow-only), the hook stops sending the inner key, and its files count under the new root.
+  - **Unwalkable root.** When a known external root cannot be walked on an upload (folder gone,
+    index no longer OKF, drive offline, read error, git timeout), the hook sends a ref to the last
+    good id for that key (nothing if there is none) and logs why; a bound snapshot is replaced only
+    by a successfully built one.
+  - **Slots.** External roots take the `OKF_EXTERNAL_BUNDLES_MAX` slots in first-detection order,
+    kept in `okf-state.json` and never reordered; a bound root is never downgraded to a stub.
+    `max-bundles` stub lines are capped (exact cap in the plan) plus one count field for the rest.
+  - **Old server.** When an upload response lacks `unknownOkfExternalSnapshotIds`, the hook records
+    in `okf-state.json` (per server URL) that the server does not support external snapshots and
+    sends no full external bodies to it until a re-check (at most once a day, or when the hook or
+    server version changes).
   - **Full vs ref protocol.** The server reads external ids and full/ref only from the body line
     types — no new query params. The upload response gets an additive
     `unknownOkfExternalSnapshotIds: string[]` (on the same single-upload and chunk-complete paths as
@@ -127,7 +145,9 @@ the other places.
     a plain folder of OKF files, and the key is built the same way. The hook computes it; it is the
     access-row prefix (`ext:<key>/<path in bundle>`, FR-9), the `bundle` query-parameter value and
     the FR-11 grouping key. Users with a different folder layout get different keys for the same KB;
-    that is accepted;
+    that is accepted. The key is normalised lexically (no `realpath`, so it matches the paths the
+    agent used): msys `/d/…` → `D:/…`, upper-case drive letter, `/` separators, no trailing slash;
+    the server compares drive-letter keys case-insensitively;
   - the files with paths relative to the bundle root.
 - FR-6. **Limits.** At most `OKF_EXTERNAL_BUNDLES_MAX` = 10 external bundles per session and a
   walk-up of at most `OKF_EXTERNAL_WALK_MAX_LEVELS` = 8 levels. Further bundles are logged and shown
@@ -153,7 +173,15 @@ the other places.
   cover the external rows. External snapshot rows keep `bundle_key`, `label`, `taken_at` and the file
   count as plain columns and the binding table is indexed on `(session_id)` and `(bundle_key)`, so
   picking the newest snapshot per key never reads bodies; a tab request loads at most one body per
-  key (design bound: 10 keys × 10 MB).
+  key (design bound: 10 keys × 10 MB). Extraction loads bodies only for the keys the node's
+  accesses actually hit, and reads only file `path` / `size` from them.
+- FR-8a. **Server validation.** Each `okf-external-snapshot` / `-ref` / stub line is checked like
+  the in-repo snapshot line, plus: the key is a normalised absolute path (FR-5) of at most
+  `OKF_PATH_MAX_CHARS` with no `.` / `..` segments; file paths are relative and never escape the
+  root; `omitted` is one of the three allowed values; the body is at most `OKF_SNAPSHOT_MAX_BYTES`;
+  external keys per root session have a breakage guard far above `OKF_EXTERNAL_BUNDLES_MAX`
+  (hitting it is logged and shown). An invalid line is skipped and logged; the upload still
+  succeeds and the in-repo snapshot is unaffected.
 - FR-9. **Extraction.** A path that `resolveRepoPath` drops is tried against the external bundle
   roots (absolute, case-insensitive, `\` → `/`, msys `/d/…`, same boundary rule); a match becomes an
   access row keyed `ext:<bundle key>/<path in bundle>`, which can never collide with a repo-relative
@@ -191,10 +219,16 @@ the other places.
 being dependency-free plain JS so it can run the server's own extraction code.
 
 - FR-14. **Sources and dependencies.** `hook/.claude/telemetry_tool/` stays the source of truth.
-  Hook sources may import npm packages (declared as `dependencies` in `hook/package.json`) and the
-  repo-local packages under `packages/` (at least `@loghub/bash-view` and the OKF access extraction,
-  moved or shared so the server and the hook import one copy). Only pure JS and WASM dependencies —
-  no native addons, nothing compiled or downloaded on the user's machine.
+  Hook sources may import npm packages (build-time `devDependencies` of `hook/`, since everything
+  ships bundled) and the repo-local packages under `packages/` (at least `@loghub/bash-view` and
+  the OKF access extraction). The path-producing stage of the OKF access extraction (absolute paths
+  with op / range from `tool_use` inputs, no Node APIs, no repo-root filtering) moves into a new
+  repo-local package (e.g. `@loghub/okf-access`); the server keeps repo / external-root matching,
+  the byte split and pointers on top of it. The tree-sitter loader (resolving the `.wasm` files
+  next to the build output) is shared by server and hook or moved into a package (plan's choice).
+  `web-tree-sitter`, `tree-sitter-bash` and `tree-sitter-powershell` are pinned to the same
+  versions as server and client. Only pure JS and WASM dependencies — no native addons, nothing
+  compiled or downloaded on the user's machine.
 - FR-15. **Bundled build.** A bundler (esbuild or Vite library mode; chosen in the plan) builds
   one self-contained CommonJS file per hook entry point, `target: node22`, plus the WASM files it
   loads, into a build folder. Entry-point file names and the `hooks.json` commands stay exactly as
@@ -219,8 +253,7 @@ being dependency-free plain JS so it can run the server's own extraction code.
 
 ## Non-Functional Requirements
 
-- Hot path: nothing is added to PostToolUse; detection and snapshot building of external bundles
-  run at upload time (FR-1), like the in-repo snapshot today.
+- Hot path: nothing is added to PostToolUse (FR-1, FR-17).
 - API shape: additive only — external bundles get `key`, `label`, `external: true` and (repository
   route) their own reference `takenAt`; `bundleRoots` stays for older clients; the client model
   changes in step. Exact field names are fixed in the plan.
@@ -241,7 +274,7 @@ being dependency-free plain JS so it can run the server's own extraction code.
 
 | Combination | Expected behaviour |
 |---|---|
-| New hook → old server | `okf-external-snapshot(-ref)` lines are an unknown line type without `timestamp`, skipped by the session-span rule and every extractor; in-repo OKF works as before; nothing breaks. |
+| New hook → old server | `okf-external-snapshot(-ref)` lines are an unknown line type without `timestamp`, skipped by the session-span rule and every extractor; in-repo OKF works as before; nothing breaks; after the first response without `unknownOkfExternalSnapshotIds` the hook stops sending full external bodies until a re-check (FR-4). |
 | Old hook → new server | No external bundles; the tabs behave exactly as today. |
 | In-repo snapshot | The `okf-snapshot` line, its `schemaVersion` (1) and its `okfSnapshotId` are byte-identical to before this change. |
 | Sessions stored before the change | Shown as before; no backfill (they never had external bundles). |
@@ -297,7 +330,15 @@ being dependency-free plain JS so it can run the server's own extraction code.
   `~/notes/kb/x.md` makes `~/notes/kb` the external root.
 - [ ] FR-4 (protocol): a ref line for an external id the server does not know is echoed in
   `unknownOkfExternalSnapshotIds`, and the next upload sends the full body and binds it; a new hook
-  on an old server keeps sending full external lines.
+  on an old server sends full external bodies at most once per re-check window and its uploads
+  succeed.
+- [ ] FR-4 (unwalkable root): renaming the external KB folder between two uploads keeps the
+  earlier snapshot in the session OKF tab.
+- [ ] FR-4 (containment): a later read that finds an outer root containing a bound root shows the
+  inner bundle's files under the outer root, and the inner binding stays.
+- [ ] FR-5: `d:\work\kb`, `D:/work/kb/` and `/d/work/kb` give the same key `D:/work/kb`.
+- [ ] FR-1 (folder access): a session whose only external access is a Glob over the KB registers it.
+- [ ] FR-8a: a malformed external line is skipped and logged, and the upload still succeeds.
 - [ ] FR-4 (budget): with 10 external bundles near the body cap every upload stays under the
   public-mode body limit and the in-repo snapshot arrives on the first one.
 - [ ] FR-8: after N content-changing uploads of one external bundle in a session, exactly one
@@ -332,12 +373,29 @@ being dependency-free plain JS so it can run the server's own extraction code.
   routes and of the OKF facts route (`server/test/contract/registry/`).
 - **Scenario:** a step in the existing OKF scenario (`@S-REPO-16`) and the hook OKF scenario: a
   session started in one fixture repo reads a KB in a sibling fixture folder. The scenario stand
-  installs the bundled hook, so every scenario covers FR-15 / FR-16. The hook algorithm tests run
-  on the sources with `hook/` dependencies installed.
+  installs the bundled hook, so every scenario covers FR-15 / FR-16. `npm test` in `hook/` builds
+  the hook first and runs the algorithm tests that need shared-package code against the build
+  output; `hook/scripts/run-tests.js` and the hook test entry of `repo-health-checks.json` change
+  accordingly.
 
 ## Open Questions
 
-None open.
+- Once the hook is bundled, should this task also replace the hook's hand-kept plain-JS copies of
+  shared packages — `binary-stub.js` → `@loghub/binary-stub` (keeping the hook-only
+  `stripNdjsonBinary`), `tool-wrap-names.js` → `@loghub/tool-monitor`, the
+  `computeLocalSessionCost` math → `@loghub/pricing` — with the package READMEs,
+  `docs/knowledgebase/repo-local-packages.md` and the CLAUDE.md "Shared packages" paragraph
+  updated, or leave them for a named follow-up task?
+- When an external KB is edited during the session and its id changes every turn, should full
+  re-sends of a changed bundle be throttled (e.g. at most once per 10 minutes and always at Stop /
+  SessionEnd, refs in between), or should every turn rebind? What worst-case write volume per
+  session is acceptable?
+- Should full `okf-external-snapshot` lines be stripped from the artisyn body before it is stored in
+  `logs.body` (export rebuilding them from the snapshot rows), or is up to 10 MB of duplicated
+  snapshot JSON per session in the artisyn log acceptable?
+- Is a total cap on external snapshot bytes per session needed (e.g. 20 MB, the rest sent as
+  `max-bytes` stubs), on top of loading only touched keys and only `path` / `size` (FR-8), to bound
+  server memory on small installs?
 
 **Owner answers (2026-12-11)**
 
@@ -394,6 +452,21 @@ None open.
 - A replaced external snapshot is deleted in the rebinding transaction when no binding points to it.
 - External snapshot metadata (`bundle_key`, `label`, `taken_at`, file count) are plain indexed
   columns; at most one body per key is loaded per tab request.
+- A folder access (Glob, Grep folder, `ls`) to an external path triggers the walk from that folder.
+- The external root is the unit of snapshot, key, binding and limit; nested bundles live inside it.
+- An unwalkable known root is sent as a ref to its last good id; a bound snapshot is never replaced
+  by an empty or partial one.
+- Slots go in first-detection order, never reordered; stub lines are capped plus a count.
+- A server that does not return `unknownOkfExternalSnapshotIds` gets no full external bodies until
+  a daily / version re-check.
+- Bundle key is normalised lexically (msys → drive, upper-case drive, `/`, no trailing slash), no
+  `realpath`; drive-letter keys compare case-insensitively.
+- Server validates external lines; an invalid line is skipped and logged, the upload succeeds (FR-8a).
+- Extraction loads bodies only for touched keys and only `path` / `size`.
+- The extraction's path-producing stage moves into a new repo-local package; the server keeps
+  root matching, byte split and pointers.
+- Tree-sitter deps are build-time `devDependencies` pinned to the server / client versions.
+- Hook `npm test` builds first and tests shared-package code through the build output.
 
 ## Notes
 
