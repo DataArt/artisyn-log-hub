@@ -35,37 +35,38 @@
   <rect x="20" y="174" width="118" height="34" rx="6" class="ctl"/><text x="32" y="196" class="t">Nov 11 → Dec 11</text>
   <text x="152" y="166" class="m xs b">BRANCHES (OPTIONAL)</text>
   <rect x="152" y="174" width="120" height="34" rx="6" class="ctl"/><text x="164" y="196" class="t">All branches ⌄</text>
-  <text x="286" y="166" class="m xs b">KB FOLDER (2 IN THIS REPO · 2 EXTERNAL)</text>
+  <text x="286" y="166" class="m xs b">KB FOLDER (2 IN THIS REPO · 3 EXTERNAL)</text>
   <rect x="286" y="174" width="140" height="34" rx="6" class="ctl"/><text x="298" y="196" class="t">All KB folders ⌄</text>
   <rect x="282" y="152" width="270" height="62" rx="6" class="new"/>
 
   <!-- summary line -->
   <text x="20" y="250" class="t">KB read in <tspan class="b">9 of 12</tspan> sessions  ·  ≈ <tspan class="b">48K tokens</tspan> of context  ·  ≈ <tspan class="b">$0.31</tspan> <tspan class="m">(≈ 4.1 % of $7.60 spend) ⓘ</tspan></text>
   <text x="548" y="250" class="m">·</text>
-  <rect x="560" y="236" width="94" height="20" rx="10" class="chip"/><text x="570" y="250" class="chipt">2 external KBs</text>
+  <rect x="560" y="236" width="94" height="20" rx="10" class="chip"/><text x="570" y="250" class="chipt">3 external KBs</text>
   <text x="662" y="250" class="warn s">+1 external KB not tracked (limit 10) ⓘ</text>
   <text x="1040" y="250" class="m s">snapshot from main, 2026-12-10 ⓘ</text>
   <rect x="554" y="230" width="330" height="32" rx="6" class="new"/>
 
   <!-- Versions -->
   <rect x="20" y="276" width="600" height="190" rx="8" class="card"/>
-  <text x="36" y="302" class="t b">⌄ Versions</text><text x="112" y="302" class="warn">4 KB folders, 1 older than format 0.3, 1 left out</text>
+  <text x="36" y="302" class="t b">⌄ Versions</text><text x="112" y="302" class="warn">5 KB folders, 1 older than format 0.3, 1 left out</text>
   <text x="440" y="302" class="m s">current format: 0.3 ⓘ</text>
-  <text x="36" y="330" class="t mono">docs/knowledgebase</text><text x="190" y="330" class="m s">41 files</text><text x="250" y="330" class="t mono">0.3</text>
-  <text x="36" y="354" class="t mono">docs/product-kb</text><text x="190" y="354" class="m s">12 files</text><text x="250" y="354" class="t mono">0.3</text>
-  <rect x="32" y="364" width="162" height="20" rx="10" class="chip"/><text x="42" y="378" class="chipt">external · ../docs-hub/docs/kb</text>
-  <text x="204" y="378" class="m s">88 files</text><text x="262" y="378" class="t mono">0.3</text><text x="300" y="378" class="m s">snapshot 2026-12-11 (newest in period)</text>
-  <rect x="32" y="388" width="176" height="20" rx="10" class="chip"/><text x="42" y="402" class="chipt">external · ../team-wiki/arch/kb</text>
-  <text x="218" y="402" class="m s">23 files</text><text x="276" y="402" class="t mono">0.2</text><text x="310" y="402" class="warn s">older than the current format 0.3</text>
-  <rect x="32" y="412" width="140" height="20" rx="10" class="chip"/><text x="42" y="426" class="chipt">external · ../big-wiki/kb</text>
-  <text x="180" y="426" class="warn s">⚠ left out: over OKF_SNAPSHOT_MAX_FILES (20 000 files) ⓘ</text>
-  <text x="36" y="449" class="m s">External rows: reference = newest snapshot of that bundle in the scoped sessions (any branch).</text>
-  <text x="36" y="462" class="m s">Label = bundle root relative to this repository root; the absolute path is never shown.</text>
-  <rect x="26" y="358" width="588" height="76" rx="6" class="new"/>
+  <text x="36" y="326" class="t mono">docs/knowledgebase</text><text x="190" y="326" class="m s">41 files</text><text x="250" y="326" class="t mono">0.3</text>
+  <text x="36" y="346" class="t mono">docs/product-kb</text><text x="190" y="346" class="m s">12 files</text><text x="250" y="346" class="t mono">0.3</text>
+  <rect x="32" y="354" width="208" height="20" rx="10" class="chip"/><text x="42" y="368" class="chipt">external · D:/work/docs-hub/docs/kb</text>
+  <text x="250" y="368" class="m s">88 files</text><text x="304" y="368" class="t mono">0.3</text><text x="336" y="368" class="m s">snapshot 2026-12-11 (newest in period)</text>
+  <rect x="32" y="378" width="214" height="20" rx="10" class="chip"/><text x="42" y="392" class="chipt">external · D:/work/team-wiki/arch/kb</text>
+  <text x="256" y="392" class="m s">23 files</text><text x="310" y="392" class="t mono">0.2</text><text x="342" y="392" class="warn s">older than the current format 0.3</text>
+  <rect x="32" y="402" width="120" height="20" rx="10" class="chip"/><text x="42" y="416" class="chipt">external · C:/local-kb</text>
+  <text x="162" y="416" class="m s">6 files</text><text x="210" y="416" class="t mono">0.3</text><text x="242" y="416" class="m s">plain folder, not in git</text>
+  <rect x="32" y="426" width="178" height="20" rx="10" class="chip"/><text x="42" y="440" class="chipt">external · D:/work/big-wiki/kb</text>
+  <text x="218" y="440" class="warn s">⚠ left out: over OKF_SNAPSHOT_MAX_FILES (20 000 files) ⓘ</text>
+  <text x="36" y="460" class="m s">External rows: reference = newest snapshot of that bundle in the scoped sessions (any branch).</text>
+  <rect x="26" y="349" width="588" height="101" rx="6" class="new"/>
 
   <!-- Wrong format -->
   <rect x="636" y="276" width="584" height="190" rx="8" class="card"/>
-  <text x="652" y="302" class="t b">Wrong format — 9 of 164 articles</text>
+  <text x="652" y="302" class="t b">Wrong format — 9 of 170 articles</text>
   <g class="t">
     <text x="652" y="330">›  No front matter</text><text x="1200" y="330" class="warn" text-anchor="end">3</text>
     <text x="652" y="354">›  No "type" in the front matter</text><text x="1200" y="354" class="warn" text-anchor="end">2</text>
@@ -73,7 +74,7 @@
     <text x="652" y="402">›  Past its "stale after" date</text><text x="1200" y="402" class="warn" text-anchor="end">3</text>
   </g>
   <text x="652" y="438" class="m s">Counts include external bundles; expanded lists show their files</text>
-  <text x="652" y="454" class="m s">under the bundle label (never the absolute path).</text>
+  <text x="652" y="454" class="m s">as bundle chip + path relative to the bundle root.</text>
 
   <!-- Hot files -->
   <rect x="20" y="482" width="640" height="330" rx="8" class="card"/>
@@ -86,12 +87,12 @@
     <text x="36" y="664">docs/product-kb/ideas.md</text>
     <text x="36" y="712">docs/knowledgebase/hook.md</text>
   </g>
-  <rect x="32" y="580" width="162" height="20" rx="10" class="chip"/><text x="42" y="594" class="chipt">external · ../docs-hub/docs/kb</text>
-  <text x="202" y="594" class="mono t">sub/article.md</text>
-  <rect x="32" y="628" width="162" height="20" rx="10" class="chip"/><text x="42" y="642" class="chipt">external · ../docs-hub/docs/kb</text>
-  <text x="202" y="642" class="mono t">billing/invoices.md</text>
-  <rect x="32" y="676" width="176" height="20" rx="10" class="chip"/><text x="42" y="690" class="chipt">external · ../team-wiki/arch/kb</text>
-  <text x="216" y="690" class="mono t">adr/0007-queues.md</text>
+  <rect x="32" y="580" width="208" height="20" rx="10" class="chip"/><text x="42" y="594" class="chipt">external · D:/work/docs-hub/docs/kb</text>
+  <text x="248" y="594" class="mono t">sub/article.md</text>
+  <rect x="32" y="628" width="208" height="20" rx="10" class="chip"/><text x="42" y="642" class="chipt">external · D:/work/docs-hub/docs/kb</text>
+  <text x="248" y="642" class="mono t">billing/invoices.md</text>
+  <rect x="32" y="676" width="214" height="20" rx="10" class="chip"/><text x="42" y="690" class="chipt">external · D:/work/team-wiki/arch/kb</text>
+  <text x="254" y="690" class="mono t">adr/0007-queues.md</text>
   <g class="mono t" text-anchor="end">
     <text x="458" y="568">6</text><text x="520" y="568">9</text><text x="596" y="568">6.2K</text><text x="644" y="568">0.04</text>
     <text x="458" y="592">5</text><text x="520" y="592">7</text><text x="596" y="592">5.8K</text><text x="644" y="592">0.04</text>
@@ -103,24 +104,26 @@
   </g>
   <text x="36" y="746" class="link s">Show all 31 files</text>
   <text x="36" y="770" class="m s">Reads by Read, Grep, Glob, Bash (cat / sed -n) and PowerShell (Get-Content) all count.</text>
-  <text x="36" y="792" class="m s">Path = bundle chip + path relative to the bundle root.</text>
+  <text x="36" y="792" class="m s">Path = bundle chip (absolute bundle root) + path relative to the bundle root.</text>
 
   <!-- Explorer -->
   <rect x="676" y="482" width="544" height="330" rx="8" class="card"/>
-  <text x="692" y="510" class="t b">Explorer</text><text x="760" y="510" class="m s">71 of 164 files opened</text>
+  <text x="692" y="510" class="t b">Explorer</text><text x="760" y="510" class="m s">74 of 170 files opened</text>
   <rect x="692" y="522" width="36" height="22" rx="11" fill="#2563eb"/><text x="700" y="537" fill="#fff" class="s">All</text>
-  <rect x="734" y="522" width="94" height="22" rx="11" class="ctl"/><text x="744" y="537" class="t s">Opened (71)</text>
-  <rect x="834" y="522" width="120" height="22" rx="11" class="ctl"/><text x="844" y="537" class="t s">Never opened (93)</text>
+  <rect x="734" y="522" width="94" height="22" rx="11" class="ctl"/><text x="744" y="537" class="t s">Opened (74)</text>
+  <rect x="834" y="522" width="120" height="22" rx="11" class="ctl"/><text x="844" y="537" class="t s">Never opened (96)</text>
   <text x="692" y="568" class="m s">File / folder</text><text x="1040" y="568" class="m s">Files opened</text><text x="1124" y="568" class="m s">Sessions</text><text x="1180" y="568" class="m s">≈ Tok.</text>
   <line x1="692" y1="576" x2="1204" y2="576" stroke="#e2e8f0"/>
   <text x="692" y="600" class="t">›</text><text x="706" y="600" class="mono t">docs/knowledgebase</text>
   <text x="692" y="626" class="t">›</text><text x="706" y="626" class="mono t">docs/product-kb</text>
   <text x="692" y="652" class="t">›</text>
-  <rect x="704" y="638" width="162" height="20" rx="10" class="chip"/><text x="714" y="652" class="chipt">external · ../docs-hub/docs/kb</text>
+  <rect x="704" y="638" width="208" height="20" rx="10" class="chip"/><text x="714" y="652" class="chipt">external · D:/work/docs-hub/docs/kb</text>
   <text x="692" y="678" class="t">⌄</text>
-  <rect x="704" y="664" width="176" height="20" rx="10" class="chip"/><text x="714" y="678" class="chipt">external · ../team-wiki/arch/kb</text>
+  <rect x="704" y="664" width="214" height="20" rx="10" class="chip"/><text x="714" y="678" class="chipt">external · D:/work/team-wiki/arch/kb</text>
   <text x="724" y="704" class="t">›</text><text x="738" y="704" class="mono t">adr</text>
   <text x="738" y="728" class="mono t">index.md</text>
+  <text x="692" y="752" class="t">›</text>
+  <rect x="704" y="738" width="120" height="20" rx="10" class="chip"/><text x="714" y="752" class="chipt">external · C:/local-kb</text>
   <g class="mono t" text-anchor="end">
     <text x="1100" y="600">28 of 41</text><text x="1160" y="600">8</text><text x="1204" y="600">21K</text>
     <text x="1100" y="626">6 of 12</text><text x="1160" y="626">3</text><text x="1204" y="626">4K</text>
@@ -128,17 +131,18 @@
     <text x="1100" y="678">6 of 23</text><text x="1160" y="678">2</text><text x="1204" y="678">4K</text>
     <text x="1100" y="704">5 of 21</text><text x="1160" y="704">2</text><text x="1204" y="704">3K</text>
     <text x="1100" y="728">1 of 1</text><text x="1160" y="728">2</text><text x="1204" y="728">1K</text>
+    <text x="1100" y="752">3 of 6</text><text x="1160" y="752">1</text><text x="1204" y="752">1K</text>
   </g>
-  <text x="692" y="770" class="m s">External bundles are extra roots after the in-repo ones; inside them</text>
-  <text x="692" y="788" class="m s">the tree is relative to the bundle root, exactly like an in-repo bundle.</text>
+  <text x="692" y="782" class="m s">External bundles are extra roots after the in-repo ones; inside them</text>
+  <text x="692" y="798" class="m s">the tree is relative to the bundle root, exactly like an in-repo bundle.</text>
 
   <!-- notes -->
   <rect x="20" y="832" width="1200" height="160" rx="8" class="note"/>
-  <text x="36" y="856" class="notet b">Wireframe notes — Repository › OKF tab with external OKF bundles (FR-10, FR-11, FR-13, FR-6)</text>
-  <text x="36" y="878" class="notet">• Dashed indigo outlines mark what is new. External bundles use one chip everywhere: "external · &lt;bundle root relative to this repository root&gt;", e.g. "external · ../docs-hub/docs/kb" ("/" on every OS).</text>
+  <text x="36" y="856" class="notet b">Wireframe notes — Repository › OKF tab with external OKF bundles (FR-5, FR-6, FR-10, FR-11, FR-13)</text>
+  <text x="36" y="878" class="notet">• Dashed indigo outlines mark what is new. External bundles use one chip everywhere: "external · &lt;absolute bundle root&gt;", "/" on every OS (e.g. "external · D:/work/docs-hub/docs/kb", "external · /home/u/notes/kb").</text>
   <text x="36" y="898" class="notet">• Summary numbers (N of M, tokens, ≈ $), Versions, Wrong format, Hot files and Explorer include external bundles — counted the same way as in-repo bundles.</text>
   <text x="36" y="918" class="notet">• Summary line: a chip with the count of external KBs; over OKF_EXTERNAL_BUNDLES_MAX a warning names the limit and the number not tracked ("Show, don't limit").</text>
-  <text x="36" y="938" class="notet">• No absolute path anywhere (personal or team view, UI or API). Team view: gitignored / non-git external bundles are absent entirely.</text>
-  <text x="36" y="958" class="notet">• Same label for git and non-git folders; the label is the same relative path the user sees from the session repository.</text>
+  <text x="36" y="938" class="notet">• Same kind of label for git and non-git folders (C:/local-kb). Personal view shows all; team view shows only bundles tracked in git on the author's machine (see the KB folder select wireframe).</text>
+  <text x="36" y="958" class="notet">• Versions reference per external bundle = snapshot of the scoped root session with the newest start time that has it bound, any branch (FR-11).</text>
   <text x="36" y="978" class="notet">• An external bundle over OKF_SNAPSHOT_MAX_FILES or the 10 MB body cap is left out whole: its Versions row stays with a warning naming the cap; the in-repo snapshot is unaffected (FR-6). Paths are synthetic.</text>
 </svg>

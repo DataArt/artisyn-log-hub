@@ -1,4 +1,4 @@
-import { Bot, GitBranch, MessageSquare, Zap } from 'lucide-react';
+import { ArrowLeft, Bot, GitBranch, MessageSquare, Zap } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -9,10 +9,15 @@ import {
 import { formatCost, formatDuration, formatTokens } from '@/lib/format';
 import type { AgentNode } from '../chart-data';
 import { agentNodeEffort } from './agent-node-effort';
+import { AgentChildrenTable } from './AgentChildrenTable';
 
 interface Props {
   node: AgentNode;
   onClose: () => void;
+  /** Opens a child agent's details (rows of the Direct agents / group table). */
+  onSelectNode: (node: AgentNode) => void;
+  /** Set when this modal was opened from a parent's table: returns to it. */
+  onBack?: () => void;
 }
 
 function Row({
@@ -45,7 +50,12 @@ function TitleIcon({ node }: { node: AgentNode }) {
   return <Bot className="size-4" />;
 }
 
-export function AgentTreeNodeDetailModal({ node, onClose }: Props) {
+export function AgentTreeNodeDetailModal({
+  node,
+  onClose,
+  onSelectNode,
+  onBack,
+}: Props) {
   const effort = agentNodeEffort(node);
   return (
     <Dialog
@@ -54,8 +64,19 @@ export function AgentTreeNodeDetailModal({ node, onClose }: Props) {
         if (!open) onClose();
       }}
     >
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-w-xl">
         <DialogHeader>
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              data-testid="agent-tree-detail-back"
+              className="mb-1 flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <ArrowLeft className="size-3.5" />
+              Back
+            </button>
+          )}
           <DialogTitle className="flex items-center gap-2 font-mono text-base">
             <TitleIcon node={node} />
             {node.slug}
@@ -119,51 +140,12 @@ export function AgentTreeNodeDetailModal({ node, onClose }: Props) {
           )}
         </div>
 
-        {node.isGroup && node.children.length > 0 && (
-          <div>
-            <div className="mb-1 text-xs text-muted-foreground">
-              Agents in this group
-            </div>
-            <ul className="space-y-1">
-              {node.children.map((child) => (
-                <li
-                  key={child.agentId}
-                  className="flex items-center justify-between gap-2 text-xs"
-                >
-                  <span className="font-mono text-foreground">
-                    {child.slug}
-                  </span>
-                  <span className="text-muted-foreground">
-                    {formatDuration(child.totalDurationMs)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        {node.isWorkflow && node.children.length > 0 && (
-          <div>
-            <div className="mb-1 text-xs text-muted-foreground">
-              Direct agents
-            </div>
-            <ul className="space-y-1">
-              {node.children.map((child) => (
-                <li
-                  key={child.agentId}
-                  className="flex items-center justify-between gap-2 text-xs"
-                >
-                  <span className="font-mono text-foreground">
-                    {child.slug}
-                  </span>
-                  <span className="text-muted-foreground">
-                    {formatCost(child.totalCost)} ·{' '}
-                    {formatDuration(child.totalDurationMs)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
+        {(node.isGroup || node.isWorkflow) && node.children.length > 0 && (
+          <AgentChildrenTable
+            title={node.isGroup ? 'Agents in this group' : 'Direct agents'}
+            nodes={node.children}
+            onSelect={onSelectNode}
+          />
         )}
       </DialogContent>
     </Dialog>
