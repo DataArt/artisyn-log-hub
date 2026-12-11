@@ -266,6 +266,8 @@ export function SessionDetailPane({
   return (
     <SessionCoverageProvider value={coverageScope}>
       <SessionDetailHeader
+        repoId={repoId}
+        teamId={teamId}
         session={selectedSession}
         parsedLogs={parsedLogs}
         sessionCost={sessionCost}

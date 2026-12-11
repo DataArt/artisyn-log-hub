@@ -54,7 +54,7 @@ test('@S-ANLT-01 analytics: timeline, cost, work time on the golden repository @
   users,
   page,
 }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(300_000);
   const owner = await users.user('user', { label: 'anlt01-owner' });
   const gold = await test.step('1. upload GS-01…GS-09 (ten root sessions) into REPO-GOLD', async () =>
     uploadRepoGold(api, db, owner),
@@ -243,5 +243,51 @@ test('@S-ANLT-01 analytics: timeline, cost, work time on the golden repository @
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('main');
     await expect(rows.first().getByTestId('bar-value')).toHaveText(chartUsd(costOf('gs02') + costOf('gs04')));
+  });
+
+  // 2026-12-11 effort-level-per-call: GS-10 (its own repository) ran at high, medium, low, an
+  // unknown level (turbo) and not reported; REPO-GOLD records no level at all.
+  await test.step('8. groupBy=effort and the effort filter: GS-10 is one row per level, the level costs sum to its cost; effort=high keeps it whole, effort=none drops it; every REPO-GOLD root is «not reported»', async () => {
+    const g10 = await uploadRepoGold(api, db, owner, ['gs-10']);
+    const E10 = g10.expected.get('gs10')!;
+    const eff = E10.effort as { dominant: string | null; levels: Record<string, { costUsd: number }> };
+    const byLevel = await repoGet<TimelineRow[]>(owner, g10.repoId, '/analytics/timeline', { ...g10.range, groupBy: 'effort' });
+    expect(byLevel.map((r) => r.group ?? '').sort()).toEqual(Object.keys(eff.levels).sort());
+    expect(byLevel.every((r) => r.sessionId === g10.sid('gs10'))).toBe(true);
+    expect(sumCost(byLevel)).toBeCloseTo(E10.costUsd!, 6);
+    for (const r of byLevel) expect(r.totalCost, `cost at ${r.group}`).toBeCloseTo(eff.levels[r.group ?? ''].costUsd, 6);
+
+    const high = await repoGet<TimelineRow[]>(owner, g10.repoId, '/analytics/timeline', { ...g10.range, effort: eff.dominant! });
+    expect(high).toHaveLength(1);
+    expect(high[0].totalCost).toBeCloseTo(E10.costUsd!, 6);
+    expect(await repoGet<TimelineRow[]>(owner, g10.repoId, '/analytics/timeline', { ...g10.range, effort: 'none' })).toEqual([]);
+    const goldNone = await repoGet<TimelineRow[]>(owner, gold.repoId, '/analytics/timeline', { ...gold.range, effort: 'none' });
+    expect(goldNone).toHaveLength(t.rootSessions);
+    expect(await repoGet<TimelineRow[]>(owner, gold.repoId, '/analytics/timeline', { ...gold.range, effort: 'high' })).toEqual([]);
+
+    // UI: «Group by effort level» (horizontal Cost) — one bar per level, the footnote; the Effort
+    // filter from the URL (aeff=high) keeps the session whole; aeff= (not reported) leaves nothing.
+    const gFrom = g10.day('2026-01-05');
+    const gTo = g10.day('2026-01-18');
+    await page.goto('about:blank');
+    await openAnalytics(page, owner, g10.repoId, { from: gFrom, to: gTo, view: 'cost', layout: 'horizontal', groupBy: 'effort' });
+    const rows = page.getByTestId('bar-row');
+    await expect(rows).toHaveCount(Object.keys(eff.levels).length, { timeout: 15_000 });
+    const top = rows.first();
+    await expect(top).toContainText(eff.dominant!);
+    await expect(top.getByTestId('bar-value')).toHaveText(chartUsd(eff.levels[eff.dominant!].costUsd));
+    await expect(rows.filter({ hasText: 'not reported' })).toHaveCount(1);
+    await expect(page.getByTestId('analytics-effort-footnote')).toBeVisible();
+
+    await page.goto('about:blank');
+    await openAnalytics(page, owner, g10.repoId, { from: gFrom, to: gTo, view: 'cost', layout: 'horizontal', groupBy: 'effort', efforts: [eff.dominant!] });
+    await expect(page.getByTestId('analytics-effort-filter')).toContainText(eff.dominant!, { timeout: 15_000 });
+    await expect(page.getByTestId('bar-row')).toHaveCount(Object.keys(eff.levels).length);
+    await page.getByTestId('analytics-effort-filter').click();
+    await page.locator('[data-testid="analytics-effort-option"][data-effort=""]').getByRole('checkbox').check();
+    await expect(page).toHaveURL(/aeff=&|aeff=$/);
+    await page.locator(`[data-testid="analytics-effort-option"][data-effort="${eff.dominant!}"]`).getByRole('checkbox').uncheck();
+    await page.keyboard.press('Escape');
+    await expect(page.getByText('no sessions', { exact: true })).toBeVisible();
   });
 });

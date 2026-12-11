@@ -30,6 +30,11 @@
 // version 0.1, per-file `meta`): the Versions row, the five Wrong-format groups, no dot-path
 // file, the 1600×1000 fit, and a recompute after the extract-version bump (4).
 //
+// Step 15 — Delete repository (Settings › Maintenance, personal view only): the member deletes
+// their row of the shared URL through the UI (typed «confirm»); only the member's sessions go, the
+// owner's repository, sessions and the team link stay. Then the owner — the last user of the URL —
+// deletes it over the API and the whole repository goes with its team link.
+//
 // Replaces: none (2026-10-16-team-vs-personal-config).
 import { randomBytes } from 'crypto';
 import type { Locator, Page } from '@playwright/test';
@@ -830,5 +835,52 @@ test('@S-REPO-16 team-view analytics follow the team config for every member’s
     const after = await db.query<{ v: number | null }>('SELECT okf_extract_version AS v FROM sessions WHERE session_id = $1', [sid]);
     expect(after.rows[0].v).toBe(5);
     expect((await repoOkf(owner, {})).summary, 'the recompute keeps the reads').toMatchObject({ unitsRead: 1, reads: 2 });
+  });
+
+  await test.step('15. Delete repository (Settings › Maintenance): the member’s delete removes only the member’s share; the last owner’s delete removes the whole repository', async () => {
+    const countOf = async (query: string, params: unknown[]) =>
+      Number((await db.query<{ n: string }>(query, params)).rows[0].n);
+    const sessionsOf = (userId: number) =>
+      countOf(
+        `SELECT count(DISTINCT l.session_id) AS n FROM logs l
+           JOIN log_repositories lr ON lr.log_id = l.id JOIN repositories r ON r.id = lr.repo_id
+          WHERE r.repo_url = $1 AND l.user_id = $2`,
+        [repoUrl, userId],
+      );
+    expect(await sessionsOf(member.id)).toBeGreaterThan(0);
+    const ownerSessionsBefore = await sessionsOf(owner.id);
+
+    const { context, page } = await browserAs(browser, stand.url, member, `/#/teams/${teamId}/repos/${repoOf(member)}?mtab=settings&stab=maintenance`);
+    try {
+      // The team view never offers it — it is the caller's own row only.
+      await expect(page.getByText('Recompute file and session statistics')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Delete repository' })).toHaveCount(0);
+      await page.goto(`/#/repos/${repoOf(member)}?mtab=settings&stab=maintenance`);
+      await page.reload();
+      await page.getByRole('button', { name: 'Delete repository' }).click();
+      const confirmButton = page.getByRole('button', { name: 'Delete', exact: true });
+      await expect(confirmButton).toBeDisabled();
+      await page.getByPlaceholder('Type "confirm" to confirm').fill('confirm');
+      await confirmButton.click();
+      await expect(page).toHaveURL(/#\/main/);
+    } finally {
+      await context.close();
+    }
+
+    const memberRepos = (await (await member.api.get('/api/v1/repositories')).json()) as Array<{ repoUrl: string }>;
+    expect(memberRepos.map((r) => r.repoUrl)).not.toContain(repoUrl);
+    expect(await sessionsOf(member.id), 'the member’s sessions are gone').toBe(0);
+    expect(await countOf('SELECT count(*) AS n FROM sessions WHERE session_id = $1', [sid('member')])).toBe(0);
+    expect(await sessionsOf(owner.id), 'the owner’s sessions stay').toBe(ownerSessionsBefore);
+    expect((await owner.api.get(`/api/v1/repositories/${repoOf(owner)}`)).status()).toBe(200);
+    expect(await countOf('SELECT count(*) AS n FROM team_repositories WHERE repo_url = $1', [repoUrl]), 'the team link stays').toBe(1);
+
+    // The owner is the URL's last user now: the whole repository and its team link go.
+    const res = await owner.api.delete(`/api/v1/repositories/${repoOf(owner)}`);
+    expect(res.status()).toBe(200);
+    expect(await res.json()).toEqual({ removed: 'repository' });
+    expect(await countOf('SELECT count(*) AS n FROM repositories WHERE repo_url = $1', [repoUrl])).toBe(0);
+    expect(await countOf('SELECT count(*) AS n FROM team_repositories WHERE repo_url = $1', [repoUrl])).toBe(0);
+    expect(await countOf('SELECT count(*) AS n FROM sessions WHERE session_id = $1', [sid('owner')])).toBe(0);
   });
 });

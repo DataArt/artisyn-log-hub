@@ -122,7 +122,7 @@ Main areas:
 
 ## 6. Telemetry hook
 
-A set of plain Node.js scripts (Node.js 18.19+ built-in modules only, no third-party
+A set of plain Node.js scripts (Node.js 22+ built-in modules only, no third-party
 dependencies, no native or minified code) packaged as the Claude Code plugin `log-hub-hooks`.
 
 ### 6.1 What it installs into a project

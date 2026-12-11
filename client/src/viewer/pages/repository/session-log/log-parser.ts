@@ -32,6 +32,12 @@ import type {
   UserEvent,
 } from './types';
 import {
+  callEffort,
+  effortMixOf,
+  mergeEffortMix,
+  resolveAgentEffort,
+} from './effort';
+import {
   classifyInstructionRole,
   extractInstructionFiles,
   mergeInstructionFiles,
@@ -828,7 +834,16 @@ function extractAgentActivations(
   uuidSet: Set<string>,
 ): AgentActivation[] {
   // Collect Agent tool_use ids + description from assistant events in this turn
-  const agentCallInfo = new Map<string, { description?: string }>();
+  const agentCallInfo = new Map<
+    string,
+    {
+      description?: string;
+      agentName?: string;
+      agentType?: string;
+      effortRequested?: string;
+      spawnEffort: string | null;
+    }
+  >();
   for (const e of events) {
     if (e.type !== 'assistant' || !e.uuid || !uuidSet.has(e.uuid)) continue;
     const ae = e as AssistantEvent;
@@ -841,8 +856,17 @@ function extractAgentActivations(
         toolSection(block.name) === 'agent' &&
         block.id
       ) {
+        const name = block.input?.name;
+        const subagentType = block.input?.subagent_type;
+        const effortInput = block.input?.effort;
         agentCallInfo.set(block.id, {
           description: block.input?.description as string | undefined,
+          ...(typeof name === 'string' && name && { agentName: name }),
+          ...(typeof subagentType === 'string' &&
+            subagentType && { agentType: subagentType }),
+          ...(typeof effortInput === 'string' &&
+            effortInput && { effortRequested: effortInput }),
+          spawnEffort: callEffort(ae),
         });
       }
     }
@@ -900,6 +924,12 @@ function extractAgentActivations(
       toolUseId,
       agentId: result?.agentId ?? '',
       ...(info?.description !== undefined && { description: info.description }),
+      ...(info?.agentName !== undefined && { agentName: info.agentName }),
+      ...(info?.agentType !== undefined && { agentType: info.agentType }),
+      ...(info?.effortRequested !== undefined && {
+        effortRequested: info.effortRequested,
+      }),
+      ...(info !== undefined && { spawnEffort: info.spawnEffort }),
       prompt: result?.prompt ?? '',
       ...(resultText !== undefined && { resultText }),
       ...(tokens !== undefined && { tokens }),
@@ -1916,8 +1946,29 @@ export function parseSessionLogs(
       .map((e) => e.uuid!),
   );
 
+  // Lead effort streams: a `/clear` starts a new one (its level is fixed again at that point).
+  // A sub-agent's own log is one stream.
+  const effortStreamOf = new Map<TelemetryEvent, number>();
+  if (!isSubagent) {
+    let stream = 0;
+    for (const e of events) {
+      if (e.type !== 'user' || e.isSidechain === true) continue;
+      const content = (e as UserEvent).message?.content;
+      if (
+        typeof content === 'string' &&
+        content.trimStart().startsWith('<command-name>/clear</command-name>')
+      ) {
+        stream++;
+      }
+      effortStreamOf.set(e, stream);
+    }
+  }
+
   for (const userEvent of qualifyingEvents) {
     const index = userEventIndexMap.get(userEvent) ?? 0;
+    const effortStream = isSubagent
+      ? null
+      : (effortStreamOf.get(userEvent) ?? 0);
 
     if (!userEvent.uuid) {
       // No uuid: turn with empty metrics
@@ -1940,6 +1991,8 @@ export function parseSessionLogs(
         toolCalls: [],
         rulesInjected: [],
         linesChanged: 0,
+        effortMix: [],
+        effortStream,
       });
       continue;
     }
@@ -2310,6 +2363,8 @@ export function parseSessionLogs(
       toolCalls,
       rulesInjected,
       linesChanged,
+      effortMix: effortMixOf(events, uuidSet),
+      effortStream,
     });
   }
 
@@ -2357,7 +2412,10 @@ export function parseSessionLogs(
     }
   }
 
-  // Post-turn: correlate artisyn SubagentStart events with AgentActivations
+  // Post-turn: correlate artisyn SubagentStart events with AgentActivations, and keep
+  // every agent's type by id — workflow and nested agents have no activation in this
+  // transcript, but their SubagentStart lands in the main session's artisyn log.
+  const agentTypes = new Map<string, string>();
   for (const e of events) {
     if (e.type !== 'artisyn') continue;
     const ae = e as {
@@ -2368,6 +2426,8 @@ export function parseSessionLogs(
       timestamp?: string;
     };
     if (ae.hook_event_name !== 'SubagentStart' || !ae.agent_id) continue;
+    if (ae.agent_type)
+      agentTypes.set(stripAgentPrefix(ae.agent_id), ae.agent_type);
     for (const turn of turns) {
       const act = turn.agentActivations.find((a) => a.agentId === ae.agent_id);
       if (act) {
@@ -2647,6 +2707,7 @@ export function parseSessionLogs(
     linesChanged,
     imageStats,
     deferredTools,
+    effortMix: treeEffortMix(turns, subagentLogsOption, subagentStats),
     ...(sessionModel !== undefined && { model: sessionModel }),
     ...(skillDefinitionsMap !== undefined && {
       skillDefinitions: skillDefinitionsMap,
@@ -2820,7 +2881,34 @@ export function parseSessionLogs(
     hasStopFailure,
     repoRoot: displayRepoRoot,
     unattributedPermissionEvents,
+    agentTypes,
   };
+}
+
+/**
+ * Effort mix of a session tree for the header: the lead's turns, every loaded sub-agent log,
+ * and — for a direct sub-agent whose log is not loaded yet — the level it was asked for or
+ * inherits (see `resolveAgentEffort`).
+ */
+function treeEffortMix(
+  turns: readonly PromptTurn[],
+  subagentLogs: Map<string, Record<string, unknown>[]> | undefined,
+  subagentStats: Record<string, SubagentStatEntry> | undefined,
+): SessionSummary['effortMix'] {
+  const lists = turns.map((t) => t.effortMix);
+  for (const log of subagentLogs?.values() ?? []) {
+    lists.push(resolveAgentEffort(undefined, log, null).mix);
+  }
+  for (const t of turns) {
+    for (const a of t.agentActivations) {
+      if (subagentLogs?.has(a.agentId)) continue;
+      const model =
+        (subagentStats?.[`agent-${a.agentId}`] ?? subagentStats?.[a.agentId])
+          ?.model ?? null;
+      lists.push(resolveAgentEffort(a, undefined, model).mix);
+    }
+  }
+  return mergeEffortMix(...lists);
 }
 
 /** DD-6 display form of a root: forward slashes, no trailing slash. */

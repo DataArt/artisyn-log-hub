@@ -34,6 +34,10 @@ interface Props {
   /** When true, the OTEL total and the computed cost differ by 33%+ and that is flagged
    * elsewhere (the header's warning icon) — suppress the "within normal range" note. */
   hasCostDiscrepancy?: boolean;
+  /** Server cost per effort level of the session tree (`…/sessions/:id/effort`); the rows sum
+   * to the session cost. Omitted / empty = no "By effort level" block. `effort: null` = not
+   * reported. */
+  effortLevels?: readonly { effort: string | null; cost: number | null }[];
 }
 
 /** The per-million-token price fields — the always-numeric subset of ModelPricingEntry. */
@@ -94,6 +98,7 @@ export function CostBreakdownTooltip({
   workflowSubagentTokens,
   showWorkflowCostRow,
   hasCostDiscrepancy,
+  effortLevels,
 }: Props) {
   // The DD2 terms, each priced at every call's chosen (base or tier) rates, so the rows
   // below always sum to `mainCost` — the figure this tooltip annotates.
@@ -243,6 +248,33 @@ export function CostBreakdownTooltip({
                   </td>
                 </tr>
               )}
+            {effortLevels && effortLevels.length > 0 && (
+              <>
+                <tr>
+                  <td
+                    colSpan={4}
+                    className="pt-2 pb-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground"
+                  >
+                    By effort level
+                  </td>
+                </tr>
+                {effortLevels.map((l) => (
+                  <tr
+                    key={l.effort ?? ''}
+                    data-testid="cost-tooltip-effort-row"
+                    data-effort={l.effort ?? ''}
+                  >
+                    <td className="whitespace-nowrap pr-4 text-muted-foreground">
+                      {l.effort ?? 'not reported'}
+                    </td>
+                    <td colSpan={2} />
+                    <td className="whitespace-nowrap text-right font-mono tabular-nums text-foreground">
+                      {l.cost !== null ? formatCost(l.cost) : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </>
+            )}
           </tbody>
         </table>
       }

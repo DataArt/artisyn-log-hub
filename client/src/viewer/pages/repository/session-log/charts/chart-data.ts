@@ -19,8 +19,10 @@ import {
 } from '../log-parser';
 import type { SubagentMetaMap } from '../log-parser';
 import { agentDescriptionText } from '../workflow-agent-rows';
+import { mergeEffortMix, resolveAgentEffort } from '../effort';
 import type {
   AgentActivation,
+  AgentEffort,
   ParsedSession,
   PromptTurn,
   TokenBreakdown,
@@ -98,6 +100,8 @@ export interface HeatmapData {
 export interface AgentNode {
   agentId: string;
   slug: string;
+  /** Agent name shown above the description — spawn `name`, else the agent type. */
+  agentName?: string;
   prompt: string;
   model: string;
   isBackground: boolean;
@@ -113,6 +117,12 @@ export interface AgentNode {
   turnCount: number;
   inputTokens: number;
   outputTokens: number;
+  /**
+   * Effort level of the node (2026-12-11 effort-level-per-call): the lead's calls for `main`,
+   * the agent's own calls (or its asked-for / inherited level before its log loads) for an
+   * agent; absent on workflow and group nodes, which get no icon.
+   */
+  effort?: AgentEffort;
   children: AgentNode[];
 }
 
@@ -212,6 +222,8 @@ export interface ResolvedAgent {
   agentId: string;
   /** Human label for the agent (description, falling back to `agent-<id>`). */
   label: string;
+  /** Agent name: the spawn `name`, else the agent type (`subagent_type` / SubagentStart). */
+  agentName?: string;
   durationMs: number;
   /** Epoch ms of the agent's start (for ordering / overlap detection). */
   startMs?: number;
@@ -228,6 +240,8 @@ export interface ResolvedAgent {
   innerTurns: PromptTurn[];
   /** Nested agent activations discovered inside the subagent log. */
   nestedActivations: AgentActivation[];
+  /** The agent's effort level and its source. */
+  effort: AgentEffort;
 }
 
 /**
@@ -330,6 +344,13 @@ function mergeParentMapChildren(
   return merged;
 }
 
+/** The activation when an Agent call spawned it (it has a tool-use id), else none (unknown spawner). */
+function spawnActivation(
+  activation: AgentActivation,
+): AgentActivation | undefined {
+  return activation.toolUseId !== undefined ? activation : undefined;
+}
+
 /**
  * Resolve an `AgentActivation` into chart-ready data by parsing its subagent
  * log (when present) for inner tool counts, per-agent turn timing and tokens.
@@ -357,6 +378,8 @@ function resolveAgent(
       subagentMeta?.get(activation.agentId)?.agentDescription,
     ) ??
     `agent-${activation.agentId}`;
+  const agentName =
+    activation.agentName ?? shownAgentType(activation.agentType);
   const logs = subagentLogsMap?.get(activation.agentId);
 
   if (logs) {
@@ -393,6 +416,7 @@ function resolveAgent(
     return {
       agentId: activation.agentId,
       label,
+      ...(agentName && { agentName }),
       durationMs,
       startMs,
       endMs,
@@ -406,6 +430,7 @@ function resolveAgent(
       outputTokens: tokens.output || activation.tokens?.output || 0,
       model: parsed.summary.model ?? fallbackModel,
       innerTurns: parsed.turns,
+      effort: resolveAgentEffort(spawnActivation(activation), logs, null),
       nestedActivations: mergeParentMapChildren(
         activation.agentId,
         nestedActivations,
@@ -419,6 +444,7 @@ function resolveAgent(
   return {
     agentId: activation.agentId,
     label,
+    ...(agentName && { agentName }),
     durationMs: activation.durationMs ?? 0,
     startMs: activation.startMs,
     endMs: activation.endMs,
@@ -429,12 +455,46 @@ function resolveAgent(
     outputTokens: tokens.output,
     model: fallbackModel,
     innerTurns: [],
+    effort: resolveAgentEffort(
+      spawnActivation(activation),
+      undefined,
+      fallbackModel ?? null,
+    ),
     nestedActivations: mergeParentMapChildren(
       activation.agentId,
       [],
       childrenByParent,
     ),
   };
+}
+
+/**
+ * The agent type worth showing as a name: `workflow-subagent` is Claude Code's generic type of
+ * a Workflow agent spawned without its own type, so it names nothing.
+ */
+function shownAgentType(agentType: string | undefined): string | undefined {
+  return agentType && agentType !== 'workflow-subagent' ? agentType : undefined;
+}
+
+/**
+ * Names every agent node that has no name yet from the session's `SubagentStart` types (workflow
+ * and nested agents have no spawning Agent call in the main transcript to take one from).
+ */
+function applyAgentTypes(
+  node: AgentNode,
+  agentTypes: Map<string, string> | undefined,
+): void {
+  if (!agentTypes || agentTypes.size === 0) return;
+  if (
+    !node.agentName &&
+    !node.isGroup &&
+    !node.isWorkflow &&
+    node.agentId !== 'main'
+  ) {
+    const type = shownAgentType(agentTypes.get(stripAgentPrefix(node.agentId)));
+    if (type) node.agentName = type;
+  }
+  for (const child of node.children) applyAgentTypes(child, agentTypes);
 }
 
 // --- Workflow node resolution (shared by agentTree/toolHeatmap) ---
@@ -484,6 +544,7 @@ function buildWorkflowAgentNodes(
       turnCount: Math.max(1, resolved.innerTurns.length),
       inputTokens: resolved.inputTokens,
       outputTokens: resolved.outputTokens,
+      effort: resolved.effort,
       children: [],
     });
   }
@@ -979,6 +1040,7 @@ export function agentTree(
     return {
       agentId: agent.agentId,
       slug: agent.label,
+      ...(agent.agentName && { agentName: agent.agentName }),
       prompt: '',
       model: agent.model ?? model ?? '',
       isBackground: false,
@@ -988,6 +1050,7 @@ export function agentTree(
       turnCount: Math.max(1, agent.innerTurns.length),
       inputTokens: agent.inputTokens,
       outputTokens: agent.outputTokens,
+      effort: agent.effort,
       children: groupByOverlap(nested),
     };
   }
@@ -1077,7 +1140,7 @@ export function agentTree(
   );
   const breakdown = session.summary.tokenBreakdown;
 
-  return {
+  const root: AgentNode = {
     agentId: 'main',
     slug: 'main',
     prompt: '',
@@ -1089,8 +1152,15 @@ export function agentTree(
     turnCount: session.summary.promptCount,
     inputTokens: breakdown.input,
     outputTokens: breakdown.output,
+    effort: {
+      mix: mergeEffortMix(...session.turns.map((t) => t.effortMix)),
+      source: 'session',
+      predicted: false,
+    },
     children: topChildren,
   };
+  applyAgentTypes(root, session.agentTypes);
+  return root;
 }
 
 export function findAgentNode(

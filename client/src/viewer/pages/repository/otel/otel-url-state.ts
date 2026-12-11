@@ -94,6 +94,7 @@ const STACK_BY_VALUES: readonly RepoOtelStackBy[] = [
   'structure',
   'querySource',
   'model',
+  'model_effort',
   'ccVersion',
   'skill',
   'mcpServer',

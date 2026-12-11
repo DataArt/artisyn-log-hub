@@ -755,22 +755,33 @@ function writeForwardFile(value, stateOpts = {}) {
 // Session mode (FR-10.5)
 // ---------------------------------------------------------------------------
 
+/** `forward.json` modes under which a session may still fill a profile that has no OTEL keys. */
+const WRITABLE_FORWARD_MODES = ['none', 'proxy', 'replace'];
+
 /**
  * The session-mode decision on the user OTEL keys (FR-10.5). Pure; first match wins:
  *   1. the file is not valid JSON or has a wrong-typed known key      → `invalid-json`
- *   2. `forward.json` exists (an installer or an earlier session ran)  → `already-set`
+ *   2. `forward.json` says `keep` (the user kept their own collector),
+ *      or it exists but cannot be read                                 → `already-set`
  *   3. a foreign collector is configured (user scope or process env)   → `foreign`
  *   4. an OTEL connection key (an endpoint) is set in the user scope   → `already-set`
  *   5. the managed settings set the OTEL keys                          → `managed`
  *   6. otherwise                                                       → `write`
- * `managed` may be a function, so the (slower) managed-settings read happens only when it decides.
- * @param {{ valid: boolean, forwardPresent: boolean, foreignPresent: boolean,
+ * Hook 4.3.1: decided per Claude Code config dir. `forward.json` lives in the OS home and is shared by
+ * every `CLAUDE_CONFIG_DIR` profile, so its mere presence no longer blocks the write — before, only
+ * the first profile ever got the keys and sessions of the other profiles sent no OTEL at all.
+ * `forwardMode`: the mode of `forward.json`, `null` without the file, `'unreadable'` for a file
+ * that exists but does not parse. `managed` may be a function, so the (slower) managed-settings read
+ * happens only when it decides.
+ * @param {{ valid: boolean, forwardMode: string|null, foreignPresent: boolean,
  *   hasConnectionKey: boolean, managed: boolean|(() => boolean) }} input
  * @returns {'write'|'invalid-json'|'already-set'|'foreign'|'managed'}
  */
 function decideSessionSettingsWrite(input) {
   if (!input.valid) return 'invalid-json';
-  if (input.forwardPresent) return 'already-set';
+  if (input.forwardMode !== null && input.forwardMode !== undefined && !WRITABLE_FORWARD_MODES.includes(input.forwardMode)) {
+    return 'already-set';
+  }
   if (input.foreignPresent) return 'foreign';
   if (input.hasConnectionKey) return 'already-set';
   const managed = typeof input.managed === 'function' ? input.managed() : input.managed;
@@ -815,12 +826,14 @@ function applySessionUserSettings(opts) {
     const userEnv = valid && isPlainObject(read.existing.env) ? read.existing.env : {};
     const ownedPorts = opts.ownedPorts || new Set([opts.port]);
     const forwardPresent = fs.existsSync(stateFilePath('forward', stateOpts));
+    const forward = forwardPresent ? readForward(stateOpts) : null;
+    const forwardMode = forwardPresent ? (forward ? forward.mode : 'unreadable') : null;
     const foreign = valid
       ? detectForeignOtel({ userSettings: read.existing, processEnv: env, ownedPorts, stored: null })
       : { present: false };
     const decision = decideSessionSettingsWrite({
       valid,
-      forwardPresent,
+      forwardMode,
       foreignPresent: foreign.present,
       hasConnectionKey: hasConnectionKey(userEnv),
       managed: () => managedSetsOtel(env, opts.homeDir),
@@ -846,6 +859,16 @@ function applySessionUserSettings(opts) {
     const next = { ...read.existing, env: merged.env };
     const written = writeUserSettings(read, next);
     if (written) created.push('user-settings');
+    // `forward.json` is shared by every profile: an existing one (another profile's `none`, or the
+    // installer's `proxy` / `replace` with the user's original collector keys) is never overwritten.
+    if (forwardPresent) {
+      return {
+        written, created, label,
+        message: `OTEL keys written to ${label} (receiver 127.0.0.1:${opts.port})` +
+          (read.raw !== null ? `, previous content saved to ${userSettingsBackupPath(read.settingsPath)}` : '') +
+          ' — they take effect from the next Claude Code session',
+      };
+    }
     try {
       writeForwardFile({ mode: 'none', fingerprint: null, signals: {}, original: { env: {} } }, stateOpts);
       created.push('forward.json');

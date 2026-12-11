@@ -212,8 +212,10 @@ export async function replaceSessionRequestIds(
  * (`ClaudeStats.callTokens`) — the sole writer of that table, called right after every
  * `replaceSessionRequestIds()` and before `recomputeSessionCosts()`, which reads it.
  *
- * Throws when the present arrays differ in length: index `i` of every array must be the
- * same call, and a ragged record would silently misprice tiered calls. A session with no
+ * Throws when the present per-call number arrays differ in length: index `i` of every array
+ * must be the same call, and a ragged record would silently misprice tiered calls. The
+ * run-length `effort` key is checked separately: when present, its run counts must be positive
+ * integers summing to the call count (the length of the number arrays). A session with no
  * calls stores the row with empty arrays.
  */
 export async function replaceSessionCallTokens(
@@ -221,8 +223,9 @@ export async function replaceSessionCallTokens(
   sessionRowId: number,
   calls: SessionCallTokens,
 ): Promise<void> {
+  const { effort, ...counts } = calls;
   const lengths = new Set(
-    Object.values(calls)
+    Object.values(counts)
       .filter((arr): arr is number[] => Array.isArray(arr))
       .map((arr) => arr.length),
   );
@@ -230,6 +233,27 @@ export async function replaceSessionCallTokens(
     throw new Error(
       `session_call_tokens for session ${sessionRowId}: per-call arrays differ in length (${[...lengths].join(', ')})`,
     );
+  }
+  if (effort !== undefined) {
+    const callCount = lengths.size === 1 ? [...lengths][0] : 0;
+    let runTotal = 0;
+    for (const [level, count] of effort) {
+      if (
+        (level !== null && typeof level !== 'string') ||
+        !Number.isInteger(count) ||
+        count <= 0
+      ) {
+        throw new Error(
+          `session_call_tokens for session ${sessionRowId}: malformed effort run ${JSON.stringify([level, count])}`,
+        );
+      }
+      runTotal += count;
+    }
+    if (runTotal !== callCount) {
+      throw new Error(
+        `session_call_tokens for session ${sessionRowId}: effort runs cover ${runTotal} calls, expected ${callCount}`,
+      );
+    }
   }
   await db
     .insert(sessionCallTokens)

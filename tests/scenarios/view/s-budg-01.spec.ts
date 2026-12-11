@@ -133,7 +133,8 @@ test('@S-BUDG-01 a repository budget: settings, spend, threshold notices, burn, 
         costUsd: OTEL_COST_USD,
         input: 10,
         output: 5,
-        attributes: { 'skill.name': 'budget-skill' },
+        // The effort level (2026-12-11 effort-level-per-call): B's two calls ran at two levels.
+        attributes: { 'skill.name': 'budget-skill', effort: n === 0 ? 'high' : 'low' },
         // A session tag (2026-11-24 otel-session-tags): B is tagged, A is not.
         resourceAttributes: { feature: 'budget-feature' },
       }),
@@ -211,6 +212,94 @@ test('@S-BUDG-01 a repository budget: settings, spend, threshold notices, burn, 
     await expect(modal.getByTestId('spend-session-row')).toContainText(usd2(2 * OTEL_COST_USD * 1e6));
     await page.keyboard.press('Escape');
     await expect(modal).toHaveCount(0);
+  });
+
+  await test.step('2c. split=effort (2026-12-11 effort-level-per-call): each Model row splits into (model, level) rows summing to it — A (hook, no level) under «not reported», the OTEL-priced B under high and low; B fans out into both levels; a (model, level) row opens its sessions; the Budget report splits its Model top slice the same way', async () => {
+    const plainModel = view.slices.find((x) => x.kind === 'model')!;
+    expect(plainModel.rows.every((r) => r.effort === undefined), 'no split, no effort on the rows').toBe(true);
+    const split = await getSpend(owner.api, scope, 'month', 'UTC', { split: 'effort' });
+    expect(split.spendMicros).toBe(spend);
+    const splitModel = split.slices.find((x) => x.kind === 'model')!;
+    // Every slice other than Model is unchanged.
+    for (const slice of split.slices.filter((x) => x.kind !== 'model')) {
+      expect(slice, `${slice.kind} slice`).toEqual(view.slices.find((x) => x.kind === slice.kind));
+    }
+    // Per (model) key: the level rows sum to the unsplit row, micros exactly.
+    for (const row of plainModel.rows) {
+      const levels = splitModel.rows.filter((r) => r.key === row.key);
+      expect(levels.reduce((n, r) => n + r.micros, 0), `${row.label}: levels sum to the row`).toBe(row.micros);
+      if (row.key !== '__not_reported__') expect(levels.every((r) => r.effort !== undefined), `${row.label}: every level row names its level`).toBe(true);
+    }
+    const model = plainModel.rows.find((r) => r.sessions === 2)!;
+    expect(model, 'A and B share one model row').toBeDefined();
+    const at = (effort: string | null) => splitModel.rows.find((r) => r.key === model.key && r.effort === effort);
+    expect(at('high')).toMatchObject({ sessions: 1, micros: OTEL_COST_USD * 1e6 });
+    expect(at('low')).toMatchObject({ sessions: 1, micros: OTEL_COST_USD * 1e6 });
+    expect(at(null)?.sessions, 'A (no level reported)').toBe(1);
+    const sessions = splitModel.rows.filter((r) => r.key === model.key).reduce((n, r) => n + r.sessions, 0);
+    expect(sessions, 'fan-out: B counts in high and in low').toBeGreaterThan(model.sessions);
+
+    const drill = async (effort: string) => {
+      const res = await owner.api.get(`/api/v1/repositories/${repoId}/spend/sessions`, {
+        params: { period: 'month', offset: '0', tz: 'UTC', slice: 'model', key: model.key, effort },
+      });
+      expect(res.status(), await res.text()).toBe(200);
+      return ((await res.json()) as { sessions: Array<{ sessionId: string }> }).sessions.map((x) => x.sessionId);
+    };
+    expect(await drill('high')).toEqual([sidB]);
+    expect(await drill('none')).toEqual([sidA]);
+    expect(await drill('max')).toEqual([]);
+    const wrong = await owner.api.get(`/api/v1/repositories/${repoId}/spend/sessions`, {
+      params: { period: 'month', offset: '0', tz: 'UTC', slice: 'user', key: owner.email, effort: 'high' },
+    });
+    expect(wrong.status(), 'effort only with slice=model').toBe(400);
+
+    const { first, today } = currentUtcMonthDays();
+    const report = await repoGet<{ budgets: Array<{ topSlices: Array<{ kind: string; rows: Array<{ key: string; effort?: string | null; micros: number }> }> }> }>(
+      owner,
+      repoId,
+      '/reports/budget',
+      { startDate: `${first}T00:00:00.000Z`, endDate: `${today}T23:59:59.999Z`, tz: 'UTC', split: 'effort' },
+    );
+    const top = report.budgets[0].topSlices.find((x) => x.kind === 'model')!;
+    const topModel = top.rows.filter((r) => r.key === model.key);
+    expect(topModel.map((r) => r.effort ?? null).sort()).toEqual(['high', 'low', null].sort());
+    expect(topModel.reduce((n, r) => n + r.micros, 0)).toBe(model.micros);
+
+    // UI: the Model slice's «Split by effort» switch (URL split=effort) lists the level rows under
+    // the unchanged model row with the session-count footnote; a level row opens its sessions.
+    await openRepo(page, owner, repoId, 'mtab=spend&ssl=model');
+    const slices = page.getByTestId('spend-tab').getByTestId('spend-slices');
+    await slices.getByTestId('spend-split-effort').click({ timeout: 15_000 });
+    await expect(page).toHaveURL(/split=effort/);
+    const levelRows = slices.locator(`[data-testid="slice-effort-row"][data-model="${model.key}"]`);
+    await expect(levelRows).toHaveCount(3);
+    await expect(levelRows.filter({ hasText: 'not reported' })).toHaveCount(1);
+    const high = slices.locator(`[data-testid="slice-effort-row"][data-model="${model.key}"][data-effort="high"]`);
+    await expect(high).toContainText(usd2(OTEL_COST_USD * 1e6));
+    await expect(high.getByTestId('effort-icon')).toHaveAttribute('data-effort', 'high');
+    await expect(slices.getByTestId('slice-row').filter({ hasText: model.label })).toContainText(usd2(model.micros));
+    await expect(slices.getByTestId('effort-count-footnote')).toBeVisible();
+    await expect(slices.getByTestId('slice-total')).toContainText(usd2(spend));
+    await high.click();
+    const modal = page.getByTestId('spend-sessions-modal');
+    await expect(modal.getByTestId('spend-session-row')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(modal).toHaveCount(0);
+
+    // Reports › Budget: the same switch splits «Top by model»; the PDF prints the level rows.
+    await openReport(page, owner, repoId, 'budget', { startDate: first, endDate: today });
+    const section = page.getByTestId('report-budget-month');
+    await section.getByTestId('report-budget-split-effort').click();
+    await expect(section).toContainText('Top by model and effort');
+    await expect(section).toContainText('· high');
+    await expect(section.getByTestId('effort-count-footnote')).toBeVisible();
+    const pdf = await downloadPdfText(page);
+    expect(pdf.text).toContain('Top by model and effort');
+    expect(pdf.text).toContain('Per-level session counts');
+    // Leave the switch off for the steps below.
+    await section.getByTestId('report-budget-split-effort').click();
+    await expect(page).not.toHaveURL(/split=effort/);
   });
 
   await test.step('3. lower the amount so 75, 90 and 100 % are crossed in turn: one notice each, the bell counts them, the banner shows them, × survives a reload, the tray opens Spend at sp=month&so=0', async () => {

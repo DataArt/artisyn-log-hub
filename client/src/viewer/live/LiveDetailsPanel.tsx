@@ -29,6 +29,7 @@ import {
   TopTools,
 } from './LiveDetailsParts';
 import { liveNodeLabel } from './LiveTree';
+import { modelEffortKey } from '../lib/effort-split';
 
 export interface LiveDetailsPanelProps {
   /** The panel node (tree, breakdown or a session's agents); null until the server has sent it. */
@@ -120,11 +121,18 @@ function ParentDetails({
         testId="live-details-models"
       >
         <RankedList
-          items={(d.topModels ?? []).map((m) => ({
-            key: m.model,
-            label: `${m.model || 'unknown'} (${formatCount(m.calls)})`,
-            value: formatMicrosUsd(m.costUsdMicros),
-          }))}
+          items={(d.topModels ?? []).map((m) => {
+            // `split=effort` rows are per (model, level) (2026-12-11 effort-level-per-call).
+            const name =
+              m.effort !== undefined
+                ? modelEffortKey(m.model || 'unknown', m.effort)
+                : m.model || 'unknown';
+            return {
+              key: name,
+              label: `${name} (${formatCount(m.calls)})`,
+              value: formatMicrosUsd(m.costUsdMicros),
+            };
+          })}
         />
       </DetailSection>
       {target !== null && (

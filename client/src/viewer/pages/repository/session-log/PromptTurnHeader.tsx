@@ -2,15 +2,26 @@ import { Clock } from 'lucide-react';
 import { formatDuration, formatWorkflowDuration } from './log-parser';
 import { formatLocalTimestamp } from '../../../lib/format';
 import { DetailTooltip } from '../../../components/DetailTooltip';
-import type { PromptTurn } from './types';
+import { EffortIconGroup } from '../../../components/EffortIcon';
+import type { EffortMixRow, PromptTurn } from './types';
 
 interface Props {
   timestamp: string;
   workTimeMs: number | null;
   workflows: PromptTurn['workflows'];
+  /** The turn's own calls by (model, level); icon only, the text is in the tooltip. */
+  effortMix?: readonly EffortMixRow[];
+  /** Tooltip source of the turn's level (a lead turn: the session level). */
+  effortSource?: string;
 }
 
-export function PromptTurnHeader({ timestamp, workTimeMs, workflows }: Props) {
+export function PromptTurnHeader({
+  timestamp,
+  workTimeMs,
+  workflows,
+  effortMix,
+  effortSource,
+}: Props) {
   return (
     <div className="mb-2 flex items-center gap-2">
       <span className="shrink-0 text-base leading-none text-sky-400">✦</span>
@@ -32,6 +43,14 @@ export function PromptTurnHeader({ timestamp, workTimeMs, workflows }: Props) {
             {formatDuration(workTimeMs)}
           </span>
         </DetailTooltip>
+      )}
+      {effortMix && effortMix.length > 0 && (
+        <EffortIconGroup
+          mix={effortMix}
+          scope="this turn"
+          testId="turn-effort"
+          {...(effortSource !== undefined && { source: effortSource })}
+        />
       )}
       {workflows &&
         workflows.length > 0 &&

@@ -13,6 +13,8 @@ import { cn } from '../../lib/cn';
 import { formatCost, formatLocalTimestamp } from '../../lib/format';
 import { computeSessionInfoDerived } from './session-log/session-info-derive';
 import { SessionTagsRow } from './SessionTagsRow';
+import { SessionHeaderEffort } from './SessionHeaderEffort';
+import { useSessionEffort } from './session-log/use-session-effort';
 
 /**
  * One of the 5 mutually-exclusive states the session detail
@@ -109,6 +111,8 @@ function HeaderStat({
 }
 
 export interface SessionDetailHeaderProps {
+  repoId: number;
+  teamId?: number;
   session: RepositorySession;
   parsedLogs: ParsedSession | null;
   sessionCost: number | null;
@@ -123,6 +127,8 @@ export interface SessionDetailHeaderProps {
 }
 
 export function SessionDetailHeader({
+  repoId,
+  teamId,
   session,
   parsedLogs,
   sessionCost,
@@ -136,6 +142,17 @@ export function SessionDetailHeader({
   // D2.3 — the server-priced sub-agent cost (0 when the session spawned none), never
   // telemetry minus main.
   const subAgentCost = session.costBreakdown.subagentCost;
+  // Cost per effort level for the cost tooltip (same query as the Info tab's tables).
+  const effortQuery = useSessionEffort(
+    repoId,
+    session.sessionId,
+    teamId,
+    session.endTime,
+  );
+  const effortLevels = effortQuery.data?.levels.map((l) => ({
+    effort: l.effort,
+    cost: l.total.cost,
+  }));
 
   // Some model of the session tree (main thread, sub-agent or utility call) has no
   // `model_pricing` row, so the cost is `$???`. Trust the server's explicit reason first
@@ -197,6 +214,16 @@ export function SessionDetailHeader({
               >
                 {parsedLogs.summary.model}
               </span>
+              <SessionHeaderEffort
+                mix={parsedLogs.summary.effortMix}
+                mainModel={parsedLogs.summary.model}
+                part="main"
+              />
+              <SessionHeaderEffort
+                mix={parsedLogs.summary.effortMix}
+                mainModel={parsedLogs.summary.model}
+                part="others"
+              />
             </HeaderStat>
           )}
           <HeaderStat label="Prompts">
@@ -254,8 +281,14 @@ export function SessionDetailHeader({
                   workflowSubagentTokens={workflowSubagentTokens}
                   showWorkflowCostRow={showWorkflowCostRow}
                   hasCostDiscrepancy={session.hasCostDiscrepancy}
+                  effortLevels={effortLevels}
                 >
-                  <span className="cursor-help">{formatCost(sessionCost)}</span>
+                  <span
+                    className="cursor-help"
+                    data-testid="session-header-cost"
+                  >
+                    {formatCost(sessionCost)}
+                  </span>
                 </CostBreakdownTooltip>
               ) : unpriced && sessionCost === null ? (
                 // The cost cannot be computed: `$???` with the hint naming the models.

@@ -8,7 +8,7 @@ tags:
   - teams
   - notifications
   - reports
-generated: { by: "agent:claude", at: "2026-12-09T12:00:00+04:00" }
+generated: { by: "agent:claude", at: "2026-12-11T20:00:00+04:00" }
 ---
 
 # Budgets, Spend tab and threshold notices
@@ -184,11 +184,21 @@ Cookie session (`JwtAuthGuard`). Contract family `f26`.
 |---|---|
 | `GET/POST R\|T/budgets`, `PUT/DELETE R\|T/budgets/:budgetId` | list needs `fullView`; mutations need `canManage`; 400 invalid (DD-12, `validateBudgetInput`), 409 duplicate period, 404 id outside the scope |
 | `GET R\|T/budgets/events` | `budgetId?`, `event?`, `before?`, `limit?` (1–100, default 50); `fullView` |
-| `GET R\|T/spend` | `period`, `offset ≤ 0`, `tz` (viewer zone, used without a budget), `tagKey?` (adds the `tag` slice); response always has `tagKeys`; every member, DD-9 when `!fullView` |
-| `GET R\|T/spend/sessions` | `slice` (`model\|user\|repo\|branch\|subagent\|skill\|mcp\|tag\|day\|costly`), `key`, `tagKey` (required with `slice=tag`; `key` = value or `__untagged__`); max 200 costliest, `truncated`; `fullView` |
+| `GET R\|T/spend` | `period`, `offset ≤ 0`, `tz` (viewer zone, used without a budget), `tagKey?` (adds the `tag` slice), `split=effort?` (Model-slice rows gain `effort`, see below); response always has `tagKeys`; every member, DD-9 when `!fullView` |
+| `GET R\|T/spend/sessions` | `slice` (`model\|user\|repo\|branch\|subagent\|skill\|mcp\|tag\|day\|costly`), `key`, `tagKey` (required with `slice=tag`; `key` = value or `__untagged__`), `effort?` (only with `slice=model`, else 400; a level or `none` = not reported — trees with a part at that level); max 200 costliest, `truncated`; `fullView` |
 | `GET R/analytics/budget-burn` | `budgetId?` (default month › week › day), `branches?`, `users?`, `tz`; filters narrow only the cumulative line (`filtered: true` only when they drop a session tree of the current period — the Analytics controls send every user when nothing is narrowed) |
-| `GET R/reports/budget` | `startDate`, `endDate`, `tz`; each budget's periods overlapping the range |
+| `GET R/reports/budget` | `startDate`, `endDate`, `tz`, `split=effort?` (Model top slice per level); each budget's periods overlapping the range |
 | `GET /api/v1/budget-notices`, `POST /api/v1/budget-notices/read` | caller's own recipient rows |
+
+**Model × effort split** (task `2026-12-11-effort-level-per-call`). Under `split=effort` each
+Model-slice row is split by effort level (`effort: string | null`, null = not reported): the
+lead part by the root's `session_effort_costs` rows, the sub-agent part by the sub-agents' rows,
+the "Utility calls" part by `otel_calls.effort`, OTEL-only trees by `otel_calls.effort` — the
+same `tree_effort_split` parts as every other per-level reader
+([llm-call-math.md](llm-call-math.md) § 2 "Per-effort-level split"). Per-level costs sum to the
+model row; sessions fan out (already non-additive in this slice). Without `split` the payload is
+unchanged. Client: `EffortSplitToggle` on the Spend Model slice (`ModelEffortRows.tsx`) and the
+Budget report's top model slice.
 
 Literal segments (`events`, `sessions`) are declared before `:budgetId`. Types:
 `logs/budgets/budgets.types.ts`, mirrored in client `models/budgets.ts`.

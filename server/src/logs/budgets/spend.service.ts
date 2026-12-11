@@ -18,6 +18,10 @@ import { DRIZZLE } from '../../database/database.constants';
 import type { DrizzleDb } from '../../database/database.module';
 import { selectBudgetTreeCostMicros } from '../otel-cost.sql';
 import { isValidOtelTimeZone } from '../otel/otel-classify';
+import {
+  loadTreeEffortSplit,
+  type TreeEffortSplitRow,
+} from '../session-effort.sql';
 import { readTreeCost } from '../session-tree-cost.sql';
 import {
   tagGroupLabels,
@@ -111,7 +115,20 @@ interface PricedTree extends PeriodTree {
   source: 'hook' | 'otel' | 'none';
 }
 
-type PartMap = Map<string, { label: string; micros: number }>;
+/**
+ * One attributed part of a tree in one slice kind. `key` is the slice row key; `effort` is set
+ * only on Model-slice parts under `split=effort` (`''` = not reported), and then the map key is
+ * (key, effort).
+ */
+interface Part {
+  key: string;
+  label: string;
+  micros: number;
+  effort?: string;
+}
+type PartMap = Map<string, Part>;
+/** A hook tree's stored effort split (`tree_effort_split` rows), by root id. */
+type EffortSplitByRoot = Map<number, TreeEffortSplitRow[]>;
 /** A tree's attributed cost per slice kind and row key. */
 type TreeParts = Map<SpendSliceKind, PartMap>;
 
@@ -129,11 +146,84 @@ function addPart(
   key: string,
   label: string,
   micros: number,
+  effort?: string,
 ): void {
   if (micros <= 0) return;
-  const cur = map.get(key);
+  const mapKey = effort === undefined ? key : `${key}\u0000${effort}`;
+  const cur = map.get(mapKey);
   if (cur) cur.micros += micros;
-  else map.set(key, { label, micros });
+  else map.set(mapKey, { key, label, micros, effort });
+}
+
+/** USD per effort level of the given split rows (`''` = not reported; null costs count as 0). */
+function costByEffort(
+  rows: readonly TreeEffortSplitRow[],
+): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const r of rows) {
+    out.set(r.effort, (out.get(r.effort) ?? 0) + (r.cost ?? 0));
+  }
+  return out;
+}
+
+/**
+ * Adds one unsplit part (`totalMicros`, as the unsplit slice adds it) split by effort level
+ * (2026-12-11 effort-level-per-call): each level gets its rounded share of `levels`, and the
+ * remainder goes to the largest level when it is per-level rounding (at most one micro per
+ * level) or to `''` (not reported) otherwise — so the level parts always sum to exactly
+ * `totalMicros`, the unsplit part.
+ */
+function addEffortSplitPart(
+  map: PartMap,
+  key: string,
+  label: string,
+  totalMicros: number,
+  levels: Map<string, number>,
+): void {
+  if (totalMicros <= 0) return;
+  const alloc = new Map<string, number>();
+  for (const [effort, usd] of levels) {
+    const micros = usdToMicros(usd);
+    if (micros > 0) alloc.set(effort, micros);
+  }
+  let assigned = 0;
+  for (const m of alloc.values()) assigned += m;
+  let diff = totalMicros - assigned;
+  if (diff !== 0) {
+    const ordered = [...alloc.entries()].sort((a, b) => b[1] - a[1]);
+    if (diff > 0) {
+      const target =
+        diff <= alloc.size && ordered.length > 0 ? ordered[0][0] : '';
+      alloc.set(target, (alloc.get(target) ?? 0) + diff);
+    } else {
+      for (const [effort, micros] of ordered) {
+        if (diff === 0) break;
+        const take = Math.min(micros, -diff);
+        alloc.set(effort, micros - take);
+        diff += take;
+      }
+    }
+  }
+  for (const [effort, micros] of alloc) {
+    addPart(map, key, label, micros, effort);
+  }
+}
+
+/** Whether a tree's parts of one slice kind have row `key` (at `effort`, when given). */
+function partsHave(
+  parts: PartMap | undefined,
+  key: string,
+  effort?: string,
+): boolean {
+  for (const p of parts?.values() ?? []) {
+    if (
+      p.key === key &&
+      (effort === undefined || (p.effort ?? '') === effort)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function priceTree(tree: PeriodTree): PricedTree {
@@ -243,10 +333,17 @@ function cumulative(
 /**
  * Per-tree attribution of the budget cost to slice rows (DD-8). Whatever a tree's parts do not
  * cover lands in `Not reported` at aggregation time.
+ *
+ * With `effortSplit` (`split=effort`, 2026-12-11 effort-level-per-call) every Model-slice part
+ * is split further by effort level, each split summing to exactly the unsplit part: a hook tree's
+ * main-model part by the root's rows, each sub-agent's part by that node's rows (incl. the
+ * old-Claude-Code OTEL excess, level not reported), "Utility calls" by the utility rows; an
+ * OTEL-only tree by `otel_calls.effort`. Every other slice kind is unchanged.
  */
 function buildTreeParts(
   trees: readonly PricedTree[],
   parts: SliceParts,
+  effortSplit?: EffortSplitByRoot,
 ): Map<number, TreeParts> {
   const subByRoot = new Map<number, SliceParts['subagents']>();
   for (const p of parts.subagents) {
@@ -270,16 +367,34 @@ function buildTreeParts(
     const subs = subByRoot.get(t.id) ?? [];
     const calls = otelByRoot.get(t.id) ?? [];
 
+    const splitRows = effortSplit ? (effortSplit.get(t.id) ?? []) : null;
     if (t.source === 'hook') {
       const cost = readTreeCost(t.treeCost);
       const mainModel = t.treeCost?.main_model ?? UNKNOWN_MODEL;
-      addPart(model, mainModel, mainModel, usdToMicros(cost.mainCost));
-      addPart(
-        model,
-        UTILITY_KEY,
-        'Utility calls',
-        usdToMicros(cost.utilityCost),
-      );
+      if (splitRows) {
+        addEffortSplitPart(
+          model,
+          mainModel,
+          mainModel,
+          usdToMicros(cost.mainCost),
+          costByEffort(splitRows.filter((r) => r.part === 'lead')),
+        );
+        addEffortSplitPart(
+          model,
+          UTILITY_KEY,
+          'Utility calls',
+          usdToMicros(cost.utilityCost),
+          costByEffort(splitRows.filter((r) => r.part === 'utility')),
+        );
+      } else {
+        addPart(model, mainModel, mainModel, usdToMicros(cost.mainCost));
+        addPart(
+          model,
+          UTILITY_KEY,
+          'Utility calls',
+          usdToMicros(cost.utilityCost),
+        );
+      }
       addPart(
         subagent,
         MAIN_AGENT_KEY,
@@ -289,7 +404,25 @@ function buildTreeParts(
       for (const s of subs) {
         const micros = usdToMicros(s.costUsd);
         const modelName = s.model ?? UNKNOWN_MODEL;
-        addPart(model, modelName, modelName, micros);
+        if (splitRows) {
+          addEffortSplitPart(
+            model,
+            modelName,
+            modelName,
+            micros,
+            costByEffort(
+              s.nodeId === null
+                ? []
+                : splitRows.filter(
+                    (r) =>
+                      (r.part === 'subagent' || r.part === 'unattributed') &&
+                      r.sessionRowId === s.nodeId,
+                  ),
+            ),
+          );
+        } else {
+          addPart(model, modelName, modelName, micros);
+        }
         const label =
           s.description && s.description !== ''
             ? s.description
@@ -299,7 +432,13 @@ function buildTreeParts(
     } else if (t.source === 'otel') {
       for (const c of calls) {
         const modelName = c.model ?? UNKNOWN_MODEL;
-        addPart(model, modelName, modelName, c.micros);
+        addPart(
+          model,
+          modelName,
+          modelName,
+          c.micros,
+          splitRows ? c.effort : undefined,
+        );
         if (c.isMain) {
           addPart(subagent, MAIN_AGENT_KEY, 'Main agent', c.micros);
         } else {
@@ -320,13 +459,16 @@ function buildTreeParts(
     const branch = t.branch ?? NO_BRANCH;
     // Whole-tree slices keep zero-cost trees too, so their session counts are complete.
     const user: PartMap = new Map([
-      [t.userEmail, { label: t.userEmail, micros: t.micros }],
+      [t.userEmail, { key: t.userEmail, label: t.userEmail, micros: t.micros }],
     ]);
     const repo: PartMap = new Map([
-      [t.repoUrl, { label: repoSegment(t.repoUrl), micros: t.micros }],
+      [
+        t.repoUrl,
+        { key: t.repoUrl, label: repoSegment(t.repoUrl), micros: t.micros },
+      ],
     ]);
     const branchParts: PartMap = new Map([
-      [branch, { label: branch, micros: t.micros }],
+      [branch, { key: branch, label: branch, micros: t.micros }],
     ]);
     const m: TreeParts = new Map<SpendSliceKind, PartMap>([
       ['model', model],
@@ -374,17 +516,20 @@ function aggregateSlices(
       const gap = treeGapMicros(t, parts);
       notReported += gap;
       if (gap > 0) gapSessions++;
-      for (const [key, p] of parts ?? []) {
-        const row = rows.get(key) ?? {
-          key,
+      for (const [mapKey, p] of parts ?? []) {
+        const row: SpendSliceRow = rows.get(mapKey) ?? {
+          key: p.key,
           label: p.label,
           sessions: 0,
           micros: 0,
           share: 0,
+          ...(p.effort !== undefined
+            ? { effort: p.effort === '' ? null : p.effort }
+            : {}),
         };
         row.sessions++;
         row.micros += p.micros;
-        rows.set(key, row);
+        rows.set(mapKey, row);
       }
     }
     const share = (micros: number): number =>
@@ -517,6 +662,19 @@ export class SpendService {
     return trees.map(priceTree);
   }
 
+  /**
+   * The stored effort split of the hook-priced trees (`split=effort`, 2026-12-11
+   * effort-level-per-call); OTEL-only trees split by `otel_calls.effort` and need no read.
+   */
+  private loadEffortSplit(
+    trees: readonly PricedTree[],
+  ): Promise<EffortSplitByRoot> {
+    return loadTreeEffortSplit(
+      this.db,
+      trees.filter((t) => t.source === 'hook').map((t) => t.id),
+    );
+  }
+
   /** The budget DTO with its current period (offset 0 in the budget's own tz). */
   private async toDto(
     row: BudgetRow,
@@ -598,7 +756,7 @@ export class SpendService {
   async getSpendView(
     access: ScopeAccess,
     viewerId: number,
-    query: SpendQuery & { tagKey?: string },
+    query: SpendQuery & { tagKey?: string; splitEffort?: boolean },
   ): Promise<SpendView> {
     const q = this.normalizeQuery(query);
     const { budget, bounds, rows, trees } = await this.loadSpendPeriod(
@@ -688,7 +846,11 @@ export class SpendService {
       this.db,
       trees.map((t) => t.id),
     );
-    const treeParts = buildTreeParts(trees, parts);
+    const treeParts = buildTreeParts(
+      trees,
+      parts,
+      query.splitEffort ? await this.loadEffortSplit(trees) : undefined,
+    );
     const costly = markCostlySessions(trees);
     const byId = new Map(trees.map((t) => [t.id, t]));
     const costlyItems = costly.marks
@@ -740,6 +902,11 @@ export class SpendService {
       slice: SpendSessionsSlice;
       key: string;
       tagKey?: string;
+      /**
+       * With `slice=model` only: the effort level of the row (`''` = not reported); the
+       * Model slice is then split by level (2026-12-11 effort-level-per-call).
+       */
+      effort?: string;
     },
   ): Promise<SpendSessionsResult> {
     this.assertFullView(access);
@@ -749,6 +916,10 @@ export class SpendService {
     const tagKey = query.tagKey;
     if (slice === 'tag' && tagKey === undefined) {
       throw new BadRequestException('slice=tag requires tagKey');
+    }
+    const effort = query.effort;
+    if (effort !== undefined && slice !== 'model') {
+      throw new BadRequestException('effort is only allowed with slice=model');
     }
     const { trees } = await this.loadSpendPeriod(access, q);
 
@@ -778,14 +949,18 @@ export class SpendService {
         this.db,
         trees.map((t) => t.id),
       );
-      const treeParts = buildTreeParts(trees, parts);
+      const treeParts = buildTreeParts(
+        trees,
+        parts,
+        effort !== undefined ? await this.loadEffortSplit(trees) : undefined,
+      );
       matched = trees
         .filter((t) => {
           const p = treeParts.get(t.id)?.get(slice);
           if (key === SLICE_NOT_REPORTED_KEY) {
             return treeGapMicros(t, p) > 0;
           }
-          return p?.has(key) === true;
+          return partsHave(p, key, effort);
         })
         .map((tree) => ({ tree }));
     } else {
@@ -952,7 +1127,7 @@ export class SpendService {
   async getBudgetReport(
     access: ScopeAccess,
     viewerId: number,
-    q: { startDate: Date; endDate: Date; tz: string },
+    q: { startDate: Date; endDate: Date; tz: string; splitEffort?: boolean },
   ): Promise<BudgetReport> {
     this.assertFullView(access);
     this.assertTimeZone(q.tz);
@@ -1021,7 +1196,11 @@ export class SpendService {
       );
       const topSlices = aggregateSlices(
         allTrees,
-        buildTreeParts(allTrees, parts),
+        buildTreeParts(
+          allTrees,
+          parts,
+          q.splitEffort ? await this.loadEffortSplit(allTrees) : undefined,
+        ),
         sumMicros(allTrees),
         REPORT_TOP_SLICE_ROWS,
       );

@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { compareEffort } from '@loghub/pricing';
 import { eq, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE } from '../../database/database.constants';
 import type { DrizzleDb } from '../../database/database.module';
@@ -13,6 +14,11 @@ import {
   type ParsedAttributeFilter,
 } from '../attribute-filter.sql';
 import { descendantSessionsCte } from '../session-tree.sql';
+import {
+  loadTreeDominantEffort,
+  loadTreeEffortSplit,
+  type TreeEffortSplitRow,
+} from '../session-effort.sql';
 import { tagFilterSql, type TagFilter } from '../tag-filter.sql';
 import {
   readTreeCost,
@@ -43,6 +49,13 @@ export interface ExecutiveSummaryModelMixEntry {
   share: number;
   cost: number;
   costShare: number;
+  /**
+   * Only under `split=effort` (2026-12-11 effort-level-per-call): the effort level of this
+   * (root model, level) row; null = not reported. A session counts once per level its tree ran
+   * at, so `sessionCount` / `share` do not sum to the total (`sessionCountNonAdditive`); the
+   * per-level costs of a model sum to its unsplit cost.
+   */
+  effort?: string | null;
 }
 
 export interface ExecutiveSummaryTopSession {
@@ -71,6 +84,11 @@ export interface ExecutiveSummaryTopSession {
    * everything is priced) — named by the `$???` hint. Added later; optional for consumers.
    */
   unpricedModels: string[];
+  /**
+   * The level with the most output tokens over the session tree's transcript calls; null = not
+   * reported (2026-12-11 effort-level-per-call). Added later; optional for consumers.
+   */
+  dominantEffort: string | null;
 }
 
 export interface ExecutiveSummaryEngineerEntry {
@@ -139,6 +157,11 @@ export interface ExecutiveSummaryReport {
   engineerBreakdown: ExecutiveSummaryEngineerEntry[];
   advisorSpend: ExecutiveSummaryAdvisorSpend;
   attributionSpend: ExecutiveSummaryAttributionSpend;
+  /**
+   * Present (always `true`) only under `split=effort`: the per-level `modelMix` session counts
+   * fan out and do not sum to `totalSessions`.
+   */
+  sessionCountNonAdditive?: true;
 }
 
 export interface ExecutiveSummaryOptions {
@@ -154,6 +177,8 @@ export interface ExecutiveSummaryOptions {
   attributeFilters?: ParsedAttributeFilter[];
   /** `tag=` filters (otel-session-tags); applied to Phase A only (both windows), like `attr=`. */
   tagFilters?: TagFilter[];
+  /** `split=effort`: split each Model Mix row by effort level (2026-12-11). */
+  splitEffort?: boolean;
 }
 
 // Raw Phase A row shape, straight off the eligibility SELECT. The cost comes from
@@ -208,6 +233,10 @@ interface AttributionSpendRow {
 // computed tree cost, resolved once (0 for an unpriced session, which
 // `cost_unavailable_reason` marks), so every aggregate downstream reads this single value.
 interface SessionAggRow {
+  /** The root `sessions.id` (Phase A's `session_row_id`). */
+  session_row_id: number;
+  /** The tree cost resolved to a number (total_cost is 0 otherwise). */
+  cost_known: boolean;
   start_time: string;
   user_email: string;
   model: string | null;
@@ -314,30 +343,136 @@ function buildModelMix(
     .sort((a, b) => b.sessionCount - a.sessionCount);
 }
 
+/**
+ * A tree's cost per effort level (`''` = not reported), summing to its `total_cost`: the
+ * stored split's per-level costs, with whatever they leave over (a sub-agent without stats, a
+ * tree with no split rows) in `''`. Levels with no calls, tokens or cost are dropped. An
+ * unpriced tree (`total_cost` 0) keeps its levels at cost 0, so its session still counts in them.
+ */
+function treeLevelCosts(
+  row: SessionAggRow,
+  splitRows: readonly TreeEffortSplitRow[],
+): Map<string, number> {
+  const levels = new Map<string, number>();
+  const priced = row.cost_known;
+  for (const r of splitRows) {
+    const empty =
+      r.calls === 0 &&
+      r.inputTokens === 0 &&
+      r.outputTokens === 0 &&
+      r.cacheReadTokens === 0 &&
+      r.cacheWriteTokens === 0 &&
+      (r.cost ?? 0) === 0;
+    if (empty) continue;
+    levels.set(
+      r.effort,
+      (levels.get(r.effort) ?? 0) + (priced ? (r.cost ?? 0) : 0),
+    );
+  }
+  let assigned = 0;
+  for (const c of levels.values()) assigned += c;
+  const diff = row.total_cost - assigned;
+  if (levels.size === 0) {
+    levels.set('', row.total_cost);
+  } else if (Math.abs(diff) > 1e-6) {
+    levels.set('', (levels.get('') ?? 0) + diff);
+  } else if (diff !== 0) {
+    // Float rounding only: fold it into the largest level so the levels sum to the total.
+    let top = '';
+    let topCost = -Infinity;
+    for (const [e, c] of levels) {
+      if (c > topCost) {
+        top = e;
+        topCost = c;
+      }
+    }
+    levels.set(top, topCost + diff);
+  }
+  return levels;
+}
+
+/**
+ * The Model Mix split by effort level (`split=effort`, 2026-12-11 effort-level-per-call): one
+ * row per (root model, level), the model rule unchanged (the root's own model), cost per level
+ * from the tree's stored split ({@link treeLevelCosts}) — so a model's level rows sum to its
+ * unsplit cost. A session counts once in each level row it ran at (fan-out).
+ */
+function buildModelMixByEffort(
+  rows: SessionAggRow[],
+  splitByRoot: Map<number, TreeEffortSplitRow[]>,
+  totalSessions: number,
+  totalCost: number,
+): ExecutiveSummaryModelMixEntry[] {
+  const entries = new Map<
+    string,
+    { model: string; effort: string; sessionCount: number; cost: number }
+  >();
+  const modelSessions = new Map<string, number>();
+  for (const row of rows) {
+    const model = row.model ?? 'unknown';
+    modelSessions.set(model, (modelSessions.get(model) ?? 0) + 1);
+    const levels = treeLevelCosts(
+      row,
+      splitByRoot.get(row.session_row_id) ?? [],
+    );
+    for (const [effort, cost] of levels) {
+      const key = `${model}\u0000${effort}`;
+      const e = entries.get(key) ?? { model, effort, sessionCount: 0, cost: 0 };
+      e.sessionCount += 1;
+      e.cost += cost;
+      entries.set(key, e);
+    }
+  }
+  return [...entries.values()]
+    .sort(
+      (a, b) =>
+        (modelSessions.get(b.model) ?? 0) - (modelSessions.get(a.model) ?? 0) ||
+        a.model.localeCompare(b.model) ||
+        compareEffort(
+          a.effort === '' ? null : a.effort,
+          b.effort === '' ? null : b.effort,
+        ),
+    )
+    .map((e) => ({
+      model: e.model,
+      effort: e.effort === '' ? null : e.effort,
+      sessionCount: e.sessionCount,
+      share: totalSessions > 0 ? e.sessionCount / totalSessions : 0,
+      cost: e.cost,
+      costShare: totalCost > 0 ? e.cost / totalCost : 0,
+    }));
+}
+
+/** The 5 costliest root sessions, costliest first (feeds {@link buildTopSessions}). */
+function pickTopRows(rows: SessionAggRow[]): SessionAggRow[] {
+  return [...rows].sort((a, b) => b.total_cost - a.total_cost).slice(0, 5);
+}
+
 // Top 5 sessions by cost — date/engineer/branch/duration/cost/model/tokens,
 // no prompt text, matching the "Top 5 Sessions by Cost" table in the
 // tmp/exec-report/img_1.png mockup. `total_cost` is always numeric here
 // (an unpriced session is 0 and carries `cost_unavailable_reason`).
-function buildTopSessions(rows: SessionAggRow[]): ExecutiveSummaryTopSession[] {
-  return [...rows]
-    .sort((a, b) => b.total_cost - a.total_cost)
-    .slice(0, 5)
-    .map((r) => ({
-      startTime: r.start_time,
-      userEmail: r.user_email,
-      branch: r.branch,
-      workTimeMs: r.work_time_ms != null ? parseFloat(r.work_time_ms) : 0,
-      cost: r.total_cost,
-      model: r.model,
-      inputTokens: r.input_tokens != null ? parseFloat(r.input_tokens) : 0,
-      outputTokens: r.output_tokens != null ? parseFloat(r.output_tokens) : 0,
-      cacheReadTokens:
-        r.cache_read_tokens != null ? parseFloat(r.cache_read_tokens) : 0,
-      cacheWriteTokens:
-        r.cache_write_tokens != null ? parseFloat(r.cache_write_tokens) : 0,
-      costUnavailableReason: r.cost_unavailable_reason,
-      unpricedModels: r.unpriced_models,
-    }));
+function buildTopSessions(
+  topRows: SessionAggRow[],
+  dominantByRoot: Map<number, string | null>,
+): ExecutiveSummaryTopSession[] {
+  return topRows.map((r) => ({
+    startTime: r.start_time,
+    userEmail: r.user_email,
+    branch: r.branch,
+    workTimeMs: r.work_time_ms != null ? parseFloat(r.work_time_ms) : 0,
+    cost: r.total_cost,
+    model: r.model,
+    inputTokens: r.input_tokens != null ? parseFloat(r.input_tokens) : 0,
+    outputTokens: r.output_tokens != null ? parseFloat(r.output_tokens) : 0,
+    cacheReadTokens:
+      r.cache_read_tokens != null ? parseFloat(r.cache_read_tokens) : 0,
+    cacheWriteTokens:
+      r.cache_write_tokens != null ? parseFloat(r.cache_write_tokens) : 0,
+    costUnavailableReason: r.cost_unavailable_reason,
+    unpricedModels: r.unpriced_models,
+    dominantEffort: dominantByRoot.get(r.session_row_id) ?? null,
+  }));
 }
 
 // Per-engineer breakdown, grouped by user_email (no display-name lookup
@@ -543,6 +678,8 @@ export class ExecutiveSummaryService {
         filesEditedWritten: 0,
       }).linesChanged;
       return {
+        session_row_id: rowId,
+        cost_known: tree?.total != null,
         start_time: r.start_time,
         user_email: r.user_email,
         model: r.model,
@@ -813,6 +950,25 @@ export class ExecutiveSummaryService {
       userFilter,
     );
 
+    // 2026-12-11 effort-level-per-call: the top sessions' dominant level (always), and the
+    // stored per-level split of every root only under `split=effort`.
+    const topRows = pickTopRows(aggRows);
+    const dominantByRoot = await loadTreeDominantEffort(
+      this.db,
+      topRows.map((r) => r.session_row_id),
+    );
+    const modelMix = opts.splitEffort
+      ? buildModelMixByEffort(
+          aggRows,
+          await loadTreeEffortSplit(
+            this.db,
+            aggRows.map((r) => r.session_row_id),
+          ),
+          totalSessions,
+          totalCost,
+        )
+      : buildModelMix(aggRows, totalSessions, totalCost);
+
     return {
       totalCost,
       totalSessions,
@@ -827,11 +983,12 @@ export class ExecutiveSummaryService {
       excludedModels,
       previousPeriod,
       weeklyBuckets: buildWeeklyBuckets(opts.startDate, opts.endDate, aggRows),
-      modelMix: buildModelMix(aggRows, totalSessions, totalCost),
-      topSessions: buildTopSessions(aggRows),
+      modelMix,
+      topSessions: buildTopSessions(topRows, dominantByRoot),
       engineerBreakdown: buildEngineerBreakdown(aggRows, totalCost),
       advisorSpend,
       attributionSpend,
+      ...(opts.splitEffort ? { sessionCountNonAdditive: true as const } : {}),
     };
   }
 }

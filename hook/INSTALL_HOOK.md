@@ -9,11 +9,11 @@ editing.
 - **Node.js — any current LTS release** ([list of LTS lines](https://nodejs.org/en/about/previous-releases)),
   installed and on `PATH`. Claude Code runs the hook with your own `node`, so Node.js is a hard requirement
   even if you installed Claude Code with the native installer (which does not need Node itself). Any
-  current LTS works; you do not need a specific version.
-  **Security:** keep that Node.js patched. Node.js 18 and 20 are end-of-life and get no security fixes,
-  so use 22, 24 or 26 at no less than **22.24.0 / 24.24.0 / 26.15.0** (the December 2026 security
-  releases, which fix high-severity HTTP/2 and TLS CVEs). The hook still starts on older
-  Node.js (technical floor `18.19`), so an old install keeps working, but it runs on an unpatched runtime.
+  current LTS (22, 24 or 26) works; **Node.js 22 is the minimum** — the installer refuses to install or
+  upgrade on an older Node.js.
+  **Security:** keep that Node.js patched: use 22, 24 or 26 at no less than **22.24.0 / 24.24.0 / 26.15.0**
+  (the December 2026 security releases, which fix high-severity HTTP/2 and TLS CVEs). A hook installed
+  earlier on Node.js 18 or 20 keeps working, but it runs on an end-of-life, unpatched runtime.
   **Node.js warning (since hook `3.0.0`):** when the `node` the hooks run with is end-of-life or misses those
   security fixes, Claude Code shows at session start, at most once a day per Node.js version (state in
   `~/.artisyn/node-check.json`): `Log Hub: Node.js <v> is end-of-life — upgrade to Node.js 22.24.0, 24.24.0 or
@@ -206,7 +206,12 @@ npx "<server-origin>/static/artisyn-hooks-installer.tgz" install --server-url "<
     warning, never an install failure. An older shared receiver that still answers and lacks `session-status` passes,
     and the next Claude Code session replaces it.
 11. If a pre-plugin install (`.claude/telemetry_tool/`) is detected, migrates it automatically — see Migration below.
-12. Prints a success message describing what was registered and what to do next.
+12. Prints a success message describing what was registered and what to do next, then the data collection
+    notice. Since installer `1.1.26` the notice includes a block on the one change outside the repository. It names
+    the user settings file by its absolute path (`$CLAUDE_CONFIG_DIR/settings.json` when set), lists the Log Hub
+    OTEL keys found in it, says why they are needed (Claude Code reads telemetry settings only from the user config)
+    and where the backup is, and says that `uninstall` removes them. Without `CLAUDE_CONFIG_DIR` it adds that another
+    profile gets the same keys on its first session, or by re-running the installer with the variable set.
 
 If you skip both flags, add your credentials afterwards to `.artisyn/config/log-hub.local.json` as described in
 Configuration.
@@ -219,7 +224,12 @@ first `SessionStart` on their machine runs the same per-user state bootstrap as 
 `~/.artisyn/otel/port.json`, `token`, this repo's `repos.json` entry and `bin/`, and the session already uses the
 shared receiver. When their user settings have no OTEL endpoint yet (and no managed policy sets one), it also
 writes the Log Hub OTEL keys there, with the `settings.json.artisyn-bak` backup; Claude Code reads them from the
-next session on, which `hook.log` says in one line. The bootstrap is limited to about one second and never blocks
+next session on, which `hook.log` says in one line. Since hook `4.3.1` this works for every Claude Code config
+dir: a session started with `CLAUDE_CONFIG_DIR` pointing at another profile fills that profile's
+`settings.json` the same way, even though `~/.artisyn/otel/forward.json` (shared by the whole OS home) already
+exists. Only `forward.json` `mode:'keep'` (you kept your own collector) or an unreadable `forward.json` stops it,
+and an existing `forward.json` is never rewritten. A profile switched by changing `HOME` / `USERPROFILE` gets its
+own `~/.artisyn/otel/` state and keys anyway. The bootstrap is limited to about one second and never blocks
 a session: if a step fails (for example a read-only home folder), `hook.log` gets one `warn` naming the step and
 the session uses the per-project receiver.
 
@@ -683,6 +693,15 @@ its project root by the rules above. Everything the session records goes there, 
   repository the session moved into, and Log Hub shows the session under the launch repository only. The first time
   a session moves into a given repository, `hook.log` gets one line:
   `session moved out of launch repo: launchRepo=<root> cwdGitRoot=<root or none> CLAUDE_PROJECT_DIR=<dir or (unset)> — anchored to <dir>`.
+- **Diagnosing "one session, two repositories" (hook `4.3.1`+).** Every `SessionStart` (startup, resume, `/clear`,
+  compact) writes one `session context:` line to `hook.log`, and a prompt writes one more only when it reports a
+  repository the session has not reported before. The line names the event and its `source`, the repository identity
+  sent to Log Hub (`repo=` — the remote, else the root), `root=`, `worktreeRoot=`, `branch=`, then the payload
+  working directory, the anchored one, `moved=`, the moved-into checkout, the launch directory, the install root,
+  `CLAUDE_PROJECT_DIR`, `ARTISYN_PROJECT_ROOT`, the process working directory, the hook's script folder and the
+  `hook.log` folder. When the identity differs from one the session already reported, the line is a `warn` starting
+  `session repo identity CHANGED (earlier: …)`. If the two identities resolve to two different repositories, each
+  repository's `.artisyn/ai_work_dir/hook.log` holds its half — send both.
 - **A session launched outside any git repository** (no `.git` at or above the launch directory, and not under
   `ARTISYN_PROJECT_ROOT`) is not recorded: every hook script exits at once without output, writes no `hook.log`,
   creates no `.artisyn/` folder, uploads nothing and starts no receiver. This happens only when the hook was enabled
@@ -831,10 +850,20 @@ home directory, never in the repository, so a port is never inherited by a teamm
 `log-hub.local.json` `otelReceiverPort` is an output of it, never an input. The pre-`2.30.0` per-project store
 `.artisyn/config/otel-port.json` is deleted by the next install or upgrade.
 
-If something that is not this user's receiver holds the port (another program, or another OS user's receiver), the
-hello handshake fails (`409 owner-mismatch`, a bad proof or a non-JSON answer) and the hook writes one
-`otel port-conflict port=<n> detail=<…>` warning per session to `.artisyn/ai_work_dir/hook.log`. The hook never
-moves an existing `port.json` to another port: fix it by re-installing with `--otel-port <n>`, then restart Claude Code.
+If something that is not this user's receiver holds the port, the hello handshake fails (`409 owner-mismatch`, a bad
+proof or a non-JSON answer) and the hook writes one `otel port-conflict port=<n> detail=<…>` warning per session to
+`.artisyn/ai_work_dir/hook.log`. That could be another program, another OS user's receiver, or the receiver of
+another home folder of the same user. The hook never moves an existing `port.json` to another port. Since hook
+`4.3.1` the warning's fix text depends on the cause:
+
+- `detail=owner-mismatch` (a Log Hub receiver of another home folder or OS user). Delete this home's
+  `~/.artisyn/otel/port.json` and the Log Hub OTEL keys in the `env` block of the profile's `settings.json` (every
+  Claude Code profile of this home), then start a new session: the hook picks a free port and writes the keys again.
+  Remove an `otelPortPin` the repository may have. A pin would make every home of the user claim one port.
+- Anything else (a foreign program). Stop it, or re-install with `--otel-port <n>`, then restart Claude Code.
+
+Two home folders that pick the same port (the first home's receiver was idle when the second picked it) are a
+known limitation: one receiver per OS user instead of per home folder is planned.
 
 ### Upgrading from the per-project receiver
 

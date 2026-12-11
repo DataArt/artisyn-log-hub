@@ -1,0 +1,29 @@
+{
+  "fixture": "GS-10",
+  "standalone": true,
+  "roots": [
+    {
+      "key": "gs10",
+      "sessionId": "{{RUN}}-gs10",
+      "artisyn": "artisyn.jsonl",
+      "claude": "session.jsonl",
+      "subagents": [
+        {
+          "key": "a",
+          "sessionId": "agent-{{RUN}}-gs10a",
+          "file": "subagents/agent-gs10a.jsonl",
+          "parentSessionId": "{{RUN}}-gs10"
+        },
+        {
+          "key": "w",
+          "sessionId": "agent-{{RUN}}-gs10w",
+          "file": "subagents/workflows/wf-gs10/agent-gs10w.jsonl",
+          "parentSessionId": "{{RUN}}-gs10",
+          "workflowRunId": "wf_{{RUN}}-gs10",
+          "agentDescription": "reconcile-ledger",
+          "workflowPhase": "Reconcile"
+        }
+      ]
+    }
+  ]
+}

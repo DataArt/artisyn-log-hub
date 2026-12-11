@@ -17,7 +17,7 @@ export const NODE_SCHEDULE_URL = 'https://raw.githubusercontent.com/nodejs/Relea
 export const NODE_IMAGE_REPO = 'public.ecr.aws/docker/library/node';
 export const NODE_IMAGE_VARIANT = 'bookworm'; // full image: has git, which smoke.cjs needs
 // The engines floor in hook/package.json, always tested on top of the live lines.
-export const NODE_ENGINES_FLOOR = '18.19.0';
+export const NODE_ENGINES_FLOOR = '22.0.0';
 // Used only when schedule.json cannot be fetched (recorded in the detail).
 export const NODE_FALLBACK_MAJORS = Object.freeze(['22', '24', '26']);
 export const NODE_REPO_KINDS = Object.freeze(['cjs', 'esm', 'none']);

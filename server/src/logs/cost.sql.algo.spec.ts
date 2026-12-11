@@ -7,12 +7,13 @@ import { loadExamples } from '../../../scripts/algo-docs/load-examples.cjs';
 import {
   computeSessionCost,
   computeSessionCostBreakdown,
+  type SessionCallTokenCounts,
   type SessionCallTokens,
   type SessionCostPricing,
   type SessionCostTokens,
 } from './cost.sql';
 
-type CallKey = keyof SessionCallTokens;
+type CallKey = keyof SessionCallTokenCounts;
 
 /** One call of the doc's row-wise `input.calls`; an omitted count is 0. */
 type DocCall = Partial<Record<CallKey, number>>;

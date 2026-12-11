@@ -43,6 +43,7 @@ import type {
   SessionAttributionRunOutcome,
   SessionAttributionValueBucket,
   SessionAttributionValues,
+  SessionEffortResponse,
   SessionTag,
   SessionTagNoise,
   SessionTagValues,
@@ -139,6 +140,7 @@ import {
   tagGroupLabel,
   type TagFilter,
 } from './lib/session-tags';
+import { effortLabel } from './lib/effort-split';
 // Called by main.tsx once on startup so api.ts can clear React auth state on 401.
 let onUnauthorized: (() => void) | null = null;
 export function setUnauthorizedHandler(fn: () => void) {
@@ -146,6 +148,19 @@ export function setUnauthorizedHandler(fn: () => void) {
 }
 
 let logoutInProgress = false;
+
+// Set when the user leaves on purpose (logout / "Edit email", account deletion) and cleared by the
+// next successful sign-in. While it is set, a 401 from a request that was still in flight must not
+// re-identify: in Mode 1 a cookie-less `GET /auth/me` is logged in as user #1 by AutoIdentifyGuard,
+// which would silently swap the user who just signed out for somebody else.
+let signedOutByUser = false;
+export function isSignedOutByUser(): boolean {
+  return signedOutByUser;
+}
+function markSignedIn<T>(profile: T): T {
+  signedOutByUser = false;
+  return profile;
+}
 
 export function clearLogoutGuard(): void {
   logoutInProgress = false;
@@ -230,7 +245,7 @@ export async function login(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, password }),
   });
-  if (res.ok) return res.json() as Promise<UserProfile>;
+  if (res.ok) return markSignedIn(await (res.json() as Promise<UserProfile>));
   throw await readApiError(res);
 }
 
@@ -241,7 +256,7 @@ export async function identify(email: string): Promise<UserProfile> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email }),
   });
-  if (res.ok) return res.json() as Promise<UserProfile>;
+  if (res.ok) return markSignedIn(await (res.json() as Promise<UserProfile>));
   throw await readApiError(res);
 }
 
@@ -267,7 +282,7 @@ export async function confirmEmail(token: string): Promise<UserProfile> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ token }),
   });
-  if (res.ok) return res.json() as Promise<UserProfile>;
+  if (res.ok) return markSignedIn(await (res.json() as Promise<UserProfile>));
   throw await readApiError(res);
 }
 
@@ -310,7 +325,7 @@ export async function resetPassword(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ token, password, passwordConfirm }),
   });
-  if (res.ok) return res.json() as Promise<UserProfile>;
+  if (res.ok) return markSignedIn(await (res.json() as Promise<UserProfile>));
   throw await readApiError(res);
 }
 
@@ -350,6 +365,7 @@ export async function deleteMyAccount(): Promise<void> {
     const body = (await res.json().catch(() => ({}))) as { message?: string };
     throw new ApiError(res.status, body.message ?? '');
   }
+  signedOutByUser = true;
 }
 
 export async function fetchAuthConfig(): Promise<AuthConfig> {
@@ -362,6 +378,8 @@ export async function fetchAuthConfig(): Promise<AuthConfig> {
 }
 
 export async function logout(): Promise<void> {
+  // Before the request: anything still in flight 401s as soon as the server drops the session.
+  signedOutByUser = true;
   await fetch('/api/v1/auth/logout', {
     method: 'POST',
     credentials: 'include',
@@ -635,15 +653,33 @@ export interface AnalyticsQueryParams {
   tags?: readonly TagFilter[];
 }
 
+/**
+ * `analytics/timeline` also groups and filters by effort level (2026-12-11
+ * effort-level-per-call): `groupBy=effort` returns one row per level a session ran at, and the
+ * repeatable `effort=<level|none>` keeps sessions whose dominant level matches.
+ */
+export interface TimelineQueryParams extends Omit<
+  AnalyticsQueryParams,
+  'groupBy'
+> {
+  groupBy?: AnalyticsQueryParams['groupBy'] | 'effort';
+  /** Dominant-level filter; null = not reported. Empty / absent = no filter. */
+  efforts?: readonly (string | null)[];
+}
+
 export async function fetchAnalyticsTimeline(
   repoId: number,
-  params: AnalyticsQueryParams,
+  params: TimelineQueryParams,
 ): Promise<TimelineSession[]> {
   const url = new URLSearchParams();
   if (params.teamId != null) url.set('teamId', String(params.teamId));
   url.set('startDate', params.startDate);
   url.set('endDate', params.endDate);
   if (params.groupBy) url.set('groupBy', params.groupBy);
+  for (const e of params.efforts ?? []) {
+    url.append('effort', e ?? EFFORT_NONE_PARAM);
+  }
+  const effortGrouped = params.groupBy === 'effort';
   if (params.branches && params.branches.length > 0) {
     url.set(
       'branches',
@@ -671,6 +707,8 @@ export async function fetchAnalyticsTimeline(
       ...(tagGrouped && s.group != null
         ? { group: tagGroupLabel(s.group) }
         : {}),
+      // `groupBy=effort`: a null group is the not-reported level, not a missing group.
+      ...(effortGrouped ? { group: effortLabel(s.group) } : {}),
       mcpCallsTotal: s.mcpCallsTotal ?? 0,
       mcpCallsByServer: s.mcpCallsByServer ?? {},
     };
@@ -731,6 +769,8 @@ export interface ExecutiveSummaryQueryParams {
   users?: string[];
   /** `tag=` filters (otel-session-tags): AND across keys, OR within a key. */
   tags?: readonly TagFilter[];
+  /** `split=effort`: Model Mix rows per (model, effort level) (2026-12-11). */
+  splitEffort?: boolean;
 }
 
 export async function fetchExecutiveSummaryReport(
@@ -751,6 +791,7 @@ export async function fetchExecutiveSummaryReport(
     url.set('users', params.users.map((u) => encodeURIComponent(u)).join(','));
   }
   appendTagParams(url, params.tags);
+  if (params.splitEffort) url.set('split', 'effort');
   const res = await apiFetch(
     `/api/v1/repositories/${repoId}/reports/executive-summary?${url.toString()}`,
   );
@@ -969,6 +1010,23 @@ export async function fetchSessionOkfUsage(
   return res.json() as Promise<OkfUsageResponse>;
 }
 
+// --- Session effort split ----------------------------------------------------------
+
+/**
+ * The session tree's cost split by effort level and by model × level, plus the above-default
+ * hint (2026-12-11 effort-level-per-call). Server-priced; the levels sum to the session cost.
+ */
+export async function fetchSessionEffort(
+  repoId: number,
+  sessionId: string,
+  teamId?: number,
+): Promise<SessionEffortResponse> {
+  const base = `/api/v1/repositories/${repoId}/sessions/${encodeURIComponent(sessionId)}/effort`;
+  const res = await apiFetch(teamId ? `${base}?teamId=${teamId}` : base);
+  if (!res.ok) throw new ApiError(res.status);
+  return res.json() as Promise<SessionEffortResponse>;
+}
+
 export interface RepoOkfUsageQueryParams {
   teamId?: number;
   startDate: string;
@@ -1033,6 +1091,7 @@ export async function fetchRepoOtelFacts(
   if (params.interval) q.set('interval', params.interval);
   if (params.stackBy) q.set('stackBy', params.stackBy);
   if (params.tz) q.set('tz', params.tz);
+  if (params.splitEffort) q.set('split', 'effort');
   const res = await apiFetch(
     `/api/v1/repositories/${params.repoId}/otel/facts?${q.toString()}`,
     { signal },
@@ -1060,6 +1119,7 @@ export async function fetchTeamOtelFacts(
   if (params.interval) q.set('interval', params.interval);
   if (params.stackBy) q.set('stackBy', params.stackBy);
   if (params.tz) q.set('tz', params.tz);
+  if (params.splitEffort) q.set('split', 'effort');
   const res = await apiFetch(
     `/api/v1/teams/${params.teamId}/otel/facts?${q.toString()}`,
     { signal },
@@ -1092,6 +1152,7 @@ export async function fetchOtelLive(
   if (params.node) q.set('node', params.node);
   if (params.panel) q.set('panel', params.panel);
   if (params.tz) q.set('tz', params.tz);
+  if (params.splitEffort) q.set('split', 'effort');
   const qs = q.toString();
   const res = await apiFetch(`/api/v1/otel/live${qs ? `?${qs}` : ''}`, {
     signal,
@@ -2003,6 +2064,21 @@ export async function recomputeAllSessions(
     throw new ApiError(res.status, body.message ?? '');
   }
   return res.json() as Promise<RecomputeAllSessionsResult>;
+}
+
+/**
+ * The owner removes the repository from their own list: `own-data` — other users still have
+ * the URL, only the caller's sessions and data went; `repository` — nobody else had it, so the
+ * whole repository went.
+ */
+export async function removeMyRepository(
+  repoId: number,
+): Promise<{ removed: 'own-data' | 'repository' }> {
+  const res = await apiFetch(`/api/v1/repositories/${repoId}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) throw await readApiError(res);
+  return res.json() as Promise<{ removed: 'own-data' | 'repository' }>;
 }
 
 // Repository Export/Import
@@ -3033,6 +3109,11 @@ export interface SpendQueryParams {
    * `spend/sessions` needs it for `slice=tag`. Absent = no tag slice.
    */
   tagKey?: string;
+  /**
+   * `spend` only: split each Model-slice row by effort level (`split=effort`, 2026-12-11
+   * effort-level-per-call). Absent / false = today's rows.
+   */
+  splitEffort?: boolean;
 }
 
 function spendQuery(params: SpendQueryParams): URLSearchParams {
@@ -3044,16 +3125,18 @@ function spendQuery(params: SpendQueryParams): URLSearchParams {
   return q;
 }
 
+/** URL value of a "not reported" effort level in `effort=` params. */
+export const EFFORT_NONE_PARAM = 'none';
+
 /** The Spend tab view of one period (the DD-9 restricted view for a plain team member). */
 export async function fetchSpend(
   scope: BudgetScopeRef,
   params: SpendQueryParams,
   signal?: AbortSignal,
 ): Promise<SpendView> {
-  const res = await apiFetch(
-    budgetScopeUrl(scope, 'spend', spendQuery(params)),
-    { signal },
-  );
+  const q = spendQuery(params);
+  if (params.splitEffort) q.set('split', 'effort');
+  const res = await apiFetch(budgetScopeUrl(scope, 'spend', q), { signal });
   if (!res.ok) throw await readApiError(res);
   return res.json() as Promise<SpendView>;
 }
@@ -3062,6 +3145,11 @@ export interface SpendSessionsQueryParams extends SpendQueryParams {
   slice: SpendSessionsSlice;
   /** A slice row key, a `YYYY-MM-DD` / `HH` day key, or `all` for the costly list. */
   key: string;
+  /**
+   * With `slice=model`: only trees with a part at this level; null = not reported
+   * (2026-12-11 effort-level-per-call). Undefined = every level.
+   */
+  effort?: string | null;
 }
 
 /** The root sessions behind a slice row, an anomaly day or the costly list (DD-20). */
@@ -3073,6 +3161,9 @@ export async function fetchSpendSessions(
   const q = spendQuery(params);
   q.set('slice', params.slice);
   q.set('key', params.key);
+  if (params.effort !== undefined) {
+    q.set('effort', params.effort ?? EFFORT_NONE_PARAM);
+  }
   const res = await apiFetch(budgetScopeUrl(scope, 'spend/sessions', q), {
     signal,
   });
@@ -3127,6 +3218,8 @@ export interface BudgetReportQueryParams {
   /** ISO 8601. */
   endDate: string;
   tz: string;
+  /** Split the Model top slice by effort level (`split=effort`, 2026-12-11). */
+  splitEffort?: boolean;
 }
 
 /** Reports › Budget of a repository (repository-only route). */
@@ -3138,6 +3231,7 @@ export async function fetchBudgetReport(
   q.set('startDate', params.startDate);
   q.set('endDate', params.endDate);
   q.set('tz', params.tz);
+  if (params.splitEffort) q.set('split', 'effort');
   const res = await apiFetch(
     budgetScopeUrl({ repoId, teamId: params.teamId }, 'reports/budget', q),
   );

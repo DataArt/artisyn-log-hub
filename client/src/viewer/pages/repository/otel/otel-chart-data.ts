@@ -6,6 +6,8 @@
 import type { OtelBucket, OtelInterval } from '../../../../models/repositories';
 import { microsToUsd } from './otel-format';
 import type { OtelMetric } from './otel-url-state';
+import { compareEffort } from '@loghub/pricing';
+import { parseModelEffortKey } from '../../../lib/effort-split';
 
 export interface OtelSeries {
   key: string;
@@ -102,6 +104,25 @@ export function buildOtelSeries(
         (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99) ||
         a.localeCompare(b),
     );
+  } else if (stackBy === 'model_effort') {
+    // `"<model> · <level>"` (2026-12-11 effort-level-per-call): models by total, largest
+    // first, each model's levels together in level order.
+    const modelTotals = new Map<string, number>();
+    for (const k of keys) {
+      const m = parseModelEffortKey(k)?.model ?? k;
+      modelTotals.set(m, (modelTotals.get(m) ?? 0) + (totals.get(k) ?? 0));
+    }
+    const parts = (k: string) =>
+      parseModelEffortKey(k) ?? { model: k, effort: null };
+    keys.sort((a, b) => {
+      const pa = parts(a);
+      const pb = parts(b);
+      return (
+        (modelTotals.get(pb.model) ?? 0) - (modelTotals.get(pa.model) ?? 0) ||
+        pa.model.localeCompare(pb.model) ||
+        compareEffort(pa.effort, pb.effort)
+      );
+    });
   } else {
     keys.sort(
       (a, b) =>

@@ -11,7 +11,16 @@ import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Text, View } from '@react-pdf/renderer';
 import { cn } from '@/lib/cn';
-import type { BudgetReport as BudgetReportData } from '../../../../models/budgets';
+import type {
+  BudgetReport as BudgetReportData,
+  SpendSliceRow,
+} from '../../../../models/budgets';
+import { useEffortSplitParam } from '../../../hooks/useEffortSplitParam';
+import { EFFORT_SESSION_COUNT_FOOTNOTE } from '../../../lib/effort-split';
+import {
+  EffortSessionCountFootnote,
+  EffortSplitToggle,
+} from '../../../components/EffortSplitToggle';
 import { fetchBudgetReport } from '../../../api';
 import { browserTimeZone } from '../../budgets/budget-format';
 import { ReportDocumentHeader } from './ReportDocumentHeader';
@@ -49,6 +58,7 @@ function buildPdf(
   repoUrl: string,
   teamName: string | null,
   params: ReportParamsState,
+  modelEffortRowsOf: (budgetId: number) => readonly SpendSliceRow[] | undefined,
 ) {
   return PdfDocumentShell({
     title: TITLE,
@@ -69,10 +79,18 @@ function buildPdf(
               columns={BUDGET_PERIOD_COLUMNS}
               rows={buildBudgetPeriodRows(budget, periods).map((r) => r.cells)}
             />
-            {buildBudgetSliceSections(topSlices).map((s) => (
+            {buildBudgetSliceSections(
+              topSlices,
+              modelEffortRowsOf(budget.id),
+            ).map((s) => (
               <View key={s.title}>
                 <Text style={pdfStyles.sectionSubtitle}>{s.title}</Text>
                 <TablePdf columns={BUDGET_SLICE_COLUMNS} rows={s.rows} />
+                {s.effortSplit && (
+                  <Text style={pdfStyles.meta}>
+                    * {EFFORT_SESSION_COUNT_FOOTNOTE}
+                  </Text>
+                )}
               </View>
             ))}
           </View>
@@ -170,9 +188,40 @@ export function BudgetReport({ repoId, teamId, params, generation }: Props) {
   });
   const data = query.data;
 
+  // "Split by effort" on the Model top slice (`split=effort` in the URL, 2026-12-11
+  // effort-level-per-call): a second request whose Model rows are (model, level).
+  const [splitEffort, setSplitEffort] = useEffortSplitParam();
+  const splitQuery = useQuery({
+    queryKey: [
+      'report-budget',
+      repoId,
+      teamId ?? null,
+      startDate,
+      endDate,
+      tz,
+      generation,
+      'split',
+      'effort',
+    ],
+    queryFn: () =>
+      fetchBudgetReport(repoId, {
+        teamId,
+        startDate,
+        endDate,
+        tz,
+        splitEffort: true,
+      }),
+    enabled: splitEffort,
+  });
+  const splitData = splitEffort ? splitQuery.data : undefined;
+  const modelEffortRowsOf = (budgetId: number) =>
+    splitData?.budgets
+      .find((b) => b.budget.id === budgetId)
+      ?.topSlices.find((s) => s.kind === 'model')?.rows;
+
   const { downloadError, handleDownload } = useReportPdfDownload(() => {
     if (!data) throw new Error('The report is not loaded yet');
-    return buildPdf(data, tz, repoUrl, teamName, params);
+    return buildPdf(data, tz, repoUrl, teamName, params, modelEffortRowsOf);
   }, `budget_${params.startDate}_${params.endDate}.pdf`);
 
   return (
@@ -180,7 +229,12 @@ export function BudgetReport({ repoId, teamId, params, generation }: Props) {
       isLoading={query.isLoading}
       error={query.error}
       onRetry={() => void query.refetch()}
-      canDownload={data != null && !query.isFetching && !query.error}
+      canDownload={
+        data != null &&
+        !query.isFetching &&
+        !query.error &&
+        (!splitEffort || splitData !== undefined)
+      }
       onDownload={() => void handleDownload()}
       downloadError={downloadError}
       maxWidthClassName="max-w-[884px]"
@@ -228,12 +282,27 @@ export function BudgetReport({ repoId, teamId, params, generation }: Props) {
                 No budget period overlaps this date range.
               </p>
             )}
-            {buildBudgetSliceSections(topSlices).map((s) => (
+            {buildBudgetSliceSections(
+              topSlices,
+              modelEffortRowsOf(budget.id),
+            ).map((s) => (
               <div key={s.title} className="mt-4">
-                <h3 className="mb-1 text-xs font-semibold text-muted-foreground">
-                  {s.title}
-                </h3>
+                <div className="mb-1 flex items-center gap-4">
+                  <h3 className="text-xs font-semibold text-muted-foreground">
+                    {s.title}
+                  </h3>
+                  {s.title.startsWith('Top by model') && (
+                    <EffortSplitToggle
+                      checked={splitEffort}
+                      onChange={setSplitEffort}
+                      testId="report-budget-split-effort"
+                    />
+                  )}
+                </div>
                 <PlainTable columns={BUDGET_SLICE_COLUMNS} rows={s.rows} />
+                {s.effortSplit && (
+                  <EffortSessionCountFootnote className="mt-1" />
+                )}
               </div>
             ))}
           </section>

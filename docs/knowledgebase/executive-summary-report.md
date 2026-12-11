@@ -7,7 +7,7 @@ tags:
   - client
   - server
   - cost
-generated: { by: "human:denistsyplakov", at: "2026-10-14T00:00:00+04:00" }
+generated: { by: "human:denistsyplakov", at: "2026-12-11T20:00:00+04:00" }
 ---
 
 # Executive Summary Report
@@ -32,6 +32,14 @@ PDF. The Executive Summary is the report meant for leadership.
 - `attr` filters by session attribute (see
   [turn-end-cost-advisor.md](turn-end-cost-advisor.md) § "Attributes as a chart dimension"). The
   report has no group-by.
+- `split=effort` (optional, task `2026-12-11-effort-level-per-call`) splits the model mix by
+  effort level: each `modelMix` row gains `effort: string | null` (null = not reported) — cost
+  and sessions per (root model, level), the level split coming from the tree's
+  `tree_effort_split` rows ([llm-call-math.md](llm-call-math.md) § 2 "Per-effort-level split"),
+  so a model's level rows sum to its unsplit cost — and the payload gains
+  `sessionCountNonAdditive: true` (a tree counts once per level it ran at; the page and the PDF
+  print the footnote). Without `split` the model mix is unchanged. `topSessions[]` always carry
+  `dominantEffort` (`loadTreeDominantEffort`).
 - `teamId` scopes the report to a team view. Repository access and the team's access mode are
   checked like every other report (see
   [authorization-and-authentificaiton.md](authorization-and-authentificaiton.md)).

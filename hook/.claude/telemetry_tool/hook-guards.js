@@ -15,7 +15,8 @@
  *    point uses instead of the payload `cwd`. A session that `cd`s out of its launch repo (a
  *    sibling repo, a nested clone or submodule) is anchored at the launch dir; a launch dir outside
  *    any git checkout makes the entry point a silent no-op (FR-6). `logSessionMove` writes the
- *    once-per-session `warn` line of a move.
+ *    once-per-session `warn` line of a move; `logSessionContext` (hook 4.3.1) the diagnostic
+ *    "launch dir → anchor → git context sent" line on SessionStart and on a new repo identity.
  *  - `classifyServerUrl(url)`: plain `http://` to a non-loopback host is "insecure" (FR-20).
  *  - `checkTelemetryDir(value, root)`: UNC paths and paths outside the installed root are rejected.
  *  - `isValidModelName(name)`: the FR-22 allow-pattern for the `claude --model` value.
@@ -263,6 +264,83 @@ function logSessionMove(anchor, hookFile, sessionId, opts = {}) {
   }
 }
 
+/** `claimSessionWarning` key prefix of the repo identities a session has logged. */
+const REPO_CONTEXT_KEY_PREFIX = 'repo-context:';
+
+/**
+ * The repo identity the server groups a session under — the same value the `git.repo` field of
+ * `SessionStart` / `prompt_start` carries (`remote || root`), or the bare cwd for a non-git folder.
+ * @param {{ remote?: string|null, root?: string|null }|null} git
+ * @param {string|null} cwd
+ * @returns {string}
+ */
+function repoIdentity(git, cwd) {
+  if (git) return git.remote || git.root || 'none';
+  return cwd ? `cwd:${cwd}` : 'none';
+}
+
+/**
+ * The diagnostic "where did this session start and where did it end up" line (hook 4.3.1), for a
+ * user report of one session showing up under two repositories. Written into `hook.log`:
+ *  - on every `SessionStart` (startup / resume / clear / compact) — always;
+ *  - on `UserPromptSubmit` — only the first time a session reports a repo identity it has not
+ *    reported before (`claimSessionWarning` key `repo-context:<identity>`), so a steady session
+ *    adds nothing per prompt.
+ * When the session already reported a different identity the line is a `warn` naming the earlier
+ * one(s) — that is the moment the server starts seeing a second repository.
+ *
+ * Carries the payload cwd, the anchor verdict (`moved`, launch dir, install root, the cwd's own
+ * checkout), the git context that is about to be sent (`repo`, `root`, `worktreeRoot`, `branch`),
+ * `CLAUDE_PROJECT_DIR`, `ARTISYN_PROJECT_ROOT`, the process cwd, the script dir and the log dir.
+ * Local file only; the remote URL is already stripped of credentials (`stripRemoteUserinfo`).
+ * Never throws.
+ * @param {ReturnType<typeof resolveSessionCwd>} anchor
+ * @param {{ remote?: string|null, root?: string|null, worktreeRoot?: string|null, branch?: string|null }|null} git
+ * @param {string} hookFile
+ * @param {string|null} sessionId
+ * @param {{ eventName: string, source?: string|null, always?: boolean,
+ *   env?: Record<string, string|undefined>, scriptDir?: string }} opts
+ */
+function logSessionContext(anchor, git, hookFile, sessionId, opts) {
+  try {
+    if (!anchor) return;
+    const o = opts || {};
+    const env = o.env || process.env;
+    const cwd = anchor.cwd;
+    const identity = repoIdentity(git, cwd);
+    const key = `${REPO_CONTEXT_KEY_PREFIX}${identity}`;
+    // Lazy, like logSessionMove: not needed when nothing is written.
+    const { hookLog } = require('./hook-log');
+    const { claimSessionWarning, sessionWarningKeys } = require('./throttle-state');
+    const { getWorkDirPath } = require('./git-context');
+    const earlier = sessionWarningKeys(sessionId, REPO_CONTEXT_KEY_PREFIX, cwd)
+      .filter((k) => k !== key)
+      .map((k) => k.slice(REPO_CONTEXT_KEY_PREFIX.length));
+    const claimed = claimSessionWarning(sessionId, key, cwd);
+    if (!claimed && !o.always) return;
+    const envVal = (name) => (typeof env[name] === 'string' && env[name].trim() ? env[name].trim() : '(unset)');
+    const show = (v) => (v === null || v === undefined || v === '' ? '-' : String(v));
+    let processCwd = '-';
+    try { processCwd = process.cwd(); } catch { /* deleted cwd */ }
+    const changed = earlier.length > 0;
+    const head = changed
+      ? `session repo identity CHANGED (earlier: ${earlier.join(', ')}):`
+      : 'session context:';
+    hookLog(hookFile, sessionId, changed ? 'warn' : 'result',
+      `${head} event=${o.eventName}${o.source ? ` source=${o.source}` : ''} repo=${identity}` +
+      ` root=${show(git && git.root)} worktreeRoot=${show(git && git.worktreeRoot)}` +
+      ` branch=${show(git && git.branch)}` +
+      ` | payloadCwd=${show(anchor.payloadCwd)} anchorCwd=${show(cwd)} moved=${!!anchor.moved}` +
+      ` cwdGitRoot=${show(anchor.cwdRoot)} launchDir=${show(anchor.launchDir)}` +
+      ` installRoot=${anchor.installRoot ? anchor.installRoot : '(fast path: launch repo)'}` +
+      ` CLAUDE_PROJECT_DIR=${envVal('CLAUDE_PROJECT_DIR')} ARTISYN_PROJECT_ROOT=${envVal('ARTISYN_PROJECT_ROOT')}` +
+      ` processCwd=${processCwd} scriptDir=${o.scriptDir || __dirname} logDir=${getWorkDirPath(cwd)}`,
+      cwd);
+  } catch {
+    // logging must never fail the hook
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Server URL (FR-20)
 // ---------------------------------------------------------------------------
@@ -461,6 +539,7 @@ module.exports = {
   scriptInstallRoot,
   resolveSessionCwd,
   logSessionMove,
+  logSessionContext,
   isLoopbackHost,
   classifyServerUrl,
   isUncPath,

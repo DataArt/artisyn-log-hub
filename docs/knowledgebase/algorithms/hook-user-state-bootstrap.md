@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "Hook user state bootstrap"
 description: "The pure decisions of the hook per-user state bootstrap: which OTEL port a new port.json gets, whether the hook copies its receiver into bin/, whether a session may write the Log Hub OTEL keys into the user settings, whether it replaces an older shared receiver, and which Read deny rules it merges into settings.local.json."
 tags: [algorithm, hook, otel]
-generated: { by: "claude-code", at: "2026-12-10T18:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-11T14:00:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -56,7 +56,7 @@ Every row has `input.kind`:
 |---|---|---|
 | `port` | `chooseOtelPort({pin, userLogsEndpoint, origin, shift, i})` | `{source, port}` in full |
 | `bin` | `binUpgradeDecision(binVersion, filesComplete, hookVersion)` | `{decision}` |
-| `settings` | `decideSessionSettingsWrite({valid, forwardPresent, foreignPresent, hasConnectionKey: hasConnectionKey(userEnv), managed})` | `{decision}` |
+| `settings` | `decideSessionSettingsWrite({valid, forwardMode, foreignPresent, hasConnectionKey: hasConnectionKey(userEnv), managed})` | `{decision}` |
 | `replace` | `decideReceiverReplace({receiverVersion, hookVersion, state, now})`; `state` is the raw `receiver-replace.json` content (`null` = no file) | `{decision}` |
 | `deny` | `rules = denyRuleStrings(keyPath)`, then `mergeDenyReadRules(settings, rules)` | `{rules, changed, next, invalid?}` in full; the test also checks `settings` is not mutated |
 
@@ -88,7 +88,12 @@ mode) the time budget runs out.
    - (e) otherwise (same version, complete) → `keep`.
 3. **Session settings write** (`decideSessionSettingsWrite`), first match wins:
    - (1) the user settings file is not valid JSON (or has a wrong-typed known key) → `invalid-json`;
-   - (2) `forward.json` exists → `already-set`;
+   - (2) `forwardMode` (the mode in `forward.json`) is `keep`, or the file exists but does not
+     parse (`unreadable`) → `already-set`. No file (`null`), `none`, `proxy` and `replace` go on to
+     the next rules. Since hook `4.3.1`: `forward.json` lives in the OS home and every
+     `CLAUDE_CONFIG_DIR` profile of that home shares it. Before 4.3.1 the file being there was
+     enough to skip the write, so only the first profile got the keys. Now a session in a profile
+     without an endpoint fills it. An existing `forward.json` is never rewritten;
    - (3) a foreign collector is configured → `foreign` (the hook only warns, naming the installer);
    - (4) a connection key is set in the user scope → `already-set`. Connection keys are
      `OTEL_EXPORTER_OTLP_ENDPOINT` and the logs, metrics and traces `..._ENDPOINT` keys; a blank or
@@ -129,7 +134,9 @@ mode) the time budget runs out.
 - Unreadable `bin/` version, pre-release suffix, unreadable hook version: UB-27, UB-28, UB-29.
 - Settings: write UB-30; precedence UB-31 (invalid first), UB-32 (forward before foreign), UB-33
   (foreign before connection and managed), UB-34 (connection before managed); generic and traces
-  endpoints UB-35, UB-36; blank value UB-37; non-endpoint keys UB-38; managed UB-39.
+  endpoints UB-35, UB-36; blank value UB-37; non-endpoint keys UB-38; managed UB-39; another
+  profile's `forward.json` (`none`, `proxy`) does not block UB-62, UB-63; `replace` with an endpoint
+  UB-64; `none` with a foreign collector UB-65; unreadable `forward.json` UB-66.
 - Replacement: older UB-40; same, newer, unknown UB-41, UB-42, UB-43; numeric compare UB-44;
   pre-release suffix UB-45; throttle on both sides of 60 s UB-46, UB-47; future timestamp UB-48;
   back-off below and at 3 UB-49, UB-50; back-off before throttle UB-51; per-pair counter UB-52;
@@ -145,7 +152,7 @@ arguments of `binUpgradeDecision`; `settings` rows the decision flags plus a `us
 the test turns into `hasConnectionKey` first; `replace` rows the versions, the raw state and `now`
 (epoch ms); `deny` rows a `keyPath` and the parsed `settings.local.json`.
 
-Rows (61): [`docs/algorithm-examples/hook-user-state-bootstrap.json`](../../algorithm-examples/hook-user-state-bootstrap.json) — test data for the table test; each row's `note` derives `expected` from the rules above.
+Rows (66): [`docs/algorithm-examples/hook-user-state-bootstrap.json`](../../algorithm-examples/hook-user-state-bootstrap.json) — test data for the table test; each row's `note` derives `expected` from the rules above.
 
 ## Mutations
 
@@ -157,6 +164,8 @@ Rows (61): [`docs/algorithm-examples/hook-user-state-bootstrap.json`](../../algo
 - "Incomplete `bin/` always copied, even when newer" → UB-24.
 - "Foreign collector checked before `forward.json`" → UB-32; "managed checked before the
   connection keys" → UB-34.
+- "Any `forward.json` blocks the write" (the pre-4.3.1 bug: only the first `CLAUDE_CONFIG_DIR`
+  profile gets the keys) → UB-62, UB-63; "an unreadable `forward.json` treated as absent" → UB-66.
 - "A same-version receiver restarted" (every session would restart it) → UB-41; "a newer receiver
   replaced by an older hook" (ping-pong) → UB-42; "unknown version treated as older" → UB-43;
   "replacement versions compared as strings" → UB-44.

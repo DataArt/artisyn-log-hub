@@ -118,12 +118,15 @@ export function groupByTagKey(
 
 /**
  * Whether a grouping can count one session in several groups: a multi-value attribute
- * (`attr:<key>`) or a tag key (`tag:<key>`, fan-out per value).
+ * (`attr:<key>`), a tag key (`tag:<key>`, fan-out per value) or the effort level (`effort`,
+ * one row per level a session ran at; 2026-12-11 effort-level-per-call).
  */
 export function isFanOutGroupBy(groupBy: string | null | undefined): boolean {
   return (
     groupBy != null &&
-    (groupBy.startsWith('attr:') || groupByTagKey(groupBy) !== null)
+    (groupBy === 'effort' ||
+      groupBy.startsWith('attr:') ||
+      groupByTagKey(groupBy) !== null)
   );
 }
 

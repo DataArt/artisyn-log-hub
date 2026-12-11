@@ -9,6 +9,11 @@ import {
 } from './metrics';
 import { ViewportPopover } from '../../../components/ViewportPopover';
 import { PROMPT_HIDDEN_LABEL } from '../../../lib/access-mode-copy';
+import {
+  analyticsGroupColorScale,
+  analyticsGroupKeys,
+  type AnalyticsGroupBy,
+} from './analytics-group-scale';
 
 type MetricDef = FilesMetricDef;
 
@@ -16,7 +21,7 @@ interface Props {
   sessions: TimelineSession[];
   startDate: string;
   endDate: string;
-  groupBy: 'none' | 'branch' | 'user' | `attr:${string}` | `tag:${string}`;
+  groupBy: AnalyticsGroupBy;
   activeMetric: FilesMetricKey;
   onSessionClick?: (sessionId: string) => void;
 }
@@ -311,14 +316,8 @@ export function FilesBarChart({
     .domain([0, maxY])
     .range([CHART_HEIGHT - BOTTOM_MARGIN, TOP_MARGIN]);
 
-  const groupKeys =
-    groupBy !== 'none'
-      ? Array.from(new Set(sessions.map((s) => s.group ?? 'unknown'))).sort()
-      : [];
-  const colorScale = d3
-    .scaleOrdinal<string>()
-    .domain(groupKeys)
-    .range(d3.schemeTableau10);
+  const groupKeys = analyticsGroupKeys(sessions, groupBy);
+  const colorScale = analyticsGroupColorScale(groupKeys, groupBy);
 
   const maxLabels = 24;
   const culledHours: string[] =

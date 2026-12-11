@@ -16,7 +16,7 @@ const {loadConfig, resolveTelemetryDir, resolveOtelPort} = require('./env-contex
 const {getGitContext} = require('./git-context');
 const {writeTelemetry} = require('./write-telemetry');
 const {hookLog} = require('./hook-log');
-const {resolveSessionCwd, logSessionMove} = require('./hook-guards');
+const {resolveSessionCwd, logSessionMove, logSessionContext} = require('./hook-guards');
 const {announceOtelSession, isReceiverWanted, maybeReArmOtelSession} = require('./otel-register');
 const {deriveEditResultCounts} = require('./edit-result-counts');
 const {checkOtelEndpoints, snapshotUserSettingsEnv} = require('./otel-endpoint-check');
@@ -144,6 +144,12 @@ async function runUserStateBootstrap(cwd, sessionId, config) {
     // re-running four `git` subprocesses. Still only computed for SessionStart — no other event
     // needs it, and every other event must stay as cheap as it is today.
     const git = eventName === 'SessionStart' ? getGitContext(cwd) : null;
+    // Diagnostic line (hook 4.3.1): where the session was launched, where the anchor put it and
+    // which repo identity this SessionStart reports — every start, resume, clear and compact.
+    if (eventName === 'SessionStart') {
+      logSessionContext(anchor, git, HOOK_FILE, sessionId,
+        { eventName, source: input.source || null, always: true });
+    }
 
     const event = {
       type: 'artisyn',

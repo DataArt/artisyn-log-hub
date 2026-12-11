@@ -4,12 +4,17 @@ import type { TimelineSession } from '../../../../models/repositories';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/ui/dialog';
 import { ViewportPopover } from '../../../components/ViewportPopover';
 import { PROMPT_HIDDEN_LABEL } from '../../../lib/access-mode-copy';
+import {
+  analyticsGroupColorScale,
+  analyticsGroupKeys,
+  type AnalyticsGroupBy,
+} from './analytics-group-scale';
 
 interface Props {
   sessions: TimelineSession[];
   startDate: string;
   endDate: string;
-  groupBy: 'none' | 'branch' | 'user' | `attr:${string}` | `tag:${string}`;
+  groupBy: AnalyticsGroupBy;
   onSessionClick: (sessionId: string) => void;
 }
 
@@ -272,14 +277,8 @@ export function McpInvocationsChart({
     .domain([0, maxY])
     .range([CHART_HEIGHT - BOTTOM_MARGIN, TOP_MARGIN]);
 
-  const groupKeys =
-    groupBy !== 'none'
-      ? Array.from(new Set(sessions.map((s) => s.group ?? 'unknown'))).sort()
-      : [];
-  const colorScale = d3
-    .scaleOrdinal<string>()
-    .domain(groupKeys)
-    .range(d3.schemeTableau10);
+  const groupKeys = analyticsGroupKeys(sessions, groupBy);
+  const colorScale = analyticsGroupColorScale(groupKeys, groupBy);
 
   const allServersInData = Array.from(
     new Set(sessions.flatMap((s) => Object.keys(s.mcpCallsByServer))),

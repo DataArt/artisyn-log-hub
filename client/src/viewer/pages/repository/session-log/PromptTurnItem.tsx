@@ -152,6 +152,13 @@ export function PromptTurnItem({
         timestamp={turn.userEvent.timestamp ?? ''}
         workTimeMs={turn.workTimeMs}
         workflows={turn.workflows}
+        effortMix={turn.effortMix}
+        {...(turn.effortStream !== null && {
+          effortSource:
+            turn.effortStream > 0
+              ? `session level (after /clear #${turn.effortStream})`
+              : 'session level',
+        })}
       />
 
       {/* Prompt text */}
@@ -262,6 +269,12 @@ export function PromptTurnItem({
                 pricing={pricing}
                 sessionModel={sessionModel}
                 subagentMeta={subagentMeta}
+                statsModel={
+                  (
+                    subagentStats?.[`agent-${activation.agentId}`] ??
+                    subagentStats?.[activation.agentId]
+                  )?.model ?? null
+                }
                 otelCostUsd={subagentOtelCost(
                   subagentStats,
                   activation.agentId,

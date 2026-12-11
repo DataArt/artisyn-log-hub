@@ -1,0 +1,111 @@
+{
+  "$comment": "GS-10 effort levels: lead Opus 5.5 at high, then medium after /clear, one call without a level, one unknown level; a Haiku 5.5 sub-agent spawned with Agent(effort: \"low\"); a workflow agent at medium. Standalone: not part of REPO-GOLD. Costs at the migrated list rates (check-arithmetic.mjs RATES). Effort level keys: '' = not reported. Times are fixture-relative (A = 2026-01-05).",
+  "fixture": "GS-10",
+  "roots": [
+    {
+      "key": "gs10",
+      "branch": "main",
+      "week": "W2",
+      "start": "2026-01-16T10:00:00.000Z",
+      "end": "2026-01-16T10:06:10.000Z",
+      "durationMs": 370000,
+      "model": "claude-opus-5-5",
+      "claudeVersion": "2.1.332",
+      "prompts": 4,
+      "workTimeMs": 140000,
+      "costUsd": 0.10647,
+      "ownCostUsd": 0.10556,
+      "costUnavailableReason": null,
+      "nodes": [
+        {
+          "key": "root",
+          "model": "claude-opus-5-5",
+          "tokens": { "input": 2300, "output": 1750, "cacheRead": 13800, "cacheWrite5m": 5400, "cacheWrite1h": 0, "inputFast": 400, "outputFast": 500, "webSearch": 2 },
+          "costUsd": 0.10556,
+          "effort": {
+            "runs": [["high", 4], ["medium", 1], [null, 1], ["turbo", 1]],
+            "levels": {
+              "high": { "calls": 4, "output": 1100, "costUsd": 0.07312 },
+              "medium": { "calls": 1, "output": 400, "costUsd": 0.025 },
+              "": { "calls": 1, "output": 150, "costUsd": 0.0044 },
+              "turbo": { "calls": 1, "output": 100, "costUsd": 0.00304 }
+            }
+          }
+        },
+        {
+          "key": "a",
+          "parent": "root",
+          "model": "claude-haiku-5-5",
+          "tokens": { "input": 2500, "output": 500, "cacheRead": 1000, "cacheWrite5m": 1000, "cacheWrite1h": 0, "inputFast": 0, "outputFast": 0, "webSearch": 0 },
+          "costUsd": 0.000635,
+          "effort": {
+            "source": "parent",
+            "runs": [["low", 2]],
+            "levels": { "low": { "calls": 2, "output": 500, "costUsd": 0.000635 } }
+          }
+        },
+        {
+          "key": "w",
+          "parent": "root",
+          "workflow": "ReconcileWorkflow",
+          "model": "claude-haiku-5-5",
+          "tokens": { "input": 1500, "output": 250, "cacheRead": 0, "cacheWrite5m": 0, "cacheWrite1h": 0, "inputFast": 0, "outputFast": 0, "webSearch": 0 },
+          "costUsd": 0.000275,
+          "effort": {
+            "source": "unknown-spawner",
+            "runs": [["medium", 1]],
+            "levels": { "medium": { "calls": 1, "output": 250, "costUsd": 0.000275 } }
+          }
+        }
+      ],
+      "tokens": {
+        "own": { "input": 2300, "output": 1750, "cacheRead": 13800, "cacheWrite5m": 5400, "cacheWrite1h": 0, "inputFast": 400, "outputFast": 500, "webSearch": 2 },
+        "tree": { "input": 6300, "output": 2500, "cacheRead": 14800, "cacheWrite5m": 6400, "cacheWrite1h": 0, "inputFast": 400, "outputFast": 500, "webSearch": 2 }
+      },
+      "cacheRatio": { "own": 0.71875, "tree": 0.698113 },
+      "perPrompt": [
+        { "at": "2026-01-16T10:00:00.000Z", "workTimeMs": 110000 },
+        { "at": "2026-01-16T10:04:10.000Z", "workTimeMs": 10000 },
+        { "at": "2026-01-16T10:05:00.000Z", "workTimeMs": 10000 },
+        { "at": "2026-01-16T10:06:00.000Z", "workTimeMs": 10000 }
+      ],
+      "effort": {
+        "dominant": "high",
+        "levels": {
+          "high": { "calls": 4, "output": 1100, "costUsd": 0.07312 },
+          "medium": { "calls": 2, "output": 650, "costUsd": 0.025275 },
+          "low": { "calls": 2, "output": 500, "costUsd": 0.000635 },
+          "turbo": { "calls": 1, "output": 100, "costUsd": 0.00304 },
+          "": { "calls": 1, "output": 150, "costUsd": 0.0044 }
+        },
+        "aboveDefault": {
+          "streams": [{ "node": "root", "kind": "lead", "model": "claude-opus-5-5", "effort": "high", "defaultEffort": "medium" }],
+          "outputTokens": 1100,
+          "costUsd": 0.07312,
+          "outputShare": 0.44,
+          "costShare": 0.686766
+        }
+      },
+      "tools": {
+        "Read": { "calls": 1, "successes": 1, "failures": 0, "unresolved": 0 },
+        "Agent": { "calls": 1, "successes": 1, "failures": 0, "unresolved": 0 },
+        "Workflow": { "calls": 1, "successes": 1, "failures": 0, "unresolved": 0 }
+      },
+      "commits": 0,
+      "pullRequests": 0,
+      "lines": { "written": 0, "writtenOwn": 0, "added": 0, "removed": 0, "editWriteCalls": 0 },
+      "changeSurface": {
+        "changedFiles": 0,
+        "foldersTouched": 0,
+        "topLevelModules": 0,
+        "singleFileFolders": 0,
+        "folders": {},
+        "linesAdded": 0,
+        "linesRemoved": 0,
+        "outsideRepoFiles": 0,
+        "concentration": null,
+        "band": null
+      }
+    }
+  ]
+}

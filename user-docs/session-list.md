@@ -29,6 +29,9 @@ Your choice is remembered per browser.
 - **Badges:** the git branch (green), **⚡ Workflow** if the session ran a workflow (purple),
   **hook-service** for internal background sessions (amber), and sky-blue **attribute chips**
   like `Jira Ticket: ABC-123` once the session has been auto-classified.
+- An **effort icon** (five bars) shows the session's dominant
+  [effort level](cost-and-context.md#effort-level), with an amber dot when it ran above its
+  model's default and faded icons for its other levels. No icon means the level was not reported.
 - A yellow **lightbulb** in the corner means the Advisor has cost-saving advice for this
   session — clicking it opens the session directly on its Advisor tab.
 - **⚠ no pricing** (amber) means the session's model has no pricing configured, so its cost

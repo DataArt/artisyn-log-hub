@@ -882,6 +882,13 @@ export interface SessionCallTokensColumns {
   cacheWrite1hTokens?: number[];
   inputTokensFast?: number[];
   outputTokensFast?: number[];
+  /** Per-call `usage.server_tool_use.web_search_requests`; absent on older rows. */
+  webSearchRequests?: number[];
+  /**
+   * Run-length per-call effort level, `[[level | null, count], …]` in call order (counts sum
+   * to the call count; `null` = not reported). Absent when no call reported a level.
+   */
+  effort?: [string | null, number][];
 }
 
 // A session's stored cost and its breakdown (migration 0074), one row per session.
@@ -922,6 +929,45 @@ export const sessionCosts = pgTable(
       .on(table.sessionId)
       .where(sql`stale`),
     index('idx_session_costs_model_date').on(table.modelId, table.priceDate),
+  ],
+);
+
+// Per-(session, model, effort level) split of a session's stored cost (migration 0111).
+// Written only by the session-cost recompute in the same pass as `session_costs`, so the
+// rows of a session sum to `session_costs.cost`. `effort = ''` = not reported (also the
+// remainder the per-call rows do not cover); `model_id = ''` = unknown; NULL cost = unpriced.
+// A session with no rows reads as one not-reported bucket priced at `session_costs.cost`.
+export const sessionEffortCosts = pgTable(
+  'session_effort_costs',
+  {
+    sessionId: integer('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    modelId: varchar('model_id', { length: 255 }).notNull().default(''),
+    effort: varchar('effort', { length: 64 }).notNull().default(''),
+    calls: integer('calls').notNull().default(0),
+    inputTokens: bigint('input_tokens', { mode: 'number' })
+      .notNull()
+      .default(0),
+    outputTokens: bigint('output_tokens', { mode: 'number' })
+      .notNull()
+      .default(0),
+    cacheReadTokens: bigint('cache_read_tokens', { mode: 'number' })
+      .notNull()
+      .default(0),
+    cacheWriteTokens: bigint('cache_write_tokens', { mode: 'number' })
+      .notNull()
+      .default(0),
+    cost: doublePrecision('cost'),
+    computedAt: timestamp('computed_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'session_effort_costs_pkey',
+      columns: [table.sessionId, table.modelId, table.effort],
+    }),
   ],
 );
 

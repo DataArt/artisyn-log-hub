@@ -23,6 +23,7 @@ import { ContextGrowthChart } from '../charts/context-usage/ContextGrowthChart';
 import { SUMMARY_CHART_MAX_HEIGHT_PX } from './constants';
 import type { SessionSummaryDerived } from './session-summary-derive';
 import { SummaryPromptCostTable } from './SummaryPromptCostTable';
+import { ModelEffortMix } from './SummaryModelEffortMix';
 
 interface Props {
   parsedLogs: ParsedSession;
@@ -221,11 +222,16 @@ export function SummaryExtendedDetails({
                 <BlockRow label="Models" value="n/a" />
               ) : (
                 derived.modelUsage.map((m) => (
-                  <BlockRow
-                    key={m.model}
-                    label={m.model}
-                    value={`${formatInt(m.steps)} steps`}
-                  />
+                  <div key={m.model}>
+                    <BlockRow
+                      label={m.model}
+                      value={`${formatInt(m.steps)} steps`}
+                    />
+                    <ModelEffortMix
+                      model={m.model}
+                      mix={parsedLogs.summary.effortMix}
+                    />
+                  </div>
                 ))
               )}
             </Block>

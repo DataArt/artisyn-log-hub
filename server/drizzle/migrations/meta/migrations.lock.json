@@ -1120,6 +1120,16 @@
         "5b668707fcf48b304ba134daaf6a39594679ab39d3996ce7ed697d1954235309",
         "9046bae26712033da1fbf4b18e27b21b952ecca7001bb2338c144f2940c20806"
       ]
+    },
+    {
+      "idx": 111,
+      "tag": "0111_effort_level_per_call",
+      "when": 1797067200000,
+      "sha256": "fe28f674f3ebda414840b1512eb2b5e65a921226c67a2320b5dbcdd396a25233",
+      "acceptedHashes": [
+        "a306ae2fc4f981a1ae75418def0a2f228a5befbe9cf4e5684423435bb294feab",
+        "fe28f674f3ebda414840b1512eb2b5e65a921226c67a2320b5dbcdd396a25233"
+      ]
     }
   ]
 }

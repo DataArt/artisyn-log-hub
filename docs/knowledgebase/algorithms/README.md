@@ -32,6 +32,7 @@ format where the two differ).
 | Doc | Code | Test runner |
 |---|---|---|
 | [cost-formula](cost-formula.md) | `packages/pricing/src/cost.ts` (server via `server/src/logs/cost.sql.ts`, client via `client/.../lib/format.ts`); twin hook `post-turn-analysis-worker.js` | jest, vitest, `node --test` |
+| [effort-level](effort-level.md) | `packages/pricing/src/effort.ts`, `computeCostSplit` in `packages/pricing/src/cost.ts` (server and client import the package; no hook twin) | jest, vitest |
 | [anthropic-pricing-parse](anthropic-pricing-parse.md) | `server/src/model-pricing/anthropic-pricing-parser.ts` | jest |
 | [otel-cost-selection](otel-cost-selection.md) | `server/src/logs/otel-cost.sql.ts` | jest |
 | [budget-spend-math](budget-spend-math.md) | `server/src/logs/budgets/budget-math.ts` | jest |

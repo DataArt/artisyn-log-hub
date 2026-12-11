@@ -5,8 +5,9 @@ never published; both sides consume its TypeScript sources directly.
 
 | Module | Contents |
 |---|---|
-| `src/cost.ts` | `computeCostBreakdown` — the cost formula (aggregate, and per call with prompt-length tiers), `pickCallRates`, `promptTokens`, `FAST_MODE_MULTIPLIER`, the `CallTokens` / `CostTokens` / `CostRates` / `CostTerms` / `CostBreakdown` types |
+| `src/cost.ts` | `computeCostBreakdown` — the cost formula (aggregate, and per call with prompt-length tiers), `computeCostSplit` (the same total split per call group, e.g. effort level; `CostSplit*` types), `pickCallRates`, `promptTokens`, `FAST_MODE_MULTIPLIER`, the `CallTokens` / `CostTokens` / `CostRates` / `CostTerms` / `CostBreakdown` types |
 | `src/mismatch.ts` | `costMismatch` and its tolerance `COST_MISMATCH_TOLERANCE_USD` / `COST_MISMATCH_TOLERANCE_RATIO` — the server's `costBreakdown.mismatch` and the client's OTEL-coverage verdict; pinned by the `otel-cost-selection.md` rows |
+| `src/effort.ts` | Effort-level rules: `EFFORT_LEVELS`, `MODEL_DEFAULT_EFFORT` (Claude Code default per model), `isKnownEffort`, `compareEffort`, `modelDefaultEffort`, `isAboveDefault`, `dominantEffort`; pinned by `docs/knowledgebase/algorithms/effort-level.md` (which also pins `computeCostSplit` in `src/cost.ts`) |
 | `src/tiers.ts` | `PricingTier`, `validatePricingTiers` (its texts are shown as is in the admin dialog and in the API's 400), `normalizeTiers`, `tiersEqual`, `crossedTiers` (the tiers a call steps into when the prompt grows from the previous call's), `isValidRate`, `round6`, `MAX_RATE`, `MAX_PRICING_TIERS`, `MAX_TIER_THRESHOLD` |
 
 The hook (`hook/`) does not use this package: it is plain CommonJS installed into user repos, so

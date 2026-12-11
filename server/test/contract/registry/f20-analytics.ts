@@ -171,6 +171,83 @@ export const f20Analytics: ContractFamily = {
       expect: { status: 400 },
     },
     {
+      // 2026-12-11 effort-level-per-call: `groupBy=effort` returns each root once per level it
+      // ran at. No world transcript reports a level, so each root is one not-reported row
+      // (group null) holding its whole unsplit figures — the per-level rows sum to the
+      // unsplit row — and flagged as a non-additive session count.
+      id: 'F20-timeline-group-by-effort',
+      route: 'GET /api/v1/repositories/:repoId/analytics/timeline',
+      actor: 'owner',
+      params: { repoId: '@R1.id' },
+      query: { ...MONTH, groupBy: 'effort' },
+      expect: { status: 200, minRows: 3 },
+      read: {
+        sql: `${ROOTS_AND_TREES}
+              SELECT r.session_id, NULL::text AS grp, true AS non_additive,
+                     ${treeCostSql('r.id')} AS total_cost,
+                     ss.work_time_ms, ss.cache_read_tokens, ss.cache_write_tokens
+                FROM roots r JOIN session_stats ss ON ss.session_id = r.id
+               ORDER BY r.start_time`,
+        args: ['@R1.id'],
+        shape: 'array',
+        fields: {
+          sessionId: 'session_id',
+          group: 'grp',
+          groupLabel: 'grp',
+          sessionCountNonAdditive: 'non_additive',
+          totalCost: { col: 'total_cost', as: 'numeric' },
+          workTimeMs: { col: 'work_time_ms', as: 'number' },
+          cacheReadTokens: { col: 'cache_read_tokens', as: 'number' },
+          cacheWriteTokens: { col: 'cache_write_tokens', as: 'number' },
+        },
+      },
+    },
+    {
+      // `effort=none` keeps the roots whose dominant level is "not reported" — every world
+      // root (no level recorded) — each returned whole.
+      id: 'F20-timeline-effort-filter-none',
+      route: 'GET /api/v1/repositories/:repoId/analytics/timeline',
+      actor: 'owner',
+      params: { repoId: '@R1.id' },
+      query: { ...MONTH, effort: 'none' },
+      expect: { status: 200, minRows: 3 },
+      read: {
+        sql: `${ROOTS_AND_TREES}
+              SELECT r.session_id, ${treeCostSql('r.id')} AS total_cost
+                FROM roots r ORDER BY r.start_time`,
+        args: ['@R1.id'],
+        shape: 'array',
+        fields: {
+          sessionId: 'session_id',
+          totalCost: { col: 'total_cost', as: 'numeric' },
+        },
+      },
+    },
+    {
+      // `effort=high` keeps no world root (none ran at a recorded level), also combined with
+      // `groupBy=effort` — which, unlike branch/user, is allowed.
+      id: 'F20-timeline-effort-filter-high',
+      route: 'GET /api/v1/repositories/:repoId/analytics/timeline',
+      actor: 'owner',
+      params: { repoId: '@R1.id' },
+      query: { ...MONTH, groupBy: 'effort', effort: 'high' },
+      expect: { status: 200 },
+      read: {
+        sql: `SELECT NULL::text AS session_id WHERE false`,
+        shape: 'array',
+        fields: { sessionId: 'session_id' },
+      },
+    },
+    {
+      // An empty `effort=` value is refused.
+      id: 'F20-timeline-effort-filter-empty',
+      route: 'GET /api/v1/repositories/:repoId/analytics/timeline',
+      actor: 'owner',
+      params: { repoId: '@R1.id' },
+      query: { ...MONTH, effort: '' },
+      expect: { status: 400 },
+    },
+    {
       // FR-6 (2026-11-03 otel-cost-attribution): Rtwins' old-CC root w1-s12 (16th) counts its
       // sub-agent at the OTEL cost (0.37 USD); the new-CC root w1-s14 (17th) keeps the
       // transcript (0.18 USD). See F17's FR-6 rows for the world.

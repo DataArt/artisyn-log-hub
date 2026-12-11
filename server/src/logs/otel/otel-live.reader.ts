@@ -68,6 +68,11 @@ export interface OtelLiveQuery {
   panel: string | undefined;
   /** Validated IANA zone, echoed back (FR-12). */
   tz: string;
+  /**
+   * `split=effort` (2026-12-11 effort-level-per-call): buckets, top models and flow rows carry
+   * `effort`; absent / false = the unsplit payload.
+   */
+  splitEffort?: boolean;
 }
 
 /** Everything a live read loads before building the tree. */
@@ -197,11 +202,12 @@ export class OtelLiveReader {
 
     const panelNode =
       query.panel === undefined ? null : tree.resolve(query.panel);
+    const splitEffort = query.splitEffort === true;
     const [view, details] = await Promise.all([
-      this.buildView(tree, selected, now, window),
+      this.buildView(tree, selected, now, window, splitEffort),
       panelNode === null
         ? Promise.resolve(null)
-        : this.buildDetails(tree, panelNode, placements, window),
+        : this.buildDetails(tree, panelNode, placements, window, splitEffort),
     ]);
 
     return {
@@ -331,6 +337,7 @@ export class OtelLiveReader {
     selected: OtelLiveNode,
     now: Date,
     window: OtelLiveWindow,
+    splitEffort: boolean,
   ): Promise<OtelLiveView> {
     const rootIds = tree.rootIdsOf(selected.key);
     const agent = this.agentFilterOf(selected);
@@ -343,7 +350,7 @@ export class OtelLiveReader {
       rootSeries,
       editsByTool,
     ] = await Promise.all([
-      loadOtelLiveBuckets(this.db, rootIds, window, agent),
+      loadOtelLiveBuckets(this.db, rootIds, window, agent, splitEffort),
       loadOtelLiveLatency(this.db, rootIds, window, agent),
       loadOtelLiveCostRate(this.db, rootIds, now, agent),
       agent === undefined
@@ -357,6 +364,7 @@ export class OtelLiveReader {
             rootIds,
             window,
             selected.type === 'session',
+            splitEffort,
           ),
       // Per-root series (2026-11-21 cloudwatch-cai-parity): none for an agent, as the sankey.
       selected.type === 'agent'
@@ -400,6 +408,7 @@ export class OtelLiveReader {
     node: OtelLiveNode,
     placements: OtelLivePlacementRow[],
     window: OtelLiveWindow,
+    splitEffort: boolean,
   ): Promise<OtelLiveDetails> {
     const details: OtelLiveDetails = {
       key: node.key,
@@ -432,6 +441,8 @@ export class OtelLiveReader {
         this.db,
         tree.rootIdsOf(node.key),
         window,
+        undefined,
+        splitEffort,
       );
       return details;
     }
@@ -466,7 +477,7 @@ export class OtelLiveReader {
 
     // Agent node.
     const [topModels, topTools, events, calls] = await Promise.all([
-      loadOtelLiveTopModels(this.db, [rootId], window, agent),
+      loadOtelLiveTopModels(this.db, [rootId], window, agent, splitEffort),
       loadOtelLiveTopTools(this.db, rootId, window, agent),
       loadOtelLiveEvents(this.db, rootId, agent),
       agent === undefined

@@ -42,6 +42,7 @@ import type { SessionAttributionAttributeDef } from '../../database/schema/index
 import { BudgetAccessService } from '../budgets/budget-access.service';
 import {
   assertPositiveTeamId,
+  parseEffortSplit,
   parseRequiredDate,
 } from '../budgets/budget-query';
 import type { BudgetReport } from '../budgets/budgets.types';
@@ -147,10 +148,13 @@ export class ReportsController {
     @Query('users') usersParam?: string,
     @Query('attr') attrParam?: string | string[],
     @Query('tag') tagParam?: string | string[],
+    // `split=effort` splits each Model Mix row by effort level (2026-12-11 effort-level-per-call).
+    @Query('split') splitParam?: string,
   ): Promise<ExecutiveSummaryReport> {
     if (teamId !== undefined && teamId <= 0) {
       throw new BadRequestException('teamId must be a positive integer');
     }
+    const splitEffort = parseEffortSplit(splitParam);
     if (!startDateParam) {
       throw new BadRequestException('startDate is required');
     }
@@ -207,6 +211,7 @@ export class ReportsController {
       users,
       attributeFilters,
       tagFilters,
+      splitEffort,
     });
   }
 
@@ -765,8 +770,11 @@ export class ReportsController {
     @Query('startDate') startDateParam?: string,
     @Query('endDate') endDateParam?: string,
     @Query('tz') tz?: string,
+    // `split=effort` splits the Model top slice by effort level (2026-12-11 effort-level-per-call).
+    @Query('split') splitParam?: string,
   ): Promise<BudgetReport> {
     assertPositiveTeamId(teamId);
+    const splitEffort = parseEffortSplit(splitParam);
     const startDate = parseRequiredDate('startDate', startDateParam);
     const endDate = parseRequiredDate('endDate', endDateParam);
     const user = req.user as AuthUser;
@@ -782,6 +790,7 @@ export class ReportsController {
       startDate,
       endDate,
       tz: tz ?? '',
+      splitEffort,
     });
   }
 

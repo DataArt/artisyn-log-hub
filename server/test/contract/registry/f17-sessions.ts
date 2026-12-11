@@ -135,6 +135,178 @@ const FR6_SUBAGENT_OTEL_SQL = `
     CROSS JOIN LATERAL (SELECT ${subagentOtelUsdSql('k', 'c.session_id', '$2::bigint')} AS usd) o
    WHERE c.session_id = $1`;
 
+// -------------------------------------------------------------------------------------------
+// 2026-12-11 effort-level-per-call: GET …/sessions/:sessionId/effort — the tree's cost split by
+// effort level. No world transcript reports a level, so every part is "not reported" (null):
+// one level row whose lead / sub-agent / total parts carry the root's own cost, the sub-agents'
+// transcript cost and the tree total. The old-CC sub-agent's OTEL excess (s12: 0.25 - 0.06) is in
+// the total part, not the sub-agent part, so the level total still equals the tree cost.
+
+const EFFORT_ROUTE =
+  'GET /api/v1/repositories/:repoId/sessions/:sessionId/effort' as const;
+
+const EFFORT_PART_FIELDS: ReadSpec['fields'] = {
+  outputTokens: { col: 'output_tokens', as: 'number' },
+  cost: { col: 'cost', as: 'numeric' },
+};
+
+const EFFORT_ROWS: ContractCase[] = [
+  {
+    // Golden: s12 = 0.12 lead + 0.06 sub-agent transcript + 0.19 OTEL excess; 10,000 + 5,000 out.
+    id: 'F17-session-effort-fr6-total',
+    route: EFFORT_ROUTE,
+    actor: 'owner',
+    params: { repoId: '@Rtwins.id', sessionId: '@s12.sessionId' },
+    expect: {
+      status: 200,
+      bodyMatches: { dominantEffort: null, aboveDefault: null },
+    },
+    read: {
+      sql: `SELECT 0.37 AS cost, 15000 AS output_tokens`,
+      shape: 'object',
+      path: 'total',
+      fields: EFFORT_PART_FIELDS,
+    },
+  },
+  {
+    // The same total by the FR-6 formula; the one level (not reported) sums to it.
+    id: 'F17-session-effort-fr6-level-total',
+    route: EFFORT_ROUTE,
+    actor: 'owner',
+    params: { repoId: '@Rtwins.id', sessionId: '@s12.sessionId' },
+    expect: { status: 200 },
+    read: {
+      sql: `SELECT ${treeCostWithOtelSubagentsSql('$1::bigint')} AS cost,
+                   (SELECT sum(st.output_tokens) FROM session_stats st
+                     WHERE st.session_id IN ($1, $2)) AS output_tokens`,
+      args: ['@s12.id', '@s13.id'],
+      shape: 'object',
+      path: 'levels.0.total',
+      fields: EFFORT_PART_FIELDS,
+    },
+  },
+  {
+    // The lead part is the root's own cost.
+    id: 'F17-session-effort-fr6-lead',
+    route: EFFORT_ROUTE,
+    actor: 'owner',
+    params: { repoId: '@Rtwins.id', sessionId: '@s12.sessionId' },
+    expect: { status: 200 },
+    read: {
+      sql: `SELECT ${ownCostSql('st')} AS cost, st.output_tokens
+              FROM session_stats st WHERE st.session_id = $1`,
+      args: ['@s12.id'],
+      shape: 'object',
+      path: 'levels.0.lead',
+      fields: EFFORT_PART_FIELDS,
+    },
+  },
+  {
+    // The sub-agent part is its transcript cost (0.06), not the OTEL figure.
+    id: 'F17-session-effort-fr6-subagents',
+    route: EFFORT_ROUTE,
+    actor: 'owner',
+    params: { repoId: '@Rtwins.id', sessionId: '@s12.sessionId' },
+    expect: { status: 200 },
+    read: {
+      sql: `SELECT ${ownCostSql('st')} AS cost, st.output_tokens
+              FROM session_stats st WHERE st.session_id = $1`,
+      args: ['@s13.id'],
+      shape: 'object',
+      path: 'levels.0.subagents',
+      fields: EFFORT_PART_FIELDS,
+    },
+  },
+  {
+    // Model × level: one row, the whole tree under world-model-a, not reported. Golden.
+    id: 'F17-session-effort-fr6-models',
+    route: EFFORT_ROUTE,
+    actor: 'owner',
+    params: { repoId: '@Rtwins.id', sessionId: '@s12.sessionId' },
+    expect: { status: 200, minRows: 1 },
+    read: {
+      sql: `SELECT 'world-model-a' AS model, NULL::text AS effort,
+                   15000 AS output_tokens, 0.37 AS cost`,
+      shape: 'array',
+      path: 'models',
+      fields: {
+        model: 'model',
+        effort: 'effort',
+        outputTokens: { col: 'output_tokens', as: 'number' },
+        cost: { col: 'cost', as: 'numeric' },
+      },
+    },
+  },
+  {
+    // A two-model tree (s02 on model b, its child s03 on model a): the level total is the tree
+    // cost by the plain formula.
+    id: 'F17-session-effort-tree-total',
+    route: EFFORT_ROUTE,
+    actor: 'owner',
+    params: { repoId: '@R1.id', sessionId: '@s02.sessionId' },
+    expect: { status: 200 },
+    read: {
+      sql: `SELECT ${treeCostSql('$1::bigint')} AS cost,
+                   (SELECT sum(st.output_tokens) FROM session_stats st
+                     WHERE st.session_id IN ($1, $2)) AS output_tokens`,
+      args: ['@s02.id', '@s03.id'],
+      shape: 'object',
+      path: 'levels.0.total',
+      fields: EFFORT_PART_FIELDS,
+    },
+  },
+  {
+    // Session list: the old-CC root s12 (second row) carries its tree's (model, level) mix over
+    // transcript calls — one not-reported entry under world-model-a holding the output tokens
+    // of s12 and its sub-agent s13 — and no dominant level.
+    id: 'F17-list-effort-mix',
+    route: 'GET /api/v1/repositories/:repoId/sessions',
+    actor: 'owner',
+    params: { repoId: '@Rtwins.id' },
+    expect: { status: 200 },
+    read: {
+      sql: `SELECT 'world-model-a' AS model, NULL::text AS effort,
+                   (SELECT sum(st.output_tokens) FROM session_stats st
+                     WHERE st.session_id IN ($1, $2)) AS output_tokens`,
+      args: ['@s12.id', '@s13.id'],
+      shape: 'object',
+      path: '1.effortMix.0',
+      fields: {
+        model: 'model',
+        effort: 'effort',
+        outputTokens: { col: 'output_tokens', as: 'number' },
+      },
+    },
+  },
+  {
+    // No world transcript reports a level: every listed root's dominant level is null, and
+    // its mix entries are all "not reported".
+    id: 'F17-list-dominant-effort',
+    route: 'GET /api/v1/repositories/:repoId/sessions',
+    actor: 'owner',
+    params: { repoId: '@Rtwins.id' },
+    expect: { status: 200, minRows: 2 },
+    read: {
+      sql: `SELECT r.session_id, NULL::text AS dominant_effort
+              FROM ${listedRootsSql('$1')} r
+             ORDER BY r.end_time DESC`,
+      args: ['@Rtwins.id'],
+      shape: 'array',
+      fields: {
+        sessionId: 'session_id',
+        dominantEffort: 'dominant_effort',
+      },
+    },
+  },
+  {
+    id: 'F17-session-effort-outsider',
+    route: EFFORT_ROUTE,
+    actor: 'outsider',
+    params: { repoId: '@R1.id', sessionId: '@s01.sessionId' },
+    expect: { status: 404 },
+  },
+];
+
 /** `/logs` and `/logs/delta` (no cursor: every sub-agent is new) of both Rtwins roots. */
 const FR6_LOGS_ROWS: ContractCase[] = (
   [
@@ -682,8 +854,14 @@ export const f17Sessions: ContractFamily = {
           tags: { col: 'tags', as: 'json' },
         },
         // costBreakdown has its own row; hasCostDiscrepancy needs OTEL cost, which the world
-        // has none of.
-        ignore: ['costBreakdown', 'hasCostDiscrepancy'],
+        // has none of. effortMix / dominantEffort have their own rows (F17-list-effort-mix,
+        // F17-list-dominant-effort).
+        ignore: [
+          'costBreakdown',
+          'hasCostDiscrepancy',
+          'effortMix',
+          'dominantEffort',
+        ],
         strict: true,
       },
     },
@@ -775,6 +953,7 @@ export const f17Sessions: ContractFamily = {
       },
     },
     ...FR6_LIST_ROWS,
+    ...EFFORT_ROWS,
     {
       // Transparent team T1: the member sees every T1 member's sessions in the URL, prompts
       // included — their own unpriced w1-s06 too (cost null). Golden.

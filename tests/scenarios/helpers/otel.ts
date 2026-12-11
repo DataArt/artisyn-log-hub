@@ -268,6 +268,8 @@ export interface OtelFlowRow {
   userEmail: string | null;
   branch: string | null;
   repository: string | null;
+  /** Only with `split=effort` (2026-12-11 effort-level-per-call); null = not reported. */
+  effort?: string | null;
   other: boolean;
   costUsdMicros: string;
 }
@@ -354,6 +356,8 @@ export interface OtelCallRow {
   provisional: boolean;
   confirmed: boolean;
   costUsdMicros: string | null;
+  /** `otel_calls.effort` (2026-12-11 effort-level-per-call); null = not reported. */
+  effort: string | null;
   changeKind: string;
 }
 

@@ -246,7 +246,7 @@ function callsSql(delta: boolean): string {
   return `SELECT call_key, request_id, query_source, model, event_time, structure, provisional,
                  (source_mask & 2) <> 0 AS confirmed, cost_usd_micros::text AS cost,
                  input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-                 agent_id, prompt_id, change_kind
+                 agent_id, prompt_id, nullif(effort, '') AS effort, change_kind
             FROM otel_calls
            WHERE session_id = $1 ${delta ? 'AND seq > $2' : ''}
            ORDER BY event_time, call_key`;
@@ -268,6 +268,8 @@ const CALL_FIELDS: ReadSpec['fields'] = {
   cacheWriteTokens: { col: 'cache_write_tokens', as: 'number' },
   agentId: 'agent_id',
   promptId: 'prompt_id',
+  // 2026-12-11 effort-level-per-call: the call's level, null = not reported.
+  effort: 'effort',
   changeKind: 'change_kind',
 };
 
@@ -1825,6 +1827,170 @@ const attributionRows: ContractCase[] = ATTRIBUTION_STACKS.flatMap(
   ],
 );
 
+// -------------------------------------------------------------------------------------------
+// Model × effort level (2026-12-11 effort-level-per-call): `stackBy=model_effort` on the three
+// facts routes, `split=effort` on the cost-flow rows. World levels as in the attribution block
+// above: s01's hidden call `low`, s04's call `medium`, every other call not reported.
+
+/** The `model_effort` series key of a bucket row: `"<model> · <effort | not reported>"`. */
+const MODEL_EFFORT_KEY = `(model || ' · ' || CASE WHEN effort = '' THEN 'not reported' ELSE effort END)`;
+
+/**
+ * Like {@link attributionBucketsSql} for the `model_effort` key: the rows come back only when a
+ * not-reported key is among them and the keys' cost sums to the roots' `otel_calls` total.
+ */
+function modelEffortBucketsSql(
+  roots: string,
+  from: string,
+  to: string,
+  daily: boolean,
+): string {
+  const start = daily
+    ? `date_trunc('day', bucket_start AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`
+    : 'bucket_start';
+  return `${bucketsOf(roots, from, to)},
+  g AS (SELECT ${start} AS start, ${MODEL_EFFORT_KEY} AS key, sum(calls) AS calls,
+               sum(cost_usd_micros) AS cost_n,
+               sum(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens)::text
+                 AS tokens,
+               (array_agg(change_kind ORDER BY seq DESC))[1] AS change_kind
+          FROM b GROUP BY 1, 2)
+  SELECT start, key, calls, cost_n::text AS cost, tokens, change_kind
+    FROM g
+   WHERE EXISTS (SELECT 1 FROM g WHERE key LIKE '% · not reported')
+     AND (SELECT sum(cost_n) FROM g)
+           = (SELECT sum(c.cost_usd_micros) FROM otel_calls c
+               WHERE c.session_id IN (SELECT id FROM roots)
+                 AND c.event_time >= ${from}::timestamptz AND c.event_time < ${to}::timestamptz)
+   ORDER BY start, key`;
+}
+
+/**
+ * The repository route's flows with `split=effort`: one row per (model, level, user, branch) in
+ * the route's order. The rows come back only when, per (model, user, branch), the levels' cost
+ * equals the unsplit flow's cost (the split never moves money between flows).
+ */
+function repoEffortFlowSql(roots: string, from: string, to: string): string {
+  return `${bucketsOf(roots, from, to)},
+  fl AS (SELECT nullif(b.model, '') AS model, nullif(b.effort, '') AS effort, u.email,
+                al.git_branch AS branch, b.session_id, b.cost_usd_micros, b.calls
+           FROM b
+           JOIN logs al ON al.session_id = b.session_id AND al.log_type = 'artisyn'
+           JOIN users u ON u.id = al.user_id),
+  split AS (SELECT model, effort, email, branch, sum(cost_usd_micros) AS cost_n,
+                   sum(calls) AS calls, count(DISTINCT session_id) AS sessions
+              FROM fl GROUP BY 1, 2, 3, 4),
+  unsplit AS (SELECT model, email, branch, sum(cost_usd_micros) AS cost_n
+                FROM fl GROUP BY 1, 2, 3)
+  SELECT s.model, s.effort, s.email, s.branch, NULL::text AS repository, false AS other,
+         s.cost_n::text AS cost, s.calls, s.sessions
+    FROM split s
+   WHERE NOT EXISTS (
+           SELECT 1 FROM unsplit u
+            WHERE u.cost_n <> (SELECT sum(s2.cost_n) FROM split s2
+                                WHERE s2.model IS NOT DISTINCT FROM u.model
+                                  AND s2.email IS NOT DISTINCT FROM u.email
+                                  AND s2.branch IS NOT DISTINCT FROM u.branch))
+   ORDER BY s.cost_n DESC, s.model, s.effort, s.email, s.branch`;
+}
+
+const modelEffortRows: ContractCase[] = [
+  {
+    // R1, owner, January: s01 and s04 by model × level; the keys sum to the total.
+    id: 'F25-repo-buckets-model_effort',
+    route: REPO_FACTS,
+    actor: 'owner',
+    params: { repoId: '@R1.id' },
+    query: { ...JAN, stackBy: 'model_effort' },
+    expect: { status: 200, minRows: 2 },
+    read: {
+      sql: modelEffortBucketsSql(PERSONAL_ROOTS, '$3', '$4', true),
+      args: ['@R1.id', '@owner.id', JAN.from, JAN.to],
+      shape: 'array',
+      path: 'buckets',
+      fields: BUCKET_FIELDS,
+      strict: true,
+    },
+  },
+  {
+    // s01 alone: its main call not reported, its hidden call at `low`.
+    id: 'F25-session-buckets-model_effort',
+    route: SESSION_OTEL,
+    actor: 'owner',
+    params: S01,
+    query: { stackBy: 'model_effort' },
+    expect: { status: 200, minRows: 2, bodyMatches: { interval: '5m' } },
+    read: {
+      sql: modelEffortBucketsSql(
+        SESSION_ROOT,
+        ALL_TIME.from,
+        ALL_TIME.to,
+        false,
+      ),
+      args: ['@s01.id'],
+      shape: 'array',
+      path: 'buckets',
+      fields: BUCKET_FIELDS,
+      strict: true,
+    },
+  },
+  {
+    // T2's manager: s01, s04 and s11 by model × level.
+    id: 'F25-team-buckets-model_effort',
+    route: TEAM_FACTS,
+    actor: 'manager',
+    params: { teamId: '@T2.id' },
+    query: { ...JAN, stackBy: 'model_effort' },
+    expect: { status: 200, minRows: 2 },
+    read: {
+      sql: modelEffortBucketsSql(teamRoots(true), '$2', '$3', true),
+      args: ['@T2.id', JAN.from, JAN.to],
+      shape: 'array',
+      path: 'buckets',
+      fields: BUCKET_FIELDS,
+      strict: true,
+    },
+  },
+  {
+    // `split=effort`: every flow row carries `effort` (null = not reported) and the levels of a
+    // (model, user, branch) flow sum to its unsplit cost.
+    id: 'F25-repo-flows-split-effort',
+    route: REPO_FACTS,
+    actor: 'owner',
+    params: { repoId: '@R1.id' },
+    query: { ...JAN, split: 'effort' },
+    expect: { status: 200, minRows: 3 },
+    read: {
+      sql: repoEffortFlowSql(PERSONAL_ROOTS, '$3', '$4'),
+      args: ['@R1.id', '@owner.id', JAN.from, JAN.to],
+      shape: 'array',
+      path: 'flows',
+      fields: { ...FLOW_FIELDS, effort: 'effort' },
+      strict: true,
+    },
+  },
+  {
+    // Only `effort` is a split.
+    id: 'F25-repo-split-unknown',
+    route: REPO_FACTS,
+    actor: 'owner',
+    params: { repoId: '@R1.id' },
+    query: { ...JAN, split: 'model' },
+    expect: { status: 400 },
+  },
+  {
+    // The team route accepts the split too (its flows' values are checked on the repository
+    // route above; this row checks the parameter is accepted).
+    id: 'F25-team-flows-split-effort',
+    route: TEAM_FACTS,
+    actor: 'manager',
+    params: { teamId: '@T2.id' },
+    query: { ...JAN, split: 'effort' },
+    expect: { status: 200 },
+    noDb: true,
+  },
+];
+
 /** Root `$1`'s reported account (DD-10), base URL included for every caller. */
 function sessionPlanSql(): string {
   return `SELECT plan, seat_type, provider, custom_base_url
@@ -2110,6 +2276,44 @@ const liveRows: ContractCase[] = [
     query: { node: 'bogus' },
     expect: { status: 400 },
   },
+  {
+    // `split=effort` (2026-12-11 effort-level-per-call): nothing is live, so the view is as
+    // empty as without it.
+    id: 'F25-live-home-split-effort',
+    route: 'GET /api/v1/otel/live',
+    actor: 'owner',
+    query: { node: 'home', split: 'effort' },
+    expect: {
+      status: 200,
+      bodyMatches: {
+        selected: 'home',
+        nodes: [LIVE_HOME_NODE],
+        view: {
+          costPerMinUsdMicros: '0',
+          buckets: [],
+          latency: [],
+          hasSpans: false,
+          breakdown: [],
+          moreAgents: 0,
+          calls: null,
+          distinctFootnote: false,
+          flows: [],
+          rootSeries: [],
+          editsByTool: [],
+        },
+        details: null,
+      },
+    },
+    noDb: true,
+  },
+  {
+    // Only `effort` is a split.
+    id: 'F25-live-split-unknown',
+    route: 'GET /api/v1/otel/live',
+    actor: 'owner',
+    query: { node: 'home', split: 'speed' },
+    expect: { status: 400 },
+  },
 ];
 
 export const f25Otel: ContractFamily = {
@@ -2122,6 +2326,7 @@ export const f25Otel: ContractFamily = {
     ...coverageRows,
     ...teamRows,
     ...attributionRows,
+    ...modelEffortRows,
     ...planRows,
     ...liveRows,
   ],

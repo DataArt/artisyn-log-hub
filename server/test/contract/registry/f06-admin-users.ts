@@ -19,6 +19,7 @@ export const DELETE_OUTSIDER: WriteSpec = {
     'sessions',
     'session_stats',
     'session_costs',
+    'session_effort_costs',
     'session_request_ids',
     'session_tool_usage',
   ],
@@ -36,6 +37,11 @@ export const DELETE_OUTSIDER: WriteSpec = {
       { table: 'sessions', where: 'id = @s08.id' },
       { table: 'session_stats', where: 'session_id = @s08.id' },
       { table: 'session_costs', where: 'session_id = @s08.id' },
+      {
+        table: 'session_effort_costs',
+        where: 'session_id = @s08.id',
+        count: 'all',
+      },
       {
         table: 'session_request_ids',
         where: 'session_id = @s08.id',

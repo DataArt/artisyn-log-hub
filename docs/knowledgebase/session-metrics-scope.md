@@ -6,7 +6,7 @@ tags:
   - metrics
   - sub-agents
   - aggregation
-generated: { by: "claude-code", at: "2026-11-25T18:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-11T20:00:00+04:00" }
 ---
 
 # Session Metric Scope (root vs tree)
@@ -168,7 +168,10 @@ Three details that are easy to get wrong:
   `llm-call-math.md` § 2 "Stored session cost") — no cost rollup re-prices a session. The one
   shared cost rollup is `treeCostCtes()` in `server/src/logs/session-tree-cost.sql.ts` (own +
   sub-agents + utility calls; an unpriced sub-agent nulls the whole tree cost, never adds 0) —
-  use it rather than a new `subagent_costs` CTE. A counter rollup that replaces the root value
+  use it rather than a new `subagent_costs` CTE. Its per-effort-level twin is
+  `treeEffortSplitCtes()` in `server/src/logs/session-effort.sql.ts` (reads `treeCostCtes`'
+  helper CTEs; root rows = lead, descendant rows = sub-agents, plus utility and the OTEL excess,
+  Σ = the tree cost; see `llm-call-math.md` § 2 "Per-effort-level split"). A counter rollup that replaces the root value
   outright must include the root, i.e. **no `depth` filter at all** — which is what
   `treeMetricsCte()` does. Getting this backwards silently drops or doubles the root's
   contribution.

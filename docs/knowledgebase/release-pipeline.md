@@ -39,7 +39,7 @@ line the product runs on.
   in one PR: every `node-version` in `.github/workflows/`, both Dockerfiles, `@types/node` and the
   Node.js row in `user-docs/third-party-components.md`.
 - This is the Node that **builds and checks** Log Hub. The hook runs with the user's own `node`
-  from PATH (`engines: >=18.19`, every current LTS line, see
+  from PATH (`engines: >=22`, every current LTS line, see
   [Hook System Overview](hook-system-overview.md)), and the CI version does not cover that.
 
 ## Trigger

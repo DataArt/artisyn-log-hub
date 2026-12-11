@@ -21,6 +21,8 @@ import { cn } from '../../../lib/cn';
 import type { SubagentMetaMap } from './log-parser';
 import { agentDescriptionText } from './workflow-agent-rows';
 import { useSessionParts } from '../session-parts/SessionPartsContext';
+import { EffortIconGroup } from '../../../components/EffortIcon';
+import { effortSourceText, resolveAgentEffort } from './effort';
 
 interface AgentActivationItemProps {
   activation: AgentActivation;
@@ -34,6 +36,8 @@ interface AgentActivationItemProps {
    * (FR-6). When non-null it replaces `computeCost(tokens)`, with a "from OTEL" hint.
    */
   otelCostUsd?: number | null;
+  /** The agent's model from `session_stats`, for its level icon before its log loads. */
+  statsModel?: string | null;
   renderSubTurn: (turn: PromptTurn) => React.ReactNode;
 }
 
@@ -44,6 +48,7 @@ export function AgentActivationItem({
   sessionModel,
   subagentMeta,
   otelCostUsd,
+  statsModel,
   renderSubTurn,
 }: AgentActivationItemProps) {
   const [open, setOpen] = useState(false);
@@ -72,6 +77,12 @@ export function AgentActivationItem({
     [open, subLogs],
   );
   const awaitingLog = loading && subLogs === undefined;
+  // Level icon: from the agent's own log once loaded, else the level it was asked for or
+  // inherits (resolveAgentEffort).
+  const effort = useMemo(
+    () => resolveAgentEffort(activation, subLogs, statsModel ?? null),
+    [activation, subLogs, statsModel],
+  );
 
   const visibleTurns = useMemo(
     () =>
@@ -101,6 +112,14 @@ export function AgentActivationItem({
           )}
         />
         <span className="font-medium text-foreground">{label}</span>
+        <EffortIconGroup
+          mix={effort.mix}
+          scope="this sub-agent"
+          source={effortSourceText(effort)}
+          setByParent={effort.source === 'parent'}
+          predicted={effort.predicted}
+          testId="agent-effort"
+        />
         {activation.durationMs !== undefined && (
           <span className="font-mono text-muted-foreground">
             {formatDuration(activation.durationMs)}

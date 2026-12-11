@@ -32,7 +32,9 @@ import type { AuthUser } from '../repositories.service';
 import { BudgetAccessService } from './budget-access.service';
 import {
   assertPositiveTeamId,
+  parseEffortSplit,
   parseSpendPeriodQuery,
+  parseSpendSessionsEffort,
   parseSpendSessionsSlice,
   parseSpendTagKey,
 } from './budget-query';
@@ -51,11 +53,15 @@ interface SpendRawQuery {
   tz?: string;
   /** Adds a `tag` slice by this session tag key (2026-11-24 otel-session-tags). */
   tagKey?: string;
+  /** `effort` splits each Model-slice row by effort level (2026-12-11 effort-level-per-call). */
+  split?: string;
 }
 
 interface SpendSessionsRawQuery extends SpendRawQuery {
   slice?: string;
   key?: string;
+  /** With `slice=model`: only trees with a part at this level (`none` = not reported). */
+  effort?: string;
 }
 
 interface BudgetsListResponse {
@@ -128,6 +134,7 @@ class BudgetRoutes {
     return this.spend.getSpendView(access, user.id, {
       ...parseSpendPeriodQuery(raw),
       tagKey: parseSpendTagKey(raw.tagKey),
+      splitEffort: parseEffortSplit(raw.split),
     });
   }
 
@@ -137,11 +144,13 @@ class BudgetRoutes {
     raw: SpendSessionsRawQuery,
   ): Promise<SpendSessionsResult> {
     this.access.assertFullView(access);
+    const slice = parseSpendSessionsSlice(raw.slice);
     return this.spend.getSpendSessions(access, user.id, {
       ...parseSpendPeriodQuery(raw),
-      slice: parseSpendSessionsSlice(raw.slice),
+      slice,
       key: raw.key ?? '',
       tagKey: parseSpendTagKey(raw.tagKey),
+      effort: parseSpendSessionsEffort(raw.effort, slice),
     });
   }
 }

@@ -70,6 +70,8 @@ W1 Thursday 10:00:00–10:03:30.
 - Agent meta labels (the hook's `.meta.json` `description` / `workflowPhase`): W1 is uploaded with
   `agentDescription` `load-config` and `workflowPhase` `Config`; W2 has neither, so it keeps the
   prompt fallback label and shows `—` in the Agents table's Phase column.
+- `artisyn.jsonl` has a `SubagentStart` for each workflow agent: W1 `agent_type` `config-loader`
+  (its name in the Agent Tree), W2 the generic `workflow-subagent` (no name shown).
 - Cost: root 0.0735 + W1 0.0080 + W2 0.0045 = **$0.0860**; work time 60 + 90 = **150 s**.
 
 Checks: both slash-command shapes, skill/rule/MCP/workflow rows, the System context anatomy tab, workflow

@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   Inject,
@@ -42,6 +43,10 @@ import type {
 import * as schema from '../database/schema';
 import { RepositoriesService } from './repositories.service';
 import type { RepoSettingsResponse } from './repositories.service';
+import {
+  RepositoryRemovalService,
+  type UserRepoRemovalResult,
+} from './repository-removal.service';
 import { HookStateService } from './hook-state.service';
 import type {
   HookRepositorySummary,
@@ -84,7 +89,16 @@ import {
 } from './session-tree-metrics.sql';
 import { EDIT_WRITE_TOOL_NAMES } from './edit-tools';
 import { textList } from './analytics/scoped-sessions.sql';
-import { costMismatch } from '@loghub/pricing';
+import { costMismatch, dominantEffort } from '@loghub/pricing';
+import {
+  loadTreeDominantEffort,
+  loadTreeEffortSplit,
+  readEffortMix,
+  treeEffortMixSql,
+  treeEffortSplitCtes,
+  type SessionEffortMixEntry,
+} from './session-effort.sql';
+import { splitTimelineByEffort } from './timeline-effort-split';
 import {
   costExcludesUtilityCallsSql,
   otelCostsCte,
@@ -158,6 +172,10 @@ import { teamLogsCondition, teamLogsFilterSql } from './team-member-repos.sql';
 import { resolveRootSessionDbId } from './okf/okf-snapshot';
 import { OkfUsageService } from './okf/okf-usage.service';
 import type { OkfUsageResponse } from './okf/okf-usage.types';
+import {
+  SessionEffortService,
+  type SessionEffortResponse,
+} from './session-effort.service';
 
 /**
  * `costBreakdown` of a listed session that has no cost row (no assistant lines yet): nothing
@@ -387,6 +405,18 @@ interface TimelineSession {
   /** The model ids with no price in Log Hub (sorted; empty when everything is priced). */
   unpricedModels: string[];
   isFavorite: boolean;
+  /**
+   * `groupBy=effort` only (2026-12-11 effort-level-per-call): the row's level (= `group`;
+   * null = not reported), and the per-call figures of that level — `calls`, `inputTokens` and
+   * `outputTokens` over the whole tree (lead, sub-agents, utility calls). Each session is one
+   * row per level, so session counts are not additive across rows
+   * (`sessionCountNonAdditive: true`). Absent under every other grouping.
+   */
+  groupLabel?: string | null;
+  sessionCountNonAdditive?: true;
+  calls?: number;
+  inputTokens?: number;
+  outputTokens?: number;
 }
 
 interface WorkTimeBucket {
@@ -432,6 +462,8 @@ export class RepositoriesController {
     private readonly sessionLogsDeltaService: SessionLogsDeltaService,
     private readonly sessionLogsStreamService: SessionLogsStreamService,
     private readonly sessionLogPartsService: SessionLogPartsService,
+    private readonly repositoryRemoval: RepositoryRemovalService,
+    private readonly sessionEffortService: SessionEffortService,
   ) {}
 
   @Get()
@@ -527,6 +559,21 @@ export class RepositoriesController {
       repoUrl: repo.repoUrl,
       repoConfig: effectiveConfig.config,
     };
+  }
+
+  /**
+   * The owner removes the repository from their own list (Settings › Maintenance). Personal
+   * view only — 404 unless the caller owns `repoId`. Other users still having the URL keep it
+   * and their data; only the caller's rows, logs and sessions go. Nobody else → the whole
+   * repository goes, as the admin Remove does.
+   */
+  @Delete(':repoId')
+  async removeMyRepository(
+    @Req() req: Request,
+    @Param('repoId', ParseIntPipe) repoId: number,
+  ): Promise<UserRepoRemovalResult> {
+    const user = req.user as AuthUser;
+    return this.repositoryRemoval.removeForUser(repoId, user.id);
   }
 
   // With `teamId` (team view) access is team membership and the response is resolved for
@@ -704,6 +751,7 @@ export class RepositoriesController {
         otelCost: number | null;
         costUnavailableReason: 'unknown-model' | null;
         costBreakdown: CostBreakdown;
+        effortMix: SessionEffortMixEntry[];
       }
     >();
     if (filtered.length > 0) {
@@ -717,6 +765,7 @@ export class RepositoriesController {
         root_model: string | null;
         otel_cost: string | null;
         cost_excludes_utility_calls: boolean | null;
+        effort_mix: unknown;
       };
       const costResult = await this.db.execute(sql`
         WITH RECURSIVE ${descendantSessionsCte(idsArray)},
@@ -728,16 +777,22 @@ export class RepositoriesController {
         -- startup backfill (session-list-flags.ts) — never ss.model, which falls back to
         -- the sidechain model. Only sessions with at least one main-thread assistant
         -- line (has_main_assistant) get a cost row, as before.
-        ${treeCostCtes(idsArray)}
+        ${treeCostCtes(idsArray)},
+        -- The tree's (model, effort level) mix over transcript calls, read from the stored
+        -- session_effort_costs rows (session-effort.sql.ts; 2026-12-11 effort-level-per-call).
+        ${treeEffortSplitCtes(idsArray)},
+        ${treeEffortMixSql()}
         SELECT
           tc.session_row_id,
           ss.main_model AS root_model,
           ${TREE_COST_COLUMNS_SQL},
           oc.otel_cost AS otel_cost,
-          ${costExcludesUtilityCallsSql(sql`tc.session_row_id`)} AS cost_excludes_utility_calls
+          ${costExcludesUtilityCallsSql(sql`tc.session_row_id`)} AS cost_excludes_utility_calls,
+          em.effort_mix AS effort_mix
         FROM tree_costs tc
         JOIN session_stats ss ON ss.session_id = tc.session_row_id AND ss.has_main_assistant
         LEFT JOIN otel_costs oc ON oc.session_row_id = tc.session_row_id
+        LEFT JOIN tree_effort_mix em ON em.root_id = tc.session_row_id
       `);
       // The shown cost is the complete computed tree cost (readTreeCost →
       // resolveSessionTotalCost): null as soon as the root, a sub-agent or a utility call is
@@ -768,6 +823,7 @@ export class RepositoriesController {
           // whose transcript carries no model at all has nothing to price, so its reason
           // stays null — the missing figure there is "no stats yet".
           costUnavailableReason: tree.costUnavailableReason,
+          effortMix: readEffortMix(row.effort_mix),
         });
       }
     }
@@ -969,6 +1025,7 @@ export class RepositoriesController {
       const attribution = attributionMap.get(r.sessionRowId) ?? null;
       const lastRun = lastRunMap.get(r.sessionRowId) ?? null;
       const rowUserId = ownerMap.get(r.sessionRowId) ?? null;
+      const effortMix = cost?.effortMix ?? [];
       return {
         sessionId: r.sessionId,
         // A `manager` sees every visible member's session row
@@ -1007,6 +1064,19 @@ export class RepositoriesController {
         lastRun,
         // 2026-11-24 otel-session-tags: deduped across sources, `[]` when untagged.
         tags: tagsMap.get(r.sessionRowId) ?? [],
+        // 2026-12-11 effort-level-per-call: the tree's (model, level) mix over transcript
+        // calls (`[]` when nothing is stored) and the level with the most output tokens
+        // (`dominantEffort` of @loghub/pricing; null = not reported or nothing recorded).
+        effortMix,
+        dominantEffort:
+          effortMix.length > 0
+            ? dominantEffort(
+                effortMix.map((m) => ({
+                  effort: m.effort,
+                  outputTokens: m.outputTokens,
+                })),
+              )
+            : null,
       };
     });
   }
@@ -1674,6 +1744,34 @@ export class RepositoriesController {
     return this.okfUsageService.getSessionOkfUsage(sessionDbId, {
       teamFilter: teamId !== undefined,
     });
+  }
+
+  /**
+   * The session tree's cost split by model and effort level, and the above-default hint
+   * (2026-12-11 effort-level-per-call, FR-3 / FR-7). Same access as `okf-usage`. Read only from
+   * the stored split (`session_effort_costs`), `session_costs` / `session_stats` and the root's
+   * OTEL calls — no log body, no `session_call_tokens`. A session outside the scope's
+   * repositories gets the empty answer.
+   */
+  @Get(':repoId/sessions/:sessionId/effort')
+  async getSessionEffort(
+    @Req() req: Request,
+    @Param('repoId', ParseIntPipe) repoId: number,
+    @Param('sessionId') sessionId: string,
+    @Query('teamId', new ParseIntPipe({ optional: true })) teamId?: number,
+  ): Promise<SessionEffortResponse> {
+    const { repoIds, scope } = await this.resolveChangeSurfaceSessionScope(
+      req,
+      repoId,
+      teamId,
+      sessionId,
+    );
+    const sessionDbId = await this.sessionEffortService.findSessionDbId(
+      repoIds,
+      sessionId,
+      scope.visibleUserIds,
+    );
+    return this.sessionEffortService.getSessionEffort(sessionDbId);
   }
 
   /**
@@ -2426,6 +2524,7 @@ export class RepositoriesController {
     @Query('users') usersParam?: string,
     @Query('attr') attrParam?: string | string[],
     @Query('tag') tagParam?: string | string[],
+    @Query('effort') effortParam?: string | string[],
   ): Promise<TimelineSession[]> {
     if (teamId !== undefined && teamId <= 0) {
       throw new BadRequestException('teamId must be a positive integer');
@@ -2485,11 +2584,22 @@ export class RepositoriesController {
       groupBy !== undefined &&
       groupBy !== 'branch' &&
       groupBy !== 'user' &&
+      groupBy !== 'effort' &&
       groupByAttrKey === undefined &&
       groupByTagKey === null
     ) {
       throw new BadRequestException(
-        "groupBy must be 'branch', 'user', 'attr:<key>' or 'tag:<key>'",
+        "groupBy must be 'branch', 'user', 'effort', 'attr:<key>' or 'tag:<key>'",
+      );
+    }
+    // Repeatable `effort=<level>` (`none` = not reported; 2026-12-11 effort-level-per-call):
+    // keeps the sessions whose dominant level (most output tokens over the tree's transcript
+    // calls) is one of the values; unknown level strings are matched as-is. Unlike
+    // branch/user it combines with `groupBy=effort` (a kept session is returned whole).
+    const effortFilter = normalizeRepeatableParam(effortParam);
+    if (effortFilter.some((e) => e.trim() === '')) {
+      throw new BadRequestException(
+        "effort must be a level name or 'none' (not reported)",
       );
     }
     // `tag=<key>[:<value>]` — shape-only, 400 on an empty key or a grouped-and-filtered key.
@@ -2630,7 +2740,7 @@ export class RepositoriesController {
       conditions.push(tagFilterSql(tagFilters, sql`${schema.sessions.id}`));
     }
 
-    const rows = await this.db
+    const selectedRows = await this.db
       .select({
         sessionId: schema.sessions.sessionId,
         sessionRowId: schema.sessions.id,
@@ -2655,6 +2765,20 @@ export class RepositoriesController {
       .innerJoin(schema.users, eq(schema.users.id, schema.logs.userId))
       .where(and(...conditions))
       .orderBy(asc(schema.logs.startTime));
+
+    // `effort=` filter: the dominant level is computed at read time over the tree's stored
+    // split (session-effort.sql.ts), only for the selected sessions and only when asked.
+    let rows = selectedRows;
+    if (effortFilter.length > 0 && selectedRows.length > 0) {
+      const wanted = new Set(effortFilter);
+      const dominantById = await loadTreeDominantEffort(
+        this.db,
+        selectedRows.map((r) => r.sessionRowId),
+      );
+      rows = selectedRows.filter((r) =>
+        wanted.has(dominantById.get(r.sessionRowId) ?? 'none'),
+      );
+    }
 
     // Compute work time and cost per session from claude log bodies
     const statsMap = new Map<
@@ -3068,6 +3192,71 @@ export class RepositoriesController {
       groupByTagKey !== null
         ? await loadTagGroupLabels(this.db, timelineSessionDbIds, groupByTagKey)
         : null;
+
+    // `groupBy=effort`: one row per level each session ran at, its per-call figures split by
+    // level and summing to the unsplit row (timeline-effort-split.ts).
+    if (groupBy === 'effort') {
+      const splitById = await loadTreeEffortSplit(
+        this.db,
+        timelineSessionDbIds,
+      );
+      return rows.flatMap((r) => {
+        const stats = statsMap.get(r.sessionRowId);
+        const levels = splitTimelineByEffort(
+          splitById.get(r.sessionRowId) ?? [],
+          {
+            totalCost: stats?.totalCost ?? null,
+            cacheReadTokens: stats?.cacheReadTokens ?? 0,
+            cacheWriteTokens: stats?.cacheWriteTokens ?? 0,
+            descendantCacheReadTokens: stats?.descendantCacheReadTokens ?? 0,
+            descendantCacheWriteTokens: stats?.descendantCacheWriteTokens ?? 0,
+          },
+        );
+        return levels.map((l): TimelineSession => {
+          const whole = l.carriesSessionMetrics;
+          return {
+            sessionId: r.sessionId,
+            startTime: r.startTime!.toISOString(),
+            endTime: r.endTime!.toISOString(),
+            firstPrompt: r.firstPrompt,
+            gitBranch: r.gitBranch,
+            userEmail: r.userEmail,
+            group: l.effort,
+            groupLabel: l.effort,
+            sessionCountNonAdditive: true,
+            calls: l.calls,
+            inputTokens: l.inputTokens,
+            outputTokens: l.outputTokens,
+            workTimeMs: whole ? (stats?.workTimeMs ?? 0) : 0,
+            totalCost: l.cost,
+            filesEditedWritten: whole ? (stats?.filesEditedWritten ?? 0) : 0,
+            linesChanged: whole ? (stats?.linesChanged ?? 0) : 0,
+            filesEditedWrittenOwn: whole
+              ? (stats?.filesEditedWrittenOwn ?? 0)
+              : 0,
+            linesChangedOwn: whole ? (stats?.linesChangedOwn ?? 0) : 0,
+            imageCount: whole ? (stats?.imageCount ?? 0) : 0,
+            imageTotalBytes: whole ? (stats?.imageTotalBytes ?? 0) : 0,
+            mcpCallsTotal: whole ? (stats?.mcpCallsTotal ?? 0) : 0,
+            mcpCallsByServer: whole ? (stats?.mcpCallsByServer ?? {}) : {},
+            fileStatsByCategory: whole
+              ? (stats?.fileStatsByCategory ?? {})
+              : {},
+            logLineCount: whole ? (stats?.logLineCount ?? 0) : 0,
+            cacheReadTokens: l.cacheReadTokens,
+            cacheWriteTokens: l.cacheWriteTokens,
+            webSearchRequests: whole ? (stats?.webSearchRequests ?? 0) : 0,
+            inputTokensFast: whole ? (stats?.inputTokensFast ?? 0) : 0,
+            outputTokensFast: whole ? (stats?.outputTokensFast ?? 0) : 0,
+            descendantCacheReadTokens: l.descendantCacheReadTokens,
+            descendantCacheWriteTokens: l.descendantCacheWriteTokens,
+            costUnavailableReason: stats?.costUnavailableReason ?? null,
+            unpricedModels: stats?.unpricedModels ?? [],
+            isFavorite: timelineFavoriteIds.has(r.sessionRowId),
+          };
+        });
+      });
+    }
 
     return rows.flatMap((r) => {
       const stats = statsMap.get(r.sessionRowId);

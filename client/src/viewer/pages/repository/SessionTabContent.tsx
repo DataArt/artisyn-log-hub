@@ -300,6 +300,8 @@ export function SessionTabContent({
     />
   ) : (
     <SessionInfoTab
+      repoId={repoId}
+      teamId={teamId}
       session={selectedSession}
       repoUrl={repoUrl}
       parsedLogs={parsedLogs}

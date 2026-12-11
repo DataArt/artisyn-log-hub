@@ -225,6 +225,81 @@ export interface RepositorySession {
    * tags. `[]` when untagged; absent from an older server.
    */
   tags?: SessionTag[];
+  /**
+   * The session tree's transcript calls by (model, effort level) (2026-12-11
+   * effort-level-per-call); `[]` when nothing is stored (ingested before the upgrade); absent
+   * from an older server. `null` model / effort = unknown model / not reported.
+   */
+  effortMix?: SessionEffortMixEntry[];
+  /** The level with the most output tokens over `effortMix`; `null` = not reported / none. */
+  dominantEffort?: string | null;
+}
+
+/** One `effortMix` entry of a session list row. */
+export interface SessionEffortMixEntry {
+  model: string | null;
+  effort: string | null;
+  outputTokens: number;
+  calls: number;
+}
+
+// `GET /api/v1/repositories/:repoId/sessions/:sessionId/effort` (2026-12-11
+// effort-level-per-call): mirrors `server/src/logs/session-effort.service.ts`.
+
+/** Calls, tokens and cost of one part (lead / sub-agents / total) of a level. */
+export interface SessionEffortPart {
+  calls: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  /** USD; null when the session's total cost is null (some part unpriced). */
+  cost: number | null;
+}
+
+/** One effort level of the session tree; `effort: null` = not reported. */
+export interface SessionEffortLevel {
+  effort: string | null;
+  lead: SessionEffortPart;
+  subagents: SessionEffortPart;
+  /** lead + subagents + utility calls + the old-sub-agent OTEL excess. */
+  total: SessionEffortPart;
+}
+
+/** One (model, level) row of the session tree. */
+export interface SessionEffortModelRow {
+  model: string | null;
+  effort: string | null;
+  calls: number;
+  outputTokens: number;
+  cost: number | null;
+}
+
+/** One stream above its model's default. */
+export interface SessionEffortStream {
+  kind: 'lead' | 'subagent';
+  model: string | null;
+  effort: string;
+  defaultEffort: string | null;
+}
+
+/** The above-default hint: measured numbers of the calls above their model's default. */
+export interface SessionEffortAboveDefault {
+  outputTokens: number;
+  cost: number | null;
+  outputShare: number;
+  costShare: number | null;
+  /** Distinct levels above default, low → max. */
+  levels: string[];
+  streams: SessionEffortStream[];
+}
+
+export interface SessionEffortResponse {
+  total: { cost: number | null; calls: number; outputTokens: number };
+  dominantEffort: string | null;
+  levels: SessionEffortLevel[];
+  models: SessionEffortModelRow[];
+  aboveDefault: SessionEffortAboveDefault | null;
 }
 
 export interface RepositorySummary {
@@ -341,9 +416,16 @@ export interface ExecutiveSummaryModelMixEntry {
   share: number;
   cost: number;
   costShare: number;
+  /**
+   * Only under `split=effort` (2026-12-11 effort-level-per-call): the level of this
+   * (model, level) row; null = not reported. Session counts then fan out.
+   */
+  effort?: string | null;
 }
 
 export interface ExecutiveSummaryTopSession {
+  /** The level with the most output tokens over the tree; null = not reported. Newer servers. */
+  dominantEffort?: string | null;
   startTime: string;
   userEmail: string;
   branch: string | null;
@@ -422,6 +504,8 @@ export interface ExecutiveSummaryReportData {
   previousPeriod: ExecutiveSummaryPreviousPeriod | null;
   weeklyBuckets: ExecutiveSummaryWeekBucket[];
   modelMix: ExecutiveSummaryModelMixEntry[];
+  /** `split=effort` only: the per-level `modelMix` session counts fan out. */
+  sessionCountNonAdditive?: true;
   topSessions: ExecutiveSummaryTopSession[];
   engineerBreakdown: ExecutiveSummaryEngineerEntry[];
   advisorSpend: ExecutiveSummaryAdvisorSpend;
@@ -1033,13 +1117,20 @@ export type RepoOtelStackBy =
   | 'querySource'
   | 'model'
   | 'ccVersion'
+  | OtelModelEffortStackBy
   | OtelAttributionStackBy;
 /** Stack-bys over the 2026-11-03 attribution grain columns ('' = not reported). */
 export type OtelAttributionStackBy = 'skill' | 'mcpServer' | 'effort' | 'speed';
+/**
+ * Model × effort level stack (2026-12-11 effort-level-per-call): series key
+ * `"<model> · <effort | not reported>"`.
+ */
+export type OtelModelEffortStackBy = 'model_effort';
 export type SessionOtelStackBy =
   | 'structure'
   | 'querySource'
   | 'model'
+  | OtelModelEffortStackBy
   | OtelAttributionStackBy;
 
 /** Why a session's OTEL data updates slowly (DD-15). */
@@ -1133,6 +1224,8 @@ export interface OtelFlowRow {
   userEmail: string | null;
   branch: string | null;
   repository: string | null;
+  /** Effort level, null = not reported; only with `split=effort` (2026-12-11). */
+  effort?: string | null;
   /** The folded remainder beyond the server's flow limit. */
   other: boolean;
   costUsdMicros: string;
@@ -1244,6 +1337,8 @@ export interface OtelCallRow {
   cacheWriteTokens: number;
   agentId: string | null;
   promptId: string | null;
+  /** `otel_calls.effort`, null = not reported; absent from older servers (2026-12-11). */
+  effort?: string | null;
   changeKind: OtelChangeKind;
 }
 
@@ -1371,6 +1466,8 @@ export interface RepoOtelFactsParams {
   stackBy?: RepoOtelStackBy;
   /** IANA name; the server defaults to `UTC`. */
   tz?: string;
+  /** `split=effort`: cost-flow rows carry `effort` (2026-12-11 effort-level-per-call). */
+  splitEffort?: boolean;
 }
 
 /** Query of the session OTEL route. */

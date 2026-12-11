@@ -17,6 +17,7 @@ import {
   ApiError,
   setUnauthorizedHandler,
   clearLogoutGuard,
+  isSignedOutByUser,
 } from './viewer/api';
 import { useKeepAlive } from './viewer/hooks/useKeepAlive';
 import { ROUTE } from './app-routes';
@@ -124,6 +125,13 @@ function Bootstrap() {
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
+      // The user left on purpose and a request sent before that came back 401: stay signed out.
+      // Re-identifying here would, in Mode 1, log the browser in as user #1 (AutoIdentifyGuard).
+      if (isSignedOutByUser()) {
+        setUser(null);
+        clearLogoutGuard();
+        return;
+      }
       // A 401 from any endpoint may just mean the session expired — Mode 1
       // (auth "none") re-identifies silently via AutoIdentifyGuard on /me, so
       // retry before dropping the user onto the manual identify form.

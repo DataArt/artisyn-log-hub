@@ -15,6 +15,7 @@ import type {
 } from '../../models/otel-live';
 import type { FlowInputRow } from '../pages/repository/otel/otel-cost-flow-layout';
 import { liveNodeLabel, liveSessionLines } from './LiveTree';
+import { modelEffortKey } from '../lib/effort-split';
 
 type Column = 'model' | 'team' | 'user' | 'repository' | 'session' | 'agent';
 
@@ -111,6 +112,7 @@ export function buildLiveFlowData(
   const columns = COLUMNS[selected.type];
   if (columns === undefined || flows === undefined) return null;
   const weight = selected.type === 'session' ? 'tokens' : 'cost';
+  const split = flows.some((f) => f.effort !== undefined);
   const places =
     selected.type === 'session' ? null : placesUnder(nodes, selected.key);
   const rows: FlowInputRow[] = [];
@@ -119,8 +121,13 @@ export function buildLiveFlowData(
     if (places !== null && place === undefined) continue;
     const values = columns.map((c) => {
       switch (c) {
-        case 'model':
-          return f.model === '' ? UNKNOWN : f.model;
+        case 'model': {
+          const model = f.model === '' ? UNKNOWN : f.model;
+          // `split=effort` rows carry `effort` (2026-12-11): one node per (model, level).
+          return f.effort !== undefined
+            ? modelEffortKey(model, f.effort)
+            : model;
+        }
         case 'agent':
           return agentName(f);
         default:
@@ -134,5 +141,11 @@ export function buildLiveFlowData(
     if (w <= 0) continue;
     rows.push({ values, weight: w, calls: f.calls, sessions: 1 });
   }
-  return { columnLabels: columns.map((c) => COLUMN_LABELS[c]), rows, weight };
+  return {
+    columnLabels: columns.map((c) =>
+      c === 'model' && split ? 'Model · effort' : COLUMN_LABELS[c],
+    ),
+    rows,
+    weight,
+  };
 }

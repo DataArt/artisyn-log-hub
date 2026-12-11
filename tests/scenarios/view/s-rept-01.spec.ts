@@ -54,8 +54,11 @@ interface ExecutiveSummary {
   excludedModels: string[];
   previousPeriod: { totalCost: number; totalSessions: number } | null;
   weeklyBuckets: Array<{ weekStart: string; sessionCount: number; totalCost: number }>;
-  modelMix: Array<{ model: string; sessionCount: number; cost: number }>;
-  topSessions: Array<{ startTime: string; cost: number; branch: string | null; model: string | null } & Record<string, unknown>>;
+  modelMix: Array<{ model: string; sessionCount: number; cost: number; effort?: string | null }>;
+  topSessions: Array<
+    { startTime: string; cost: number; branch: string | null; model: string | null; dominantEffort?: string | null } & Record<string, unknown>
+  >;
+  sessionCountNonAdditive?: true;
 }
 
 interface OkfRepoUsage {
@@ -236,6 +239,59 @@ test('@S-REPT-01 executive summary: totals, filters, period, PDF @mode-a', async
 
     await openReport(page, owner, gold.repoId, 'session-timeline', { startDate: from, endDate: to, groupBy: 'tag:feature' });
     await expect(page.getByText('This tag key can carry more than one value per session').first()).toBeVisible();
+  });
+
+  // 2026-12-11 effort-level-per-call: GS-10 (a standalone fixture, in its own repository) ran at
+  // five levels (high, medium, low, turbo and not reported) inside one root model.
+  await test.step('7c. split=effort on GS-10: one Model Mix row per (root model, level), the level costs sum to the unsplit model cost, the one session fans out into every level (sessionCountNonAdditive); topSessions carry the dominant level', async () => {
+    const g10 = await uploadRepoGold(api, db, owner, ['gs-10']);
+    const E10 = g10.expected.get('gs10')!;
+    const eff = E10.effort as { dominant: string | null; levels: Record<string, { costUsd: number }> };
+    const plain = await repoGet<ExecutiveSummary>(owner, g10.repoId, '/reports/executive-summary', g10.range);
+    expect(plain.totalSessions).toBe(1);
+    expect(plain.sessionCountNonAdditive, 'no split, no flag').toBeUndefined();
+    expect(plain.modelMix).toHaveLength(1);
+    expect(plain.modelMix[0].effort, 'no split, no effort on the model rows').toBeUndefined();
+    expect(plain.topSessions[0].dominantEffort, 'the dominant level is always on a top session').toBe(eff.dominant);
+
+    const split = await repoGet<ExecutiveSummary>(owner, g10.repoId, '/reports/executive-summary', { ...g10.range, split: 'effort' });
+    expect(split.sessionCountNonAdditive).toBe(true);
+    expect(split.totalCost).toBeCloseTo(plain.totalCost, 6);
+    const model = plain.modelMix[0].model;
+    expect(split.modelMix.every((m) => m.model === model), 'the level split happens inside the root model').toBe(true);
+    expect(split.modelMix.map((m) => m.effort ?? '').sort()).toEqual(Object.keys(eff.levels).sort());
+    expect(split.modelMix.reduce((n, m) => n + m.cost, 0)).toBeCloseTo(plain.modelMix[0].cost, 6);
+    for (const m of split.modelMix) {
+      expect(m.sessionCount, `sessions at ${m.effort}`).toBe(1);
+      expect(m.cost, `cost at ${m.effort}`).toBeCloseTo(eff.levels[m.effort ?? ''].costUsd, 6);
+    }
+    expect(split.modelMix.reduce((n, m) => n + m.sessionCount, 0), 'fan-out: more than the one session').toBeGreaterThan(split.totalSessions);
+
+    const bad = await owner.api.get(`/api/v1/repositories/${g10.repoId}/reports/executive-summary`, { params: { ...g10.range, split: 'model' } });
+    expect(bad.status()).toBe(400);
+
+    // UI: the Model Mix «Split by effort» switch (URL split=effort) adds the outer level ring and
+    // the Model · level table with one row per level and the session-count footnote, on both the
+    // sessions and the cost basis; Top 5 shows the dominant level's icon; the PDF prints the table.
+    await page.goto('about:blank');
+    await openReport(page, owner, g10.repoId, 'executive-summary', { startDate: g10.day('2026-01-05'), endDate: g10.day('2026-01-18') });
+    await page.getByTestId('exec-model-mix-split-effort').click();
+    await expect(page).toHaveURL(/split=effort/);
+    const mix = page.getByTestId('model-effort-mix');
+    await expect(mix.getByTestId('model-effort-mix-model')).toHaveCount(1);
+    await expect(mix.getByTestId('model-effort-mix-level')).toHaveCount(Object.keys(eff.levels).length);
+    await expect(mix.locator('[data-testid="model-effort-mix-level"][data-effort="turbo"]').getByTestId('effort-icon')).toHaveAttribute('data-effort', 'turbo');
+    await expect(mix.locator('[data-testid="model-effort-mix-level"][data-effort=""]')).toContainText('not reported');
+    await expect(mix.getByTestId('effort-count-footnote')).toBeVisible();
+    await page.locator('section').filter({ has: page.getByTestId('model-mix-chart') }).getByRole('button', { name: 'Cost', exact: true }).click();
+    await expect(page.getByText('Share of cost by model')).toBeVisible();
+    await expect(page.getByTestId('model-effort-mix')).toBeVisible();
+    const top5 = page.locator('section', { hasText: 'Top 5 Most Expensive Sessions' });
+    await expect(top5.getByTestId('effort-icon')).toHaveAttribute('data-effort', eff.dominant ?? '');
+    const pdf = await downloadPdfText(page);
+    expect(pdf.text).toContain('Sessions and cost by model and effort level');
+    expect(pdf.text).toContain('turbo');
+    expect(pdf.text).toContain('Per-level session counts');
   });
 
   // ── Repo OKF tab: summary line and hot files (2026-11-21) ─────────────────────────────────

@@ -12,6 +12,7 @@ import { cn } from '@/lib/cn';
 import type { OtelCallRow } from '../../../../../models/repositories';
 import { formatDuration } from '../../../../lib/format';
 import { formatMicrosUsd } from '../../otel/otel-format';
+import { EffortIcon } from '../../../../components/EffortIcon';
 import type { OtelTraceNode } from './otel-trace-assembly';
 import { OTEL_SPAN_LLM_REQUEST } from './otel-trace-assembly';
 import {
@@ -158,6 +159,20 @@ function TraceWaterfallRowImpl({
           >
             {formatMicrosUsd(node.costUsdMicros)}
           </span>
+        )}
+        {/* The call's effort level (2026-12-11 effort-level-per-call); none when not reported. */}
+        {isLlm && call?.effort != null && (
+          <EffortIcon
+            effort={call.effort}
+            model={call.model}
+            tooltip={{
+              effort: call.effort,
+              model: call.model,
+              calls: 1,
+              totalCalls: null,
+              scope: 'this call',
+            }}
+          />
         )}
         {hasChildren && node.rollupCostUsdMicros > 0 && (
           <span

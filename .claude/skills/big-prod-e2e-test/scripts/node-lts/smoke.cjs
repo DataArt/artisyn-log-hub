@@ -5,7 +5,7 @@
  * Hook smoke test — the in-container half of the FR-NODE check (phase P5c, lib/node-lts.mjs), run
  * once per Node image tag and repo kind with `docker run --rm --network none node:<tag> node smoke.cjs`.
  *
- * Self-contained CommonJS, Node built-ins only, runs on Node >= 18.19 (the hook's engines floor).
+ * Self-contained CommonJS, Node built-ins only, runs on Node >= 22 (the hook's engines floor).
  * Builds a throwaway git repo, installs the given log-hub-hooks plugin dir into it the way the
  * installer lays it out, then feeds the hook scripts realistic Claude Code stdin payloads exactly
  * as hooks.json wires them (`node ${CLAUDE_PLUGIN_ROOT}/scripts/<script>.js`, cwd = repo root).

@@ -8,6 +8,7 @@ import {
 } from '@/ui/dialog';
 import { formatCost, formatDuration, formatTokens } from '@/lib/format';
 import type { AgentNode } from '../chart-data';
+import { agentNodeEffort } from './agent-node-effort';
 
 interface Props {
   node: AgentNode;
@@ -45,6 +46,7 @@ function TitleIcon({ node }: { node: AgentNode }) {
 }
 
 export function AgentTreeNodeDetailModal({ node, onClose }: Props) {
+  const effort = agentNodeEffort(node);
   return (
     <Dialog
       open
@@ -71,9 +73,26 @@ export function AgentTreeNodeDetailModal({ node, onClose }: Props) {
         </DialogHeader>
 
         <div className="space-y-2 rounded border border-border bg-muted/40 p-3">
+          {node.agentName && <Row label="Agent" value={node.agentName} mono />}
           <Row label="Agent ID" value={node.agentId} mono />
           {!node.isGroup && node.model && (
             <Row label="Model" value={node.model} mono />
+          )}
+          {effort && (
+            <>
+              {/* Several levels: one line per level with its calls. */}
+              {effort.levels.map((l, i) => (
+                <Row
+                  key={l.effort}
+                  label={i === 0 ? 'Effort' : ''}
+                  value={[l.effort, l.callsText, `(${l.defaultText})`]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  mono
+                />
+              ))}
+              <Row label="Effort source" value={effort.source} />
+            </>
           )}
           <Row label="Duration" value={formatDuration(node.totalDurationMs)} />
           {node.isWorkflow ? (
