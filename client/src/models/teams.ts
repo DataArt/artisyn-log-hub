@@ -108,6 +108,7 @@ export type TeamOtelStackBy =
   | 'skill'
   | 'mcpServer'
   | 'effort'
+  | 'model_effort'
   | 'speed';
 
 export interface OtelTeamKpis extends OtelRepoKpis {
@@ -184,4 +185,6 @@ export interface TeamOtelFactsParams {
   stackBy?: TeamOtelStackBy;
   /** IANA name; the server defaults to `UTC`. */
   tz?: string;
+  /** `split=effort`: cost-flow rows carry `effort` (2026-12-11 effort-level-per-call). */
+  splitEffort?: boolean;
 }

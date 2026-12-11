@@ -10,12 +10,17 @@ import {
 } from './metrics';
 import { ViewportPopover } from '../../../components/ViewportPopover';
 import { PROMPT_HIDDEN_LABEL } from '../../../lib/access-mode-copy';
+import {
+  analyticsGroupColorScale,
+  analyticsGroupKeys,
+  type AnalyticsGroupBy,
+} from './analytics-group-scale';
 
 interface Props {
   sessions: TimelineSession[];
   startDate: string;
   endDate: string;
-  groupBy: 'none' | 'branch' | 'user' | `attr:${string}` | `tag:${string}`;
+  groupBy: AnalyticsGroupBy;
   activeMetric: ProductivityMetricKey;
   onSessionClick?: (sessionId: string) => void;
 }
@@ -27,7 +32,7 @@ interface TooltipState {
   includedSessions: TimelineSession[];
   allSessions: TimelineSession[];
   metric: ProductivityMetricDef;
-  groupBy: 'none' | 'branch' | 'user' | `attr:${string}` | `tag:${string}`;
+  groupBy: AnalyticsGroupBy;
   bucketValue: number;
 }
 
@@ -284,14 +289,8 @@ export function ProductivityChart({
   }
   const allHours = Array.from(hourGroups.keys()).sort();
 
-  const groupKeys =
-    groupBy !== 'none'
-      ? Array.from(new Set(sessions.map((s) => s.group ?? 'unknown'))).sort()
-      : [];
-  const colorScale = d3
-    .scaleOrdinal<string>()
-    .domain(groupKeys)
-    .range(d3.schemeTableau10);
+  const groupKeys = analyticsGroupKeys(sessions, groupBy);
+  const colorScale = analyticsGroupColorScale(groupKeys, groupBy);
 
   // Compute maxY for Y scale
   let maxY = 0;

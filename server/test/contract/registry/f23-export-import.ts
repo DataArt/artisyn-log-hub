@@ -329,6 +329,8 @@ export const f23ExportImport: ContractFamily = {
           'session_stats',
           'session_call_tokens',
           'session_costs',
+          // 2026-12-11 effort-level-per-call: written in the same pass as session_costs.
+          'session_effort_costs',
           'session_tool_stats',
           'session_changed_paths',
           'session_file_stats',
@@ -380,6 +382,8 @@ export const f23ExportImport: ContractFamily = {
           'session_stats',
           'session_call_tokens',
           'session_costs',
+          // 2026-12-11 effort-level-per-call: written in the same pass as session_costs.
+          'session_effort_costs',
           'session_tool_stats',
           'session_changed_paths',
           'session_file_stats',

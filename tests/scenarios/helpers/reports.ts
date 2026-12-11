@@ -140,9 +140,11 @@ export async function openAnalytics(
     to: string;
     view?: string;
     layout?: 'horizontal';
-    groupBy?: 'branch' | 'user' | `tag:${string}`;
+    groupBy?: 'branch' | 'user' | 'effort' | `tag:${string}`;
     /** Repeatable `tag=` filters (2026-11-24 otel-session-tags). */
     tags?: string[];
+    /** Repeatable `aeff=` effort filter; '' = not reported (2026-12-11 effort-level-per-call). */
+    efforts?: string[];
   },
 ): Promise<void> {
   await skipNewUserNudge(page.context());
@@ -152,6 +154,7 @@ export async function openAnalytics(
   if (state.layout) q.set('al', state.layout);
   if (state.groupBy) q.set('ag', state.groupBy);
   for (const t of state.tags ?? []) q.append('tag', t);
+  for (const e of state.efforts ?? []) q.append('aeff', e);
   await page.goto(`/#/repos/${repoId}?${q.toString()}`);
 }
 

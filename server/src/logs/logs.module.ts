@@ -44,6 +44,7 @@ import { ModelPricingController } from './model-pricing.controller';
 import { OkfFactsController } from './okf/okf-facts.controller';
 import { OkfFactsService } from './okf/okf-facts.service';
 import { OkfUsageService } from './okf/okf-usage.service';
+import { SessionEffortService } from './session-effort.service';
 import { OtelFactsController } from './otel/otel-facts.controller';
 import { OtelFactsReader } from './otel/otel-facts.reader';
 import { OtelLiveController } from './otel/otel-live.controller';
@@ -78,6 +79,7 @@ import { LogStreamLimiter } from './streaming/log-stream-limiter';
 import { ShellFiguresBackfillService } from './okf/shell-figures-backfill.service';
 import { UploadQueueSchedulerService } from './upload-queue-scheduler.service';
 import { UploadQueueService } from './upload-queue.service';
+import { RepositoryRemovalService } from './repository-removal.service';
 import { WorkflowsBackfillService } from './workflows-backfill.service';
 
 @Module({
@@ -127,6 +129,7 @@ import { WorkflowsBackfillService } from './workflows-backfill.service';
   providers: [
     LogsService,
     RepositoriesService,
+    RepositoryRemovalService,
     RepoBackfillService,
     HookStateService,
     UploadQueueService,
@@ -161,6 +164,8 @@ import { WorkflowsBackfillService } from './workflows-backfill.service';
     // the API-key facts route (OkfFactsService).
     OkfUsageService,
     OkfFactsService,
+    // Per-(model, effort level) split of a session tree (the session Info tab).
+    SessionEffortService,
     // Tools/MCP monitoring (DD-24): registered here rather than in a module of its own, which
     // would cycle with this module's RepositoriesService.
     ToolMonitorConfigService,
@@ -207,7 +212,12 @@ import { WorkflowsBackfillService } from './workflows-backfill.service';
     BudgetNoticesService,
     BudgetThresholdScheduler,
   ],
-  exports: [RepositoriesService, HookStateService, UploadQueueService],
+  exports: [
+    RepositoriesService,
+    RepositoryRemovalService,
+    HookStateService,
+    UploadQueueService,
+  ],
 })
 export class LogsModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {

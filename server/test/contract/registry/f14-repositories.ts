@@ -773,5 +773,171 @@ export const f14Repositories: ContractFamily = {
       query: { teamId: '@T1.id' },
       expect: { status: 404 },
     },
+    {
+      // The member removes their own row of R1's URL. The owner and the author still have the
+      // URL, so only the member's share goes: R1member, its log links, the member's sessions
+      // s06 and s10 with their logs. R1, R1author and the team links stay.
+      id: 'F14-remove-own-shared',
+      route: 'DELETE /api/v1/repositories/:repoId',
+      actor: 'member',
+      params: { repoId: '@R1member.id' },
+      expect: { status: 200, bodyMatches: { removed: 'own-data' } },
+      write: {
+        watch: [
+          'repositories',
+          'log_repositories',
+          'logs',
+          'sessions',
+          'otel_calls',
+          'otel_cost_buckets',
+          'otel_session_state',
+          'secret_findings',
+          'secret_scan_state',
+          'session_costs',
+          'session_effort_costs',
+          'session_request_ids',
+          'session_stats',
+          'session_tags',
+          'session_tool_usage',
+        ],
+        delta: {
+          deleted: [
+            { table: 'repositories', where: 'id = @R1member.id' },
+            {
+              table: 'log_repositories',
+              where: 'repo_id = @R1member.id',
+              count: 'all',
+            },
+            {
+              table: 'logs',
+              where: 'session_id IN (@s06.id, @s10.id)',
+              count: 'all',
+            },
+            { table: 'sessions', where: 'id IN (@s06.id, @s10.id)', count: 2 },
+            {
+              table: 'otel_calls',
+              where: 'session_id IN (@s06.id, @s10.id)',
+              count: 'all',
+            },
+            {
+              table: 'otel_cost_buckets',
+              where: 'session_id IN (@s06.id, @s10.id)',
+              count: 'all',
+            },
+            {
+              table: 'otel_session_state',
+              where: 'session_id IN (@s06.id, @s10.id)',
+              count: 'all',
+            },
+            {
+              table: 'secret_findings',
+              where: 'session_id IN (@s06.id, @s10.id)',
+              count: 'all',
+            },
+            {
+              table: 'secret_scan_state',
+              where: 'session_id IN (@s06.id, @s10.id)',
+              count: 'all',
+            },
+            {
+              table: 'session_costs',
+              where: 'session_id IN (@s06.id, @s10.id)',
+              count: 'all',
+            },
+            {
+              table: 'session_effort_costs',
+              where: 'session_id IN (@s06.id, @s10.id)',
+              count: 'all',
+            },
+            {
+              table: 'session_request_ids',
+              where: 'session_id IN (@s06.id, @s10.id)',
+              count: 'all',
+            },
+            {
+              table: 'session_stats',
+              where: 'session_id IN (@s06.id, @s10.id)',
+              count: 'all',
+            },
+            {
+              table: 'session_tags',
+              where: 'session_id IN (@s06.id, @s10.id)',
+              count: 'all',
+            },
+            {
+              table: 'session_tool_usage',
+              where: 'session_id IN (@s06.id, @s10.id)',
+              count: 'all',
+            },
+          ],
+        },
+      },
+    },
+    {
+      // The outsider is R3's URL's only owner: the whole repository goes, as the admin Remove.
+      id: 'F14-remove-own-exclusive',
+      route: 'DELETE /api/v1/repositories/:repoId',
+      actor: 'outsider',
+      params: { repoId: '@R3.id' },
+      expect: { status: 200, bodyMatches: { removed: 'repository' } },
+      write: {
+        watch: [
+          'repositories',
+          'log_repositories',
+          'logs',
+          'sessions',
+          'session_costs',
+          'session_effort_costs',
+          'session_request_ids',
+          'session_stats',
+          'session_tool_usage',
+        ],
+        delta: {
+          deleted: [
+            { table: 'repositories', where: 'id = @R3.id' },
+            {
+              table: 'log_repositories',
+              where: 'repo_id = @R3.id',
+              count: 'all',
+            },
+            { table: 'logs', where: 'session_id = @s08.id', count: 'all' },
+            { table: 'sessions', where: 'id = @s08.id' },
+            {
+              table: 'session_costs',
+              where: 'session_id IN (@s08.id)',
+              count: 'all',
+            },
+            {
+              table: 'session_effort_costs',
+              where: 'session_id IN (@s08.id)',
+              count: 'all',
+            },
+            {
+              table: 'session_request_ids',
+              where: 'session_id IN (@s08.id)',
+              count: 'all',
+            },
+            {
+              table: 'session_stats',
+              where: 'session_id IN (@s08.id)',
+              count: 'all',
+            },
+            {
+              table: 'session_tool_usage',
+              where: 'session_id IN (@s08.id)',
+              count: 'all',
+            },
+          ],
+        },
+      },
+    },
+    {
+      // Somebody else's repository — the same 404 as an unknown id; nothing changes.
+      id: 'F14-remove-foreign',
+      route: 'DELETE /api/v1/repositories/:repoId',
+      actor: 'member',
+      params: { repoId: '@R1.id' },
+      expect: { status: 404 },
+    },
   ],
 };

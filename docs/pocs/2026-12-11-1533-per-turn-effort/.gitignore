@@ -1,0 +1,8 @@
+# dependencies
+node_modules/
+# runtime garbage
+*.log
+.cache/
+.env
+# scan output (contains local paths / session ids)
+out/

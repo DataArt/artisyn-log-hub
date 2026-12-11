@@ -42,6 +42,8 @@ const SESSION_TABLES = [
   'session_tags',
   'session_stats',
   'session_costs',
+  // 2026-12-11 effort-level-per-call: the per-level split goes with session_costs.
+  'session_effort_costs',
   'session_file_stats',
   ...SURVIVOR_TABLES,
   // DD-28: keyed by the `session_id` string (no foreign key), purged with the survivors.
@@ -100,6 +102,11 @@ function deleteSession(
         { table: 'session_tags', where: `session_id = ${pk}`, count: 'all' },
         { table: 'session_stats', where: `session_id = ${pk}`, count: 'all' },
         { table: 'session_costs', where: `session_id = ${pk}`, count: 'all' },
+        {
+          table: 'session_effort_costs',
+          where: `session_id = ${pk}`,
+          count: 'all',
+        },
         {
           table: 'session_file_stats',
           where: `session_id = ${pk}`,

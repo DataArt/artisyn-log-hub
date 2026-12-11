@@ -44,7 +44,7 @@ This article keeps only what the DDL does not say: how tables relate in behaviou
                           sessions (session_id U; parent_session_id = string, no FK; deleted = soft delete)
                              │ CASCADE (session_id FK) to every per-session child:
                              ▼
-   session_stats, session_costs, session_call_tokens, session_request_ids, session_tool_stats,
+   session_stats, session_costs, session_effort_costs, session_call_tokens, session_request_ids, session_tool_stats,
    session_harness_usage, session_changed_paths, session_file_stats*, session_cause_stats*,
    session_okf_access, session_okf_event, session_okf_pointer, session_tool_usage,
    session_attribution, session_attribution_runs, session_tags (root only),
@@ -107,7 +107,7 @@ table stores the integer `sessions.id`.
 
 **Soft delete** (`deleted = true`, by the owner): `SessionsService.purgeSessionChildData` deletes
 the OTEL facts (state row first, so a running writer finishes), `session_stats`,
-`session_call_tokens`, `session_costs`, `user_favorite_sessions`, `session_file_stats`,
+`session_call_tokens`, `session_costs`, `session_effort_costs`, `user_favorite_sessions`, `session_file_stats`,
 `session_okf_access`, `session_okf_event`, `session_okf_pointer`, `session_tool_usage`, `session_tags`,
 `secret_scan_state` (before `secret_findings`, so a running scan finds no row), `secret_findings`
 (explicitly — the kept `sessions` row means the FK cascade never fires), `logs` (cascading `log_repositories`),
@@ -377,6 +377,9 @@ Written (upsert, `requested_at = now()`) by `LogsService` on `artisyn` ingest an
   `recomputeSessionCosts`. A pricing write marks affected rows `stale`; the
   `SessionCostRecomputeService` sweeper recomputes them. A session with no row counts as
   unpriced.
+- `session_effort_costs` is the per-(session, model, effort level) split of `session_costs`,
+  written only by `recomputeSessionCosts` in the same pass, so its rows sum to the stored cost.
+  A session with no rows reads as one not-reported bucket priced at `session_costs.cost`.
 - Details: [llm-call-math.md](llm-call-math.md) §2.
 
 ### session_cause_stats

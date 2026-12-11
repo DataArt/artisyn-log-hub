@@ -92,7 +92,10 @@ and **Reports**). Every member of a team can open it.
 - **Cost slices** — pick a column: **Model**, **User**, **Repository**, **Branch**,
   **Sub-agent**, **Skill** or **MCP server**. Every slice adds up to the period's spend: what a
   column cannot attribute is in a grey **Not reported** row. The sub-agent slice has a **Main
-  agent** row; skill and MCP server use Claude Code's per-call OTEL cost.
+  agent** row; skill and MCP server use Claude Code's per-call OTEL cost. On the **Model** slice,
+  **Split by effort** splits each model row by
+  [effort level](cost-and-context.md#effort-level); the costs still add up to the spend, but a
+  session that ran at several levels is counted in each of them.
 - **Costly sessions** — trees far above the period's average, marked **2σ** (amber) or **3σ**
   (red), with the mean and σ in the caption.
 

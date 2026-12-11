@@ -28,6 +28,7 @@ import {
 import { formatTokens } from '@/lib/format';
 import { formatTime } from '@/lib/format';
 import { NO_VALUE } from '@/lib/usage-analytics-format';
+import { EffortIcon } from '@/components/EffortIcon';
 import type { SessionUsage } from './session-usage-derive';
 
 export function SessionIterationsDrilldown({ usage }: { usage: SessionUsage }) {
@@ -58,6 +59,7 @@ export function SessionIterationsDrilldown({ usage }: { usage: SessionUsage }) {
                 <TableHead>Time</TableHead>
                 <TableHead>Model</TableHead>
                 <TableHead>Tier</TableHead>
+                <TableHead>Effort</TableHead>
                 <TableHead className="text-right">Iterations</TableHead>
                 <TableHead className="text-right">Input</TableHead>
                 <TableHead className="text-right">Output</TableHead>
@@ -88,6 +90,21 @@ export function SessionIterationsDrilldown({ usage }: { usage: SessionUsage }) {
                   </TableCell>
                   <TableCell className="font-mono text-xs">
                     {detail.serviceTier}
+                  </TableCell>
+                  <TableCell data-testid="iteration-effort">
+                    {detail.effort !== null ? (
+                      <EffortIcon
+                        effort={detail.effort}
+                        model={detail.model}
+                        tooltip={{
+                          effort: detail.effort,
+                          model: detail.model,
+                          calls: 1,
+                          totalCalls: null,
+                          scope: 'this call',
+                        }}
+                      />
+                    ) : null}
                   </TableCell>
                   <TableCell className="text-right font-mono">
                     {detail.iterationCount}

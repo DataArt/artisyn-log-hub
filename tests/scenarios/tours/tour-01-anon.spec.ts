@@ -63,8 +63,29 @@ test('@TOUR-01 anon: auth pages and guards @mode-a @mode-b @mode-c', async ({ st
         go: async () => {
           await skipNewUserNudge(page);
           await owner.signIn(page);
+          // Hold one request of the signed-in page until the logout is done, so it reaches the
+          // server with the dropped session and answers 401 after «Edit email». That 401 must
+          // not re-identify: a cookie-less GET /auth/me in mode A is logged in as user #1, which
+          // put another user's Home in front of the identify form (red nightly on slow arm64).
+          let release = (): void => undefined;
+          const held = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          await page.route('**/api/v1/invitations', async (route) => {
+            await held;
+            await route.continue();
+          });
+          const heldSent = page.waitForRequest('**/api/v1/invitations');
           await page.goto('/#/main');
+          await expect(page.getByRole('button', { name: 'Edit email' })).toBeVisible();
+          await heldSent;
+          const loggedOut = page.waitForResponse('**/api/v1/auth/logout');
           await page.getByRole('button', { name: 'Edit email' }).click();
+          await loggedOut;
+          const stale = page.waitForResponse('**/api/v1/invitations');
+          release();
+          expect((await stale).status(), 'the held request answers 401 after the logout').toBe(401);
+          await page.unroute('**/api/v1/invitations');
           await expect(page).toHaveURL(/#\/login$/);
         },
       });

@@ -16,6 +16,7 @@
 import type { OtelFlowRow } from '../../../../models/repositories';
 import { microsToUsd } from './otel-format';
 import { OTEL_SERIES_PALETTE } from './otel-chart-data';
+import { modelEffortKey } from '../../../lib/effort-split';
 
 export type OtelFlowColumn =
   | 'model'
@@ -47,7 +48,10 @@ export function otelFlowValue(row: OtelFlowRow, col: OtelFlowColumn): string {
   if (row.other) return OTHER;
   switch (col) {
     case 'model':
-      return row.model ?? UNKNOWN;
+      // `split=effort` rows carry `effort` (2026-12-11): one node per (model, level).
+      return row.effort !== undefined
+        ? modelEffortKey(row.model ?? UNKNOWN, row.effort)
+        : (row.model ?? UNKNOWN);
     case 'user':
       return row.userEmail ?? UNKNOWN;
     case 'branch':

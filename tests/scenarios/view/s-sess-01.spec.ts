@@ -256,4 +256,89 @@ test('@S-SESS-01 plain session: Summary, Info and Statistics show the same numbe
     await expect(card).toContainText('No data in this session');
     await expect(page.getByTestId('summary-card-change-surface-headline')).toHaveCount(0);
   });
+
+  // 2026-12-11 effort-level-per-call (FR-3 / FR-7 / FR-9): GS-10 in a repository of its own
+  // (standalone fixture). Lead Opus 5.5 at high (above the medium default), medium, not reported
+  // and the unknown `turbo`; Haiku sub-agent A at low (set by parent), workflow agent W at medium.
+  await test.step('14. GS-10 Info: per-level table (lead / sub-agents) and model × effort table sum to the Calculated total; the above-default hint names the measured numbers and the fixes; Summary shows the per-model level mix; the header cost tooltip lists cost per level', async () => {
+    const g10 = await uploadGoldenRepo(api, db, owner, ['gs-10']);
+    const E10 = loadExpected('gs-10').roots[0];
+    const eff = E10.effort as {
+      levels: Record<string, { calls: number; output: number; costUsd: number }>;
+      aboveDefault: { outputTokens: number; costUsd: number; outputShare: number };
+    };
+    const nodeLevels = (key: string) =>
+      (E10.nodes.find((n) => n.key === key) as unknown as {
+        effort: { levels: Record<string, { calls: number; output: number; costUsd: number }> };
+      }).effort.levels;
+    await openSession(page, owner, g10.repoId, g10.rootId('gs-10'), { tab: 'info' });
+
+    // Summary-less checks first: the Info tables.
+    const levels = page.getByTestId('info-effort-levels');
+    await expect(levels).toBeVisible();
+    const levelRow = (stream: string, effort: string) =>
+      levels.locator(`[data-testid="info-effort-level-row"][data-stream="${stream}"][data-effort="${effort}"]`);
+    // Lead rows = the root node's levels; sub-agent rows = A + W.
+    for (const [effort, want] of Object.entries(nodeLevels('root'))) {
+      const cells = levelRow('lead', effort).locator('td');
+      await expect(cells.nth(2), `lead ${effort || 'not reported'} calls`).toHaveText(int(want.calls));
+      await expect(cells.nth(3), `lead ${effort || 'not reported'} output`).toHaveText(int(want.output));
+      await expect(cells.nth(4), `lead ${effort || 'not reported'} cost`).toHaveText(usd4(want.costUsd));
+    }
+    await expect(levelRow('subagents', 'low').locator('td').nth(4)).toHaveText(usd4(nodeLevels('a').low.costUsd));
+    await expect(levelRow('subagents', 'medium').locator('td').nth(4)).toHaveText(usd4(nodeLevels('w').medium.costUsd));
+    await expect(levels.locator('[data-testid="info-effort-level-row"][data-stream="other"]'), 'no utility calls in GS-10').toHaveCount(0);
+    await expect(levelRow('lead', 'high'), 'high is above the Opus 5.5 default').toContainText('▲');
+    // Total = the session total shown today (Tokens & Cost "Calculated total").
+    const total = page.getByTestId('info-effort-total');
+    await expect(total).toHaveAttribute('data-matches', 'true');
+    await expect(page.getByTestId('info-effort-total-cost')).toHaveText(usd4(E10.costUsd!));
+    await expect(infoTableValue(page, 'Calculated total')).toHaveText(usd4(E10.costUsd!));
+
+    // "By level only" merges lead and sub-agents: medium = lead medium + W.
+    await page.getByTestId('info-effort-view-toggle').getByRole('button', { name: 'By level only' }).click();
+    for (const [effort, want] of Object.entries(eff.levels)) {
+      const cells = levels.locator(`[data-testid="info-effort-level-row"][data-stream="all"][data-effort="${effort}"] td`);
+      await expect(cells.nth(1), `${effort || 'not reported'} calls`).toHaveText(int(want.calls));
+      await expect(cells.nth(3), `${effort || 'not reported'} cost`).toHaveText(usd4(want.costUsd));
+    }
+
+    // Model × effort: Opus split into its four levels, Haiku into low + medium.
+    const models = page.getByTestId('info-effort-models');
+    await expect(models.locator('[data-testid="info-effort-model-row"][data-model="claude-opus-5-5"]')).toContainText('default medium');
+    await expect(models.locator('[data-testid="info-effort-model-level-row"][data-model="claude-opus-5-5"]')).toHaveCount(4);
+    await expect(models.locator('[data-testid="info-effort-model-level-row"][data-model="claude-haiku-5-5"]')).toHaveCount(2);
+    await expect(
+      models.locator('[data-testid="info-effort-model-level-row"][data-model="claude-opus-5-5"][data-effort="high"] td').nth(3),
+    ).toHaveText(usd4(eff.levels.high.costUsd));
+
+    // FR-7 hint: measured numbers, the default and the three fixes.
+    const hint = page.getByTestId('info-effort-hint');
+    await expect(hint).toBeVisible();
+    await expect(page.getByTestId('info-effort-hint-numbers')).toContainText(
+      `${(eff.aboveDefault.outputShare * 100).toFixed(0)}% of this session's output tokens (${int(eff.aboveDefault.outputTokens)} of ${int(E10.tokens.tree.output)})`,
+    );
+    await expect(page.getByTestId('info-effort-hint-numbers')).toContainText(`${usd4(eff.aboveDefault.costUsd)} of ${usd4(E10.costUsd!)}`);
+    for (const text of ['/effort medium', 'effortLevel', 'Agent(effort: "medium")']) await expect(hint).toContainText(text);
+
+    // Header cost tooltip: one row per level.
+    await page.getByTestId('session-header-cost').hover();
+    await expect(page.getByTestId('cost-tooltip-effort-row')).toHaveCount(Object.keys(eff.levels).length);
+    await expect(page.locator('[data-testid="cost-tooltip-effort-row"][data-effort="high"] td').last()).toHaveText(usd4(eff.levels.high.costUsd));
+
+    // Summary "Cache & models": the Opus level mix (high dominant with the dot, others faded).
+    await openSession(page, owner, g10.repoId, g10.rootId('gs-10'));
+    const mix = page.locator('[data-testid="summary-model-effort"][data-model="claude-opus-5-5"]');
+    await expect(mix.getByTestId('effort-icon').first()).toHaveAttribute('data-effort', 'high');
+    await expect(mix).toContainText(`high ${nodeLevels('root').high.calls}`);
+
+    // GS-01 (no effort fields): no hint, only a not-reported level, equal to the whole cost.
+    await openSession(page, owner, repo.repoId, sid, { tab: 'info' });
+    await expect(page.getByTestId('info-effort-total')).toHaveAttribute('data-matches', 'true');
+    await expect(page.getByTestId('info-effort-total-cost')).toHaveText(usd4(E.costUsd!));
+    await page.getByTestId('info-effort-view-toggle').getByRole('button', { name: 'By level only' }).click();
+    await expect(page.getByTestId('info-effort-level-row')).toHaveCount(1);
+    await expect(page.getByTestId('info-effort-level-row')).toHaveAttribute('data-effort', '');
+    await expect(page.getByTestId('info-effort-hint')).toHaveCount(0);
+  });
 });

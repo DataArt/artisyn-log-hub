@@ -86,16 +86,27 @@ export type OtelCallsFilter = 'all' | 'hidden' | 'transcript';
  */
 export type OtelAttributionStackBy = 'skill' | 'mcpServer' | 'effort' | 'speed';
 
+/**
+ * Model × effort level stack (2026-12-11 effort-level-per-call): series key
+ * `"<model> · <effort | not reported>"`, from `otel_cost_buckets.model` / `.effort`.
+ */
+export type OtelModelEffortStackBy = 'model_effort';
+
+/** Opt-in effort split of the cost-flow rows (2026-12-11 effort-level-per-call). */
+export type OtelSplit = 'effort';
+
 export type RepoOtelStackBy =
   | 'structure'
   | 'querySource'
   | 'model'
   | 'ccVersion'
+  | OtelModelEffortStackBy
   | OtelAttributionStackBy;
 export type SessionOtelStackBy =
   | 'structure'
   | 'querySource'
   | 'model'
+  | OtelModelEffortStackBy
   | OtelAttributionStackBy;
 export type TeamOtelStackBy =
   | 'person'
@@ -103,6 +114,7 @@ export type TeamOtelStackBy =
   | 'structure'
   | 'model'
   | 'querySource'
+  | OtelModelEffortStackBy
   | OtelAttributionStackBy;
 
 /**
@@ -175,6 +187,8 @@ export interface RepoOtelFactsQuery {
   tz: string;
   /** Present in a team context (DD-6). */
   teamId: number | null;
+  /** `split=effort`: cost-flow rows carry `effort`; null = unsplit (the default). */
+  split: OtelSplit | null;
 }
 
 /** `GET /api/v1/repositories/:repoId/sessions/:sessionId/otel`. */
@@ -243,6 +257,11 @@ export interface OtelFlowRow {
   userEmail: string | null;
   branch: string | null;
   repository: string | null;
+  /**
+   * Effort level of the row's calls, null = not reported. Present only with `split=effort`
+   * (2026-12-11 effort-level-per-call); the folded `other` row has null.
+   */
+  effort?: string | null;
   /** The folded remainder beyond `OTEL_FLOWS_LIMIT`; its model / user / branch are null. */
   other: boolean;
   costUsdMicros: string;
@@ -333,6 +352,8 @@ export interface OtelCallRow {
   cacheWriteTokens: number;
   agentId: string | null;
   promptId: string | null;
+  /** `otel_calls.effort`, null = not reported (2026-12-11 effort-level-per-call). */
+  effort: string | null;
   changeKind: OtelChangeKind;
 }
 

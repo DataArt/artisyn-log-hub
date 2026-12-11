@@ -5,7 +5,7 @@
 Before using Artisyn Log Hub, make sure you have:
 
 - **Node.js** — a current LTS line (22, 24 or 26), patched to at least 22.24.0 / 24.24.0 / 26.15.0.
-  The hook still starts on Node.js 18.19+, but 18 and 20 are end-of-life and get no security fixes.
+  Node.js 22 is the minimum: the hook installer refuses to install or upgrade on an older Node.js.
 - A running instance of Artisyn Log Hub — see [Install the server](install-server.md)
 - Claude Code CLI installed and configured
 

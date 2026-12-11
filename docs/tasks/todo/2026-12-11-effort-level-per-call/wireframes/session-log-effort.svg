@@ -1,0 +1,188 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="860" viewBox="0 0 1120 860" font-family="Inter, Segoe UI, Arial, sans-serif">
+  <rect width="1120" height="860" fill="#ffffff"/>
+  <defs>
+    <!-- effort icon: 5 bars, filled count = level (low 1 … max 5), fill colour = level colour -->
+    <g id="bars-empty" fill="#e5e7eb"><rect x="0" y="8" width="3" height="4"/><rect x="4" y="6" width="3" height="6"/><rect x="8" y="4" width="3" height="8"/><rect x="12" y="2" width="3" height="10"/><rect x="16" y="0" width="3" height="12"/></g>
+    <g id="eff-low"><use href="#bars-empty"/><rect x="0" y="8" width="3" height="4" fill="#475569"/></g>
+    <g id="eff-medium"><use href="#bars-empty"/><g fill="#1d4ed8"><rect x="0" y="8" width="3" height="4"/><rect x="4" y="6" width="3" height="6"/></g></g>
+    <g id="eff-high"><use href="#bars-empty"/><g fill="#d97706"><rect x="0" y="8" width="3" height="4"/><rect x="4" y="6" width="3" height="6"/><rect x="8" y="4" width="3" height="8"/></g></g>
+    <g id="eff-xhigh"><use href="#bars-empty"/><g fill="#ea580c"><rect x="0" y="8" width="3" height="4"/><rect x="4" y="6" width="3" height="6"/><rect x="8" y="4" width="3" height="8"/><rect x="12" y="2" width="3" height="10"/></g></g>
+    <g id="eff-max"><use href="#bars-empty"/><g fill="#dc2626"><rect x="0" y="8" width="3" height="4"/><rect x="4" y="6" width="3" height="6"/><rect x="8" y="4" width="3" height="8"/><rect x="12" y="2" width="3" height="10"/><rect x="16" y="0" width="3" height="12"/></g></g>
+    <g id="eff-unknown"><g fill="none" stroke="#6b7280" stroke-width="0.8"><rect x="0.4" y="8.4" width="2.2" height="3.2"/><rect x="4.4" y="6.4" width="2.2" height="5.2"/><rect x="8.4" y="4.4" width="2.2" height="7.2"/><rect x="12.4" y="2.4" width="2.2" height="9.2"/><rect x="16.4" y="0.4" width="2.2" height="11.2"/></g><text x="9.5" y="10" font-size="9" font-weight="700" fill="#374151" text-anchor="middle">?</text></g>
+    <!-- above model default: small amber dot top-right of the icon -->
+    <circle id="above" r="2.6" fill="#f59e0b" stroke="#ffffff" stroke-width="1"/>
+  </defs>
+  <text x="20" y="28" font-size="16" font-weight="700" fill="#111827">Session list, session header and Logs tab: effort level per turn and per sub-agent (FR-2, FR-4, FR-9 session list)</text>
+  <text x="20" y="48" font-size="12" fill="#6b7280">Same components as today (session card, session header strip, PromptTurnHeader, AgentActivationItem).</text>
+  <text x="20" y="64" font-size="12" fill="#6b7280">Logs tab: icon only, no text (the log is already dense) — a 5-bar level icon per turn / sub-agent; level, default, source and fix live in the hover tooltip.</text>
+
+  <!-- ===== SESSION LIST (left) ===== -->
+  <text x="20" y="84" font-size="13" font-weight="700" fill="#111827">Session list (Sessions tab, left pane)</text>
+  <rect x="20" y="94" width="300" height="300" fill="#ffffff" stroke="#e5e7eb"/>
+  <!-- card 1 selected -->
+  <rect x="20" y="94" width="300" height="96" fill="#f3f4f6"/>
+  <rect x="20" y="94" width="3" height="96" fill="#2563eb"/>
+  <text x="34" y="118" font-family="Consolas, monospace" font-size="13" font-weight="700" fill="#111827">2026-11-21 12:47:03</text>
+  <text x="196" y="118" font-family="Consolas, monospace" font-size="13" fill="#ea580c">| <tspan font-weight="700">$6.00</tspan></text>
+  <text x="34" y="140" font-size="13" fill="#6b7280">Refactor the billing module and add…</text>
+  <rect x="34" y="152" width="52" height="20" rx="4" fill="#d1fae5"/>
+  <text x="60" y="166" font-family="Consolas, monospace" font-size="11" fill="#047857" text-anchor="middle">master</text>
+  <use href="#eff-high" x="96" y="156"/>
+  <use href="#above" x="117" y="155"/>
+  <g opacity="0.45"><use href="#eff-medium" x="128" y="156"/><use href="#eff-low" x="152" y="156"/></g>
+  <!-- card 2 -->
+  <line x1="20" y1="190" x2="320" y2="190" stroke="#e5e7eb"/>
+  <text x="34" y="214" font-family="Consolas, monospace" font-size="13" font-weight="700" fill="#111827">2026-11-21 12:44:34</text>
+  <text x="196" y="214" font-family="Consolas, monospace" font-size="13" fill="#ea580c">| <tspan font-weight="700">$0.14</tspan></text>
+  <text x="34" y="236" font-size="13" fill="#6b7280">Read kb-broken/index.md and kb-v03…</text>
+  <rect x="34" y="248" width="52" height="20" rx="4" fill="#d1fae5"/>
+  <text x="60" y="262" font-family="Consolas, monospace" font-size="11" fill="#047857" text-anchor="middle">master</text>
+  <use href="#eff-medium" x="96" y="252"/>
+  <!-- card 3 old -->
+  <line x1="20" y1="286" x2="320" y2="286" stroke="#e5e7eb"/>
+  <text x="34" y="310" font-family="Consolas, monospace" font-size="13" font-weight="700" fill="#111827">2026-11-02 09:13:48</text>
+  <text x="196" y="310" font-family="Consolas, monospace" font-size="13" fill="#2563eb">| <tspan font-weight="700">$0.07</tspan></text>
+  <text x="34" y="332" font-size="13" fill="#6b7280">Read these files one by one with…</text>
+  <rect x="34" y="344" width="52" height="20" rx="4" fill="#d1fae5"/>
+  <text x="60" y="358" font-family="Consolas, monospace" font-size="11" fill="#047857" text-anchor="middle">master</text>
+  <text x="34" y="384" font-size="11" fill="#9ca3af">Icon = dominant level; faded icons = other levels; none = not reported</text>
+
+  <!-- ===== SESSION HEADER + LOGS (right) ===== -->
+  <text x="340" y="84" font-size="13" font-weight="700" fill="#111827">Session header strip + Logs tab</text>
+  <rect x="340" y="94" width="760" height="86" fill="#ffffff" stroke="#e5e7eb"/>
+  <g font-size="10" fill="#6b7280" letter-spacing="0.5">
+    <text x="356" y="114">START</text>
+    <text x="500" y="114">USER</text>
+    <text x="640" y="114">MODEL</text>
+    <text x="960" y="114">PROMPTS</text>
+    <text x="356" y="152">TOKENS IN/OUT/CACHE</text>
+    <text x="560" y="152">COST</text>
+  </g>
+  <g font-family="Consolas, monospace" font-size="12" fill="#111827">
+    <text x="356" y="132">2026-11-21 12:46:58</text>
+    <text x="500" y="132">dev@example.test</text>
+    <text x="640" y="132">claude-opus-5-5</text>
+    <text x="960" y="132">2</text>
+    <text x="356" y="170">412 / 98,600 / 2.1M / 180K</text>
+    <text x="560" y="170" font-weight="700">$6.00</text>
+  </g>
+  <use href="#eff-high" x="760" y="122"/>
+  <use href="#above" x="781" y="121"/>
+  <g opacity="0.45"><use href="#eff-medium" x="792" y="122"/><use href="#eff-low" x="816" y="122"/></g>
+
+  <!-- tab bar -->
+  <rect x="340" y="180" width="760" height="36" fill="#ffffff" stroke="#e5e7eb"/>
+  <g font-size="13" fill="#6b7280">
+    <text x="360" y="203">Summary</text>
+    <text x="432" y="203">Statistics</text>
+    <text x="514" y="203">Call Tree</text>
+    <text x="590" y="203">More ⌄</text>
+    <text x="660" y="203" fill="#111827" font-weight="700">Logs</text>
+  </g>
+  <rect x="652" y="213" width="48" height="2" fill="#111827"/>
+
+  <!-- turn 1 -->
+  <rect x="340" y="216" width="760" height="370" fill="#ffffff" stroke="#e5e7eb"/>
+  <text x="356" y="244" font-size="14" fill="#38bdf8">✦</text>
+  <text x="374" y="244" font-size="13" fill="#6b7280">2026-11-21 12:46:58</text>
+  <text x="510" y="244" font-size="13" fill="#6b7280">◷ 0:07:41</text>
+  <use href="#eff-high" x="592" y="233"/>
+  <use href="#above" x="613" y="232"/>  <text x="356" y="272" font-size="14" fill="#6b7280">›</text>
+  <text x="372" y="272" font-size="14" fill="#111827">Refactor the billing module and add tests for the invoice rounding</text>
+  <g font-family="Consolas, monospace" font-size="12">
+    <text x="372" y="298" fill="#2563eb">In <tspan fill="#111827" font-weight="700">212</tspan></text>
+    <text x="430" y="298" fill="#dc2626">Out <tspan fill="#111827" font-weight="700">61,200</tspan></text>
+    <text x="540" y="298" fill="#2563eb">cache_r <tspan fill="#111827" font-weight="700">1.4M</tspan></text>
+    <text x="650" y="298" fill="#4f46e5">cache_w <tspan fill="#111827" font-weight="700">120K</tspan></text>
+    <text x="770" y="298" fill="#ea580c">Cost <tspan fill="#111827" font-weight="700">$3.84</tspan></text>
+  </g>
+
+  <!-- sub-agents -->
+  <text x="372" y="328" font-size="11" font-weight="700" fill="#6b7280" letter-spacing="0.5">SUB-AGENTS</text>
+  <line x1="378" y1="338" x2="378" y2="512" stroke="#e5e7eb" stroke-width="2"/>
+  <!-- sa 1 -->
+  <text x="390" y="356" font-size="11" fill="#6b7280">›</text>
+  <text x="402" y="356" font-size="12" font-weight="600" fill="#111827">Explore billing code</text>
+  <text x="540" y="356" font-family="Consolas, monospace" font-size="12" fill="#6b7280">0:00:42 · 18.2K tok</text>
+  <use href="#eff-low" x="694" y="345"/>
+  <text x="718" y="356" font-size="11" fill="#6d28d9">⇣</text>
+  <!-- sa 2 -->
+  <text x="390" y="384" font-size="11" fill="#6b7280">›</text>
+  <text x="402" y="384" font-size="12" font-weight="600" fill="#111827">Review the diff</text>
+  <text x="540" y="384" font-family="Consolas, monospace" font-size="12" fill="#6b7280">0:01:10 · 31.0K tok</text>
+  <use href="#eff-high" x="694" y="373"/>
+  <use href="#above" x="715" y="372"/>
+  <!-- sa 3 relative -->
+  <text x="390" y="412" font-size="11" fill="#6b7280">›</text>
+  <text x="402" y="412" font-size="12" font-weight="600" fill="#111827">Draft release notes</text>
+  <text x="540" y="412" font-family="Consolas, monospace" font-size="12" fill="#6b7280">0:00:20 · 6.4K tok</text>
+  <use href="#eff-medium" x="694" y="401"/>
+  <text x="718" y="412" font-size="11" fill="#6d28d9">⇣</text>
+  <!-- sa 4 unknown spawner -->
+  <text x="390" y="440" font-size="11" fill="#6b7280">›</text>
+  <text x="402" y="440" font-size="12" font-weight="600" fill="#111827">agent-a91f3c (workflow)</text>
+  <text x="560" y="440" font-family="Consolas, monospace" font-size="12" fill="#6b7280">0:02:03 · 9.9K tok</text>
+  <use href="#eff-xhigh" x="694" y="429"/>
+  <use href="#above" x="715" y="428"/>
+  <!-- expanded sub-agent token line -->
+  <rect x="396" y="456" width="690" height="50" rx="4" fill="#f9fafb" stroke="#f3f4f6"/>
+  <text x="408" y="474" font-size="11" fill="#9ca3af">expanded "Explore billing code" → token line unchanged (no effort text); the icon on the row is enough</text>
+  <g font-family="Consolas, monospace" font-size="12">
+    <text x="408" y="496" fill="#059669">In <tspan fill="#111827">64</tspan></text>
+    <text x="460" y="496" fill="#e11d48">Out <tspan fill="#111827">9,100</tspan></text>
+    <text x="548" y="496" fill="#0284c7">Cache↑ <tspan fill="#111827">162K</tspan></text>
+    <text x="650" y="496" fill="#4f46e5">Cache↓ <tspan fill="#111827">18K</tspan></text>
+    <text x="750" y="496" fill="#7c3aed">Cost <tspan fill="#111827" font-weight="700">$0.41</tspan></text>
+  </g>
+
+  <!-- turn 2 after /clear -->
+  <line x1="340" y1="526" x2="1100" y2="526" stroke="#e5e7eb"/>
+  <text x="356" y="552" font-size="14" fill="#38bdf8">✦</text>
+  <text x="374" y="552" font-size="13" fill="#6b7280">2026-11-21 13:02:10</text>
+  <text x="510" y="552" font-size="13" fill="#6b7280">◷ 0:02:15</text>
+  <use href="#eff-medium" x="592" y="541"/>
+  <text x="372" y="576" font-size="14" fill="#111827">Now update the changelog</text>
+
+  <!-- ===== Tooltip ===== -->
+  <text x="20" y="626" font-size="13" font-weight="700" fill="#111827">Hover on an effort icon (DetailTooltip) — all the text lives here</text>
+  <rect x="20" y="638" width="420" height="190" rx="6" fill="#ffffff" stroke="#d1d5db"/>
+  <g font-size="12">
+    <text x="34" y="662" fill="#6b7280">Level</text>
+    <text x="170" y="662" font-family="Consolas, monospace" font-weight="700" fill="#b45309">high <tspan font-family="Inter, Segoe UI, Arial, sans-serif" font-weight="400" fill="#92400e">· above model default</tspan></text>
+    <text x="34" y="684" fill="#6b7280">Model default</text>
+    <text x="170" y="684" fill="#111827">medium (claude-opus-5-5)</text>
+    <text x="34" y="706" fill="#6b7280">Calls at this level</text>
+    <text x="170" y="706" font-family="Consolas, monospace" fill="#111827">42 of 42 in this turn</text>
+    <text x="34" y="728" fill="#6b7280">Source</text>
+    <text x="170" y="728" fill="#111827">session level <tspan fill="#6b7280">(sub-agent: set by parent / inherited / unknown spawner)</tspan></text>
+    <text x="34" y="750" fill="#6b7280">Why this level</text>
+    <text x="170" y="750" fill="#111827">not recorded by Claude Code</text>
+    <text x="34" y="772" fill="#6b7280">How to change</text>
+    <text x="170" y="772" font-family="Consolas, monospace" fill="#111827">/effort, effortLevel,</text>
+    <text x="170" y="790" font-family="Consolas, monospace" fill="#111827">Agent(effort)</text>
+    <text x="34" y="814" fill="#2563eb">ⓘ What is the effort level?  (help: cost)</text>
+  </g>
+
+  <!-- ===== Legend ===== -->
+  <text x="470" y="626" font-size="13" font-weight="700" fill="#111827">Icon states (Logs tab)</text>
+  <rect x="470" y="638" width="630" height="190" rx="6" fill="#f9fafb" stroke="#e5e7eb"/>
+  <g font-size="11" fill="#374151">
+    <use href="#eff-low" x="486" y="652"/><text x="486" y="680">low</text>
+    <use href="#eff-medium" x="546" y="652"/><text x="546" y="680">medium</text>
+    <use href="#eff-high" x="606" y="652"/><use href="#above" x="627" y="651"/><text x="606" y="680">high</text>
+    <use href="#eff-xhigh" x="666" y="652"/><use href="#above" x="687" y="651"/><text x="666" y="680">xhigh</text>
+    <use href="#eff-max" x="726" y="652"/><use href="#above" x="747" y="651"/><text x="726" y="680">max</text>
+    <use href="#eff-unknown" x="786" y="652"/><text x="786" y="680" font-family="Consolas, monospace">turbo</text>
+    <text x="846" y="663" fill="#6d28d9">⇣</text><text x="846" y="680">set by parent</text>
+  </g>
+  <g font-size="12" fill="#374151">
+    <text x="486" y="708">• No text next to the icon; hover shows level, default, calls, source and how to change.</text>
+    <text x="486" y="728">• Amber dot = above the model's documented default; no dot at/below it or when unknown.</text>
+    <text x="486" y="748">• Unknown value (e.g. a future <tspan font-family="Consolas, monospace">turbo</tspan>): outline bars + "?", raw value in the tooltip.</text>
+    <text x="486" y="768">• ⇣ after a sub-agent icon = set by parent Agent(effort); inherited / unknown</text>
+    <text x="496" y="784">spawner have no extra glyph — the tooltip says which.</text>
+    <text x="486" y="804">• Not reported (older Claude Code): no icon in the log — header and Info tab say "not reported".</text>
+  </g>
+
+  <text x="20" y="850" font-size="11" fill="#9ca3af">Light theme. Synthetic values. Turn/token styles follow the current Logs tab (sky ✦, mono usage line, muted sub-agent rows); colour of a level is the same in every view.</text>
+</svg>

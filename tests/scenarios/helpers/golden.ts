@@ -53,7 +53,20 @@ export const GOLDEN_FIXTURE_IDS = [
   'gs-09',
 ] as const;
 
-export type GoldenFixtureId = (typeof GOLDEN_FIXTURE_IDS)[number];
+/**
+ * Fixtures checked on their own, outside REPO-GOLD (`upload.json` → `standalone: true`): a
+ * scenario uploads them into a repository of its own, never with {@link GOLDEN_FIXTURE_IDS}.
+ */
+export const GOLDEN_STANDALONE_FIXTURE_IDS = ['gs-10'] as const;
+
+export type GoldenFixtureId =
+  | (typeof GOLDEN_FIXTURE_IDS)[number]
+  | (typeof GOLDEN_STANDALONE_FIXTURE_IDS)[number];
+
+const ALL_GOLDEN_FIXTURE_IDS: readonly GoldenFixtureId[] = [
+  ...GOLDEN_FIXTURE_IDS,
+  ...GOLDEN_STANDALONE_FIXTURE_IDS,
+];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ISO_IN_QUOTES = /"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z)"/g;
@@ -82,6 +95,8 @@ export interface GoldenRootManifest {
 export interface GoldenManifest {
   fixture: string;
   generatedBy?: string;
+  /** `true` = checked on its own, not part of REPO-GOLD (see `GOLDEN_STANDALONE_FIXTURE_IDS`). */
+  standalone?: boolean;
   roots: GoldenRootManifest[];
 }
 
@@ -281,9 +296,9 @@ export function defaultGoldenBase(now: Date = new Date()): Date {
 export function normalizeGoldenId(fixtureId: string): GoldenFixtureId {
   const match = /^gs-?(\d{2})/i.exec(fixtureId.trim());
   const id = match ? `gs-${match[1]}` : '';
-  const known = GOLDEN_FIXTURE_IDS.find((f) => f === id);
+  const known = ALL_GOLDEN_FIXTURE_IDS.find((f) => f === id);
   if (!known) {
-    throw new Error(`Unknown golden fixture "${fixtureId}" (known: ${GOLDEN_FIXTURE_IDS.join(', ')})`);
+    throw new Error(`Unknown golden fixture "${fixtureId}" (known: ${ALL_GOLDEN_FIXTURE_IDS.join(', ')})`);
   }
   return known;
 }

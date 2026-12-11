@@ -109,6 +109,21 @@ async function openFresh(page: Page, user: ScenarioUser, repoId: number, session
   await page.reload();
 }
 
+/** `GET .../sessions/:sessionId/effort` (2026-12-11 effort-level-per-call), the fields read here. */
+interface EffortSplit {
+  total: { cost: number | null };
+  levels: Array<{ effort: string | null; subagents: { cost: number | null }; total: { cost: number | null } }>;
+}
+
+async function effortOf(user: ScenarioUser, repoId: number, sessionId: string): Promise<EffortSplit> {
+  return repoGet<EffortSplit>(user, repoId, `/sessions/${encodeURIComponent(sessionId)}/effort`);
+}
+
+/** Σ `levels[].total.cost` — must equal `total.cost`, the cost every other surface prints. */
+function sumLevels(split: EffortSplit): number {
+  return split.levels.reduce((n, l) => n + (l.total.cost ?? 0), 0);
+}
+
 interface SessionRow {
   sessionId: string;
   firstPrompt: string | null;
@@ -166,6 +181,14 @@ test('@S-COST-01 one session, one cost in every place @mode-a', async ({ api, db
       const key = byStart.get(Date.parse(s.startTime));
       expect(key, `top session starting ${s.startTime}`).toBeDefined();
       expect(s.cost, key).toBeCloseTo(cost(key!), 6);
+    }
+  });
+
+  await test.step('5a. GET .../sessions/:id/effort (2026-12-11 effort-level-per-call): the same total, and the per-level costs sum to it', async () => {
+    for (const key of KEYS) {
+      const split = await effortOf(owner, gold.repoId, gold.sid(key));
+      expect(split.total.cost, key).toBeCloseTo(cost(key), 6);
+      expect(sumLevels(split), key).toBeCloseTo(cost(key), 6);
     }
   });
 
@@ -307,6 +330,11 @@ test('@S-COST-01 one session, one cost in every place @mode-a', async ({ api, db
     const row = await listRow(tiered.old.sessionId);
     expect(row.costBreakdown?.utilityCost).toBeCloseTo(UTILITY_COST, 6);
     expect(row.totalCost).toBeCloseTo(TIERED_COST + UTILITY_COST, 6);
+    // Effort split: the utility calls (no request id, so no OTEL level) are in the not-reported
+    // level's total, which keeps the levels summing to the session cost.
+    const split = await effortOf(owner, tieredRepoId, tiered.old.sessionId);
+    expect(split.total.cost).toBeCloseTo(TIERED_COST + UTILITY_COST, 6);
+    expect(sumLevels(split)).toBeCloseTo(TIERED_COST + UTILITY_COST, 6);
     await openFresh(page, owner, tieredRepoId, tiered.old.sessionId);
     await expectListAndHeaderCost(page, tiered.old.prompt, usd4(TIERED_COST + UTILITY_COST));
   });
@@ -414,6 +442,12 @@ test('@S-COST-01 one session, one cost in every place @mode-a', async ({ api, db
     expect(after.costBreakdown?.subagentCostFromOtel).toBe(true);
     expect(after.costBreakdown?.utilityCost, 'D’s calls are transcript-recorded, not utility').toBeCloseTo(0, 6);
     expect(after.totalCost).toBeCloseTo(cost('gs02') + raise, 6);
+    // Effort split: D's OTEL excess is in the not-reported level's total, not in a sub-agent part.
+    const split = await effortOf(owner, gold.repoId, rootSid);
+    expect(split.total.cost).toBeCloseTo(cost('gs02') + raise, 6);
+    expect(sumLevels(split)).toBeCloseTo(cost('gs02') + raise, 6);
+    const subagentParts = split.levels.reduce((n, l) => n + (l.subagents.cost ?? 0), 0);
+    expect(subagentParts).toBeCloseTo(cost('gs02') - gold.expected.get('gs02')!.ownCostUsd!, 6);
     const logs = await repoGet<{ subagentStats: Record<string, { otelCostUsd?: number | null }> }>(owner, gold.repoId, `/sessions/${encodeURIComponent(rootSid)}/logs`);
     expect(logs.subagentStats[dSid]?.otelCostUsd).toBeCloseTo(otelDCost, 6);
     expect(logs.subagentStats[`agent-${rootSid}a`]?.otelCostUsd ?? null, 'A has no OTEL calls').toBeNull();

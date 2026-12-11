@@ -686,6 +686,32 @@ async function queryOtelSessionStatus(port, sessionId, opts = {}) {
 }
 
 /**
+ * The fix text of the port-conflict warning (hook 4.3.1), by `detail`. `owner-mismatch` is a Log Hub
+ * receiver of another home folder (a `HOME` / `USERPROFILE` switch) or of another OS user: a repo pin
+ * (`--otel-port`) would make every home of this user claim that port, so the advice is to let this
+ * home pick a new free port instead. Anything else is a foreign program: pick a free port or stop it.
+ * Pure.
+ * @param {string} detail
+ * @param {Record<string, string|undefined>} [env]
+ * @returns {string}
+ */
+function portConflictAdvice(detail, env = process.env) {
+  const settingsLabel = typeof env.CLAUDE_CONFIG_DIR === 'string' && env.CLAUDE_CONFIG_DIR.trim()
+    ? '$CLAUDE_CONFIG_DIR/settings.json'
+    : '~/.claude/settings.json';
+  if (detail === 'owner-mismatch') {
+    return 'the port is held by the Log Hub receiver of another home folder or OS user, so the OTEL data of ' +
+      'this session is lost until that receiver stops. To move this home folder to a new port: delete ' +
+      `~/.artisyn/otel/port.json and the Log Hub OTEL keys from the "env" block of ${settingsLabel} (in every ` +
+      'Claude Code profile of this home), then start a new session; the hook picks a free port and writes ' +
+      'the keys again. If the repository pins the port (otelPortPin in .artisyn/config/log-hub.local.json, ' +
+      'set by --otel-port), remove the pin';
+  }
+  return 'the port is held by a program that is not a Log Hub receiver, so the OTEL data of this session is lost. ' +
+    'Stop that program, or re-run the log-hub installer with --otel-port <n> (a free port) and restart Claude Code';
+}
+
+/**
  * The one-per-session port-conflict warning (DD-17). The hook never allocates a port.
  * @param {number} port
  * @param {string} detail
@@ -696,8 +722,7 @@ async function queryOtelSessionStatus(port, sessionId, opts = {}) {
 function warnPortConflict(port, detail, sessionId, cwd, hookFile) {
   if (!claimSessionWarning(sessionId, 'port-conflict', cwd)) return;
   hookLog(hookFile, sessionId, 'warn',
-    `otel port-conflict port=${port} detail=${detail} — the shared OTEL receiver port is held by something that ` +
-    'is not this user\'s receiver; re-run the log-hub installer with --otel-port <n>', cwd);
+    `otel port-conflict port=${port} detail=${detail} — ${portConflictAdvice(detail)}`, cwd);
 }
 
 /**

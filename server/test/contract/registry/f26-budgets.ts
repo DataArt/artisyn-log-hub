@@ -796,6 +796,49 @@ const RESTRICTED_BODY = {
   crossedThresholds: [],
 };
 
+/** The January 2026 period of the owner's R1 monthly budget in `reports/budget` (DD-19). */
+const REPORT_BUDGET_READ: ReadSpec = {
+  sql: `WITH p AS ${PERSONAL_R1_ROOTS},
+               sp AS (SELECT coalesce(sum(p.micros), 0) AS spend FROM p)
+          SELECT '2026-01-01T00:00:00.000Z' AS start, '2026-02-01T00:00:00.000Z' AS period_end,
+                 false AS is_current, sp.spend AS spend_micros,
+                 sp.spend * 100.0 / b.amount_micros AS percent_used, NULL::jsonb AS forecast,
+                 to_jsonb(ARRAY(SELECT t FROM unnest(b.thresholds) t
+                                 WHERE sp.spend * 100 >= t * b.amount_micros ORDER BY t)) AS crossed,
+                 to_jsonb(ARRAY(SELECT d.k FROM (SELECT to_char(p.anchor AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS k,
+                                                        sum(p.micros) AS m
+                                                   FROM p GROUP BY 1) d
+                                 WHERE sp.spend > 0 AND d.m >= 2.0 * sp.spend / 31
+                                 ORDER BY d.k)) AS anomaly_days
+            FROM budgets b CROSS JOIN sp
+           WHERE b.id = $3`,
+  args: ['@owner.id', '@R1.url', '@budgetOwnerR1.id'],
+  shape: 'array',
+  path: 'budgets.0.periods',
+  fields: {
+    start: 'start',
+    end: 'period_end',
+    isCurrent: 'is_current',
+    spendMicros: { col: 'spend_micros', as: 'number' },
+    percentUsed: { col: 'percent_used', as: 'numeric' },
+    forecast: 'forecast',
+    crossedThresholds: { col: 'crossed', as: 'json' },
+    anomalyDays: { col: 'anomaly_days', as: 'json' },
+  },
+  strict: true,
+};
+
+/**
+ * 2026-12-11 effort-level-per-call: the trees of R1's January holding a Model-slice part of
+ * `world-model-a` at level `medium`. No world transcript reports a level and the hook trees'
+ * utility calls carry none, so only an OTEL-priced tree (split by `otel_calls.effort`) with a
+ * priced `medium` call of that model can — s04's call is the world's only `medium` one.
+ */
+const MODEL_A_MEDIUM_WHERE = `p.source = 'otel'
+  AND EXISTS (SELECT 1 FROM otel_calls c
+               WHERE c.session_id = p.id AND c.model = 'world-model-a'
+                 AND coalesce(c.effort, '') = 'medium' AND c.cost_usd_micros > 0)`;
+
 const SPEND_ROWS: ContractCase[] = [
   {
     // January 2026 on R1 for its owner: s01 (1.725) + the s02 -> s03 tree (1.8) + s04 (0.4)
@@ -832,6 +875,49 @@ const SPEND_ROWS: ContractCase[] = [
     query: SPEND_JAN_UTC,
     expect: { status: 200 },
     read: BUDGET_OBJECT('budget', '@budgetOwnerR1.id'),
+  },
+  {
+    // 2026-12-11 effort-level-per-call: `split=effort` only splits the Model-slice rows by
+    // effort level (each split sums to its unsplit row); the spend and session counts of the
+    // period are unchanged.
+    id: 'F26-spend-repo-split-effort',
+    route: 'GET /api/v1/repositories/:repoId/spend',
+    actor: 'owner',
+    params: { repoId: '@R1.id' },
+    query: { ...SPEND_JAN_UTC, split: 'effort' },
+    expect: {
+      status: 200,
+      bodyMatches: { restricted: false, crossedThresholds: [75] },
+    },
+    read: {
+      sql: spendSql(PERSONAL_R1_ROOTS),
+      args: ['@owner.id', '@R1.url'],
+      shape: 'object',
+      fields: SPEND_FIELDS,
+    },
+  },
+  {
+    // The team view accepts the split too.
+    id: 'F26-spend-team-split-effort',
+    route: 'GET /api/v1/teams/:teamId/spend',
+    actor: 'manager',
+    params: { teamId: '@T2.id' },
+    query: { ...SPEND_JAN_UTC, split: 'effort' },
+    expect: { status: 200, bodyMatches: { restricted: false } },
+    read: {
+      sql: spendSql(TEAM_T2_ROOTS),
+      args: ['@T2.id'],
+      shape: 'object',
+      fields: SPEND_FIELDS,
+    },
+  },
+  {
+    id: 'F26-spend-repo-bad-split',
+    route: 'GET /api/v1/repositories/:repoId/spend',
+    actor: 'owner',
+    params: { repoId: '@R1.id' },
+    query: { ...SPEND_JAN_UTC, split: 'model' },
+    expect: { status: 400 },
   },
   {
     // 2026-11-24 otel-session-tags: every SpendView carries the tag keys present on the
@@ -1169,6 +1255,42 @@ const SPEND_ROWS: ContractCase[] = [
     expect: { status: 403 },
   },
   {
+    // 2026-12-11 effort-level-per-call: a (model, level) row of the split Model slice opens the
+    // trees with a part of that model at that level.
+    id: 'F26-spend-sessions-repo-model-effort',
+    route: 'GET /api/v1/repositories/:repoId/spend/sessions',
+    actor: 'owner',
+    params: { repoId: '@R1.id' },
+    query: {
+      ...SPEND_JAN_UTC,
+      slice: 'model',
+      key: 'world-model-a',
+      effort: 'medium',
+    },
+    expect: { status: 200, bodyMatches: { truncated: false } },
+    read: {
+      sql: sessionsSql(PERSONAL_R1_ROOTS, 'NULL::int', MODEL_A_MEDIUM_WHERE),
+      args: ['@owner.id', '@R1.url'],
+      shape: 'array',
+      path: 'sessions',
+      fields: SESSION_FIELDS,
+    },
+  },
+  {
+    // `effort` narrows only the Model slice.
+    id: 'F26-spend-sessions-effort-without-model',
+    route: 'GET /api/v1/repositories/:repoId/spend/sessions',
+    actor: 'owner',
+    params: { repoId: '@R1.id' },
+    query: {
+      ...SPEND_JAN_UTC,
+      slice: 'user',
+      key: 'owner@arrakis.test',
+      effort: 'none',
+    },
+    expect: { status: 400 },
+  },
+  {
     id: 'F26-spend-sessions-bad-slice',
     route: 'GET /api/v1/repositories/:repoId/spend/sessions',
     actor: 'owner',
@@ -1244,36 +1366,36 @@ const SPEND_ROWS: ContractCase[] = [
     params: { repoId: '@R1.id' },
     query: { startDate: '2026-01-01', endDate: '2026-01-31', tz: 'UTC' },
     expect: { status: 200, minRows: 1, bodyMatches: { noBudgetPeriods: null } },
-    read: {
-      sql: `WITH p AS ${PERSONAL_R1_ROOTS},
-                 sp AS (SELECT coalesce(sum(p.micros), 0) AS spend FROM p)
-            SELECT '2026-01-01T00:00:00.000Z' AS start, '2026-02-01T00:00:00.000Z' AS period_end,
-                   false AS is_current, sp.spend AS spend_micros,
-                   sp.spend * 100.0 / b.amount_micros AS percent_used, NULL::jsonb AS forecast,
-                   to_jsonb(ARRAY(SELECT t FROM unnest(b.thresholds) t
-                                   WHERE sp.spend * 100 >= t * b.amount_micros ORDER BY t)) AS crossed,
-                   to_jsonb(ARRAY(SELECT d.k FROM (SELECT to_char(p.anchor AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS k,
-                                                          sum(p.micros) AS m
-                                                     FROM p GROUP BY 1) d
-                                   WHERE sp.spend > 0 AND d.m >= 2.0 * sp.spend / 31
-                                   ORDER BY d.k)) AS anomaly_days
-              FROM budgets b CROSS JOIN sp
-             WHERE b.id = $3`,
-      args: ['@owner.id', '@R1.url', '@budgetOwnerR1.id'],
-      shape: 'array',
-      path: 'budgets.0.periods',
-      fields: {
-        start: 'start',
-        end: 'period_end',
-        isCurrent: 'is_current',
-        spendMicros: { col: 'spend_micros', as: 'number' },
-        percentUsed: { col: 'percent_used', as: 'numeric' },
-        forecast: 'forecast',
-        crossedThresholds: { col: 'crossed', as: 'json' },
-        anomalyDays: { col: 'anomaly_days', as: 'json' },
-      },
-      strict: true,
+    read: REPORT_BUDGET_READ,
+  },
+  {
+    // 2026-12-11 effort-level-per-call: `split=effort` only splits the Model top slice by
+    // effort level; the periods (spend, percent, thresholds, anomalies) are unchanged.
+    id: 'F26-report-budget-split-effort',
+    route: 'GET /api/v1/repositories/:repoId/reports/budget',
+    actor: 'owner',
+    params: { repoId: '@R1.id' },
+    query: {
+      startDate: '2026-01-01',
+      endDate: '2026-01-31',
+      tz: 'UTC',
+      split: 'effort',
     },
+    expect: { status: 200, minRows: 1, bodyMatches: { noBudgetPeriods: null } },
+    read: REPORT_BUDGET_READ,
+  },
+  {
+    id: 'F26-report-budget-bad-split',
+    route: 'GET /api/v1/repositories/:repoId/reports/budget',
+    actor: 'owner',
+    params: { repoId: '@R1.id' },
+    query: {
+      startDate: '2026-01-01',
+      endDate: '2026-01-31',
+      tz: 'UTC',
+      split: 'speed',
+    },
+    expect: { status: 400 },
   },
   {
     id: 'F26-report-budget-team-repo-member',

@@ -226,7 +226,7 @@ const otelKeysIn = (env: unknown): string[] => {
 };
 
 test('@S-INST-01 a clean install keeps the user settings, writes exactly its own files and the installed hook works @mode-a', async ({ stand }) => {
-  test.setTimeout(420_000);
+  test.setTimeout(540_000);
   const dirs = tempDirs();
   let hub: FakeLogHub | undefined;
   let mainHome: string | undefined;
@@ -420,7 +420,7 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
       expect(fs.readFileSync(`${userSettingsFile}.artisyn-bak`, 'utf8'), 'no new backup over the user’s original').toBe(backupBefore);
     });
 
-    await test.step('6h, AC-14 / FR-10.0. a first SessionStart of the installed hook under ANOTHER fake home (no installer run there) creates the full state in that home: port.json, token, this repo’s repos.json entry, bin/ of the hook’s version, the OTEL keys in its ~/.claude/settings.json with a backup and forward.json mode none; the session is shared (no legacy warning); the first home is untouched', async () => {
+    await test.step('6h, AC-14 / FR-10.0. a first SessionStart of the installed hook under ANOTHER fake home (no installer run there) creates the full state in that home: port.json, token, this repo’s repos.json entry, bin/ of the hook’s version, the OTEL keys in its ~/.claude/settings.json with a backup and forward.json mode none; the session is shared (no legacy warning); the first home is untouched; a second CLAUDE_CONFIG_DIR profile of that home gets the keys on its first SessionStart too (hook 4.3.1)', async () => {
       const otherHome = makeFakeHome(dirs);
       const otherUserFile = writeClaudeSettings(otherHome, USER_SCOPE_SETTINGS);
       const otherSeed = fs.readFileSync(otherUserFile, 'utf8');
@@ -454,6 +454,33 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
       expect(log.some((l) => l.includes('take effect from the next Claude Code session')), log.join('\n')).toBe(true);
       expect(homeSnapshot(home), 'the install-time home is not touched').toEqual(firstHomeBefore);
 
+      // Hook 4.3.1: a second Claude Code profile of the same home (CLAUDE_CONFIG_DIR) has no OTEL
+      // keys yet. Its first SessionStart fills them although the home's shared forward.json already
+      // exists; forward.json and the default profile stay byte for byte.
+      const profileDir = path.join(otherHome, '.claude-second-profile');
+      fs.mkdirSync(profileDir, { recursive: true });
+      const profileFile = path.join(profileDir, 'settings.json');
+      fs.writeFileSync(profileFile, `${JSON.stringify(USER_SCOPE_SETTINGS, null, 2)}\n`);
+      const profileSeed = fs.readFileSync(profileFile, 'utf8');
+      const forwardBefore = fs.readFileSync(stateFile(otherHome, 'forward.json'), 'utf8');
+      const defaultProfileBefore = fs.readFileSync(otherUserFile, 'utf8');
+      let profileRuns: Awaited<ReturnType<typeof runPluginEvent>> = [];
+      try {
+        profileRuns = await runPluginEvent(
+          plugin,
+          { hook_event_name: 'SessionStart', session_id: `${sessionId}-profile`, cwd: repo, source: 'startup' },
+          { home: otherHome, env: { CLAUDE_CONFIG_DIR: profileDir } },
+        );
+      } finally {
+        await stopSharedReceiver(otherHome);
+        killUploaderOf(otherHome);
+      }
+      for (const r of profileRuns) expect(r.code, r.stderr).toBe(0);
+      expect(readJson<Record<string, unknown>>(profileFile).env, 'the second profile gets the OTEL keys').toEqual({ ...USER_SCOPE_SETTINGS.env, ...OTEL_ENV(otherPort) });
+      expect(fs.readFileSync(`${profileFile}.artisyn-bak`, 'utf8')).toBe(profileSeed);
+      expect(fs.readFileSync(stateFile(otherHome, 'forward.json'), 'utf8'), 'the shared forward.json is not rewritten').toBe(forwardBefore);
+      expect(fs.readFileSync(otherUserFile, 'utf8'), 'the default profile is not touched').toBe(defaultProfileBefore);
+
       // AC-11: an installer run in another repo after that bootstrap reuses its port and keeps both
       // repos.json entries; the session-written forward.json and user keys stay as they are.
       const later = makeFakeGitRepo(dirs, { remote: 'git@git.arrakis.test:scn/inst01/after-bootstrap.git' });
@@ -470,6 +497,108 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
       expect(keys).toEqual([repoKeyOf(repo), repoKeyOf(later)].sort());
       expect(fs.readFileSync(otherUserFile, 'utf8'), 'the user keys the session wrote are already current').toBe(userAfterSession);
       expect(readJson(path.join(later, '.artisyn', 'config', 'log-hub.local.json')).otelReceiverPort).toBe(otherPort);
+    });
+
+    await test.step('6k (hook 4.3.1). several Claude Code profiles: an install with CLAUDE_CONFIG_DIR=X writes the OTEL keys into X only (~/.claude untouched); a first session with another profile Y in the same home fills Y with the same port; a session under another HOME with a fresh profile Z gets that home’s own port and receiver, both receivers answer at the same time, and the repo side keeps the install’s port; a home whose port.json names another home’s live port gets one port-conflict warning with the move-to-a-new-port fix (known limitation)', async () => {
+      const hA = makeFakeHome(dirs);
+      const hB = makeFakeHome(dirs);
+      const hC = makeFakeHome(dirs);
+      const seedAFile = writeClaudeSettings(hA, USER_SCOPE_SETTINGS);
+      const seedA = fs.readFileSync(seedAFile, 'utf8');
+      const profile = (name: string) => {
+        const dir = dirs.make(name);
+        fs.writeFileSync(path.join(dir, 'settings.json'), `${JSON.stringify(USER_SCOPE_SETTINGS, null, 2)}\n`);
+        return { dir, file: path.join(dir, 'settings.json'), seed: fs.readFileSync(path.join(dir, 'settings.json'), 'utf8') };
+      };
+      const X = profile('cfg-x');
+      const Y = profile('cfg-y');
+      const Z = profile('cfg-z');
+      const W = profile('cfg-w');
+      const repoK = makeFakeGitRepo(dirs, { remote: 'git@git.arrakis.test:scn/inst01/profiles.git' });
+      fs.mkdirSync(path.join(repoK, '.claude'));
+      const pluginK = pluginRoot(repoK);
+      const localK = path.join(repoK, '.artisyn', 'config', 'log-hub.local.json');
+      const mirrorK = path.join(repoK, '.claude', 'settings.local.json');
+      const tokenOf = (h: string) => fs.readFileSync(stateFile(h, 'token'), 'utf8').trim();
+      const userEnvOf = (file: string) => readJson<Record<string, unknown>>(file).env;
+      try {
+        // a. The installer follows CLAUDE_CONFIG_DIR.
+        const res = await runInstaller(cli, repoK, ['install', '--server-url', hub!.url, '--api-key', API_KEY], {
+          home: hA, fakeClaudeDir: fakeClaude.dir, env: { CLAUDE_CONFIG_DIR: X.dir },
+        });
+        expect(res.code, res.output).toBe(0);
+        const portA = sharedPortOf(hA);
+        expect(userEnvOf(X.file), 'the keys are in the profile the variable names').toEqual({ ...USER_SCOPE_SETTINGS.env, ...OTEL_ENV(portA) });
+        expect(fs.readFileSync(`${X.file}.artisyn-bak`, 'utf8')).toBe(X.seed);
+        expect(fs.readFileSync(seedAFile, 'utf8'), '~/.claude/settings.json is not touched').toBe(seedA);
+        expect(fs.existsSync(`${seedAFile}.artisyn-bak`)).toBe(false);
+        expect(res.stdout, 'the notice names the real file').toContain(X.file);
+        expect(res.stdout).not.toContain('If you start Claude Code with CLAUDE_CONFIG_DIR');
+        expect(readJson<Record<string, unknown>>(localK).otelReceiverPort).toBe(portA);
+        expect(readJson<Record<string, unknown>>(mirrorK).env).toEqual(MIRROR_ENV(portA, repoK));
+
+        // b. Same home, another profile Y with nothing installed: its first SessionStart fills it.
+        const sB = `inst01-profile-y-${crypto.randomBytes(3).toString('hex')}`;
+        const portJsonA = fs.readFileSync(stateFile(hA, 'port.json'), 'utf8');
+        const runsY = await runPluginEvent(pluginK, { hook_event_name: 'SessionStart', session_id: sB, cwd: repoK, source: 'startup' }, {
+          home: hA, env: { CLAUDE_CONFIG_DIR: Y.dir },
+        });
+        for (const r of runsY) expect(r.code, r.stderr).toBe(0);
+        expect(userEnvOf(Y.file), 'profile Y gets the keys on the same port').toEqual({ ...USER_SCOPE_SETTINGS.env, ...OTEL_ENV(portA) });
+        expect(fs.readFileSync(`${Y.file}.artisyn-bak`, 'utf8')).toBe(Y.seed);
+        expect(userEnvOf(X.file)).toEqual({ ...USER_SCOPE_SETTINGS.env, ...OTEL_ENV(portA) });
+        expect(fs.readFileSync(seedAFile, 'utf8')).toBe(seedA);
+        expect(fs.readFileSync(stateFile(hA, 'port.json'), 'utf8'), 'one home, one port').toBe(portJsonA);
+        const logY = readHookLog(repoK).filter((l) => l.includes(sB));
+        expect(logY.some((l) => l.includes('take effect from the next Claude Code session')), logY.join('\n')).toBe(true);
+        expect((await sharedHello(portA, { token: tokenOf(hA), home: hA })).proofValid, 'home A’s receiver answers').toBe(true);
+
+        // c. Another HOME with a fresh profile Z, while home A’s receiver is alive: its own port.
+        const sC = `inst01-home-b-${crypto.randomBytes(3).toString('hex')}`;
+        const runsZ = await runPluginEvent(pluginK, { hook_event_name: 'SessionStart', session_id: sC, cwd: repoK, source: 'startup' }, {
+          home: hB, env: { CLAUDE_CONFIG_DIR: Z.dir },
+        });
+        for (const r of runsZ) expect(r.code, r.stderr).toBe(0);
+        const portB = sharedPortOf(hB);
+        expect(portB, 'each home has its own port').not.toBe(portA);
+        expect(userEnvOf(Z.file)).toEqual({ ...USER_SCOPE_SETTINGS.env, ...OTEL_ENV(portB) });
+        expect(fs.existsSync(path.join(hB, '.claude', 'settings.json')), 'home B’s default profile is not created').toBe(false);
+        expect(readJson<{ repos: Array<{ repoKey: string }> }>(stateFile(hB, 'repos.json')).repos.map((r) => r.repoKey)).toContain(repoKeyOf(repoK));
+        expect(userEnvOf(Y.file)).toEqual({ ...USER_SCOPE_SETTINGS.env, ...OTEL_ENV(portA) });
+        expect(fs.readFileSync(stateFile(hA, 'port.json'), 'utf8')).toBe(portJsonA);
+        const [helloA, helloB] = await Promise.all([
+          sharedHello(portA, { token: tokenOf(hA), home: hA }),
+          sharedHello(portB, { token: tokenOf(hB), home: hB }),
+        ]);
+        expect(helloA.proofValid && helloB.proofValid, 'both receivers run side by side').toBe(true);
+        expect((await sharedHello(portA, { token: tokenOf(hB), home: hB })).res.status, 'home A’s receiver refuses home B').toBe(409);
+        const logZ = readHookLog(repoK).filter((l) => l.includes(sC));
+        expect(logZ.filter((l) => l.includes('port-conflict') || l.includes('port.json is missing')), logZ.join('\n')).toEqual([]);
+        // The repo side keeps the install’s port: the per-home port lives in each home’s port.json.
+        expect(readJson<Record<string, unknown>>(localK).otelReceiverPort).toBe(portA);
+        expect(readJson<Record<string, unknown>>(mirrorK).env).toEqual(MIRROR_ENV(portA, repoK));
+
+        // d. Known limitation: a home whose port.json names a port another home's live receiver holds
+        // (e.g. picked while that receiver was idle). The session warns with the move-to-a-new-port fix.
+        fs.mkdirSync(path.join(hC, '.artisyn', 'otel'), { recursive: true });
+        fs.writeFileSync(stateFile(hC, 'port.json'), `${JSON.stringify({ version: 1, port: portA, allocatedAt: new Date().toISOString() })}\n`);
+        const sD = `inst01-home-c-${crypto.randomBytes(3).toString('hex')}`;
+        const runsW = await runPluginEvent(pluginK, { hook_event_name: 'SessionStart', session_id: sD, cwd: repoK, source: 'startup' }, {
+          home: hC, env: { CLAUDE_CONFIG_DIR: W.dir },
+        });
+        for (const r of runsW) expect(r.code, r.stderr).toBe(0);
+        const conflict = readHookLog(repoK).filter((l) => l.includes(sD) && l.includes(`otel port-conflict port=${portA} detail=owner-mismatch`));
+        expect(conflict, 'one port-conflict warning').toHaveLength(1);
+        expect(conflict[0]).toContain('another home folder');
+        expect(conflict[0]).toContain('delete ~/.artisyn/otel/port.json');
+        expect(conflict[0]).toContain('$CLAUDE_CONFIG_DIR/settings.json');
+        expect((await sharedHello(portA, { token: tokenOf(hA), home: hA })).proofValid, 'home A’s receiver keeps running').toBe(true);
+      } finally {
+        for (const h of [hA, hB, hC]) {
+          if (fs.existsSync(stateFile(h, 'port.json'))) await stopSharedReceiver(h);
+          killUploaderOf(h);
+        }
+      }
     });
 
     await test.step('6i, FR-6 (hook 4.1.0). .claude/settings.local.json holds the two Read deny rules once — the registry and this repo’s log-hub.local.json — after the install and the reinstalls of 5 and 6g; settings.json got none; rules and allows the user adds to the local file survive a reinstall in place, ours appended once after them', async () => {

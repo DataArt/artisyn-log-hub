@@ -20,6 +20,9 @@ export function HookStatusCard({
 }) {
   const upgradeCmd = buildUpgradeCmd(detail.latestVersion);
   const { copied, copy } = useCopyToClipboard(upgradeCmd);
+  // Installed hook is the latest known version: no upgrade to offer. When the
+  // server does not know the latest version we cannot claim it, so keep the button.
+  const isLatest = !detail.outdated && detail.latestVersion !== null;
 
   const statusLabel = detail.outdated
     ? `Hook outdated${
@@ -66,12 +69,26 @@ export function HookStatusCard({
           <span className={`text-sm font-semibold ${tone.title}`}>
             {statusLabel}
           </span>
-          <span className={`text-xs ${tone.body}`}>
-            Installed version {detail.hookVersion}
-            {detail.latestVersion
-              ? ` • Latest version ${detail.latestVersion}`
-              : ''}
-          </span>
+          {isLatest ? (
+            <span
+              className={`flex items-center gap-1 text-xs ${tone.body}`}
+              data-testid="hook-status-latest"
+            >
+              Installed version {detail.hookVersion}
+              <Check
+                className="size-3.5 text-success"
+                aria-label="latest version"
+              />
+              <span>— the latest version</span>
+            </span>
+          ) : (
+            <span className={`text-xs ${tone.body}`}>
+              Installed version {detail.hookVersion}
+              {detail.latestVersion
+                ? ` • Latest version ${detail.latestVersion}`
+                : ''}
+            </span>
+          )}
           <span className={`text-xs ${tone.body}`}>
             Last activity:{' '}
             {detail.lastActivity
@@ -81,18 +98,20 @@ export function HookStatusCard({
         </div>
       </div>
 
-      <button
-        onClick={copy}
-        title={upgradeCmd}
-        className={`flex shrink-0 items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-semibold transition-colors ${tone.button}`}
-      >
-        {copied ? (
-          <Check className="size-3.5" />
-        ) : (
-          <Copy className="size-3.5" />
-        )}
-        {copied ? 'Copied!' : 'Copy upgrade cmd'}
-      </button>
+      {!isLatest && (
+        <button
+          onClick={copy}
+          title={upgradeCmd}
+          className={`flex shrink-0 items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-semibold transition-colors ${tone.button}`}
+        >
+          {copied ? (
+            <Check className="size-3.5" />
+          ) : (
+            <Copy className="size-3.5" />
+          )}
+          {copied ? 'Copied!' : 'Copy upgrade cmd'}
+        </button>
+      )}
     </div>
   );
 }

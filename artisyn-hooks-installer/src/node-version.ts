@@ -85,6 +85,20 @@ export function targetVersionsText(): string {
   return `${list.slice(0, -1).join(', ')} or ${list[list.length - 1]}`;
 }
 
+/**
+ * Installer-only (no twin in the hook): the oldest supported LTS line. `install` and `upgrade`
+ * refuse to run on an older Node.js; hooks already installed are not touched.
+ */
+export const NODE_MIN_MAJOR = 22;
+
+/** The refusal text when `v` is below {@link NODE_MIN_MAJOR}, or null (unparsable → null). */
+export function nodeTooOldText(v: string): string | null {
+  const parts = parseVersion(v);
+  if (!parts || parts[0] >= NODE_MIN_MAJOR) return null;
+  return `Log Hub hooks need Node.js ${NODE_MIN_MAJOR} or newer (the oldest supported LTS line); `
+    + `this is Node.js ${v}. Upgrade to Node.js ${targetVersionsText()} or newer and run the command again.`;
+}
+
 /** The warning text for a version, or null when its status is `ok` or `unknown`. */
 export function nodeWarningText(v: string): string | null {
   const { status } = classifyNodeVersion(v);

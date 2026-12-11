@@ -25,7 +25,7 @@ const {loadConfig, resolveTelemetryDir, isCompactJson} = require('./env-context'
 const {getGitContext} = require('./git-context');
 const {writeTelemetry} = require('./write-telemetry');
 const {hookLog} = require('./hook-log');
-const {resolveSessionCwd, logSessionMove} = require('./hook-guards');
+const {resolveSessionCwd, logSessionMove, logSessionContext} = require('./hook-guards');
 const {spawnDetachedHidden} = require('./spawn-hidden');
 const {maybeReArmOtelSession} = require('./otel-register');
 const {claimThrottleSlot} = require('./throttle-state');
@@ -122,6 +122,9 @@ async function refreshToolWrapConfig(cwd, sessionId, config) {
     const compact = isCompactJson(config);
 
     const git = getGitContext(cwd);
+    // Diagnostic line (hook 4.3.1): written only when this prompt reports a repo identity the
+    // session has not reported before (a `warn` when it differs from an earlier one).
+    logSessionContext(anchor, git, HOOK_FILE, sessionId, { eventName: 'UserPromptSubmit' });
     writeTelemetry({
       event: 'prompt_start',
       timestamp: new Date().toISOString(),

@@ -35,6 +35,8 @@ import {
   SPEND_TAG_KEY_PARAM,
 } from './spend-format';
 import { useSpendUrlState } from './useSpendUrlState';
+import { useEffortSplitParam } from '../../hooks/useEffortSplitParam';
+import { EFFORT_SPLIT_PARAM, effortLabel } from '../../lib/effort-split';
 
 const PERIODS: readonly BudgetPeriod[] = ['day', 'week', 'month'];
 
@@ -65,9 +67,30 @@ export function SpendTab({ scope }: Props) {
   });
   const view = query.data;
 
+  // "Split by effort" on the Model slice (`split=effort` in the URL, 2026-12-11
+  // effort-level-per-call): a second request whose Model rows are (model, level); everything
+  // else on the tab keeps reading the unsplit view.
+  const [splitEffort, setSplitEffort] = useEffortSplitParam();
+  const splitQuery = useQuery({
+    queryKey: ['spend', scopeKey, period, offset, tz, 'split', 'effort'],
+    queryFn: ({ signal }) =>
+      fetchSpend(scope, { period, offset, tz, splitEffort: true }, signal),
+    enabled: splitEffort && view !== undefined && !view.restricted,
+    staleTime: 30_000,
+  });
+  const modelEffortRows = splitEffort
+    ? splitQuery.data?.slices.find((s) => s.kind === 'model')?.rows
+    : undefined;
+
   function openBudgetSettings() {
     const next = new URLSearchParams(searchParams);
-    for (const key of ['sp', 'so', 'ssl', SPEND_TAG_KEY_PARAM])
+    for (const key of [
+      'sp',
+      'so',
+      'ssl',
+      SPEND_TAG_KEY_PARAM,
+      EFFORT_SPLIT_PARAM,
+    ])
       next.delete(key);
     if ('repoId' in scope) {
       next.set('mtab', 'settings');
@@ -210,14 +233,22 @@ export function SpendTab({ scope }: Props) {
             restricted={view.restricted}
             tagKeys={view.tagKeys}
             tagKey={tagKey}
-            onRowClick={(kind, key, label) =>
+            splitEffort={splitEffort}
+            onSplitEffortChange={setSplitEffort}
+            modelEffortRows={modelEffortRows}
+            onRowClick={(kind, key, label, effort) =>
               setTarget({
                 slice: kind,
                 key,
+                ...(effort !== undefined && { effort }),
                 title:
                   kind === 'tag' && tagKey !== undefined
                     ? `Tag ${tagKey} · ${label}`
-                    : `${SPEND_SLICE_LABELS[kind]} · ${label}`,
+                    : `${SPEND_SLICE_LABELS[kind]} · ${label}${
+                        effort !== undefined
+                          ? ` · effort ${effortLabel(effort)}`
+                          : ''
+                      }`,
               })
             }
           />

@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="1000" viewBox="0 0 1120 1000" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="13">
+  <style>
+    .t{fill:#0f172a}.m{fill:#64748b}.s{font-size:11px}.xs{font-size:10px}.b{font-weight:600}
+    .mono{font-family:Consolas, 'JetBrains Mono', monospace;font-size:12.5px}
+    .warn{fill:#c2410c}.link{fill:#2563eb}
+    .card{fill:#ffffff;stroke:#e2e8f0;stroke-width:1}
+    .chip{fill:#eef2ff;stroke:#c7d2fe}.chipt{fill:#4338ca;font-size:10.5px}
+    .note{fill:#fef9c3;stroke:#eab308}.notet{fill:#713f12;font-size:11px}
+    .ctl{fill:#ffffff;stroke:#cbd5e1}
+    .new{fill:none;stroke:#4338ca;stroke-width:1.5;stroke-dasharray:5 3}
+    .tip{fill:#0f172a}.tipt{fill:#ffffff;font-size:11px}
+  </style>
+  <rect width="1120" height="1000" fill="#f8fafc"/>
+
+  <!-- session list column -->
+  <rect x="0" y="0" width="300" height="1000" fill="#ffffff" stroke="#e2e8f0"/>
+  <rect x="12" y="12" width="276" height="28" rx="5" class="ctl"/><text x="22" y="31" class="t s">By branch ⌄</text>
+  <text x="22" y="66" class="t mono b">main</text><text x="270" y="66" class="m s">5</text>
+  <rect x="0" y="80" width="300" height="84" fill="#f1f5f9"/>
+  <text x="14" y="104" class="t mono b">2026-12-11 10:42:07 <tspan fill="#c2410c">| $0.84</tspan></text>
+  <text x="14" y="126" class="m">Update sibling repo per docs-hub KB…</text>
+  <rect x="14" y="136" width="44" height="18" rx="4" fill="#dcfce7"/><text x="20" y="149" fill="#166534" class="mono s">main</text>
+  <text x="14" y="194" class="t mono b">2026-12-10 16:05:31 <tspan fill="#c2410c">| $0.37</tspan></text>
+  <text x="14" y="216" class="m">Plan the queue migration…</text>
+  <line x1="0" y1="250" x2="300" y2="250" stroke="#e2e8f0"/>
+
+  <!-- session header -->
+  <rect x="300" y="0" width="820" height="62" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="316" y="22" class="m xs b">START</text><text x="316" y="40" class="t mono s">2026-12-11 10:42:07</text>
+  <text x="470" y="22" class="m xs b">COST</text><text x="470" y="40" class="t mono s">$0.84</text>
+  <text x="540" y="22" class="m xs b">MODEL</text><text x="540" y="40" class="t mono s">claude-opus</text>
+  <rect x="300" y="62" width="820" height="40" fill="#ffffff" stroke="#e2e8f0"/>
+  <g class="t"><text x="420" y="87">Summary</text><text x="490" y="87">Statistics</text><text x="568" y="87">Call Tree</text><text x="640" y="87">Context Growth</text><text x="752" y="87">More ⌄</text></g>
+  <text x="820" y="87" class="t b">OKF</text><rect x="812" y="98" width="44" height="3" fill="#0f172a"/>
+
+  <!-- summary line -->
+  <text x="316" y="132" class="t">KB read by <tspan class="b">3 of 4</tspan> agents  ·  ≈ <tspan class="b">22K tokens</tspan> of context  ·  ≈ <tspan class="b">$0.14</tspan> <tspan class="m">(≈ 16 % of $0.84 spend) ⓘ</tspan></text>
+  <rect x="328" y="142" width="94" height="20" rx="10" class="chip"/><text x="338" y="156" class="chipt">1 external KB</text>
+  <text x="1104" y="156" class="m s" text-anchor="end">snapshot from main, 2026-12-11 ⓘ</text>
+  <rect x="322" y="136" width="106" height="32" rx="6" class="new"/>
+
+  <!-- Versions -->
+  <rect x="316" y="178" width="788" height="140" rx="8" class="card"/>
+  <text x="332" y="204" class="t b">⌄ Versions</text><text x="408" y="204" class="m">3 KB folders</text><text x="960" y="204" class="m s">current format: 0.3 ⓘ</text>
+  <text x="332" y="232" class="t mono">docs/knowledgebase</text><text x="486" y="232" class="m s">41 files</text><text x="546" y="232" class="t mono">0.3</text>
+  <text x="332" y="256" class="t mono">docs/product-kb</text><text x="486" y="256" class="m s">12 files</text><text x="546" y="256" class="t mono">0.3</text>
+  <rect x="328" y="266" width="162" height="20" rx="10" class="chip"/><text x="338" y="280" class="chipt">external · ../docs-hub/docs/kb</text>
+  <text x="500" y="280" class="m s">88 files</text><text x="560" y="280" class="t mono">0.3</text>
+  <rect x="322" y="260" width="276" height="32" rx="6" class="new"/>
+  <!-- tooltip on chip -->
+  <path d="M400 292 l6 8 l6 -8 z" class="tip"/>
+  <rect x="330" y="298" width="390" height="30" rx="6" class="tip"/>
+  <text x="342" y="317" class="tipt">External OKF bundle — outside this repository (path relative to it)</text>
+
+  <!-- Wrong format -->
+  <rect x="316" y="356" width="788" height="96" rx="8" class="card"/>
+  <text x="332" y="382" class="t b">Wrong format — 2 of 141 articles</text>
+  <text x="332" y="408" class="t">›  No front matter</text><text x="1088" y="408" class="warn" text-anchor="end">1</text>
+  <text x="332" y="432" class="t">›  Past its "stale after" date</text><text x="1088" y="432" class="warn" text-anchor="end">1</text>
+
+  <!-- Hot files -->
+  <rect x="316" y="466" width="788" height="196" rx="8" class="card"/>
+  <text x="332" y="492" class="t b">Hot files</text>
+  <text x="332" y="518" class="m s">File</text><text x="870" y="518" class="m s">Agents</text><text x="930" y="518" class="m s">Reads ⓘ</text><text x="990" y="518" class="m s">≈ Tokens ↓</text><text x="1066" y="518" class="m s">≈ $</text>
+  <line x1="332" y1="526" x2="1088" y2="526" stroke="#e2e8f0"/>
+  <rect x="328" y="536" width="162" height="20" rx="10" class="chip"/><text x="338" y="550" class="chipt">external · ../docs-hub/docs/kb</text>
+  <text x="498" y="550" class="mono t">sub/article.md</text>
+  <rect x="328" y="560" width="162" height="20" rx="10" class="chip"/><text x="338" y="574" class="chipt">external · ../docs-hub/docs/kb</text>
+  <text x="498" y="574" class="mono t">sub/glossary.md</text>
+  <text x="332" y="598" class="mono t">docs/knowledgebase/okf-usage.md</text>
+  <text x="332" y="622" class="mono t">docs/knowledgebase/hook.md</text>
+  <g class="mono t" text-anchor="end">
+    <text x="906" y="550">2</text><text x="966" y="550">3</text><text x="1046" y="550">7.4K</text><text x="1088" y="550">0.05</text>
+    <text x="906" y="574">1</text><text x="966" y="574">1</text><text x="1046" y="574">3.0K</text><text x="1088" y="574">0.02</text>
+    <text x="906" y="598">2</text><text x="966" y="598">2</text><text x="1046" y="598">2.6K</text><text x="1088" y="598">0.02</text>
+    <text x="906" y="622">1</text><text x="966" y="622">1</text><text x="1046" y="622">1.2K</text><text x="1088" y="622">0.01</text>
+  </g>
+  <text x="332" y="648" class="m s">Includes the sub-agent's Bash `cat` of an external file and a PowerShell Get-Content — counted like in-repo reads.</text>
+
+  <!-- Explorer -->
+  <rect x="316" y="676" width="788" height="160" rx="8" class="card"/>
+  <text x="332" y="702" class="t b">Explorer</text><text x="400" y="702" class="m s">9 of 141 files opened in this session</text>
+  <rect x="332" y="712" width="36" height="22" rx="11" fill="#2563eb"/><text x="340" y="727" fill="#fff" class="s">All</text>
+  <rect x="374" y="712" width="86" height="22" rx="11" class="ctl"/><text x="384" y="727" class="t s">Opened (9)</text>
+  <rect x="466" y="712" width="124" height="22" rx="11" class="ctl"/><text x="476" y="727" class="t s">Never opened (132)</text>
+  <text x="332" y="758" class="m s">File / folder</text><text x="910" y="758" class="m s">Files opened</text><text x="994" y="758" class="m s">Agents</text><text x="1050" y="758" class="m s">≈ Tok.</text>
+  <line x1="332" y1="766" x2="1088" y2="766" stroke="#e2e8f0"/>
+  <text x="332" y="788" class="t">›</text><text x="346" y="788" class="mono t">docs/knowledgebase</text>
+  <text x="332" y="812" class="t">›</text>
+  <rect x="344" y="798" width="162" height="20" rx="10" class="chip"/><text x="354" y="812" class="chipt">external · ../docs-hub/docs/kb</text>
+  <g class="mono t" text-anchor="end">
+    <text x="970" y="788">6 of 41</text><text x="1030" y="788">2</text><text x="1088" y="788">10K</text>
+    <text x="970" y="812">3 of 88</text><text x="1030" y="812">2</text><text x="1088" y="812">11K</text>
+  </g>
+
+  <!-- notes -->
+  <rect x="316" y="852" width="788" height="134" rx="8" class="note"/>
+  <text x="332" y="874" class="notet b">Wireframe notes — Session › OKF tab (narrow pane, blocks stacked) — FR-8, FR-10, FR-13</text>
+  <text x="332" y="894" class="notet">• Same view as the repository tab: external bundles sit after the in-repo ones, marked with the "external · …" chip.</text>
+  <text x="332" y="912" class="notet">• An external KB first opened in a later turn appears after that turn's upload; the in-repo part stays as first uploaded.</text>
+  <text x="332" y="930" class="notet">• Label = bundle root relative to the session repository root; the absolute path is never shown (personal or team view).</text>
+  <text x="332" y="948" class="notet">• The summary chip counts the session's external KBs (and the "+N not tracked (limit)" warning when the cap was hit).</text>
+  <text x="332" y="966" class="notet">• Dashed indigo outlines mark what is new. Paths and numbers are synthetic.</text>
+</svg>

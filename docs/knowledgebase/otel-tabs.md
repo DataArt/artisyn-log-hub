@@ -8,7 +8,7 @@ tags:
   - session-view
   - reports
   - teams
-generated: { by: "claude-code", at: "2026-12-09T12:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-11T20:00:00+04:00" }
 ---
 
 # OTEL Tabs
@@ -377,14 +377,14 @@ calls (no OTEL)" with a tooltip from `cost-hints.ts`) shows next to the cost in
 | Route | Auth | Notes |
 |---|---|---|
 | `POST /api/v2/otel-realtime` | API key | hook `2.29.0`+; [hook-api-versioning.md](hook-api-versioning.md) |
-| `GET /api/v1/repositories/:repoId/otel/facts` | session | `from`/`to` ≤ 93 days, filters, `interval`, `stackBy` (+ `skill\|mcpServer\|effort\|speed`), `tz`, `teamId`; + `coverage`, `planMix` |
-| `GET /api/v1/repositories/:repoId/sessions/:sessionId/otel` | session | snapshot or `since=` delta, `stackBy` (+ the same 4); + `status.otelStatus`, `status.costExcludesUtilityCalls`, `plan`; + optional `status.realtime.unconfirmedCostUsdMicros` (OTEL-reported cost of the unconfirmed calls, present whenever the root has OTEL data) |
+| `GET /api/v1/repositories/:repoId/otel/facts` | session | `from`/`to` ≤ 93 days, filters, `interval`, `stackBy` (+ `skill\|mcpServer\|effort\|speed\|model_effort`), `split=effort`, `tz`, `teamId`; + `coverage`, `planMix` |
+| `GET /api/v1/repositories/:repoId/sessions/:sessionId/otel` | session | snapshot or `since=` delta, `stackBy` (+ the same 4 and `model_effort`), `split=effort`; `calls[*].effort`; + `status.otelStatus`, `status.costExcludesUtilityCalls`, `plan`; + optional `status.realtime.unconfirmedCostUsdMicros` (OTEL-reported cost of the unconfirmed calls, present whenever the root has OTEL data) |
 | `GET /api/v1/repositories/:repoId/sessions/:sessionId/otel-coverage` | session | `{ facts }` — the tree's transcript calls missing from OTEL (before / after the OTEL start), unconfirmed realtime calls, late start, failed chunks; `facts: null` when a request id has no call time or the tree has none; optional `teamId`; out of scope / unknown → 404 ([algorithms/otel-coverage.md](algorithms/otel-coverage.md)). Client: `useSessionOtelCoverageQuery` / `useSessionCoverageFacts` (`client/src/viewer/hooks/useSessionOtelCoverage.tsx`, `retry: false`, one cache key per session, scope from `SessionCoverageProvider` in `SessionDetailPane`) fetched only when a mismatch hint renders; `costCoverageHint` (`client/src/viewer/lib/cost-coverage-hint.ts`) builds the reasons and the verdict `!costMismatch(telemetry + missing, calculated)`, rendered by `client/src/viewer/components/CostCoverageHint.tsx` (Info / Summary note, header / Summary icon). Loading, 404, error or no reason → today's `costDiscrepancyHint` |
-| `GET /api/v1/teams/:teamId/otel/facts` | session | + `repoId[]`, `userId[]`, `stackBy=person\|repository\|…\|skill\|mcpServer\|effort\|speed`; + `coverage`, `planMix` |
+| `GET /api/v1/teams/:teamId/otel/facts` | session | + `repoId[]`, `userId[]`, `stackBy=person\|repository\|…\|skill\|mcpServer\|effort\|speed\|model_effort`, `split=effort`; + `coverage`, `planMix` |
 | `GET /api/v1/repositories/:repoId/sessions` | session | (existing list) + `costBreakdown.costExcludesUtilityCalls` and `costBreakdown.subagentCostFromOtel` per item and the `otelReason=<key>` filter (root sessions without OTEL data whose `COALESCE(otel_reason,'no-status')` equals it; unknown or repeated value → `400`) |
 | `GET …/sessions/:sessionId/logs`, `…/logs/delta` | session | (existing) + `subagentStats[*].otelCostUsd` |
 | `GET /api/v1/otel/live/status` | session | Live header entry: `{ live, liveSessions, liveAgents, costUsdMicros, spark }`, user-wide, no params (§ "Live view") |
-| `GET /api/v1/otel/live` | session | Live modal: `node`, `panel` (node keys), `tz`; tree + selected-node view + details; malformed key / unknown `tz` → 400, never 403 (§ "Live view") |
+| `GET /api/v1/otel/live` | session | Live modal: `node`, `panel` (node keys), `tz`, `split=effort`; tree + selected-node view + details; malformed key / unknown `tz` → 400, never 403 (§ "Live view") |
 
 Shapes: `server/src/logs/otel/otel-facts.types.ts`. Controllers and access rules:
 [server-endpoint-map.md](server-endpoint-map.md). No existing route, upload kind or chunk line
@@ -398,6 +398,17 @@ new `stackBy` values are additive, and `otel-status` is a new artisyn line type.
   `fb.speed` (`stackKeySql`, `teamStackKeySql`); `''` is the "not reported" key, shown by the
   client as a grey **not reported** series with an ⓘ hint (`OTEL_NOT_REPORTED_HINT`,
   `otel-chart-data.ts`). Defaults are unchanged; unknown values → 400.
+- Model × effort (task `2026-12-11-effort-level-per-call`): `stackBy=model_effort` on the repo,
+  team and session facts routes stacks by (`fb.model`, `fb.effort`) with series key
+  `"<model> · <effort|not reported>"` (client `client/src/viewer/lib/effort-split.ts`). Optional
+  `split=effort` (`splitParam`, `otel-facts.controller.ts`; any other value → 400) makes the
+  cost-flow rows carry `effort` and keys their model nodes by (model, effort); session `calls[]`
+  rows always carry `effort: string | null`. `GET /api/v1/otel/live` takes the same
+  `split=effort`: buckets, top models and flow rows gain `effort`. Without the parameter every
+  payload is unchanged. The level comes only from `otel_calls.effort` /
+  `otel_cost_buckets.effort` — no projection change, no `OTEL_PROJECTION_VERSION` bump. Client:
+  the **Model × effort** stack option and the **Split by effort** switch (`EffortSplitToggle`,
+  URL `split=effort`; `lsplit=effort` in the Live modal, `useLiveUrlState`).
 - `planMix: OtelPlanMixRow[]` (`{ plan, sessions, costUsdMicros }`) — `loadPlanMix(db, source)`
   over the same `fb` source and filters as the Total KPI, `LEFT JOIN otel_session_state` grouped by
   `NULLIF(plan,'')`, cost descending, NULL last. Rendered by `OtelPlanMix.tsx` on the Total tile

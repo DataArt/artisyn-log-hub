@@ -15,9 +15,17 @@ import { CostTrendChartPdf } from './CostTrendChartPdf';
 import { ModelMixChartPdf } from './ModelMixChartPdf';
 import { AvgCostPerSessionChartPdf } from './AvgCostPerSessionChartPdf';
 import { ExecutiveSummaryLimitationsPdf } from './ExecutiveSummaryLimitationsPdf';
+import {
+  MODEL_EFFORT_MIX_COLUMNS,
+  modelEffortMixRows,
+  type ModelEffortMixGroup,
+} from '../model-effort-mix';
+import { EFFORT_SESSION_COUNT_FOOTNOTE } from '../../../../../lib/effort-split';
 
 export interface ExecutiveSummaryPdfProps {
   data: ExecutiveSummaryReportData;
+  /** "Split by effort" on: the Model · level table under the donut (2026-12-11). */
+  effortGroups?: ModelEffortMixGroup[];
   repoUrl: string;
   teamName: string | null;
   periodLabel: string;
@@ -36,6 +44,7 @@ const LINES_PER_HOUR_FORMAT = PRODUCTIVITY_METRICS.find(
 // on-page DOM.
 export function ExecutiveSummaryPdfDocument({
   data,
+  effortGroups,
   repoUrl,
   teamName,
   periodLabel,
@@ -157,7 +166,24 @@ export function ExecutiveSummaryPdfDocument({
           <Text style={pdfStyles.sectionSubtitle}>
             Share of sessions by model
           </Text>
-          <ModelMixChartPdf modelMix={data.modelMix} />
+          <ModelMixChartPdf
+            modelMix={data.modelMix}
+            effortGroups={effortGroups}
+          />
+          {effortGroups && (
+            <>
+              <Text style={pdfStyles.sectionSubtitle}>
+                Sessions and cost by model and effort level
+              </Text>
+              <TablePdf
+                columns={MODEL_EFFORT_MIX_COLUMNS}
+                rows={modelEffortMixRows(effortGroups).map((r) => r.cells)}
+              />
+              <Text style={pdfStyles.meta}>
+                * {EFFORT_SESSION_COUNT_FOOTNOTE}
+              </Text>
+            </>
+          )}
         </View>
 
         <View style={pdfStyles.section}>
@@ -261,7 +287,9 @@ export function ExecutiveSummaryPdfDocument({
                 s.costUnavailableReason === 'unknown-model'
                   ? UNKNOWN_COST_TEXT
                   : formatCost(s.cost),
-                s.model ?? 'unknown',
+                s.dominantEffort != null
+                  ? `${s.model ?? 'unknown'} · ${s.dominantEffort}`
+                  : (s.model ?? 'unknown'),
                 `${formatReportTokens(s.inputTokens)} / ${formatReportTokens(s.outputTokens)}`,
                 `${formatReportTokens(s.cacheReadTokens)} / ${formatReportTokens(s.cacheWriteTokens)}`,
               ])}

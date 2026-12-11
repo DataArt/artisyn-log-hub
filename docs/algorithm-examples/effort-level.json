@@ -1,0 +1,194 @@
+[
+  {
+    "id": "EL-01",
+    "input": {"kind": "order", "values": ["max", null, "low", "turbo", "high", "medium", "xhigh", "auto"]},
+    "expected": {"sorted": ["low", "medium", "high", "xhigh", "max", "auto", "turbo", null]},
+    "note": "Known levels low < medium < high < xhigh < max, then unknown strings alphabetically (auto before turbo), then null (not reported) last."
+  },
+  {
+    "id": "EL-02",
+    "input": {"kind": "order", "values": [null, "zeta", "high", null, "low"]},
+    "expected": {"sorted": ["low", "high", "zeta", null, null]},
+    "note": "An unknown value sorts after every known level; two nulls compare equal and stay last."
+  },
+  {
+    "id": "EL-03",
+    "input": {"kind": "default", "model": "claude-opus-5-5"},
+    "expected": {"defaultEffort": "medium"},
+    "note": "Table row: Opus 5.5 runs at medium in Claude Code when nobody sets a level."
+  },
+  {
+    "id": "EL-04",
+    "input": {"kind": "default", "model": "claude-opus-4-7-20261001"},
+    "expected": {"defaultEffort": "xhigh"},
+    "note": "The -YYYYMMDD suffix is stripped before the lookup: claude-opus-4-7 -> xhigh."
+  },
+  {
+    "id": "EL-05",
+    "input": {"kind": "default", "model": "claude-opus-4-5"},
+    "expected": {"defaultEffort": null},
+    "note": "Opus 4.5 has no effort in Claude Code (row 'unsupported'), so there is no default to compare with."
+  },
+  {
+    "id": "EL-06",
+    "input": {"kind": "default", "model": "claude-unknown-9"},
+    "expected": {"defaultEffort": null},
+    "note": "A model missing from the table has no known default."
+  },
+  {
+    "id": "EL-07",
+    "input": {"kind": "default", "model": null},
+    "expected": {"defaultEffort": null},
+    "note": "No model at all: no default."
+  },
+  {
+    "id": "EL-08",
+    "input": {"kind": "default", "model": "claude-sonnet-5"},
+    "expected": {"defaultEffort": "high"},
+    "note": "Table row: Sonnet 5 defaults to high. A lookup that matched by prefix (claude-sonnet-5 against claude-sonnet-5-5) would give medium."
+  },
+  {
+    "id": "EL-09",
+    "input": {"kind": "above", "effort": "high", "model": "claude-opus-5-5"},
+    "expected": {"aboveDefault": true},
+    "note": "high is above Opus 5.5's default medium."
+  },
+  {
+    "id": "EL-10",
+    "input": {"kind": "above", "effort": "medium", "model": "claude-opus-5-5"},
+    "expected": {"aboveDefault": false},
+    "note": "Equal to the default is not above it (strictly greater)."
+  },
+  {
+    "id": "EL-11",
+    "input": {"kind": "above", "effort": "low", "model": "claude-opus-4-7"},
+    "expected": {"aboveDefault": false},
+    "note": "low is below Opus 4.7's default xhigh."
+  },
+  {
+    "id": "EL-12",
+    "input": {"kind": "above", "effort": "max", "model": "claude-opus-4-7-20260101"},
+    "expected": {"aboveDefault": true},
+    "note": "max > xhigh, with the date suffix stripped from the model id."
+  },
+  {
+    "id": "EL-13",
+    "input": {"kind": "above", "effort": "turbo", "model": "claude-opus-5-5"},
+    "expected": {"aboveDefault": null},
+    "note": "An unknown level cannot be compared with the default: cannot tell, no mark."
+  },
+  {
+    "id": "EL-14",
+    "input": {"kind": "above", "effort": null, "model": "claude-opus-5-5"},
+    "expected": {"aboveDefault": null},
+    "note": "Level not reported: cannot tell."
+  },
+  {
+    "id": "EL-15",
+    "input": {"kind": "above", "effort": "high", "model": "claude-fable-5-1"},
+    "expected": {"aboveDefault": null},
+    "note": "Fable 5.1 is 'unsupported' in Claude Code, so a call that still reports high shows the raw level with 'default unknown' and no mark."
+  },
+  {
+    "id": "EL-16",
+    "input": {"kind": "above", "effort": "high", "model": null},
+    "expected": {"aboveDefault": null},
+    "note": "No model: no default, cannot tell."
+  },
+  {
+    "id": "EL-17",
+    "input": {"kind": "dominant", "rows": [{"effort": "high", "outputTokens": 100}, {"effort": "medium", "outputTokens": 300}, {"effort": "high", "outputTokens": 250}]},
+    "expected": {"dominantEffort": "high"},
+    "note": "Rows of one level are summed first: high 100 + 250 = 350 > medium 300. Picking the single largest row would give medium."
+  },
+  {
+    "id": "EL-18",
+    "input": {"kind": "dominant", "rows": [{"effort": "medium", "outputTokens": 100}, {"effort": "high", "outputTokens": 100}]},
+    "expected": {"dominantEffort": "high"},
+    "note": "Tie on output tokens: the higher level wins."
+  },
+  {
+    "id": "EL-19",
+    "input": {"kind": "dominant", "rows": [{"effort": null, "outputTokens": 200}, {"effort": "low", "outputTokens": 200}]},
+    "expected": {"dominantEffort": "low"},
+    "note": "Not reported loses every tie, even against low."
+  },
+  {
+    "id": "EL-20",
+    "input": {"kind": "dominant", "rows": [{"effort": null, "outputTokens": 500}, {"effort": "low", "outputTokens": 10}]},
+    "expected": {"dominantEffort": null},
+    "note": "Not reported with the most output tokens is the dominant level (null)."
+  },
+  {
+    "id": "EL-21",
+    "input": {"kind": "dominant", "rows": []},
+    "expected": {"dominantEffort": null},
+    "note": "No rows: no dominant level."
+  },
+  {
+    "id": "EL-22",
+    "input": {"kind": "dominant", "rows": [{"effort": "max", "outputTokens": 50}, {"effort": "turbo", "outputTokens": 50}]},
+    "expected": {"dominantEffort": "turbo"},
+    "note": "Tie between max and an unknown value: unknown values sort after max, so the unknown one wins the tie."
+  },
+  {
+    "id": "EL-23",
+    "input": {"kind": "split", "tokens": {"inputTokens": 300000, "outputTokens": 30000}, "calls": [{"inputTokens": 100000, "outputTokens": 10000}, {"inputTokens": 200000, "outputTokens": 20000}], "callGroups": ["high", "medium"], "pricing": {"priceIn": 5, "priceOut": 25, "priceCacheR": 0.5, "priceCacheW5m": 6.25, "priceCacheW1h": 10, "priceWebSearch": 0.01}},
+    "expected": {"total": 2.25, "groups": [{"effort": "medium", "calls": 1, "input": 200000, "output": 20000, "cacheRead": 0, "cacheWrite": 0, "cost": 1.5}, {"effort": "high", "calls": 1, "input": 100000, "output": 10000, "cacheRead": 0, "cacheWrite": 0, "cost": 0.75}]},
+    "note": "Each call's cost goes to its level: high 0.1*5 + 0.01*25 = 0.75; medium 0.2*5 + 0.02*25 = 1.5; total 2.25. No not-reported group: the calls cover the aggregates."
+  },
+  {
+    "id": "EL-24",
+    "input": {"kind": "split", "tokens": {"inputTokens": 1000000, "outputTokens": 100000, "outputTokensFast": 100000, "webSearchRequests": 2}, "calls": [{"outputTokens": 100000, "outputTokensFast": 100000}, {"inputTokens": 1000000}], "callGroups": ["high", "low"], "callWebSearch": [2, 0], "pricing": {"priceIn": 5, "priceOut": 25, "priceCacheR": 0.5, "priceCacheW5m": 6.25, "priceCacheW1h": 10, "priceWebSearch": 0.01}},
+    "expected": {"total": 10.02, "groups": [{"effort": "low", "calls": 1, "input": 1000000, "output": 0, "cacheRead": 0, "cacheWrite": 0, "cost": 5}, {"effort": "high", "calls": 1, "input": 0, "output": 100000, "cacheRead": 0, "cacheWrite": 0, "cost": 5.02}]},
+    "note": "Fast surcharge and web search go to the call's level: high = 0.1*25 + 0.1*25 (fast surcharge) + 2*0.01 = 5.02; low = 1*5 = 5; total 10.02."
+  },
+  {
+    "id": "EL-25",
+    "input": {"kind": "split", "tokens": {"inputTokens": 1000000}, "calls": [{"inputTokens": 1000000}], "pricing": {"priceIn": 5, "priceOut": 25, "priceCacheR": 0.5, "priceCacheW5m": 6.25, "priceCacheW1h": 10, "priceWebSearch": 0.01}},
+    "expected": {"total": 5, "groups": [{"effort": null, "calls": 1, "input": 1000000, "output": 0, "cacheRead": 0, "cacheWrite": 0, "cost": 5}]},
+    "note": "Per-call tokens but no levels (no effort key): everything is one not-reported group, cost 5."
+  },
+  {
+    "id": "EL-26",
+    "input": {"kind": "split", "tokens": {"outputTokens": 100000}, "pricing": {"priceIn": 5, "priceOut": 25, "priceCacheR": 0.5, "priceCacheW5m": 6.25, "priceCacheW1h": 10, "priceWebSearch": 0.01}},
+    "expected": {"total": 2.5, "groups": [{"effort": null, "calls": 0, "input": 0, "output": 100000, "cacheRead": 0, "cacheWrite": 0, "cost": 2.5}]},
+    "note": "No per-call rows at all: one not-reported group with the aggregates; call count unknown (0); cost 0.1*25 = 2.5."
+  },
+  {
+    "id": "EL-27",
+    "input": {"kind": "split", "tokens": {"inputTokens": 1000000, "webSearchRequests": 3}, "calls": [{"inputTokens": 1000000}], "callGroups": ["high"], "pricing": {"priceIn": 5, "priceOut": 25, "priceCacheR": 0.5, "priceCacheW5m": 6.25, "priceCacheW1h": 10, "priceWebSearch": 0.01}},
+    "expected": {"total": 5.03, "groups": [{"effort": "high", "calls": 1, "input": 1000000, "output": 0, "cacheRead": 0, "cacheWrite": 0, "cost": 5}, {"effort": null, "calls": 0, "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "cost": 0.03}]},
+    "note": "Web search without per-call counts is not attributed: high gets the call's 5, not reported gets 3*0.01 = 0.03 (total - per-call)."
+  },
+  {
+    "id": "EL-28",
+    "input": {"kind": "split", "tokens": {"inputTokens": 1000000, "outputTokens": 100000}, "calls": [{"inputTokens": 1000000}, {"outputTokens": 100000}], "callGroups": ["high", null], "pricing": {"priceIn": 5, "priceOut": 25, "priceCacheR": 0.5, "priceCacheW5m": 6.25, "priceCacheW1h": 10, "priceWebSearch": 0.01}},
+    "expected": {"total": 7.5, "groups": [{"effort": "high", "calls": 1, "input": 1000000, "output": 0, "cacheRead": 0, "cacheWrite": 0, "cost": 5}, {"effort": null, "calls": 1, "input": 0, "output": 100000, "cacheRead": 0, "cacheWrite": 0, "cost": 2.5}]},
+    "note": "A call without the field is its own not-reported call: high 5, not reported 0.1*25 = 2.5."
+  },
+  {
+    "id": "EL-29",
+    "input": {"kind": "split", "tokens": {"inputTokens": 240000}, "calls": [{"inputTokens": 150000}, {"inputTokens": 90000}], "callGroups": ["high", "low"], "pricing": {"priceIn": 0.1, "priceOut": 0.5, "priceCacheR": 0.01, "priceCacheW5m": 0.125, "priceCacheW1h": 0.2, "priceWebSearch": 0.01, "tiers": [{"aboveTokens": 100000, "priceIn": 0.5, "priceOut": 2.5, "priceCacheR": 0.05, "priceCacheW5m": 0.625, "priceCacheW1h": 1}]}},
+    "expected": {"total": 0.084, "groups": [{"effort": "low", "calls": 1, "input": 90000, "output": 0, "cacheRead": 0, "cacheWrite": 0, "cost": 0.009}, {"effort": "high", "calls": 1, "input": 150000, "output": 0, "cacheRead": 0, "cacheWrite": 0, "cost": 0.075}]},
+    "note": "Tiers price per call: the 150k-prompt call is over the 100k tier (0.15*0.5 = 0.075, high), the 90k one stays on base (0.09*0.1 = 0.009, low). Pricing both at one rate from the aggregates would move cost between levels."
+  },
+  {
+    "id": "EL-30",
+    "input": {"kind": "split", "tokens": {"inputTokens": 2000000}, "calls": [{"inputTokens": 1000000}], "callGroups": ["high"], "pricing": {"priceIn": 5, "priceOut": 25, "priceCacheR": 0.5, "priceCacheW5m": 6.25, "priceCacheW1h": 10, "priceWebSearch": 0.01}},
+    "expected": {"total": 10, "groups": [{"effort": "high", "calls": 1, "input": 1000000, "output": 0, "cacheRead": 0, "cacheWrite": 0, "cost": 5}, {"effort": null, "calls": 0, "input": 1000000, "output": 0, "cacheRead": 0, "cacheWrite": 0, "cost": 5}]},
+    "note": "Aggregates larger than the call sums: the uncovered 1M input tokens and their cost 10 - 5 = 5 go to not reported."
+  },
+  {
+    "id": "EL-31",
+    "input": {"kind": "split", "tokens": {"inputTokens": 1000000, "outputTokens": 100000}, "calls": [{"inputTokens": 1000000}, {"outputTokens": 100000}], "callGroups": ["high"], "pricing": {"priceIn": 5, "priceOut": 25, "priceCacheR": 0.5, "priceCacheW5m": 6.25, "priceCacheW1h": 10, "priceWebSearch": 0.01}},
+    "expected": {"total": 7.5, "groups": [{"effort": null, "calls": 2, "input": 1000000, "output": 100000, "cacheRead": 0, "cacheWrite": 0, "cost": 7.5}]},
+    "note": "Levels that do not line up with the calls (1 level for 2 calls) are ignored: one not-reported group with everything, 5 + 2.5 = 7.5."
+  },
+  {
+    "id": "EL-32",
+    "input": {"kind": "split", "tokens": {"cacheReadTokens": 2000000, "cacheWrite5mTokens": 400000, "cacheWrite1hTokens": 600000}, "calls": [{"cacheReadTokens": 2000000, "cacheWrite5mTokens": 400000, "cacheWrite1hTokens": 600000}], "callGroups": ["medium"], "pricing": {"priceIn": 5, "priceOut": 25, "priceCacheR": 0.5, "priceCacheW5m": 6.25, "priceCacheW1h": 10, "priceWebSearch": 0.01}},
+    "expected": {"total": 9.5, "groups": [{"effort": "medium", "calls": 1, "input": 0, "output": 0, "cacheRead": 2000000, "cacheWrite": 1000000, "cost": 9.5}]},
+    "note": "Cache reads and both cache-write TTLs go to the call's level: 2*0.5 + 0.4*6.25 + 0.6*10 = 1 + 2.5 + 6 = 9.5; cacheWrite = 5m + 1h = 1,000,000."
+  }
+]

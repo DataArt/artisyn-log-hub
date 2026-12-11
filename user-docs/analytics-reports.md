@@ -16,8 +16,14 @@ The toolbar at the top controls every view:
 - **Time window:** presets **1d / 2d / 3d / 1w / 2w / 1m** (rolling from now), or **Custom** for
   an exact date range.
 - **Group by:** no grouping, by branch, by user (team repositories only), or — under
-  **Attributes**, once session attributes are configured — by any session attribute.
+  **Attributes**, once session attributes are configured — by any session attribute. **Group by
+  effort level** splits each session's calls, tokens and cost by the
+  [effort level](cost-and-context.md#effort-level) they ran at; a session that ran at several
+  levels is counted once per level.
 - **Branches** / **Users:** popovers to limit the data to a selection.
+- **Effort:** keeps only the sessions whose dominant effort level (the level with the most
+  output tokens) is one of the picked levels; **not reported** keeps the sessions without a
+  recorded level.
 - **Layout:** **Vertical (timeline)** — values over time — or **Horizontal (ranking)** — totals
   side by side.
 
@@ -59,6 +65,10 @@ day / week / month, will we stay within the budget, and on what did the money go
 - daily (or hourly) spend bars with the budget pace line and the anomaly days;
 - cost slices by model, user, repository, branch, sub-agent, skill and MCP server;
 - the costly sessions, far above the period's average.
+
+The Model slice, the Budget report's top model slice, the Executive Summary's model mix and the
+OTEL tabs have a **Split by effort** switch that splits each model row by
+[effort level](cost-and-context.md#effort-level).
 
 Every member of a team can open it; a plain member of a restricted team sees only their own
 spend. How to set a budget, how the spend and the forecast are computed, and the notices are in

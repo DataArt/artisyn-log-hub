@@ -10,11 +10,23 @@ export interface AnalyticsState {
   customTo?: string;
   // Widened to accept `attr:<key>` — grouping by a
   // resolved session attribution definition, alongside the existing branch/user options.
-  groupBy: 'none' | 'branch' | 'user' | `attr:${string}` | `tag:${string}`;
+  groupBy:
+    | 'none'
+    | 'branch'
+    | 'user'
+    | 'effort'
+    | `attr:${string}`
+    | `tag:${string}`;
   branches: string[];
   users: string[];
   /** `tag=` filters (otel-session-tags), URL `tag`, forwarded on every request. */
   tags: TagFilter[];
+  /**
+   * Effort-level filter (2026-12-11 effort-level-per-call, URL `aeff`, repeatable; empty value
+   * = not reported): keeps sessions whose dominant level is one of these; null = not reported.
+   * Timeline views only.
+   */
+  efforts: (string | null)[];
   view:
     | 'work-time'
     | 'cost'
@@ -47,6 +59,7 @@ export const DEFAULT_STATE: AnalyticsState = {
   branches: [],
   users: [],
   tags: [],
+  efforts: [],
   view: 'work-time',
   layout: 'vertical',
 };

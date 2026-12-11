@@ -10,6 +10,8 @@ import { useSearchParams } from 'react-router-dom';
 import { HOME_LIVE_KEY } from './live-node-key';
 
 export const LIVE_URL_PARAM = 'live';
+/** The modal's "Split by effort" switch (`lsplit=effort`, 2026-12-11); dropped on close. */
+export const LIVE_SPLIT_PARAM = 'lsplit';
 
 export interface LiveUrlState {
   /** The selected node key; null while the modal is closed. */
@@ -31,8 +33,10 @@ export function useLiveUrlState(): LiveUrlState {
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);
-          if (key === null) next.delete(LIVE_URL_PARAM);
-          else next.set(LIVE_URL_PARAM, key);
+          if (key === null) {
+            next.delete(LIVE_URL_PARAM);
+            next.delete(LIVE_SPLIT_PARAM);
+          } else next.set(LIVE_URL_PARAM, key);
           return next;
         },
         { replace },

@@ -149,7 +149,7 @@ other server spec, including all `*.e2e-spec.ts`, was deleted on 2026-10-16 — 
 The hook (`hook/`) is a standalone, dependency-free Node package. `npm test` (from `hook/`) runs
 `node scripts/run-tests.js`, which collects `hook/.claude/telemetry_tool/__tests__/*.test.js` and
 hands them to `node --test` (a glob given straight to `node --test` needs Node ≥ 21; the hook
-supports Node ≥ 18.19). Only the three `*.algo.test.js` files remain (`cost-formula`, `work-time`,
+supports Node ≥ 22). Only the three `*.algo.test.js` files remain (`cost-formula`, `work-time`,
 `ndjson-tolerance`); doc rows marked server-only are skipped there by design.
 `__tests__/test-helpers.js` stays because `tests/scenarios/helpers/hook-process.ts` uses it.
 

@@ -1,0 +1,9 @@
+{
+  "claude-opus-5-5":  { "priceIn": 4,   "priceOut": 20,  "priceCacheR": 0.2,  "priceCacheW5m": 5,     "priceCacheW1h": 8,   "priceWebSearch": 0.01 },
+  "claude-opus-5":    { "priceIn": 5,   "priceOut": 25,  "priceCacheR": 0.5,  "priceCacheW5m": 6.25,  "priceCacheW1h": 10,  "priceWebSearch": 0.01 },
+  "claude-sonnet-5-5":{ "priceIn": 2,   "priceOut": 10,  "priceCacheR": 0.1,  "priceCacheW5m": 2.5,   "priceCacheW1h": 4,   "priceWebSearch": 0.01 },
+  "claude-sonnet-5":  { "priceIn": 2,   "priceOut": 10,  "priceCacheR": 0.2,  "priceCacheW5m": 2.5,   "priceCacheW1h": 4,   "priceWebSearch": 0.01 },
+  "claude-haiku-5-5": { "priceIn": 0.1, "priceOut": 0.5, "priceCacheR": 0.01, "priceCacheW5m": 0.125, "priceCacheW1h": 0.2, "priceWebSearch": 0.01 },
+  "claude-fable-5-1": { "priceIn": 10,  "priceOut": 50,  "priceCacheR": 0.25, "priceCacheW5m": 12.5,  "priceCacheW1h": 20,  "priceWebSearch": 0.01 },
+  "claude-fable-5-2": { "priceIn": 10,  "priceOut": 50,  "priceCacheR": 0.25, "priceCacheW5m": 12.5,  "priceCacheW1h": 20,  "priceWebSearch": 0.01 }
+}

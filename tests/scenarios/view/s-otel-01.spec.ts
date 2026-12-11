@@ -565,6 +565,62 @@ test('@S-OTEL-01 repository and session OTEL tabs from uploaded chunks @mode-a',
     await expect(page.getByTestId('otel-legend-not-reported-hint'), 'no hint for the existing groupings').toHaveCount(0);
   });
 
+  await test.step('2026-12-11 effort-level-per-call (API). stackBy=model_effort keys the buckets «<model> · <level | not reported>» and sums to the total on the repository and session routes; split=effort gives each cost-flow row its level, the levels of a flow sum to the unsplit flow, and the unsplit flows carry no level; session OTEL calls carry their level', async () => {
+    const keyOf = (model: string, effort: string | null) => `${model} · ${effort ?? 'not reported'}`;
+    const stacked = await repoFacts(owner, repoId, { stackBy: 'model_effort' });
+    expect(new Set(stacked.buckets.map((b) => b.key))).toEqual(
+      new Set([keyOf(MODEL_A, ATTR.effort), keyOf(MODEL_A, null), keyOf(MODEL_B, null)]),
+    );
+    expect(sumMicros(stacked.buckets), 'model_effort: Σ buckets = the total').toBe(totalMain);
+    expect(sumMicros(stacked.buckets.filter((b) => b.key === keyOf(MODEL_A, ATTR.effort)))).toBe(micros(turn1.calls.main1.costUsd));
+
+    const session = await sessionOtel(owner, repoId, s1, { stackBy: 'model_effort' });
+    expect(new Set(session.buckets.map((b) => b.key))).toEqual(new Set([keyOf(MODEL_A, ATTR.effort), keyOf(MODEL_A, null)]));
+    expect(sumMicros(session.buckets)).toBe(turn1.totalMicros);
+    const byReq = new Map(session.calls.map((c) => [c.requestId, c]));
+    expect(byReq.get(turn1.calls.main1.requestId)?.effort, 'the call with the attribute').toBe(ATTR.effort);
+    expect(byReq.get(turn1.calls.main2.requestId)?.effort, 'a call without it').toBeNull();
+
+    const unsplit = await repoFacts(owner, repoId);
+    expect(unsplit.flows.every((f) => !('effort' in f)), 'no level without split=effort').toBe(true);
+    const split = await repoFacts(owner, repoId, { split: 'effort' });
+    expect(split.flows.every((f) => 'effort' in f), 'every split flow carries its level').toBe(true);
+    expect(sumMicros(split.flows)).toBe(sumMicros(unsplit.flows));
+    expect(sumMicros(split.flows.filter((f) => f.effort === ATTR.effort))).toBe(micros(turn1.calls.main1.costUsd));
+    const flowKey = (f: { model: string | null; userEmail: string | null; branch: string | null }) => `${f.model}|${f.userEmail}|${f.branch}`;
+    for (const f of unsplit.flows.filter((x) => !x.other)) {
+      expect(sumMicros(split.flows.filter((s) => !s.other && flowKey(s) === flowKey(f))), `levels of ${flowKey(f)}`).toBe(Number(f.costUsdMicros));
+    }
+    expect(await repoFactsStatus(owner, repoId, { split: 'model' }), 'only effort is a split').toBe(400);
+  });
+
+  await test.step('2026-12-11 effort-level-per-call (UI). the «Model × effort» stack sends stackBy=model_effort and lists «<model> · <level>» in the legend; the cost flow’s «Split by effort» switch lands in the URL as split=effort, re-requests the facts with it and names the model column «Model · effort» with one node per (model, level)', async () => {
+    const keyOf = (model: string, effort: string | null) => `${model} · ${effort ?? 'not reported'}`;
+    const facts: string[] = [];
+    page.on('request', (r) => {
+      if (r.url().includes(`/repositories/${repoId}/otel/facts?`)) facts.push(r.url());
+    });
+    const sent = (param: string, value: string) =>
+      expect.poll(() => facts.some((u) => new URL(u).searchParams.get(param) === value), { message: `${param}=${value}` }).toBe(true);
+    await openRepoOtel(page, owner, repoId);
+    await page.getByTestId('otel-chart-controls').getByRole('button', { name: 'Model × effort', exact: true }).click();
+    await sent('stackBy', 'model_effort');
+    const legend = page.getByTestId('otel-chart-legend');
+    await expect(legend).toContainText(keyOf(MODEL_A, ATTR.effort));
+    await expect(legend).toContainText(keyOf(MODEL_A, null));
+    await expect(legend).toContainText(keyOf(MODEL_B, null));
+
+    const flow = page.getByTestId('otel-cost-flow');
+    await flow.getByTestId('otel-flow-split-effort').click();
+    await expect(page).toHaveURL(/split=effort/);
+    await sent('split', 'effort');
+    await expect(flow.locator('svg text').filter({ hasText: /^Model · effort$/ })).toHaveCount(1);
+    await expect(flow.locator('svg text').filter({ hasText: keyOf(MODEL_A, ATTR.effort) })).toHaveCount(1);
+    await flow.getByTestId('otel-flow-split-effort').click();
+    await expect(page).not.toHaveURL(/split=effort/);
+    await expect(flow.locator('svg text').filter({ hasText: /^Model$/ })).toHaveCount(1);
+  });
+
   await test.step('FR-27. the chart tooltip lists the bucket’s series sorted by value with share bars, then the total', async () => {
     await openRepoOtel(page, owner, repoId, '&otelInterval=5m&otelPeriod=24h');
     const bar = page.getByTestId('otel-cost-chart').locator('.recharts-bar-rectangle path, .recharts-rectangle').first();
@@ -650,6 +706,17 @@ test('@S-OTEL-01 repository and session OTEL tabs from uploaded chunks @mode-a',
     await expect(row(page, `${tag1}l3`)).toHaveAttribute('data-hidden', 'true');
     await row(page, `${tag1}l1`).click();
     await expect(page.getByTestId('otel-span-details')).toContainText(`${tag1}-req-1`);
+  });
+
+  await test.step('2026-12-11 effort-level-per-call (UI). the session OTEL calls: the llm_request of the call with the effort attribute shows its level icon and the details name the level; a call without it shows no icon and «not reported»', async () => {
+    await expect(row(page, `${tag1}l1`).getByTestId('effort-icon')).toHaveAttribute('data-effort', ATTR.effort);
+    await expect(row(page, `${tag1}l2`).getByTestId('effort-icon')).toHaveCount(0);
+    await expect(page.getByTestId('otel-span-effort')).toContainText(ATTR.effort);
+    await row(page, `${tag1}l2`).click();
+    await expect(page.getByTestId('otel-span-effort')).toHaveText('not reported');
+    // The session tab offers the same stack.
+    await page.getByTestId('session-otel-tab').getByRole('button', { name: 'Model × effort', exact: true }).click();
+    await expect(page.getByTestId('otel-chart-legend')).toContainText(`${MODEL_A} · ${ATTR.effort}`);
   });
 
   const ooo = `otel01-${run}-ooo`;
@@ -1078,6 +1145,57 @@ test('@S-OTEL-01 live session tab: realtime batches, highlight, delta polls, pau
     const byReq = new Map(snap.calls.map((c) => [c.requestId, c]));
     expect(byReq.get(`${tag}-req-1`)).toMatchObject({ structure: 'main', provisional: true, confirmed: false, changeKind: 'new' });
     expect(byReq.get(`${tag}-req-3`)).toMatchObject({ structure: 'hidden', confirmed: false });
+  });
+
+  await test.step('2026-12-11 effort-level-per-call (Live API). split=effort: the buckets, top models and flow rows of the live view carry the level (null = not reported) and sum to the unsplit view; without it no row carries a level', async () => {
+    type Row = { costUsdMicros: string; effort?: string | null };
+    type Live = { view: { buckets: Row[]; flows: Row[] }; details: { topModels: Row[] | null } | null };
+    const liveView = async (split: boolean): Promise<Live> => {
+      const p = new URLSearchParams({ node: 'home', panel: 'home', tz: 'UTC' });
+      if (split) p.set('split', 'effort');
+      const res = await owner.api.get(`/api/v1/otel/live?${p.toString()}`);
+      expect(res.status(), await res.text()).toBe(200);
+      return (await res.json()) as Live;
+    };
+    const plain = await liveView(false);
+    const split = await liveView(true);
+    expect(plain.view.buckets.length, 'the live session has buckets in the window').toBeGreaterThan(0);
+    for (const [name, a, b] of [
+      ['buckets', plain.view.buckets, split.view.buckets],
+      ['flows', plain.view.flows, split.view.flows],
+      ['topModels', plain.details?.topModels ?? [], split.details?.topModels ?? []],
+    ] as const) {
+      expect(a.every((r) => !('effort' in r)), `${name}: no level unsplit`).toBe(true);
+      expect(b.every((r) => 'effort' in r), `${name}: a level on every split row`).toBe(true);
+      expect(sumMicros(b), `${name}: Σ split = Σ unsplit`).toBe(sumMicros(a));
+    }
+    // No call of this turn reports a level.
+    expect(split.view.buckets.every((r) => r.effort === null)).toBe(true);
+
+    // UI: the Live modal's «Split by effort» switch lives in the URL as lsplit=effort (the modal
+    // overlays pages that own `split`), re-polls with split=effort and is dropped on close.
+    const liveCalls: string[] = [];
+    const onLive = (r: { url: () => string }) => {
+      if (r.url().includes('/api/v1/otel/live?')) liveCalls.push(r.url());
+    };
+    page.on('request', onLive);
+    await skipNewUserNudge(page.context());
+    await owner.signIn(page);
+    await page.goto(`/#/repos/${repoId}?live=home`);
+    const modal = page.getByTestId('live-modal');
+    await expect(modal).toBeVisible({ timeout: 20_000 });
+    const sw = modal.getByTestId('live-split-effort');
+    await expect(sw).toHaveAttribute('data-state', 'unchecked');
+    await sw.click();
+    await expect(page).toHaveURL(/lsplit=effort/);
+    await expect.poll(() => liveCalls.some((u) => new URL(u).searchParams.get('split') === 'effort')).toBe(true);
+    await expect(sw).toHaveAttribute('data-state', 'checked');
+    await page.keyboard.press('Escape');
+    await expect(modal).toHaveCount(0);
+    await expect(page).not.toHaveURL(/lsplit=/);
+    page.off('request', onLive);
+    // The next step installs the page clock before the tab mounts: leave the SPA.
+    await page.goto('about:blank');
   });
 
   const polls = countOtelPolls(page, live);

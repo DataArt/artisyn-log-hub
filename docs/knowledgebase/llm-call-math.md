@@ -5,7 +5,7 @@ description: "Token counting and cost formulas: TokenBreakdown fields, computeCo
 tags:
   - tokens
   - cost
-generated: { by: "human:denistsyplakov", at: "2026-11-03T00:00:00+04:00" }
+generated: { by: "human:denistsyplakov", at: "2026-12-11T20:00:00+04:00" }
 ---
 
 # LLM Call Math
@@ -230,6 +230,54 @@ shared `loadTreeCostRows` / `readTreeCost` of `session-tree-cost.sql.ts`, like t
 `turn-end-cost-advisor.service.ts` (tree members) and `sessions/sessions.service.ts` (the
 delete-time audit row, read before the purge). **Adding a hand-written session cost expression
 next to these is a review-blocking defect.**
+
+### Per-effort-level split — `session_effort_costs`
+
+Task `2026-12-11-effort-level-per-call` (migration `0111`). The level a call ran at is an
+**attribution dimension, never a rate**: it moves cost between buckets, it never changes it. The
+rules (level order, per-model defaults, above-default, dominant level, `computeCostSplit`) are in
+[algorithms/effort-level.md](algorithms/effort-level.md); this is how they are stored and read.
+
+- **Ingest.** `extractClaudeStats` keeps `effort ?? perTurnEffort` per deduplicated assistant
+  message (last line per `message.id`, next to `usage.speed`) and writes it into
+  `session_call_tokens.calls` as the optional run-length key `effort: [[level|null, count], …]`
+  (call order) plus a per-call `webSearchRequests: number[]`. `replaceSessionCallTokens` checks
+  only the per-call number arrays for equal length; `effort` is valid when its counts sum to the
+  call count, otherwise it is dropped. No `INGEST_VERSION` bump, no backfill: sessions ingested
+  before the upgrade have no `effort` key and read as "not reported".
+- **Table.** `session_effort_costs (session_id, model_id, effort)` PK; `model_id` is the
+  session's priced `session_costs.model_id` (`''` unknown), `effort` `varchar(64)` with `''` = not
+  reported (as `otel_cost_buckets.effort`; unknown strings kept as-is); `calls`, the four token
+  columns and `cost` (`NULL` = unpriced).
+- **Writer.** `recomputeSessionCosts` is the only writer: for every session of the batch it
+  deletes and re-inserts its rows in the same pass as the `session_costs` upsert, from
+  `computeCostSplit` over the same tokens and rates. Stale invalidation needs nothing new — a
+  stale `session_costs` row is recomputed with its child rows. `purgeSessionChildData` deletes
+  them; `ON DELETE CASCADE` covers the rest.
+- **Split rule.** Per-call cost (tier rate of the call, fast surcharge, the call's web-search
+  requests) goes to the call's level; whatever the per-call rows do not cover (no `calls`, no
+  `effort` key, no per-call `webSearchRequests`) goes to `''` as `session_costs.cost − Σ
+  per-level`, so Σ rows = `session_costs.cost` by construction. A session with **no rows** (cost
+  computed before `0111`) reads as one `''` row at `session_costs.cost`.
+- **Tree read helper.** `treeEffortSplitCtes(rootIdsArray)` (`logs/session-effort.sql.ts`, after
+  `descendantSessionsCte` and `treeCostCtes` in the same `WITH RECURSIVE`) yields
+  `tree_effort_split(root_id, part, model_id, effort, calls, …tokens, cost, session_row_id)` with
+  `part` = `lead` (root rows), `subagent` (descendant rows), `unattributed` (the old-Claude-Code
+  sub-agent OTEL excess of `selectSubagentCost`, always `''`) and `utility` (the root's utility
+  calls priced as `utilityCostsCte`, levelled by `otel_calls.effort` joined on request id; no
+  match or no request id → `''`). Σ cost per root = `resolveSessionTotalCost`. The transcript
+  level wins; only utility calls take the OTEL level. Wrappers: `loadTreeEffortSplit`,
+  `treeEffortMixSql` / `readEffortMix` (list `effortMix`), `dominantEffortSql` /
+  `loadTreeDominantEffort` (dominant level over transcript output tokens, lead + sub-agents,
+  computed at read time, utility calls excluded).
+- **Readers.** Session effort route (`SessionEffortService` / `buildSessionEffortView`), session
+  list (`effortMix`, `dominantEffort`), `analytics/timeline` (`groupBy=effort` via
+  `splitTimelineByEffort` in `logs/timeline-effort-split.ts`, `effort=` filter on the dominant
+  level), Executive Summary and Spend / Budget report (`split=effort`). None reads transcripts or
+  `session_call_tokens` at request time. OTEL and Live read the level straight from
+  `otel_calls.effort` / `otel_cost_buckets.effort`.
+- **Fan-out.** Under a level split a session counts once per level it ran at; responses carry
+  `sessionCountNonAdditive: true` and the client prints the footnote. Costs always add up.
 
 ### Two cost sources: computed vs. telemetry
 

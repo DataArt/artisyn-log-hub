@@ -489,10 +489,12 @@ interface BucketDbRow {
   output_tokens: DbValue;
   cache_read_tokens: DbValue;
   cache_write_tokens: DbValue;
+  effort: string | null;
 }
 
 /**
- * One row per `(bucket_start, structure, model, skill, mcp_server)` in `window` over the DISTINCT
+ * One row per `(bucket_start, structure, model, skill, mcp_server)` — plus the effort level with
+ * `splitEffort` (2026-12-11 effort-level-per-call) — in `window` over the DISTINCT
  * `rootIds` (DD-7): from `otel_cost_buckets`, or — for an agent, which buckets do not carry —
  * from that agent's `otel_calls` binned by `date_bin('5 minutes', …)`.
  */
@@ -501,8 +503,15 @@ export async function loadOtelLiveBuckets(
   rootIds: number[],
   window: OtelLiveWindow,
   agent?: OtelLiveAgentFilter,
+  splitEffort = false,
 ): Promise<OtelLiveBucket[]> {
   if (rootIds.length === 0) return [];
+  // `split=effort` adds the level as the 12th column and a grouping key; unsplit it is a
+  // constant NULL, which leaves the groups unchanged and is not put into the response.
+  const bucketEffort = splitEffort
+    ? sql`NULLIF(b.effort, '')`
+    : sql`NULL::text`;
+  const callEffort = splitEffort ? sql`NULLIF(c.effort, '')` : sql`NULL::text`;
   const query =
     agent === undefined
       ? sql`
@@ -510,14 +519,15 @@ export async function loadOtelLiveBuckets(
            SUM(b.calls) AS calls, SUM(b.cost_usd_micros) AS cost,
            SUM(b.input_tokens) AS input_tokens, SUM(b.output_tokens) AS output_tokens,
            SUM(b.cache_read_tokens) AS cache_read_tokens,
-           SUM(b.cache_write_tokens) AS cache_write_tokens
+           SUM(b.cache_write_tokens) AS cache_write_tokens,
+           ${bucketEffort} AS effort
       FROM otel_cost_buckets b
      WHERE b.session_id = ANY(${intArray(rootIds)})
        AND b.bucket_start >= ${window.from}
        AND b.bucket_start < ${window.to}
        AND b.calls <> 0
-     GROUP BY 1, 2, 3, 4, 5
-     ORDER BY 1, 2, 3, 4, 5`
+     GROUP BY 1, 2, 3, 4, 5, 12
+     ORDER BY 1, 2, 3, 12, 4, 5`
       : sql`
     SELECT ${bin5m(sql`c.event_time`)} AS start, c.structure,
            COALESCE(c.model, '') AS model, COALESCE(c.skill_name, '') AS skill,
@@ -525,19 +535,21 @@ export async function loadOtelLiveBuckets(
            COUNT(*) AS calls, COALESCE(SUM(c.cost_usd_micros), 0) AS cost,
            SUM(c.input_tokens) AS input_tokens, SUM(c.output_tokens) AS output_tokens,
            SUM(c.cache_read_tokens) AS cache_read_tokens,
-           SUM(c.cache_write_tokens) AS cache_write_tokens
+           SUM(c.cache_write_tokens) AS cache_write_tokens,
+           ${callEffort} AS effort
       FROM otel_calls c
      WHERE c.session_id = ANY(${intArray(rootIds)})
        AND c.event_time >= ${window.from}
        AND c.event_time < ${window.to}
        ${callAgentSql(agent, 'c')}
-     GROUP BY 1, 2, 3, 4, 5
-     ORDER BY 1, 2, 3, 4, 5`;
+     GROUP BY 1, 2, 3, 4, 5, 12
+     ORDER BY 1, 2, 3, 12, 4, 5`;
   const result = await db.execute(query);
   return (result.rows as unknown as BucketDbRow[]).map((r) => ({
     start: isoOrEpoch(r.start),
     structure: r.structure as OtelStructure,
     model: r.model ?? '',
+    ...(splitEffort ? { effort: r.effort } : {}),
     skill: r.skill ?? '',
     mcpServer: r.mcp_server ?? '',
     calls: toNum(r.calls),
@@ -747,40 +759,49 @@ export async function loadOtelLiveTopModels(
   rootIds: number[],
   window: OtelLiveWindow,
   agent?: OtelLiveAgentFilter,
+  splitEffort = false,
 ): Promise<OtelLiveTopModel[]> {
   if (rootIds.length === 0) return [];
+  // `split=effort`: one row per (model, level); unsplit the level is a constant NULL.
+  const bucketEffort = splitEffort
+    ? sql`NULLIF(b.effort, '')`
+    : sql`NULL::text`;
+  const callEffort = splitEffort ? sql`NULLIF(c.effort, '')` : sql`NULL::text`;
   const query =
     agent === undefined
       ? sql`
-    SELECT b.model, SUM(b.calls) AS calls, SUM(b.cost_usd_micros) AS cost
+    SELECT b.model, ${bucketEffort} AS effort, SUM(b.calls) AS calls,
+           SUM(b.cost_usd_micros) AS cost
       FROM otel_cost_buckets b
      WHERE b.session_id = ANY(${intArray(rootIds)})
        AND b.bucket_start >= ${window.from}
        AND b.bucket_start < ${window.to}
        AND b.calls <> 0
-     GROUP BY b.model`
+     GROUP BY 1, 2`
       : sql`
-    SELECT COALESCE(c.model, '') AS model, COUNT(*) AS calls,
+    SELECT COALESCE(c.model, '') AS model, ${callEffort} AS effort, COUNT(*) AS calls,
            COALESCE(SUM(c.cost_usd_micros), 0) AS cost
       FROM otel_calls c
      WHERE c.session_id = ANY(${intArray(rootIds)})
        AND c.event_time >= ${window.from}
        AND c.event_time < ${window.to}
        ${callAgentSql(agent, 'c')}
-     GROUP BY 1`;
+     GROUP BY 1, 2`;
   const result = await db.execute(sql`
-    SELECT model, calls, cost FROM (${query}) m
-     ORDER BY cost DESC, calls DESC, model
+    SELECT model, effort, calls, cost FROM (${query}) m
+     ORDER BY cost DESC, calls DESC, model, effort
      LIMIT ${OTEL_LIVE_TOP_N}
   `);
   return (
     result.rows as unknown as {
       model: string | null;
+      effort: string | null;
       calls: DbValue;
       cost: DbValue;
     }[]
   ).map((r) => ({
     model: r.model ?? '',
+    ...(splitEffort ? { effort: r.effort } : {}),
     calls: toNum(r.calls),
     costUsdMicros: microsText(r.cost),
   }));
@@ -797,8 +818,11 @@ export async function loadOtelLiveFlows(
   rootIds: number[],
   window: OtelLiveWindow,
   byAgent: boolean,
+  splitEffort = false,
 ): Promise<OtelLiveFlowRow[]> {
   if (rootIds.length === 0) return [];
+  // `split=effort`: the level is one more grouping key (column 8); unsplit a constant NULL.
+  const effort = splitEffort ? sql`NULLIF(c.effort, '')` : sql`NULL::text`;
   const agentKey = byAgent
     ? sql`CASE WHEN c.structure = 'hidden' THEN NULL
                ELSE COALESCE(c.agent_id, ${OTEL_MAIN_AGENT_KEY}) END`
@@ -814,19 +838,21 @@ export async function loadOtelLiveFlows(
            COALESCE(SUM(c.cost_usd_micros), 0) AS cost,
            COALESCE(SUM(COALESCE(c.input_tokens, 0) + COALESCE(c.output_tokens, 0)
                       + COALESCE(c.cache_read_tokens, 0) + COALESCE(c.cache_write_tokens, 0)), 0)
-             AS tokens
+             AS tokens,
+           ${effort} AS effort
       FROM otel_calls c
      WHERE c.session_id = ANY(${intArray(rootIds)})
        AND c.event_time >= ${window.from}
        AND c.event_time < ${window.to}
-     GROUP BY 1, 2, 3
-     ORDER BY cost DESC, tokens DESC, 1, 2, 3
+     GROUP BY 1, 2, 3, 8
+     ORDER BY cost DESC, tokens DESC, 1, 2, 3, 8
      LIMIT ${OTEL_LIVE_FLOW_ROWS}
   `);
   return (
     result.rows as unknown as {
       root_id: DbValue;
       model: string | null;
+      effort: string | null;
       agent_key: string | null;
       agent_label: string | null;
       calls: DbValue;
@@ -836,6 +862,7 @@ export async function loadOtelLiveFlows(
   ).map((r) => ({
     rootId: toNum(r.root_id),
     model: r.model ?? '',
+    ...(splitEffort ? { effort: r.effort } : {}),
     agentKey: r.agent_key,
     agentLabel: r.agent_label,
     costUsdMicros: microsText(r.cost),

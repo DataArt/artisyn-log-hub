@@ -118,6 +118,13 @@ export interface UserEvent extends BaseEvent {
 }
 
 export interface AssistantEvent extends BaseEvent {
+  /**
+   * Effort level of this call (Claude Code 2.1.314+); read as `effort ?? perTurnEffort`
+   * (`callEffort` in `effort.ts`, twin of the server extractor). Absent = not reported.
+   */
+  effort?: unknown;
+  /** Undocumented twin of `effort`, the fallback when `effort` is absent. */
+  perTurnEffort?: unknown;
   message?: {
     /** API response id — shared by every transcript line split off the same response. */
     id?: string;
@@ -261,8 +268,51 @@ export interface AgentActivation {
   endMs?: number;
   /** Epoch ms when the agent started (endMs − durationMs). */
   startMs?: number;
-  /** Agent type from artisyn SubagentStart hook event, e.g. "Explore", "code-reviewer". */
+  /**
+   * Agent type, e.g. "Explore", "code-reviewer": the spawning Agent call's `subagent_type`,
+   * overridden by the artisyn SubagentStart hook event (what actually ran).
+   */
   agentType?: string;
+  /** The `name` the spawning Agent call gave this agent (named / team agents), when set. */
+  agentName?: string;
+  /**
+   * The spawning Agent call's `effort` input as written (`low`, … or relative `lower` /
+   * `higher`); absent = the agent inherits the session level.
+   */
+  effortRequested?: string;
+  /** Effort level of the parent call that spawned the agent (`null` = not reported). */
+  spawnEffort?: string | null;
+}
+
+/**
+ * Calls and output tokens of one (model, effort level) pair — the client twin of the session
+ * list's `effortMix` rows. `effort: null` = not reported; `model: null` = unknown model.
+ */
+export interface EffortMixRow {
+  model: string | null;
+  effort: string | null;
+  calls: number;
+  outputTokens: number;
+}
+
+/**
+ * Where a sub-agent's level came from: `parent` = the parent's `Agent(effort)` (absolute or
+ * `lower` / `higher`), `session` = inherited (the Agent call had no `effort`),
+ * `unknown-spawner` = not spawned by an Agent call (e.g. a workflow script).
+ */
+export type EffortSource = 'parent' | 'session' | 'unknown-spawner';
+
+/** Effort level of one sub-agent (Logs row, Agent Tree node). */
+export interface AgentEffort {
+  mix: EffortMixRow[];
+  source: EffortSource;
+  /** The Agent call's `effort` input as written, for `source: 'parent'`. */
+  requested?: string;
+  /**
+   * The agent's own log is not loaded: `mix` is the level the parent asked for or the
+   * level it inherits, with the agent's reported output tokens and no call count.
+   */
+  predicted: boolean;
 }
 
 export interface SubAgentNode {
@@ -403,6 +453,16 @@ export interface PromptTurn {
   rulesInjected: RuleInjection[];
   linesChanged: number;
   workflows?: WorkflowRun[];
+  /**
+   * Effort levels of this turn's own assistant calls (deduplicated by `message.id`, no
+   * sub-agent calls), by (model, level). Empty when the turn made no call.
+   */
+  effortMix: EffortMixRow[];
+  /**
+   * The lead stream this turn belongs to: 0 before the first `/clear`, +1 after each. `null`
+   * in a sub-agent's own log (a sub-agent is one stream).
+   */
+  effortStream: number | null;
 }
 
 export interface FileCategoryStats {
@@ -430,6 +490,12 @@ export interface SessionSummary {
   deferredTools: string[];
   /** Primary model used in the session (from first assistant event with a model field) */
   model?: string;
+  /**
+   * Effort levels of the session tree by (model, level): the lead's calls, every loaded
+   * sub-agent log, and the level each not-yet-loaded direct sub-agent was asked for or
+   * inherits (output tokens from its reported usage, no call count). Drives the header icons.
+   */
+  effortMix: EffortMixRow[];
   /** CLAUDE.md system-context injected by the hook on upload */
   claudeMd?: ClaudeMdContext;
   skillDefinitions?: Map<string, SkillDefinition>;
@@ -472,4 +538,9 @@ export interface ParsedSession {
    * not join to a tool call (DD-22). Diagnostics only.
    */
   unattributedPermissionEvents: number;
+  /**
+   * Bare agent id → `agent_type` from the artisyn `SubagentStart` events of this log (every
+   * sub-agent of the tree, workflow agents included). Absent on sessions built elsewhere.
+   */
+  agentTypes?: Map<string, string>;
 }

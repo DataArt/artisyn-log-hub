@@ -1,0 +1,173 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="900" viewBox="0 0 1120 900" font-family="Inter, Segoe UI, Arial, sans-serif">
+  <rect width="1120" height="900" fill="#ffffff"/>
+  <text x="20" y="28" font-size="16" font-weight="700" fill="#111827">Model × effort in repo-level views: Spend tab "Slice by Model" and Executive Summary report (FR-9)</text>
+  <text x="20" y="48" font-size="12" fill="#6b7280">One "Split by effort" switch next to every by-model breakdown. Off = today's view, unchanged. On = each model row expands into its levels; model subtotals and the grand total do not change.</text>
+
+  <!-- ===== SPEND TAB ===== -->
+  <text x="20" y="84" font-size="13" font-weight="700" fill="#111827">Spend tab — Slice by Model, split by effort ON</text>
+  <rect x="20" y="94" width="1080" height="420" fill="#ffffff" stroke="#e5e7eb"/>
+  <!-- period bar -->
+  <rect x="36" y="110" width="150" height="26" rx="6" fill="#ffffff" stroke="#e5e7eb"/>
+  <text x="52" y="128" font-size="12" fill="#6b7280">Day</text>
+  <text x="88" y="128" font-size="12" fill="#6b7280">Week</text>
+  <rect x="128" y="113" width="54" height="20" rx="10" fill="#2563eb"/>
+  <text x="155" y="127" font-size="12" fill="#ffffff" text-anchor="middle">Month</text>
+  <text x="202" y="128" font-size="12" fill="#6b7280">‹  ›</text>
+  <text x="238" y="129" font-size="14" font-weight="700" fill="#111827">November 2026</text>
+  <rect x="36" y="146" width="700" height="40" rx="6" fill="#ffffff" stroke="#e5e7eb"/>
+  <text x="52" y="171" font-size="13" fill="#111827">▣ Spent that month <tspan font-weight="700">$44.14</tspan> <tspan fill="#6b7280">· previous $31.02</tspan></text>
+  <rect x="36" y="198" width="700" height="56" fill="#f9fafb" stroke="#f3f4f6"/>
+  <text x="48" y="230" font-size="12" fill="#9ca3af">… Daily spend chart, unchanged …</text>
+
+  <!-- slice by -->
+  <text x="36" y="282" font-size="12" fill="#6b7280">Slice by</text>
+  <rect x="86" y="268" width="50" height="20" rx="4" fill="#eff6ff" stroke="#2563eb"/>
+  <text x="111" y="282" font-size="12" fill="#1d4ed8" text-anchor="middle">Model</text>
+  <g font-size="12" fill="#4b5563">
+    <rect x="142" y="268" width="42" height="20" rx="4" fill="#ffffff" stroke="#e5e7eb"/><text x="163" y="282" text-anchor="middle">User</text>
+    <rect x="190" y="268" width="72" height="20" rx="4" fill="#ffffff" stroke="#e5e7eb"/><text x="226" y="282" text-anchor="middle">Repository</text>
+    <rect x="268" y="268" width="52" height="20" rx="4" fill="#ffffff" stroke="#e5e7eb"/><text x="294" y="282" text-anchor="middle">Branch</text>
+    <rect x="326" y="268" width="70" height="20" rx="4" fill="#ffffff" stroke="#e5e7eb"/><text x="361" y="282" text-anchor="middle">Sub-agent</text>
+    <rect x="402" y="268" width="38" height="20" rx="4" fill="#ffffff" stroke="#e5e7eb"/><text x="421" y="282" text-anchor="middle">Skill</text>
+    <rect x="446" y="268" width="76" height="20" rx="4" fill="#ffffff" stroke="#e5e7eb"/><text x="484" y="282" text-anchor="middle">MCP server</text>
+  </g>
+  <!-- new switch -->
+  <rect x="542" y="268" width="128" height="20" rx="10" fill="#fffbeb" stroke="#f59e0b"/>
+  <rect x="548" y="272" width="22" height="12" rx="6" fill="#f59e0b"/>
+  <circle cx="564" cy="278" r="4.5" fill="#ffffff"/>
+  <text x="576" y="282" font-size="12" font-weight="600" fill="#b45309">Split by effort</text>
+
+  <!-- table -->
+  <g font-size="12" fill="#4b5563" letter-spacing="0.3">
+    <text x="36" y="314">MODEL / EFFORT</text>
+    <text x="520" y="314" text-anchor="end">SESSIONS*</text>
+    <text x="640" y="314" text-anchor="end">COST</text>
+    <text x="736" y="314" text-anchor="end">SHARE</text>
+  </g>
+  <line x1="36" y1="322" x2="736" y2="322" stroke="#d1d5db"/>
+  <g font-size="13">
+    <text x="36" y="344" fill="#111827" font-weight="600">⌄ claude-opus-5-5</text>
+    <text x="172" y="344" font-size="11" fill="#6b7280">default medium</text>
+    <text x="520" y="344" text-anchor="end" fill="#111827" font-weight="600">14</text>
+    <text x="640" y="344" text-anchor="end" fill="#111827" font-weight="600">$26.10</text>
+    <text x="736" y="344" text-anchor="end" fill="#111827" font-weight="600">59.1 %</text>
+    <!-- sub rows -->
+    <rect x="58" y="354" width="62" height="18" rx="9" fill="#fffbeb" stroke="#fcd34d"/>
+    <text x="89" y="367" font-size="11" font-weight="700" fill="#b45309" text-anchor="middle">high ▲</text>
+    <rect x="200" y="358" width="200" height="10" rx="2" fill="#f3f4f6"/><rect x="200" y="358" width="79" height="10" rx="2" fill="#f59e0b"/>
+    <text x="520" y="368" text-anchor="end" fill="#374151">9</text>
+    <text x="640" y="368" text-anchor="end" fill="#374151">$17.40</text>
+    <text x="736" y="368" text-anchor="end" fill="#374151">39.4 %</text>
+    <rect x="58" y="378" width="62" height="18" rx="9" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="89" y="391" font-size="11" font-weight="700" fill="#1d4ed8" text-anchor="middle">medium</text>
+    <rect x="200" y="382" width="200" height="10" rx="2" fill="#f3f4f6"/><rect x="200" y="382" width="37" height="10" rx="2" fill="#3b82f6"/>
+    <text x="520" y="392" text-anchor="end" fill="#374151">8</text>
+    <text x="640" y="392" text-anchor="end" fill="#374151">$8.10</text>
+    <text x="736" y="392" text-anchor="end" fill="#374151">18.4 %</text>
+    <rect x="58" y="402" width="90" height="18" rx="9" fill="#ffffff" stroke="#9ca3af" stroke-dasharray="3 2"/>
+    <text x="103" y="415" font-size="11" fill="#6b7280" text-anchor="middle">not reported</text>
+    <rect x="200" y="406" width="200" height="10" rx="2" fill="#f3f4f6"/><rect x="200" y="406" width="3" height="10" rx="1" fill="#9ca3af"/>
+    <text x="520" y="416" text-anchor="end" fill="#374151">1</text>
+    <text x="640" y="416" text-anchor="end" fill="#374151">$0.60</text>
+    <text x="736" y="416" text-anchor="end" fill="#374151">1.4 %</text>
+    <line x1="36" y1="426" x2="736" y2="426" stroke="#f3f4f6"/>
+    <text x="36" y="446" fill="#111827" font-weight="600">⌄ claude-sonnet-5-5</text>
+    <text x="180" y="446" font-size="11" fill="#6b7280">default unknown</text>
+    <text x="520" y="446" text-anchor="end" fill="#111827" font-weight="600">11</text>
+    <text x="640" y="446" text-anchor="end" fill="#111827" font-weight="600">$18.04</text>
+    <text x="736" y="446" text-anchor="end" fill="#111827" font-weight="600">40.9 %</text>
+    <text x="58" y="468" font-size="12" fill="#6b7280">› medium $15.20 · not reported $2.84 (collapsed)</text>
+    <line x1="36" y1="478" x2="736" y2="478" stroke="#d1d5db"/>
+    <text x="36" y="498" fill="#111827" font-weight="700">Total</text>
+    <text x="520" y="498" text-anchor="end" fill="#111827" font-weight="700">25</text>
+    <text x="640" y="498" text-anchor="end" fill="#111827" font-weight="700">$44.14</text>
+    <text x="736" y="498" text-anchor="end" fill="#111827" font-weight="700">100.0 %</text>
+  </g>
+  <!-- spend notes -->
+  <rect x="760" y="104" width="324" height="402" rx="6" fill="#f9fafb" stroke="#e5e7eb"/>
+  <text x="776" y="134" font-size="13" font-weight="700" fill="#111827">Notes (Spend)</text>
+  <g font-size="12" fill="#374151">
+    <text x="776" y="158">• Model rows are today's rows; level</text>
+    <text x="786" y="174">rows sum to them exactly ($17.40 +</text>
+    <text x="786" y="190">$8.10 + $0.60 = $26.10).</text>
+    <text x="776" y="214">• Switch state lives in the URL</text>
+    <text x="786" y="230">(e.g. <tspan font-family="Consolas, monospace">&amp;split=effort</tspan>), like tabs.</text>
+    <text x="776" y="254">• * SESSIONS per level is not additive:</text>
+    <text x="786" y="270">a session at two levels counts in</text>
+    <text x="786" y="286">both (footnote under the table) —</text>
+    <text x="786" y="302">counts do not sum to the total.</text>
+    <text x="776" y="326">• Clicking a level row lists its</text>
+    <text x="786" y="342">sessions, same as a model row today.</text>
+    <text x="776" y="366">• Same switch on team and admin</text>
+    <text x="786" y="382">Spend views and on the live chart</text>
+    <text x="786" y="398">"Calls and cost by model".</text>
+    <text x="776" y="422">• Bar = share of the whole period, in</text>
+    <text x="786" y="438">the level's colour.</text>
+    <text x="776" y="462">• Budgets: scope stays model / user /</text>
+    <text x="786" y="478">repo; level split shown, not a scope.</text>
+    <text x="776" y="498" fill="#b45309">• "Split by effort" is new; Model slice only.</text>
+  </g>
+
+  <!-- ===== EXECUTIVE SUMMARY ===== -->
+  <text x="20" y="548" font-size="13" font-weight="700" fill="#111827">Reports → Executive Summary (on-page preview and PDF) — "Share of cost by model", split by effort ON</text>
+  <rect x="20" y="558" width="1080" height="300" fill="#ffffff" stroke="#e5e7eb"/>
+  <text x="40" y="586" font-size="14" font-weight="700" fill="#111827">Cost Trend</text>
+  <text x="40" y="604" font-size="12" fill="#6b7280">… unchanged …</text>
+  <rect x="40" y="614" width="440" height="200" fill="#f9fafb" stroke="#f3f4f6"/>
+  <text x="56" y="716" font-size="12" fill="#9ca3af">Average cost per session, by week (unchanged)</text>
+
+  <text x="520" y="586" font-size="14" font-weight="700" fill="#111827">Share of cost by model</text>
+  <!-- switch -->
+  <rect x="700" y="572" width="128" height="20" rx="10" fill="#fffbeb" stroke="#f59e0b"/>
+  <rect x="706" y="576" width="22" height="12" rx="6" fill="#f59e0b"/>
+  <circle cx="722" cy="582" r="4.5" fill="#ffffff"/>
+  <text x="734" y="586" font-size="12" font-weight="600" fill="#b45309">Split by effort</text>
+
+  <!-- donut: outer ring = levels, inner ring = models -->
+  <g transform="translate(620,710)">
+    <!-- inner ring: opus 59.1% (blue), sonnet 40.9% (lilac) -->
+    <circle r="52" fill="none" stroke="#c4b5fd" stroke-width="22"/>
+    <circle r="52" fill="none" stroke="#60a5fa" stroke-width="22" stroke-dasharray="193.1 326.7" transform="rotate(-90)"/>
+    <!-- outer ring segments: circumference 2*pi*78 = 490.1 -->
+    <!-- opus high 39.4% = 193.1 -->
+    <circle r="78" fill="none" stroke="#f59e0b" stroke-width="18" stroke-dasharray="193.1 490.1" transform="rotate(-90)"/>
+    <!-- opus medium 18.4% = 90.2, starts at 39.4% -->
+    <circle r="78" fill="none" stroke="#3b82f6" stroke-width="18" stroke-dasharray="90.2 490.1" transform="rotate(51.8)"/>
+    <!-- opus not reported 1.4% = 6.9, starts at 57.8% -->
+    <circle r="78" fill="none" stroke="#d1d5db" stroke-width="18" stroke-dasharray="6.9 490.1" transform="rotate(118.1)"/>
+    <!-- sonnet medium 34.4% = 168.6, starts at 59.2% -->
+    <circle r="78" fill="none" stroke="#93c5fd" stroke-width="18" stroke-dasharray="168.6 490.1" transform="rotate(123.1)"/>
+    <!-- sonnet not reported 6.4% = 31.4, starts at 93.6% -->
+    <circle r="78" fill="none" stroke="#e5e7eb" stroke-width="18" stroke-dasharray="31.4 490.1" transform="rotate(246.96)"/>
+    <text y="4" font-size="12" font-weight="700" fill="#111827" text-anchor="middle">$44.14</text>
+  </g>
+  <text x="620" y="812" font-size="11" fill="#6b7280" text-anchor="middle">inner ring = model (today)</text>
+  <text x="620" y="828" font-size="11" fill="#6b7280" text-anchor="middle">outer ring = level within model</text>
+
+  <!-- legend table -->
+  <g font-size="12">
+    <text x="740" y="628" font-weight="600" fill="#4b5563">Model · level</text>
+    <text x="1000" y="628" font-weight="600" fill="#4b5563" text-anchor="end">Cost</text>
+    <text x="1080" y="628" font-weight="600" fill="#4b5563" text-anchor="end">Share</text>
+    <line x1="740" y1="636" x2="1080" y2="636" stroke="#e5e7eb"/>
+    <rect x="740" y="646" width="10" height="10" fill="#60a5fa"/><text x="756" y="655" font-weight="600" fill="#111827">claude-opus-5-5</text>
+    <text x="1000" y="655" text-anchor="end" font-weight="600" fill="#111827">$26.10</text><text x="1080" y="655" text-anchor="end" font-weight="600" fill="#111827">59.1%</text>
+    <rect x="756" y="668" width="10" height="10" fill="#f59e0b"/><text x="772" y="677" fill="#374151">high ▲</text>
+    <text x="1000" y="677" text-anchor="end" fill="#374151">$17.40</text><text x="1080" y="677" text-anchor="end" fill="#374151">39.4%</text>
+    <rect x="756" y="688" width="10" height="10" fill="#3b82f6"/><text x="772" y="697" fill="#374151">medium</text>
+    <text x="1000" y="697" text-anchor="end" fill="#374151">$8.10</text><text x="1080" y="697" text-anchor="end" fill="#374151">18.4%</text>
+    <rect x="756" y="708" width="10" height="10" fill="#d1d5db"/><text x="772" y="717" fill="#6b7280">not reported</text>
+    <text x="1000" y="717" text-anchor="end" fill="#374151">$0.60</text><text x="1080" y="717" text-anchor="end" fill="#374151">1.4%</text>
+    <rect x="740" y="732" width="10" height="10" fill="#c4b5fd"/><text x="756" y="741" font-weight="600" fill="#111827">claude-sonnet-5-5</text>
+    <text x="1000" y="741" text-anchor="end" font-weight="600" fill="#111827">$18.04</text><text x="1080" y="741" text-anchor="end" font-weight="600" fill="#111827">40.9%</text>
+    <rect x="756" y="754" width="10" height="10" fill="#93c5fd"/><text x="772" y="763" fill="#374151">medium</text>
+    <text x="1000" y="763" text-anchor="end" fill="#374151">$15.20</text><text x="1080" y="763" text-anchor="end" fill="#374151">34.4%</text>
+    <rect x="756" y="774" width="10" height="10" fill="#e5e7eb"/><text x="772" y="783" fill="#6b7280">not reported</text>
+    <text x="1000" y="783" text-anchor="end" fill="#374151">$2.84</text><text x="1080" y="783" text-anchor="end" fill="#374151">6.4%</text>
+    <text x="740" y="812" font-size="11" fill="#6b7280">"Share of sessions by model" gets the same switch;</text>
+    <text x="740" y="828" font-size="11" fill="#6b7280">its per-level counts carry the non-additive footnote.</text>
+    <text x="740" y="844" font-size="11" fill="#6b7280">PDF prints the table (legend) under the donut.</text>
+  </g>
+
+  <text x="20" y="886" font-size="11" fill="#9ca3af">Light theme. Synthetic values. Table style follows the current Spend tab (uppercase headers, right-aligned Sessions / Cost / Share, bold Total row); donut follows the Executive Summary model chart.</text>
+</svg>

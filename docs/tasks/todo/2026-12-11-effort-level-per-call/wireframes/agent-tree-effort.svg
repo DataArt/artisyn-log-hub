@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="560" viewBox="0 0 1120 560" font-family="Inter, Segoe UI, Arial, sans-serif">
+  <rect width="1120" height="560" fill="#ffffff"/>
+  <defs>
+    <!-- same 5-bar effort icon as session-log-effort.svg, drawn at 0.7 scale inside nodes -->
+    <g id="bars-empty" fill="#e5e7eb"><rect x="0" y="8" width="3" height="4"/><rect x="4" y="6" width="3" height="6"/><rect x="8" y="4" width="3" height="8"/><rect x="12" y="2" width="3" height="10"/><rect x="16" y="0" width="3" height="12"/></g>
+    <g id="eff-low"><use href="#bars-empty"/><rect x="0" y="8" width="3" height="4" fill="#475569"/></g>
+    <g id="eff-medium"><use href="#bars-empty"/><g fill="#1d4ed8"><rect x="0" y="8" width="3" height="4"/><rect x="4" y="6" width="3" height="6"/></g></g>
+    <g id="eff-high"><use href="#bars-empty"/><g fill="#d97706"><rect x="0" y="8" width="3" height="4"/><rect x="4" y="6" width="3" height="6"/><rect x="8" y="4" width="3" height="8"/></g></g>
+    <circle id="above" r="2.6" fill="#f59e0b" stroke="#ffffff" stroke-width="1"/>
+  </defs>
+  <text x="20" y="28" font-size="16" font-weight="700" fill="#111827">Agent Tree (Charts tab): effort level next to the model on each node (FR-2, FR-4)</text>
+  <text x="20" y="48" font-size="12" fill="#6b7280">Same 120×48 node as today (slug · cost · duration · model). New: an effort icon (no text) after the model name; amber dot when above the default; tooltip and detail modal add Effort + source as text.</text>
+
+  <!-- tree -->
+  <rect x="20" y="66" width="640" height="300" rx="6" fill="#ffffff" stroke="#e5e7eb"/>
+  <text x="36" y="88" font-size="13" font-weight="700" fill="#111827">Agent Tree</text>
+
+  <!-- connectors -->
+  <g fill="none" stroke="#d1d5db" stroke-width="1.5">
+    <path d="M 160 214 C 210 214, 210 134, 260 134"/>
+    <path d="M 160 214 C 210 214, 210 214, 260 214"/>
+    <path d="M 160 214 C 210 214, 210 294, 260 294"/>
+    <path d="M 380 134 C 430 134, 430 134, 480 134"/>
+  </g>
+
+  <!-- lead -->
+  <rect x="40" y="190" width="120" height="48" rx="6" fill="#fde68a" fill-opacity="0.35" stroke="#d97706" stroke-width="1.5"/>
+  <text x="100" y="209" font-size="11" font-weight="600" fill="#111827" text-anchor="middle">main</text>
+  <text x="100" y="221" font-size="9" fill="#6b7280" text-anchor="middle">$6.00 · 41m</text>
+  <text x="88" y="232" font-size="8" fill="#6b7280" text-anchor="middle">opus-5-5</text>
+  <g transform="translate(106 225) scale(0.7)"><use href="#eff-high"/><use href="#above" x="21" y="-1"/><g opacity="0.45"><use href="#eff-medium" x="28"/></g></g>
+
+  <!-- sa1: set by parent -->
+  <rect x="260" y="110" width="120" height="48" rx="6" fill="#bfdbfe" fill-opacity="0.35" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="320" y="129" font-size="11" font-weight="600" fill="#111827" text-anchor="middle">code-reviewer</text>
+  <text x="320" y="141" font-size="9" fill="#6b7280" text-anchor="middle">$0.42 · 3m</text>
+  <text x="310" y="152" font-size="8" fill="#6b7280" text-anchor="middle">opus-5-5</text>
+  <g transform="translate(328 145) scale(0.7)"><use href="#eff-low"/></g>
+  <text x="344" y="153" font-size="9" fill="#6d28d9">⇣</text>
+
+  <!-- sa2: inherited -->
+  <rect x="260" y="190" width="120" height="48" rx="6" fill="#fde68a" fill-opacity="0.35" stroke="#d97706" stroke-width="1.5"/>
+  <text x="320" y="209" font-size="11" font-weight="600" fill="#111827" text-anchor="middle">Explore</text>
+  <text x="320" y="221" font-size="9" fill="#6b7280" text-anchor="middle">$1.10 · 6m</text>
+  <text x="310" y="232" font-size="8" fill="#6b7280" text-anchor="middle">opus-5-5</text>
+  <g transform="translate(328 225) scale(0.7)"><use href="#eff-high"/><use href="#above" x="21" y="-1"/></g>
+
+  <!-- sa3: model without known default -->
+  <rect x="260" y="270" width="120" height="48" rx="6" fill="#e5e7eb" fill-opacity="0.5" stroke="#6b7280" stroke-width="1.5"/>
+  <text x="320" y="289" font-size="11" font-weight="600" fill="#111827" text-anchor="middle">summarizer</text>
+  <text x="320" y="301" font-size="9" fill="#6b7280" text-anchor="middle">$0.03 · 1m</text>
+  <text x="320" y="312" font-size="8" fill="#6b7280" text-anchor="middle">haiku-5-5</text>
+
+  <!-- nested -->
+  <rect x="480" y="110" width="120" height="48" rx="6" fill="#bfdbfe" fill-opacity="0.35" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="540" y="129" font-size="11" font-weight="600" fill="#111827" text-anchor="middle">test-runner</text>
+  <text x="540" y="141" font-size="9" fill="#6b7280" text-anchor="middle">$0.08 · 2m</text>
+  <text x="530" y="152" font-size="8" fill="#6b7280" text-anchor="middle">opus-5-5</text>
+  <g transform="translate(548 145) scale(0.7)"><use href="#eff-low"/></g>
+
+  <!-- tooltip on code-reviewer -->
+  <rect x="400" y="186" width="244" height="120" rx="6" fill="#ffffff" stroke="#d1d5db"/>
+  <g font-size="12" fill="#111827">
+    <text x="412" y="206" font-weight="700">code-reviewer</text>
+    <text x="412" y="226">Cost: $0.42</text>
+    <text x="412" y="244">Duration: 3m</text>
+    <text x="412" y="262">Model: claude-opus-5-5</text>
+    <text x="412" y="280">Effort: <tspan font-weight="700">low</tspan> <tspan fill="#6b7280">(default medium)</tspan></text>
+    <text x="412" y="298" fill="#6b7280">Source: set by parent Agent(effort: "low")</text>
+  </g>
+
+  <!-- detail modal rows -->
+  <rect x="680" y="66" width="420" height="160" rx="6" fill="#ffffff" stroke="#e5e7eb"/>
+  <text x="696" y="88" font-size="13" font-weight="700" fill="#111827">Node detail modal (existing rows + new)</text>
+  <g font-size="12">
+    <text x="696" y="114" fill="#6b7280">Model</text><text x="820" y="114" fill="#111827" font-family="Consolas, monospace">claude-opus-5-5</text>
+    <rect x="690" y="122" width="400" height="44" fill="#fffbeb"/>
+    <text x="696" y="140" fill="#b45309" font-weight="700">Effort</text><text x="820" y="140" fill="#111827" font-family="Consolas, monospace">low · 18 calls</text>
+    <text x="696" y="158" fill="#b45309" font-weight="700">Effort source</text><text x="820" y="158" fill="#111827">set by parent Agent(effort: "low")</text>
+    <text x="696" y="184" fill="#6b7280">Cost</text><text x="820" y="184" fill="#111827" font-family="Consolas, monospace">$0.42</text>
+    <text x="696" y="208" fill="#6b7280">Several levels: one line per level with calls.</text>
+  </g>
+
+  <!-- notes -->
+  <rect x="680" y="244" width="420" height="122" rx="6" fill="#f9fafb" stroke="#e5e7eb"/>
+  <text x="696" y="266" font-size="13" font-weight="700" fill="#111827">Notes</text>
+  <g font-size="12" fill="#374151">
+    <text x="696" y="290">• Icon only, no level text: dominant level; faded icons = others.</text>
+    <text x="696" y="310">• Amber dot = above the model default; ⇣ = set by parent Agent(effort).</text>
+    <text x="696" y="330">• No level reported: no icon. Workflow and group nodes: no icon.</text>
+    <text x="696" y="346">• Level, default and source as text only in tooltip / detail modal.</text>
+  </g>
+
+  <!-- legend / header reminder -->
+  <rect x="20" y="386" width="1080" height="150" rx="6" fill="#f9fafb" stroke="#e5e7eb"/>
+  <text x="36" y="408" font-size="13" font-weight="700" fill="#111827">Session header (see session-log-effort.svg)</text>
+  <g font-size="12" fill="#374151">
+    <text x="36" y="432">• The header strip shows the effort icon right after the model name (no text): dominant level, amber dot when above the default, faded icons for the other levels.</text>
+    <text x="36" y="452">• Multi-model session: one icon per model next to that model (model × effort, FR-9). Hover gives the text.</text>
+    <text x="36" y="476" fill="#9ca3af">Light theme. Synthetic values. Node size, colours and text sizes follow TreeNode.tsx (120×48, 11 / 9 / 8 px lines).</text>
+  </g>
+</svg>

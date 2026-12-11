@@ -21,10 +21,11 @@ import {
 } from './HorizontalSessionModal';
 import { ViewportPopover } from '../../../components/ViewportPopover';
 import { PROMPT_HIDDEN_LABEL } from '../../../lib/access-mode-copy';
+import type { AnalyticsGroupBy } from './analytics-group-scale';
 
 interface Props {
   sessions: TimelineSession[];
-  groupBy: 'none' | 'branch' | 'user' | `attr:${string}` | `tag:${string}`;
+  groupBy: AnalyticsGroupBy;
   view:
     | 'work-time'
     | 'cost'

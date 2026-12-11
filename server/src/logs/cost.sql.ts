@@ -1,6 +1,7 @@
 import {
   type CallTokens,
   computeCostBreakdown,
+  computeCostSplit,
   type CostTerms,
   FAST_MODE_MULTIPLIER,
   type PricingTier,
@@ -265,9 +266,11 @@ type NumericLike = number | string | null | undefined;
  * Per-call token counts of one session (`session_call_tokens.calls`), columnar: index `i`
  * of every array is call `i`. A missing key reads as all zeros; the call count is the
  * longest present array. `inputTokensFast` / `outputTokensFast` are subsets of
- * `inputTokens` / `outputTokens`, as in the aggregates.
+ * `inputTokens` / `outputTokens`, as in the aggregates. `webSearchRequests` is the call's
+ * `usage.server_tool_use.web_search_requests`; absent on rows written before it existed
+ * (the session's web search is then unattributed to calls).
  */
-export interface SessionCallTokens {
+export interface SessionCallTokenCounts {
   inputTokens?: number[];
   outputTokens?: number[];
   cacheReadTokens?: number[];
@@ -275,6 +278,22 @@ export interface SessionCallTokens {
   cacheWrite1hTokens?: number[];
   inputTokensFast?: number[];
   outputTokensFast?: number[];
+  webSearchRequests?: number[];
+}
+
+/**
+ * One run of consecutive calls at the same effort level: `[level, count]`, `null` = the
+ * call's transcript line carried no level ("not reported").
+ */
+export type CallEffortRun = [string | null, number];
+
+/**
+ * {@link SessionCallTokenCounts} plus the run-length per-call effort level (`effort`, in call
+ * order; the run counts sum to the call count). `effort` is absent when no call of the
+ * session reported a level (transcripts before the field, or rows written before it existed).
+ */
+export interface SessionCallTokens extends SessionCallTokenCounts {
+  effort?: CallEffortRun[];
 }
 
 /** Token counts for {@link computeSessionCost} — a `session_stats` row's shape. */
@@ -332,7 +351,11 @@ function num(value: NumericLike): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-/** Columnar per-call record -> one row per call; the call count is the longest array. */
+/**
+ * Columnar per-call record -> one row per call; the call count is the longest token array.
+ * Only the numeric token keys count: the run-length `effort` key (and `webSearchRequests`,
+ * which is not a token count) never changes the call count.
+ */
 function callRows(calls: SessionCallTokens): CallTokens[] {
   const n = Math.max(
     0,
@@ -396,6 +419,105 @@ export function computeSessionCostBreakdown(
     },
   );
   return { cost: total, terms, tierDelta };
+}
+
+/** Longest `session_effort_costs.effort` value (`varchar(64)`). */
+const EFFORT_MAX_LENGTH = 64;
+
+/** One `session_effort_costs` row of a session (before the session / model keys). */
+export interface SessionEffortCostRow {
+  /** Effort level as stored: `''` = not reported (also the uncovered remainder). */
+  effort: string;
+  calls: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  /** `cacheWrite5m + cacheWrite1h`. */
+  cacheWriteTokens: number;
+  /** USD; `null` when the session is unpriced. */
+  cost: number | null;
+}
+
+/**
+ * Run-length `effort` -> one group key per call, or `null` when the runs are absent or do
+ * not cover exactly `callCount` calls (the whole session then reads as not reported).
+ * An empty level string is the same as not reported.
+ */
+function effortCallGroups(
+  effort: CallEffortRun[] | undefined,
+  callCount: number,
+): (string | null)[] | null {
+  if (!Array.isArray(effort)) return null;
+  const groups: (string | null)[] = [];
+  for (const run of effort) {
+    if (!Array.isArray(run)) return null;
+    const [level, count] = run;
+    if (!Number.isInteger(count) || count < 0) return null;
+    const key =
+      typeof level === 'string' && level !== ''
+        ? level.slice(0, EFFORT_MAX_LENGTH)
+        : null;
+    for (let i = 0; i < count; i++) groups.push(key);
+  }
+  return groups.length === callCount ? groups : null;
+}
+
+/**
+ * The session's cost split by the effort level of each call (`session_effort_costs` rows),
+ * by `computeCostSplit` of `@loghub/pricing` (`docs/knowledgebase/algorithms/effort-level.md`,
+ * "Per-level cost split"). The rows' costs sum to {@link computeSessionCostBreakdown}'s cost;
+ * whatever the per-call rows do not cover is in the `''` (not reported) row, so a session
+ * without `calls.effort` gets exactly one `''` row. With no pricing row the rows keep their
+ * tokens and calls and carry `cost: null`.
+ */
+export function computeSessionCostSplit(
+  tokens: SessionCostTokens,
+  pricing: SessionCostPricing | null | undefined,
+): SessionEffortCostRow[] {
+  const calls = tokens.calls == null ? null : callRows(tokens.calls);
+  const callGroups =
+    calls == null ? null : effortCallGroups(tokens.calls?.effort, calls.length);
+  const callWebSearch =
+    calls == null || tokens.calls?.webSearchRequests == null
+      ? null
+      : tokens.calls.webSearchRequests.map((v) => num(v));
+  const split = computeCostSplit(
+    {
+      input: num(tokens.inputTokens),
+      output: num(tokens.outputTokens),
+      cacheRead: num(tokens.cacheReadTokens),
+      cacheWrite5m: num(tokens.cacheWrite5mTokens),
+      cacheWrite1h: num(tokens.cacheWrite1hTokens),
+      inputFast: num(tokens.inputTokensFast),
+      outputFast: num(tokens.outputTokensFast),
+      webSearchRequests: num(tokens.webSearchRequests),
+      calls,
+      callGroups,
+      callWebSearch,
+    },
+    {
+      priceIn: num(pricing?.priceIn),
+      priceOut: num(pricing?.priceOut),
+      priceCacheR: num(pricing?.priceCacheR),
+      priceCacheW5m: num(pricing?.priceCacheW5m),
+      priceCacheW1h: num(pricing?.priceCacheW1h),
+      priceWebSearch: num(pricing?.priceWebSearch),
+      tiers: pricing?.tiers,
+    },
+  );
+  const rows: SessionEffortCostRow[] = [];
+  for (const [key, g] of split.groups) {
+    rows.push({
+      effort: key ?? '',
+      calls: g.calls,
+      inputTokens: g.input,
+      outputTokens: g.output,
+      cacheReadTokens: g.cacheRead,
+      cacheWriteTokens: g.cacheWrite,
+      cost: pricing == null ? null : g.cost,
+    });
+  }
+  return rows;
 }
 
 /**

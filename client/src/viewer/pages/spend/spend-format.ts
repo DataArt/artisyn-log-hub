@@ -2,12 +2,34 @@
  * Labels of the Spend tab (2026-11-05 budgets-threshold-alerts, DD-22 `periodLabel`).
  * A pure module: no React imports.
  */
+import { compareEffort, modelDefaultEffort } from '@loghub/pricing';
 import type {
   BudgetPeriod,
   SpendSessionDto,
   SpendSliceKind,
+  SpendSliceRow,
 } from '../../../models/budgets';
 import { routes } from '../../hooks/useHashRoute';
+
+/**
+ * The `split=effort` level rows of one Model-slice row (2026-12-11 effort-level-per-call), in
+ * level order (low … max, unknown, not reported).
+ */
+export function levelRowsOf(
+  model: string,
+  effortRows: readonly SpendSliceRow[],
+): SpendSliceRow[] {
+  return effortRows
+    .filter((r) => r.key === model)
+    .sort((a, b) => compareEffort(a.effort ?? null, b.effort ?? null));
+}
+
+/** "default medium" / "default unknown" of a Model-slice row; empty for synthetic rows. */
+export function modelDefaultLabel(key: string): string {
+  if (key.startsWith('__')) return '';
+  const def = modelDefaultEffort(key);
+  return def === null ? 'default unknown' : `default ${def}`;
+}
 
 export const SPEND_PERIOD_TITLES: Record<BudgetPeriod, string> = {
   day: 'Daily',

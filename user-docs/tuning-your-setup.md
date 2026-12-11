@@ -100,6 +100,11 @@ cost slices, and it tells the people who manage it when a threshold is crossed. 
 
 - **Recompute all sessions** — refreshes all statistics from the stored logs; use it after
   category or pricing changes.
+- **Delete repository** (your own repository view only) — removes the repository from your list
+  together with all your sessions and data in it, after you type `confirm`. Other people who
+  have the same repository keep it and their own sessions; if nobody else has it, the repository
+  is deleted entirely. It cannot be undone, and a hook still installed in the repository uploads
+  new sessions again — uninstall the hook first if you want it gone for good.
 - **Import/Export** — move sessions between servers, or export session statistics.
 
 ## Hook configuration

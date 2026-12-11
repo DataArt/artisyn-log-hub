@@ -32,6 +32,7 @@ import {
   type ChangeSurfaceMetricKey,
 } from './change-surface-metrics';
 import { MetricSelect } from './MetricSelect';
+import { EffortFilterControl } from './EffortFilterControl';
 import { PinToggle } from '../../../components/PinToggle';
 
 // Header toolbar for RepositoryAnalytics — date range, groupBy, branch/user filters,
@@ -68,6 +69,14 @@ interface Props {
   /** Tag discovery over the window (otel-session-tags): the tag filter and the TAGS section. */
   tagValues: SessionTagValues | undefined;
   onTagsChange: (next: TagFilter[]) => void;
+  /**
+   * Group by / filter by effort level (2026-12-11 effort-level-per-call): offered on the
+   * timeline views only — the other views' routes have no level split.
+   */
+  effortAvailable: boolean;
+  /** Unknown level strings seen in the data (extra filter options). */
+  extraEffortLevels: string[];
+  onEffortsChange: (next: (string | null)[]) => void;
   onRangeToggle: (value: string) => void;
   onCustomButtonClick: () => void;
   formatCustomLabel: (from: string, to: string) => string;
@@ -98,6 +107,9 @@ export function AnalyticsControls({
   attributeDefinitions,
   tagValues,
   onTagsChange,
+  effortAvailable,
+  extraEffortLevels,
+  onEffortsChange,
   onRangeToggle,
   onCustomButtonClick,
   formatCustomLabel,
@@ -183,6 +195,14 @@ export function AnalyticsControls({
                     <Select.ItemText>Group by user</Select.ItemText>
                   </Select.Item>
                 )}
+                {effortAvailable && (
+                  <Select.Item
+                    value="effort"
+                    className="flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-accent hover:text-accent-foreground data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
+                  >
+                    <Select.ItemText>Group by effort level</Select.ItemText>
+                  </Select.Item>
+                )}
                 {/* Resolved AI Session Attribution
                     definitions, visually set apart with a dashed border per the wireframe.
                     Hidden entirely when the repo has no resolved definitions. */}
@@ -249,6 +269,15 @@ export function AnalyticsControls({
             </div>
           </PopoverContent>
         </Popover>
+      )}
+
+      {/* Effort-level filter (dominant level per session) — timeline views only. */}
+      {effortAvailable && (
+        <EffortFilterControl
+          value={state.efforts}
+          extraLevels={extraEffortLevels}
+          onChange={onEffortsChange}
+        />
       )}
 
       {/* User filter */}

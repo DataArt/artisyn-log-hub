@@ -240,7 +240,9 @@ control of the repository, session and team tabs can split the chart by these ta
 
 - **Skill** — the skill that was active for the call (`skill.name`);
 - **MCP server** — the MCP server whose tool led to the call (`mcp_server.name`);
-- **Effort** — the reasoning effort of the call (`effort`);
+- **Effort** — the reasoning effort of the call (`effort`; see
+  [Effort level](cost-and-context.md#effort-level)); **Model × effort** splits each model's
+  series by level;
 - **Fast mode** — the speed setting of the call (`speed`).
 
 Values are shown exactly as Claude Code sends them. Calls without the tag form one grey
@@ -578,9 +580,17 @@ about an existing collector) and restart Claude Code — see
 Reason `receiver-down`. The hook could not reach the receiver, or another program holds its port
 (`hook.log` then says `otel port-conflict port=<n>`). Check: `hook.log` and
 `~/.artisyn/otel/receiver.log`. Fix: a new Claude Code session usually starts the receiver again.
-For a port conflict, re-run the installer with `--otel-port <n>` (a free port) and restart Claude
-Code. To restart the receiver with the installed code, run the installer with
-`--restart-otel-receiver`.
+To restart the receiver with the installed code, run the installer with `--restart-otel-receiver`.
+For a port conflict, the fix depends on what holds the port:
+
+- `detail=owner-mismatch`: the Log Hub receiver of another home folder (you switch `HOME`) or of
+  another OS user. Delete this home's `~/.artisyn/otel/port.json` and the Log Hub OTEL keys in the
+  `env` block of your profile's `settings.json` (in every Claude Code profile of this home), then
+  start a new session. The hook picks a free port and writes the keys again. Do not use
+  `--otel-port` here: the pin is saved in the repository, so every home folder would claim that
+  port. See [Several Claude Code profiles](otel-architecture.md#several-claude-code-profiles).
+- Any other `detail`: another program. Stop it, or re-run the installer with `--otel-port <n>` (a
+  free port) and restart Claude Code.
 
 ### No OTEL data — cause not determined
 

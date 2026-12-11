@@ -43,6 +43,7 @@ import type {
   OtelCallsFilter,
   OtelChangeKind,
   OtelInterval,
+  OtelModelEffortStackBy,
   OtelPlanMixRow,
   OtelStructure,
 } from './otel-facts.types';
@@ -129,11 +130,13 @@ export type OtelStackColumn =
   | 'querySource'
   | 'model'
   | 'ccVersion'
+  | OtelModelEffortStackBy
   | OtelAttributionStackBy;
 
 /**
  * The stack key of alias `fb`. The cost-attribution groupings (2026-11-03
  * otel-cost-attribution, DD-8) keep `''` as the "not reported" key and are never masked.
+ * `model_effort` (2026-12-11 effort-level-per-call) is `"<model> · <effort | not reported>"`.
  */
 export function stackKeySql(stackBy: OtelStackColumn): SQL {
   switch (stackBy) {
@@ -153,6 +156,10 @@ export function stackKeySql(stackBy: OtelStackColumn): SQL {
       return sql`fb.effort`;
     case 'speed':
       return sql`fb.speed`;
+    case 'model_effort':
+      // Literal text, never a bound parameter: the delta query repeats this expression.
+      return sql`(fb.model || ' · ' ||
+        CASE WHEN fb.effort = '' THEN 'not reported' ELSE fb.effort END)`;
   }
 }
 
@@ -527,6 +534,8 @@ export async function loadQuerySourceRows(
 
 export interface OtelFlowSqlRow {
   model: string | null;
+  /** Present only with `split=effort`; null = not reported. */
+  effort?: string | null;
   userEmail: string | null;
   branch: string | null;
   /** The team repository URL (team route only, DD-29); null on the repository route. */
@@ -539,6 +548,7 @@ export interface OtelFlowSqlRow {
 
 interface FlowDbRow {
   model: string | null;
+  effort: string | null;
   user_email: string | null;
   repository: string | null;
   branch: string | null;
@@ -561,11 +571,15 @@ export async function loadFlowRows(
   source: SQL,
   limit: number,
   repositorySql: SQL = sql`NULL::text`,
+  splitEffort = false,
 ): Promise<OtelFlowSqlRow[]> {
+  // `split=effort` (2026-12-11 effort-level-per-call): one more grouping key, the call's level
+  // (NULL = not reported); unsplit, the key is a constant NULL and the rows are unchanged.
+  const effortSql = splitEffort ? sql`NULLIF(fb.effort, '')` : sql`NULL::text`;
   const result = await db.execute(sql`
     ${source},
     fl AS (
-      SELECT NULLIF(fb.model, '') AS model, u.email AS user_email,
+      SELECT NULLIF(fb.model, '') AS model, ${effortSql} AS effort, u.email AS user_email,
              ${repositorySql} AS repository, rl.git_branch AS branch,
              fb.session_id, fb.cost_usd_micros, fb.calls
         FROM fb
@@ -573,34 +587,38 @@ export async function loadFlowRows(
         LEFT JOIN logs rl ON rl.session_id = fb.session_id AND rl.log_type = 'artisyn'
     ),
     g AS (
-      SELECT model, user_email, repository, branch,
+      SELECT model, effort, user_email, repository, branch,
              SUM(cost_usd_micros) AS cost, SUM(calls) AS calls,
              COUNT(DISTINCT session_id) AS sessions,
              ROW_NUMBER() OVER (
-               ORDER BY SUM(cost_usd_micros) DESC, model, user_email, repository, branch
+               ORDER BY SUM(cost_usd_micros) DESC, model, effort, user_email, repository,
+                        branch
              ) AS rn
         FROM fl
-       GROUP BY model, user_email, repository, branch
+       GROUP BY model, effort, user_email, repository, branch
     ),
     rest AS (
       SELECT fl.* FROM fl
         JOIN g ON g.rn > ${limit}
              AND g.model IS NOT DISTINCT FROM fl.model
+             AND g.effort IS NOT DISTINCT FROM fl.effort
              AND g.user_email IS NOT DISTINCT FROM fl.user_email
              AND g.repository IS NOT DISTINCT FROM fl.repository
              AND g.branch IS NOT DISTINCT FROM fl.branch
     )
-    SELECT model, user_email, repository, branch, false AS other, cost, calls, sessions
+    SELECT model, user_email, repository, branch, false AS other, cost, calls, sessions,
+           effort
       FROM g WHERE rn <= ${limit}
     UNION ALL
     SELECT NULL, NULL, NULL, NULL, true, SUM(cost_usd_micros), SUM(calls),
-           COUNT(DISTINCT session_id)
+           COUNT(DISTINCT session_id), NULL
       FROM rest
     HAVING COUNT(*) > 0
-    ORDER BY 5, 6 DESC
+    ORDER BY 5, 6 DESC, 1, 9, 2, 3, 4
   `);
   return (result.rows as unknown as FlowDbRow[]).map((r) => ({
     model: r.model,
+    ...(splitEffort ? { effort: r.effort } : {}),
     userEmail: r.user_email,
     branch: r.branch,
     repository: r.repository,
@@ -1178,6 +1196,8 @@ export interface OtelCallSqlRow {
   cacheWriteTokens: number;
   agentId: string | null;
   promptId: string | null;
+  /** `otel_calls.effort`; null (or an empty string) = not reported. */
+  effort: string | null;
   changeKind: OtelChangeKind;
 }
 
@@ -1197,6 +1217,7 @@ interface CallDbRow {
   cache_write_tokens: DbValue;
   agent_id: string | null;
   prompt_id: string | null;
+  effort: string | null;
   change_kind: string;
 }
 
@@ -1209,7 +1230,7 @@ export async function loadSessionCalls(
   const result = await db.execute(sql`
     SELECT call_key, request_id, query_source, model, event_time, structure, provisional,
            source_mask, cost_usd_micros, input_tokens, output_tokens, cache_read_tokens,
-           cache_write_tokens, agent_id, prompt_id, change_kind
+           cache_write_tokens, agent_id, prompt_id, NULLIF(effort, '') AS effort, change_kind
       FROM otel_calls
      WHERE session_id = ${rootId}
        ${since === null ? sql`` : sql`AND seq > ${since}`}
@@ -1231,6 +1252,7 @@ export async function loadSessionCalls(
     cacheWriteTokens: toNum(r.cache_write_tokens),
     agentId: r.agent_id,
     promptId: r.prompt_id,
+    effort: r.effort,
     changeKind: r.change_kind as OtelChangeKind,
   }));
 }

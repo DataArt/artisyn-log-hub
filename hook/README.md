@@ -7,7 +7,7 @@ artisyn-log-hub server. Installation, configuration and the full list of setting
 
 Requirements on each developer machine: Claude Code and `node` on PATH (the hooks run with it).
 **Node.js:** 22, 24 or 26 recommended, patched to at least 22.24.0 / 24.24.0 / 26.15.0 (the November
-2026 security releases; 18 and 20 are end-of-life and get no fixes); 18.19 minimum. Since hook
+2026 security releases); 22 minimum — the installer refuses an older Node.js. Since hook
 `3.0.0` the hook warns about an end-of-life or unpatched Node.js at session start (at most once a day
 per Node.js version, `~/.artisyn/node-check.json`), and the installer prints the same warning:
 `Log Hub: Node.js <v> is end-of-life — upgrade to Node.js 22.24.0, 24.24.0 or 26.15.0 or newer. Log
@@ -124,7 +124,12 @@ installing it, and before asking anyone else to.
     overwritten) and mirrors them, on the same port, into the gitignored
     `.claude/settings.local.json` for older Claude Code versions. The mirror also carries
     `OTEL_RESOURCE_ATTRIBUTES` with `artisyn.repo=<hash of the repository path>`. Restart Claude
-    Code after an install or upgrade.
+    Code after an install or upgrade. With `CLAUDE_CONFIG_DIR` set, `$CLAUDE_CONFIG_DIR/settings.json`
+    is used instead of `~/.claude/settings.json`, but only if the variable is set where the
+    installer runs. If you set it only when you start Claude Code (several profiles), the first
+    session in each profile adds the same keys to that profile's `settings.json` itself (hook
+    `4.3.1`+), and they take effect from the next session. The installer prints the exact file and
+    keys it changed.
   - **An existing collector.** When your user settings or environment already send OTEL to another
     collector, the installer asks, or takes `--otel-existing=proxy|keep|replace`: `proxy` — the
     receiver forwards every request unchanged, with your headers, to your collector (OTLP/HTTP JSON

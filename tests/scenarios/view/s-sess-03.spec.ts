@@ -30,7 +30,10 @@
 // Recommendations modal (algorithm doc startup-recommendations.md; numbers from its expected.json
 // `recommendations` block) and checks that GS-07 has no Recommendations button. Step 8d uploads one whose
 // startup estimate exceeds its measured total (the over-total edge state) and has no
-// prompt_snapshot, so no View system prompt button. Steps 12–15 (2026-11-23 session-logs-streaming)
+// prompt_snapshot, so no View system prompt button. Step 9a (2026-12-11 effort-level-per-call)
+// uploads GS-10 into a repository of its own and checks the effort icons of the Logs turns, the
+// sub-agent row, the list card and the header (icon only, text in the tooltip); GS-07 has no
+// effort fields and shows none. Steps 12–15 (2026-11-23 session-logs-streaming)
 // check the parts read path on GS-05: on open only the manifest and the root parts load; a part
 // answers gzip; legacy `/logs` and the delta full snapshot equal the parts; a foreign user gets
 // 4xx; an upload of one loaded agent refetches only its part (FR-4); and the derived-lag notice.
@@ -965,11 +968,15 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     expect(apiRequests.filter((u) => !agentParts.includes(u)), 'the table and the agent modal reuse the loaded parts').toEqual([]);
   });
 
-  await test.step('8b2. GS-05 agent description in Charts and Session Map: the Agent Tree node and the Session Map card of W1 read load-config; the Map loads the parts, never /logs/delta', async () => {
+  await test.step('8b2. GS-05 agent description in Charts and Session Map: the Agent Tree node and the Session Map card of W1 read load-config, the tree node names W1 config-loader (its SubagentStart type) and W2 nothing (generic workflow-subagent); the Map loads the parts, never /logs/delta', async () => {
     await openSession(page, owner, repo.repoId, repo.rootId('gs-05'), { tab: 'agent-tree' });
     const treeNode = page.locator('g[data-testid="agent-tree-node"][data-agent-id$="gs05w1"]');
     await expect(treeNode, 'W1 node in the Agent Tree').toHaveCount(1);
     await expect(treeNode.getByText('load-config'), 'the Agent Tree labels W1 by its description').toBeVisible();
+    await expect(treeNode.getByTestId('agent-tree-node-name'), 'W1 is named by its SubagentStart agent_type').toHaveText('config-loader');
+    const w2Node = page.locator('g[data-testid="agent-tree-node"][data-agent-id$="gs05w2"]');
+    await expect(w2Node, 'W2 node in the Agent Tree').toHaveCount(1);
+    await expect(w2Node.getByTestId('agent-tree-node-name'), 'the generic workflow-subagent type is no name').toHaveCount(0);
 
     // The Map is built from the log parts (manifest + every part), never from /logs/delta: the
     // description reaches the card through the part's manifest entry.
@@ -1134,6 +1141,66 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     const gits = await tab.getByTestId('anatomy-file-row').evaluateAll((trs) => trs.map((tr) => tr.getAttribute('data-git')));
     for (const git of gits) expect(['unknown', 'outside-repo'], 'no snapshot: no tracked/ignored/untracked status').toContain(git);
     expect(pageErrors, pageErrors.join('\n')).toEqual([]);
+  });
+
+  // 2026-12-11 effort-level-per-call (FR-2): GS-10 in a repository of its own (standalone
+  // fixture). Lead Opus 5.5: P1 at high (above the medium default), /clear, P2 at medium, P3 not
+  // reported, P4 the unknown `turbo`; sub-agent A spawned with Agent(effort: "low").
+  await test.step('9a. effort icons: GS-10 Logs turns and the sub-agent row show the level icon only (high with the above-default dot, medium, none, turbo; A low with ⇣), the tooltip names level, default, calls and source; list card and header show high with the dot plus faded others; GS-07 (no effort fields) shows no icon', async () => {
+    const g10 = await uploadGoldenRepo(api, db, owner, ['gs-10']);
+    await openSession(page, owner, g10.repoId, g10.rootId('gs-10'), { tab: 'logs' });
+    const turns = logTurns(page);
+    await expect(turns).toHaveCount(loadExpected('gs-10').roots[0].prompts);
+    const turnIcons = (i: number) => turns.nth(i).getByTestId('turn-effort').getByTestId('effort-icon');
+    await expect(turnIcons(0)).toHaveCount(1);
+    await expect(turnIcons(0)).toHaveAttribute('data-effort', 'high');
+    await expect(turnIcons(0)).toHaveAttribute('data-above-default', 'true');
+    await expect(turnIcons(1)).toHaveAttribute('data-effort', 'medium');
+    await expect(turnIcons(1), 'medium = the Opus 5.5 default: no dot').not.toHaveAttribute('data-above-default', 'true');
+    await expect(turns.nth(2).getByTestId('turn-effort'), 'not reported: no icon').toHaveCount(0);
+    await expect(turnIcons(3)).toHaveAttribute('data-effort', 'turbo');
+    await expect(turnIcons(3), 'unknown level: no dot').not.toHaveAttribute('data-above-default', 'true');
+    const agentIcon = turns.nth(0).getByTestId('agent-effort').getByTestId('effort-icon');
+    await expect(agentIcon).toHaveAttribute('data-effort', 'low');
+    await expect(agentIcon).toHaveAttribute('data-set-by-parent', 'true');
+    await expect(agentIcon).toContainText('⇣');
+    for (const i of [0, 1, 3]) {
+      await expect(turns.nth(i), `turn ${i + 1}: no level as text`).not.toContainText(/\b(low|medium|high|xhigh|max|turbo)\b/);
+    }
+
+    await turnIcons(0).hover();
+    for (const text of ['high · above model default', 'medium (claude-opus-5-5)', '4 of 4 in this turn', 'session level', 'not recorded by Claude Code', '/effort, effortLevel, Agent(effort)']) {
+      await expect(page.getByText(text, { exact: true }), `turn tooltip: ${text}`).toBeVisible();
+    }
+    await page.mouse.move(0, 0);
+    await agentIcon.hover();
+    await expect(page.getByText('set by parent Agent(effort: "low")', { exact: true }), 'sub-agent tooltip source').toBeVisible();
+    await page.mouse.move(0, 0);
+
+    // Session list card: the dominant level (high, with the dot), the others faded.
+    const cardIcons = page.getByTestId('session-item').getByTestId('session-item-effort').getByTestId('effort-icon');
+    await expect(cardIcons.first()).toHaveAttribute('data-effort', 'high');
+    await expect(cardIcons.first()).toHaveAttribute('data-above-default', 'true');
+    await expect(cardIcons.first()).not.toHaveAttribute('data-faded', 'true');
+    await expect(
+      page.getByTestId('session-item-effort').locator('[data-testid="effort-icon"][data-effort="low"]'),
+      'a faded low icon (sub-agent A)',
+    ).toHaveAttribute('data-faded', 'true');
+    await expect(page.getByTestId('session-item'), 'no level text on the card').not.toContainText(/\b(low|medium|high|turbo)\b/);
+
+    // Header: the main model's icons right after its name (high with the dot first), the
+    // sub-agent's low icon with its model.
+    const headerIcons = page.getByTestId('header-effort').getByTestId('effort-icon');
+    await expect(headerIcons.first()).toHaveAttribute('data-effort', 'high');
+    await expect(headerIcons.first()).toHaveAttribute('data-above-default', 'true');
+    await expect(
+      page.getByTestId('header-effort').locator('[data-testid="effort-icon"][data-effort="low"]'),
+      'the sub-agent’s low icon in the header',
+    ).toHaveCount(1);
+
+    await openSession(page, owner, repo.repoId, sid7, { tab: 'logs' });
+    await expect(logTurns(page)).toHaveCount(G7.prompts);
+    await expect(page.getByTestId('effort-icon'), 'GS-07 has no effort fields: not reported, no icon anywhere').toHaveCount(0);
   });
 
   await test.step('10. GS-05 Session Map: one ResearchWorkflow column (no direct column — GS-05 has no plain Agent sub-agents), its header totals = the sum of W1 and W2', async () => {

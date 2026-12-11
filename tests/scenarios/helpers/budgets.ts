@@ -28,6 +28,8 @@ export interface SpendSliceRow {
   sessions: number;
   micros: number;
   share: number;
+  /** Only on Model rows under `split=effort` (2026-12-11): the level; null = not reported. */
+  effort?: string | null;
 }
 
 export interface SpendSlice {

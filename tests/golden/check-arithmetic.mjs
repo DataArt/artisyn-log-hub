@@ -23,7 +23,12 @@
 //     harness snapshot with the catalog rules re-implemented here (built-in = no `mcp__` prefix,
 //     claude.ai stub names, configSource join by server key); row bytes = Σ items, tokens at
 //     `charsPerToken`, measuredTokens = Σ tokens ≤ the anatomy total;
+//   - the effort-level split (GS-10 `effort`): per node the run-length levels and per level calls,
+//     output tokens and cost (last line per message, `effort` else `perTurnEffort`), per tree the
+//     summed levels (Σ = tree cost), the dominant level and the above-default share;
 //   - every REPO-GOLD total in `repo-gold.expected.json`, including the merged work time per day.
+//     A fixture whose `upload.json` says `"standalone": true` (GS-10) is checked on its own and
+//     left out of these totals.
 //
 // Usage: node tests/golden/check-arithmetic.mjs   (exit 0 all consistent, 1 on any mismatch)
 // `check()` is exported for scripts/__tests__/golden-arithmetic.test.js (`npm run test:scripts`).
@@ -38,6 +43,10 @@ export const RATES = {
   'claude-sonnet-4-6': { input: 3, output: 15, cacheRead: 0.3, cacheWrite5m: 3.75, cacheWrite1h: 6 },
   'claude-haiku-4-5': { input: 1, output: 5, cacheRead: 0.1, cacheWrite5m: 1.25, cacheWrite1h: 2 },
   'claude-opus-5': { input: 5, output: 25, cacheRead: 0.5, cacheWrite5m: 6.25, cacheWrite1h: 10 },
+  // GS-10 (migrations 0064 / 0109). Haiku 5.5 has a prompt-length tier above 100k tokens; no GS-10
+  // call comes near it, so the base rates apply.
+  'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.2, cacheWrite5m: 5, cacheWrite1h: 8 },
+  'claude-haiku-5-5': { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite5m: 0.125, cacheWrite1h: 0.2 },
 };
 export const WEB_SEARCH_USD = 0.01;
 export const FAST_MODE_MULTIPLIER = 2;
@@ -208,6 +217,54 @@ export function transcriptTokens(lines, { skipSidechain = true } = {}) {
     tokens.webSearch += u.server_tool_use?.web_search_requests ?? 0;
   }
   return { tokens, model };
+}
+
+/** Known effort levels, lowest first; unknown values sort after `max`, not reported (`''`) last. */
+const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'];
+function effortRank(level) {
+  if (level === '') return EFFORT_ORDER.length + 1;
+  const i = EFFORT_ORDER.indexOf(level);
+  return i === -1 ? EFFORT_ORDER.length : i;
+}
+
+/**
+ * Per-call effort levels of one transcript (GS-10): one call per `message.id` (line `uuid`
+ * fallback) whose LAST line wins, the level being the line's `effort` else `perTurnEffort`
+ * (`''` when neither). Returns the run-length list (`null` for not reported, `[]` → no level at
+ * all reads as `null`) and the tokens per level.
+ */
+export function transcriptEffort(lines, { skipSidechain = true } = {}) {
+  const calls = new Map();
+  for (const line of lines) {
+    if (line.type !== 'assistant' || (skipSidechain && line.isSidechain === true)) continue;
+    const msg = line.message ?? {};
+    if (!msg.usage) continue;
+    const key = msg.id ?? line.uuid;
+    const level = (typeof line.effort === 'string' && line.effort) || (typeof line.perTurnEffort === 'string' && line.perTurnEffort) || '';
+    calls.set(key, { level, line });
+  }
+  const runs = [];
+  const levels = {};
+  for (const { level, line } of calls.values()) {
+    const last = runs.at(-1);
+    const runLevel = level === '' ? null : level;
+    if (last && last[0] === runLevel) last[1] += 1;
+    else runs.push([runLevel, 1]);
+    const acc = (levels[level] ??= { calls: 0, tokens: emptyTokens() });
+    acc.calls += 1;
+    acc.tokens = addTokens(acc.tokens, transcriptTokens([line], { skipSidechain: false }).tokens);
+  }
+  return { runs: runs.some((r) => r[0] !== null) ? runs : null, levels };
+}
+
+/** The level with the most output tokens; a tie goes to the higher level (not reported last). */
+export function dominantLevel(levels) {
+  let best = null;
+  for (const [level, d] of Object.entries(levels)) {
+    if (best === null || d.output > levels[best].output) best = level;
+    else if (d.output === levels[best].output && level !== '' && (best === '' || effortRank(level) > effortRank(best))) best = level;
+  }
+  return best === '' ? null : best;
 }
 
 /** Repo-relative folders of every Edit/Write `file_path` under `repoRoot` (Windows or POSIX). */
@@ -759,7 +816,59 @@ export function check({ dir = GOLDEN_DIR } = {}) {
       eq(`${at}.changeSurface.concentration`, conc.score, cs.concentration);
       eq(`${at}.changeSurface.band`, conc.band, cs.band);
 
-      roots.push({ ...exp, own, tree, subNodes: exp.nodes.length - 1 });
+      // Effort levels (GS-10): per node and per tree, re-derived from the transcripts.
+      if (exp.effort) {
+        const treeLevels = {};
+        for (const nf of nodeFiles) {
+          const node = exp.nodes.find((n) => n.key === nf.key);
+          if (!node?.effort) continue;
+          const lines = nf.key === 'root' ? rootLines : readJsonl(path.join(fdir, nf.file));
+          const derived = transcriptEffort(lines, { skipSidechain: nf.key === 'root' });
+          eq(`${at}.nodes.${nf.key}.effort.runs`, derived.runs, node.effort.runs);
+          eq(`${at}.nodes.${nf.key}.effort.levels keys`, Object.keys(derived.levels), Object.keys(node.effort.levels));
+          let nodeSum = 0;
+          for (const [level, d] of Object.entries(derived.levels)) {
+            const e = node.effort.levels[level];
+            const c = costUsd(d.tokens, node.model);
+            eq(`${at}.nodes.${nf.key}.effort.levels.${level}.calls`, d.calls, e?.calls);
+            eq(`${at}.nodes.${nf.key}.effort.levels.${level}.output`, d.tokens.output, e?.output);
+            eq(`${at}.nodes.${nf.key}.effort.levels.${level}.costUsd`, c, e?.costUsd);
+            nodeSum += c ?? 0;
+            const acc = (treeLevels[level] ??= { calls: 0, output: 0, costUsd: 0 });
+            acc.calls += d.calls;
+            acc.output += d.tokens.output;
+            acc.costUsd += c ?? 0;
+          }
+          eq(`${at}.nodes.${nf.key}.effort Σ levels = node cost`, nodeSum, node.costUsd);
+        }
+        const ef = exp.effort;
+        eq(`${at}.effort.levels keys`, Object.keys(treeLevels).sort(), Object.keys(ef.levels).sort());
+        for (const [level, d] of Object.entries(treeLevels)) {
+          eq(`${at}.effort.levels.${level}.calls`, d.calls, ef.levels[level]?.calls);
+          eq(`${at}.effort.levels.${level}.output`, d.output, ef.levels[level]?.output);
+          eq(`${at}.effort.levels.${level}.costUsd`, d.costUsd, ef.levels[level]?.costUsd);
+        }
+        eq(`${at}.effort Σ levels = tree cost`, Object.values(ef.levels).reduce((t, l) => t + l.costUsd, 0), exp.costUsd);
+        eq(`${at}.effort.outputTokens = tree output`, Object.values(ef.levels).reduce((t, l) => t + l.output, 0), tree.output);
+        eq(`${at}.effort.dominant`, dominantLevel(treeLevels), ef.dominant);
+        if (ef.aboveDefault) {
+          const ad = ef.aboveDefault;
+          let out = 0;
+          let cost = 0;
+          for (const s of ad.streams) {
+            const node = exp.nodes.find((n) => n.key === s.node);
+            out += node?.effort?.levels[s.effort]?.output ?? NaN;
+            cost += node?.effort?.levels[s.effort]?.costUsd ?? NaN;
+          }
+          eq(`${at}.effort.aboveDefault.outputTokens`, out, ad.outputTokens);
+          eq(`${at}.effort.aboveDefault.costUsd`, cost, ad.costUsd);
+          eq(`${at}.effort.aboveDefault.outputShare`, out / tree.output, ad.outputShare);
+          eq(`${at}.effort.aboveDefault.costShare`, cost / exp.costUsd, ad.costShare);
+        }
+      }
+
+      // A standalone fixture (`upload.json` → `standalone: true`) is not part of REPO-GOLD.
+      if (manifest.standalone !== true) roots.push({ ...exp, own, tree, subNodes: exp.nodes.length - 1 });
     }
   }
 

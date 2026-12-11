@@ -213,6 +213,53 @@ export const f21Reports: ContractFamily = {
       },
     },
     {
+      // 2026-12-11 effort-level-per-call: `split=effort` splits each root-model row by effort
+      // level; the cost of a model's level rows sums to its unsplit cost and a session counts in
+      // every level it ran at. No world transcript reports a level and the only OTEL levels sit
+      // on calls that are not utility calls of a hook tree (s01's suggestion has no request id),
+      // so every root lands in one "not reported" (null) row per model — the unsplit mix.
+      id: 'F21-executive-summary-model-mix-effort',
+      route: 'GET /api/v1/repositories/:repoId/reports/executive-summary',
+      actor: 'owner',
+      params: { repoId: '@R1.id' },
+      query: { ...MONTH, split: 'effort' },
+      expect: {
+        status: 200,
+        minRows: 2,
+        bodyMatches: { sessionCountNonAdditive: true },
+      },
+      read: {
+        sql: `${ROOTS_AND_TREES},
+              per AS (SELECT ss.model, ${treeCostSql('r.id')} AS cost
+                        FROM roots r JOIN session_stats ss ON ss.session_id = r.id)
+              SELECT model, NULL::text AS effort, count(*) AS sessions,
+                     count(*)::numeric / (SELECT count(*) FROM per) AS share,
+                     sum(cost) AS cost, sum(cost) / (SELECT sum(cost) FROM per) AS cost_share
+                FROM per GROUP BY model`,
+        args: ['@R1.id'],
+        shape: 'array',
+        path: 'modelMix',
+        sortBy: 'model',
+        fields: {
+          model: 'model',
+          effort: 'effort',
+          sessionCount: { col: 'sessions', as: 'number' },
+          share: { col: 'share', as: 'numeric' },
+          cost: { col: 'cost', as: 'numeric' },
+          costShare: { col: 'cost_share', as: 'numeric' },
+        },
+        strict: true,
+      },
+    },
+    {
+      id: 'F21-executive-summary-bad-split',
+      route: 'GET /api/v1/repositories/:repoId/reports/executive-summary',
+      actor: 'owner',
+      params: { repoId: '@R1.id' },
+      query: { ...MONTH, split: 'model' },
+      expect: { status: 400 },
+    },
+    {
       // Most expensive first. startTime is Postgres' text form of the timestamp, not ISO.
       id: 'F21-executive-summary-top-sessions',
       route: 'GET /api/v1/repositories/:repoId/reports/executive-summary',
@@ -227,7 +274,9 @@ export const f21Reports: ContractFamily = {
                      ss.work_time_ms, ${treeCostSql('r.id')} AS cost, ss.model,
                      ss.input_tokens, ss.output_tokens, ss.cache_read_tokens,
                      ss.cache_write_tokens, NULL::text AS reason,
-                     '[]'::jsonb AS unpriced_models
+                     '[]'::jsonb AS unpriced_models,
+                     -- 2026-12-11 effort-level-per-call: no world transcript reports a level.
+                     NULL::text AS dominant_effort
                 FROM roots r JOIN session_stats ss ON ss.session_id = r.id
                ORDER BY cost DESC`,
         args: ['@R1.id'],
@@ -246,6 +295,7 @@ export const f21Reports: ContractFamily = {
           cacheWriteTokens: { col: 'cache_write_tokens', as: 'number' },
           costUnavailableReason: 'reason',
           unpricedModels: { col: 'unpriced_models', as: 'json' },
+          dominantEffort: 'dominant_effort',
         },
         strict: true,
       },

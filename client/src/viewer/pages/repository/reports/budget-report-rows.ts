@@ -8,12 +8,15 @@ import type {
   BudgetReport,
   BudgetReportPeriod,
   SpendSlice,
+  SpendSliceRow,
 } from '../../../../models/budgets';
+import { effortLabel } from '../../../lib/effort-split';
 import { formatUsdMicros } from '../../budgets/budget-format';
 import {
   formatPercent,
   formatSpendBucketKey,
   formatSpendPeriodLabel,
+  levelRowsOf,
   SLICE_NOT_REPORTED_KEY,
   SPEND_SLICE_LABELS,
 } from '../../spend/spend-format';
@@ -83,24 +86,41 @@ export function buildBudgetPeriodRows(
 export interface BudgetSliceSection {
   title: string;
   rows: string[][];
+  /** The Model section split by effort: its level session counts fan out (footnote). */
+  effortSplit?: true;
 }
 
 /** The top rows of a few slice kinds, `Not reported` last (the server order). */
 export function buildBudgetSliceSections(
   slices: readonly SpendSlice[],
+  /**
+   * `split=effort` Model rows (2026-12-11 effort-level-per-call): each model row is followed by
+   * its level rows (`· <level>`, sessions marked `*` — they fan out). Absent = unsplit.
+   */
+  modelEffortRows?: readonly SpendSliceRow[],
 ): BudgetSliceSection[] {
   const out: BudgetSliceSection[] = [];
   for (const kind of REPORT_SLICE_KINDS) {
     const slice = slices.find((s) => s.kind === kind);
     if (!slice || slice.rows.length === 0) continue;
+    const levelRows = kind === 'model' ? modelEffortRows : undefined;
     out.push({
-      title: `Top by ${SPEND_SLICE_LABELS[kind].toLowerCase()}`,
-      rows: slice.rows.map((r) => [
-        r.key === SLICE_NOT_REPORTED_KEY ? 'Not reported' : r.label,
-        String(r.sessions),
-        formatUsdMicros(r.micros),
-        formatPercent(r.share * 100),
+      title: `Top by ${SPEND_SLICE_LABELS[kind].toLowerCase()}${levelRows ? ' and effort' : ''}`,
+      rows: slice.rows.flatMap((r) => [
+        [
+          r.key === SLICE_NOT_REPORTED_KEY ? 'Not reported' : r.label,
+          String(r.sessions),
+          formatUsdMicros(r.micros),
+          formatPercent(r.share * 100),
+        ],
+        ...(levelRows ? levelRowsOf(r.key, levelRows) : []).map((l) => [
+          `    · ${effortLabel(l.effort ?? null)}`,
+          `${l.sessions}*`,
+          formatUsdMicros(l.micros),
+          formatPercent(l.share * 100),
+        ]),
       ]),
+      ...(levelRows && { effortSplit: true as const }),
     });
   }
   return out;

@@ -8,6 +8,7 @@ import type {
 import { cn } from '../../../lib/cn';
 import { formatCost, formatLocalTimestamp } from '../../../lib/format';
 import { NoPricingBadge } from '../../../components/NoPricingBadge';
+import { EffortIconGroup } from '../../../components/EffortIcon';
 import { CostReconciliation } from '../../../components/CostReconciliation';
 import { HoverPopover } from '../../../components/ViewportPopover';
 import { PROMPT_HIDDEN_LABEL } from '../../../lib/access-mode-copy';
@@ -362,6 +363,15 @@ export function SessionItem({
         <span className="inline-block rounded px-1.5 py-0.5 font-mono text-xs bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
           {session.gitBranch ?? session.sessionId}
         </span>
+        {session.effortMix && session.effortMix.length > 0 && (
+          // Icon = the dominant level (the analytics filter's level), faded = the others.
+          <EffortIconGroup
+            mix={session.effortMix}
+            dominant={session.dominantEffort ?? null}
+            scope="this session"
+            testId="session-item-effort"
+          />
+        )}
         {session.isHookService && (
           <span className="inline-block rounded px-1.5 py-0.5 font-mono text-xs bg-amber-500/10 text-amber-700 dark:text-amber-400">
             hook-service

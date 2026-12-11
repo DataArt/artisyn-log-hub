@@ -19,6 +19,7 @@ import type {
 import type { OtelBucket } from '../../models/repositories';
 import type { OtelMetric } from '../pages/repository/otel/otel-url-state';
 import { liveNodeLabel } from './LiveTree';
+import { modelEffortKey } from '../lib/effort-split';
 import {
   buildLiveShare,
   rootsUnder,
@@ -396,12 +397,23 @@ export function buildLiveChartPages(
       'Calls and cost by model',
       ['cost', 'calls'],
       [
-        {
-          value: 'model',
-          label: 'Model',
-          stackBy: 'model',
-          buckets: rollUp(rows, (r) => r.model),
-        },
+        // `split=effort` rows carry `effort` (2026-12-11 effort-level-per-call): one series per
+        // (model, level), keyed like the OTEL tab's `model_effort` stack.
+        rows.some((r) => r.effort !== undefined)
+          ? {
+              value: 'model',
+              label: 'Model × effort',
+              stackBy: 'model_effort',
+              buckets: rollUp(rows, (r) =>
+                modelEffortKey(r.model || '(unknown)', r.effort ?? null),
+              ),
+            }
+          : {
+              value: 'model',
+              label: 'Model',
+              stackBy: 'model',
+              buckets: rollUp(rows, (r) => r.model),
+            },
       ],
     ),
     bucketPage(

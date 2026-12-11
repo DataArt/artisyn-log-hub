@@ -1,0 +1,161 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="760" viewBox="0 0 1120 760" font-family="Inter, Segoe UI, Arial, sans-serif">
+  <rect width="1120" height="760" fill="#ffffff"/>
+  <text x="20" y="28" font-size="16" font-weight="700" fill="#111827">Sessions analytics: group by effort level and filter by effort level (FR-6, FR-9)</text>
+  <text x="20" y="48" font-size="12" fill="#6b7280">Existing toolbar (range · Custom · grouping · Branches · chart type · metric). New: a third grouping option and an "Effort" filter next to "Branches". Cost view shown.</text>
+
+  <rect x="20" y="66" width="1080" height="560" fill="#ffffff" stroke="#e5e7eb"/>
+
+  <!-- toolbar -->
+  <g font-size="13">
+    <rect x="36" y="82" width="250" height="34" rx="6" fill="#ffffff" stroke="#e5e7eb"/>
+    <text x="56" y="104" fill="#111827">1d</text>
+    <text x="94" y="104" fill="#111827">2d</text>
+    <text x="134" y="104" fill="#111827">3d</text>
+    <text x="174" y="104" fill="#111827">1w</text>
+    <text x="214" y="104" fill="#111827">2w</text>
+    <rect x="246" y="83" width="40" height="32" fill="#f3f4f6"/>
+    <text x="256" y="104" fill="#111827" font-weight="600">1m</text>
+    <rect x="298" y="82" width="74" height="34" rx="6" fill="#ffffff" stroke="#e5e7eb"/>
+    <text x="335" y="104" fill="#111827" text-anchor="middle" font-weight="600">Custom</text>
+    <!-- grouping open -->
+    <rect x="384" y="82" width="188" height="34" rx="6" fill="#ffffff" stroke="#111827"/>
+    <text x="398" y="104" fill="#111827">Group by effort level</text>
+    <text x="556" y="104" fill="#6b7280">⌄</text>
+    <rect x="584" y="82" width="100" height="34" rx="6" fill="#ffffff" stroke="#e5e7eb"/>
+    <text x="598" y="104" fill="#111827">Branches ⌄</text>
+    <!-- new effort filter -->
+    <rect x="696" y="82" width="150" height="34" rx="6" fill="#fffbeb" stroke="#f59e0b"/>
+    <text x="710" y="104" fill="#111827">Effort: <tspan font-weight="700">high, xhigh</tspan> ⌄</text>
+    <rect x="858" y="82" width="66" height="34" rx="6" fill="#ffffff" stroke="#e5e7eb"/>
+    <rect x="859" y="83" width="32" height="32" fill="#f3f4f6"/>
+    <text x="868" y="104" fill="#111827">▥</text>
+    <text x="900" y="104" fill="#111827">☰</text>
+    <rect x="936" y="82" width="74" height="34" rx="6" fill="#ffffff" stroke="#e5e7eb"/>
+    <text x="950" y="104" fill="#111827">Cost ⌄</text>
+  </g>
+
+  <!-- grouping dropdown -->
+  <rect x="384" y="122" width="200" height="98" rx="6" fill="#ffffff" stroke="#111827"/>
+  <g font-size="13">
+    <text x="398" y="146" fill="#111827">No grouping</text>
+    <text x="398" y="174" fill="#111827">Group by branch</text>
+    <rect x="388" y="186" width="192" height="28" rx="4" fill="#f3f4f6"/>
+    <text x="398" y="205" fill="#111827" font-weight="600">Group by effort level</text>
+    <text x="560" y="205" fill="#15803d">✓</text>
+  </g>
+
+  <!-- effort filter popover -->
+  <rect x="696" y="122" width="240" height="232" rx="6" fill="#ffffff" stroke="#d1d5db"/>
+  <text x="710" y="144" font-size="11" font-weight="700" fill="#6b7280" letter-spacing="0.5">EFFORT LEVEL</text>
+  <g font-size="13">
+    <rect x="710" y="156" width="14" height="14" rx="3" fill="#ffffff" stroke="#9ca3af"/>
+    <rect x="732" y="154" width="44" height="18" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="754" y="167" font-size="11" font-weight="700" fill="#475569" text-anchor="middle">low</text>
+    <text x="920" y="167" font-size="12" fill="#6b7280" text-anchor="end">6</text>
+    <rect x="710" y="184" width="14" height="14" rx="3" fill="#ffffff" stroke="#9ca3af"/>
+    <rect x="732" y="182" width="62" height="18" rx="9" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="763" y="195" font-size="11" font-weight="700" fill="#1d4ed8" text-anchor="middle">medium</text>
+    <text x="920" y="195" font-size="12" fill="#6b7280" text-anchor="end">17</text>
+    <rect x="710" y="212" width="14" height="14" rx="3" fill="#2563eb"/>
+    <text x="717" y="223" font-size="10" fill="#ffffff" text-anchor="middle">✓</text>
+    <rect x="732" y="210" width="62" height="18" rx="9" fill="#fffbeb" stroke="#fcd34d"/>
+    <text x="763" y="223" font-size="11" font-weight="700" fill="#b45309" text-anchor="middle">high</text>
+    <text x="920" y="223" font-size="12" fill="#6b7280" text-anchor="end">12</text>
+    <rect x="710" y="240" width="14" height="14" rx="3" fill="#2563eb"/>
+    <text x="717" y="251" font-size="10" fill="#ffffff" text-anchor="middle">✓</text>
+    <rect x="732" y="238" width="58" height="18" rx="9" fill="#fff7ed" stroke="#fdba74"/>
+    <text x="761" y="251" font-size="11" font-weight="700" fill="#c2410c" text-anchor="middle">xhigh</text>
+    <text x="920" y="251" font-size="12" fill="#6b7280" text-anchor="end">3</text>
+    <rect x="710" y="268" width="14" height="14" rx="3" fill="#ffffff" stroke="#9ca3af"/>
+    <rect x="732" y="266" width="90" height="18" rx="9" fill="#ffffff" stroke="#9ca3af" stroke-dasharray="3 2"/>
+    <text x="777" y="279" font-size="11" fill="#6b7280" text-anchor="middle">not reported</text>
+    <text x="920" y="279" font-size="12" fill="#6b7280" text-anchor="end">9</text>
+    <line x1="710" y1="296" x2="922" y2="296" stroke="#e5e7eb"/>
+    <text x="710" y="316" font-size="11" fill="#6b7280">Counts = sessions in range where most</text>
+    <text x="710" y="332" font-size="11" fill="#6b7280">output tokens ran at that level (one each)</text>
+    <text x="710" y="348" font-size="12" fill="#2563eb">Clear</text>
+  </g>
+
+  <!-- chart -->
+  <text x="60" y="246" font-size="10" fill="#6b7280">USD</text>
+  <g font-size="10" fill="#6b7280" text-anchor="end">
+    <text x="84" y="262">$8.00</text>
+    <text x="84" y="322">$6.00</text>
+    <text x="84" y="382">$4.00</text>
+    <text x="84" y="442">$2.00</text>
+    <text x="84" y="502">$0.00</text>
+  </g>
+  <g stroke="#e5e7eb">
+    <line x1="92" y1="258" x2="680" y2="258"/>
+    <line x1="92" y1="318" x2="680" y2="318"/>
+    <line x1="92" y1="378" x2="680" y2="378"/>
+    <line x1="92" y1="438" x2="680" y2="438"/>
+    <line x1="92" y1="498" x2="1080" y2="498" stroke="#9ca3af"/>
+    <line x1="92" y1="258" x2="92" y2="498" stroke="#9ca3af"/>
+  </g>
+  <g stroke="#e5e7eb">
+    <line x1="946" y1="258" x2="1080" y2="258"/>
+    <line x1="946" y1="318" x2="1080" y2="318"/>
+    <line x1="946" y1="378" x2="1080" y2="378"/>
+    <line x1="946" y1="438" x2="1080" y2="438"/>
+  </g>
+  <!-- bars stacked: 4 time buckets; stacking low, medium, high, xhigh, not reported -->
+  <!-- bucket 1 -->
+  <rect x="120" y="474" width="90" height="24" fill="#94a3b8"/>
+  <rect x="120" y="414" width="90" height="60" fill="#3b82f6"/>
+  <rect x="120" y="360" width="90" height="54" fill="#f59e0b"/>
+  <rect x="120" y="345" width="90" height="15" fill="#d1d5db"/>
+  <!-- bucket 2 -->
+  <rect x="270" y="456" width="90" height="42" fill="#3b82f6"/>
+  <rect x="270" y="366" width="90" height="90" fill="#f59e0b"/>
+  <rect x="270" y="330" width="90" height="36" fill="#ea580c"/>
+  <!-- bucket 3 -->
+  <rect x="420" y="486" width="90" height="12" fill="#94a3b8"/>
+  <rect x="420" y="426" width="90" height="60" fill="#3b82f6"/>
+  <rect x="420" y="402" width="90" height="24" fill="#d1d5db"/>
+  <!-- bucket 4 -->
+  <rect x="570" y="444" width="90" height="54" fill="#3b82f6"/>
+  <rect x="570" y="294" width="90" height="150" fill="#f59e0b"/>
+  <g font-size="10" fill="#6b7280" text-anchor="middle">
+    <text x="165" y="516">Nov 24</text>
+    <text x="315" y="516">Dec 1</text>
+    <text x="465" y="516">Dec 4</text>
+    <text x="615" y="516">Dec 8</text>
+  </g>
+  <!-- hover tooltip on bucket 4 -->
+  <rect x="946" y="370" width="140" height="0" fill="none"/>
+  <rect x="680" y="372" width="250" height="118" rx="6" fill="#ffffff" stroke="#d1d5db"/>
+  <g font-size="12">
+    <text x="694" y="392" font-weight="700" fill="#111827">Dec 8 · 4 sessions · $6.80</text>
+    <rect x="694" y="402" width="10" height="10" fill="#f59e0b"/><text x="710" y="411" fill="#374151">high</text><text x="916" y="411" fill="#111827" text-anchor="end" font-family="Consolas, monospace">$5.00 · 73.5%</text>
+    <rect x="694" y="420" width="10" height="10" fill="#3b82f6"/><text x="710" y="429" fill="#374151">medium</text><text x="916" y="429" fill="#111827" text-anchor="end" font-family="Consolas, monospace">$1.80 · 26.5%</text>
+    <line x1="694" y1="440" x2="916" y2="440" stroke="#e5e7eb"/>
+    <text x="710" y="458" fill="#111827" font-weight="700">sum = ungrouped bar</text><text x="916" y="458" fill="#111827" text-anchor="end" font-family="Consolas, monospace" font-weight="700">$6.80</text>
+    <text x="694" y="480" font-size="11" fill="#6b7280">cost split per call across levels</text>
+  </g>
+
+  <!-- legend -->
+  <g font-size="12">
+    <rect x="100" y="540" width="12" height="12" rx="2" fill="#94a3b8"/><text x="118" y="551" fill="#374151">low</text>
+    <rect x="160" y="540" width="12" height="12" rx="2" fill="#3b82f6"/><text x="178" y="551" fill="#374151">medium</text>
+    <rect x="240" y="540" width="12" height="12" rx="2" fill="#f59e0b"/><text x="258" y="551" fill="#374151">high</text>
+    <rect x="300" y="540" width="12" height="12" rx="2" fill="#ea580c"/><text x="318" y="551" fill="#374151">xhigh</text>
+    <rect x="370" y="540" width="12" height="12" rx="2" fill="#dc2626"/><text x="388" y="551" fill="#374151">max</text>
+    <rect x="428" y="540" width="12" height="12" rx="2" fill="#6b7280"/><text x="446" y="551" fill="#374151" font-family="Consolas, monospace">&lt;other value&gt;</text>
+    <rect x="556" y="540" width="12" height="12" rx="2" fill="#d1d5db"/><text x="574" y="551" fill="#374151">not reported</text>
+  </g>
+  <text x="100" y="580" font-size="12" fill="#6b7280">Filter chip state in the URL (e.g. <tspan font-family="Consolas, monospace">&amp;aeff=high&amp;aeff=xhigh</tspan>; empty value = not reported), like <tspan font-family="Consolas, monospace">ar</tspan> / <tspan font-family="Consolas, monospace">av</tspan> today.</text>
+  <text x="100" y="600" font-size="12" fill="#6b7280">Chart above is grouped and NOT yet filtered (filter popover shown open for illustration).</text>
+  <text x="100" y="620" font-size="12" fill="#6b7280">Filter on: matched sessions are shown whole — all their calls, at every level, not only the selected one.</text>
+
+  <!-- notes -->
+  <rect x="20" y="640" width="1080" height="96" rx="6" fill="#f9fafb" stroke="#e5e7eb"/>
+  <text x="36" y="662" font-size="13" font-weight="700" fill="#111827">Notes</text>
+  <g font-size="12" fill="#374151">
+    <text x="36" y="684">• "Group by effort level" works for every metric that sums per call (Cost, Token Breakdown, Log Lines…); session-count metrics show the non-additive footnote.</text>
+    <text x="36" y="704">• Level colours are the same as the chips in the session log / Info tab. A value Log Hub does not know is its own series under its raw name (show, don't limit).</text>
+    <text x="36" y="724">• Same controls on team analytics and the admin analytics view; data comes from ingest-time columns, never from transcripts at request time.</text>
+  </g>
+
+  <text x="20" y="752" font-size="11" fill="#9ca3af">Light theme. Synthetic values. Toolbar and chart follow the current Analytics tab (segmented range, dropdown buttons, stacked bars, legend under the chart).</text>
+</svg>
