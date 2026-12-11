@@ -15,6 +15,7 @@ import { LiveCharts, type LiveEscapeHandler } from './LiveCharts';
 import { LiveFlowSankey } from './LiveFlowSankey';
 import { LiveKpiTiles } from './LiveKpiTiles';
 import { liveNodeLabel } from './LiveTree';
+import { EffortSplitToggle } from '../components/EffortSplitToggle';
 
 export interface LiveViewPaneProps {
   res: OtelLiveResponse;
@@ -23,6 +24,12 @@ export interface LiveViewPaneProps {
   onOpenPanel: (key: string) => void;
   /** Set while an enlarged chart tile handles Esc (consulted by `LiveModal`). */
   escapeRef?: RefObject<LiveEscapeHandler | null>;
+  /**
+   * "Split by effort" (2026-12-11 effort-level-per-call): the by-model chart, Top models and
+   * the sankey's model column per (model, level). Omitted handler = no switch.
+   */
+  splitEffort?: boolean;
+  onSplitEffortChange?: (on: boolean) => void;
 }
 
 /** The node itself plus its ancestors, home first. */
@@ -65,6 +72,8 @@ export function LiveViewPane({
   onSelect,
   onOpenPanel,
   escapeRef,
+  splitEffort = false,
+  onSplitEffortChange,
 }: LiveViewPaneProps) {
   const byKey = new Map<string, OtelLiveNode>();
   for (const n of res.view.breakdown) byKey.set(n.key, n);
@@ -139,6 +148,14 @@ export function LiveViewPane({
         <span className="text-xs text-muted-foreground">
           · totals since start, charts last 2 h
         </span>
+        {onSplitEffortChange && (
+          <EffortSplitToggle
+            checked={splitEffort}
+            onChange={onSplitEffortChange}
+            testId="live-split-effort"
+            className="ml-2"
+          />
+        )}
       </div>
       <LiveKpiTiles
         node={node}

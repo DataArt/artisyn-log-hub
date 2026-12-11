@@ -150,6 +150,9 @@ const ANON_ROWS: ScreenRow[] = [
     modes: A,
     title: 'Login (auth mode none: e-mail only)',
     expectText: 'Enter your email to continue',
+    // The walk holds this request of the signed-in Home until after «Edit email» (tour-01-anon),
+    // so it answers 401 — the stale 401 the app must not answer by re-identifying.
+    expectedNetwork: [{ url: '/api/v1/invitations$', status: 401 }],
     // authentication-modes.md has no H2: the whole page is the mode table.
     docRef: {
       file: `${HELP}/authentication-modes.md`,

@@ -7,7 +7,10 @@ import {
   shortModelName,
   truncate,
 } from '@/lib/format';
+import { isAboveDefault } from '@loghub/pricing';
+import { EffortBars } from '@/components/EffortIcon';
 import type { AgentNode } from '../chart-data';
+import { dominantReportedLevel } from '../../effort';
 import { GROUP_PAD, type LayoutNode, NODE_HEIGHT, NODE_WIDTH } from './layout';
 
 const ICON_SIZE = 11;
@@ -124,6 +127,14 @@ export function TreeNode({
     : `hsl(${modelColor(node.model)})`;
   const nodeY = layout.y + Math.max(0, (layout.height - NODE_HEIGHT) / 2);
   const isSelected = node.agentId === selectedAgentId;
+  // Workflow and group nodes never carry `effort`, so they get no icon.
+  const effortTop =
+    !node.isWorkflow && node.effort
+      ? dominantReportedLevel(node.effort.mix)
+      : null;
+  const effortAbove =
+    effortTop !== null &&
+    isAboveDefault(effortTop.effort, effortTop.model ?? node.model) === true;
 
   return (
     <>
@@ -192,25 +203,95 @@ export function TreeNode({
         >
           <NodeIcon node={node} />
         </g>
-        <text
-          x={layout.x + NODE_WIDTH / 2}
-          y={nodeY + 19}
-          textAnchor="middle"
-          className="fill-foreground text-[11px] font-medium"
-        >
-          {truncate(node.slug, 16)}
-        </text>
-        <text
-          x={layout.x + NODE_WIDTH / 2}
-          y={nodeY + 31}
-          textAnchor="middle"
-          className="fill-muted-foreground text-[9px]"
-        >
-          {node.isWorkflow
-            ? `${node.turnCount} agent${node.turnCount === 1 ? '' : 's'} · ${formatDuration(node.totalDurationMs)}`
-            : `${formatCost(node.totalCost)} · ${formatDuration(node.totalDurationMs)}`}
-        </text>
-        {!node.isWorkflow && node.model && (
+        {node.agentName ? (
+          // Named agent (like Claude Code's own agent list): name, then the
+          // description, then cost · duration · model on one line.
+          <>
+            <text
+              x={layout.x + NODE_WIDTH / 2}
+              y={nodeY + 15}
+              textAnchor="middle"
+              className="fill-foreground text-[11px] font-semibold"
+              data-testid="agent-tree-node-name"
+            >
+              {truncate(node.agentName, 16)}
+            </text>
+            <text
+              x={layout.x + NODE_WIDTH / 2}
+              y={nodeY + 27}
+              textAnchor="middle"
+              className="fill-foreground text-[9px]"
+            >
+              {truncate(node.slug, 22)}
+            </text>
+            <text
+              x={layout.x + NODE_WIDTH / 2}
+              y={nodeY + 39}
+              textAnchor="middle"
+              className="fill-muted-foreground text-[8px]"
+            >
+              {[
+                formatCost(node.totalCost),
+                formatDuration(node.totalDurationMs),
+                node.model ? shortModelName(node.model) : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </text>
+          </>
+        ) : (
+          <>
+            <text
+              x={layout.x + NODE_WIDTH / 2}
+              y={nodeY + 19}
+              textAnchor="middle"
+              className="fill-foreground text-[11px] font-medium"
+            >
+              {truncate(node.slug, 16)}
+            </text>
+            <text
+              x={layout.x + NODE_WIDTH / 2}
+              y={nodeY + 31}
+              textAnchor="middle"
+              className="fill-muted-foreground text-[9px]"
+            >
+              {node.isWorkflow
+                ? `${node.turnCount} agent${node.turnCount === 1 ? '' : 's'} · ${formatDuration(node.totalDurationMs)}`
+                : `${formatCost(node.totalCost)} · ${formatDuration(node.totalDurationMs)}`}
+            </text>
+          </>
+        )}
+        {effortTop && (
+          // Effort icon (dominant level, icon only) in the card's top-right corner;
+          // ⇣ = set by the parent's Agent(effort). Text lives in the tooltip / modal.
+          <g
+            data-testid="agent-tree-node-effort"
+            data-effort={effortTop.effort}
+            data-above-default={effortAbove ? 'true' : undefined}
+            data-set-by-parent={
+              node.effort?.source === 'parent' ? 'true' : undefined
+            }
+          >
+            {node.effort?.source === 'parent' && (
+              <text
+                x={layout.x + NODE_WIDTH - 22}
+                y={nodeY + 13}
+                textAnchor="end"
+                className="fill-violet-700 text-[9px]"
+              >
+                ⇣
+              </text>
+            )}
+            <EffortBars
+              effort={effortTop.effort}
+              aboveDefault={effortAbove}
+              x={layout.x + NODE_WIDTH - 21}
+              y={nodeY + 3}
+              scale={0.8}
+            />
+          </g>
+        )}
+        {!node.agentName && !node.isWorkflow && node.model && (
           <text
             x={layout.x + NODE_WIDTH / 2}
             y={nodeY + 42}

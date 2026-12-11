@@ -44,7 +44,7 @@ format given, max ~40 lines". Pass `effort: "lower"` to `nightly` and `github`.
 >    bundle, hook, installer, Docker image — name the package, version in use, fixed version,
 >    advisory URL, and whether it is a direct dependency); **Watch** (moderate/low, dev-only, or
 >    no fix yet); **Clean** (one line). Separate shipped from dev-only; the hook supports
->    Node `>=18.19`, so note advisories for old Node lines too.
+>    Node `>=22`, so note advisories for every supported LTS line.
 
 ### `nightly` — last night's scan
 

@@ -66,6 +66,66 @@ near-realtime OTEL totals, so a budget can react before the transcript is upload
 budget's spend can be slightly higher than the cost of the same sessions on the session list,
 Analytics or the other reports.
 
+## Effort level
+
+Newer Claude Code versions record the **effort level** each model call ran at: `low`, `medium`,
+`high`, `xhigh` or `max`. A higher level lets the model think longer, so it usually writes more
+output tokens and costs more. The level is not a price: a call costs the same per token at any
+level, and Log Hub only uses the level to show **where** the money went.
+
+### Where you see it
+
+- An **effort icon** — five bars, one filled for `low` up to five for `max` — on the Logs tab
+  (each turn and each sub-agent), on the session list card, in the session header and on the
+  Agent Tree nodes. The level is never printed as text there; hover the icon for the level, the
+  model's default level, the number of calls at that level, where the level came from and how to
+  change it.
+- An **amber dot** on the icon means the stream ran **above its model's default** level. A stream
+  is the lead agent between two `/clear`s, or one sub-agent.
+- A small **⇣** after a sub-agent's icon means its parent set the level (`Agent(effort: …)`).
+- The session list card and the header show the session's **dominant** level — the one with the
+  most output tokens — and faded icons for the other levels it ran at.
+- The **Info** tab of a session has two tables, **By effort level** (lead and sub-agents) and
+  **By model × effort**, whose costs add up to the session cost, plus a hint when the session ran
+  above its model's default. The header's cost tooltip has a **By effort level** block too.
+- **Split by effort** switches on every by-model view — Spend's Model slice, the Budget report,
+  the Executive Summary's model mix, the OTEL tabs and the Live view — split each model row by
+  level. They are off by default. A session that ran at several levels counts once at each level,
+  so split session counts do not add up to the total (the view says so in a footnote); costs
+  always add up.
+- **Analytics** can group by effort level and filter sessions by their dominant level.
+
+### How the level is set
+
+Claude Code picks the level, in this order (highest first):
+
+1. the `CLAUDE_CODE_EFFORT_LEVEL` environment variable;
+2. `/effort` (or `/model`) inside the session;
+3. the `--effort` command-line flag;
+4. the `effortLevel` setting (or a per-model setting) in Claude Code's settings files;
+5. the model's own default.
+
+A sub-agent runs at the level its parent passed in `Agent(effort: …)`, otherwise at the session's
+level. To lower the cost of a session that runs above the default, change the level with one of
+the options above.
+
+Log Hub shows **what level Claude Code recorded, not why**: the transcript does not say which of
+these sources chose the level, so Log Hub cannot tell why a session started at a given level. The
+model default shown in the tooltip comes from Claude Code's documented defaults; for a model
+without a known default the tooltip says **default unknown** and no amber dot is shown. A level
+Log Hub does not know yet is shown exactly as Claude Code wrote it, with a grey icon.
+
+### "Not reported"
+
+A call has **no level** — shown as **not reported**, with no icon — when:
+
+- the session was recorded by a Claude Code version that does not write the level;
+- the session was uploaded before your Log Hub server knew about effort levels (older sessions
+  are not re-read, so analytics by level for past periods is mostly "not reported");
+- the call is a hidden (utility) call that Claude Code's OTEL data does not tag with a level.
+
+"Not reported" is its own row in every split, so the levels always add up to the full cost.
+
 ## The "⚠ no pricing" badge
 
 This badge means the server has **no price configured for the session's model**, so cost cannot

@@ -28,6 +28,7 @@ import {
 } from '../background-mcp';
 import { isEditWriteTool, type EditWriteToolName } from '../edit-tools';
 import { classifyToolOutcome, MAX_RESULT_TEXT_SCAN } from '../tool-outcome';
+import { callEffort } from '../effort';
 import { type ShellKind, shellOfTool } from '@loghub/bash-view';
 
 type AnyRecord = Record<string, unknown>;
@@ -230,6 +231,8 @@ export interface SessionIterationDetail {
   timestamp: string | null;
   model: string | null;
   serviceTier: string;
+  /** The call's effort level (`effort ?? perTurnEffort`); `null` = not reported. */
+  effort: string | null;
   iterationCount: number;
   topLevel: {
     input: number;
@@ -481,6 +484,7 @@ function walkTranscript(
               timestamp: asString(line['timestamp']),
               model: asString(message?.['model']),
               serviceTier: tierName,
+              effort: callEffort(line),
               iterationCount: iterationsArray.length,
               topLevel,
               iterationsSum: sum,

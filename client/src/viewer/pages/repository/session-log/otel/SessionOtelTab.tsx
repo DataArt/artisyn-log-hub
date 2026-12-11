@@ -71,6 +71,7 @@ const STACK_OPTIONS = [
   { value: 'structure', label: 'Structure' },
   { value: 'querySource', label: 'query_source' },
   { value: 'model', label: 'Model' },
+  { value: 'model_effort', label: 'Model × effort' },
   { value: 'skill', label: 'Skill' },
   { value: 'mcpServer', label: 'MCP server' },
   { value: 'effort', label: 'Effort' },

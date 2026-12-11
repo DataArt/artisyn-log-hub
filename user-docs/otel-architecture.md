@@ -25,7 +25,8 @@ gets from Claude Code to those tabs when you work in many repositories at once.
         each repo's folder ═══ upload / realtime, with that repo's API key ═══► Log Hub server
 ```
 
-- Claude Code sends OTLP (OTEL over HTTP, JSON) to **one receiver per OS user**, on a loopback port
+- Claude Code sends OTLP (OTEL over HTTP, JSON) to **one receiver per OS user** (per home folder,
+  see [Several Claude Code profiles](#several-claude-code-profiles)), on a loopback port
   (`127.0.0.1`) that the installer picks once and remembers in `~/.artisyn/otel/port.json`. Nothing
   listens on the network.
 - The receiver works out which repository each record belongs to and writes it into **that
@@ -73,6 +74,62 @@ same port, and one receiver serves them all.
   session logs (see [Background log uploads](#background-log-uploads)), so every repository starts
   it, including one with `otelEnabled: false` — that repository's OTEL records are still dropped.
   It does not idle-exit while an upload is running or waiting for a retry.
+
+## Several Claude Code profiles
+
+Some people keep several Claude Code profiles and pick one when they start Claude Code. There are
+two ways to do that. Which one you use decides whether the profiles share a receiver.
+
+```text diagram=otel-profiles
+ home folder A  (one ~/.artisyn/otel/, port.json = 41234)
+ ┌─────────────────────────────────────────────────────────────────┐
+ │ CLAUDE_CONFIG_DIR=~/.claude-a ── settings.json → 127.0.0.1:41234 ─┐
+ │ CLAUDE_CONFIG_DIR=~/.claude-b ── settings.json → 127.0.0.1:41234 ─┼─► one receiver :41234
+ │ (no variable)   ~/.claude     ── settings.json → 127.0.0.1:41234 ─┘   serves every profile
+ └─────────────────────────────────────────────────────────────────┘
+ home folder B  (its own ~/.artisyn/otel/, port.json = 52817)
+ ┌─────────────────────────────────────────────────────────────────┐
+ │ ~/.claude (of this HOME)      ── settings.json → 127.0.0.1:52817 ──► its own receiver :52817
+ └─────────────────────────────────────────────────────────────────┘
+   both receivers run side by side; each refuses the other HOME's hooks
+```
+
+- **The receiver and its port belong to the OS home folder, not to the profile.** Its state is in
+  `~/.artisyn/otel/`, where `~` is your `HOME` (`USERPROFILE` on Windows). `CLAUDE_CONFIG_DIR`
+  only moves Claude Code's own folder (`settings.json`, transcripts, plugins).
+- **Switching `CLAUDE_CONFIG_DIR` (same home): same receiver, same port.** Say the installer ran
+  with profile A and the receiver listens on port 41234. You then start Claude Code with
+  `CLAUDE_CONFIG_DIR` pointing at profile B. The hook does not start a second receiver. It writes
+  the same Log Hub OTEL keys, with port 41234, into profile B's `settings.json`, so B's sessions
+  export to the receiver that is already there. That receiver serves every profile and every
+  repository of the home, and sorts the records by session as usual.
+- **Switching `HOME`: a receiver of its own.** A different home folder has its own
+  `~/.artisyn/otel/`. The first session there picks its own free port (52817 in the picture),
+  starts its own receiver with its own secret, and writes that port into the `settings.json` of
+  the profile it runs with. The two receivers run side by side. Each refuses requests from the
+  other home's hooks, because their secrets differ.
+- **The first session in a new profile has no OTEL yet.** Claude Code reads its settings only when
+  it starts. So the keys the hook writes during that first session take effect from the next one.
+  `hook.log` says so in one line, and for that one session the OTEL tab says OTEL is not
+  configured.
+- **The repository keeps no per-home port.** Every home remembers its own port in its own
+  `port.json`. The port in the repository's `.claude/settings.local.json` is only read by Claude
+  Code before 2.1.282. Such a version would send the second home's data to the first home's port,
+  and the hook log warns about this. Update Claude Code if you use several home folders.
+- **Where the installer writes.** The installer writes into `$CLAUDE_CONFIG_DIR/settings.json` only
+  if the variable is set in the shell where you run it, otherwise into `~/.claude/settings.json`.
+  It prints the exact file it changed. Any other profile is filled by its own first session (hook
+  4.3.1 and later; before that only the first profile of a home got the keys). A profile that
+  already sends OTEL to a collector of your own is left alone, with a warning. `uninstall` removes
+  the keys only from the profile it runs with.
+- **Not supported yet:** pointing one `CLAUDE_CONFIG_DIR` at the same folder from two different
+  home folders, or pinning one port for the repository (`--otel-port`) while you use two home
+  folders. Both homes then claim the same port. The second one cannot start its receiver, and its
+  session shows the "receiver-down" (port-conflict) reason. The same can happen by chance: the
+  first home's receiver stopped while idle, and the second home picked that same free port. The
+  `hook.log` warning says how to move the home folder to a new port
+  ([details](otel-tab.md#the-local-otel-receiver-was-not-reachable)). One receiver per OS user
+  instead of per home folder is planned.
 
 ## Only your own hooks can talk to it
 

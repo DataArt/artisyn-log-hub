@@ -21,6 +21,7 @@ import { OTEL_MAX_PERIOD_DAYS } from './otel-facts.constants';
 import { OtelFactsReader } from './otel-facts.reader';
 import type {
   OtelCallsFilter,
+  OtelSplit,
   RepoOtelFactsQuery,
   RepoOtelFactsResponse,
   RepoOtelStackBy,
@@ -46,6 +47,7 @@ const REPO_STACK_BY: readonly RepoOtelStackBy[] = [
   'mcpServer',
   'effort',
   'speed',
+  'model_effort',
 ];
 const SESSION_STACK_BY: readonly SessionOtelStackBy[] = [
   'structure',
@@ -55,7 +57,17 @@ const SESSION_STACK_BY: readonly SessionOtelStackBy[] = [
   'mcpServer',
   'effort',
   'speed',
+  'model_effort',
 ];
+/** Opt-in `split=` values (2026-12-11 effort-level-per-call); absent / empty = unsplit. */
+const SPLITS: readonly OtelSplit[] = ['effort'];
+
+/** The optional `split` parameter: `effort`, or null (unsplit) when absent or empty. */
+export function splitParam(raw: RawQuery): OtelSplit | null {
+  const value = single(raw, 'split');
+  if (value === undefined || value === '') return null;
+  return enumParam(raw, 'split', SPLITS, 'effort');
+}
 /** Upper bounds on free-text parameters. */
 const TEXT_MAX_CHARS = 255;
 const TZ_MAX_CHARS = 64;
@@ -176,6 +188,7 @@ export function parseRepoOtelFactsQuery(raw: RawQuery): RepoOtelFactsQuery {
     stackBy: enumParam(raw, 'stackBy', REPO_STACK_BY, 'structure'),
     tz: tzParam(raw),
     teamId: teamIdParam(raw) ?? null,
+    split: splitParam(raw),
   };
 }
 

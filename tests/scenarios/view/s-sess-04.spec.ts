@@ -5,7 +5,9 @@
 // Data: GS-02 — root (sonnet-4-6) → A (haiku) → B (haiku, the grandchild) and root → D (opus-5),
 // uploaded the way the hook sends it: the root logs, then each sub-agent as `claude-subagent` with
 // its `parentSessionId` (B's parent is A, not the root). POST /api/v2/logs (DD SC3); the numbers come
-// from tests/golden/gs-02-delegator/expected.json (DD D3).
+// from tests/golden/gs-02-delegator/expected.json (DD D3). Step 17 (2026-12-11 effort-level-per-call)
+// uploads the standalone GS-10 into a repository of its own for the Agent Tree effort icons and
+// their source in the tooltip and detail modal.
 //
 // Code facts that differ from the design text:
 //   - Summary prints Delegation as a whole percent: 0.667519 → «67% of cost» (design 66.8 %).
@@ -61,7 +63,7 @@ test('@S-SESS-04 delegator three levels deep: nesting and the cost of the tree @
   users,
   page,
 }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   const E = loadExpected('gs-02').roots[0];
   const node = (key: string) => E.nodes.find((n) => n.key === key)!;
   const perPrompt = E.perPrompt as PerPrompt[];
@@ -332,5 +334,54 @@ test('@S-SESS-04 delegator three levels deep: nesting and the cost of the tree @
     await expect(page.getByTestId('session-map-counter-calls').locator('span').nth(1)).toHaveText(String(totalCalls));
     await expect(page.getByTestId('session-map-counter-failed').locator('span').nth(1)).toHaveText('0');
     await expect(page.locator('[data-testid^="session-map-agent-"][data-state="future"]')).toHaveCount(0);
+  });
+
+  // 2026-12-11 effort-level-per-call (FR-2, FR-4): GS-10 (standalone, its own repository) — lead
+  // at high (Opus 5.5 default medium), A spawned with Agent(effort: "low"), W run by a workflow
+  // script at medium. GS-02 has no effort fields.
+  await test.step('17. Agent Tree effort: main high with the dot, A low with ⇣, W medium, the workflow node no icon; A’s tooltip and detail modal name Effort and its source, W an unknown spawner; GS-02 nodes have no icon', async () => {
+    await openSession(page, owner, repo.repoId, sid, { tab: 'agent-tree' });
+    await expect(page.locator('g[data-testid="agent-tree-node"]').first()).toBeVisible();
+    await expect(page.getByTestId('agent-tree-node-effort'), 'GS-02: not reported, no icon').toHaveCount(0);
+
+    const g10 = await uploadGoldenRepo(api, db, owner, ['gs-10']);
+    await openSession(page, owner, g10.repoId, g10.rootId('gs-10'), { tab: 'agent-tree' });
+    const treeNode = (sel: string) => page.locator(`g[data-testid="agent-tree-node"]${sel}`);
+    const main = treeNode('[data-agent-id="main"]');
+    const a = treeNode('[data-agent-id$="gs10a"]');
+    const w = treeNode('[data-agent-id$="gs10w"]');
+    const wf = treeNode('[data-agent-id^="workflow-"]');
+    await expect(main.getByTestId('agent-tree-node-effort')).toHaveAttribute('data-effort', 'high');
+    await expect(main.getByTestId('agent-tree-node-effort')).toHaveAttribute('data-above-default', 'true');
+    await expect(a.getByTestId('agent-tree-node-effort')).toHaveAttribute('data-effort', 'low');
+    await expect(a.getByTestId('agent-tree-node-effort')).toHaveAttribute('data-set-by-parent', 'true');
+    await expect(a.getByTestId('agent-tree-node-effort')).not.toHaveAttribute('data-above-default', 'true');
+    await expect(w.getByTestId('agent-tree-node-effort')).toHaveAttribute('data-effort', 'medium');
+    await expect(w.getByTestId('agent-tree-node-effort')).not.toHaveAttribute('data-set-by-parent', 'true');
+    await expect(wf, 'the workflow node').toHaveCount(1);
+    await expect(wf.getByTestId('agent-tree-node-effort'), 'workflow node: no icon').toHaveCount(0);
+    for (const node of [main, a, w]) {
+      await expect(node, 'no level text on a node').not.toContainText(/\b(low|medium|high|xhigh|max)\b/);
+    }
+
+    await a.hover();
+    await expect(page.getByTestId('agent-tree-tooltip-effort')).toContainText('Effort: low');
+    await expect(page.getByTestId('agent-tree-tooltip-effort')).toContainText('default medium');
+    await expect(page.getByTestId('agent-tree-tooltip-effort-source')).toHaveText('Source: set by parent Agent(effort: "low")');
+
+    await a.click();
+    const modal = page.getByRole('dialog');
+    await expect(modal).toContainText('Effort');
+    await expect(modal).toContainText('low · 2 calls · (default medium)');
+    await expect(modal).toContainText('Effort source');
+    await expect(modal).toContainText('set by parent Agent(effort: "low")');
+    await page.keyboard.press('Escape');
+    await expect(modal).toHaveCount(0);
+
+    await w.click();
+    await expect(modal).toContainText('medium · 1 call · (default medium)');
+    await expect(modal).toContainText('unknown spawner (e.g. a workflow script)');
+    await page.keyboard.press('Escape');
+    await expect(modal).toHaveCount(0);
   });
 });

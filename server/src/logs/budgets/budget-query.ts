@@ -60,6 +60,37 @@ export function parseSpendTagKey(raw: unknown): string | undefined {
   return raw;
 }
 
+/**
+ * The optional `split` param of `spend`, `reports/budget` and `reports/executive-summary`
+ * (2026-12-11 effort-level-per-call): absent or empty = no split, `effort` = split each model
+ * by effort level.
+ */
+export function parseEffortSplit(raw: unknown): boolean {
+  if (raw === undefined || raw === '') return false;
+  if (raw === 'effort') return true;
+  throw new BadRequestException("split must be 'effort'");
+}
+
+/**
+ * The optional `effort` param of `spend/sessions` (2026-12-11 effort-level-per-call): a level
+ * name, or `none` for "not reported" (returned as `''`). Only valid with `slice=model`.
+ */
+export function parseSpendSessionsEffort(
+  raw: unknown,
+  slice: SpendSessionsSlice,
+): string | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'string' || raw.trim() === '') {
+    throw new BadRequestException(
+      "effort must be a level name or 'none' (not reported)",
+    );
+  }
+  if (slice !== 'model') {
+    throw new BadRequestException('effort is only allowed with slice=model');
+  }
+  return raw === 'none' ? '' : raw;
+}
+
 /** The `spend/sessions` `slice` param. */
 export function parseSpendSessionsSlice(
   slice: string | undefined,

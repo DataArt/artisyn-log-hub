@@ -12,6 +12,8 @@ import { formatDuration } from '../../../../lib/format';
 import { formatCount, formatMicrosUsd } from '../../otel/otel-format';
 import type { OtelTraceNode } from './otel-trace-assembly';
 import { OTEL_SPAN_LLM_REQUEST } from './otel-trace-assembly';
+import { EffortIcon } from '../../../../components/EffortIcon';
+import { effortLabel } from '../../../../lib/effort-split';
 import {
   otelSpanDurationMs,
   otelSpanModel,
@@ -111,6 +113,19 @@ export function SpanDetailsPanel({
           <Field label="model">
             {model}
             {ttft !== null && ` · ttft ${formatCount(Math.round(ttft))} ms`}
+          </Field>
+        )}
+        {isLlm && call !== undefined && call.effort !== undefined && (
+          <Field label="effort">
+            <span
+              className="inline-flex items-center gap-1.5"
+              data-testid="otel-span-effort"
+            >
+              {call.effort !== null && (
+                <EffortIcon effort={call.effort} model={call.model} />
+              )}
+              {effortLabel(call.effort)}
+            </span>
           </Field>
         )}
         {isLlm && (

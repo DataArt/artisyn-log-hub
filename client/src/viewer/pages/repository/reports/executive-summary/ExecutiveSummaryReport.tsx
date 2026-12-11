@@ -26,6 +26,10 @@ import { EngineerBreakdownTable } from './EngineerBreakdownTable';
 import { KpiTiles } from './KpiTiles';
 import { ExecutiveSummaryLimitations } from './ExecutiveSummaryLimitations';
 import { ExecutiveSummaryPdfDocument } from './pdf/ExecutiveSummaryPdfDocument';
+import { buildModelEffortMix } from './model-effort-mix';
+import { useEffortSplitParam } from '../../../../hooks/useEffortSplitParam';
+import { EffortSplitToggle } from '../../../../components/EffortSplitToggle';
+import { EffortIcon } from '../../../../components/EffortIcon';
 
 type ModelMixBasis = 'sessions' | 'cost';
 
@@ -81,6 +85,41 @@ export function ExecutiveSummaryReport({
 
   const data = reportQuery.data;
 
+  // "Split by effort" on both Model Mix charts (`split=effort` in the URL, 2026-12-11
+  // effort-level-per-call): a second request whose Model Mix rows are (model, level); the
+  // inner ring and every other section keep the unsplit response.
+  const [splitEffort, setSplitEffort] = useEffortSplitParam();
+  const splitQuery = useQuery({
+    queryKey: [
+      'report-executive-summary',
+      repoId,
+      teamId,
+      startDate,
+      endDate,
+      params.branches,
+      params.tags,
+      params.users,
+      generation,
+      'split',
+      'effort',
+    ],
+    queryFn: () =>
+      fetchExecutiveSummaryReport(repoId, {
+        teamId,
+        startDate,
+        endDate,
+        branches: params.branches.length > 0 ? params.branches : undefined,
+        tags: params.tags,
+        users: params.users.length > 0 ? params.users : undefined,
+        splitEffort: true,
+      }),
+    enabled: splitEffort,
+  });
+  const effortGroups =
+    splitEffort && data && splitQuery.data
+      ? buildModelEffortMix(data.modelMix, splitQuery.data.modelMix)
+      : undefined;
+
   // The 4 headline metrics now live exclusively in
   // <KpiTiles> above this table — keep only the 3 project-specific rows here
   // so no number is shown twice on the same page.
@@ -111,6 +150,7 @@ export function ExecutiveSummaryReport({
     () =>
       ExecutiveSummaryPdfDocument({
         data: data!,
+        effortGroups,
         repoUrl,
         teamName,
         periodLabel: formatPeriodLabel(params.startDate, params.endDate),
@@ -125,7 +165,10 @@ export function ExecutiveSummaryReport({
       error={reportQuery.error}
       onRetry={() => void reportQuery.refetch()}
       canDownload={
-        data != null && !reportQuery.isFetching && !reportQuery.error
+        data != null &&
+        !reportQuery.isFetching &&
+        !reportQuery.error &&
+        (!splitEffort || effortGroups !== undefined)
       }
       onDownload={() => void handleDownload()}
       downloadError={downloadError}
@@ -189,6 +232,12 @@ export function ExecutiveSummaryReport({
                       ? 'Share of cost by model'
                       : 'Share of sessions by model'}
                   </p>
+                  <EffortSplitToggle
+                    checked={splitEffort}
+                    onChange={setSplitEffort}
+                    testId="exec-model-mix-split-effort"
+                    className="mb-2"
+                  />
                 </div>
                 <div className="flex items-center overflow-hidden rounded-md border border-border text-xs">
                   <button
@@ -215,7 +264,11 @@ export function ExecutiveSummaryReport({
                   </button>
                 </div>
               </div>
-              <ModelMixChart modelMix={data.modelMix} basis={modelMixBasis} />
+              <ModelMixChart
+                modelMix={data.modelMix}
+                basis={modelMixBasis}
+                effortGroups={effortGroups}
+              />
             </section>
           </div>
 
@@ -310,7 +363,24 @@ export function ExecutiveSummaryReport({
                             )}
                           </td>
                           <td className="px-3 py-2 font-mono">
-                            {s.model ?? 'unknown'}
+                            <span className="inline-flex items-center gap-1.5">
+                              {s.model ?? 'unknown'}
+                              {s.dominantEffort != null && (
+                                <EffortIcon
+                                  effort={s.dominantEffort}
+                                  model={s.model}
+                                  tooltip={{
+                                    effort: s.dominantEffort,
+                                    model: s.model,
+                                    calls: null,
+                                    totalCalls: null,
+                                    scope: 'this session',
+                                    source:
+                                      'dominant level (most output tokens)',
+                                  }}
+                                />
+                              )}
+                            </span>
                           </td>
                           <td className="px-3 py-2 text-right">
                             {formatReportTokens(s.inputTokens)} /{' '}

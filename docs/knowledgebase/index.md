@@ -52,7 +52,7 @@ article itself holds the details. Keep new lines to one or two sentences.
 
 ## Cost, sessions and analytics
 
-* [LLM Call Math](llm-call-math.md) - Read before any token or cost formula: `TokenBreakdown`, `computeCost`, cache and vision costs, sub-agent aggregation, utility calls, the session price date, `costBreakdown` / `totalCost`
+* [LLM Call Math](llm-call-math.md) - Read before any token or cost formula: `TokenBreakdown`, `computeCost`, cache and vision costs, sub-agent aggregation, utility calls, the session price date, `costBreakdown` / `totalCost`, the per-effort-level split (`session_effort_costs`, `treeEffortSplitCtes`)
 * [Session Metric Scope (root vs tree)](session-metrics-scope.md) - Read before adding or showing ANY session metric: additive metrics are summed over the root and all sub-agents, canonical helpers, the double-count trap, per-surface status
 * [Budgets, Spend tab and Threshold Notices](budgets.md) - Read before touching `server/src/logs/budgets/`, the Spend tab, Settings › Budgets, the budget notices (bell, banner, email) or the Budget burn view / Budget report: scope kinds, who may view or manage, the caller-independent spend rows, root selection, the threshold job, cleanup, routes and file map
 * [Change Surface](change-surface.md) - Read before counting changed files / folders / modules: the concentration formula, union-never-SUM, path normalisation, `repo_code_inventory` denominators
@@ -98,6 +98,7 @@ article itself holds the details. Keep new lines to one or two sentences.
 * [Task Workflow and Post-Implementation Checks](task-checks-guide.md) - Read before running or adding a post-implementation check: the `/adlc-lh:*` lifecycle in short, the checks, discovery and naming
 * [Algorithm Docs (doc-driven table tests)](algorithms/README.md) - Read before writing a unit test for an algorithm: one doc per algorithm plus its rows file `docs/algorithm-examples/<name>.json` (the test table — read it only to change rows); required sections and review. Lists every algorithm doc, including those not repeated below
 * [Cost Formula](algorithms/cost-formula.md) - Read before touching the per-call cost formula or its twins (`@loghub/pricing`, hook `post-turn-analysis-worker.js`)
+* [Effort Level](algorithms/effort-level.md) - Read before touching effort-level order, per-model Claude Code defaults, the above-default test, the dominant level or the per-level cost split (`@loghub/pricing` `effort.ts`, `computeCostSplit`)
 * [Budget Spend Math](algorithms/budget-spend-math.md) - Read before touching `budget-math.ts`: budget forecast / runs-out-in, anomaly days, costly sessions (2σ / 3σ) and which crossed threshold gets a notice vs is superseded
 * [Work Time](algorithms/work-time.md) - Read before touching session work-time (idle gaps) in `claude-extractor.ts` or its hook twin
 * [Transcript Binary Stub](algorithms/transcript-binary-stub.md) - Read before touching how base64 images / PDFs in transcripts are stripped to a stub (`@loghub/binary-stub`, hook `binary-stub.js`, server ingest) or how image bytes / PNG-JPEG dimensions are read back

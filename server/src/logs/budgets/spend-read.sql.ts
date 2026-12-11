@@ -437,6 +437,11 @@ export async function loadPeriodTrees(
 /** One hook sub-agent of a tree, priced like `tree_subagent_costs` does. */
 export interface HookSubagentPart {
   rootId: number;
+  /**
+   * `session_stats.session_id` of the sub-agent (the `tree_effort_split` node id); null when
+   * it has no stats row. Feeds the `split=effort` model slice.
+   */
+  nodeId: number | null;
   model: string | null;
   /** `sessions.agent_description` of the sub-agent (null when unknown). */
   description: string | null;
@@ -453,6 +458,8 @@ export interface OtelCallPart {
   agentName: string | null;
   skillName: string | null;
   mcpServerName: string | null;
+  /** `otel_calls.effort`; `''` = not reported (2026-12-11 effort-level-per-call). */
+  effort: string;
   micros: number;
 }
 
@@ -479,6 +486,7 @@ export async function loadSliceParts(
       ${treeCostCtes(idsArray)}
       SELECT
         tsr.root_id,
+        tsr.stats_session_id AS node_id,
         tsr.model_id::text AS model,
         sub.agent_description AS description,
         (CASE WHEN tsr.otel_cost IS NOT NULL
@@ -495,23 +503,26 @@ export async function loadSliceParts(
         c.agent_name,
         c.skill_name,
         c.mcp_server_name,
+        COALESCE(c.effort, '')::text AS effort,
         SUM(c.cost_usd_micros)::text AS micros
       FROM otel_calls c
       WHERE c.session_id = ANY(${idsArray})
         AND c.cost_usd_micros IS NOT NULL
-      GROUP BY 1, 2, 3, 4, 5, 6
+      GROUP BY 1, 2, 3, 4, 5, 6, 7
     `),
   ]);
 
   const subagents = (
     subResult.rows as {
       root_id: unknown;
+      node_id: unknown;
       model: string | null;
       description: string | null;
       cost: unknown;
     }[]
   ).map((r) => ({
     rootId: toNumber(r.root_id),
+    nodeId: r.node_id == null ? null : toNumber(r.node_id),
     model: r.model,
     description: r.description,
     costUsd: toNumberOrNull(r.cost),
@@ -524,6 +535,7 @@ export async function loadSliceParts(
       agent_name: string | null;
       skill_name: string | null;
       mcp_server_name: string | null;
+      effort: string | null;
       micros: unknown;
     }[]
   ).map((r) => ({
@@ -533,6 +545,7 @@ export async function loadSliceParts(
     agentName: r.agent_name,
     skillName: r.skill_name,
     mcpServerName: r.mcp_server_name,
+    effort: r.effort ?? '',
     micros: toNumber(r.micros),
   }));
   return { subagents, otel };

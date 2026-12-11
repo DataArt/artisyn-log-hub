@@ -27,6 +27,11 @@ import { spendSessionPath } from './spend-format';
 export interface SpendSessionsTarget {
   slice: SpendSessionsSlice;
   key: string;
+  /**
+   * A level row of the split Model slice (2026-12-11 effort-level-per-call): only trees with a
+   * part at this level; null = not reported. Undefined = every level.
+   */
+  effort?: string | null;
   /** The modal heading, e.g. `Model · claude-opus-4`. */
   title: string;
 }
@@ -64,6 +69,7 @@ export function SpendSessionsModal({
       target?.slice,
       target?.key,
       sliceTagKey,
+      target?.effort,
     ],
     queryFn: ({ signal }) =>
       fetchSpendSessions(
@@ -75,6 +81,7 @@ export function SpendSessionsModal({
           tagKey: sliceTagKey,
           slice: target!.slice,
           key: target!.key,
+          ...(target!.effort !== undefined && { effort: target!.effort }),
         },
         signal,
       ),

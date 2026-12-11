@@ -37,6 +37,18 @@ import { DateRangePicker } from './DateRangePicker';
 import { AnalyticsControls } from './AnalyticsControls';
 import { AnalyticsChartArea } from './AnalyticsChartArea';
 import { isUsageAnalyticsView } from './UsageAnalyticsPanel';
+import { EFFORT_LEVELS } from '@loghub/pricing';
+import { EFFORT_NOT_REPORTED_LABEL } from '../../../lib/effort-split';
+import { EffortSessionCountFootnote } from '../../../components/EffortSplitToggle';
+
+/** The views fed by `analytics/timeline` — the only ones that can group / filter by effort. */
+function isEffortTimelineView(view: AnalyticsState['view']): boolean {
+  return (
+    !isUsageAnalyticsView(view) &&
+    view !== 'change-surface' &&
+    view !== 'budget-burn'
+  );
+}
 import {
   type AnalyticsState,
   DEFAULT_STATE,
@@ -137,6 +149,11 @@ export function RepositoryAnalytics({
     state.view !== 'budget-burn',
   );
 
+  // Group by / filter by effort level (2026-12-11 effort-level-per-call) exist on the timeline
+  // route only: the change-surface, usage-table and budget-burn views never send them.
+  const effortAvailable = isEffortTimelineView(state.view);
+  const timelineEfforts = effortAvailable ? state.efforts : [];
+
   // Timeline query — used for both timeline and work-time views
   const timelineQuery = useQuery({
     queryKey: [
@@ -149,6 +166,7 @@ export function RepositoryAnalytics({
       state.branches,
       state.users,
       state.tags,
+      timelineEfforts,
     ],
     queryFn: () =>
       fetchAnalyticsTimeline(repoId, {
@@ -159,9 +177,24 @@ export function RepositoryAnalytics({
         branches: state.branches.length > 0 ? state.branches : undefined,
         users: state.users.length > 0 ? state.users : undefined,
         tags: state.tags,
+        efforts: timelineEfforts,
       }),
     enabled: startDate != null,
   });
+
+  // Level strings in the data that Log Hub does not know — extra Effort filter options.
+  const extraEffortLevels = useMemo<string[]>(() => {
+    if (state.groupBy !== 'effort') return [];
+    const known = new Set<string>([
+      ...EFFORT_LEVELS,
+      EFFORT_NOT_REPORTED_LABEL,
+    ]);
+    const set = new Set<string>();
+    for (const s of timelineQuery.data ?? []) {
+      if (s.group != null && !known.has(s.group)) set.add(s.group);
+    }
+    return Array.from(set).sort();
+  }, [timelineQuery.data, state.groupBy]);
 
   // The Change Surface view's own series. Bucketing, grouping and the union
   // recomputation all happen server-side (one shared aggregate service with the report,
@@ -185,7 +218,10 @@ export function RepositoryAnalytics({
         teamId,
         startDate: startDate!,
         endDate: endDate!,
-        groupBy: state.groupBy !== 'none' ? state.groupBy : undefined,
+        groupBy:
+          state.groupBy !== 'none' && state.groupBy !== 'effort'
+            ? state.groupBy
+            : undefined,
         branches: state.branches.length > 0 ? state.branches : undefined,
         users: state.users.length > 0 ? state.users : undefined,
         tags: state.tags,
@@ -321,6 +357,10 @@ export function RepositoryAnalytics({
     mutate({ tags: next });
   }
 
+  function handleEffortsChange(next: (string | null)[]) {
+    mutate({ efforts: next });
+  }
+
   function handleViewToggle(value: string) {
     if (!value) return;
     mutate({ view: value as AnalyticsState['view'] });
@@ -384,6 +424,9 @@ export function RepositoryAnalytics({
         attributeDefinitions={attributeDefinitions}
         tagValues={tagValuesQuery.data}
         onTagsChange={handleTagsChange}
+        effortAvailable={effortAvailable}
+        extraEffortLevels={extraEffortLevels}
+        onEffortsChange={handleEffortsChange}
         onRangeToggle={handleRangeToggle}
         onCustomButtonClick={handleCustomButtonClick}
         formatCustomLabel={formatCustomLabel}
@@ -428,6 +471,9 @@ export function RepositoryAnalytics({
         changeSurfaceError={changeSurfaceQuery.isError}
         onSessionClick={onSessionClick}
       />
+      {effortAvailable && state.groupBy === 'effort' && !isEmpty && (
+        <EffortSessionCountFootnote testId="analytics-effort-footnote" />
+      )}
 
       {/* Error modal */}
       {activeError != null && !errorDismissed && (

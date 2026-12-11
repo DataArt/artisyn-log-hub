@@ -47,7 +47,7 @@ for (const row of loadExamples('hook-user-state-bootstrap')) {
           {
             decision: decideSessionSettingsWrite({
               valid: input.valid,
-              forwardPresent: input.forwardPresent,
+              forwardMode: input.forwardMode,
               foreignPresent: input.foreignPresent,
               hasConnectionKey: hasConnectionKey(input.userEnv),
               managed: input.managed,

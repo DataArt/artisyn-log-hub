@@ -7,6 +7,7 @@ import { formatCost, formatLocalTimestamp } from '../../../lib/format';
 import { Skeleton } from '../../../ui/skeleton';
 import { CollapsibleSection, InfoRow } from './session-info-primitives';
 import { SessionInfoTokensCostSection } from './SessionInfoTokensCostSection';
+import { SessionInfoEffortSection } from './SessionInfoEffortSection';
 import { SessionInfoWorkflowsSection } from './SessionInfoWorkflowsSection';
 import { SessionInfoMcpSection } from './SessionInfoMcpSection';
 import { SessionInfoVisionSection } from './SessionInfoVisionSection';
@@ -14,6 +15,8 @@ import { computeSessionInfoDerived } from './session-info-derive';
 import type { TreeCodeImpact } from './tree-code-impact';
 
 interface Props {
+  repoId: number;
+  teamId?: number;
   session: RepositorySession;
   repoUrl: string | undefined;
   parsedLogs: ParsedSession | null;
@@ -46,6 +49,8 @@ function scopeSecondary(
 }
 
 export function SessionInfoTab({
+  repoId,
+  teamId,
   session,
   repoUrl,
   parsedLogs,
@@ -172,6 +177,13 @@ export function SessionInfoTab({
           workflowEstimatedCost={workflowEstimatedCost}
           showWorkflowCostRow={showWorkflowCostRow}
           unpricedModel={unpricedModel}
+        />
+
+        {/* 4b. Effort levels — the server's split of the session cost by level and model. */}
+        <SessionInfoEffortSection
+          repoId={repoId}
+          teamId={teamId}
+          session={session}
         />
 
         {/* 5. Workflows — omit entirely if none ran */}

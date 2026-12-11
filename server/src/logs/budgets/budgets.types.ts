@@ -97,6 +97,12 @@ export interface SpendSliceRow {
   sessions: number;
   micros: number;
   share: number;
+  /**
+   * Only on `model` rows under `split=effort` (2026-12-11 effort-level-per-call): the effort
+   * level of this (model, level) row; null = not reported. Several rows then share one `key`
+   * (the model), and a tree counts in each level row it ran at (session counts fan out).
+   */
+  effort?: string | null;
 }
 
 export interface SpendSlice {

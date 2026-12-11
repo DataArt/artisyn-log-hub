@@ -380,6 +380,16 @@ test('@S-SESS-14 Tool calls in detail: Context Growth step modal, Bash / PowerSh
     return `${url.origin}${url.pathname}${route}?${search.toString()}`;
   };
 
+  await test.step('agent tree: each sub-agent node shows its agent name (the spawn subagent_type) above its description, as Claude Code lists agents', async () => {
+    await openSession(page, owner, repoId, main.sessionId, { tab: 'agent-tree' });
+    for (const [agentId, name, description] of [[agentA, 'Explore', 'explore'], [agentB, 'code-reviewer', 'review']] as const) {
+      const node = page.locator(`g[data-testid="agent-tree-node"][data-agent-id$="${agentId}"]`);
+      await expect(node, `${name} node in the Agent Tree`).toHaveCount(1);
+      await expect(node.getByTestId('agent-tree-node-name')).toHaveText(name);
+      await expect(node.getByText(description, { exact: true })).toBeVisible();
+    }
+  });
+
   await test.step('shell tab list: the tab reads «Shell 6»; six commands of the whole tree (5 Bash + 1 PowerShell) in start order, numbered #1–#6, badged bash / pwsh, the two sub-agent rows badged Agent · <type>; the filter reads All 6 / Bash 5 / PowerShell 1 (FR-1–FR-3, FR-11, AC-10, AC-10a)', async () => {
     await openSession(page, owner, repoId, main.sessionId, { tab: 'bash' });
     await expect(page.getByTestId('session-bash-tab')).toBeVisible();

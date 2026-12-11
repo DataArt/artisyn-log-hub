@@ -201,6 +201,22 @@ function hasSessionWarning(sessionId, key, cwd = null) {
 }
 
 /**
+ * The warning keys already written for `sessionId` that start with `prefix` (hook 4.3.1, used by
+ * hook-guards.js `logSessionContext` to see which repo identities a session already logged).
+ * Read-only, fail-open (`[]`).
+ * @param {string|null} sessionId
+ * @param {string} prefix
+ * @param {string|null} [cwd]
+ * @returns {string[]}
+ */
+function sessionWarningKeys(sessionId, prefix, cwd = null) {
+  if (typeof sessionId !== 'string' || !sessionId) return [];
+  const marks = readSessionWarnings(cwd)[sessionId];
+  if (!marks || typeof marks !== 'object') return [];
+  return Object.keys(marks).filter((k) => k.startsWith(prefix) && typeof marks[k] === 'string');
+}
+
+/**
  * Claim the one write of warning `key` for `sessionId`: `true` when the caller should write it
  * (and the claim is recorded), `false` when it was already written. Without a session id nothing
  * can be deduplicated, so the caller always writes. Best-effort: a failed record still returns
@@ -242,6 +258,7 @@ module.exports = {
   OTEL_SESSION_WARNING_TTL_MS,
   claimSessionWarning,
   hasSessionWarning,
+  sessionWarningKeys,
   readOtelStatusMark,
   writeOtelStatusMark,
   claimThrottleSlot,

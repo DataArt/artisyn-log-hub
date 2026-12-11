@@ -1,0 +1,6 @@
+{"type":"artisyn","hook_event_name":"SessionStart","timestamp":"2026-01-16T10:00:00.000Z","session_id":"{{RUN}}-gs10","git":{"repo":"{{REPO}}","root":"/work/repo-gold","worktreeRoot":"/work/repo-gold","branch":"main","user":"Golden Tester"}}
+{"event":"prompt_start","timestamp":"2026-01-16T10:00:00.000Z","session_id":"{{RUN}}-gs10","prompt":"Plan the refund reconciliation","git":{"repo":"{{REPO}}","root":"/work/repo-gold","worktreeRoot":"/work/repo-gold","branch":"main","user":"Golden Tester"}}
+{"event":"prompt_start","timestamp":"2026-01-16T10:04:10.000Z","session_id":"{{RUN}}-gs10","prompt":"Write the reconciliation check","git":{"repo":"{{REPO}}","root":"/work/repo-gold","worktreeRoot":"/work/repo-gold","branch":"main","user":"Golden Tester"}}
+{"event":"prompt_start","timestamp":"2026-01-16T10:05:00.000Z","session_id":"{{RUN}}-gs10","prompt":"Explain the daily window","git":{"repo":"{{REPO}}","root":"/work/repo-gold","worktreeRoot":"/work/repo-gold","branch":"main","user":"Golden Tester"}}
+{"event":"prompt_start","timestamp":"2026-01-16T10:06:00.000Z","session_id":"{{RUN}}-gs10","prompt":"Thanks","git":{"repo":"{{REPO}}","root":"/work/repo-gold","worktreeRoot":"/work/repo-gold","branch":"main","user":"Golden Tester"}}
+{"type":"artisyn","hook_event_name":"SessionEnd","timestamp":"2026-01-16T10:06:10.000Z","session_id":"{{RUN}}-gs10"}

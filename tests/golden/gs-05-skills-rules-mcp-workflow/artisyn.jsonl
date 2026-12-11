@@ -3,4 +3,6 @@
 {"type":"artisyn","hook_event_name":"SessionStart","timestamp":"2026-01-08T10:00:00.000Z","session_id":"{{RUN}}-gs05","git":{"repo":"{{REPO}}","root":"/work/repo-gold","worktreeRoot":"/work/repo-gold","branch":"feature/billing","user":"Golden Tester"}}
 {"event":"prompt_start","timestamp":"2026-01-08T10:00:10.000Z","session_id":"{{RUN}}-gs05","prompt":"/adlc:review src/","git":{"repo":"{{REPO}}","root":"/work/repo-gold","worktreeRoot":"/work/repo-gold","branch":"feature/billing","user":"Golden Tester"}}
 {"event":"prompt_start","timestamp":"2026-01-08T10:02:00.000Z","session_id":"{{RUN}}-gs05","prompt":"Research the billing flow","git":{"repo":"{{REPO}}","root":"/work/repo-gold","worktreeRoot":"/work/repo-gold","branch":"feature/billing","user":"Golden Tester"}}
+{"type":"artisyn","hook_event_name":"SubagentStart","timestamp":"2026-01-08T10:02:51.000Z","session_id":"{{RUN}}-gs05","agent_id":"{{RUN}}-gs05w1","agent_type":"config-loader"}
+{"type":"artisyn","hook_event_name":"SubagentStart","timestamp":"2026-01-08T10:02:51.000Z","session_id":"{{RUN}}-gs05","agent_id":"{{RUN}}-gs05w2","agent_type":"workflow-subagent"}
 {"type":"artisyn","hook_event_name":"SessionEnd","timestamp":"2026-01-08T10:03:30.000Z","session_id":"{{RUN}}-gs05"}

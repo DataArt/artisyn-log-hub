@@ -10,8 +10,17 @@
  */
 import { ChevronDown } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
-import type { SpendSlice, SpendSliceKind } from '../../../models/budgets';
+import type {
+  SpendSlice,
+  SpendSliceKind,
+  SpendSliceRow,
+} from '../../../models/budgets';
 import { cn } from '@/lib/cn';
+import {
+  EffortSessionCountFootnote,
+  EffortSplitToggle,
+} from '../../components/EffortSplitToggle';
+import { ModelEffortRows } from './ModelEffortRows';
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover';
 import { formatUsdMicros } from '../budgets/budget-format';
 import {
@@ -34,7 +43,20 @@ interface Props {
   tagKeys: readonly string[];
   /** The selected tag key (`tagKey` URL param), if any. */
   tagKey: string | undefined;
-  onRowClick: (kind: SpendSliceKind, key: string, label: string) => void;
+  /**
+   * "Split by effort" on the Model slice (2026-12-11 effort-level-per-call): the switch state,
+   * and the `split=effort` Model rows (undefined while loading / when off).
+   */
+  splitEffort?: boolean;
+  onSplitEffortChange?: (on: boolean) => void;
+  modelEffortRows?: readonly SpendSliceRow[];
+  /** `effort` is set only for a level row of the split Model slice (null = not reported). */
+  onRowClick: (
+    kind: SpendSliceKind,
+    key: string,
+    label: string,
+    effort?: string | null,
+  ) => void;
 }
 
 const CHIP =
@@ -49,6 +71,9 @@ export function SliceTable({
   restricted,
   tagKeys,
   tagKey,
+  splitEffort = false,
+  onSplitEffortChange,
+  modelEffortRows,
   onRowClick,
 }: Props) {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -71,6 +96,8 @@ export function SliceTable({
   // Fan-out: a session with several values of the key counts in full in each row.
   const shareSum = rows.reduce((sum, r) => sum + r.share, 0);
   const fanOut = kind === 'tag' && shareSum > 1.0005;
+  const effortSplitShown =
+    kind === 'model' && splitEffort && modelEffortRows !== undefined;
 
   function pick(next: SpendSliceKind) {
     const params = new URLSearchParams(searchParams);
@@ -151,21 +178,44 @@ export function SliceTable({
             </PopoverContent>
           </Popover>
         )}
+        {kind === 'model' && onSplitEffortChange && (
+          <EffortSplitToggle
+            checked={splitEffort}
+            onChange={onSplitEffortChange}
+            testId="spend-split-effort"
+            className="ml-3"
+          />
+        )}
       </div>
       {kind !== undefined && (
         <table className="w-full max-w-3xl text-sm">
           <thead className="text-left text-xs uppercase text-muted-foreground">
             <tr>
               <th className="max-w-80 truncate py-2 pr-4 font-medium">
-                {firstColumn}
+                {effortSplitShown ? `${firstColumn} / Effort` : firstColumn}
               </th>
-              <th className="py-2 pr-4 text-right font-medium">Sessions</th>
+              <th className="py-2 pr-4 text-right font-medium">
+                {effortSplitShown ? 'Sessions*' : 'Sessions'}
+              </th>
               <th className="py-2 pr-4 text-right font-medium">Cost</th>
               <th className="py-2 text-right font-medium">Share</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => {
+              if (effortSplitShown) {
+                return (
+                  <ModelEffortRows
+                    key={r.key}
+                    model={r}
+                    effortRows={modelEffortRows ?? []}
+                    onModelClick={() => onRowClick(kind, r.key, r.label)}
+                    onLevelClick={(l) =>
+                      onRowClick(kind, r.key, r.label, l.effort ?? null)
+                    }
+                  />
+                );
+              }
               const muted =
                 r.key === SLICE_NOT_REPORTED_KEY || r.key === UNTAGGED_GROUP;
               return (
@@ -211,6 +261,7 @@ export function SliceTable({
           </tbody>
         </table>
       )}
+      {effortSplitShown && <EffortSessionCountFootnote className="max-w-3xl" />}
       {fanOut && (
         <p
           className="max-w-3xl text-xs text-amber-700 dark:text-amber-300"

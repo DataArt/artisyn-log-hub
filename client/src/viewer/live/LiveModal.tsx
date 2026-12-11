@@ -41,7 +41,8 @@ import { LiveSplitter } from './LiveSplitter';
 import { LiveTree } from './LiveTree';
 import type { LiveEscapeHandler } from './LiveCharts';
 import { LiveViewPane } from './LiveViewPane';
-import { useLiveUrlState } from './useLiveUrlState';
+import { LIVE_SPLIT_PARAM, useLiveUrlState } from './useLiveUrlState';
+import { useEffortSplitParam } from '../hooks/useEffortSplitParam';
 
 /** One poll answer plus the keys it was requested for, so a stale answer is recognisable. */
 export interface LivePollState {
@@ -112,12 +113,18 @@ export function LiveModal() {
   treeWidthRef.current = tree.width;
   detailsWidthRef.current = panelKey !== null ? detailsPane.width : 0;
 
+  // "Split by effort" of the by-model charts, Top models and the sankey (`lsplit=effort` in the
+  // URL — the modal overlays pages that own `split`; 2026-12-11 effort-level-per-call).
+  const [splitEffort, setSplitEffort] = useEffortSplitParam(LIVE_SPLIT_PARAM);
+  const splitRef = useRef(splitEffort);
+  splitRef.current = splitEffort;
+
   const poll = useCallback<OtelPollStep<LivePollState>>(
     async (_prev, signal) => {
       const reqNode = nodeRef.current;
       const reqPanel = panelRef.current;
       const res = await fetchOtelLive(
-        { node: reqNode, panel: reqPanel, tz },
+        { node: reqNode, panel: reqPanel, tz, splitEffort: splitRef.current },
         signal,
       );
       return {
@@ -140,13 +147,18 @@ export function LiveModal() {
     });
 
   // A selection or panel change polls at once; the first render is the reset snapshot.
-  const requestedRef = useRef({ node, panelKey });
+  const requestedRef = useRef({ node, panelKey, splitEffort });
   useEffect(() => {
     const prev = requestedRef.current;
-    if (prev.node === node && prev.panelKey === panelKey) return;
-    requestedRef.current = { node, panelKey };
+    if (
+      prev.node === node &&
+      prev.panelKey === panelKey &&
+      prev.splitEffort === splitEffort
+    )
+      return;
+    requestedRef.current = { node, panelKey, splitEffort };
     refresh();
-  }, [node, panelKey, refresh]);
+  }, [node, panelKey, splitEffort, refresh]);
 
   // The server answers with the canonical key (or 'home' for a key it cannot show, DD-3):
   // replace the URL with it. Only for an answer to the key the URL still shows.
@@ -237,6 +249,8 @@ export function LiveModal() {
                 onSelect={select}
                 onOpenPanel={setPanelKey}
                 escapeRef={chartEscapeRef}
+                splitEffort={splitEffort}
+                onSplitEffortChange={setSplitEffort}
               />
             )}
             {res === null && isLoading && (

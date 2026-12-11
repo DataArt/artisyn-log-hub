@@ -81,6 +81,11 @@ export interface OtelLiveBucket {
   structure: OtelStructure;
   /** '' = not reported (also for `skill` / `mcpServer`). */
   model: string;
+  /**
+   * Effort level, null = not reported. Present only with `split=effort` (2026-12-11
+   * effort-level-per-call).
+   */
+  effort?: string | null;
   skill: string;
   mcpServer: string;
   calls: number;
@@ -169,6 +174,8 @@ export interface OtelLiveEditsRow {
 export interface OtelLiveFlowRow {
   rootId: number;
   model: string;
+  /** Effort level, null = not reported; present only with `split=effort`. */
+  effort?: string | null;
   /** Session view only; null for hidden (utility) calls and on parent views. */
   agentKey: string | null;
   agentLabel: string | null;
@@ -193,6 +200,8 @@ export interface OtelLiveTopUser {
 
 export interface OtelLiveTopModel {
   model: string;
+  /** Effort level, null = not reported; present only with `split=effort`. */
+  effort?: string | null;
   calls: number;
   costUsdMicros: string;
 }

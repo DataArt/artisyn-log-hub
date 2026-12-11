@@ -73,6 +73,7 @@ import {
   otelTeamPeopleFold,
 } from './team-otel-display';
 import { OtelPeopleTable } from './OtelPeopleTable';
+import { useEffortSplitParam } from '../../../hooks/useEffortSplitParam';
 import { OtelRepositoriesTable } from './OtelRepositoriesTable';
 
 export interface TeamOtelTabProps {
@@ -115,6 +116,7 @@ const TEAM_STACK_OPTIONS = [
   { value: 'repository', label: 'Repository' },
   { value: 'structure', label: 'Structure' },
   { value: 'model', label: 'Model' },
+  { value: 'model_effort', label: 'Model × effort' },
   { value: 'querySource', label: 'query_source' },
   { value: 'skill', label: 'Skill' },
   { value: 'mcpServer', label: 'MCP server' },
@@ -149,6 +151,10 @@ export function TeamOtelTab({ teamId, accessMode, role }: TeamOtelTabProps) {
     [],
   );
 
+  // "Split by effort" of the cost flow (`split=effort` in the URL, 2026-12-11
+  // effort-level-per-call).
+  const [splitEffort, setSplitEffort] = useEffortSplitParam();
+
   const resetKey = JSON.stringify([
     teamId,
     formatOtelPeriod(s.period),
@@ -160,6 +166,7 @@ export function TeamOtelTab({ teamId, accessMode, role }: TeamOtelTabProps) {
     s.interval,
     s.stackBy,
     tz,
+    splitEffort,
   ]);
 
   const poll = useMemo(
@@ -179,6 +186,7 @@ export function TeamOtelTab({ teamId, accessMode, role }: TeamOtelTabProps) {
             interval: s.interval,
             stackBy: s.stackBy,
             tz,
+            splitEffort,
           },
           signal,
         );
@@ -424,6 +432,8 @@ export function TeamOtelTab({ teamId, accessMode, role }: TeamOtelTabProps) {
               />
               <OtelCostFlow
                 flows={flows}
+                splitEffort={splitEffort}
+                onSplitEffortChange={setSplitEffort}
                 columns={[
                   'model',
                   'user',

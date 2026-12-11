@@ -16,7 +16,7 @@ import {
   REFRESHED_ENV,
   rerunWithInstaller,
 } from './downgrade-guard';
-import { effectiveNodeVersion, nodeWarningText, targetVersionsText } from './node-version';
+import { effectiveNodeVersion, NODE_MIN_MAJOR, nodeTooOldText, nodeWarningText, targetVersionsText } from './node-version';
 import {
   OTEL_ENV_KEYS,
   OTEL_ENDPOINT_KEYS,
@@ -30,6 +30,7 @@ import {
   OTEL_PORT_MAX,
   OTEL_PORT_MIN,
   assertUserSettingsShape,
+  getCustomClaudeConfigDir,
   getUserSettingsLabel,
   getUserSettingsPath,
   hooksHaveUserEnsureHook,
@@ -606,11 +607,49 @@ function printDataCollectionNotice(serverUrl: string | undefined): void {
   console.log('  - full Claude Code transcripts of this project (prompts, tool inputs/results, file contents,');
   console.log('    command output), including earlier sessions still on disk; transcripts are not redacted');
   console.log('  - git metadata (remote URL without credentials, user.name, branch)');
-  console.log('  - Claude Code OpenTelemetry records: OTEL export is enabled through the "env" block in');
-  console.log('    ~/.claude/settings.json (mirrored in .claude/settings.local.json) and sent to a local');
-  console.log('    receiver shared by your repos, which the hook uploads per repo');
+  console.log('  - Claude Code OpenTelemetry records (cost, tokens, tool events), sent by Claude Code to a');
+  console.log('    local receiver on this machine, which the hook uploads per repo');
   console.log('  See "What is collected" in the hook README (hook/README.md) for the full list.');
+  printUserSettingsNotice();
   console.log('');
+}
+
+// The one change outside this repository, said plainly: which file, which keys, why, and how to
+// undo it. Read back from the file after the write, so it names what is really there.
+function printUserSettingsNotice(): void {
+  const settingsPath = getUserSettingsPath();
+  const settings = readJsonObject(settingsPath) ?? {};
+  const env: Record<string, unknown> = isPlainObject(settings['env']) ? settings['env'] : {};
+  const port = readPortFile()?.port;
+  const ownedPorts = new Set<number>(port !== undefined ? [port] : []);
+  const ours = Object.keys(env).filter(
+    key => Object.prototype.hasOwnProperty.call(ALL_OTEL_EXPECTED_VALUES, key) && isArtisynOwnedOtelValue(key, env, ownedPorts),
+  );
+  console.log('');
+  console.log('Change to your Claude Code user settings (outside this repository):');
+  if (ours.length === 0) {
+    console.log(`  None: ${settingsPath} has no Log Hub OTEL keys (your own collector or a managed policy`);
+    console.log('  is in charge), so the OTEL tabs of Log Hub stay empty for this config.');
+    return;
+  }
+  console.log('  Claude Code reads telemetry settings only from the user config, so without this the OTEL');
+  console.log('  tabs of Log Hub stay empty. These keys are in the "env" block of');
+  console.log(`    ${settingsPath}`);
+  const backupPath = userSettingsBackupPath(settingsPath);
+  console.log(fs.existsSync(backupPath)
+    ? `  (previous content saved to ${backupPath}):`
+    : '  (the file did not exist before, so there is no backup):');
+  for (const key of ours) console.log(`    ${key}=${String(env[key])}`);
+  console.log('  They apply to every Claude Code session that uses this config. Data goes only to the');
+  console.log('  local receiver; only sessions of repositories with this hook are uploaded. A copy is in');
+  console.log('  this repository\'s .claude/settings.local.json (read by Claude Code before 2.1.282).');
+  if (!getCustomClaudeConfigDir()) {
+    console.log('  If you start Claude Code with CLAUDE_CONFIG_DIR (another profile), the first session in');
+    console.log('  that profile adds the same keys to its settings.json; to have the installer write there');
+    console.log('  instead, run it with CLAUDE_CONFIG_DIR set.');
+  }
+  console.log('  If you do not want this change, do not use the hook: "uninstall" removes these keys');
+  console.log('  (the backup stays).');
 }
 
 // Wraps an argument in double quotes for the `cmd.exe /d /s /c "..."` command line that
@@ -1017,7 +1056,7 @@ async function applyHooksUpdate(
 function printNotWorking(action: string, newVersion: string, problems: string[]): void {
   console.warn(`⚠ Hooks ${action} (hooks v${newVersion}), but they are not working in this project yet:`);
   for (const p of problems) console.warn(`  - ${p}`);
-  console.warn(`  See the warnings above. Claude Code runs the hooks with your own \`node\` from PATH; Node.js ${targetVersionsText()} or newer is recommended (18 and 20 are end-of-life); 18.19 is the minimum.`);
+  console.warn(`  See the warnings above. Claude Code runs the hooks with your own \`node\` from PATH; Node.js ${targetVersionsText()} or newer is recommended; ${NODE_MIN_MAJOR} is the minimum.`);
 }
 
 export async function runInstall(flags?: CliFlags): Promise<void> {
@@ -1028,6 +1067,7 @@ export async function runInstall(flags?: CliFlags): Promise<void> {
     process.exit(1);
   }
 
+  exitIfNodeTooOld();
   // Best-effort/non-blocking — see warnIfNodeEol's and warnIfClaudeCodeLikelyRunning's doc comments.
   warnIfNodeEol();
   warnIfClaudeCodeLikelyRunning();
@@ -1262,6 +1302,7 @@ export async function runUpgrade(flags?: Pick<CliFlags, 'otelExisting' | 'allowD
     process.exit(1);
   }
 
+  exitIfNodeTooOld();
   // Best-effort/non-blocking — see warnIfNodeEol's and warnIfClaudeCodeLikelyRunning's doc comments.
   warnIfNodeEol();
   warnIfClaudeCodeLikelyRunning();
@@ -2395,10 +2436,21 @@ function checkUserLevelMarketplaceCollision(cwd: string, marketplaceName: string
   );
 }
 
-// Advisory only (FR-16, DD-15): an end-of-life Node.js (18, 20, odd lines) or one that misses the
-// latest security release (see node-version.ts). The hooks still run on it (engines stays
-// >=18.19), so this prints one stderr line and never blocks the run or changes the exit code. The
-// hook itself shows the same text on SessionStart, throttled to once a day (node-version-check.js).
+// Hard floor: `install` and `upgrade` refuse to run on a Node.js older than the oldest supported LTS
+// line (NODE_MIN_MAJOR, engines >=22). `uninstall` still runs, and hooks already installed keep
+// working — only a new install / upgrade is blocked.
+function exitIfNodeTooOld(): void {
+  const error = nodeTooOldText(effectiveNodeVersion());
+  if (!error) return;
+  console.error(`Error: ${error}`);
+  process.exit(1);
+}
+
+// Advisory only (FR-16, DD-15): an end-of-life odd Node.js line or one that misses the latest
+// security release (see node-version.ts). Lines below 22 never get here on install / upgrade
+// (exitIfNodeTooOld); this prints one stderr line and never blocks the run or changes the exit
+// code. The hook itself shows the same text on SessionStart, throttled to once a day
+// (node-version-check.js).
 function warnIfNodeEol(): void {
   try {
     const warning = nodeWarningText(effectiveNodeVersion());

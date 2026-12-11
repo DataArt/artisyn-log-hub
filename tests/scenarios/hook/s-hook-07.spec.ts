@@ -259,7 +259,7 @@ function killUploaderOf(home: string | undefined): void {
   }
 }
 
-test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tricks and huge bodies @mode-a', async () => {
+test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tricks and huge bodies @mode-a @serial', async () => {
   test.setTimeout(600_000);
   const dirs = tempDirs();
   const receivers: ReceiverProcess[] = [];
@@ -906,7 +906,11 @@ test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tric
         expect((await run('Stop')).code).toBe(0);
         expect((await run('SessionEnd')).code).toBe(0);
         const log = readHookLog(repo);
-        expect(log.filter((l) => l.includes(`otel port-conflict port=${foreign.port} detail=hello-status-201`)), log.join('\n')).toHaveLength(1);
+        const conflict = log.filter((l) => l.includes(`otel port-conflict port=${foreign.port} detail=hello-status-201`));
+        expect(conflict, log.join('\n')).toHaveLength(1);
+        // Hook 4.3.1: a foreign program gets the stop-it-or-pick-a-port advice, not the other-home one.
+        expect(conflict[0]).toContain('a program that is not a Log Hub receiver');
+        expect(conflict[0]).not.toContain('another home folder');
         expect(log.filter((l) => l.includes('otel-status state=')), 'Stop with no records writes nothing; SessionEnd writes once').toHaveLength(1);
         const lines = fs.readFileSync(path.join(telemetryDir(repo), 'pc-1.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
         expect(lines.filter((l) => l.type === 'otel-status')).toEqual([

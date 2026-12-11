@@ -6,7 +6,7 @@ tags:
   - server
   - api
   - auth
-generated: { by: "ai:claude", at: "2026-12-09T12:00:00+04:00" }
+generated: { by: "ai:claude", at: "2026-12-11T20:00:00+04:00" }
 ---
 
 # Server HTTP API map
@@ -412,6 +412,16 @@ grep the controller.
 
 **Repositories and sessions** (all `session`; access per the rules above)
 
+- `DELETE /api/v1/repositories/:repoId` — the owner removes the repository from their own list
+  (Settings › Maintenance, personal view only; no `teamId`, 404 unless the caller owns the row).
+  `RepositoryRemovalService.removeForUser`: when another user still has a `repositories` row of
+  the URL, only the caller's share goes — their rows of the URL, every log linked to them, every
+  log of theirs linked to any row of the URL, the whole session family of each, their tombstones
+  and personal budgets of the URL; team links and the other users' data stay
+  (`{ removed: 'own-data' }`). Nobody else → the whole repository goes exactly as the admin's
+  `DELETE /admin/repos/:id` (`removeByUrlInTx`, shared) → `{ removed: 'repository' }`. Hard
+  delete, no recovery; a hook still installed there re-creates the repository on its next upload.
+
 - `GET …/sessions/:sessionId/logs` and `…/logs/delta` share one access chain
   (`logs/session-logs-access.ts`, owner-only rule). The delta route (Session Map poll) takes an
   opaque `cursor`: absent / invalid / oversized → full snapshot; next cursor `''` when too long;
@@ -459,6 +469,23 @@ grep the controller.
   403 of the change-surface session routes, and answers the empty response for a session outside
   the scope. Both return the same `OkfUsageResponse`, apply the OKF team filter under `?teamId`
   and are read-only ([okf-usage.md](okf-usage.md)).
+- **Effort level** (task `2026-12-11-effort-level-per-call`; every change additive or opt-in,
+  old clients get unchanged bodies; storage and split rule in
+  [llm-call-math.md](llm-call-math.md) § 2 "Per-effort-level split"):
+  - **New** `GET …/sessions/:sessionId/effort` — same scope / 403 as the session `okf-usage`
+    route (`resolveChangeSurfaceSessionScope`), empty answer outside the scope. Returns
+    `SessionEffortResponse` (`logs/session-effort.service.ts`): `total`, `dominantEffort`,
+    `levels[]` (lead / subagents / total parts per level), `models[]` (model × level) and
+    `aboveDefault` (shares and streams, or null). Read only from `session_effort_costs`,
+    `session_costs` and the root's OTEL calls — never transcripts. Contract `f17`.
+  - `GET …/sessions` rows gain `effortMix[]` and `dominantEffort`.
+  - `GET …/analytics/timeline`: `groupBy=effort` (one row per (session, level), additive metrics
+    split per call, `sessionCountNonAdditive: true`; allowed together with the filter) and a
+    repeatable `effort=<level|none>` filter on the dominant level (blank value → 400).
+  - `split=effort` on `reports/executive-summary`, `R|T/spend`, `reports/budget`, the OTEL facts
+    routes (plus `stackBy=model_effort`) and `/api/v1/otel/live`; `spend/sessions` takes
+    `effort=` with `slice=model` only. Details: [budgets.md](budgets.md),
+    [executive-summary-report.md](executive-summary-report.md), [otel-tabs.md](otel-tabs.md).
 - **Removed 2026-11-21** (answer 404 now): `GET …/reports/okf-usage/article` (per-article
   drill-down) and `GET …/sessions/:sessionId/okf-usage/trail` (agent trail).
 - Export/import: jobs answer `202 { jobId }` and are polled; uploads are `multipart/form-data`

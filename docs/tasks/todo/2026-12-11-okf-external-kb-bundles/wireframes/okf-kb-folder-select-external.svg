@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="560" viewBox="0 0 1120 560" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="13">
+  <style>
+    .t{fill:#0f172a}.m{fill:#64748b}.s{font-size:11px}.xs{font-size:10px}.b{font-weight:600}
+    .mono{font-family:Consolas, 'JetBrains Mono', monospace;font-size:12.5px}
+    .warn{fill:#c2410c}
+    .card{fill:#ffffff;stroke:#e2e8f0;stroke-width:1}
+    .chip{fill:#eef2ff;stroke:#c7d2fe}.chipt{fill:#4338ca;font-size:10.5px}
+    .note{fill:#fef9c3;stroke:#eab308}.notet{fill:#713f12;font-size:11px}
+    .ctl{fill:#ffffff;stroke:#cbd5e1}
+    .new{fill:none;stroke:#4338ca;stroke-width:1.5;stroke-dasharray:5 3}
+  </style>
+  <rect width="1120" height="560" fill="#f8fafc"/>
+
+  <!-- A: personal view -->
+  <text x="20" y="28" class="t b">A. Personal view — KB folder select, open</text>
+  <rect x="20" y="40" width="520" height="70" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="36" y="62" class="m xs b">DATE RANGE</text>
+  <rect x="36" y="68" width="118" height="34" rx="6" class="ctl"/><text x="48" y="90" class="t">Nov 11 → Dec 11</text>
+  <text x="168" y="62" class="m xs b">KB FOLDER (2 IN THIS REPO · 2 EXTERNAL)</text>
+  <rect x="168" y="68" width="236" height="34" rx="6" class="ctl"/>
+  <rect x="178" y="76" width="162" height="20" rx="10" class="chip"/><text x="188" y="90" class="chipt">external · ../docs-hub/docs/kb</text>
+  <text x="386" y="90" class="t">⌄</text>
+  <rect x="168" y="108" width="300" height="236" rx="6" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="182" y="132" class="t">All KB folders</text>
+  <text x="182" y="158" class="m xs b">IN THIS REPO</text>
+  <text x="182" y="182" class="t mono">docs/knowledgebase</text>
+  <text x="182" y="206" class="t mono">docs/product-kb</text>
+  <line x1="176" y1="218" x2="460" y2="218" stroke="#e2e8f0"/>
+  <text x="182" y="238" class="m xs b">EXTERNAL</text>
+  <rect x="174" y="246" width="288" height="28" rx="4" fill="#f1f5f9"/>
+  <rect x="182" y="250" width="162" height="20" rx="10" class="chip"/><text x="192" y="264" class="chipt">external · ../docs-hub/docs/kb</text>
+  <text x="446" y="264" class="t">✓</text>
+  <rect x="182" y="280" width="176" height="20" rx="10" class="chip"/><text x="192" y="294" class="chipt">external · ../team-wiki/arch/kb</text>
+  <rect x="182" y="310" width="124" height="20" rx="10" class="chip"/><text x="192" y="324" class="chipt">external · ../notes/kb</text>
+  <text x="314" y="324" class="m s">(non-git folder)</text>
+  <rect x="164" y="228" width="308" height="110" rx="6" class="new"/>
+
+  <!-- B: team view -->
+  <text x="580" y="28" class="t b">B. Team view — same select</text>
+  <rect x="580" y="40" width="520" height="70" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="596" y="62" class="m xs b">USERS (TEAM VIEW)</text>
+  <rect x="596" y="68" width="110" height="34" rx="6" class="ctl"/><text x="608" y="90" class="t">All users ⌄</text>
+  <text x="720" y="62" class="m xs b">KB FOLDER (2 IN THIS REPO · 1 EXTERNAL)</text>
+  <rect x="720" y="68" width="150" height="34" rx="6" class="ctl"/><text x="732" y="90" class="t">All KB folders ⌄</text>
+  <rect x="720" y="108" width="300" height="176" rx="6" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="734" y="132" class="t">All KB folders</text>
+  <text x="734" y="158" class="m xs b">IN THIS REPO</text>
+  <text x="734" y="182" class="t mono">docs/knowledgebase</text>
+  <text x="734" y="206" class="t mono">docs/product-kb</text>
+  <line x1="728" y1="218" x2="1012" y2="218" stroke="#e2e8f0"/>
+  <text x="734" y="238" class="m xs b">EXTERNAL</text>
+  <rect x="734" y="248" width="162" height="20" rx="10" class="chip"/><text x="744" y="262" class="chipt">external · ../docs-hub/docs/kb</text>
+  <text x="734" y="306" class="m s">../team-wiki/arch/kb is gitignored on its author's machine</text>
+  <text x="734" y="322" class="m s">and ../notes/kb is not in git → both are absent here:</text>
+  <text x="734" y="338" class="m s">no row, no count, no label. No absolute path in any view.</text>
+
+  <!-- notes -->
+  <rect x="20" y="380" width="1080" height="164" rx="8" class="note"/>
+  <text x="36" y="404" class="notet b">Wireframe notes — KB folder filter with external bundles (FR-10, FR-12, FR-13)</text>
+  <text x="36" y="426" class="notet">• The field label counts both groups: "KB FOLDER (N IN THIS REPO · M EXTERNAL)". In-repo roots first, then an "External" group.</text>
+  <text x="36" y="446" class="notet">• Each external option is the chip with its label (bundle root relative to the session repository root); the selected one shows the chip in the trigger.</text>
+  <text x="36" y="466" class="notet">• Choosing an external bundle filters every block (summary, Versions, Wrong format, Hot files, Explorer) to that bundle, like an in-repo one.</text>
+  <text x="36" y="486" class="notet">• A non-git folder gets the same kind of label (relative path); the absolute path is never shown, in either view.</text>
+  <text x="36" y="506" class="notet">• Team view (B) fails closed: only bundles whose files are tracked in git per the author's machine are listed; the rest is invisible.</text>
+  <text x="36" y="526" class="notet">• Dashed indigo outline marks what is new. All names are synthetic.</text>
+</svg>

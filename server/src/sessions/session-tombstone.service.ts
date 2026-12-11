@@ -66,14 +66,20 @@ export async function isTombstoned(
  *
  * Rows written before migration 0096 carry no `repository_url` and so are never cleared by a
  * repository deletion — accepted by the plan. Runs inside the caller's transaction.
+ * With both `ownerUserId` and `repositoryUrl` only that owner's tombstones of that repository go
+ * (a user removing their own share of a repository other users still have).
  */
 export async function clearSessionTombstones(
   tx: DrizzleDb,
-  by: { ownerUserId: number } | { repositoryUrl: string },
+  by:
+    | { ownerUserId: number; repositoryUrl?: string }
+    | { repositoryUrl: string },
 ): Promise<number> {
   const match =
     'ownerUserId' in by
-      ? sql`owner_user_id = ${by.ownerUserId}`
+      ? by.repositoryUrl !== undefined
+        ? sql`owner_user_id = ${by.ownerUserId} AND repository_url = ${by.repositoryUrl}`
+        : sql`owner_user_id = ${by.ownerUserId}`
       : sql`repository_url = ${by.repositoryUrl}`;
   const res = await tx.execute(sql`
     WITH tomb AS (

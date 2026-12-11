@@ -9,7 +9,12 @@ import {
 import type { Request } from 'express';
 import { SessionAuthGuard } from '../../auth/guards/session-auth.guard';
 import type { AuthUser } from '../repositories.service';
-import { single, tzParam, type RawQuery } from './otel-facts.controller';
+import {
+  single,
+  splitParam,
+  tzParam,
+  type RawQuery,
+} from './otel-facts.controller';
 import { OtelLiveReader } from './otel-live.reader';
 import type {
   OtelLiveResponse,
@@ -53,6 +58,12 @@ export class OtelLiveController {
     const node = nodeKeyParam(raw, 'node') ?? 'home';
     const panel = nodeKeyParam(raw, 'panel');
     const tz = tzParam(raw);
-    return this.reader.getLive(req.user as AuthUser, { node, panel, tz });
+    const split = splitParam(raw);
+    return this.reader.getLive(req.user as AuthUser, {
+      node,
+      panel,
+      tz,
+      splitEffort: split === 'effort',
+    });
   }
 }

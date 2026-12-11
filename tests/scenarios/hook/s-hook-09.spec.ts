@@ -656,6 +656,8 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
       await page.goto(`/#/repos/${repoId}/hook-state`);
       await expect(page.getByText('Hook up to date')).toBeVisible();
       await expect(page.getByText(`Installed version ${pluginVersion}`)).toBeVisible();
+      await expect(page.getByTestId('hook-status-latest'), 'latest version is marked with a check').toBeVisible();
+      await expect(page.getByRole('button', { name: 'Copy upgrade cmd' }), 'no upgrade offered for the latest version').toHaveCount(0);
     });
 
     await test.step('7. hook downgraded to 0.0.1 → «Hook outdated», issues counted, log tail with highlighted problem lines, upgrade command with ?v=', async () => {

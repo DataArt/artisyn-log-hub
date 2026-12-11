@@ -167,4 +167,68 @@ test('@S-COST-02 cache 5m and 1h, fast mode, web search: the price by the formul
     await expect(cells('Cache: write \\(1h\\)').nth(1)).toHaveText(`${(t.cacheWrite1h / 1000).toFixed(1)}K`);
     await expect(cells('Session Total').nth(2)).toHaveText(usd4(E.costUsd!));
   });
+
+  // 2026-12-11 effort-level-per-call: the per-level split of GS-10 (its own repository — a
+  // standalone fixture). The fast call with two web searches runs at `high`, so the surcharge and
+  // the searches are in `high`'s cost, and the levels sum to the session cost.
+  await test.step('8. GS-10 GET .../sessions/:id/effort: per-level costs sum to the session cost; fast surcharge and web search in the call’s level (high); dominant high; above-default hint on the lead’s high stream', async () => {
+    const g10 = await uploadRepoGold(api, db, owner, ['gs-10']);
+    const E10 = g10.expected.get('gs10')!;
+    const eff = E10.effort as {
+      dominant: string | null;
+      levels: Record<string, { calls: number; output: number; costUsd: number }>;
+      aboveDefault: {
+        outputTokens: number;
+        costUsd: number;
+        outputShare: number;
+        costShare: number;
+        streams: Array<{ kind: string; model: string; effort: string; defaultEffort: string }>;
+      };
+    };
+    const [row] = await repoGet<Array<{ totalCost: number }>>(owner, g10.repoId, '/sessions');
+    expect(row.totalCost).toBeCloseTo(E10.costUsd!, 6);
+    const split = await repoGet<EffortResponse>(owner, g10.repoId, `/sessions/${encodeURIComponent(g10.sid('gs10'))}/effort`);
+    expect(split.total.cost).toBeCloseTo(E10.costUsd!, 6);
+    expect(split.levels.reduce((n, l) => n + (l.total.cost ?? 0), 0)).toBeCloseTo(E10.costUsd!, 6);
+    expect(split.levels.map((l) => l.effort ?? '').sort()).toEqual(Object.keys(eff.levels).sort());
+    for (const l of split.levels) {
+      const want = eff.levels[l.effort ?? ''];
+      expect(l.total.calls, `calls at ${l.effort}`).toBe(want.calls);
+      expect(l.total.outputTokens, `output at ${l.effort}`).toBe(want.output);
+      expect(l.total.cost, `cost at ${l.effort}`).toBeCloseTo(want.costUsd, 6);
+    }
+    // R3 (fast, 2 web searches) is a `high` call: without them `high` would cost less by the
+    // surcharge and the searches, and the not-reported row would hold them instead.
+    const high = split.levels.find((l) => l.effort === 'high')!;
+    expect(high.lead.cost).toBeCloseTo(eff.levels.high.costUsd, 6);
+    expect(split.levels.find((l) => l.effort === null)!.total.cost).toBeCloseTo(eff.levels[''].costUsd, 6);
+    expect(split.dominantEffort).toBe(eff.dominant);
+    expect(split.aboveDefault).not.toBeNull();
+    expect(split.aboveDefault!.outputTokens).toBe(eff.aboveDefault.outputTokens);
+    expect(split.aboveDefault!.cost).toBeCloseTo(eff.aboveDefault.costUsd, 6);
+    expect(split.aboveDefault!.outputShare).toBeCloseTo(eff.aboveDefault.outputShare, 6);
+    expect(split.aboveDefault!.costShare).toBeCloseTo(eff.aboveDefault.costShare, 5);
+    expect(split.aboveDefault!.streams).toEqual(
+      eff.aboveDefault.streams.map(({ kind, model, effort, defaultEffort }) => ({ kind, model, effort, defaultEffort })),
+    );
+  });
 });
+
+/** `GET .../sessions/:sessionId/effort` (the fields this scenario reads). */
+interface EffortPart {
+  calls: number;
+  outputTokens: number;
+  cost: number | null;
+}
+interface EffortResponse {
+  total: { cost: number | null; calls: number; outputTokens: number };
+  dominantEffort: string | null;
+  levels: Array<{ effort: string | null; lead: EffortPart; subagents: EffortPart; total: EffortPart }>;
+  aboveDefault: null | {
+    outputTokens: number;
+    cost: number | null;
+    outputShare: number;
+    costShare: number | null;
+    streams: Array<{ kind: string; model: string | null; effort: string; defaultEffort: string | null }>;
+  };
+}

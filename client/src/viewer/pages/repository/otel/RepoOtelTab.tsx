@@ -52,6 +52,7 @@ import { OtelQuerySourceTable } from './OtelQuerySourceTable';
 import { OtelSessionsTable } from './OtelSessionsTable';
 import { OtelEmptyState } from './OtelEmptyState';
 import { OtelCoverageBanner } from './OtelCoverageBanner';
+import { useEffortSplitParam } from '../../../hooks/useEffortSplitParam';
 
 export interface RepoOtelTabProps {
   repoId: number;
@@ -101,6 +102,10 @@ export function RepoOtelTab({
     [setSearchParams],
   );
 
+  // "Split by effort" of the cost flow (`split=effort` in the URL, 2026-12-11
+  // effort-level-per-call): the facts request then returns flow rows per (model, level).
+  const [splitEffort, setSplitEffort] = useEffortSplitParam();
+
   const resetKey = JSON.stringify([
     repoId,
     teamId ?? null,
@@ -111,6 +116,7 @@ export function RepoOtelTab({
     url.interval,
     url.stackBy,
     tz,
+    splitEffort,
   ]);
 
   const poll = useMemo(
@@ -130,6 +136,7 @@ export function RepoOtelTab({
             interval: url.interval,
             stackBy: url.stackBy,
             tz,
+            splitEffort,
           },
           signal,
         );
@@ -323,11 +330,8 @@ export function RepoOtelTab({
                 <OtelCostFlow
                   flows={state.flows}
                   columns={otelFlowColumns(teamContext)}
-                  subtitle={
-                    teamContext
-                      ? 'model → user → branch (of the session) · same period and filters as the chart'
-                      : 'model → branch (of the session) · same period and filters as the chart'
-                  }
+                  splitEffort={splitEffort}
+                  onSplitEffortChange={setSplitEffort}
                 />
                 <OtelQuerySourceTable rows={state.querySources} />
                 <OtelSessionsTable

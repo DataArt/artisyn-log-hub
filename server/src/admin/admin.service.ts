@@ -13,7 +13,6 @@ import {
   asc,
   countDistinct,
   eq,
-  inArray,
   isNotNull,
   isNull,
   max,
@@ -38,15 +37,9 @@ import { buildResetUrl } from '../auth/password-link-url';
 import { PasswordResetTokensService } from '../auth/password-reset-tokens.service';
 import { PLACEHOLDER_IMPORT_USER_PASSWORD_HASH } from '../logs/logs.service';
 import { UsersService } from '../users/users.service';
-import { SessionsService } from '../sessions/sessions.service';
 import { TeamsService } from '../teams/teams.service';
-import { PartCacheService } from '../logs/part-cache/part-cache.service';
-import { getDescendantSessionIds } from '../logs/session-tree.sql';
-import { clearSessionTombstones } from '../sessions/session-tombstone.service';
-import {
-  deletePersonalRepo,
-  deleteTeamRepo,
-} from '../logs/budgets/budgets-cleanup';
+import { RepositoryRemovalService } from '../logs/repository-removal.service';
+import { deleteTeamRepo } from '../logs/budgets/budgets-cleanup';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
 import {
@@ -192,12 +185,11 @@ export class AdminService {
     private readonly usersService: UsersService,
     private readonly emailConfirmationTokensService: EmailConfirmationTokensService,
     private readonly mailService: MailService,
-    private readonly sessionsService: SessionsService,
     private readonly teamsService: TeamsService,
     private readonly authService: AuthService,
     private readonly emailSendRateLimitService: EmailSendRateLimitService,
     private readonly passwordResetTokensService: PasswordResetTokensService,
-    private readonly partCache: PartCacheService,
+    private readonly repositoryRemoval: RepositoryRemovalService,
     private readonly authSessionsService: AuthSessionsService,
   ) {}
 
@@ -699,74 +691,10 @@ export class AdminService {
     if (!repoRows[0]) throw new NotFoundException('Repository not found');
     const { repoUrl } = repoRows[0];
 
-    await this.db.transaction(async (tx) => {
-      const allRepoRows = await tx
-        .select({ id: repositories.id })
-        .from(repositories)
-        .where(eq(repositories.repoUrl, repoUrl));
-
-      if (allRepoRows.length > 0) {
-        const repoIds = allRepoRows.map((r) => r.id);
-
-        const logRepoRows = await tx
-          .select({ logId: logRepositories.logId })
-          .from(logRepositories)
-          .where(inArray(logRepositories.repoId, repoIds));
-
-        const logIds = [...new Set(logRepoRows.map((r) => r.logId))];
-
-        if (logIds.length > 0) {
-          const logRows = await tx
-            .select({ sessionId: logs.sessionId })
-            .from(logs)
-            .where(inArray(logs.id, logIds));
-
-          const sessionIds = [
-            ...new Set(
-              logRows
-                .map((r) => r.sessionId)
-                .filter((id): id is number => id !== null),
-            ),
-          ];
-
-          await tx.delete(logs).where(inArray(logs.id, logIds));
-          this.partCache.removeLogFolders(logIds);
-
-          // Only artisyn logs are linked through log_repositories, and a session
-          // has at most one (logs is unique on session_id + log_type). With it
-          // gone the session belongs to no repository, so remove the whole
-          // family — its claude / claude-otel logs, stats and sub-agent sessions
-          // would otherwise stay behind as unreachable rows.
-          if (sessionIds.length > 0) {
-            // includeDeleted: a soft-deleted sub-agent of the family is hard-deleted too.
-            const descendants = await getDescendantSessionIds(tx, sessionIds, {
-              includeDeleted: true,
-            });
-            const familyIds = [
-              ...new Set([...sessionIds, ...[...descendants.values()].flat()]),
-            ];
-            await this.sessionsService.hardDeleteSessionsInTx(tx, familyIds);
-          }
-        }
-
-        await tx.delete(repositories).where(eq(repositories.repoUrl, repoUrl));
-      }
-
-      // Fresh start (DD-29 of 2026-11-23-session-logs-streaming): the repository's deleted
-      // sessions and their tombstones go too.
-      await clearSessionTombstones(tx, { repositoryUrl: repoUrl });
-
-      // Budgets are stored by URL with no FK (DD-13): every owner's personal budgets go too.
-      await deletePersonalRepo(tx, repoUrl);
-
-      const removedLinks = await tx
-        .delete(teamRepositories) // team_repo_config rows go by FK cascade
-        .where(eq(teamRepositories.repoUrl, repoUrl))
-        .returning({ teamId: teamRepositories.teamId });
-      for (const link of removedLinks) {
-        await deleteTeamRepo(tx, link.teamId, repoUrl);
-      }
-    });
+    // Every user's rows of the URL, their session families, tombstones, budgets and team links.
+    await this.db.transaction((tx) =>
+      this.repositoryRemoval.removeByUrlInTx(tx, repoUrl),
+    );
   }
 
   async getTeams(): Promise<TeamRow[]> {

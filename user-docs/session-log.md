@@ -67,6 +67,7 @@ Session metadata in collapsible sections, plus the token and cost table:
 | Timeline | Start, end, duration and autonomous work time. |
 | Activity | Log records, prompts, sub-agents spawned, skills invoked and rules injected, with their context size. |
 | Tokens & Cost | Tokens by kind and the cost of each, with the **"Calculated approx. total"** row. |
+| By effort level / By model × effort | Calls, tokens and cost per [effort level](cost-and-context.md#effort-level), for the lead and the sub-agents, and per model and level; the costs add up to the session cost. A hint above them shows when the session ran above its model's default. |
 | Workflows | Each workflow run with its agents, tokens and cost (only when workflows ran). |
 | Files & Tools | Reads and bytes per file category, edit/write calls, lines changed and log size. |
 | MCP Usage | MCP calls by server (only when MCP servers were called). |
@@ -92,7 +93,10 @@ lightbulb on a session row opens this tab.
 Shows each **prompt turn** in chronological order. The turn header carries the time, work time,
 token chips, the **Cost** chip and the **Context** chip. Expand a turn to see the prompt, the
 assistant's reply and the turn's sections: **Files**, **Skills**, **Rules**, **Tools**,
-**Agents**, **Sub-agents** and **Workflows** (each only when it has entries).
+**Agents**, **Sub-agents** and **Workflows** (each only when it has entries). Each turn and
+each sub-agent also shows an **effort icon** (five bars) when Claude Code recorded the
+[effort level](cost-and-context.md#effort-level) of its calls; hover it for the level, the model
+default, the source and how to change it. No icon means the level was not reported.
 
 Every tool call is listed once, in the section it belongs to: **Files** (Read, Edit, Write,
 MultiEdit, Glob), **Skills**, **Agents** or **Tools** (everything else). Click a row in Files,

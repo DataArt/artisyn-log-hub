@@ -87,6 +87,7 @@ export const OTEL_REPO_STACK_OPTIONS = [
   { value: 'structure', label: 'Structure' },
   { value: 'querySource', label: 'query_source' },
   { value: 'model', label: 'Model' },
+  { value: 'model_effort', label: 'Model × effort' },
   { value: 'ccVersion', label: 'CC version' },
   { value: 'skill', label: 'Skill' },
   { value: 'mcpServer', label: 'MCP server' },

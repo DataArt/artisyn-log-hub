@@ -36,6 +36,7 @@ const TEAM_STACK_BY: readonly TeamOtelStackBy[] = [
   'mcpServer',
   'effort',
   'speed',
+  'model_effort',
 ];
 
 /** A repeatable positive-integer filter (`repoId`, `userId`); anything else is a 400. */
@@ -69,6 +70,7 @@ export function parseTeamOtelFactsQuery(raw: RawQuery): TeamOtelFactsQuery {
     calls: repoQuery.calls,
     interval: repoQuery.interval,
     tz: repoQuery.tz,
+    split: repoQuery.split,
     repoIds: idList(raw, 'repoId'),
     userIds: idList(raw, 'userId'),
     stackBy,

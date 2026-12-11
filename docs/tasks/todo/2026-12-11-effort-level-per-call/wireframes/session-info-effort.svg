@@ -1,0 +1,226 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="960" viewBox="0 0 1120 960" font-family="Inter, Segoe UI, Arial, sans-serif">
+  <rect width="1120" height="960" fill="#ffffff"/>
+  <text x="20" y="28" font-size="16" font-weight="700" fill="#111827">Session Info tab: effort mix, cost by level, model × effort and the above-default hint (FR-3, FR-4, FR-5, FR-7, FR-9)</text>
+  <text x="20" y="48" font-size="12" fill="#6b7280">Existing TOKENS &amp; COST section stays as is; two new blocks follow it. Per-level rows sum to the existing "Calculated total" — the formula does not change, the level only attributes cost.</text>
+
+  <!-- tab bar -->
+  <rect x="20" y="66" width="760" height="36" fill="#ffffff" stroke="#e5e7eb"/>
+  <g font-size="13" fill="#6b7280">
+    <text x="40" y="89">Summary</text>
+    <text x="112" y="89">Statistics</text>
+    <text x="194" y="89">Call Tree</text>
+    <text x="270" y="89">More ⌄</text>
+    <text x="340" y="89" fill="#111827" font-weight="700">Info</text>
+  </g>
+  <rect x="332" y="99" width="40" height="2" fill="#111827"/>
+
+  <rect x="20" y="102" width="760" height="830" fill="#ffffff" stroke="#e5e7eb"/>
+
+  <!-- ACTIVITY excerpt -->
+  <text x="36" y="128" font-size="12" font-weight="600" fill="#4b5563" letter-spacing="0.5">⌄ ACTIVITY</text>
+  <g font-size="12">
+    <text x="36" y="150" fill="#6b7280">Sub-agents spawned</text>
+    <text x="196" y="150" font-family="Consolas, monospace" fill="#111827">4</text>
+    <text x="36" y="172" fill="#6b7280" font-weight="700">Effort levels</text>
+  </g>
+  <rect x="196" y="160" width="62" height="18" rx="9" fill="#fffbeb" stroke="#fcd34d"/>
+  <text x="227" y="173" font-size="11" font-weight="700" fill="#b45309" text-anchor="middle">high ▲</text>
+  <rect x="264" y="160" width="62" height="18" rx="9" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="295" y="173" font-size="11" font-weight="700" fill="#1d4ed8" text-anchor="middle">medium</text>
+  <rect x="332" y="160" width="44" height="18" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/>
+  <text x="354" y="173" font-size="11" font-weight="700" fill="#475569" text-anchor="middle">low</text>
+  <rect x="382" y="160" width="90" height="18" rx="9" fill="#ffffff" stroke="#9ca3af" stroke-dasharray="3 2"/>
+  <text x="427" y="173" font-size="11" fill="#6b7280" text-anchor="middle">not reported</text>
+  <text x="480" y="173" font-size="11" fill="#6b7280">lead started at high; default medium</text>
+
+  <!-- TOKENS & COST compressed -->
+  <text x="36" y="208" font-size="12" font-weight="600" fill="#4b5563" letter-spacing="0.5">⌄ TOKENS &amp; COST</text>
+  <text x="36" y="230" font-size="12" fill="#6b7280">Model</text>
+  <text x="196" y="230" font-family="Consolas, monospace" font-size="13" fill="#111827">claude-opus-5-5, claude-haiku-4-5</text>
+  <rect x="36" y="240" width="728" height="34" fill="#f9fafb" stroke="#f3f4f6"/>
+  <text x="48" y="262" font-size="12" fill="#9ca3af">… Input / Output / Cache read / Cache write rows, unchanged …</text>
+  <g font-size="12">
+    <text x="36" y="296" fill="#6b7280">Main thread</text>
+    <text x="764" y="296" font-family="Consolas, monospace" fill="#111827" text-anchor="end">$4.76</text>
+    <text x="36" y="316" fill="#6b7280">Sub-agents</text>
+    <text x="764" y="316" font-family="Consolas, monospace" fill="#111827" text-anchor="end">$1.24</text>
+    <line x1="36" y1="324" x2="764" y2="324" stroke="#d1d5db"/>
+    <text x="36" y="342" font-weight="700" fill="#111827">Calculated total</text>
+    <text x="764" y="342" font-family="Consolas, monospace" font-weight="700" fill="#111827" text-anchor="end">$6.00</text>
+  </g>
+
+  <!-- NEW: BY EFFORT LEVEL -->
+  <rect x="28" y="360" width="744" height="246" rx="4" fill="#fffdf5" stroke="#fde68a"/>
+  <text x="36" y="382" font-size="12" font-weight="600" fill="#b45309" letter-spacing="0.5">⌄ BY EFFORT LEVEL</text>
+  <text x="182" y="382" font-size="11" fill="#9ca3af">new · calls, output tokens and cost per level, lead vs sub-agents</text>
+  <g font-size="12" font-weight="600" fill="#4b5563">
+    <text x="36" y="408">Stream</text>
+    <text x="150" y="408">Level</text>
+    <text x="330" y="408">Source</text>
+    <text x="530" y="408" text-anchor="end">Calls</text>
+    <text x="620" y="408" text-anchor="end">Output tok</text>
+    <text x="700" y="408" text-anchor="end">Cost</text>
+    <text x="764" y="408" text-anchor="end">Share</text>
+  </g>
+  <line x1="36" y1="416" x2="764" y2="416" stroke="#e5e7eb"/>
+  <g font-size="12">
+    <!-- row 1 -->
+    <text x="36" y="436" fill="#111827">Lead</text>
+    <rect x="150" y="424" width="62" height="18" rx="9" fill="#fffbeb" stroke="#fcd34d"/>
+    <text x="181" y="437" font-size="11" font-weight="700" fill="#b45309" text-anchor="middle">high ▲</text>
+    <text x="330" y="436" fill="#6b7280">session</text>
+    <g font-family="Consolas, monospace" fill="#111827">
+      <text x="530" y="436" text-anchor="end">42</text>
+      <text x="620" y="436" text-anchor="end">61,200</text>
+      <text x="700" y="436" text-anchor="end">$3.84</text>
+      <text x="764" y="436" text-anchor="end">64.0%</text>
+    </g>
+    <!-- row 2 -->
+    <text x="36" y="462" fill="#111827">Lead</text>
+    <rect x="150" y="450" width="62" height="18" rx="9" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="181" y="463" font-size="11" font-weight="700" fill="#1d4ed8" text-anchor="middle">medium</text>
+    <text x="330" y="462" fill="#6b7280">session after /clear</text>
+    <g font-family="Consolas, monospace" fill="#111827">
+      <text x="530" y="462" text-anchor="end">18</text>
+      <text x="620" y="462" text-anchor="end">12,400</text>
+      <text x="700" y="462" text-anchor="end">$0.92</text>
+      <text x="764" y="462" text-anchor="end">15.3%</text>
+    </g>
+    <!-- row 3 -->
+    <text x="36" y="488" fill="#111827">Sub-agents</text>
+    <rect x="150" y="476" width="62" height="18" rx="9" fill="#fffbeb" stroke="#fcd34d"/>
+    <text x="181" y="489" font-size="11" font-weight="700" fill="#b45309" text-anchor="middle">high ▲</text>
+    <text x="330" y="488" fill="#6b7280">inherited from session (1)</text>
+    <g font-family="Consolas, monospace" fill="#111827">
+      <text x="530" y="488" text-anchor="end">12</text>
+      <text x="620" y="488" text-anchor="end">14,800</text>
+      <text x="700" y="488" text-anchor="end">$0.71</text>
+      <text x="764" y="488" text-anchor="end">11.8%</text>
+    </g>
+    <!-- row 4 -->
+    <text x="36" y="514" fill="#111827">Sub-agents</text>
+    <rect x="150" y="502" width="44" height="18" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="172" y="515" font-size="11" font-weight="700" fill="#475569" text-anchor="middle">low</text>
+    <text x="330" y="514" fill="#6d28d9">set by parent Agent(effort) (1)</text>
+    <g font-family="Consolas, monospace" fill="#111827">
+      <text x="530" y="514" text-anchor="end">30</text>
+      <text x="620" y="514" text-anchor="end">9,100</text>
+      <text x="700" y="514" text-anchor="end">$0.41</text>
+      <text x="764" y="514" text-anchor="end">6.8%</text>
+    </g>
+    <!-- row 5 -->
+    <text x="36" y="540" fill="#111827">Sub-agents</text>
+    <rect x="150" y="528" width="90" height="18" rx="9" fill="#ffffff" stroke="#9ca3af" stroke-dasharray="3 2"/>
+    <text x="195" y="541" font-size="11" fill="#6b7280" text-anchor="middle">not reported</text>
+    <text x="330" y="540" fill="#6b7280">calls without the field</text>
+    <g font-family="Consolas, monospace" fill="#111827">
+      <text x="530" y="540" text-anchor="end">3</text>
+      <text x="620" y="540" text-anchor="end">1,100</text>
+      <text x="700" y="540" text-anchor="end">$0.12</text>
+      <text x="764" y="540" text-anchor="end">2.0%</text>
+    </g>
+    <line x1="36" y1="552" x2="764" y2="552" stroke="#d1d5db"/>
+    <text x="36" y="572" font-weight="700" fill="#111827">Total</text>
+    <text x="150" y="572" fill="#15803d">= Calculated total ✓</text>
+    <g font-family="Consolas, monospace" font-weight="700" fill="#111827">
+      <text x="530" y="572" text-anchor="end">105</text>
+      <text x="620" y="572" text-anchor="end">98,600</text>
+      <text x="700" y="572" text-anchor="end">$6.00</text>
+      <text x="764" y="572" text-anchor="end">100%</text>
+    </g>
+    <text x="36" y="596" font-size="11" fill="#6b7280">Toggle: <tspan fill="#111827" font-weight="700">[ by stream ]</tspan>  [ by level only ] — "by level only" merges Lead/Sub-agents rows per level.</text>
+  </g>
+
+  <!-- NEW: BY MODEL × EFFORT -->
+  <rect x="28" y="620" width="744" height="200" rx="4" fill="#fffdf5" stroke="#fde68a"/>
+  <text x="36" y="642" font-size="12" font-weight="600" fill="#b45309" letter-spacing="0.5">⌄ BY MODEL × EFFORT</text>
+  <text x="196" y="642" font-size="11" fill="#9ca3af">new · each model split by level; model subtotals = today's per-model figures</text>
+  <g font-size="12" font-weight="600" fill="#4b5563">
+    <text x="36" y="666">Model / level</text>
+    <text x="530" y="666" text-anchor="end">Calls</text>
+    <text x="620" y="666" text-anchor="end">Output tok</text>
+    <text x="700" y="666" text-anchor="end">Cost</text>
+    <text x="764" y="666" text-anchor="end">Share</text>
+  </g>
+  <line x1="36" y1="674" x2="764" y2="674" stroke="#e5e7eb"/>
+  <g font-size="12">
+    <text x="36" y="694" font-family="Consolas, monospace" font-weight="700" fill="#111827">claude-opus-5-5</text>
+    <text x="170" y="694" font-size="11" fill="#6b7280">default medium</text>
+    <g font-family="Consolas, monospace" font-weight="700" fill="#111827">
+      <text x="530" y="694" text-anchor="end">75</text>
+      <text x="620" y="694" text-anchor="end">89,500</text>
+      <text x="700" y="694" text-anchor="end">$5.59</text>
+      <text x="764" y="694" text-anchor="end">93.2%</text>
+    </g>
+    <rect x="56" y="704" width="62" height="18" rx="9" fill="#fffbeb" stroke="#fcd34d"/>
+    <text x="87" y="717" font-size="11" font-weight="700" fill="#b45309" text-anchor="middle">high ▲</text>
+    <g font-family="Consolas, monospace" fill="#374151">
+      <text x="530" y="717" text-anchor="end">54</text>
+      <text x="620" y="717" text-anchor="end">76,000</text>
+      <text x="700" y="717" text-anchor="end">$4.55</text>
+      <text x="764" y="717" text-anchor="end">75.8%</text>
+    </g>
+    <rect x="56" y="728" width="62" height="18" rx="9" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="87" y="741" font-size="11" font-weight="700" fill="#1d4ed8" text-anchor="middle">medium</text>
+    <g font-family="Consolas, monospace" fill="#374151">
+      <text x="530" y="741" text-anchor="end">18</text>
+      <text x="620" y="741" text-anchor="end">12,400</text>
+      <text x="700" y="741" text-anchor="end">$0.92</text>
+      <text x="764" y="741" text-anchor="end">15.3%</text>
+    </g>
+    <rect x="56" y="752" width="90" height="18" rx="9" fill="#ffffff" stroke="#9ca3af" stroke-dasharray="3 2"/>
+    <text x="101" y="765" font-size="11" fill="#6b7280" text-anchor="middle">not reported</text>
+    <g font-family="Consolas, monospace" fill="#374151">
+      <text x="530" y="765" text-anchor="end">3</text>
+      <text x="620" y="765" text-anchor="end">1,100</text>
+      <text x="700" y="765" text-anchor="end">$0.12</text>
+      <text x="764" y="765" text-anchor="end">2.0%</text>
+    </g>
+    <text x="36" y="792" font-family="Consolas, monospace" font-weight="700" fill="#111827">claude-haiku-4-5</text>
+    <text x="176" y="792" font-size="11" fill="#6b7280">default unknown for this model</text>
+    <rect x="390" y="780" width="44" height="18" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="412" y="793" font-size="11" font-weight="700" fill="#475569" text-anchor="middle">low</text>
+    <g font-family="Consolas, monospace" font-weight="700" fill="#111827">
+      <text x="530" y="792" text-anchor="end">30</text>
+      <text x="620" y="792" text-anchor="end">9,100</text>
+      <text x="700" y="792" text-anchor="end">$0.41</text>
+      <text x="764" y="792" text-anchor="end">6.8%</text>
+    </g>
+    <text x="36" y="812" font-size="11" fill="#6b7280">A model with one level collapses to one line with the chip inline.</text>
+  </g>
+
+  <!-- ADVISOR HINT -->
+  <rect x="28" y="834" width="744" height="88" rx="6" fill="#fffbeb" stroke="#fcd34d"/>
+  <text x="44" y="856" font-size="13" font-weight="700" fill="#92400e">⚑ This session ran above its model default</text>
+  <text x="44" y="876" font-size="12" fill="#78350f">77% of this session's output tokens (76,000 of 98,600) and $4.55 of $6.00 were at <tspan font-weight="700">high</tspan>; default for Opus 5.5 is medium.</text>
+  <text x="44" y="894" font-size="12" fill="#78350f">Fix: <tspan font-family="Consolas, monospace">/effort medium</tspan> in the session, <tspan font-family="Consolas, monospace">effortLevel</tspan> in settings.json, or <tspan font-family="Consolas, monospace">Agent(effort: "medium")</tspan> for sub-agents.</text>
+  <text x="44" y="912" font-size="11" fill="#a16207">Measured numbers only. Claude Code does not record why the session started at this level.</text>
+
+  <!-- RIGHT: notes -->
+  <rect x="800" y="66" width="300" height="420" rx="6" fill="#f9fafb" stroke="#e5e7eb"/>
+  <text x="816" y="90" font-size="13" font-weight="700" fill="#111827">Notes</text>
+  <g font-size="12" fill="#374151">
+    <text x="816" y="114">• Both new blocks sit inside the Info</text>
+    <text x="826" y="130">tab, right after TOKENS &amp; COST,</text>
+    <text x="826" y="146">same collapsible style (⌄ HEADER).</text>
+    <text x="816" y="170">• Sum check: every level table ends</text>
+    <text x="826" y="186">with a Total equal to "Calculated</text>
+    <text x="826" y="202">total" — green ✓ when it matches.</text>
+    <text x="816" y="226">• ▲ only where the model has a known</text>
+    <text x="826" y="242">default and the level is above it.</text>
+    <text x="816" y="266">• Source column per FR-4: session /</text>
+    <text x="826" y="282">set by parent Agent(effort) /</text>
+    <text x="826" y="298">inherited from session / unknown</text>
+    <text x="826" y="314">spawner; count of sub-agents in ( ).</text>
+    <text x="816" y="338">• Session without any level field:</text>
+    <text x="826" y="354">one "not reported" row = whole cost.</text>
+    <text x="816" y="378">• Hint (FR-7): computed on the server</text>
+    <text x="826" y="394">from the per-level split; Log Hub UI</text>
+    <text x="826" y="410">only, nothing goes into the Claude</text>
+    <text x="826" y="426">Code session. Shown when above default.</text>
+    <text x="816" y="450">• No estimate "at default" is shown</text>
+    <text x="826" y="466">— measured numbers only.</text>
+  </g>
+
+  <text x="20" y="950" font-size="11" fill="#9ca3af">Light theme. Synthetic values. Layout follows the current Info tab (label column + mono values, right-aligned $ columns, light rule before totals). Amber tint marks the new blocks in this wireframe only.</text>
+</svg>

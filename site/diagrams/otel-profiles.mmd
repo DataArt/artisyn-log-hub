@@ -1,0 +1,18 @@
+flowchart LR
+  subgraph home1["Home folder A · ~/.artisyn/otel/port.json = 41234"]
+    direction TB
+    pa["CLAUDE_CONFIG_DIR=~/.claude-a<br/>settings.json → 127.0.0.1:41234"]
+    pb["CLAUDE_CONFIG_DIR=~/.claude-b<br/>settings.json → 127.0.0.1:41234"]
+    pd["no variable · ~/.claude<br/>settings.json → 127.0.0.1:41234"]
+    r1["Shared receiver :41234<br/>serves every profile of this HOME"]
+    pa -.->|OTLP| r1
+    pb -.->|OTLP| r1
+    pd -.->|OTLP| r1
+  end
+  subgraph home2["Home folder B · its own ~/.artisyn/otel/ · port 52817"]
+    direction TB
+    pw["~/.claude of this HOME<br/>settings.json → 127.0.0.1:52817"]
+    r2["Its own receiver :52817"]
+    pw -.->|OTLP| r2
+  end
+  r1 -.-|"run side by side · each refuses the other home's hooks"| r2

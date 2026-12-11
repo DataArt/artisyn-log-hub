@@ -1,9 +1,10 @@
 import { inArray, sql } from 'drizzle-orm';
 import type { DrizzleDb } from '../../database/database.module';
-import { sessionCosts } from '../../database/schema/index';
+import { sessionCosts, sessionEffortCosts } from '../../database/schema/index';
 import type { PricingTier } from '../../model-pricing/model-pricing.types';
 import {
   computeSessionCostBreakdown,
+  computeSessionCostSplit,
   pricingAsOfSql,
   sessionPriceDateSql,
   type SessionCallTokens,
@@ -64,8 +65,12 @@ function idsArraySql(ids: number[]) {
  * Recomputes and upserts the `session_costs` rows of the given `sessions.id`s
  * (`stale = false`). Bulk-loads `session_stats`, `session_call_tokens`, each session's top
  * ancestor price date (DD6) and the `model_pricing` row in force at that date, prices
- * every session with {@link computeSessionCostBreakdown}, and writes the result.
+ * every session with {@link computeSessionCostBreakdown}, and writes the result. In the same
+ * pass it deletes and re-inserts the session's `session_effort_costs` rows (per-(model, effort)
+ * split by {@link computeSessionCostSplit}; their costs sum to `session_costs.cost`, all NULL
+ * when unpriced), so the sweeper refreshes them with no extra invalidation.
  *
+ * - Orphans (no `session_stats` row) lose their `session_effort_costs` rows too.
  * - A session without a `session_stats` row has nothing to price: any row it has is
  *   deleted (a missing row reads as unpriced), which also keeps a stale orphan from being
  *   claimed by the sweeper forever.
@@ -122,39 +127,59 @@ export async function recomputeSessionCosts(
       .delete(sessionCosts)
       .where(inArray(sessionCosts.sessionId, orphans));
   }
+  // Child rows of every given session (orphans included) are rewritten from scratch below.
+  await db
+    .delete(sessionEffortCosts)
+    .where(inArray(sessionEffortCosts.sessionId, unique));
   if (rows.length === 0) return;
 
   const now = new Date();
+  const effortValues: (typeof sessionEffortCosts.$inferInsert)[] = [];
   const values = rows.map((r) => {
-    const breakdown =
+    const tokens = {
+      inputTokens: r.input_tokens,
+      outputTokens: r.output_tokens,
+      cacheReadTokens: r.cache_read_tokens,
+      cacheWrite5mTokens: r.cache_write_5m_tokens,
+      cacheWrite1hTokens: r.cache_write_1h_tokens,
+      webSearchRequests: r.web_search_requests,
+      inputTokensFast: r.input_tokens_fast,
+      outputTokensFast: r.output_tokens_fast,
+      calls: r.calls,
+    };
+    const pricing =
       r.p_model_id === null
         ? null
-        : computeSessionCostBreakdown(
-            {
-              inputTokens: r.input_tokens,
-              outputTokens: r.output_tokens,
-              cacheReadTokens: r.cache_read_tokens,
-              cacheWrite5mTokens: r.cache_write_5m_tokens,
-              cacheWrite1hTokens: r.cache_write_1h_tokens,
-              webSearchRequests: r.web_search_requests,
-              inputTokensFast: r.input_tokens_fast,
-              outputTokensFast: r.output_tokens_fast,
-              calls: r.calls,
-            },
-            {
-              priceIn: r.price_in,
-              priceOut: r.price_out,
-              priceCacheR: r.price_cache_r,
-              priceCacheW5m: r.price_cache_w_5m,
-              priceCacheW1h: r.price_cache_w_1h,
-              priceWebSearch: r.price_web_search,
-              tiers: r.tiers,
-            },
-          );
+        : {
+            priceIn: r.price_in,
+            priceOut: r.price_out,
+            priceCacheR: r.price_cache_r,
+            priceCacheW5m: r.price_cache_w_5m,
+            priceCacheW1h: r.price_cache_w_1h,
+            priceWebSearch: r.price_web_search,
+            tiers: r.tiers,
+          };
+    const breakdown = computeSessionCostBreakdown(tokens, pricing);
     // Same normalisation as pricingAsOfSql: strip a -YYYYMMDD snapshot suffix.
     const modelId = (r.model ?? '').replace(/-[0-9]{8}$/, '') || null;
+    const sessionId = Number(r.session_id);
+    // Per-level split (migration 0111): sums to `breakdown.cost`, all NULL when unpriced.
+    for (const s of computeSessionCostSplit(tokens, pricing)) {
+      effortValues.push({
+        sessionId,
+        modelId: modelId ?? '',
+        effort: s.effort,
+        calls: s.calls,
+        inputTokens: Math.round(s.inputTokens),
+        outputTokens: Math.round(s.outputTokens),
+        cacheReadTokens: Math.round(s.cacheReadTokens),
+        cacheWriteTokens: Math.round(s.cacheWriteTokens),
+        cost: s.cost,
+        computedAt: now,
+      });
+    }
     return {
-      sessionId: Number(r.session_id),
+      sessionId,
       modelId,
       priceDate: r.price_date,
       pricingEffectiveFrom: breakdown ? r.effective_from : null,
@@ -199,6 +224,12 @@ export async function recomputeSessionCosts(
           computedAt: sql`excluded.computed_at`,
         },
       });
+  }
+
+  for (let i = 0; i < effortValues.length; i += UPSERT_BATCH) {
+    await db
+      .insert(sessionEffortCosts)
+      .values(effortValues.slice(i, i + UPSERT_BATCH));
   }
 
   // DD7 tree trigger: a new row or a moved price date re-prices the whole subtree.

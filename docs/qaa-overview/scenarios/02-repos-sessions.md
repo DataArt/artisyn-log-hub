@@ -344,7 +344,8 @@ Count by priority: P0 = REPO-01, 03, 05, 07, 09, 11, 12, SESS-06, 07, 08, 09, 10
   4. UI (FR-12): `member` opens `#/teams/<T>/repos/<R>?mtab=settings&stab=file-categories` → the first category is `team_docs`; in the personal `#/repos/<R>` it is `member_src`.
   5. FR-9: after `PUT settings/team?teamId` with `null`, the team timeline has the default categories (`docs`), not `team_docs`; the personal one did not change.
   6. "Recompute all sessions": the team statistics rows are deleted through `db` (simulating old data), `POST recompute-all-sessions?teamId` by owner (201) → the rows are back for both sessions.
-- **Check:** the categories of the team timeline by the team config for other people's sessions, the threshold and the cause scope, the untouched personal view, the UI calls with `teamId`, the recompute.
+  15. Delete repository (Settings › Maintenance): the team view has no «Delete repository» button; in the personal view `member` deletes their row (typed «confirm») → lands on `#/main`, the URL is gone from `member`'s list with all of `member`'s sessions; `owner`'s repository, sessions and the team link stay. `owner` — the URL's last user — `DELETE /api/v1/repositories/<R>` → `{ removed: 'repository' }`: no `repositories` / `team_repositories` row of the URL and no owner session left.
+- **Check:** the categories of the team timeline by the team config for other people's sessions, the threshold and the cause scope, the untouched personal view, the UI calls with `teamId`, the recompute, the per-user vs whole-repository delete.
 - **Replaces:** nothing (new functionality).
 - **What we lose:** nothing.
 

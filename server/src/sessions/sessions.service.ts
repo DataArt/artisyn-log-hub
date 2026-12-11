@@ -23,6 +23,7 @@ import {
   sessionCauseStats,
   sessionChangedPaths,
   sessionCosts,
+  sessionEffortCosts,
   sessionFileStats,
   sessionHarnessUsage,
   sessionOkfAccess,
@@ -271,7 +272,7 @@ export class SessionsService {
   }
 
   /**
-   * Deletes all child data (session_stats, session_call_tokens, session_costs,
+   * Deletes all child data (session_stats, session_call_tokens, session_costs, session_effort_costs,
    * user_favorite_sessions, session_file_stats, session_okf_access, session_tool_usage,
    * session_tags, secret_scan_state, secret_findings, logs and the DD-28 survivor tables) for the given session ids. Every
    * `sessions`-keyed table would cascade on a hard delete of the `sessions` row, but a soft
@@ -337,10 +338,13 @@ export class SessionsService {
     // a. Delete session_stats
     await tx.delete(sessionStats).where(inArray(sessionStats.sessionId, ids));
 
-    // a2. Delete the per-call token rows and the stored session costs
+    // a2. Delete the per-call token rows, the stored session costs and their per-level split
     await tx
       .delete(sessionCallTokens)
       .where(inArray(sessionCallTokens.sessionId, ids));
+    await tx
+      .delete(sessionEffortCosts)
+      .where(inArray(sessionEffortCosts.sessionId, ids));
     await tx.delete(sessionCosts).where(inArray(sessionCosts.sessionId, ids));
 
     // b. Delete user_favorite_sessions

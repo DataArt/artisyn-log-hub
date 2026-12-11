@@ -4,7 +4,7 @@ title: "Authorization and Authentication"
 description: "The six configurable auth modes (incl. strict-managed admin-provisioned accounts and cognito-oauth AWS Cognito OIDC sign-in), their env vars, per-mode route gating, the auth security hardening (TRUST_PROXY, brute-force login delay, self-service password change and account deletion), how Mode 1's localhost gate works inside a container, the per-team access modes and the four team roles (owner, manager as co-owner, ADLC trainer as session reader, member) that decide whose sessions and prompts a caller may read and who manages the team, and the 2026-12-04 public-deploy hardening: Cognito provider policy and subject binding, session cookie name, user disable / admin rename rules, API-key format 2 and failed-key throttle, logged security events, team reads limited to current members' repository rows and 404-for-not-yours."
 tags:
   - auth
-generated: { by: "claude-code", at: "2026-12-09T12:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-11T13:30:00+04:00" }
 ---
 
 # Authorization and Authentication
@@ -455,6 +455,14 @@ cookie to survive: identity is re-derived from `users` on every `GET me` rather 
 other mode, for non-local requests, and for already-authenticated requests, so it does not widen Mode 1's existing
 security model beyond that one address.
 
+The client leans on it: a 401 from any `apiFetch` call runs the handler `main.tsx` installs with
+`setUnauthorizedHandler`, which re-asks `GET me` before falling back to the login form, so an
+expired Mode 1 session re-identifies silently. The exception is a user who left on purpose:
+`logout()` (also behind Mode 1's «Edit email») and `deleteMyAccount()` set `signedOutByUser` in
+`client/src/viewer/api.ts`, and while it is set a 401 only clears the user — otherwise a request
+still in flight at logout would 401 and the re-ask would log the browser in as user #1. The next
+successful `login` / `identify` / `confirmEmail` / `resetPassword` clears it (a full reload resets it too).
+
 ## Mode 1 inside a container
 
 Mode 1's only security control is the TCP peer address check in
@@ -704,7 +712,8 @@ can read. No access check special-cases `user.role === 'admin'`:
 - `assertRepoOwnerOrTeamOwner()` (export/import; admits the repo owner or an owner or manager of a
   team linking the repo), the session-logs route, `sessions/export-scope` and
   `recompute-all-sessions` have no admin clause; `DELETE /api/v1/sessions/:sessionId` is
-  session-owner-only.
+  session-owner-only, and `DELETE /api/v1/repositories/:repoId` (remove the repository from
+  one's own list) is repository-row-owner-only.
 - `GET /api/v1/teams` returns only the caller's own teams, admins included; `getMembers()` returns
   `disclosureAcknowledgedAt` to the team owner and managers only; invitations are owner, manager (or
   `canInvite` member) only.

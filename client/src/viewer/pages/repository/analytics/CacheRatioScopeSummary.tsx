@@ -8,6 +8,7 @@
 import { formatCacheReadRatio } from '@/lib/format';
 import { CACHE_RATIO_SCOPE_COLORS } from '@/lib/cache-ratio-ui';
 import { isFanOutGroupBy } from '@/lib/session-tags';
+import type { AnalyticsGroupBy } from './analytics-group-scale';
 import type { TimelineSession } from '../../../../models/repositories';
 import {
   aggregateCacheRatio,
@@ -90,7 +91,7 @@ export function CacheRatioScopeSummary({
    * but the displayed session count can double-count, so we add a
    * caveat rather than recomputing anything.
    */
-  groupBy?: 'none' | 'branch' | 'user' | `attr:${string}` | `tag:${string}`;
+  groupBy?: AnalyticsGroupBy;
 }) {
   const pair = aggregateCacheRatio(sessions);
   const fanOutCaveat = isFanOutGroupBy(groupBy)

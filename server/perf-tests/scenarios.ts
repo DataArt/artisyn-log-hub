@@ -156,6 +156,16 @@ function repoReadScenarios(
       `${r}/analytics/timeline?${dates}`,
     ],
     [
+      'repos:analytics-timeline-effort-filter',
+      'GET /api/v1/repositories/:repoId/analytics/timeline — 90-day range, effort=none filter (read-time dominant level)',
+      `${r}/analytics/timeline?${dates}&effort=none`,
+    ],
+    [
+      'repos:analytics-timeline-group-effort',
+      'GET /api/v1/repositories/:repoId/analytics/timeline — 90-day range, groupBy=effort (per-level split)',
+      `${r}/analytics/timeline?${dates}&groupBy=effort`,
+    ],
+    [
       'repos:analytics-work-time',
       'GET /api/v1/repositories/:repoId/analytics/work-time — 90-day range',
       `${r}/analytics/work-time?${dates}`,

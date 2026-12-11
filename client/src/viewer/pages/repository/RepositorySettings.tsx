@@ -13,6 +13,7 @@ import {
   type CategoryRow,
 } from './FileCategoriesEditor';
 import { MaintenanceSection } from './MaintenanceSection';
+import { DeleteRepositorySection } from './DeleteRepositorySection';
 import { MonitoredToolsSettings } from './tools/MonitoredToolsSettings';
 import { ImportExportSection } from './export-import/ImportExportSection';
 import { BudgetsSection } from '../budgets/BudgetsSection';
@@ -428,6 +429,12 @@ export function RepositorySettings({
               teamId={teamId}
               readOnly={readOnly}
             />
+            {/* Personal view only: a team view shows a teammate's row, never the caller's own. */}
+            {!isTeamView && (
+              <div className="mt-8 border-t border-border pt-8">
+                <DeleteRepositorySection repoId={repoId} />
+              </div>
+            )}
           </div>
         </PageTabsContent>
 

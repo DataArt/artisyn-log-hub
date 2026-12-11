@@ -226,3 +226,151 @@ export function computeCostBreakdown(
     tierDelta: tokenTotal - baseTokenTotal,
   };
 }
+
+/** Tokens to split: {@link CostTokens} plus the group of each call and its web-search count. */
+export interface CostSplitTokens extends CostTokens {
+  /** Group key of each call in `calls` (e.g. its effort level); `null` = not reported. */
+  callGroups?: readonly (string | null)[] | null;
+  /** Web-search requests of each call in `calls`. */
+  callWebSearch?: readonly number[] | null;
+}
+
+/** One group of {@link computeCostSplit}: its calls, tokens and cost in USD. */
+export interface CostSplitGroup {
+  calls: number;
+  input: number;
+  output: number;
+  cacheRead: number;
+  /** `cacheWrite5m + cacheWrite1h`. */
+  cacheWrite: number;
+  cost: number;
+}
+
+/** Result of {@link computeCostSplit}. */
+export interface CostSplit {
+  /** Exactly `computeCostBreakdown(tokens, rates).total`. */
+  total: number;
+  /** Per group key, in first-seen call order; the `null` group holds what calls do not cover. */
+  groups: Map<string | null, CostSplitGroup>;
+}
+
+const TOKEN_KEYS = [
+  'input',
+  'output',
+  'cacheRead',
+  'cacheWrite5m',
+  'cacheWrite1h',
+  'inputFast',
+  'outputFast',
+] as const;
+
+function emptyGroup(): CostSplitGroup {
+  return { calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+}
+
+/**
+ * Splits a session's cost into groups of calls (`docs/knowledgebase/algorithms/effort-level.md`,
+ * "Per-level cost split"). The total is {@link computeCostBreakdown}'s; each call in
+ * `tokens.calls` costs what the per-call path prices it at (its tier rates when the model has
+ * tiers, else the base rates; fast surcharge included) plus its own web-search requests from
+ * `callWebSearch`, and that cost goes to the call's group in `callGroups`.
+ *
+ * Whatever the calls do not cover goes to the `null` group as `total − Σ per-call costs`, so
+ * the groups always sum to the total: no `calls`, no `callGroups` (or a length that does not
+ * match `calls`) → one `null` group with everything; web search without `callWebSearch`, or
+ * aggregates larger than the call sums → the difference. When the calls cover the aggregates
+ * exactly, the floating-point residue of the two summation orders goes to the costliest group
+ * instead, so no near-zero `null` group appears.
+ */
+export function computeCostSplit(
+  tokens: CostSplitTokens,
+  rates: CostRates,
+): CostSplit {
+  const total = computeCostBreakdown(tokens, rates).total;
+  const groups = new Map<string | null, CostSplitGroup>();
+  const calls = tokens.calls;
+  const keys = tokens.callGroups;
+
+  if (calls == null || keys == null || keys.length !== calls.length) {
+    groups.set(null, {
+      calls: calls?.length ?? 0,
+      input: tokens.input,
+      output: tokens.output,
+      cacheRead: tokens.cacheRead,
+      cacheWrite: tokens.cacheWrite5m + tokens.cacheWrite1h,
+      cost: total,
+    });
+    return { total, groups };
+  }
+
+  const tiered = rates.tiers != null && rates.tiers.length > 0;
+  const base = ratesOf(rates);
+  const webSearch =
+    tokens.callWebSearch != null && tokens.callWebSearch.length === calls.length
+      ? tokens.callWebSearch
+      : null;
+  const callSums: CallTokens = {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite5m: 0,
+    cacheWrite1h: 0,
+    inputFast: 0,
+    outputFast: 0,
+  };
+  let assigned = 0;
+  let webSearchAssigned = 0;
+
+  calls.forEach((c, i) => {
+    const r = tiered ? pickCallRates(promptTokens(c), rates) : base;
+    const ws = webSearch?.[i] ?? 0;
+    const cost = tokenTermsTotal(tokenTerms(c, r)) + ws * rates.priceWebSearch;
+    const key = keys[i] ?? null;
+    let g = groups.get(key);
+    if (g === undefined) {
+      g = emptyGroup();
+      groups.set(key, g);
+    }
+    g.calls += 1;
+    g.input += c.input;
+    g.output += c.output;
+    g.cacheRead += c.cacheRead;
+    g.cacheWrite += c.cacheWrite5m + c.cacheWrite1h;
+    g.cost += cost;
+    assigned += cost;
+    webSearchAssigned += ws;
+    for (const k of TOKEN_KEYS) callSums[k] += c[k];
+  });
+
+  const remainder = total - assigned;
+  const covered =
+    TOKEN_KEYS.every((k) => callSums[k] === tokens[k]) &&
+    webSearchAssigned === tokens.webSearchRequests;
+
+  if (covered && groups.size > 0) {
+    let costliest: CostSplitGroup | null = null;
+    for (const g of groups.values()) {
+      if (costliest === null || g.cost > costliest.cost) costliest = g;
+    }
+    if (costliest !== null) costliest.cost += remainder;
+    return { total, groups };
+  }
+
+  let rest = groups.get(null);
+  if (rest === undefined) {
+    rest = emptyGroup();
+    groups.set(null, rest);
+  }
+  rest.input += Math.max(0, tokens.input - callSums.input);
+  rest.output += Math.max(0, tokens.output - callSums.output);
+  rest.cacheRead += Math.max(0, tokens.cacheRead - callSums.cacheRead);
+  rest.cacheWrite += Math.max(
+    0,
+    tokens.cacheWrite5m +
+      tokens.cacheWrite1h -
+      callSums.cacheWrite5m -
+      callSums.cacheWrite1h,
+  );
+  rest.cost += remainder;
+  return { total, groups };
+}

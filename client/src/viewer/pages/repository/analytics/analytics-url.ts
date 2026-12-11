@@ -5,6 +5,9 @@ import {
   tagFiltersToParams,
 } from '../../../lib/session-tags';
 
+/** URL param of the analytics effort-level filter (repeatable; empty value = not reported). */
+export const EFFORT_FILTER_PARAM = 'aeff';
+
 // Builds Partial<AnalyticsState> from the current URL search params.
 export function analyticsFromParams(
   p: URLSearchParams,
@@ -19,7 +22,7 @@ export function analyticsFromParams(
   const ag = p.get('ag');
   // `attr:<key>` round-trips the same way report-url.ts's `groupBy`
   // parsing does — an empty key after the prefix falls back like any other value.
-  if (ag === 'branch' || ag === 'user') out.groupBy = ag;
+  if (ag === 'branch' || ag === 'user' || ag === 'effort') out.groupBy = ag;
   else if (ag != null && ag.startsWith('attr:') && ag.length > 5)
     out.groupBy = ag as `attr:${string}`;
   // `tag:<key>` (otel-session-tags) round-trips the same way.
@@ -28,6 +31,10 @@ export function analyticsFromParams(
   // Repeatable `tag=<key>` / `tag=<key>:<value>` — shared with the session list and Reports.
   const tags = parseTagParams(p.getAll(TAG_PARAM));
   if (tags.length > 0) out.tags = tags;
+  // Repeatable `aeff=<level>` (2026-12-11 effort-level-per-call); an empty value = not reported.
+  const efforts = p.getAll(EFFORT_FILTER_PARAM);
+  if (efforts.length > 0)
+    out.efforts = efforts.map((e) => (e === '' ? null : e));
   const abs = p.get('abs');
   if (abs) out.branches = abs.split(',').map(decodeURIComponent);
   const aus = p.get('aus');
@@ -85,6 +92,8 @@ export function applyAnalyticsToParams(
   else p.delete('aus');
   p.delete(TAG_PARAM);
   for (const t of tagFiltersToParams(state.tags)) p.append(TAG_PARAM, t);
+  p.delete(EFFORT_FILTER_PARAM);
+  for (const e of state.efforts) p.append(EFFORT_FILTER_PARAM, e ?? '');
   if (state.view && state.view !== 'work-time') p.set('av', state.view);
   else p.delete('av');
   if (state.layout === 'horizontal') p.set('al', 'horizontal');

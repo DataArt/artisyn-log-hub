@@ -2,7 +2,11 @@ import { shellOfTool } from '@loghub/bash-view';
 import { readBinaryInfo } from '@loghub/binary-stub';
 import type { FileCategory, ServiceTierTokens } from '../database/schema/index';
 import type { RawChangedPath } from './change-surface/change-surface.types';
-import type { SessionCallTokens } from './cost.sql';
+import type {
+  CallEffortRun,
+  SessionCallTokenCounts,
+  SessionCallTokens,
+} from './cost.sql';
 import {
   stripRepoRootPreservingCase,
   usableRepoRoots,
@@ -267,6 +271,36 @@ export interface RequestCallFacts {
   webSearchRequests: number | null;
 }
 
+/**
+ * The effort level an assistant transcript line records: the top-level `effort` field, else
+ * `perTurnEffort` (both undocumented; equal on every line seen so far). `null` when neither is a
+ * non-empty string. Unknown values are kept as-is.
+ */
+function lineEffort(rec: AnyRecord): string | null {
+  const effort = asString(rec['effort']);
+  if (effort !== null && effort !== '') return effort;
+  const perTurn = asString(rec['perTurnEffort']);
+  return perTurn !== null && perTurn !== '' ? perTurn : null;
+}
+
+/**
+ * Run-length encodes per-call effort levels in call order (`session_call_tokens.calls.effort`):
+ * consecutive equal levels collapse into one `[level, count]` run. `null` when no call carried
+ * a level, so a transcript without the fields stores no `effort` key.
+ */
+export function runLengthEffort(
+  levels: readonly (string | null)[],
+): CallEffortRun[] | null {
+  if (!levels.some((l) => l !== null)) return null;
+  const runs: CallEffortRun[] = [];
+  for (const level of levels) {
+    const last = runs[runs.length - 1];
+    if (last !== undefined && last[0] === level) last[1] += 1;
+    else runs.push([level, 1]);
+  }
+  return runs;
+}
+
 /** Facts of one usage object, as stored per request id. */
 function usageCallFacts(
   usage: AnyRecord,
@@ -397,9 +431,12 @@ export interface ClaudeStats {
    * array is one deduplicated usage entry (`lastUsageByMessageId`, keyed by `message.id`
    * with a `uuid` fallback), in first-seen order. Filled in the same loop as the totals
    * above, so each array sums exactly to its aggregate. Used to price prompt-length tiers
-   * per call.
+   * per call. `webSearchRequests` is the call's own web-search count; `effort` (run-length,
+   * see {@link runLengthEffort}) is the call's `effort ?? perTurnEffort` from the same line as
+   * its usage, and is absent when no call carried a level.
    */
-  callTokens: Required<SessionCallTokens>;
+  callTokens: Required<SessionCallTokenCounts> &
+    Pick<SessionCallTokens, 'effort'>;
   /**
    * Session-list flags (`session_stats.main_model` / `has_workflow` / `has_main_assistant`,
    * migration 0080) — see `session-list-flags.ts`. `null` for sub-agent logs
@@ -1001,6 +1038,9 @@ export function extractClaudeStats(
   // Fall back to the line's own uuid when message.id is missing, so those lines
   // still count (nothing to dedupe them against). A Map keeps first-seen order.
   const lastUsageByMessageId = new Map<string, AnyRecord>();
+  // The effort level of the same line as each `lastUsageByMessageId` entry (same key, so the
+  // last line of the message wins for both): top-level `effort`, else `perTurnEffort`.
+  const lastEffortByMessageId = new Map<string, string | null>();
 
   // Every line's string `version` counts towards the session's Claude Code version.
   const versions: string[] = [];
@@ -1090,6 +1130,7 @@ export function extractClaudeStats(
             asString(rec['uuid']) ??
             `#line-${lastUsageByMessageId.size}`;
           lastUsageByMessageId.set(usageKey, usage);
+          lastEffortByMessageId.set(usageKey, lineEffort(rec));
         }
       }
 
@@ -1289,7 +1330,8 @@ export function extractClaudeStats(
 
   // Token totals, once per message from its last line (see lastUsageByMessageId).
   // The per-call arrays are filled from the very same values, so they sum to the totals.
-  const callTokens: Required<SessionCallTokens> = {
+  const callTokens: Required<SessionCallTokenCounts> &
+    Pick<SessionCallTokens, 'effort'> = {
     inputTokens: [],
     outputTokens: [],
     cacheReadTokens: [],
@@ -1297,8 +1339,11 @@ export function extractClaudeStats(
     cacheWrite1hTokens: [],
     inputTokensFast: [],
     outputTokensFast: [],
+    webSearchRequests: [],
   };
-  for (const usage of lastUsageByMessageId.values()) {
+  const callEfforts: (string | null)[] = [];
+  for (const [usageKey, usage] of lastUsageByMessageId) {
+    callEfforts.push(lastEffortByMessageId.get(usageKey) ?? null);
     inputTokens += asNumber(usage['input_tokens']);
     outputTokens += asNumber(usage['output_tokens']);
     cacheReadTokens += asNumber(usage['cache_read_input_tokens']);
@@ -1322,9 +1367,12 @@ export function extractClaudeStats(
 
     // Server-tool usage. Only web_search is billed (per request); web_fetch is not.
     const serverToolUse = asRecord(usage['server_tool_use']);
-    if (serverToolUse !== null) {
-      webSearchRequests += asNumber(serverToolUse['web_search_requests']);
-    }
+    const callWebSearch =
+      serverToolUse !== null
+        ? asNumber(serverToolUse['web_search_requests'])
+        : 0;
+    webSearchRequests += callWebSearch;
+    callTokens.webSearchRequests.push(callWebSearch);
 
     // Fast mode is a *subset* of the totals above, not an addition to them:
     // the grand totals already include these tokens and stay untouched here.
@@ -1345,6 +1393,8 @@ export function extractClaudeStats(
     bucket.cacheWrite1h += write1h;
     tokenByServiceTier[tier] = bucket;
   }
+  const effortRuns = runLengthEffort(callEfforts);
+  if (effortRuns !== null) callTokens.effort = effortRuns;
 
   const workTimeMs = computeWorkTime(promptMap, assistantTimestamps);
   const mcpCallsTotal = Object.values(mcpCallsByServer).reduce(
