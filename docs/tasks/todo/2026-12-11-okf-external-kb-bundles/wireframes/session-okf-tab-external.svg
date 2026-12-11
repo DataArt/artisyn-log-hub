@@ -44,13 +44,13 @@
   <text x="332" y="204" class="t b">⌄ Versions</text><text x="408" y="204" class="m">3 KB folders</text><text x="960" y="204" class="m s">current format: 0.3 ⓘ</text>
   <text x="332" y="232" class="t mono">docs/knowledgebase</text><text x="486" y="232" class="m s">41 files</text><text x="546" y="232" class="t mono">0.3</text>
   <text x="332" y="256" class="t mono">docs/product-kb</text><text x="486" y="256" class="m s">12 files</text><text x="546" y="256" class="t mono">0.3</text>
-  <rect x="328" y="266" width="162" height="20" rx="10" class="chip"/><text x="338" y="280" class="chipt">external · ../docs-hub/docs/kb</text>
-  <text x="500" y="280" class="m s">88 files</text><text x="560" y="280" class="t mono">0.3</text>
-  <rect x="322" y="260" width="276" height="32" rx="6" class="new"/>
+  <rect x="328" y="266" width="208" height="20" rx="10" class="chip"/><text x="338" y="280" class="chipt">external · D:/work/docs-hub/docs/kb</text>
+  <text x="546" y="280" class="m s">88 files</text><text x="606" y="280" class="t mono">0.3</text>
+  <rect x="322" y="260" width="322" height="32" rx="6" class="new"/>
   <!-- tooltip on chip -->
   <path d="M400 292 l6 8 l6 -8 z" class="tip"/>
   <rect x="330" y="298" width="390" height="30" rx="6" class="tip"/>
-  <text x="342" y="317" class="tipt">External OKF bundle — outside this repository (path relative to it)</text>
+  <text x="342" y="317" class="tipt">External OKF bundle — outside this repository (absolute root path)</text>
 
   <!-- Wrong format -->
   <rect x="316" y="356" width="788" height="96" rx="8" class="card"/>
@@ -63,10 +63,10 @@
   <text x="332" y="492" class="t b">Hot files</text>
   <text x="332" y="518" class="m s">File</text><text x="870" y="518" class="m s">Agents</text><text x="930" y="518" class="m s">Reads ⓘ</text><text x="990" y="518" class="m s">≈ Tokens ↓</text><text x="1066" y="518" class="m s">≈ $</text>
   <line x1="332" y1="526" x2="1088" y2="526" stroke="#e2e8f0"/>
-  <rect x="328" y="536" width="162" height="20" rx="10" class="chip"/><text x="338" y="550" class="chipt">external · ../docs-hub/docs/kb</text>
-  <text x="498" y="550" class="mono t">sub/article.md</text>
-  <rect x="328" y="560" width="162" height="20" rx="10" class="chip"/><text x="338" y="574" class="chipt">external · ../docs-hub/docs/kb</text>
-  <text x="498" y="574" class="mono t">sub/glossary.md</text>
+  <rect x="328" y="536" width="208" height="20" rx="10" class="chip"/><text x="338" y="550" class="chipt">external · D:/work/docs-hub/docs/kb</text>
+  <text x="544" y="550" class="mono t">sub/article.md</text>
+  <rect x="328" y="560" width="208" height="20" rx="10" class="chip"/><text x="338" y="574" class="chipt">external · D:/work/docs-hub/docs/kb</text>
+  <text x="544" y="574" class="mono t">sub/glossary.md</text>
   <text x="332" y="598" class="mono t">docs/knowledgebase/okf-usage.md</text>
   <text x="332" y="622" class="mono t">docs/knowledgebase/hook.md</text>
   <g class="mono t" text-anchor="end">
@@ -87,7 +87,7 @@
   <line x1="332" y1="766" x2="1088" y2="766" stroke="#e2e8f0"/>
   <text x="332" y="788" class="t">›</text><text x="346" y="788" class="mono t">docs/knowledgebase</text>
   <text x="332" y="812" class="t">›</text>
-  <rect x="344" y="798" width="162" height="20" rx="10" class="chip"/><text x="354" y="812" class="chipt">external · ../docs-hub/docs/kb</text>
+  <rect x="344" y="798" width="208" height="20" rx="10" class="chip"/><text x="354" y="812" class="chipt">external · D:/work/docs-hub/docs/kb</text>
   <g class="mono t" text-anchor="end">
     <text x="970" y="788">6 of 41</text><text x="1030" y="788">2</text><text x="1088" y="788">10K</text>
     <text x="970" y="812">3 of 88</text><text x="1030" y="812">2</text><text x="1088" y="812">11K</text>
@@ -98,7 +98,7 @@
   <text x="332" y="874" class="notet b">Wireframe notes — Session › OKF tab (narrow pane, blocks stacked) — FR-8, FR-10, FR-13</text>
   <text x="332" y="894" class="notet">• Same view as the repository tab: external bundles sit after the in-repo ones, marked with the "external · …" chip.</text>
   <text x="332" y="912" class="notet">• An external KB first opened in a later turn appears after that turn's upload; the in-repo part stays as first uploaded.</text>
-  <text x="332" y="930" class="notet">• Label = bundle root relative to the session repository root; the absolute path is never shown (personal or team view).</text>
+  <text x="332" y="930" class="notet">• Label = absolute path of the bundle root, "/" on every OS (FR-5); same label in personal and team views (team view lists only git-tracked bundles).</text>
   <text x="332" y="948" class="notet">• The summary chip counts the session's external KBs (and the "+N not tracked (limit)" warning when the cap was hit).</text>
   <text x="332" y="966" class="notet">• Dashed indigo outlines mark what is new. Paths and numbers are synthetic.</text>
 </svg>

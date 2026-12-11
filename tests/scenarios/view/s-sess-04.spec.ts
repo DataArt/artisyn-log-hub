@@ -339,7 +339,7 @@ test('@S-SESS-04 delegator three levels deep: nesting and the cost of the tree @
   // 2026-12-11 effort-level-per-call (FR-2, FR-4): GS-10 (standalone, its own repository) — lead
   // at high (Opus 5.5 default medium), A spawned with Agent(effort: "low"), W run by a workflow
   // script at medium. GS-02 has no effort fields.
-  await test.step('17. Agent Tree effort: main high with the dot, A low with ⇣, W medium, the workflow node no icon; A’s tooltip and detail modal name Effort and its source, W an unknown spawner; GS-02 nodes have no icon', async () => {
+  const g10 = await test.step('17. Agent Tree effort: main high with the dot, A low with ⇣, W medium, the workflow node no icon; A’s tooltip and detail modal name Effort and its source, W an unknown spawner; GS-02 nodes have no icon', async () => {
     await openSession(page, owner, repo.repoId, sid, { tab: 'agent-tree' });
     await expect(page.locator('g[data-testid="agent-tree-node"]').first()).toBeVisible();
     await expect(page.getByTestId('agent-tree-node-effort'), 'GS-02: not reported, no icon').toHaveCount(0);
@@ -381,6 +381,30 @@ test('@S-SESS-04 delegator three levels deep: nesting and the cost of the tree @
     await w.click();
     await expect(modal).toContainText('medium · 1 call · (default medium)');
     await expect(modal).toContainText('unknown spawner (e.g. a workflow script)');
+    await page.keyboard.press('Escape');
+    await expect(modal).toHaveCount(0);
+    return g10;
+  });
+
+  await test.step('18. Agent Tree workflow modal: Direct agents is a table of clickable rows; a row opens that agent’s details, Back returns to the workflow', async () => {
+    await openSession(page, owner, g10.repoId, g10.rootId('gs-10'), { tab: 'agent-tree' });
+    await page.locator('g[data-testid="agent-tree-node"][data-agent-id^="workflow-"]').click();
+    const modal = page.getByRole('dialog');
+    await expect(modal).toContainText('Workflow run details');
+    const rows = modal.getByTestId('agent-tree-child-row');
+    await expect(rows, 'the workflow ran one agent, W').toHaveCount(1);
+    await expect(modal.getByRole('columnheader')).toHaveText(['Agent', 'Cost', 'Duration']);
+    await expect(modal.getByTestId('agent-tree-detail-back'), 'opened from the tree: no Back').toHaveCount(0);
+
+    await rows.first().click();
+    await expect(modal).toContainText('Agent details');
+    await expect(modal).toContainText('medium · 1 call · (default medium)');
+    await modal.getByTestId('agent-tree-detail-back').click();
+    await expect(modal).toContainText('Workflow run details');
+
+    await rows.first().focus();
+    await page.keyboard.press('Enter');
+    await expect(modal, 'Enter on a focused row opens it too').toContainText('Agent details');
     await page.keyboard.press('Escape');
     await expect(modal).toHaveCount(0);
   });

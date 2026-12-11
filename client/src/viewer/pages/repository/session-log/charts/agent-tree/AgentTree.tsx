@@ -24,7 +24,10 @@ export function AgentTree({
   onSelectAgent,
 }: AgentTreeProps) {
   const [tooltip, setTooltip] = useState<TooltipInfo | null>(null);
-  const [detailNode, setDetailNode] = useState<AgentNode | null>(null);
+  // The detail modal's path: the node clicked in the tree, then any child
+  // opened from its agents table. The last entry is shown; Back pops it.
+  const [detailStack, setDetailStack] = useState<AgentNode[]>([]);
+  const detailNode = detailStack.at(-1) ?? null;
   const dragScroll = useDragScroll<HTMLDivElement>();
 
   const layout = useMemo(() => computeLayout(data), [data]);
@@ -49,7 +52,7 @@ export function AgentTree({
     (agentId: string) => {
       onSelectAgent?.(agentId);
       const node = nodesById.get(agentId);
-      if (node) setDetailNode(node);
+      if (node) setDetailStack([node]);
     },
     [onSelectAgent, nodesById],
   );
@@ -108,7 +111,13 @@ export function AgentTree({
       {detailNode && (
         <AgentTreeNodeDetailModal
           node={detailNode}
-          onClose={() => setDetailNode(null)}
+          onClose={() => setDetailStack([])}
+          onSelectNode={(child) => setDetailStack((s) => [...s, child])}
+          onBack={
+            detailStack.length > 1
+              ? () => setDetailStack((s) => s.slice(0, -1))
+              : undefined
+          }
         />
       )}
     </Card>
