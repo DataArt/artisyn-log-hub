@@ -21,7 +21,11 @@ COPY artisyn-hooks-installer/ ./artisyn-hooks-installer/
 COPY hook/ ./hook/
 # Hook 5.0.0+: the plugin ships esbuild bundles of hook/ that import the repo-local packages.
 COPY packages/ ./packages/
-COPY scripts/build-hooks-installer.js ./scripts/build-hooks-installer.js
+COPY scripts/build-hooks-installer.js scripts/hook-release-names.js ./scripts/
+# Hook 5.2.0+: the packer fills the plugin README's audit section with this release's tag; empty or
+# "unknown" (a local build) gives the fallback wording.
+ARG VERSION=unknown
+ENV LOGHUB_RELEASE_VERSION=$VERSION
 RUN mkdir -p server/src/public/static \
  && npm ci --prefix artisyn-hooks-installer \
  && npm ci --prefix hook --ignore-scripts \

@@ -13,6 +13,9 @@ const INSTALL_MD = path.join(ROOT, 'hook', 'INSTALL_HOOK.md');
 // Hook 5.0.0+: the plugin ships the esbuild bundles of hook/scripts/build.js, not the sources.
 const hookBuild = require(path.join(ROOT, 'hook', 'scripts', 'build.js'));
 const HOOK_BUILD_DIR = hookBuild.DEFAULT_OUT_DIR;
+// Shared with scripts/release-kit.js (source-maps asset name); dependency-free, copied into the
+// Dockerfile hooks-build stage next to this script.
+const releaseNames = require('./hook-release-names.js');
 const DEFAULT_STATIC_DIR = path.join(ROOT, 'server', 'src', 'public', 'static');
 
 // Output directory for the tarballs and installer-version.json. `npm run build` uses the default;
@@ -95,8 +98,9 @@ function ensureInstallerVersionTracksHook(
 
 // Every script Node starts directly, each shipped as one self-contained esbuild bundle (hook 5.0.0+,
 // hook/scripts/build.js → hook/build/). Modules that are only `require`d live inside the bundles and
-// are not shipped as files. The name stays HOOK_JS_FILES: it is still exactly the `.js` files of the
-// plugin's scripts/ folder. `assertHookEntriesComplete()` fails the build when a script that is
+// are not shipped as files. The name stays HOOK_JS_FILES: together with core.js (hook 5.2.0, the shared
+// module table every thin entry requires) these are exactly the `.js` files of the plugin's scripts/
+// folder. `assertHookEntriesComplete()` fails the build when a script that is
 // started by path is not an entry — it would be missing from every install.
 const HOOK_JS_FILES = hookBuild.ENTRY_FILES;
 
@@ -132,16 +136,19 @@ function scriptsStartedByPath(sources) {
 
 /**
  * Entry-point check: every script that `hooks.json` runs or a hook starts by path must be a bundled
- * entry, and every entry must exist as a source. Returns the problems (empty = ok). Pure.
+ * entry, and every entry must exist as a source. `shippedNonEntries` (default: `core.js`, hook
+ * 5.2.0+) are built files that ship next to the entries without being entries themselves — a
+ * source may name them (e.g. in `BIN_FILES`) without a problem. Returns the problems (empty = ok). Pure.
  */
-function findHookEntryProblems(entries, sourceNames, hooksScripts, startedByPath) {
+function findHookEntryProblems(entries, sourceNames, hooksScripts, startedByPath, shippedNonEntries = [hookBuild.CORE_FILE]) {
   const problems = [];
   const listed = new Set(entries);
+  const shipped = new Set(shippedNonEntries);
   for (const name of hooksScripts) {
     if (!listed.has(name)) problems.push(`hooks.json runs ${name}, which is not a bundled entry`);
   }
   for (const name of startedByPath) {
-    if (!listed.has(name)) problems.push(`a hook starts ${name} by path, but it is not a bundled entry`);
+    if (!listed.has(name) && !shipped.has(name)) problems.push(`a hook starts ${name} by path, but it is not a bundled entry`);
   }
   for (const name of entries) {
     if (!sourceNames.includes(name)) problems.push(`entry ${name} does not exist in hook/.claude/telemetry_tool/`);
@@ -169,9 +176,9 @@ function assertHookEntriesComplete() {
 }
 
 /** Builds the hook bundles into hook/build/ and runs their self-checks; exits 1 on failure. */
-function buildHookBundles() {
+async function buildHookBundles() {
   try {
-    const { files } = hookBuild.buildHook();
+    const { files } = await hookBuild.buildHook();
     const total = files.reduce((s, f) => s + f.bytes, 0);
     console.log(`  ${files.length} files, ${(total / 1024).toFixed(1)} KiB → ${HOOK_BUILD_DIR}`);
   } catch (err) {
@@ -187,24 +194,57 @@ function buildHookBundles() {
 }
 
 /**
- * `[archive path below scripts/, absolute file]` of every shipped build file: the entry bundles,
- * `wasm/*.wasm` and the licence texts of the bundled third-party packages (`wasm/<pkg>.LICENSE`).
- * Source maps and the build marker stay out; `version.json` / `package.json` are written by
- * packMarketplaceTarball itself.
+ * `[archive path below scripts/, absolute file]` of every shipped build file: the shared `core.js`
+ * (hook 5.2.0+), the thin entries, `wasm/*.wasm` and the licence texts of the bundled third-party
+ * packages (`wasm/<pkg>.LICENSE`). Source maps and the build marker stay out; `version.json` /
+ * `package.json` are written by packMarketplaceTarball itself. The `.js` files ship byte for byte
+ * as built, including their trailing `//# sourceMappingURL=<name>.js.map` line: the maps are not
+ * in the plugin but in the release's source-maps asset, which unpacks next to `scripts/`.
  */
 function shippedBuildFiles(buildDir = HOOK_BUILD_DIR) {
-  const files = HOOK_JS_FILES.map((name) => [name, path.join(buildDir, name)]);
+  const files = [hookBuild.CORE_FILE, ...HOOK_JS_FILES].map((name) => [name, path.join(buildDir, name)]);
   for (const [, file] of [...hookBuild.WASM_FILES, ...hookBuild.LICENSE_FILES]) {
     files.push([`wasm/${file}`, path.join(buildDir, 'wasm', file)]);
   }
   return files;
 }
 
-/** A bundle as shipped: without the trailing `//# sourceMappingURL=` line (the map is not shipped). */
-function stripSourceMapComment(data) {
-  const text = data.toString('utf8');
-  const stripped = text.replace(/\n\/\/# sourceMappingURL=[^\n]*\n?$/, '\n');
-  return stripped === text ? data : Buffer.from(stripped, 'utf8');
+// The docs shipped at the plugin root next to README.md (hook 5.2.0+), so the README's relative
+// links work offline in every install.
+const PLUGIN_DOC_FILES = Object.freeze(['INSTALL_HOOK.md', 'HOW_HOOK_WORKS.md']);
+const HOOK_README = path.join(ROOT, 'hook', 'README.md');
+
+/**
+ * Fills the `{{…}}` tokens of hook/README.md's audit section for one hook version. With a real
+ * Log Hub release version (`LOGHUB_RELEASE_VERSION`, strict `X.Y.Z`) it names that release's tag;
+ * otherwise (empty, `unknown`, a local build) it uses the fallback wording that points at the
+ * releases page. Throws when a token is left unfilled. Pure.
+ */
+function fillHookReadme(text, { hookVersion, releaseVersion }) {
+  const tag = releaseNames.releaseTagFor(releaseVersion);
+  const zip = releaseNames.sourceMapsZipName(hookVersion);
+  const repo = releaseNames.REPO_URL;
+  const values = tag
+    ? {
+      HOOK_VERSION: hookVersion,
+      SOURCE_REF: `tag [\`${tag}\`](${repo}/tree/${tag})`,
+      RELEASE_REF: `the Log Hub release [\`${tag}\`](${repo}/releases/tag/${tag})`,
+      SOURCEMAPS_ZIP: zip,
+      SOURCEMAPS_URL: `${repo}/releases/download/${tag}/${zip}`,
+      URL_NOTE: '',
+    }
+    : {
+      HOOK_VERSION: hookVersion,
+      SOURCE_REF: `the tag of the Log Hub release that ships hook \`${hookVersion}\` ([repository](${repo}))`,
+      RELEASE_REF: `the Log Hub release that ships hook \`${hookVersion}\` ([releases page](${repo}/releases))`,
+      SOURCEMAPS_ZIP: zip,
+      SOURCEMAPS_URL: `${repo}/releases/download/<tag>/${zip}`,
+      URL_NOTE: ` Replace \`<tag>\` with the tag of that release (this copy was built outside a release).`,
+    };
+  const filled = Object.keys(values).reduce((acc, key) => acc.split(`{{${key}}}`).join(values[key]), text);
+  const left = filled.match(/\{\{[A-Z_]+\}\}/g);
+  if (left) throw new Error(`hook/README.md has unfilled placeholder(s): ${[...new Set(left)].join(', ')}`);
+  return filled;
 }
 
 function compileCli() {
@@ -482,9 +522,17 @@ function packMarketplaceTarball() {
   entries.push([`${PLUGIN_ROOT}/hooks/hooks.json`, JSON.stringify(HOOKS_JSON, null, 2) + '\n']);
 
   for (const [rel, file] of shippedBuildFiles()) {
-    const data = fs.readFileSync(file);
-    entries.push([`${PLUGIN_ROOT}/scripts/${rel}`, rel.endsWith('.js') ? stripSourceMapComment(data) : data]);
+    entries.push([`${PLUGIN_ROOT}/scripts/${rel}`, fs.readFileSync(file)]);
   }
+
+  const releaseVersion = process.env.LOGHUB_RELEASE_VERSION || '';
+  const readme = fillHookReadme(fs.readFileSync(HOOK_README, 'utf8'), { hookVersion: version, releaseVersion });
+  entries.push([`${PLUGIN_ROOT}/README.md`, readme]);
+  for (const doc of PLUGIN_DOC_FILES) {
+    entries.push([`${PLUGIN_ROOT}/${doc}`, fs.readFileSync(path.join(ROOT, 'hook', doc))]);
+  }
+  const tag = releaseNames.releaseTagFor(releaseVersion);
+  console.log(`  README audit section: hook ${version}, ${tag ? `release ${tag}` : 'no release version (fallback wording)'}`);
 
   const scriptsVersionJson = Buffer.from(JSON.stringify({ version }) + '\n', 'utf8');
   entries.push([`${PLUGIN_ROOT}/scripts/version.json`, scriptsVersionJson]);
@@ -503,7 +551,7 @@ function packMarketplaceTarball() {
   const wrote = writeFileIfChanged(HOOKS_TARBALL, gz);
   const rawBytes = entries.reduce((sum, [, data]) => sum + (Buffer.isBuffer(data) ? data.length : Buffer.byteLength(data, 'utf8')), 0);
   console.log(`  ${wrote ? 'Written' : 'Unchanged'}: ${HOOKS_TARBALL}`);
-  console.log(`  Plugin tarball: ${(gz.length / 1024).toFixed(1)} KiB gzip (${entries.length} files, ${(rawBytes / 1024).toFixed(1)} KiB raw)`);
+  console.log(`  Plugin tarball: ${gz.length} B = ${(gz.length / 1024).toFixed(1)} KiB gzip (${entries.length} files, ${(rawBytes / 1024).toFixed(1)} KiB raw)`);
 
   return { version, pluginJson, scriptsVersionJson };
 }
@@ -514,7 +562,7 @@ function writeVersionManifest() {
   console.log(`  Version: ${version}`);
 }
 
-function main() {
+async function main() {
   try {
     setStaticDir(parseStaticDirArg(process.argv.slice(2)));
   } catch (err) {
@@ -545,7 +593,7 @@ function main() {
   assertHookEntriesComplete();
 
   console.log('Building the hook bundles (hook/scripts/build.js)...');
-  buildHookBundles();
+  await buildHookBundles();
 
   console.log('Compiling CLI...');
   compileCli();
@@ -579,7 +627,10 @@ function main() {
 }
 
 if (require.main === module) {
-  main();
+  main().catch((err) => {
+    console.error(err && err.stack ? err.stack : String(err));
+    process.exit(1);
+  });
 }
 
 module.exports = {
@@ -602,7 +653,8 @@ module.exports = {
   scriptsStartedByPath,
   findHookEntryProblems,
   shippedBuildFiles,
-  stripSourceMapComment,
+  fillHookReadme,
+  PLUGIN_DOC_FILES,
   MARKETPLACE_NAME,
   PLUGIN_NAME,
   MARKETPLACE_ROOT,

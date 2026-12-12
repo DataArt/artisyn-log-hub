@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "Hook user state bootstrap"
 description: "The pure decisions of the hook per-user state bootstrap: which OTEL port a new port.json gets, whether the hook copies its receiver into bin/, whether a session may write the Log Hub OTEL keys into the user settings, whether it replaces an older shared receiver, and which Read deny rules it merges into settings.local.json."
 tags: [algorithm, hook, otel]
-generated: { by: "claude-code", at: "2026-12-11T14:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-12T23:30:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -83,7 +83,9 @@ mode) the time budget runs out.
    - (b) `bin/version.json` is newer than the hook → `keep` (never downgrade, even when `bin/` is
      incomplete; the newer hook repairs it);
    - (c) `bin/` is incomplete (a `BIN_FILES` entry missing) or its version is missing / unreadable
-     → `copy`;
+     → `copy`. `BIN_FILES` (hook 5.2.0) is `core.js`, `otel-receiver.js`,
+     `otel-ensure-receiver.js`, `version.json`, written in that order (`version.json` last), so a
+     standalone-receiver `bin/` of hook 5.1.x or older (no `core.js`) reads as incomplete;
    - (d) `bin/` is older than the hook → `copy`;
    - (e) otherwise (same version, complete) → `keep`.
 3. **Session settings write** (`decideSessionSettingsWrite`), first match wins:
@@ -132,6 +134,7 @@ mode) the time budget runs out.
 - `bin/` older / same / incomplete / missing: UB-19, UB-20, UB-21, UB-22.
 - Never downgrade, also when incomplete: UB-23, UB-24, UB-26; numeric minor compare: UB-25.
 - Unreadable `bin/` version, pre-release suffix, unreadable hook version: UB-27, UB-28, UB-29.
+- `bin/` without `core.js` is incomplete: UB-67; a newer complete set with `core.js` is kept: UB-68.
 - Settings: write UB-30; precedence UB-31 (invalid first), UB-32 (forward before foreign), UB-33
   (foreign before connection and managed), UB-34 (connection before managed); generic and traces
   endpoints UB-35, UB-36; blank value UB-37; non-endpoint keys UB-38; managed UB-39; another
@@ -148,11 +151,12 @@ mode) the time budget runs out.
 ## Examples
 
 `port` rows give the five `chooseOtelPort` inputs (absent = `undefined`); `bin` rows the three
-arguments of `binUpgradeDecision`; `settings` rows the decision flags plus a `userEnv` object that
+arguments of `binUpgradeDecision` (or, instead of `filesComplete`, a `binFiles` list the test checks
+against `BIN_FILES`); `settings` rows the decision flags plus a `userEnv` object that
 the test turns into `hasConnectionKey` first; `replace` rows the versions, the raw state and `now`
 (epoch ms); `deny` rows a `keyPath` and the parsed `settings.local.json`.
 
-Rows (66): [`docs/algorithm-examples/hook-user-state-bootstrap.json`](../../algorithm-examples/hook-user-state-bootstrap.json) — test data for the table test; each row's `note` derives `expected` from the rules above.
+Rows (68): [`docs/algorithm-examples/hook-user-state-bootstrap.json`](../../algorithm-examples/hook-user-state-bootstrap.json) — test data for the table test; each row's `note` derives `expected` from the rules above.
 
 ## Mutations
 
@@ -162,6 +166,7 @@ Rows (66): [`docs/algorithm-examples/hook-user-state-bootstrap.json`](../../algo
 - "Walk without the modulo (port above 65535)" → UB-15, UB-17.
 - "Versions compared as strings" → UB-25.
 - "Incomplete `bin/` always copied, even when newer" → UB-24.
+- "`core.js` left out of `BIN_FILES`" → UB-67.
 - "Foreign collector checked before `forward.json`" → UB-32; "managed checked before the
   connection keys" → UB-34.
 - "Any `forward.json` blocks the write" (the pre-4.3.1 bug: only the first `CLAUDE_CONFIG_DIR`

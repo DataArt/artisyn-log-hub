@@ -112,8 +112,10 @@ const SESSION_MIN_LOCK_WAIT_MS = 100;
 const PORT_RACE_READ_ATTEMPTS = 10;
 const PORT_RACE_READ_DELAY_MS = 10;
 
-// Copied into `bin/` in this order; `version.json` last, so an interrupted copy reads as older.
-const BIN_FILES = ['otel-receiver.js', 'otel-ensure-receiver.js', 'version.json'];
+// Copied into `bin/` in this order: `core.js` first (the shared code both thin receiver entries
+// require, hook 5.2.0), then the entries, `version.json` last, so an interrupted copy reads as older.
+// A set without `core.js` (a 5.1.x-or-older standalone `bin/`) reads as incomplete.
+const BIN_FILES = ['core.js', 'otel-receiver.js', 'otel-ensure-receiver.js', 'version.json'];
 
 const LOGS_ENDPOINT_RE = /^https?:\/\/(?:127\.0\.0\.1|localhost):(\d{1,5})\/v1\/logs$/;
 
@@ -1105,7 +1107,11 @@ async function runCli(argv) {
   return 0;
 }
 
-if (require.main === module) {
+/**
+ * The CLI start. The hook build ships this module inside core.js (other modules require it), so
+ * the shipped user-state-bootstrap.js is a generated thin entry that calls this exported main().
+ */
+function main() {
   exitIfSelfCheck(HOOK_FILE);
   runCli(process.argv.slice(2)).then(
     (code) => { process.exitCode = code; },
@@ -1115,6 +1121,8 @@ if (require.main === module) {
     },
   );
 }
+
+if (require.main === module) main();
 
 module.exports = {
   OTEL_PORT_MIN,
@@ -1141,4 +1149,5 @@ module.exports = {
   denyRuleStrings,
   mergeDenyReadRules,
   bootstrapUserState,
+  main,
 };

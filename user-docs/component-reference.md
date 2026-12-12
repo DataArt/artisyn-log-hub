@@ -123,8 +123,10 @@ Main areas:
 ## 6. Telemetry hook
 
 A set of Node.js scripts (Node.js 22+) packaged as the Claude Code plugin `log-hub-hooks`.
-Since hook 5.0.0 each script Claude Code starts is one self-contained, readable (not minified)
-JavaScript file built from the hook's sources, plus a `wasm/` folder with the tree-sitter Bash and
+Since hook 5.0.0 the scripts are built from the hook's sources; since hook 5.2.0 they are minified
+(not obfuscated): each script Claude Code starts is a thin file that loads the shared
+`scripts/core.js` (the sources at the release tag build to exactly these files, and each release
+carries their source maps for audit). Next to them is a `wasm/` folder with the tree-sitter Bash and
 PowerShell grammars it uses to read shell commands while uploading. That is the only third-party
 code it ships — `web-tree-sitter` 0.27.1, `tree-sitter-bash` 0.25.1 and
 `tree-sitter-powershell` 0.26.6, all MIT (see **Third-Party Components & Licenses**). No native
@@ -134,10 +136,11 @@ binaries or `.node` addons, and nothing is downloaded at run time.
 
 | Path | Purpose |
 |---|---|
-| `.artisyn/marketplace/plugins/log-hub-hooks/` | The plugin: hook scripts (built bundles), `scripts/wasm/` (shell grammars) and `hooks.json` wiring. An upgrade from hook 4.x replaces the whole `scripts/` folder. |
+| `.artisyn/marketplace/plugins/log-hub-hooks/` | The plugin: hook scripts (minified thin entries plus the shared `scripts/core.js` since hook 5.2.0), `scripts/wasm/` (shell grammars and their licences), `hooks.json` wiring and the shipped `README.md` / `INSTALL_HOOK.md` / `HOW_HOOK_WORKS.md`. An upgrade removes every script the new version no longer ships. |
 | `.artisyn/config/log-hub.json` | Project configuration (server URL, context labels, upload and OTEL settings). Tracked in git. |
 | `.artisyn/config/log-hub.local.json` | The user's API key. Git-ignored. |
 | `.artisyn/ai_work_dir/` | Local telemetry files, `hook.log`, upload state. |
+| `~/.artisyn/compile-cache/` | Node.js compile cache of the hook scripts, one per OS user (hook 5.2.0+). Cache data only, safe to delete; removed by uninstall. |
 | `~/.artisyn/otel/port.json` | The shared OTEL receiver's port, one per OS user (hook 2.30.0+; older installs kept it in `.artisyn/config/otel-port.json`, which the next install or upgrade deletes). |
 | `~/.claude/settings.json` (env block) | Points Claude Code's OpenTelemetry exporter at the local receiver. |
 | `.claude/settings.local.json` (env block) | A mirror of the same keys for Claude Code versions before 2.1.282, plus the `artisyn.repo` resource tag. Git-ignored. |

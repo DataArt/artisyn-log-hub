@@ -101,28 +101,33 @@ Both are delivered to you and installed into your own project.
 
 | Component | Third-party dependencies | Role |
 |---|---|---|
-| Telemetry hook (version 5.1.0) | `web-tree-sitter`, `tree-sitter-bash`, `tree-sitter-powershell`, `js-yaml` (see below) | Captures Claude Code session events in your project and uploads them. |
-| `artisyn-hooks-installer` 1.1.31 | **None** | The installer that puts the hook into a project. Ships as a single JavaScript file. |
+| Telemetry hook (version 5.2.0) | `web-tree-sitter`, `tree-sitter-bash`, `tree-sitter-powershell`, `js-yaml` (see below) | Captures Claude Code session events in your project and uploads them. |
+| `artisyn-hooks-installer` 1.1.32 | **None** | The installer that puts the hook into a project. Ships as a single JavaScript file. |
 
 **What the hook bundles (since hook 5.0.0).** The hook is shipped as built files, not as its
-source modules: each script Claude Code starts (`scripts/*.js` in the installed plugin) is one
-self-contained, readable (not minified) JavaScript file built with esbuild from the hook's sources
-and Log Hub's own shared packages. Apart from Node.js built-in modules, the only third-party code
-in those files and next to them is:
+source modules, built with esbuild from the hook's sources and Log Hub's own shared packages. Since
+hook 5.2.0 they are minified (not obfuscated): each script Claude Code starts (`scripts/*.js` in the
+installed plugin) is a thin file with only its own code, and the code they share — the third-party
+JavaScript below included — is in one `scripts/core.js`. (Hooks 5.0.0 and 5.1.0 shipped one
+self-contained, unminified file per script.) Apart from Node.js built-in modules, the only
+third-party code in those files and next to them is:
 
 | Package | Version | License | What ships | Role |
 |---|---|---|---|---|
-| `web-tree-sitter` | 0.27.1 | MIT | its JavaScript, bundled into the upload scripts, and `scripts/wasm/web-tree-sitter.wasm` | Parser runtime used to read Bash and PowerShell commands in your transcripts, so knowledge-base files read through a shell command are recognised. Loaded only while uploading, never on the per-tool-call path. |
+| `web-tree-sitter` | 0.27.1 | MIT | its JavaScript, in `scripts/core.js` (used by the upload scripts), and `scripts/wasm/web-tree-sitter.wasm` | Parser runtime used to read Bash and PowerShell commands in your transcripts, so knowledge-base files read through a shell command are recognised. Loaded only while uploading, never on the per-tool-call path. |
 | `tree-sitter-bash` | 0.25.1 | MIT | `scripts/wasm/tree-sitter-bash.wasm` only | Bash grammar for that parser. |
 | `tree-sitter-powershell` | 0.26.6 | MIT | `scripts/wasm/tree-sitter-powershell.wasm` only | PowerShell grammar for that parser. |
-| `js-yaml` | 4.3.2 | MIT | its JavaScript, bundled into the upload and post-turn scripts (since hook 5.1.0) | Reads the YAML front matter of your skills, commands and agent definitions (name, description, argument hint) for the session's System Context. Not on the per-tool-call path. |
+| `js-yaml` | 4.3.2 | MIT | its JavaScript (since hook 5.1.0), in `scripts/core.js` (used by the upload and post-turn scripts) | Reads the YAML front matter of your skills, commands and agent definitions (name, description, argument hint) for the session's System Context. Not on the per-tool-call path. |
 
 The WebAssembly files are the packages' own prebuilt grammar files, copied unchanged; no native
 binary or `.node` addon is installed and nothing is downloaded at run time. Each package's MIT
 licence text ships as `scripts/wasm/<package>.LICENSE` (next to its grammar; `js-yaml.LICENSE` too,
-although `js-yaml` has no WebAssembly file) — the bundled scripts carry no licence comments. The hook's sources
-(`hook/.claude/telemetry_tool/` in the source repository) build to the same files. Hooks before
-5.0.0 used only Node.js built-in modules.
+although `js-yaml` has no WebAssembly file) — the built scripts carry no licence comments. The hook's sources
+(`hook/.claude/telemetry_tool/` in the source repository) build to exactly the same files. To audit the
+minified scripts, use those sources at the release tag and the release's
+`log-hub-hook-<hook version>-sourcemaps.zip`, which maps every shipped line back to them; the
+installed plugin's `README.md` names the exact release and download commands. The hook runs without
+the maps. Hooks before 5.0.0 used only Node.js built-in modules.
 
 ## Summary
 

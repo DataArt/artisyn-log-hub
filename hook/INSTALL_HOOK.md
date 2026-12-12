@@ -184,8 +184,9 @@ npx "<server-origin>/static/artisyn-hooks-installer.tgz" install --server-url "<
    choices — the installer itself writes nothing in your home folder. The bootstrap resolves the **per-user** OTEL
    receiver port (`--otel-port` if given, else the port in `~/.artisyn/otel/port.json`, else a freshly allocated
    random port) and creates or updates `port.json`, `~/.artisyn/otel/token` (the receiver's shared secret), this
-   repo's entry in `~/.artisyn/otel/repos.json`, the receiver copy in `~/.artisyn/otel/bin/` (`otel-receiver.js`,
-   `version.json`, `otel-ensure-receiver.js`; never replaced by an older copy) and the user-scope OTEL keys. Since
+   repo's entry in `~/.artisyn/otel/repos.json`, the receiver copy in `~/.artisyn/otel/bin/` (`core.js` since hook `5.2.0`,
+   `otel-receiver.js`, `otel-ensure-receiver.js`, `version.json` — one version-matched set, never replaced by an
+   older copy) and the user-scope OTEL keys. Since
    hook `4.1.0` it also merges two `Read` deny rules into this repo's `.claude/settings.local.json` (see
    [Configuration](#configuration)). The local file's `otelReceiverPort` is then overwritten with the port the bootstrap returned (hooks older than
    `2.30.0` still read it).
@@ -337,6 +338,7 @@ repos are still listed, nothing else in the user scope changes (`Kept the per-us
 - The shared receiver is stopped (authenticated shutdown); if that fails it exits on its own when idle.
 - The files Log Hub created in `~/.artisyn/otel/` and `~/.artisyn/otel/bin/` are unlinked one by one, then both
   folders are removed only if empty — a folder still holding other files is kept and named.
+- The hook's Node.js compile cache `~/.artisyn/compile-cache/` (hook `5.2.0`+, cache data only) is removed.
 
 If a leftover file can't be deleted (locked by an open editor or a running hook),
 the settings-key removal still succeeds and is reported; a warning names the leftover path and the next
@@ -368,11 +370,30 @@ leaving them would record every event twice.
 ## Plugin package structure
 
 The installer extracts this tree, generated at build time from `hook/.claude/telemetry_tool/`. Since hook `5.0.0`
-`scripts/` holds **built bundles**, not the source modules: every script Node starts directly is one self-contained,
-readable (not minified) CommonJS file built with esbuild (`hook/scripts/build.js`, target Node.js 22) that contains
-all the hook modules it uses, plus `wasm/` with the tree-sitter runtime and the Bash / PowerShell grammars (loaded
-only while uploading, to read shell commands) and `package.json` (`{"type":"commonjs"}`). An upgrade from hook 4.x
-replaces the whole `scripts/` content, so no 4.x module is left next to a bundle.
+`scripts/` holds **build output**, not the source modules, built with esbuild (`hook/scripts/build.js`, target
+Node.js 22). Since hook `5.2.0` it is **minified** (not obfuscated) and split in two kinds of files: every script
+Node starts directly is a **thin entry** holding only its own code, and **`core.js`** holds every hook module the
+entries share (each module runs only when an entry first uses it, so the upload-only code never runs on the
+per-tool-call path). Next to them: `wasm/` with the tree-sitter runtime and the Bash / PowerShell grammars (loaded
+only while uploading, to read shell commands) and their licence files, `version.json` and `package.json`
+(`{"type":"commonjs"}`). Hooks `5.0.0`/`5.1.0` shipped one self-contained, unminified bundle per script instead.
+An upgrade from hook 4.x or 5.x removes every file the new archive does not have, so no older module is left
+next to the new files.
+
+How to audit the minified code (the plugin's own `README.md` gives the exact release, links and commands for this
+hook version): the readable sources are in the public Log Hub repository at the release tag and build to exactly
+these files (`npm ci --ignore-scripts && npm run build` in `hook/`); the source maps of every release are the
+release asset `log-hub-hook-<hook version>-sourcemaps.zip` (one `.js.map` per shipped `.js`, unpacked next to
+`scripts/`; every shipped `.js` keeps its `//# sourceMappingURL=` line). The maps are only for audit and readable
+stack traces — the hook runs without them and needs no network.
+
+**Thin entry start-up.** Each thin entry first turns on Node's compile cache in `~/.artisyn/compile-cache/` (per
+OS user; it keeps start-up as fast as hook `5.1.0`, ~0.2–0.3 MB per Node.js version and hook build, always safe to
+delete; `NODE_DISABLE_COMPILE_CACHE=1` turns it off and a `NODE_COMPILE_CACHE` you set yourself is respected), then
+loads `core.js` and checks that it is the same hook version. If `core.js` is missing or of another version (a
+broken or half-copied install) the script does nothing and exits 0 — `tool-wrap-tee.js` passes the wrapped
+command's output through unchanged — and a version mismatch writes one `hook.log` line; reinstall the hook to fix
+it.
 
 ```
 .artisyn/marketplace/
@@ -385,25 +406,30 @@ replaces the whole `scripts/` content, so no 4.x module is left next to a bundle
         ├── hooks/
         │   └── hooks.json
         ├── scripts/
-        │   ├── telemetry-hook.js            (bundle)
-        │   ├── lifecycle-hook.js            (bundle)
-        │   ├── send-logs-hook.js            (bundle)
-        │   ├── post-turn-analysis-hook.js   (bundle)
-        │   ├── post-turn-analysis-worker.js (bundle)
-        │   ├── prompt-upload-hook.js        (bundle)
-        │   ├── otel-receiver.js             (bundle)
-        │   ├── otel-ensure-receiver.js      (bundle)
-        │   ├── tool-wrap-powershell.js      (bundle)
-        │   ├── tool-wrap-tee.js             (bundle)
-        │   ├── user-state-bootstrap.js      (bundle)
+        │   ├── core.js                      (shared code of every entry, minified)
+        │   ├── telemetry-hook.js            (thin entry)
+        │   ├── lifecycle-hook.js            (thin entry)
+        │   ├── send-logs-hook.js            (thin entry)
+        │   ├── post-turn-analysis-hook.js   (thin entry)
+        │   ├── post-turn-analysis-worker.js (thin entry)
+        │   ├── prompt-upload-hook.js        (thin entry)
+        │   ├── otel-receiver.js             (thin entry)
+        │   ├── otel-ensure-receiver.js      (thin entry)
+        │   ├── tool-wrap-powershell.js      (thin entry)
+        │   ├── tool-wrap-tee.js             (thin entry)
+        │   ├── user-state-bootstrap.js      (thin entry)
         │   ├── wasm/
         │   │   ├── web-tree-sitter.wasm
         │   │   ├── tree-sitter-bash.wasm
-        │   │   └── tree-sitter-powershell.wasm
+        │   │   ├── tree-sitter-powershell.wasm
+        │   │   └── <package>.LICENSE        (web-tree-sitter, tree-sitter-bash, tree-sitter-powershell, js-yaml)
         │   ├── package.json
         │   └── version.json
-        └── config-template/
-            └── log-hub.json
+        ├── config-template/
+        │   └── log-hub.json
+        ├── README.md                        (incl. "The scripts are minified — how to audit them", hook 5.2.0+)
+        ├── INSTALL_HOOK.md                  (this file, hook 5.2.0+)
+        └── HOW_HOOK_WORKS.md                (hook 5.2.0+)
 ```
 
 Schema reference: <https://code.claude.com/docs/en/plugins-reference> (marketplace/plugin manifest shape and the
@@ -513,7 +539,7 @@ up to 90 s for the new one to answer; every other event keeps Claude Code's defa
 `tool-wrap-tee.js` and `user-state-bootstrap.js` are **not** wired to any event — they are detached child processes,
 receiver copies and the installer's bootstrap CLI, started by path by the hooks or the installer. Every other hook
 module (`upload-logs.js`, `okf-snapshot.js`, `okf-external.js`, `shell-parsers.js`, …) has no file of its own since
-hook `5.0.0`: it is bundled into each script that uses it. These scripts therefore never appear in `hooks.json`. The one exception is `otel-ensure-receiver.js`:
+hook `5.0.0`: it was bundled into each script that uses it, and since hook `5.2.0` it lives in the shared `core.js`. These scripts therefore never appear in `hooks.json`. The one exception is `otel-ensure-receiver.js`:
 after a `proxy` choice (see [An existing OTEL collector](#an-existing-otel-collector)) the installer wires its
 `~/.artisyn/otel/bin/` copy as a **user-level** `SessionStart` hook in `~/.claude/settings.json`, so the receiver
 that forwards to your collector also runs for projects without the plugin. It answers within ~500 ms, never prints
@@ -1147,6 +1173,7 @@ Where things live (per OS user):
 | `~/.artisyn/upload/uploader.lock` | which receiver process is the uploader |
 | `~/.artisyn/otel/receiver.log` | the receiver's log, including `uploader-role`, `job-start`, `job-done`, `job-retry`, `job-failed`, `job-requeued`, `queue-only` |
 | `~/.artisyn/node-check.json` | when the Node.js warning was last shown |
+| `~/.artisyn/compile-cache/` | Node.js compile cache of the hook scripts (hook `5.2.0`+): cache data only, safe to delete at any time, removed by uninstall |
 
 ### Troubleshooting
 

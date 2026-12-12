@@ -10,26 +10,36 @@
 //   install.ps1          unchanged
 //   artisyn-log-hub-<version>.zip   the same five files, packed by scripts/zip-dir.js under one
 //                        folder `artisyn-log-hub/`, with env.example named .env.example again
-//   SHA256SUMS           `<sha256>  <name>` for the zip and every loose file, sorted by name
+//   log-hub-hook-<hook version>-sourcemaps.zip
+//                        one `<name>.js.map` per shipped hook `.js` (core.js and every entry) at the
+//                        zip root, from a fresh hook build (hook/scripts/build.js into hook/build/,
+//                        self-checked), `sources` rewritten to repo-relative paths. Unpacked next to
+//                        an installed plugin's scripts/ it maps the minified code back to the sources
+//                        at this release's tag. Needs the hook's dependencies (npm ci --prefix hook).
+//   SHA256SUMS           `<sha256>  <name>` for both zips and every loose file, sorted by name
 // release-template/LOCAL-BUNDLE.md belongs to scripts/local-release-bundle.js and is never shipped.
 //
 // Modes:
 //   node scripts/release-kit.js --version X.Y.Z --commit <sha> --out <dir>
 //
-//   require('scripts/release-kit.js') exports IMAGE, kitFiles, sha256sums and the helpers shared
-//   with scripts/local-release-bundle.js and scripts/local-loghub.js (gitCommit, hostArch,
-//   applyPlaceholders, generateReleaseEnv).
+//   require('scripts/release-kit.js') exports IMAGE, kitFiles, sha256sums, kitAssetNames,
+//   repoRelativeMapSources and the helpers shared with scripts/local-release-bundle.js and
+//   scripts/local-loghub.js (gitCommit, hostArch, applyPlaceholders, generateReleaseEnv). The hook
+//   build (esbuild from hook/node_modules) is loaded only inside buildSourceMapsZip, so requiring
+//   this module never needs the hook's dependencies.
 //
-// Exit codes: 0 after writing the kit, 1 on a usage or I/O error.
+// Exit codes: 0 after writing the kit, 1 on a usage, build or I/O error.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { zipDir } = require('./zip-dir');
+const { sourceMapsZipName } = require('./hook-release-names.js');
 
 const repoRoot = path.resolve(__dirname, '..');
 const templateDir = path.join(repoRoot, 'release-template');
+const hookBuildScript = path.join(repoRoot, 'hook', 'scripts', 'build.js');
 
 const IMAGE = 'ghcr.io/dataart/artisyn-log-hub';
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
@@ -119,6 +129,62 @@ function zipFileName(version) {
   return `artisyn-log-hub-${version}.zip`;
 }
 
+// Pure: the release assets SHA256SUMS lists, in kit order — the loose kit files, the install-kit
+// zip and the hook source-maps zip. (SHA256SUMS itself and CHANGES.md, written by the publish
+// job, are not listed.)
+function kitAssetNames({ version, hookVersion }) {
+  return [...KIT_LAYOUT.map((entry) => entry.name), zipFileName(version), sourceMapsZipName(hookVersion)];
+}
+
+// Pure twin of absolutiseMapSources in hook/scripts/build.js: rewrites a map's absolute `sources`
+// to POSIX paths relative to `root` (the repo root), so the shipped maps name files of the
+// repository at the release tag and never a path of the build machine. Generated modules of the
+// build (`hook/build/core-entry.generated.js`, `hook/build/core-stub/<id>`) keep their build-folder
+// path. A source outside `root` throws.
+function repoRelativeMapSources(map, root) {
+  return {
+    ...map,
+    sourceRoot: '',
+    sources: (map.sources || []).map((s) => {
+      const rel = path.relative(path.resolve(root), path.resolve(s)).split(path.sep).join('/');
+      if (!rel || rel === '..' || rel.startsWith('../') || path.isAbsolute(rel)) {
+        throw new Error(`source map source is outside the repository: ${s}`);
+      }
+      return rel;
+    }),
+  };
+}
+
+// Builds the hook afresh (hook/build/, self-checked) and packs one map per shipped .js into
+// <outDir>/log-hub-hook-<hook version>-sourcemaps.zip, at the zip root. Returns { name, hookVersion }.
+async function buildSourceMapsZip(outDir) {
+  // Loaded here, not at the top: only this step needs esbuild from hook/node_modules.
+  const hookBuild = require(hookBuildScript);
+  const { outDir: buildDir } = await hookBuild.buildHook();
+  const problems = hookBuild.checkBuild(buildDir);
+  if (problems.length) throw new Error(`hook build self-check failed: ${problems.join('; ')}`);
+  const hookVersion = JSON.parse(fs.readFileSync(path.join(buildDir, 'version.json'), 'utf8')).version;
+  if (typeof hookVersion !== 'string' || !VERSION_RE.test(hookVersion)) {
+    throw new Error(`hook build has no X.Y.Z version (got "${hookVersion}")`);
+  }
+
+  const name = sourceMapsZipName(hookVersion);
+  const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'release-kit-maps-'));
+  try {
+    for (const js of [hookBuild.CORE_FILE, ...hookBuild.ENTRY_FILES]) {
+      const mapName = `${js}.map`;
+      const mapFile = path.join(buildDir, mapName);
+      if (!fs.existsSync(mapFile)) throw new Error(`hook build has no ${mapName}`);
+      const map = JSON.parse(fs.readFileSync(mapFile, 'utf8'));
+      fs.writeFileSync(path.join(stage, mapName), JSON.stringify(repoRelativeMapSources(map, repoRoot)), 'utf8');
+    }
+    zipDir(stage, path.join(outDir, name), { root: true });
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true });
+  }
+  return { name, hookVersion };
+}
+
 function parseArgs(argv) {
   const args = {};
   for (let i = 0; i < argv.length; i += 1) {
@@ -146,7 +212,7 @@ function readTemplates() {
   return templates;
 }
 
-function buildKit({ version, commit, out }) {
+async function buildKit({ version, commit, out }) {
   const outDir = path.resolve(out);
   fs.mkdirSync(outDir, { recursive: true });
   const files = kitFiles(readTemplates(), { version, commit });
@@ -167,26 +233,29 @@ function buildKit({ version, commit, out }) {
     fs.rmSync(stage, { recursive: true, force: true });
   }
 
-  const zipName = zipFileName(version);
-  const sums = sha256sums([
-    ...files.map((f) => ({ name: f.name, content: f.content })),
-    { name: zipName, content: fs.readFileSync(path.join(outDir, zipName)) },
-  ]);
+  const { hookVersion } = await buildSourceMapsZip(outDir);
+
+  const names = kitAssetNames({ version, hookVersion });
+  const sums = sha256sums(names.map((name) => ({ name, content: fs.readFileSync(path.join(outDir, name)) })));
   fs.writeFileSync(path.join(outDir, 'SHA256SUMS'), sums, 'utf8');
-  return { outDir, names: [...files.map((f) => f.name), zipName, 'SHA256SUMS'] };
+  return { outDir, names: [...names, 'SHA256SUMS'] };
 }
 
 if (require.main === module) {
-  try {
-    const args = parseArgs(process.argv.slice(2));
-    const { outDir, names } = buildKit(args);
-    process.stdout.write(`release-kit: v${args.version} (${args.commit}) -> ${outDir}\n`);
-    for (const name of names) process.stdout.write(`  ${name}\n`);
-    process.exit(0);
-  } catch (err) {
-    process.stderr.write(`release-kit: ${err.message}\n`
+  const fail = (err) => {
+    process.stderr.write(`release-kit: ${err && err.message ? err.message : String(err)}\n`
       + 'Usage: node scripts/release-kit.js --version X.Y.Z --commit <sha> --out <dir>\n');
     process.exit(1);
+  };
+  try {
+    const args = parseArgs(process.argv.slice(2));
+    buildKit(args).then(({ outDir, names }) => {
+      process.stdout.write(`release-kit: v${args.version} (${args.commit}) -> ${outDir}\n`);
+      for (const name of names) process.stdout.write(`  ${name}\n`);
+      process.exit(0);
+    }, fail);
+  } catch (err) {
+    fail(err);
   }
 }
 
@@ -200,4 +269,8 @@ module.exports = {
   kitFiles,
   sha256sums,
   zipFileName,
+  kitAssetNames,
+  sourceMapsZipName,
+  repoRelativeMapSources,
+  buildSourceMapsZip,
 };

@@ -9,7 +9,8 @@
  *   node scripts/refresh-dogfooded-hook.js [--tarball <hooks.tar.gz>]
  *
  * Writes every file of the archive's `log-hub-hooks` plugin tree (plugin.json, hooks.json,
- * scripts/**, config-template/) and deletes the files under the plugin's `scripts/` that the archive
+ * scripts/** including the shared `core.js`, config-template/, and since hook 5.2.0 the filled
+ * README.md with INSTALL_HOOK.md and HOW_HOOK_WORKS.md at the plugin root) and deletes the files under the plugin's `scripts/` that the archive
  * no longer has (the 4.x source modules), so no stale module stays next to a bundle. Nothing outside
  * the plugin folder is touched; the marketplace.json (per-repo name) is left alone. The copy is a
  * build output: never edit it by hand.
