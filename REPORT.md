@@ -1,6 +1,6 @@
 # Security scan report
 
-_Commit [`aacfc93`](https://github.com/DataArt/artisyn-log-hub/commit/aacfc9333e31206d2f6a01bb7bfcb77dad113477) on `main` · updated 2026-12-12 18:01 UTC · [workflow run](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007067794)_
+_Commit [`aacfc93`](https://github.com/DataArt/artisyn-log-hub/commit/aacfc9333e31206d2f6a01bb7bfcb77dad113477) on `main` · updated 2026-12-12 18:04 UTC · [workflow run](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007375750)_
 
 The README badge counts every row below except Snyk Open Source (dev) — devDependencies do not
 ship — and skipped rows. How the scans work: [ci-security-scans.md](https://github.com/DataArt/artisyn-log-hub/blob/main/docs/knowledgebase/ci-security-scans.md).
@@ -9,21 +9,21 @@ ship — and skipped rows. How the scans work: [ci-security-scans.md](https://gi
 
 | Tool | Status | Critical | High | Medium | Low | Details |
 |---|---|---|---|---|---|---|
-| Snyk Open Source (prod) | ✅ pass | 0 | 0 | 6 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007067794) 6 medium |
-| Snyk Open Source (dev) | ✅ pass | 0 | 3 | 11 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007067794) 3 high, 11 medium |
-| Snyk — installer tarballs | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007067794) no issues |
-| Executable-config guard | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007067794) |
-| Lock-file registry | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007067794) ok |
-| npm registry signatures | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007067794) ok |
-| actionlint | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007067794) ok |
-| zizmor | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007067794) no issues |
-| hadolint | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007067794) no issues |
-| docker compose config | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007067794) ok |
-| Snyk Container | ✅ pass | 0 | 0 | 0 | 14 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/48857905403) as of 2026-12-11 19:27 UTC: 14 low |
-| Node runtime (Dockerfile) | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007067794) 26.15.0 is the latest patch |
-| Node runtime (docker-dev) | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007067794) 26.15.0 is the latest patch |
-| VirusTotal — artisyn-hooks-installer.tgz | ✅ pass | 0 | 0 | 0 | 0 | [link](https://www.virustotal.com/gui/file/0b7e9f81dc7eaa36a0ec92f09940112817287bb11b8498bac985b31adbc2103f) as of 2026-12-11 19:27 UTC: 0/73 engines |
-| VirusTotal — hooks.tar.gz | ✅ pass | 0 | 0 | 0 | 0 | [link](https://www.virustotal.com/gui/file/00cb4cba681d180f22dd716b52364ea4337bd817e142975176d46004c46ddb1d) as of 2026-12-11 19:27 UTC: 0/73 engines |
+| Snyk Open Source (prod) | ✅ pass | 0 | 0 | 6 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007375750) 6 medium |
+| Snyk Open Source (dev) | ✅ pass | 0 | 3 | 11 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007375750) 3 high, 11 medium |
+| Snyk — installer tarballs | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007375750) no issues |
+| Executable-config guard | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007375750) |
+| Lock-file registry | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007375750) ok |
+| npm registry signatures | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007375750) ok |
+| actionlint | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007375750) ok |
+| zizmor | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007375750) no issues |
+| hadolint | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007375750) no issues |
+| docker compose config | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007375750) ok |
+| Snyk Container | ✅ pass | 0 | 0 | 0 | 14 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007375750) 14 low |
+| Node runtime (Dockerfile) | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007375750) 26.15.0 is the latest patch |
+| Node runtime (docker-dev) | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/49007375750) 26.15.0 is the latest patch |
+| VirusTotal — artisyn-hooks-installer.tgz | ✅ pass | 0 | 0 | 0 | 0 | [link](https://www.virustotal.com/gui/file/7238bca6658df0da2c574d4e90bc928343085c869edabb74ca11bea2caeccd7e) 0/73 engines |
+| VirusTotal — hooks.tar.gz | ✅ pass | 0 | 0 | 0 | 0 | [link](https://www.virustotal.com/gui/file/78fa293fc5418a1cd29b3d9456528ec67adb546c2bfc6b7e933b8e7ab12f1c19) 0/73 engines |
 
 ## Snyk — critical and high issues
 
@@ -49,8 +49,8 @@ _No critical or high issues._
 
 ## VirusTotal
 
-- VirusTotal — artisyn-hooks-installer.tgz: ✅ pass · as of 2026-12-11 19:27 UTC: 0/73 engines · [report](https://www.virustotal.com/gui/file/0b7e9f81dc7eaa36a0ec92f09940112817287bb11b8498bac985b31adbc2103f)
-- VirusTotal — hooks.tar.gz: ✅ pass · as of 2026-12-11 19:27 UTC: 0/73 engines · [report](https://www.virustotal.com/gui/file/00cb4cba681d180f22dd716b52364ea4337bd817e142975176d46004c46ddb1d)
+- VirusTotal — artisyn-hooks-installer.tgz: ✅ pass · 0/73 engines · [report](https://www.virustotal.com/gui/file/7238bca6658df0da2c574d4e90bc928343085c869edabb74ca11bea2caeccd7e)
+- VirusTotal — hooks.tar.gz: ✅ pass · 0/73 engines · [report](https://www.virustotal.com/gui/file/78fa293fc5418a1cd29b3d9456528ec67adb546c2bfc6b7e933b8e7ab12f1c19)
 
 ## More
 
