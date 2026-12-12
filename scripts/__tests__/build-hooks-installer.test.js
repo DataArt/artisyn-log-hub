@@ -198,6 +198,8 @@ describe('findOverlongTarNames', () => {
       `${PLUGIN_ROOT}/scripts/package.json`,
       `${PLUGIN_ROOT}/config-template/log-hub.json`,
       ...HOOK_JS_FILES.map(f => `${PLUGIN_ROOT}/scripts/${f}`),
+      ...require('../../hook/scripts/build.js').WASM_FILES.map(([, f]) => `${PLUGIN_ROOT}/scripts/wasm/${f}`),
+      ...require('../../hook/scripts/build.js').LICENSE_FILES.map(([, f]) => `${PLUGIN_ROOT}/scripts/wasm/${f}`),
     ].map(n => [n, '']);
     assert.deepEqual(findOverlongTarNames(names), []);
   });
@@ -211,9 +213,24 @@ describe('findOverlongTarNames', () => {
 // __dirname, which in the installed tree is `${PLUGIN_ROOT}/scripts/version.json`.
 // ---------------------------------------------------------------------------
 describe('HOOK_JS_FILES packaging list', () => {
-  test('ships both OTEL scripts', () => {
+  test('ships both OTEL receiver entries (hook 5.0.0: bundles, otel-register.js lives inside them)', () => {
     assert.ok(HOOK_JS_FILES.includes('otel-receiver.js'), 'otel-receiver.js must be packed or no receiver is ever installed');
-    assert.ok(HOOK_JS_FILES.includes('otel-register.js'), 'otel-register.js must be packed or both spawn call sites fail to require it');
+    assert.ok(HOOK_JS_FILES.includes('otel-ensure-receiver.js'), 'the bin/ copy of the receiver needs its ensure script');
+    assert.ok(!HOOK_JS_FILES.includes('otel-register.js'), 'a required-only module is bundled, not shipped as a file');
+  });
+
+  test('entry-point check: hooks.json scripts and scripts started by path must be entries', () => {
+    const { hooksJsonScripts, scriptsStartedByPath, findHookEntryProblems } = require('../build-hooks-installer.js');
+    const sourceNames = fs.readdirSync(HOOK_TOOL_DIR).filter(name => name.endsWith('.js')).sort();
+    const sources = Object.fromEntries(sourceNames.map(n => [n, fs.readFileSync(path.join(HOOK_TOOL_DIR, n), 'utf8')]));
+    const started = scriptsStartedByPath(sources);
+    assert.ok(started.includes('post-turn-analysis-worker.js') && started.includes('otel-receiver.js'));
+    assert.deepEqual(findHookEntryProblems(HOOK_JS_FILES, sourceNames, hooksJsonScripts(), started), []);
+    assert.deepEqual(
+      findHookEntryProblems(['lifecycle-hook.js'], ['lifecycle-hook.js'], ['lifecycle-hook.js', 'x-hook.js'], ['y.js']),
+      ['hooks.json runs x-hook.js, which is not a bundled entry', 'a hook starts y.js by path, but it is not a bundled entry'],
+    );
+    assert.deepEqual(scriptsStartedByPath({ a: "path.join(__dirname, 'w.js'); const X_SCRIPT = 'r.js'; const BIN_FILES = ['b.js', 'version.json'];" }), ['b.js', 'r.js', 'w.js']);
   });
 
   test('every listed script exists in the hook source tree, exactly once', () => {
@@ -230,15 +247,17 @@ describe('HOOK_JS_FILES packaging list', () => {
     }
   });
 
-  test('every hook script in the source tree is listed (nothing is silently left unshipped)', () => {
-    const onDisk = fs.readdirSync(HOOK_TOOL_DIR)
-      .filter(name => name.endsWith('.js'))
-      .sort();
-    assert.deepEqual(
-      onDisk.filter(name => !HOOK_JS_FILES.includes(name)),
-      [],
-      'a hook script missing from HOOK_JS_FILES is never shipped, with no other symptom',
-    );
+  test('every #! script in the source tree is an entry (nothing directly started is left unshipped)', () => {
+    const { shebangSources, findEntryDrift } = require('../../hook/scripts/build.js');
+    assert.equal(findEntryDrift(shebangSources(HOOK_TOOL_DIR), HOOK_JS_FILES), null);
+    assert.deepEqual(findEntryDrift(['a.js', 'b.js'], ['b.js', 'c.js']), { missing: ['a.js'], extra: ['c.js'] });
+  });
+
+  test('a shipped bundle loses its sourceMappingURL line (the map is not shipped)', () => {
+    const { stripSourceMapComment } = require('../build-hooks-installer.js');
+    assert.equal(stripSourceMapComment(Buffer.from('x();\n//# sourceMappingURL=a.js.map\n')).toString(), 'x();\n');
+    const plain = Buffer.from('x();\n');
+    assert.equal(stripSourceMapComment(plain), plain);
   });
 
   test('the built tarball carries every listed script plus scripts/version.json', (t) => {
@@ -253,6 +272,18 @@ describe('HOOK_JS_FILES packaging list', () => {
     for (const filename of HOOK_JS_FILES) {
       assert.ok(names.includes(`${PLUGIN_ROOT}/scripts/${filename}`), `${filename} is missing from the packed tarball`);
     }
+    for (const [, wasm] of require('../../hook/scripts/build.js').WASM_FILES) {
+      assert.ok(names.includes(`${PLUGIN_ROOT}/scripts/wasm/${wasm}`), `wasm/${wasm} is missing from the packed tarball`);
+    }
+    for (const [, licence] of require('../../hook/scripts/build.js').LICENSE_FILES) {
+      assert.ok(names.includes(`${PLUGIN_ROOT}/scripts/wasm/${licence}`), `wasm/${licence} (MIT notice of a bundled package) is missing from the packed tarball`);
+    }
+    assert.deepEqual(
+      names.filter(n => n.startsWith(`${PLUGIN_ROOT}/scripts/`) && /\.js$/.test(n)).length,
+      HOOK_JS_FILES.length,
+      'only the entry bundles ship as .js files',
+    );
+    assert.ok(!names.some(n => n.endsWith('.map')), 'source maps are not shipped');
     assert.ok(
       names.includes(`${PLUGIN_ROOT}/scripts/version.json`),
       'otel-receiver.js reads its receiverVersion from this sibling of its own __dirname',

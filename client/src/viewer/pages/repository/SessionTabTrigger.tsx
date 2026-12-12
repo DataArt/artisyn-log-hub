@@ -96,12 +96,19 @@ function tabLabel(
   return row.label;
 }
 
-/** The tooltip body of a row: the registry description; Raw Logs adds its privacy note in amber. */
-function TabTooltipContent({ row }: { row: TabRow }) {
+/**
+ * The tooltip body of a row: the registry description; Raw Logs adds its privacy note in amber.
+ * In the "More" menu it opens beside the menu (`right`, flipping to `left` near the edge), never
+ * below the entry, so it does not cover the next entries the pointer is moving to.
+ */
+function TabTooltipContent({ row, inMenu }: { row: TabRow; inMenu: boolean }) {
+  const side = inMenu ? 'right' : 'bottom';
+  const sideOffset = inMenu ? 12 : 0;
   if (row.id === 'raw-logs') {
     return (
       <TooltipContent
-        side="bottom"
+        side={side}
+        sideOffset={sideOffset}
         variant="light"
         className="max-w-[280px] bg-amber-50 border-amber-300 text-amber-900"
       >
@@ -115,7 +122,12 @@ function TabTooltipContent({ row }: { row: TabRow }) {
     );
   }
   return (
-    <TooltipContent side="bottom" variant="light" className="max-w-[280px]">
+    <TooltipContent
+      side={side}
+      sideOffset={sideOffset}
+      variant="light"
+      className="max-w-[280px]"
+    >
       {row.description}
     </TooltipContent>
   );
@@ -143,7 +155,7 @@ export function SessionTabTrigger({
 }: SessionTabTriggerProps) {
   const inMenu = placement === 'menu';
   const className = cn(
-    'flex items-center gap-1 text-sm whitespace-nowrap transition-colors',
+    'flex cursor-pointer items-center gap-1 text-sm whitespace-nowrap transition-colors',
     inMenu
       ? 'w-full rounded-sm px-2 py-1.5 text-left hover:bg-muted'
       : 'px-3 py-2',
@@ -175,7 +187,7 @@ export function SessionTabTrigger({
           {content}
         </button>
       </TooltipTrigger>
-      <TabTooltipContent row={row} />
+      <TabTooltipContent row={row} inMenu={inMenu} />
     </Tooltip>
   );
 }

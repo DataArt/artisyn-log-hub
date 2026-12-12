@@ -58,7 +58,8 @@ This article keeps only what the DDL does not say: how tables relate in behaviou
 Tables keyed by a **string** session id with **no FK** (the session may not exist yet or may be
 purged already): `upload_queue`, `upload_queue_measurements`, `turn_end_advisor_runs`,
 `otel_failed_chunks`, `deleted_session_log`. Snapshot ids on `sessions` / `upload_queue` point at
-`harness_snapshots` / `okf_snapshots` without an FK too.
+`harness_snapshots` / `okf_snapshots` without an FK too, and so does
+`session_okf_external_bundles.(user_id, snapshot_id)` → `okf_external_snapshots`.
 
 ## Sessions, ownership and deletion
 
@@ -112,7 +113,8 @@ the OTEL facts (state row first, so a running writer finishes), `session_stats`,
 `secret_scan_state` (before `secret_findings`, so a running scan finds no row), `secret_findings`
 (explicitly — the kept `sessions` row means the FK cascade never fires), `logs` (cascading `log_repositories`),
 queued `upload_queue` rows, then clears the snapshot ids (and
-resets the OKF marker) and sweeps orphan `harness_snapshots` / `okf_snapshots`. The `sessions` row stays, so a re-upload of
+resets the OKF marker), deletes `session_okf_external_bundles` and sweeps orphan `harness_snapshots` /
+`okf_snapshots` / `okf_external_snapshots`. The `sessions` row stays, so a re-upload of
 a deleted session is rejected. Since 2026-11-23-session-logs-streaming (DD-28) the purge also
 deletes the former **survivors** — `logs_otel`, `otel_api_calls`, `session_request_ids`,
 `session_tool_stats`, `session_harness_usage`, `session_changed_paths`, `session_cause_stats`,
@@ -460,6 +462,10 @@ exist under several owners (export/import: [session-export-import.md](session-ex
   `deleteOrphanOkfSnapshots`, which remove a row when no session of any owner references the id.
   The sweeps run on session purge and on team-repo deletion
   ([data-retention.md](data-retention.md)).
+- `okf_external_snapshots` (external OKF knowledge bases, keyed by (owner, `id`)) differ: the
+  root session's binding `session_okf_external_bundles` is grow-only per `bundle_key` and the
+  latest upload wins; moving a binding deletes the replaced row in the same transaction when no
+  binding points to it, and `deleteOrphanOkfExternalSnapshots` sweeps the rest on purge.
 - The user cascade also deletes rows.
 - Hash rules: [algorithms/harness-snapshot.md](algorithms/harness-snapshot.md) and
   [algorithms/okf-snapshot.md](algorithms/okf-snapshot.md).

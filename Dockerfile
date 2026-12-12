@@ -19,9 +19,12 @@ FROM --platform=$BUILDPLATFORM node:26.15.0-slim AS hooks-build
 WORKDIR /app
 COPY artisyn-hooks-installer/ ./artisyn-hooks-installer/
 COPY hook/ ./hook/
+# Hook 5.0.0+: the plugin ships esbuild bundles of hook/ that import the repo-local packages.
+COPY packages/ ./packages/
 COPY scripts/build-hooks-installer.js ./scripts/build-hooks-installer.js
 RUN mkdir -p server/src/public/static \
  && npm ci --prefix artisyn-hooks-installer \
+ && npm ci --prefix hook --ignore-scripts \
  && npm install --no-save typescript@6.0.3 \
  && node scripts/build-hooks-installer.js
 

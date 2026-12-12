@@ -1,16 +1,17 @@
 ---
 type: "Architecture Guide"
 title: "Hook System Overview"
-description: "Current behaviour of the Claude Code hook: where its source lives versus the installed and dogfooded copies, event wiring, the non-obvious scripts, path resolution, the upload pipeline (namespaces, manifest, append path, lock, chunking/gzip, injected lines), local files and the design rules (fail-open, transparent code, every Node.js LTS, CommonJS)."
+description: "Current behaviour of the Claude Code hook: where its source lives versus the build output and the installed and dogfooded copies, the esbuild bundle build (entry points, WASM, source maps), event wiring, the non-obvious scripts, path resolution, the upload pipeline (namespaces, manifest, append path, lock, chunking/gzip, injected lines), local files and the design rules (fail-open, readable shipped code, every Node.js LTS, CommonJS)."
 tags:
   - hooks
   - otel
-generated: { by: "claude-code", at: "2026-12-11T12:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-12T22:00:00+04:00" }
 ---
 
 # Hook System Overview
 
-The Log Hub hook is a set of plain Node.js scripts wired into Claude Code's hook events. It
+The Log Hub hook is a set of Node.js scripts wired into Claude Code's hook events (since hook
+`5.0.0` shipped as esbuild bundles, see "Build"). It
 records telemetry about each session and uploads the session's logs to the Log Hub server. It is
 monitoring only: it never blocks a tool call and never returns a permission decision.
 
@@ -25,11 +26,12 @@ hook still installed on a user's machine does, is in [hook-api-versioning.md](ho
 
 | Location | What it is |
 |---|---|
-| `hook/.claude/telemetry_tool/` | **The source of truth.** Every hook script, `version.json`, and the algorithm tests (`__tests__/*.algo.test.js`, run by `npm test` in `hook/`). Edit only here. |
-| `scripts/build-hooks-installer.js` | Builds the plugin from that source: copies the files in its explicit `HOOK_JS_FILES` list (a module missing from the list would ship an install that dies with `MODULE_NOT_FOUND`, so `assertHookFilesComplete()` fails the build on drift), **generates** `hooks/hooks.json` from its `HOOKS_JSON` constant (there is no hand-written `hooks.json` in the source; its event list is checked against `hook/INSTALL_HOOK.md`), writes `.claude-plugin/plugin.json`, `config-template/log-hub.json` and `scripts/package.json`. Run via `npm run build:hooks-installer`. |
-| `artisyn-hooks-installer/` | The installer package (TypeScript). Its version tracks the bundled hook version; some hook modules have TS twins here (`user-state.ts`, `managed-settings.ts`). Tarballs go to `server/src/public/static/` (gitignored) and are served by the installer download route. |
-| `<user repo>/.artisyn/marketplace/plugins/log-hub-hooks/` | The **installed** plugin: `scripts/` (the source files), `hooks/hooks.json`, `.claude-plugin/plugin.json`, `config-template/`. Paths that hook logs and `hook.log` lines print (`scripts/…`) are these. |
-| This repo's `.artisyn/marketplace/plugins/log-hub-hooks/` | This repo **dogfoods** its own install: a git-tracked installed copy, loaded via `.claude/settings.json` `enabledPlugins`. The build does not refresh it — copy changed files and bump `plugin.json` by hand (steps in `.claude/rules/hook.md`). |
+| `hook/.claude/telemetry_tool/` | **The source of truth.** Every hook module, `version.json`, and the algorithm tests (`__tests__/*.algo.test.js`, run by `npm test` in `hook/`, which builds first and runs them against the build). Edit only here — plus the repo-local `packages/` the hook imports as `@loghub/*`. |
+| `hook/scripts/build.js`, `hook/build/` | The hook build (hook `5.0.0`+, `npm run build` in `hook/`): esbuild bundles per entry point, `wasm/`, `version.json`, `package.json` and linked source maps into the gitignored `hook/build/` — see "Build" below. |
+| `scripts/build-hooks-installer.js` | Packs the plugin from the build: runs the hook build, checks that every entry point the plugin starts exists (`hooks.json` commands, spawned `__dirname, '<x>.js'` / `*_SCRIPT` names, `BIN_FILES`; `HOOK_JS_FILES` is now this entry-point list), **generates** `hooks/hooks.json` from its `HOOKS_JSON` constant (there is no hand-written `hooks.json` in the source; its event list is checked against `hook/INSTALL_HOOK.md`), writes `.claude-plugin/plugin.json` and `config-template/log-hub.json`, packs `hook/build/` without the maps and prints the tarball size. Run via `npm run build:hooks-installer`. |
+| `artisyn-hooks-installer/` | The installer package (TypeScript). Its version tracks the bundled hook version; some hook modules have TS twins here (`user-state.ts`, `managed-settings.ts`). Tarballs go to `server/src/public/static/` (gitignored) and are served by the installer download route. An upgrade from 4.x replaces the plugin's `scripts/` content, so no 4.x module stays next to a bundle; `install` / `upgrade` refuse Node.js < 22. |
+| `<user repo>/.artisyn/marketplace/plugins/log-hub-hooks/` | The **installed** plugin: `scripts/` (the bundles, `wasm/`, `version.json`, `package.json`), `hooks/hooks.json`, `.claude-plugin/plugin.json`, `config-template/`. Paths that hook logs and `hook.log` lines print (`scripts/…`) are these. |
+| This repo's `.artisyn/marketplace/plugins/log-hub-hooks/` | This repo **dogfoods** its own install: a git-tracked installed copy (a fresh clone must run its own hooks), loaded via `.claude/settings.json` `enabledPlugins`. Never edited by hand: `npm run build:hooks-installer` then `npm run refresh:dogfooded-hook` (`scripts/refresh-dogfooded-hook.js`) writes the packed plugin tree and removes the files the tarball no longer has (steps in `.claude/rules/hook.md`). |
 | `hook/HOW_HOOK_WORKS.md`, `hook/INSTALL_HOOK.md`, `hook/README.md` | Shipped, user-facing docs (offline-first: they must stay self-contained). `HOW_HOOK_WORKS.md` has the per-event payloads, config reference and upload mechanics in user terms; keep it in sync via the `update-install-instructions` skill. |
 
 Project config lives outside the plugin tree: `.artisyn/config/log-hub.json` (tracked) and
@@ -85,6 +87,41 @@ defaults.
 
 ---
 
+## Build (hook `5.0.0`+)
+
+The hook ships as bundles, not as its source modules. `hook/scripts/build.js` (`npm run build` in
+`hook/`, needs `npm install` there once; also run by `npm test` and `npm run build:hooks-installer`):
+
+- **Entry points** (`ENTRY_FILES`, 11): every script Node starts directly — the `hooks.json`
+  commands, the scripts the hooks spawn by path (`prompt-upload-hook.js`,
+  `post-turn-analysis-worker.js`, `otel-receiver.js`, `tool-wrap-tee.js`), the receiver files the
+  bootstrap copies to `~/.artisyn/otel/bin/` (`otel-receiver.js`, `otel-ensure-receiver.js`) and
+  the installer's bootstrap CLI (`user-state-bootstrap.js`). Each source starts with
+  `#!/usr/bin/env node`; the build fails when that set and `ENTRY_FILES` differ. A module that is
+  only `require`d needs nothing — it is bundled into every entry that uses it.
+- **Output** (`hook/build/`, gitignored, same folder depth as the old `scripts/`, so `hooks.json`
+  and every `__dirname`-relative path are unchanged): one self-contained CommonJS file per entry
+  (esbuild, `platform: node`, `format: cjs`, `target: node22`, **not minified**), `wasm/`
+  (`web-tree-sitter.wasm`, `tree-sitter-bash.wasm`, `tree-sitter-powershell.wasm`, copied from
+  `node_modules` by direct path; the grammar packages are installed with `ignore-scripts`),
+  `version.json`, `package.json` (`{"type":"commonjs"}`) and linked source maps
+  (`<entry>.js.map`, not shipped) whose `sources` point at `hook/.claude/telemetry_tool/`, so
+  scenario V8 coverage of a copy anywhere still maps onto the sources.
+- **Checks**: a bundle may `require` Node built-ins only; after the build every entry runs
+  `--self-check` and `send-logs-hook.js` also `--self-check-parsers` (loads both grammars).
+- **`@loghub/*`** imports resolve through esbuild aliases to `packages/<name>/src/index.ts`, as the
+  client aliases them; `web-tree-sitter` resolves through its `require` export condition.
+- **Consumers**: every in-repo consumer runs the build output, never the raw sources — the
+  installer tarball, the dogfooded copy, corpus generation, the tool-wrap check project, the
+  legacy-hook freezer (`--modules` builds an older commit's hook), the scenario stand and the
+  dev-stand supervisor (rebuilds on hook change).
+- **Payload**: plugin tarball ~809 KiB gzip, 4.5 MiB raw (4.3.1: ~377 KiB); the WASM files
+  change only on a tree-sitter version bump. Start-up (`--self-check`, Windows, Node 26) is 5–11 %
+  faster than 4.3.1 for every hook entry (`requirements.md` of
+  `2026-12-11-okf-external-kb-bundles`, FR-17 note); the bound is "within 20 %".
+
+---
+
 ## Scripts worth knowing about
 
 The rest of `hook/.claude/telemetry_tool/` is named for what it does — list the folder. These carry
@@ -134,12 +171,39 @@ rules you would not guess:
   [algorithms/hook-user-state-bootstrap.md](algorithms/hook-user-state-bootstrap.md).
 - **`otel-receiver.js`** deliberately `require`s no other hook module; every parameter is passed
   in. **`otel-ensure-receiver.js`** is standalone too. Details: [otel-receiver.md](otel-receiver.md).
-- **Twins** that must change together: `tool-wrap-names.js` ↔ `packages/tool-monitor`
-  ([algorithms/tool-monitor-name-validation.md](algorithms/tool-monitor-name-validation.md));
+- **Shared packages instead of twins** (hook `5.0.0`+): the hook imports `@loghub/tool-monitor`
+  (`tool-wrap-names.js` re-exports it), `@loghub/binary-stub` (`binary-stub.js` keeps only the
+  hook-only `stripNdjsonBinary`), `@loghub/pricing` (local cost math) and `@loghub/okf-access` (the
+  OKF access extraction of `okf-external.js`) straight from `packages/`, bundled by the build
+  ([repo-local-packages.md](repo-local-packages.md)). **Twins** that still must change together:
   `user-state.js` / `managed-settings.js` / `user-otel-settings.js` ↔ the installer's `user-state.ts` /
   `managed-settings.ts` / `user-settings.ts` / `foreign-otel.ts` (since 4.0.0 the installer side only reads and
-  uninstalls; see [twins-and-cross-cutting-rules.md](twins-and-cross-cutting-rules.md));
-  the hook's own plain-JS cost copy ↔ `@loghub/pricing` ([repo-local-packages.md](repo-local-packages.md)).
+  uninstalls; see [twins-and-cross-cutting-rules.md](twins-and-cross-cutting-rules.md)).
+- **`shell-parsers.js`** (hook `5.0.0`+) — the lazy tree-sitter loader of the upload path:
+  `require('web-tree-sitter')` and the two grammars from `scripts/wasm/` happen only when a scan
+  meets a shell call that can name a path, and the V8 flags `--no-wasm-tier-up` /
+  `--no-wasm-dynamic-tiering` are set before the first compile (they cut process exit after a
+  WASM compile from ~0.3–1.3 s to ~60–90 ms). The server has its own loader
+  (`server-shell-parsers.ts`); no hook entry other than `send-logs-hook.js` ever loads it.
+- **`proxy-agent.js`** (hook `5.1.0`+) — `proxyAgentFor(url)`: the `agent` of every request to Log
+  Hub or a forwarded collector (`upload-logs.js`, `otel-receiver.js` realtime and forward,
+  `tool-wrap-config.js`, `post-turn-analysis-worker.js`). `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY`
+  (and lowercase) through Node's built-in `http(s).Agent({ proxyEnv })` (CONNECT for `https:`;
+  verified on Node 22.23 / 24.22 / 26.15, ignored — direct, as before — on Node 22.0). A loopback
+  target (incl. IPv4-mapped `::ffff:127.x`) is **always direct**: Node itself would send
+  `localhost` through the proxy. No variable set → `undefined` (default agent). Logs name the
+  proxy only as `via=<host:port>` (`proxyLabel`), never its credentials. Through a proxy the
+  socket arrives already connected, so the upload's connect timer is cleared at once and only the
+  request timeout applies. A pure leaf module — the one hook module the receiver may `require`.
+- **`git-context.js` `resolveRootFromCommonDir`** (hook `5.1.0`+) — memoises
+  `git rev-parse --git-common-dir` per process and resolved cwd for 10 s (a failed lookup is not
+  memoised). Before, one `lifecycle-hook.js` event (every tool call) spawned it six times through
+  `getWorkDirPath` / `resolveInstalledRoot`: ~150 ms of a ~250 ms event on Windows
+  (`docs/pocs/2026-12-12-2031-hook-compile-cache/`, which also rejected Node's compile cache — no
+  gain). A new per-event `git` call on the hot path needs the same care.
+- **`okf-external.js`** (hook `5.0.0`+) — detection of OKF knowledge bases outside the session
+  repository and their `okf-external-snapshot` lines; rules in
+  [algorithms/okf-snapshot.md](algorithms/okf-snapshot.md) "External KB roots".
 - **`code-inventory.js`** — one `git diff --numstat <EMPTY_TREE_SHA> HEAD` (object store, tracked
   files only, HEAD basis; `git ls-files` is deliberately not used because it reports the index).
   An unmeasurable repo (no git, no commits) returns `null` → **no event**, so the report shows
@@ -447,6 +511,11 @@ snapshot is pinned per session, so a backlog session without one would otherwise
   § "Harness snapshot" and [algorithms/harness-snapshot.md](algorithms/harness-snapshot.md).
 - **OKF snapshot** — same ref/full pattern: [okf-usage.md](okf-usage.md),
   [algorithms/okf-snapshot.md](algorithms/okf-snapshot.md).
+- **`okf-external-snapshot`** (hook `5.0.0`+, also on backlog sessions) — one line per OKF
+  knowledge base outside the repository that the session's transcripts accessed, full line only on
+  first sight and whenever its content id changed, recorded as sent after the upload succeeded; no
+  ref line, no query param. Off with `okf.external: false`. [okf-usage.md](okf-usage.md) "External
+  knowledge bases".
 - **`code-inventory`** — on its **own time throttle** (`code-inventory-state.json`), not on the
   harness change detection: the harness rarely changes, so an inventory tied to it would go stale
   for weeks and silently skew every Change Surface percentage. No once-per-session rule; the server
@@ -479,7 +548,10 @@ costs work, never correctness):
 | `<session_id>.jsonl.lock` | `write-telemetry.js` | Per-append lock (WSL / network shares) |
 
 `.artisyn/ai_work_dir/` also holds `hook.log`, `hook-recommendations.json`, `harness-state.json`,
-the throttle state and `tool-wrap/`.
+the throttle state, `tool-wrap/`, `okf-state.json` (known in-repo snapshot ids, hash cache and,
+since `5.0.0`, the per-root-session `external` section: tracked roots with `lastSentId`, walk-up
+folder cache, scan offsets) and `okf-external-cache/` (one hash-cache file per external KB root,
+named by the first 16 hex of sha256 of its key, deleted after 30 days unused).
 
 **`hook.log`** — `<ISO> [<file>] [<session_id>] [<event>] <message> [hook v<version>]`.
 `send-logs-hook.js` writes at least one line per run, including every early exit (`exit: …`), so
@@ -491,7 +563,13 @@ Debugging procedure: the `hook-debugging` skill.
 ## Design rules
 
 - **Fail-open** — hooks always exit 0; nothing a hook does may block Claude Code.
-- **Node.js built-ins only** — no `npm install` in the monitored project.
+- **Self-contained bundles, nothing installed in the monitored project** — no `npm install` there;
+  each shipped script may `require` Node.js built-ins only (checked by the build). Third-party code
+  is limited to what the bundle carries: `web-tree-sitter` and the Bash / PowerShell grammars
+  (MIT) and, since hook `5.1.0`, `js-yaml` (MIT, frontmatter of skills / agents;
+  `BUNDLED_JS_PACKAGES` in `build.js`, licence shipped as `wasm/js-yaml.LICENSE`), listed in
+  `user-docs/third-party-components.md`. A new runtime dependency needs the same
+  listing and a decision. (Before hook `5.0.0`: plain source modules, built-ins only.)
 - **Runs on every current Node.js LTS line.** Hooks run with the **user's own `node` from `PATH`**
   (`"command": "node"`), so the version is whatever the machine resolves. No API or syntax newer
   than the oldest supported line, no reliance on version-specific module-loader behaviour (hence
@@ -501,10 +579,14 @@ Debugging procedure: the `hook-debugging` skill.
   **Rejected: running the hooks with Claude Code's own runtime** — the native `claude` executable
   is a Bun-compiled binary that does not run an arbitrary script (`BUN_BE_BUN=1 claude script.js`
   is treated as a prompt) and `CLAUDE_CODE_EXECPATH` only names the binary; even if it worked it
-  would be an undocumented, non-Node interface.
-- **Transparent code only** — everything shipped is plain, readable JavaScript a user (and their
-  security team / AV) can audit in the installed folder: no native binaries, `.node` addons, WASM,
-  minified or bundled blobs. Performance-motivated native code belongs on the server.
+  would be an undocumented, non-Node interface. Since hook `5.0.0` the bundles target `node22`
+  and `install` / `upgrade` refuse an older Node.js.
+- **Readable shipped code** — the bundles are not minified (module boundaries and names stay as
+  in the sources), so a user (and their security team / AV) can still read them in the installed
+  folder, and the sources in `hook/.claude/telemetry_tool/` build to exactly these files. The only
+  binary content is the three tree-sitter `.wasm` files (the packages' own prebuilt grammars,
+  copied unchanged, loaded only in the upload path). No native binaries, no `.node` addons, no
+  run-time downloads. Performance-motivated native code still belongs on the server.
 - **Never augment Claude Code's transcripts** — upload them as is; the hook's own knowledge goes
   into `artisyn` lines (`.claude/rules/hook.md`). One owner-approved exception (hook `4.2.0`+):
   base64 binary payloads (images, PDFs) in a `claude` / `claude-subagent` upload are replaced with a

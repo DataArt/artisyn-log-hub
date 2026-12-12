@@ -208,6 +208,16 @@ export const WORLD_V1 = {
    */
   okfSnapshotId: 'e'.repeat(64),
   /**
+   * External OKF knowledge base (2026-12-11 okf-external-kb-bundles, F16/F19/F21): s02 is also
+   * bound to a snapshot of the sibling KB `/work/team-kb` (outside its repository root
+   * `/work/spice-harvester`) and read its `guide.md` once.
+   */
+  okfExternal: {
+    snapshotId: 'f'.repeat(64),
+    key: '/work/team-kb',
+    takenAt: '2026-01-11T09:05:00.000Z',
+  },
+  /**
    * `session_tool_usage` rows (T-26 Tools/MCP tab, F24): s01 holds one MCP and one CLI row, s03
    * (s02's sub-agent) one MCP row, the member's s06 one CLI row, the outsider's s08 one MCP row.
    * `callIds` are the `calls[].callId` values the registry addresses.
@@ -313,6 +323,8 @@ export const WORLD_V1_REFS: Readonly<Record<string, string | number>> = (() => {
   refs['harnessSnapshotId'] = WORLD_V1.harnessSnapshotId;
   refs['harnessSnapshotIdOrphan'] = WORLD_V1.harnessSnapshotIdOrphan;
   refs['okfSnapshotId'] = WORLD_V1.okfSnapshotId;
+  refs['okfExternal.snapshotId'] = WORLD_V1.okfExternal.snapshotId;
+  refs['okfExternal.key'] = WORLD_V1.okfExternal.key;
   // F27: `@secrets.fpA`, `@secrets.secretIdA`, `@secrets.key3`, `@patternActive.id`, ...
   for (const k of ['fpA', 'fpB', 'fpC'] as const) {
     refs[`secrets.${k}`] = WORLD_V1_SECRETS[k];
@@ -364,6 +376,11 @@ interface Turn {
   answeredAt: string;
   model: string;
   usage: Usage;
+  /**
+   * One `Read` tool call the answer made (2026-12-11 okf-external-kb-bundles): a `tool_use`
+   * block before the answer text, then a `user` line with its `tool_result`. Usage unchanged.
+   */
+  read?: { id: string; filePath: string; result: string };
 }
 
 interface SessionSpec {
@@ -449,7 +466,19 @@ function claudeBody(s: SessionSpec): unknown[] {
         type: 'message',
         role: 'assistant',
         model: t.model,
-        content: [{ type: 'text', text: `Done: ${t.prompt}` }],
+        content: [
+          ...(t.read
+            ? [
+                {
+                  type: 'tool_use',
+                  id: t.read.id,
+                  name: 'Read',
+                  input: { file_path: t.read.filePath },
+                },
+              ]
+            : []),
+          { type: 'text', text: `Done: ${t.prompt}` },
+        ],
         stop_reason: 'end_turn',
         stop_sequence: null,
         usage: {
@@ -466,6 +495,25 @@ function claudeBody(s: SessionSpec): unknown[] {
         },
       },
     });
+    if (t.read) {
+      lines.push({
+        type: 'user',
+        uuid: `${s.key}-r${n}`,
+        parentUuid: `${s.key}-a${n}`,
+        timestamp: t.answeredAt,
+        ...common,
+        message: {
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: t.read.id,
+              content: t.read.result,
+            },
+          ],
+        },
+      });
+    }
   });
   return lines;
 }
@@ -639,6 +687,54 @@ const OKF_SNAPSHOT_BODY = {
   ],
 };
 
+/**
+ * The external OKF snapshot s02 is bound to (2026-12-11 okf-external-kb-bundles): the stored body
+ * of an `okf-external-snapshot` line (without `type`) — one bundle at the key, in its own git
+ * repository (nothing ignored), OKF 0.3, an index and one article. Paths are relative to the
+ * bundle root; the read side keys them `ext:/work/team-kb/<path>`.
+ */
+const OKF_EXTERNAL_SNAPSHOT_BODY = {
+  schemaVersion: 1,
+  okfExternalSnapshotId: WORLD_V1.okfExternal.snapshotId,
+  key: WORLD_V1.okfExternal.key,
+  takenAt: WORLD_V1.okfExternal.takenAt,
+  bundles: [
+    {
+      root: WORLD_V1.okfExternal.key,
+      index: 'index.md',
+      ignored: false,
+      okfVersion: '0.3',
+      title: 'Team KB',
+      files: [
+        {
+          path: 'guide.md',
+          ignored: false,
+          size: 600,
+          hash: '6'.repeat(64),
+          meta: {
+            frontMatter: true,
+            hasGenerated: true,
+            hasTimestamp: false,
+            type: 'Article',
+          },
+        },
+        {
+          path: 'index.md',
+          ignored: false,
+          size: 300,
+          hash: '7'.repeat(64),
+          meta: {
+            frontMatter: true,
+            hasGenerated: true,
+            hasTimestamp: false,
+            type: 'Index',
+          },
+        },
+      ],
+    },
+  ],
+};
+
 const HARNESS_SNAPSHOT_BODY_ORPHAN = {
   snapshotId: WORLD_V1.harnessSnapshotIdOrphan,
   schemaVersion: 1,
@@ -691,6 +787,12 @@ const SESSIONS: SessionSpec[] = [
         answeredAt: '2026-01-11T09:45:00.000Z',
         model: M.b,
         usage: { input: 500_000, output: 50_000, cacheWrite1h: 50_000 },
+        // The external KB read the OKF facts route rebuilds (51 result bytes).
+        read: {
+          id: 'toolu_w1_kb1',
+          filePath: '/work/team-kb/guide.md',
+          result: 'Team KB guide: run the harvester scheduler nightly.',
+        },
       },
     ],
   },
@@ -2308,6 +2410,50 @@ function buildStatements(): WorldStatement[] {
       ],
     ),
   );
+  // External KB (2026-12-11 okf-external-kb-bundles): s02 (the root) is bound to one external
+  // snapshot of `/work/team-kb`; its read of guide.md is access row 4 below.
+  out.push(
+    insert(
+      'okf_external_snapshots',
+      [
+        'user_id',
+        'id',
+        'bundle_key',
+        'taken_at',
+        'file_count',
+        'omitted',
+        'body',
+        'created_at',
+      ],
+      [
+        [
+          U.owner.id,
+          WORLD_V1.okfExternal.snapshotId,
+          WORLD_V1.okfExternal.key,
+          WORLD_V1.okfExternal.takenAt,
+          2,
+          null,
+          json(OKF_EXTERNAL_SNAPSHOT_BODY),
+          '2026-01-11T09:45:00.000Z',
+        ],
+      ],
+    ),
+  );
+  out.push(
+    insert(
+      'session_okf_external_bundles',
+      ['session_id', 'bundle_key', 'user_id', 'snapshot_id', 'bound_at'],
+      [
+        [
+          S.s02.id,
+          WORLD_V1.okfExternal.key,
+          U.owner.id,
+          WORLD_V1.okfExternal.snapshotId,
+          '2026-01-11T09:45:00.000Z',
+        ],
+      ],
+    ),
+  );
   out.push(
     insert(
       'session_okf_access',
@@ -2339,6 +2485,21 @@ function buildStatements(): WorldStatement[] {
           1,
           1,
           500,
+          0,
+        ],
+        // s02's read of the external KB's guide.md: the 51 result bytes of the Read in its
+        // claude body, keyed `ext:<key>/<path in bundle>`.
+        [
+          4,
+          S.s02.id,
+          'ext:/work/team-kb/guide.md',
+          'read',
+          false,
+          51,
+          1,
+          3,
+          0,
+          0,
           0,
         ],
       ],

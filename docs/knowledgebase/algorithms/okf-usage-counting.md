@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "OKF usage counting: reads, tokens, KB cost, files, folders, versions and format of the OKF tabs"
 description: "Every number of the session and repository OKF tabs: which access rows count as a KB read, sessions / agents that read the KB, tokens, the KB cost estimate, the file and folder lists against the reference snapshot, the reference-snapshot choice, the team filter, versions and wrong-format groups, and the client's display formats."
 tags: [algorithm, okf]
-generated: { by: "ai:claude", at: "2026-11-21T23:20:00+04:00" }
+generated: { by: "ai:claude", at: "2026-12-12T18:00:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -27,7 +27,11 @@ team view. The rules below are the whole definition; the service only loads rows
 - Path helpers: `server/src/logs/okf/okf-paths.ts` — `bundleOfPath`, `bundleArticles`,
   `isReservedOkfName`, `isDotPathUnderRoot`, `isFolderKey`, `rootPrefix`, `rootFolderKey`,
   `isUnderPrefix`, row type `OkfUsageRow`.
-- Team filter: `server/src/logs/okf/okf-team-filter.ts` — `applyOkfTeamFilter(trees, bundles)`.
+- Team filter: `server/src/logs/okf/okf-team-filter.ts` — `applyOkfTeamFilter(trees, bundles, external)`.
+- External KB roots (rules 28–33): `server/src/logs/okf/okf-external-view.ts` —
+  `toCountingExternal`, `flattenExternalBundles`, `isExternalEntryIgnored`, `externalRootKey`,
+  `stripExternalPrefix`; `pickExternalReferences` in `okf-usage-counting.ts`; key compare form
+  `externalAccessCompareForm` (`okf-external-match.ts`).
 - Constants: `server/src/logs/okf/okf-constants.ts` — `OKF_BYTES_PER_TOKEN` (4),
   `OKF_DEFAULT_BRANCH_NAMES` (`main`, `master`).
 - Metadata rules it calls (`hasHookMeta`, `okfVersionHint`, `articleMetaFlags`,
@@ -173,6 +177,48 @@ and the repo root is `/`. A **bundle root** has no trailing slash (`docs/kb`; th
     when its target is a file of the team-filtered snapshot (any bundle); otherwise the
     article stays in `deprecated` without it, so the path of a hidden file never leaks.
 
+### External KB roots (hook 5.0.0+)
+
+Input `external`: one entry per external key (`OkfCountingExternal`, `okf-external-view.ts`
+`toCountingExternal`): `key`, `takenAt`, `omitted?`, `droppedRoots`, and the bundles rewritten
+into access-key form — root `ext:<absolute root>`, index and files `ext:<absolute root>/<path in
+bundle>` — so rules 1–23 apply to them unchanged. A stub, or a body without bundles, becomes one
+empty bundle at its key (reads under it count as files not in the snapshot; it gets a Versions
+row).
+
+28. **Reference per key** (`pickExternalReferences`, repo route, FR-11): for each external key
+    (compare form: case-insensitive for a drive-letter path) the binding of the scoped root
+    session with the newest `startTime`; on a tie the earlier list item wins; an unparseable
+    `startTime` is older than any date. The main / master preference of rule 16 does **not**
+    apply. Session route: every binding of the tree's root. One body per key is loaded.
+29. **Separate namespaces.** An `ext:` path key is matched only against external bundles, a
+    repo-relative key only against in-repo bundles, so a repo-root bundle (`''`) never owns an
+    external path. External bundles of all entries are flattened with each bundle root once
+    (`flattenExternalBundles`): a nested bundle listed by several entries comes from the entry
+    with the newest `takenAt`, tie → the earlier entry. Rule 1 (deepest bundle) then decides as
+    usual.
+30. **Counted like in-repo.** Reads, units, tokens, KB cost (rule 8's `kbTokens` sums in-repo and
+    external rows), files, folders, Versions and Format count external bundles exactly as in-repo
+    ones. In the response a bundle is named by its absolute root (`ext:` stripped): `files[].bundle`,
+    `folders[].bundle`, `versions[].root`; file and folder **paths** keep the `ext:` key.
+    `versions[]`: in-repo rows by `root`, then external rows by `root`, each external row with
+    `external: true` (absent on in-repo rows).
+31. **`externalBundles`** = one item per entry, by `key` ascending: `{ key, takenAt, ignored,
+    omitted? }`; `ignored` = the flag of the entry's bundle at its key, else "every bundle
+    ignored" (a non-git folder flags everything), and `false` for a stub (its status is unknown).
+    **`externalBundlesDropped`** = Σ `droppedRoots`; `0` in a team view. `bundleRoots` (rule 20)
+    lists in-repo roots only. The bundle filter (rule 19) also accepts an external key (absolute
+    root, compared case-insensitively for a drive-letter path).
+32. **No in-repo snapshot.** With external entries but no in-repo snapshot, rule 17 does not
+    apply: the view is built from the external bundles and `snapshot.takenAt` is the newest
+    visible external `takenAt` (the service passes it; `branch` = that root's branch).
+33. **Team filter for external roots** (FR-12, part of `applyOkfTeamFilter`): a stub entry is
+    dropped; from the rest, ignored bundles are dropped and every `ignored` (or ignored-anywhere)
+    file is removed; an entry with no bundle left is dropped completely; `droppedRoots` is
+    cleared. An `ext:` access row is kept only when its path is a visible external file, a folder
+    row only when a visible external file lies under it. So a gitignored, non-git or stub external
+    KB leaves no row, count, chip or path in a team view.
+
 ### Display formats (client)
 
 24. **`formatApproxTokens(n)`**: `n ≤ 0` or not finite → `0`; `n ≥ 1,000,000` → `n / 1,000,000`
@@ -212,6 +258,13 @@ and the repo root is `/`. A **bundle root** has no trailing slash (`docs/kb`; th
 - Reference snapshot: newest root on `main` wins over a newer feature-branch root UC-22; no
   `main` / `master` → newest of all, empty list → `null` UC-23.
 - Display formats, each with its boundary values: UC-24 … UC-27.
+- External KB roots: counted like in-repo next to an in-repo bundle, `bundleRoots` /
+  `externalBundles` / Versions order, `ext:` paths with the absolute bundle, a file not in the
+  listing, a folder search: UC-28; external roots only (no in-repo snapshot), `externalBundles`
+  order and flags (stub, not-in-git), `externalBundlesDropped`, the bundle filter by a
+  drive-letter key in another case: UC-29; team view hiding a gitignored file, a not-in-git root and
+  a stub completely: UC-30; the per-key reference (newest `startTime`, tie, unparseable time,
+  case-insensitive drive keys): UC-31.
 
 ## Examples
 
@@ -231,6 +284,14 @@ Rows carry a `kind` picking the function.
   `expected` as for `view`.
 - **`reference`**: `pickReferenceRoot(input.roots)` (`{id, startTime, branch}`); `expected.id` =
   the chosen root's `id`, or `null` (UC-23b: the empty list).
+- **`view` / `teamFilter` with `input.external`** (rules 28–33): a list of stored
+  `okf-external-snapshot` bodies `{key, takenAt, omitted?, droppedRoots?, bundles}` — bundles with
+  absolute roots, `index` (default `index.md`) and files relative to the bundle root, same file
+  shorthands — each turned into the counting form by `toCountingExternal` and passed as
+  `external` (for `teamFilter`: into `applyOkfTeamFilter`, whose `external` result goes to the
+  view).
+- **`externalReference`**: `pickExternalReferences(input.refRoots)` (`{id, startTime,
+  bindings: [{key}]}`); `expected` lists the picks as `{rootId, key}` in result order.
 - **`format`** (client): `input.fn` names one of the four functions of rules 24–27 and
   `input.calls` is a list of argument lists; `expected.results` is the list of returned strings
   (`null` where the function returns `null`).
@@ -259,6 +320,12 @@ Rows: [`docs/algorithm-examples/okf-usage-counting.json`](../../algorithm-exampl
 - The newest root taken regardless of branch -> UC-22; `null` when no default-branch root exists
   -> UC-23.
 - Wrong thresholds or rounding in a display format -> UC-24 … UC-27.
+- External roots listed in `bundleRoots`, or Versions not putting them after in-repo rows ->
+  UC-28; an `ext:` path owned by an in-repo bundle -> UC-28; external-only views returned empty
+  -> UC-29; a stub flagged ignored, or `externalBundlesDropped` not summed -> UC-29; the bundle
+  filter compared case-sensitively -> UC-29; a stub or a not-in-git root shown in a team view, or
+  `droppedRoots` kept there -> UC-30; the main / master preference applied to external keys, or
+  a tie going to the later root -> UC-31.
 
 ## Where the result is visible
 

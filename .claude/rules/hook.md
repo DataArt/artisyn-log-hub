@@ -56,15 +56,52 @@ it needs to go (`artisyn-hooks-installer/package.json`, and the gitignored insta
 npm run build:hooks-installer
 ```
 
+# Bundled build (hook 5.0.0+)
+
+The hook ships as esbuild bundles, not as source files. Edit only the sources in
+`hook/.claude/telemetry_tool/` (and the repo-local `packages/` they import as `@loghub/*`); never
+edit `hook/build/` or the dogfooded copy.
+
+- `hook/scripts/build.js` (`npm run build` in `hook/`; needs `npm install` in `hook/` once) builds
+  one self-contained CommonJS file per script Node starts directly (`ENTRY_FILES`: the `hooks.json`
+  commands, the scripts the hooks spawn by path, the `~/.artisyn/otel/bin/` receiver files, the
+  installer's bootstrap CLI — each source starts with `#!/usr/bin/env node`), plus `wasm/` (the
+  tree-sitter grammars), `version.json` and `package.json`, into the gitignored `hook/build/`, with
+  source maps. It then runs `--self-check` of every entry and `send-logs-hook.js --self-check-parsers`.
+- A new module that is only `require`d needs nothing: it is bundled. A new script that is started by
+  path (spawned, copied, run by `hooks.json`) must get a `#!/usr/bin/env node` line and an entry in
+  `ENTRY_FILES`, or the build fails (`build-hooks-installer.js` checks `hooks.json` and every
+  `__dirname, '<x>.js'` / `*_SCRIPT` / `BIN_FILES` reference against the entries).
+- `npm run build:hooks-installer` runs the hook build, packs `hook/build/` (without the maps) into
+  the plugin tarball and prints the tarball size; `npm test` in `hook/` also builds first, and
+  then runs the algorithm tests of the modules that consume `@loghub/*` packages a second time,
+  unchanged, against esbuild bundles of those modules (`BUNDLE_PASS` in `scripts/run-tests.js`,
+  redirected by `scripts/bundle-resolve.js`), so the rows check the shipped code.
+- Tree-sitter (WASM) loads only in the upload path, lazily, through `shell-parsers.js`.
+- A new third-party runtime dependency ends up in the shipped bundle: list it with its licence in
+  `user-docs/third-party-components.md` and decide it with the owner first.
+
+# Config keys
+
+A new `log-hub.json` key is normalised in `env-context.js` (defaults table at the top, invalid value
+→ default) and documented in `hook/INSTALL_HOOK.md`'s config table and
+`docs/knowledgebase/hook-installation.md`; an older hook must keep working with it present. Example:
+`okf.external` (hook 5.0.0+, boolean, default `true`) — `false` turns off the detection of OKF
+knowledge bases outside the session repository (`okf-external.js`, `okf-external-snapshot` lines).
+
 This repo also dogfoods its own installer: `.artisyn/marketplace/plugins/log-hub-hooks/` is this
 project's own locally-*installed* copy of the plugin (what `.claude/settings.json`'s
-`enabledPlugins`/`extraKnownMarketplaces` actually loads), git-tracked, separate from the
-`hook/.claude/telemetry_tool/` source and from the build step above (which only regenerates the
-installer tarballs, not this directory). After changing hook code, also refresh it so this repo
-picks up the change without a full reinstall:
+`enabledPlugins`/`extraKnownMarketplaces` actually loads), git-tracked (a fresh clone must run its
+own hooks), a build output of the step above. After changing hook code, refresh it so this repo picks
+up the change without a full reinstall — never copy files into it by hand:
 
-1. Copy every changed file (and `version.json`) into `.artisyn/marketplace/plugins/log-hub-hooks/scripts/`.
-2. Update `.artisyn/marketplace/plugins/log-hub-hooks/.claude-plugin/plugin.json`'s `version` to match.
+```sh
+npm run build:hooks-installer
+npm run refresh:dogfooded-hook
+```
+
+The refresh script writes the plugin tree of the packed tarball (bundles, `wasm/`, `version.json`,
+`plugin.json`, `hooks.json`) and removes the files under its `scripts/` the tarball no longer has.
 
 Use semantic versioning (`MAJOR.MINOR.PATCH`):
 - `PATCH` — bug fixes, config tweaks, doc-only changes

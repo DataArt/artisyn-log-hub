@@ -81,6 +81,12 @@ Node security release (`node-version-check.js`, `artisyn-hooks-installer/src/nod
 rows in `docs/algorithm-examples/node-version-check.json` and the versions named in this file and
 `INSTALL_HOOK.md`).
 
+**Building (maintainers, hook `5.0.0`+):** the plugin ships bundles, not the source modules. In
+`hook/`: `npm install` once, then `npm run build` (`scripts/build.js` → `hook/build/`: one esbuild
+bundle per script Node starts directly, `wasm/`, `version.json`, `package.json`, source maps; then a
+`--self-check` of every entry). `npm test` builds first. From the repository root,
+`npm run build:hooks-installer` builds and packs the installer tarball.
+
 ## What is collected
 
 Installing the hook sends a lot of data to the server it is configured for. Read this before
@@ -103,6 +109,12 @@ installing it, and before asking anyone else to.
 - Absolute paths, including the project root and the transcript paths, which usually contain your
   OS user name.
 - `logTail`: the last 50 lines of the hook's own `hook.log`, sent with each upload run for diagnostics.
+- OKF knowledge bases (folders whose `index.md` front matter has `okf_version:`): file paths, sizes,
+  content hashes, front-matter fields and gitignored flags — never the file content. For the
+  repository's own knowledge bases on every upload; since hook `5.0.0` also for a knowledge base
+  **outside** the repository that a session read, searched or listed (a sibling folder, a shared
+  team KB), including its absolute folder path — at most 10 per session in full. Turn the second
+  part off with `"okf": {"external": false}` in `.artisyn/config/log-hub.json`.
 
 ### Other channels
 
@@ -202,6 +214,13 @@ installing it, and before asking anyone else to.
   no MCP servers and no skills, so it can only answer; it cannot read, run or change anything.
 - **The hook runs with your user rights.** Like any Claude Code plugin, its scripts can read anything
   you can. Review the scripts under `.artisyn/marketplace/plugins/log-hub-hooks/scripts/` if in doubt.
+  Since hook `5.0.0` they are build output: each script Claude Code starts is one self-contained,
+  readable (not minified) JavaScript file built with esbuild from the sources in
+  `hook/.claude/telemetry_tool/` of the Log Hub source repository (`npm run build` in `hook/`), and
+  `scripts/wasm/` holds the prebuilt tree-sitter Bash / PowerShell grammars and runtime
+  (`web-tree-sitter` 0.27.1, `tree-sitter-bash` 0.25.1, `tree-sitter-powershell` 0.26.6, all MIT),
+  used only while uploading to read shell commands. No native binaries, no `.node` addons, nothing
+  downloaded at run time. Node.js 22 or newer is required.
 - **The OTEL receiver listens on `127.0.0.1` only** and accepts only `application/json` without
   CORS headers, so a web page cannot post to it. It has no token, so another local process running
   as you could.

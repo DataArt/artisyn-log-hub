@@ -57,6 +57,7 @@ module.exports = [
 
   {
     // Ignore generated / dependency directories
-    ignores: ['node_modules/**'],
+    // build/ holds the esbuild bundles of scripts/build.js (generated, gitignored).
+    ignores: ['node_modules/**', 'build/**'],
   },
 ];

@@ -7,7 +7,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as readline from 'readline';
 import * as zlib from 'zlib';
-import { extractTarGz, readTarEntry } from './tar';
+import { extractTarGz, listTarEntryNames, readTarEntry } from './tar';
 import {
   compareHookVersions,
   decideDowngrade,
@@ -255,6 +255,58 @@ function removeObsoletePluginFiles(cwd: string): void {
       // absent or not empty — either way nothing to do
     }
   }
+}
+
+// Hook 5.0.0 ships bundled entry points (+ `scripts/wasm/`) instead of ~54 source modules, and
+// extraction only writes. So after extracting, every file under the plugin's `scripts/` that the
+// archive does not carry is deleted: no 4.x module stays next to a bundle, and a later upgrade drops
+// what it no longer ships. Only files inside `${PLUGIN_ROOT_REL}/scripts/` are touched; emptied
+// sub-folders are removed.
+export function staleScriptFiles(onDisk: string[], archived: string[]): string[] {
+  const keep = new Set(archived);
+  return onDisk.filter(rel => !keep.has(rel)).sort();
+}
+
+function listPluginScriptFiles(cwd: string): string[] {
+  const out: string[] = [];
+  const walk = (rel: string): void => {
+    let items: fs.Dirent[];
+    try {
+      items = fs.readdirSync(relToPath(cwd, rel), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const item of items) {
+      const child = `${rel}/${item.name}`;
+      if (item.isDirectory()) walk(child);
+      else out.push(child);
+    }
+  };
+  walk(`${PLUGIN_ROOT_REL}/scripts`);
+  return out;
+}
+
+function removeStalePluginScripts(cwd: string, tarBuffer: Buffer): void {
+  const archived = listTarEntryNames(tarBuffer);
+  const scriptsPrefix = `${PLUGIN_ROOT_REL}/scripts/`;
+  if (!archived.some(name => name.startsWith(scriptsPrefix))) return; // nothing to compare against
+  const stale = staleScriptFiles(listPluginScriptFiles(cwd), archived);
+  for (const rel of stale) {
+    try {
+      fs.rmSync(relToPath(cwd, rel), { force: true });
+    } catch (err) {
+      console.warn(`Warning: could not remove stale ${rel}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  const dirs = new Set(stale.map(rel => path.posix.dirname(rel)).filter(dir => dir !== `${PLUGIN_ROOT_REL}/scripts`));
+  for (const dir of dirs) {
+    try {
+      fs.rmdirSync(relToPath(cwd, dir));
+    } catch {
+      // not empty or already gone
+    }
+  }
+  if (stale.length > 0) console.log(`Removed ${stale.length} file(s) the new hook no longer ships from ${scriptsPrefix}`);
 }
 
 function relToPath(root: string, rel: string): string {
@@ -581,18 +633,27 @@ function migrateLegacyWorkDir(cwd: string): void {
   }
 }
 
-// Removes the `timeout-on-upload`/`broken-upload-file` recommendation entries (if present) via
-// the freshly-extracted plugin's own `recommendations.js#removeRecommendation` — dynamically
-// required from `.artisyn/marketplace/plugins/log-hub-hooks/scripts/` (already extracted by the
-// time this is called), rather than reimplementing its file format here. Best-effort: recommendation
-// bookkeeping must never fail install/upgrade.
+// Upload-problem recommendation rules the installer clears on every install/upgrade: a reinstall is
+// the fix they point to, and the hook raises them again if the problem is still there.
+const LEGACY_RECOMMENDATION_RULES: readonly string[] = ['timeout-on-upload', 'broken-upload-file'];
+
+// Removes those recommendation entries (if present) from
+// `.artisyn/ai_work_dir/hook-recommendations.json` (`{ recommendations: [{ rule, ... }] }`, the
+// format of the hook's `recommendations.js`). Done here, not by requiring the plugin's
+// `recommendations.js`: from hook 5.0.0 that module is bundled into the entry points and no longer
+// shipped as a file. Same semantics as its `removeRecommendation`: every other entry and key is kept,
+// a missing or unreadable file is left alone. Best-effort: must never fail install/upgrade.
 function cleanupLegacyRecommendations(cwd: string): void {
   try {
-    const recommendationsPath = relToPath(cwd, `${PLUGIN_ROOT_REL}/scripts/recommendations.js`);
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const mod = require(recommendationsPath) as { removeRecommendation: (cwd: string, rule: string) => void };
-    mod.removeRecommendation(cwd, 'timeout-on-upload');
-    mod.removeRecommendation(cwd, 'broken-upload-file');
+    const filePath = path.join(cwd, '.artisyn', 'ai_work_dir', 'hook-recommendations.json');
+    if (!fs.existsSync(filePath)) return;
+    const current = JSON.parse(fs.readFileSync(filePath, 'utf8')) as { recommendations?: unknown };
+    if (!current || !Array.isArray(current.recommendations)) return;
+    const kept = current.recommendations.filter(
+      (r) => !(r && typeof r === 'object' && LEGACY_RECOMMENDATION_RULES.includes((r as { rule?: unknown }).rule as string)),
+    );
+    if (kept.length === current.recommendations.length) return;
+    fs.writeFileSync(filePath, JSON.stringify({ ...current, recommendations: kept }, null, 2), 'utf8');
   } catch {
     // Best-effort only.
   }
@@ -901,6 +962,7 @@ async function applyHooksUpdate(
   restoreForeignMarketplacePlugins(cwd, foreignMarketplacePlugins);
   writeMarketplaceName(cwd, marketplaceName);
   removeObsoletePluginFiles(cwd);
+  removeStalePluginScripts(cwd, tarBuffer);
 
   // --- Step 1 (migration only, but the write path is shared with a plain install/upgrade): ---
   // build/merge `.artisyn/config/log-hub.json` and `log-hub.local.json`.
@@ -1538,7 +1600,9 @@ function readJsonConfig(filePath: string): Record<string, unknown> {
     return {};
   }
   try {
-    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown;
+    // A leading UTF-8 BOM (Notepad, PowerShell 5) is not part of the JSON: without stripping it a
+    // hand-edited log-hub.json read as {} and its keys were lost on the next write.
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '')) as unknown;
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       return parsed as Record<string, unknown>;
     }

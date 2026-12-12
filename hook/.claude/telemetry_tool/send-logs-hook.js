@@ -76,6 +76,7 @@ const { buildHarnessSnapshot, toMetadataOnlyUpload, HARNESS_SNAPSHOT_SCHEMA_VERS
 const { buildCodeInventory } = require('./code-inventory');
 const { buildOkfSnapshot, buildOkfSnapshotRef } = require('./okf-snapshot');
 const { readKnownOkfSnapshots, rememberOkfSnapshot, forgetOkfSnapshot } = require('./okf-state');
+const { createOkfExternalRun } = require('./okf-external');
 const { claudeConfigDir } = require('./claude-config-dir');
 const {
   validateJob, claimJob, releaseClaim, applyJobEnv, moveJobToFailed, classifyRunOutcome, JOB_EXIT,
@@ -87,8 +88,24 @@ const { effectiveNodeVersion } = require('./node-version-check');
 
 const HOOK_FILE = 'send-logs-hook.js';
 
-// `--self-check`: the installer's post-install load check — every require above has run.
-require('./hook-log').exitIfSelfCheck(HOOK_FILE);
+// `--self-check-parsers` (hook 5.0.0+, build check): loads the tree-sitter grammars of the upload
+// path from `wasm/` next to this script and parses one command each. Lazy: nothing else loads them.
+const SELF_CHECK_PARSERS = process.argv.includes('--self-check-parsers');
+if (SELF_CHECK_PARSERS) {
+  require('./shell-parsers').selfCheckParsers().then(
+    (roots) => {
+      process.stdout.write(JSON.stringify({ selfCheckParsers: 'ok', ...roots }) + '\n');
+      process.exit(0);
+    },
+    (err) => {
+      process.stderr.write(`self-check-parsers: ${err && err.stack ? err.stack : String(err)}\n`);
+      process.exit(1);
+    },
+  );
+} else {
+  // `--self-check`: the installer's post-install load check — every require above has run.
+  require('./hook-log').exitIfSelfCheck(HOOK_FILE);
+}
 
 // Upload-lock wait budgets (see `acquireUploadLockWithWait`). `Stop` blocks the interactive turn,
 // so it only rides out a lock that is about to be released. The `SessionEnd` fallback (DD-7) waits
@@ -1878,6 +1895,8 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
           filePath: path.join(projectSlugDir, name),
           size,
           isCurrentSession: hookSessionId !== null && sessionId === hookSessionId,
+          // The root session whose artisyn body carries this transcript's external OKF lines.
+          rootSessionId: sessionId,
         });
       }
 
@@ -1908,6 +1927,7 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
             // parent session dir name matches current hook session
             isCurrentSession: hookSessionId !== null && sessionDir.name === hookSessionId,
             manifestKey: `claude-subagent/${sessionDir.name}/${name}`,
+            rootSessionId: sessionDir.name,
             parentSessionId,
             agentDescription: agentMeta.description,
             workflowPhase: agentMeta.workflowPhase,
@@ -1946,6 +1966,7 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
                 size: wfSize,
                 isCurrentSession: hookSessionId !== null && sessionDir.name === hookSessionId,
                 manifestKey: `claude-subagent/${sessionDir.name}/workflows/${wfDir.name}/${wfName}`,
+                rootSessionId: sessionDir.name,
                 parentSessionId,
                 workflowRunId: wfDir.name,
                 agentDescription: wfAgentMeta.description,
@@ -2187,6 +2208,20 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
     snapshotQuery = { ...(snapshotQuery || {}), okfSnapshotId: resolvedOkfSnapshotId, okfSnapshotFull: full };
     okfPrefix = full ? Buffer.concat([okfRefLine, okfFullLine]) : okfRefLine;
   }
+
+  /**
+   * External OKF knowledge bases (hook 5.0.0, plan `2026-12-11-okf-external-kb-bundles`):
+   * `scan()` runs once before the uploads over the run's transcripts, `linesFor()` gives the
+   * `okf-external-snapshot` lines a root session's artisyn body carries, `commit()` records them
+   * after that upload succeeded. Off with `okf.external: false`; fail-open like the OKF prefix.
+   */
+  const okfExternal = createOkfExternalRun({
+    cwd,
+    config,
+    workDir,
+    hookSessionId,
+    log: (line) => hookLog(HOOK_FILE, hookSessionId, 'result', line, cwd),
+  });
 
   // The code-inventory prepend — its own throttle, its own state file, its own commit point.
   /** @type {Buffer|null} */
@@ -2462,6 +2497,8 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
     const manifestKey = mkOverride ?? `${namespace}/${path.basename(filePath)}`;
     /** True when this upload is a backlog session's artisyn body carrying the OKF lines. */
     let carriedBacklogOkf = false;
+    /** True when this artisyn body carries `okf-external-snapshot` lines (committed on success). */
+    let carriedExternalOkf = false;
     const isCurrentArtisyn = isCurrentSession && namespace === 'artisyn';
     const isToolCalls = namespace === 'tool-calls';
     const isOtel = namespace === 'claude-otel';
@@ -2675,6 +2712,13 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
         // OKF snapshot lines (DD-20): same gate as the harness prefix; pushed last so every
         // pre-existing event keeps its byte order. Empty when OKF detection failed.
         parts.push(getOkfPrefix());
+        // External OKF lines (hook 5.0.0): after every pre-existing prepend, so their byte order
+        // stays as before; empty when nothing changed since the last delivered upload.
+        const external = okfExternal.linesFor(sessionId);
+        if (external.length > 0) {
+          parts.push(external);
+          carriedExternalOkf = true;
+        }
       } else {
         // A backlog session (e.g. one whose own upload failed and a later session's full scan
         // re-uploads it) gets the OKF lines too: unlike the harness, the OKF snapshot is pinned per
@@ -2684,6 +2728,12 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
         if (okf.length > 0) {
           parts.push(okf);
           carriedBacklogOkf = true;
+        }
+        // The backlog session's own external OKF lines, as for the current session.
+        const external = okfExternal.linesFor(sessionId);
+        if (external.length > 0) {
+          parts.push(external);
+          carriedExternalOkf = true;
         }
       }
       parts.push(body);
@@ -2714,6 +2764,7 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
     const { success, reason, warnings, unknownSnapshotId, unknownOkfSnapshotId } = result;
     // Committed right away, so the next backlog file carries only the ref once the body landed.
     if (success && carriedBacklogOkf) commitOkfReport(unknownOkfSnapshotId);
+    if (success && carriedExternalOkf) okfExternal.commit(sessionId);
 
     // DD-25 upload feedback. `failedUploads`: the server could not process those uploads and has
     // flagged the failures delivered — forget their keys in both in-memory manifests so this scan
@@ -2861,6 +2912,10 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
   /** @type {string[]} */
   const allWarnings = [];
 
+  // External OKF detection (FR-1): the new transcript lines of the whole run, before any upload,
+  // so every artisyn body below can carry the roots its session reached.
+  await okfExternal.scan(filesToProcess, manifestV2);
+
   const mainPass = [...priorityEntries, ...remainder];
   for (let i = 0; i < mainPass.length; i++) {
     const entry = mainPass[i];
@@ -2997,6 +3052,8 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
       cwd);
   }
 
+  okfExternal.finish();
+
   // `target` closes the loop on every run, not just failing ones: the destination is entirely
   // config-driven, so a stale `serverUrl` uploading successfully to the wrong instance is
   // otherwise indistinguishable in the log from a correct one.
@@ -3008,7 +3065,8 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
   return runResult;
 }
 
-main().catch((err) => {
+// Not under --self-check-parsers: that check only loads the grammars.
+if (!SELF_CHECK_PARSERS) main().catch((err) => {
   // Prefixed `exit:` like every other main() termination line, so a log reader can tell an
   // early exit from a crash without knowing which line came from which branch.
   hookLog(HOOK_FILE, null, 'error', `exit: unhandled error: ${err.message}`, null);

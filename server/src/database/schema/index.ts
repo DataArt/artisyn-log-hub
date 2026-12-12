@@ -300,6 +300,64 @@ export const okfSnapshots = pgTable(
   ],
 );
 
+// Migration 0112: one row per (owner user_id, content id) of an `okf-external-snapshot`
+// artisyn line — an OKF knowledge base outside the session repository. `body` is the line
+// without its `type`, stored verbatim; key, taken-at, file count and stub reason are plain
+// columns so the newest snapshot per key is picked without reading bodies. Deleted when no
+// `session_okf_external_bundles` row points to it (replace step + orphan sweep).
+export const okfExternalSnapshots = pgTable(
+  'okf_external_snapshots',
+  {
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    id: text('id').notNull(),
+    bundleKey: text('bundle_key').notNull(),
+    takenAt: timestamp('taken_at', { withTimezone: true }).notNull(),
+    fileCount: integer('file_count').notNull(),
+    omitted: text('omitted'),
+    body: jsonb('body').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'okf_external_snapshots_pkey',
+      columns: [table.userId, table.id],
+    }),
+  ],
+);
+
+// Migration 0112: grow-only binding of a ROOT session to the latest snapshot of each external
+// OKF bundle key it reported. `(user_id, snapshot_id)` names the bound
+// `okf_external_snapshots` row (no FK, like `sessions.okf_snapshot_id`).
+export const sessionOkfExternalBundles = pgTable(
+  'session_okf_external_bundles',
+  {
+    sessionId: integer('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    bundleKey: text('bundle_key').notNull(),
+    userId: integer('user_id').notNull(),
+    snapshotId: text('snapshot_id').notNull(),
+    boundAt: timestamp('bound_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'session_okf_external_bundles_pkey',
+      columns: [table.sessionId, table.bundleKey],
+    }),
+    index('idx_session_okf_external_bundles_bundle_key').on(table.bundleKey),
+    index('idx_session_okf_external_bundles_user_snapshot').on(
+      table.userId,
+      table.snapshotId,
+    ),
+  ],
+);
+
 export interface HookNonUploadableLog {
   file: string;
   reason: string;

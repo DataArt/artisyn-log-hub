@@ -15,6 +15,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { FAST_MODE_MULTIPLIER } = require('@loghub/pricing');
 
 /** List prices ($/Mtok in, out) used only when the server's model-pricing lookup has no entry. */
 const LIST_PRICES = [
@@ -22,7 +23,6 @@ const LIST_PRICES = [
   [/sonnet/i, 3, 15],
   [/haiku/i, 1, 5],
 ];
-const FAST_MODE_MULTIPLIER = 2;
 const CACHE_TTL_5M_S = 300;
 const CACHE_TTL_1H_S = 3600;
 /** A cache write this big and over half the previous context is a rebuild, not growth. */
@@ -46,21 +46,24 @@ const WORKFLOW_REQUEST_END = 'this request wins:';
 
 /**
  * A per-call pricer. Uses the server's `GET /api/v1/model-pricing` rates (tier-aware through
- * `pickCallRates`) when the model is there, list prices otherwise.
+ * `pickCallRates` of `@loghub/pricing`, which returns `{ in, out, cr, w5, w1 }`) when the model is
+ * there, list prices otherwise. A `tiers` value that is not an array counts as none.
  * @param {Record<string, *>|null} pricing
- * @param {(promptTokens: number, rates: *) => *} pickCallRates
+ * @param {(promptTokens: number, rates: *) => { in: number, out: number, cr: number, w5: number, w1: number }} pickCallRates
  * @returns {{ price: (model: string|null, usage: *) => { read: number, write: number, output: number, input: number }, usedListPrices: () => boolean }}
  */
 function makePricer(pricing, pickCallRates) {
   let listUsed = false;
   function ratesFor(model, promptTokens) {
     const server = pricing && model ? pricing[model] : null;
-    if (server) return pickCallRates(promptTokens, server);
+    if (server) {
+      return pickCallRates(promptTokens, { ...server, tiers: Array.isArray(server.tiers) ? server.tiers : null });
+    }
     listUsed = true;
     const hit = LIST_PRICES.find(([re]) => re.test(model || ''));
     const pin = hit ? hit[1] : 3;
     const pout = hit ? hit[2] : 15;
-    return { priceIn: pin, priceOut: pout, priceCacheR: pin * 0.1, priceCacheW5m: pin * 1.25, priceCacheW1h: pin * 2 };
+    return { in: pin, out: pout, cr: pin * 0.1, w5: pin * 1.25, w1: pin * 2 };
   }
   return {
     price(model, usage) {
@@ -68,10 +71,10 @@ function makePricer(pricing, pickCallRates) {
       const r = ratesFor(model, t.input + t.read + t.write5m + t.write1h);
       const fast = usage && usage.speed === 'fast' ? FAST_MODE_MULTIPLIER : 1;
       return {
-        read: (t.read * r.priceCacheR) / 1e6,
-        write: (t.write5m * r.priceCacheW5m + t.write1h * r.priceCacheW1h) / 1e6,
-        output: (t.output * fast * r.priceOut) / 1e6,
-        input: (t.input * fast * r.priceIn) / 1e6,
+        read: (t.read * r.cr) / 1e6,
+        write: (t.write5m * r.w5 + t.write1h * r.w1) / 1e6,
+        output: (t.output * fast * r.out) / 1e6,
+        input: (t.input * fast * r.in) / 1e6,
       };
     },
     usedListPrices: () => listUsed,

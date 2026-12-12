@@ -54,6 +54,9 @@ const {
 
 const HOOK_FILE = 'prompt-upload-hook.js';
 
+// `--self-check`: the load check of every bundled entry (hook 5.0.0+) — every require above has run.
+require('./hook-log').exitIfSelfCheck(HOOK_FILE);
+
 // ---------------------------------------------------------------------------
 // argv parsing
 // ---------------------------------------------------------------------------

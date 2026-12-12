@@ -10,6 +10,9 @@ const ROOT = path.join(__dirname, '..');
 const INSTALLER_DIR = path.join(ROOT, 'artisyn-hooks-installer');
 const HOOK_TOOL_DIR = path.join(ROOT, 'hook', '.claude', 'telemetry_tool');
 const INSTALL_MD = path.join(ROOT, 'hook', 'INSTALL_HOOK.md');
+// Hook 5.0.0+: the plugin ships the esbuild bundles of hook/scripts/build.js, not the sources.
+const hookBuild = require(path.join(ROOT, 'hook', 'scripts', 'build.js'));
+const HOOK_BUILD_DIR = hookBuild.DEFAULT_OUT_DIR;
 const DEFAULT_STATIC_DIR = path.join(ROOT, 'server', 'src', 'public', 'static');
 
 // Output directory for the tarballs and installer-version.json. `npm run build` uses the default;
@@ -90,140 +93,118 @@ function ensureInstallerVersionTracksHook(
   return pkg.version;
 }
 
-// Every file that must reach an installed plugin. This is an EXPLICIT list, so adding a new module
-// under `hook/.claude/telemetry_tool/` without adding it here ships an install whose hooks all die
-// with MODULE_NOT_FOUND on their first `require` — the packed tarball simply would not contain it.
-// `assertHookFilesComplete()` below fails the build rather than letting that happen again.
-const HOOK_JS_FILES = [
-  'telemetry-hook.js',
-  'lifecycle-hook.js',
-  'send-logs-hook.js',
-  'upload-logs.js',
-  // Upload skip rule and the `.claude-logs.sent.v2` manifest (hook 3.2.0, DD-26).
-  'upload-skip.js',
-  // Append uploads of `claude` / `claude-subagent` logs (hook 3.3.0, traffic optimization).
-  'append-upload.js',
-  'prompt-upload-hook.js',
-  'session-files.js',
-  'spawn-hidden.js',
-  'env-context.js',
-  'git-context.js',
-  'write-telemetry.js',
-  'hook-log.js',
-  'recommendations.js',
-  'otel-receiver.js',
-  'otel-register.js',
-  'otel-endpoint-check.js',
-  'otel-restart.js',
-  'throttle-state.js',
-  // Per-user upload job queue (`~/.artisyn/upload/`) shared by the hooks and the receiver's
-  // uploader role.
-  'upload-queue.js',
-  // Node.js version advisory shown on `SessionStart` (FR-16).
-  'node-version-check.js',
-  // Shared async LLM-invocation helper, skill catalog, the combined worker,
-  // its own failure-cap state, and the `Stop` trigger that spawns it (wired
-  // into `HOOKS_JSON`'s `Stop:` below).
-  'claude-invoke-async.js',
-  'skill-catalog.js',
-  'post-turn-analysis-hook.js',
-  'post-turn-analysis-worker.js',
-  'advisor-evidence.js',
-  'session-attribution-state.js',
-  // Provenance markers for, and reliable tree-kill of, every child process the hooks spawn.
-  'process-marker.js',
-  // Hostile-repository guards (hook 3.5.0): installed root, http check, telemetryDir, model names,
-  // project MCP approval — and the shell-free spawn with a minimal env for probes and `claude -p`.
-  'hook-guards.js',
-  'safe-spawn.js',
-  // Harness snapshot builder (catalog + agents + system context + static MCP config, DD-2 id) and
-  // its known-snapshot-ids / per-session-id state.
-  'harness-snapshot.js',
-  // Per-entry `gitStatus` of the harness snapshot — `require`d by harness-snapshot.js.
-  'harness-git-status.js',
-  'harness-state.js',
-  // OKF snapshot builder (KB bundle detection, ignored flags, content-hash id) and its
-  // known-snapshot-ids / content-hash-cache state — `require`d at startup by send-logs-hook.
-  'okf-snapshot.js',
-  'okf-state.js',
-  // Pre-upload drop of malformed NDJSON lines, shared by both upload hooks.
-  'ndjson-sanitize.js',
-  // Pre-upload stub of base64 binary payloads (images, PDFs) in transcripts (hook 4.2.0) —
-  // `require`d by send-logs-hook, prompt-upload-hook and append-upload.
-  'binary-stub.js',
-  // WAF-blocked OTEL chunk records (`otel-blocked.json`): backoff, due selection, re-spread and
-  // disk guard — `require`d at startup by send-logs-hook.
-  'otel-blocked.js',
-  // Change surface: the throttled tracked-codebase measurement `send-logs-hook.js` ships as
-  // a `code-inventory` event, and the per-edit-call line counts `lifecycle-hook.js` derives from
-  // `tool_response`. Both are `require`d at hook startup — an install missing either dies with
-  // MODULE_NOT_FOUND, which is exactly what this list exists to prevent.
-  'code-inventory.js',
-  'edit-result-counts.js',
-  // `$CLAUDE_CONFIG_DIR`-aware resolution of the user-level Claude dir (transcripts, skills,
-  // plugins, user settings) — `require`d by send-logs-hook, session-files, skill-catalog and
-  // otel-endpoint-check.
-  'claude-config-dir.js',
-  // `ARTISYN_PROJECT_ROOT` override of the project root — `require`d by git-context.js, so every
-  // hook dies with MODULE_NOT_FOUND without it.
-  'project-root-override.js',
-  // CLI tool wrapper: name rules, config fetch/cache/markers (`require`d by telemetry-hook), the
-  // SessionStart shim generation + pre-flight (`require`d by lifecycle-hook), the stdout tee the
-  // generated Bash shims run, the PowerShell PreToolUse entry (wired into `HOOKS_JSON`'s
-  // `PreToolUse:` below) and the `tool-calls` upload assembly (`require`d by send-logs-hook and
-  // session-files).
-  'tool-wrap-names.js',
-  'tool-wrap-config.js',
-  'tool-wrap-shims.js',
-  'tool-wrap-tee.js',
-  'tool-wrap-powershell.js',
-  'tool-wrap-records.js',
-  // Per-user shared OTEL receiver (hook 2.30.0+): the `~/.artisyn/otel/` state dir, the managed
-  // settings reader, the effective-config / reason / write-rule logic, and the user-level
-  // SessionStart hook the installer copies to `~/.artisyn/otel/bin/` in proxy mode.
-  'user-state.js',
-  'managed-settings.js',
-  'otel-status.js',
-  'otel-ensure-receiver.js',
-  // Hook 4.0.0 self-bootstrap: the per-user state bootstrap (`require`d by lifecycle-hook on
-  // SessionStart; also the `--installer` CLI the installer spawns from the just-installed plugin)
-  // and the user-level OTEL settings writer it uses (none / proxy / keep / replace, DD-21).
-  'user-state-bootstrap.js',
-  'user-otel-settings.js',
-];
+// Every script Node starts directly, each shipped as one self-contained esbuild bundle (hook 5.0.0+,
+// hook/scripts/build.js → hook/build/). Modules that are only `require`d live inside the bundles and
+// are not shipped as files. The name stays HOOK_JS_FILES: it is still exactly the `.js` files of the
+// plugin's scripts/ folder. `assertHookEntriesComplete()` fails the build when a script that is
+// started by path is not an entry — it would be missing from every install.
+const HOOK_JS_FILES = hookBuild.ENTRY_FILES;
+
+/** `.js` names of the plugin scripts the `hooks.json` commands run. */
+function hooksJsonScripts(hooksJson = HOOKS_JSON) {
+  const names = new Set();
+  for (const groups of Object.values(hooksJson.hooks)) {
+    for (const group of groups) {
+      for (const hook of group.hooks || []) {
+        const m = /\/scripts\/([^/]+\.js)$/.exec(String((hook.args || [])[0] || ''));
+        if (m) names.add(m[1]);
+      }
+    }
+  }
+  return [...names].sort();
+}
 
 /**
- * Fail the build when `hook/.claude/telemetry_tool/` holds a `.js` module that `HOOK_JS_FILES`
- * does not list, or lists one that no longer exists.
- *
- * Exists because the omission is otherwise invisible until an end user installs: the tarball packs
- * only the listed files, so a missing module turns into MODULE_NOT_FOUND inside every hook on the
- * user's machine, while the source tree, the tests and this repo's own dogfooded plugin copy all
- * keep working. `throttle-state.js` was added and shipped un-bundled exactly once; this stops the
- * second time.
- *
- * `__tests__/` is skipped — tests are deliberately not shipped.
+ * `.js` names a hook source starts by path: `path.join(__dirname, '<x>.js')`, the
+ * `*_SCRIPT = '<x>.js'` constants (receiver, uploader) and the `BIN_FILES` copied to
+ * `~/.artisyn/otel/bin/`. Pure over `{ name: text }`.
  */
-function assertHookFilesComplete() {
-  const onDisk = fs.readdirSync(HOOK_TOOL_DIR, { withFileTypes: true })
+function scriptsStartedByPath(sources) {
+  const names = new Set();
+  for (const text of Object.values(sources)) {
+    for (const m of text.matchAll(/__dirname,\s*'([a-z0-9-]+\.js)'/g)) names.add(m[1]);
+    for (const m of text.matchAll(/_SCRIPT\s*=\s*'([a-z0-9-]+\.js)'/g)) names.add(m[1]);
+    const bin = /const BIN_FILES\s*=\s*\[([^\]]*)\]/.exec(text);
+    if (bin) for (const m of bin[1].matchAll(/'([a-z0-9-]+\.js)'/g)) names.add(m[1]);
+  }
+  return [...names].sort();
+}
+
+/**
+ * Entry-point check: every script that `hooks.json` runs or a hook starts by path must be a bundled
+ * entry, and every entry must exist as a source. Returns the problems (empty = ok). Pure.
+ */
+function findHookEntryProblems(entries, sourceNames, hooksScripts, startedByPath) {
+  const problems = [];
+  const listed = new Set(entries);
+  for (const name of hooksScripts) {
+    if (!listed.has(name)) problems.push(`hooks.json runs ${name}, which is not a bundled entry`);
+  }
+  for (const name of startedByPath) {
+    if (!listed.has(name)) problems.push(`a hook starts ${name} by path, but it is not a bundled entry`);
+  }
+  for (const name of entries) {
+    if (!sourceNames.includes(name)) problems.push(`entry ${name} does not exist in hook/.claude/telemetry_tool/`);
+  }
+  return problems;
+}
+
+/**
+ * Fail the build when a script started by path is not bundled as an entry (see HOOK_JS_FILES).
+ * Without it the omission stays invisible until an end user installs: the hook that starts it then
+ * spawns a file that does not exist. `__tests__/` is skipped.
+ */
+function assertHookEntriesComplete() {
+  const sourceNames = fs.readdirSync(HOOK_TOOL_DIR, { withFileTypes: true })
     .filter((e) => e.isFile() && e.name.endsWith('.js'))
     .map((e) => e.name)
     .sort();
-
-  const listed = new Set(HOOK_JS_FILES);
-  const missingFromList = onDisk.filter((name) => !listed.has(name));
-  const missingFromDisk = HOOK_JS_FILES.filter((name) => !onDisk.includes(name));
-
-  if (missingFromList.length || missingFromDisk.length) {
-    console.error('HOOK_JS_FILES has drifted from hook/.claude/telemetry_tool/:');
-    if (missingFromList.length) {
-      console.error(`  On disk but NOT bundled (installs would crash): ${missingFromList.join(', ')}`);
-    }
-    if (missingFromDisk.length) {
-      console.error(`  Bundled but missing on disk: ${missingFromDisk.join(', ')}`);
-    }
+  const sources = Object.fromEntries(sourceNames.map((n) => [n, fs.readFileSync(path.join(HOOK_TOOL_DIR, n), 'utf8')]));
+  const problems = findHookEntryProblems(HOOK_JS_FILES, sourceNames, hooksJsonScripts(), scriptsStartedByPath(sources));
+  if (problems.length) {
+    console.error('Hook entry points are incomplete:');
+    for (const p of problems) console.error(`  ${p}`);
     process.exit(1);
   }
+}
+
+/** Builds the hook bundles into hook/build/ and runs their self-checks; exits 1 on failure. */
+function buildHookBundles() {
+  try {
+    const { files } = hookBuild.buildHook();
+    const total = files.reduce((s, f) => s + f.bytes, 0);
+    console.log(`  ${files.length} files, ${(total / 1024).toFixed(1)} KiB → ${HOOK_BUILD_DIR}`);
+  } catch (err) {
+    console.error(`Hook build failed: ${err && err.message ? err.message : String(err)}`);
+    process.exit(1);
+  }
+  const problems = hookBuild.checkBuild(HOOK_BUILD_DIR);
+  if (problems.length) {
+    console.error('Hook build self-check failed:');
+    for (const p of problems) console.error(`  ${p}`);
+    process.exit(1);
+  }
+}
+
+/**
+ * `[archive path below scripts/, absolute file]` of every shipped build file: the entry bundles,
+ * `wasm/*.wasm` and the licence texts of the bundled third-party packages (`wasm/<pkg>.LICENSE`).
+ * Source maps and the build marker stay out; `version.json` / `package.json` are written by
+ * packMarketplaceTarball itself.
+ */
+function shippedBuildFiles(buildDir = HOOK_BUILD_DIR) {
+  const files = HOOK_JS_FILES.map((name) => [name, path.join(buildDir, name)]);
+  for (const [, file] of [...hookBuild.WASM_FILES, ...hookBuild.LICENSE_FILES]) {
+    files.push([`wasm/${file}`, path.join(buildDir, 'wasm', file)]);
+  }
+  return files;
+}
+
+/** A bundle as shipped: without the trailing `//# sourceMappingURL=` line (the map is not shipped). */
+function stripSourceMapComment(data) {
+  const text = data.toString('utf8');
+  const stripped = text.replace(/\n\/\/# sourceMappingURL=[^\n]*\n?$/, '\n');
+  return stripped === text ? data : Buffer.from(stripped, 'utf8');
 }
 
 function compileCli() {
@@ -500,9 +481,9 @@ function packMarketplaceTarball() {
 
   entries.push([`${PLUGIN_ROOT}/hooks/hooks.json`, JSON.stringify(HOOKS_JSON, null, 2) + '\n']);
 
-  for (const filename of HOOK_JS_FILES) {
-    const data = fs.readFileSync(path.join(HOOK_TOOL_DIR, filename));
-    entries.push([`${PLUGIN_ROOT}/scripts/${filename}`, data]);
+  for (const [rel, file] of shippedBuildFiles()) {
+    const data = fs.readFileSync(file);
+    entries.push([`${PLUGIN_ROOT}/scripts/${rel}`, rel.endsWith('.js') ? stripSourceMapComment(data) : data]);
   }
 
   const scriptsVersionJson = Buffer.from(JSON.stringify({ version }) + '\n', 'utf8');
@@ -520,7 +501,9 @@ function packMarketplaceTarball() {
 
   const gz = buildTarGz(entries);
   const wrote = writeFileIfChanged(HOOKS_TARBALL, gz);
+  const rawBytes = entries.reduce((sum, [, data]) => sum + (Buffer.isBuffer(data) ? data.length : Buffer.byteLength(data, 'utf8')), 0);
   console.log(`  ${wrote ? 'Written' : 'Unchanged'}: ${HOOKS_TARBALL}`);
+  console.log(`  Plugin tarball: ${(gz.length / 1024).toFixed(1)} KiB gzip (${entries.length} files, ${(rawBytes / 1024).toFixed(1)} KiB raw)`);
 
   return { version, pluginJson, scriptsVersionJson };
 }
@@ -558,8 +541,11 @@ function main() {
     process.exit(1);
   }
 
-  console.log('Checking every hook module is bundled...');
-  assertHookFilesComplete();
+  console.log('Checking every directly started hook script is a bundled entry...');
+  assertHookEntriesComplete();
+
+  console.log('Building the hook bundles (hook/scripts/build.js)...');
+  buildHookBundles();
 
   console.log('Compiling CLI...');
   compileCli();
@@ -611,6 +597,12 @@ module.exports = {
   DEFAULT_STATIC_DIR,
   HOOKS_JSON,
   HOOK_JS_FILES,
+  HOOK_BUILD_DIR,
+  hooksJsonScripts,
+  scriptsStartedByPath,
+  findHookEntryProblems,
+  shippedBuildFiles,
+  stripSourceMapComment,
   MARKETPLACE_NAME,
   PLUGIN_NAME,
   MARKETPLACE_ROOT,

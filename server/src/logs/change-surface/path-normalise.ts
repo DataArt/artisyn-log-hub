@@ -13,7 +13,25 @@
  * `KNOWN_TOP_LEVEL_DIRS`, which guesses a repo-relative path from a known-directory
  * list. Change surface itself never guesses — it strips a repo root it was actually
  * told about, and honestly reports everything else as out-of-repo.
+ *
+ * The root-matching and lexical path helpers live in `@loghub/okf-access` (shared with the hook)
+ * and are re-exported here, so they have exactly one definition.
  */
+import {
+  cleanSegments,
+  stripLongestRoot,
+  toPosix,
+  usableRepoRoots,
+} from '@loghub/okf-access';
+
+export {
+  collapseDots,
+  collapseRepoRelative,
+  msysToWindows,
+  resolveRepoPath,
+  stripRepoRootPreservingCase,
+  usableRepoRoots,
+} from '@loghub/okf-access';
 
 /**
  * Hard cap on the two `varchar(1024)` columns (`path_key`, `raw_path`).
@@ -58,92 +76,6 @@ export interface NormalisedChangedPath {
    * leaves `cs_computed_at` `NULL` — "no data", never a fabricated `0`.
    */
   outsideRepo: boolean;
-}
-
-/** Backslashes to forward slashes; nothing else is rewritten. */
-function toPosix(value: string): string {
-  return value.replace(/\\/g, '/');
-}
-
-/** Slash-normalise a candidate root and drop its trailing slash. */
-function normaliseRoot(root: string): string {
-  const posix = toPosix(root).trim();
-  // A bare `/` (or `C:/`) has nothing to strip beyond the separator itself.
-  return posix.length > 1 && posix.endsWith('/')
-    ? posix.slice(0, -1)
-    : posix === '/'
-      ? ''
-      : posix;
-}
-
-/**
- * Strip the **longest** candidate root that matches on a `/` boundary.
- *
- * Longest-match is what makes linked worktrees work: `getGitRoot()` resolves via
- * `--git-common-dir` and therefore returns the *primary* checkout's root, so a session
- * run inside a worktree uploads both roots and the deeper one has to win. The `/`
- * boundary is what keeps root `…/repo` from swallowing `…/repoX/file.ts`.
- */
-function stripLongestRoot(
-  posixPath: string,
-  roots: readonly string[],
-): string | null {
-  const lowerPath = posixPath.toLowerCase();
-  let bestRootLength = -1;
-  let best: string | null = null;
-  for (const root of roots) {
-    const prefix = `${root.toLowerCase()}/`;
-    if (!lowerPath.startsWith(prefix)) continue;
-    const rest = posixPath.slice(prefix.length);
-    if (rest.length === 0) continue; // the root directory itself, not a file
-    if (root.length > bestRootLength) {
-      bestRootLength = root.length;
-      best = rest;
-    }
-  }
-  return best;
-}
-
-/** Drop `./` segments and empty segments left by `//` or a leading slash. */
-function cleanSegments(relPath: string): string[] {
-  return relPath.split('/').filter((seg) => seg.length > 0 && seg !== '.');
-}
-
-/**
- * The candidate roots that can actually be stripped: slash-normalised, trailing slash
- * dropped, and empty / bare-`/` / non-string entries removed. An empty result means the
- * repo root is unknown.
- */
-export function usableRepoRoots(
-  candidateRoots: readonly (string | null | undefined)[] | null | undefined,
-): string[] {
-  return (candidateRoots ?? [])
-    .map((root) => (typeof root === 'string' ? normaliseRoot(root) : ''))
-    .filter((root) => root.length > 0);
-}
-
-/**
- * Strip the longest matching candidate root from a raw path and return the repo-relative
- * remainder in its **original case**, or `null` when nothing matched.
- *
- * Same matching rules as {@link normaliseChangedPath} — backslashes become `/`, roots are
- * slash-normalised with empties dropped, matching is case-insensitive on a `/` boundary,
- * the longest root wins, and empty / `.` segments are dropped — but without the
- * case-folded identity columns. `null` covers: no usable root, a path outside every root,
- * and the root directory itself (no segments left).
- */
-export function stripRepoRootPreservingCase(
-  rawPath: string,
-  candidateRoots: readonly (string | null | undefined)[],
-): string | null {
-  const roots = usableRepoRoots(candidateRoots);
-  if (roots.length === 0) return null;
-
-  const stripped = stripLongestRoot(toPosix(rawPath ?? ''), roots);
-  if (stripped === null) return null;
-
-  const segments = cleanSegments(stripped);
-  return segments.length === 0 ? null : segments.join('/');
 }
 
 /** The un-normalisable outcome, shared by the two "nothing to strip" branches. */
@@ -209,81 +141,4 @@ export function normaliseChangedPath(
     depth: folderSegments.length,
     outsideRepo: false,
   };
-}
-
-/** `/d/x/…` (Git Bash / MSYS spelling of a Windows drive path) → `D:/x/…`; anything else as is. */
-function msysToWindows(posixPath: string): string | null {
-  const m = /^\/([a-zA-Z])(\/.*)?$/.exec(posixPath);
-  return m ? `${m[1].toUpperCase()}:${m[2] ?? '/'}` : null;
-}
-
-/** Resolve `.` / `..` segments of a slash-normalised absolute path (no filesystem access). */
-function collapseDots(posixPath: string): string {
-  const leadingSlash = posixPath.startsWith('/');
-  const out: string[] = [];
-  for (const seg of posixPath.split('/')) {
-    if (seg === '' || seg === '.') continue;
-    if (seg === '..') {
-      // Never climb above a drive letter (`D:`) or the filesystem root.
-      if (out.length > 0 && !/^[a-zA-Z]:$/.test(out[out.length - 1])) out.pop();
-      continue;
-    }
-    out.push(seg);
-  }
-  return (leadingSlash ? '/' : '') + out.join('/');
-}
-
-/**
- * Collapse a **repo-relative** path (OKF v0.3 pointer resolution, DD-P1): split on `/`, drop
- * empty and `.` segments, `..` pops the previous segment. Returns `null` when a `..` would climb
- * above the repo root, `''` for the repo root itself, and the joined path otherwise (no leading or
- * trailing slash, original case).
- */
-export function collapseRepoRelative(p: string): string | null {
-  const out: string[] = [];
-  for (const seg of p.split('/')) {
-    if (seg === '' || seg === '.') continue;
-    if (seg === '..') {
-      if (out.length === 0) return null;
-      out.pop();
-      continue;
-    }
-    out.push(seg);
-  }
-  return out.join('/');
-}
-
-/**
- * Repo-relative path of an **absolute** path, in its original case, or `null` (OKF usage, FR-2).
- *
- * Backslashes become `/`, `.` / `..` segments are resolved, then the longest matching candidate
- * root is stripped with the {@link stripRepoRootPreservingCase} rules (case-insensitive, `/`
- * boundary). A Git Bash spelling `/d/repo/…` is retried as `D:/repo/…` when it matches no root.
- *
- * Returns `''` for the repo root itself (so a caller can key the root folder), the relative path
- * without leading or trailing slash otherwise, and `null` when the session has no usable root or
- * the path is outside every root — nothing is stored then.
- */
-export function resolveRepoPath(
-  absPath: string,
-  candidateRoots: readonly (string | null | undefined)[] | null | undefined,
-): string | null {
-  const roots = usableRepoRoots(candidateRoots);
-  if (roots.length === 0 || typeof absPath !== 'string') return null;
-
-  const tryOne = (posixPath: string): string | null => {
-    const trimmed =
-      posixPath.length > 1 && posixPath.endsWith('/')
-        ? posixPath.slice(0, -1)
-        : posixPath;
-    const lower = trimmed.toLowerCase();
-    if (roots.some((root) => root.toLowerCase() === lower)) return '';
-    return stripRepoRootPreservingCase(trimmed, roots);
-  };
-
-  const collapsed = collapseDots(toPosix(absPath.trim()));
-  const direct = tryOne(collapsed);
-  if (direct !== null) return direct;
-  const windows = msysToWindows(collapsed);
-  return windows === null ? null : tryOne(windows);
 }

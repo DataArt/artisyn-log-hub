@@ -9,6 +9,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import type { OkfUsageExternalBundle } from '../../../../models/repositories';
 import { fetchRepoOkfUsage } from '../../../api';
 import { toIsoDateBounds } from '../reports/report-url';
 import { LoadingSkeleton } from '../session-log/okf/SessionOkfStates';
@@ -27,6 +28,7 @@ export interface RepoOkfTabProps {
 }
 
 const NO_BUNDLE_ROOTS: readonly string[] = [];
+const NO_EXTERNAL_BUNDLES: readonly OkfUsageExternalBundle[] = [];
 
 export function RepoOkfTab({ repoId, teamId }: RepoOkfTabProps) {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -97,6 +99,7 @@ export function RepoOkfTab({ repoId, teamId }: RepoOkfTabProps) {
         filters={filters}
         onChange={onChange}
         bundleRoots={data?.bundleRoots ?? NO_BUNDLE_ROOTS}
+        externalBundles={data?.externalBundles ?? NO_EXTERNAL_BUNDLES}
       />
       <div className="min-h-0 flex-1 overflow-y-auto">{body}</div>
     </div>

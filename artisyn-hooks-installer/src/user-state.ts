@@ -79,7 +79,8 @@ export function stateFilePath(name: StateFileName, opts: StateDirOpts = {}): str
 /** Parse a JSON object file; `null` when missing, unreadable, not JSON or not a plain object. */
 export function readJsonObject(file: string): Record<string, unknown> | null {
   try {
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+    // A leading UTF-8 BOM is not part of the JSON (twin of the hook's user-state.js).
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) as unknown;
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
   } catch {
     return null;

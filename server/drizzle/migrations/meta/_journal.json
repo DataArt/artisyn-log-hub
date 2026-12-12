@@ -785,6 +785,13 @@
       "when": 1797067200000,
       "tag": "0111_effort_level_per_call",
       "breakpoints": true
+    },
+    {
+      "idx": 112,
+      "version": "7",
+      "when": 1797153600000,
+      "tag": "0112_okf_external_snapshots",
+      "breakpoints": true
     }
   ]
 }

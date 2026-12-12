@@ -113,6 +113,8 @@ export interface OkfSessionTreeSpec {
   sessionId: string;
   /** Git remote of the repository. */
   repoUrl: string;
+  /** The repository's `git.root` and every line's `cwd`. Default `OKF_REPO_ROOT`. */
+  repoRoot?: string;
   /** Default `main`. */
   branch?: string;
   /** The user's prompt. Default `read the KB`. */
@@ -132,6 +134,71 @@ export interface OkfSessionTreeSpec {
    * line (the snapshot must already be stored for the same user). Default true (full line too).
    */
   sendFull?: boolean;
+  /**
+   * Hook 5.0.0+: `okf-external-snapshot` lines of OKF knowledge bases outside the repository
+   * (2026-12-11 okf-external-kb-bundles), appended to the artisyn body. A raw object is sent as
+   * it is (a malformed line); a spec is built by `okfExternalSnapshotLine`.
+   */
+  external?: Array<OkfExternalSpec | { raw: Record<string, unknown> }>;
+}
+
+/** One external OKF knowledge base as the hook reports it (`okf-external-snapshot`). */
+export interface OkfExternalSpec {
+  /** Normalised absolute root (the key), e.g. `/work/team-kb`. */
+  key: string;
+  /** Default now. */
+  takenAt?: string;
+  /** Every file and the index gitignored / not in git. Default false. */
+  ignored?: boolean;
+  /** File paths relative to the key (the root's `index.md` is added when missing). */
+  files: Array<string | { path: string; size?: number }>;
+  /** Stub line: the files are left out. */
+  omitted?: 'max-files' | 'max-bundles';
+}
+
+/** An `okf-external-snapshot` line (hook 5.0.0 shape) with a sha256 id of its content. */
+export function okfExternalSnapshotLine(spec: OkfExternalSpec): Record<string, unknown> {
+  const ignored = spec.ignored ?? false;
+  const files = spec.files.map((f) => (typeof f === 'string' ? { path: f } : f));
+  if (!files.some((f) => f.path === 'index.md')) files.push({ path: 'index.md' });
+  // Hook 5.0.0 always sends the front-matter metadata: an OKF 0.3 index and typed articles.
+  const bundles =
+    spec.omitted !== undefined
+      ? []
+      : [
+          {
+            root: spec.key,
+            index: 'index.md',
+            ignored,
+            okfVersion: '0.3',
+            files: files
+              .map((f) => ({
+                path: f.path,
+                ignored,
+                size: f.size ?? 1000,
+                hash: createHash('sha256').update(`okf-external:${spec.key}/${f.path}:${f.size ?? 1000}`).digest('hex'),
+                meta: {
+                  frontMatter: true,
+                  hasGenerated: true,
+                  hasTimestamp: false,
+                  type: f.path === 'index.md' ? 'Index' : 'Article',
+                },
+              }))
+              .sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0)),
+          },
+        ];
+  const okfExternalSnapshotId = createHash('sha256')
+    .update(JSON.stringify([spec.key, spec.omitted ?? null, 0, bundles]))
+    .digest('hex');
+  return {
+    type: 'okf-external-snapshot',
+    schemaVersion: 1,
+    okfExternalSnapshotId,
+    key: spec.key,
+    takenAt: spec.takenAt ?? new Date().toISOString(),
+    ...(spec.omitted !== undefined ? { omitted: spec.omitted } : {}),
+    bundles,
+  };
 }
 
 /** One upload of the tree, exactly as the hook would send it. */
@@ -195,7 +262,7 @@ export function okfSnapshotBody(spec: OkfSnapshotSpec): OkfSnapshotBody {
   return { type: 'okf-snapshot', okfSnapshotId, schemaVersion: 1, bundles };
 }
 
-const abs = (rel: string): string => `${OKF_REPO_ROOT}/${rel.replace(/\/+$/, '')}`;
+const abs = (rel: string, root: string = OKF_REPO_ROOT): string => `${root}/${rel.replace(/\/+$/, '')}`;
 
 /**
  * One tool call of an agent transcript: the `tool_use` block (its `id` is filled in) and the
@@ -297,10 +364,10 @@ export function agentTranscriptLines(o: AgentTranscriptOptions, steps: readonly 
   return lines;
 }
 
-/** The tool step of one OKF action (Read / Grep / Bash / PowerShell / Edit under `OKF_REPO_ROOT`). */
-function okfStep(action: OkfAction): AgentToolStep {
+/** The tool step of one OKF action (Read / Grep / Bash / PowerShell / Edit under `root`). */
+function okfStep(action: OkfAction, root: string = OKF_REPO_ROOT): AgentToolStep {
   if ('read' in action) {
-    const input: Record<string, unknown> = { file_path: abs(action.read) };
+    const input: Record<string, unknown> = { file_path: abs(action.read, root) };
     if (action.offset !== undefined) input.offset = action.offset;
     if (action.limit !== undefined) input.limit = action.limit;
     return { name: 'Read', input, result: action.result ?? 'r'.repeat(action.bytes ?? 1000) };
@@ -308,7 +375,7 @@ function okfStep(action: OkfAction): AgentToolStep {
   if ('grep' in action) {
     return {
       name: 'Grep',
-      input: { pattern: action.pattern ?? 'TODO', path: abs(action.grep) },
+      input: { pattern: action.pattern ?? 'TODO', path: abs(action.grep, root) },
       result: action.result ?? 'g'.repeat(action.bytes ?? 100),
     };
   }
@@ -318,13 +385,13 @@ function okfStep(action: OkfAction): AgentToolStep {
   if ('psRead' in action) {
     return {
       name: 'PowerShell',
-      input: { command: `Get-Content '${abs(action.psRead)}'` },
+      input: { command: `Get-Content '${abs(action.psRead, root)}'` },
       result: action.result ?? 'p'.repeat(1000),
     };
   }
   return {
     name: 'Edit',
-    input: { file_path: abs(action.edit), old_string: 'old', new_string: 'new' },
+    input: { file_path: abs(action.edit, root), old_string: 'old', new_string: 'new' },
     result: 'The file has been updated.',
   };
 }
@@ -337,15 +404,17 @@ function agentLines(
   actions: readonly OkfAction[],
   start: Date,
   sidechain: boolean,
+  root: string = OKF_REPO_ROOT,
 ): object[] {
-  return agentTranscriptLines({ sessionId, idPrefix, prompt, start, sidechain, cwd: OKF_REPO_ROOT }, actions.map(okfStep));
+  return agentTranscriptLines({ sessionId, idPrefix, prompt, start, sidechain, cwd: root }, actions.map((a) => okfStep(a, root)));
 }
 
 /** The uploads of one OKF session tree (DD-36). */
 export function okfSessionTree(spec: OkfSessionTreeSpec): OkfSessionTree {
   const start = spec.at ?? new Date(Date.now() - DAY_MS);
   const prompt = spec.prompt ?? 'read the KB';
-  const git = { repo: spec.repoUrl, branch: spec.branch ?? 'main', root: OKF_REPO_ROOT, worktreeRoot: OKF_REPO_ROOT };
+  const root = spec.repoRoot ?? OKF_REPO_ROOT;
+  const git = { repo: spec.repoUrl, branch: spec.branch ?? 'main', root, worktreeRoot: root };
   const snapshot = spec.snapshot === null ? null : okfSnapshotBody(spec.snapshot);
   const sendFull = spec.sendFull ?? true;
 
@@ -358,8 +427,10 @@ export function okfSessionTree(spec: OkfSessionTreeSpec): OkfSessionTree {
         ];
   const subAgents = spec.subAgents ?? [];
   const endAt = new Date(start.getTime() + (60 + subAgents.length * 60 + (spec.actions?.length ?? 0) * 10) * 1000);
+  const externalLines = (spec.external ?? []).map((e) => ('raw' in e ? e.raw : okfExternalSnapshotLine(e)));
   const artisyn = ndjson([
     ...okfLines,
+    ...externalLines,
     { event: 'prompt_start', timestamp: start.toISOString(), session_id: spec.sessionId, prompt, git },
     { event: 'prompt_stop', timestamp: endAt.toISOString(), session_id: spec.sessionId },
   ]);
@@ -373,7 +444,7 @@ export function okfSessionTree(spec: OkfSessionTreeSpec): OkfSessionTree {
     { params: artisynParams, body: artisyn },
     {
       params: { sessionId: spec.sessionId, type: 'claude' },
-      body: ndjson(agentLines(spec.sessionId, spec.sessionId, prompt, spec.actions ?? [], start, false)),
+      body: ndjson(agentLines(spec.sessionId, spec.sessionId, prompt, spec.actions ?? [], start, false, root)),
     },
   ];
   subAgents.forEach((agent, i) => {
@@ -385,7 +456,7 @@ export function okfSessionTree(spec: OkfSessionTreeSpec): OkfSessionTree {
         parentSessionId: spec.sessionId,
         ...(agent.description ? { agentDescription: agent.description } : {}),
       },
-      body: ndjson(agentLines(spec.sessionId, agent.agentId, agent.task, agent.actions, agentStart, true)),
+      body: ndjson(agentLines(spec.sessionId, agent.agentId, agent.task, agent.actions, agentStart, true, root)),
     });
   });
   return { uploads, okfSnapshotId: snapshot?.okfSnapshotId ?? null, snapshotBody: snapshot };

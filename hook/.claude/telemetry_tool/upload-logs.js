@@ -54,6 +54,7 @@ const zlib = require('zlib');
 
 const { hookLog } = require('./hook-log');
 const { canResumePending } = require('./upload-skip');
+const { proxyAgentFor, proxyLabel } = require('./proxy-agent');
 
 const HOOK_FILE = 'upload-logs.js';
 
@@ -1195,7 +1196,9 @@ function uploadFile(serverUrl, apiKey, namespace, sessionId, body, timeoutMs, ho
     // `serverUrl` otherwise shows up as a bare ENOTFOUND/HTTP status with no hint of where the
     // upload was actually addressed. Origin only: the path/query carry the sessionId, and the
     // API key travels in a header that is never logged.
-    const reqCtx = `size=${bodyMb}MB timeout=${timeoutMs}ms target=${urlObj.origin}`;
+    // `via=` names the proxy (host:port only, never its credentials) when HTTP(S)_PROXY applies.
+    const viaProxy = proxyLabel(urlObj);
+    const reqCtx = `size=${bodyMb}MB timeout=${timeoutMs}ms target=${urlObj.origin}${viaProxy ? ` via=${viaProxy}` : ''}`;
 
     const transport = urlObj.protocol === 'https:' ? https : http;
     const options = {
@@ -1208,6 +1211,8 @@ function uploadFile(serverUrl, apiKey, namespace, sessionId, body, timeoutMs, ho
         'X-API-Key': apiKey,
         'Content-Length': bodyBytes,
       },
+      // HTTP(S)_PROXY / NO_PROXY (hook 5.1.0+); undefined = Node's default agent, as before.
+      agent: proxyAgentFor(urlObj),
     };
     if (sentEncoding) {
       options.headers['Content-Encoding'] = sentEncoding;
@@ -1342,6 +1347,8 @@ function uploadFile(serverUrl, apiKey, namespace, sessionId, body, timeoutMs, ho
       req.destroy(err);
     }, UPLOAD_CONNECT_TIMEOUT_MS);
     req.on('socket', (socket) => {
+      // Through a proxy the request gets an already-connected (tunnelled) socket, so the connect
+      // timer is cleared here and only the overall request timeout applies.
       if (!socket.connecting) {
         clearConnectTimer();
         return;

@@ -40,6 +40,7 @@ import { test, expect } from '../fixtures';
 import {
   claudeProjectDir,
   copyToolDir,
+  HOOK_SOURCE_DIR,
   isRecord,
   makeFakeGitRepo,
   makeFakeHome,
@@ -57,6 +58,7 @@ import {
   waitForExit,
   workDir,
   startFakeLogHub,
+  startFakeProxy,
   telemetryDir,
   tempDirs,
   writeConfig,
@@ -111,7 +113,8 @@ function stop(toolDir: string, p: Project) {
 /**
  * A tiny script that calls `claude-invoke-async.js#callLlmAsync` (the `claude -p` wrapper the
  * post-turn worker uses) once per fake binary given as JSON in argv and prints the results. It
- * exits explicitly: an orphaned grandchild of a timed-out call can keep its pipes open.
+ * exits explicitly: an orphaned grandchild of a timed-out call can keep its pipes open. It loads the
+ * module from `toolDir` = the hook sources (hook 5.0.0+ ships it inside the bundles, not as a file).
  */
 function writeLlmDriver(dirs: TempDirs, toolDir: string): string {
   const driverDir = dirs.make('llm-driver');
@@ -415,7 +418,7 @@ test('@S-HOOK-04 the hook never blocks Claude: server down, hanging, 500 or 401 
         garbage: writeFakeClaude(dirs, 'garbage').bin,
         missing: path.join(dirs.make('no-claude'), process.platform === 'win32' ? 'claude.cmd' : 'claude'),
       };
-      const driverDir = writeLlmDriver(dirs, toolDir);
+      const driverDir = writeLlmDriver(dirs, HOOK_SOURCE_DIR);
       try {
         const driven = await runScript(driverDir, 'driver.js', { cwd: driverDir }, { argv: [JSON.stringify(bins)] });
         expect(driven.code, driven.stderr).toBe(0);
@@ -476,7 +479,7 @@ test('@S-HOOK-04 [win] a timed-out claude call leaves no cmd.exe or node behind 
   const marker = path.basename(hang.dir);
   try {
     const toolDir = copyToolDir(dirs);
-    const driverDir = writeLlmDriver(dirs, toolDir);
+    const driverDir = writeLlmDriver(dirs, HOOK_SOURCE_DIR);
     const driven = await runScript(driverDir, 'driver.js', { cwd: driverDir }, { argv: [JSON.stringify({ hang: hang.bin })] });
     expect(driven.code, driven.stderr).toBe(0);
     // Negative window: taskkill has already returned; no interval applies, so a 0.5 s margin for
@@ -920,6 +923,63 @@ test('@S-HOOK-04 WAF-aware sends: an intermediary block is resent in the next en
       expect(fs.existsSync(chunk), 'uploaded and deleted').toBe(false);
       expect(blockedRecords(otelDir)).toEqual({});
       expect(readRecommendations(p.repo).some((r) => r.rule === 'otel-chunks-blocked')).toBe(false);
+    });
+
+    await test.step('19. hook 5.1.0: with HTTP_PROXY set, an upload to a non-loopback server goes through the proxy (its credentials reach the proxy, the log names only host:port); NO_PROXY and a loopback server go direct', async () => {
+      const lh = await hub();
+      const proxy = await startFakeProxy(lh.port);
+      try {
+        // `*.invalid` never resolves: the hub is reachable only through the proxy.
+        const remote = `http://loghub.scn.invalid:${lh.port}`;
+        const proxyUrl = `http://scn-user:scn-proxy-secret@127.0.0.1:${proxy.port}`;
+        const proxyEnv = (noProxy: string) => ({ HTTP_PROXY: proxyUrl, http_proxy: proxyUrl, NO_PROXY: noProxy, no_proxy: noProxy });
+        const stopWith = (p: Project, env: Record<string, string>) =>
+          runHook(toolDir, { hook_event_name: 'Stop', session_id: 'cur', cwd: p.repo }, { home: p.home, env });
+
+        const via = project(dirs, remote);
+        expect((await stopWith(via, proxyEnv(''))).code).toBe(0);
+        expect(lh.requests.length, readHookLog(via.repo).join('\n')).toBeGreaterThan(0);
+        expect(proxy.requests).toHaveLength(lh.requests.length);
+        expect(new Set(proxy.requests.map((r) => r.target))).toEqual(new Set([`loghub.scn.invalid:${lh.port}`]));
+        expect(proxy.requests[0].proxyAuthorization).toBe(`Basic ${Buffer.from('scn-user:scn-proxy-secret').toString('base64')}`);
+
+        lh.respond(() => ({ status: 500, body: '{}' }));
+        const failing = project(dirs, remote);
+        expect((await stopWith(failing, proxyEnv(''))).code).toBe(0);
+        const failLog = readHookLog(failing.repo).join('\n');
+        expect(failLog).toContain(`via=127.0.0.1:${proxy.port}`);
+        expect(failLog).not.toContain('scn-proxy-secret');
+        lh.respond(() => OK);
+
+        const proxied = proxy.requests.length;
+        const hubSeen = lh.requests.length;
+        const bypass = project(dirs, remote);
+        expect((await stopWith(bypass, proxyEnv('.scn.invalid'))).code).toBe(0);
+        expect(proxy.requests, 'NO_PROXY: direct').toHaveLength(proxied);
+        expect(lh.requests, 'direct to an unresolvable host reaches nothing').toHaveLength(hubSeen);
+        expect(readHookLog(bypass.repo).join('\n')).not.toContain('via=');
+
+        const loop = project(dirs, lh.url);
+        expect((await stopWith(loop, proxyEnv(''))).code).toBe(0);
+        expect(proxy.requests, 'a loopback server never goes through the proxy').toHaveLength(proxied);
+        expect(lh.requests.length).toBeGreaterThan(hubSeen);
+      } finally {
+        await proxy.close();
+      }
+    });
+
+    await test.step('20. hook 5.1.0: log-hub.json and log-hub.local.json saved with a UTF-8 BOM are read, not reported as invalid JSON', async () => {
+      const lh = await hub();
+      const p = project(dirs, remoteUrl(lh));
+      for (const name of ['log-hub.json', 'log-hub.local.json']) {
+        const file = path.join(p.repo, '.artisyn', 'config', name);
+        fs.writeFileSync(file, `\uFEFF${fs.readFileSync(file, 'utf8')}`);
+      }
+      expect((await stop(toolDir, p)).code).toBe(0);
+      const log = readHookLog(p.repo).join('\n');
+      expect(log).not.toContain('is not valid JSON');
+      expect(lh.requests.length, log).toBeGreaterThan(0);
+      expect(lh.requests.every((r) => r.headers['x-api-key'] === KEY)).toBe(true);
     });
   } finally {
     for (const r of receivers) await stopReceiver(r);

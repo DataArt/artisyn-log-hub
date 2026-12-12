@@ -1,0 +1,19 @@
+{
+  "name": "poc-hook-esbuild-bundle",
+  "version": "0.0.0",
+  "private": true,
+  "description": "PoC: bundle hook entry points with esbuild (bash-view, web-tree-sitter, OKF access extraction)",
+  "license": "MIT",
+  "scripts": {
+    "build": "node build.js",
+    "check": "node run-check.js",
+    "sizes": "node sizes.js",
+    "bench": "node bench.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "tree-sitter-bash": "0.25.1",
+    "tree-sitter-powershell": "0.26.6",
+    "web-tree-sitter": "0.27.1"
+  }
+}

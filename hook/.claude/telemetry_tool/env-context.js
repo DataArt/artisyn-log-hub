@@ -45,7 +45,7 @@ const READ_RETRY_DELAY_MS = 50;
 // | sessionAttributionMaxPromptSizeKb| 60        | number   |
 // | sessionAttributionLlmModel       | 'haiku'   | string   |
 // | sessionAttributionLlmTimeoutMs   | 600000    | number   |
-// | okf                              | {exclude:[]} | object |
+// | okf                              | {exclude:[], external:true} | object |
 // | toolWrap                         | true      | boolean  |
 // | toolWrapConfigTimeoutMs          | 2000      | number   |
 // | otelRealtime                     | true      | boolean  |
@@ -74,6 +74,9 @@ const READ_RETRY_DELAY_MS = 50;
 // `log-hub.json`'s whole object (shallow merge) — the two `exclude` lists are not concatenated.
 // A non-array `exclude` is dropped (treated as `[]`) with one warn line. The built-in
 // `tmp/**` exclusion lives in `okf-snapshot.js` and is always applied on top of this list.
+// `okf.external` (hook 5.0.0+, default `true`) turns the detection of OKF knowledge bases outside
+// the session's repository on or off (`okf-external.js`); anything but a boolean is the default,
+// with one warn line. Older hooks ignore the key.
 //
 // The 6 keys above configure `post-turn-analysis-worker.js`'s advisor/attribution
 // branches — see that file's own header comment for what each gates. Their timeout defaults are
@@ -125,7 +128,7 @@ const CONFIG_DEFAULTS = {
   sessionAttributionMaxPromptSizeKb: 60,
   sessionAttributionLlmModel: 'haiku',
   sessionAttributionLlmTimeoutMs: 600000,
-  okf: { exclude: [] },
+  okf: { exclude: [], external: true },
   toolWrap: true,
   toolWrapConfigTimeoutMs: 2000,
   otelRealtime: true,
@@ -236,6 +239,7 @@ function cloneDefault(key) {
 /**
  * Normalise an `okf` object (already known to be a plain object): `exclude` absent -> `[]`;
  * present but not an array -> `[]` plus one warn line; non-string or blank entries are dropped.
+ * `external` (hook 5.0.0+) absent -> `true`; present but not a boolean -> `true` plus one warn line.
  * Other sub-keys are kept as they are (an older hook ignores them, a newer one may read them).
  * @param {Record<string, *>} value
  * @param {string} fileLabel
@@ -257,7 +261,20 @@ function normalizeOkfConfig(value, fileLabel, cwd) {
     hookLog(HOOK_FILE, null, 'warn',
       `${fileLabel}: invalid value for "okf.exclude" (${shown}) — expected an array of globs, ignoring it`, cwd);
   }
-  return {...value, exclude};
+  let external = true;
+  if (typeof value.external === 'boolean') {
+    external = value.external;
+  } else if (value.external !== undefined && value.external !== null) {
+    let shown;
+    try {
+      shown = JSON.stringify(value.external);
+    } catch {
+      shown = String(value.external);
+    }
+    hookLog(HOOK_FILE, null, 'warn',
+      `${fileLabel}: invalid value for "okf.external" (${shown}) — expected true or false, using true`, cwd);
+  }
+  return {...value, exclude, external};
 }
 
 // ---------------------------------------------------------------------------
@@ -310,7 +327,9 @@ function readRawConfigFile(filePath, fileLabel, cwd) {
 
   let parsed;
   try {
-    parsed = JSON.parse(raw);
+    // A leading UTF-8 BOM (Windows Notepad, PowerShell 5 `Out-File`/`Set-Content -Encoding utf8`)
+    // is not part of the JSON (hook 5.1.0+; before, such a file was "not valid JSON").
+    parsed = JSON.parse(raw.charCodeAt(0) === 0xFEFF ? raw.slice(1) : raw);
   } catch (err) {
     hookLog(HOOK_FILE, null, 'warn',
       `${fileLabel} is not valid JSON (${err.message}) — using defaults for this file`, cwd);

@@ -83,7 +83,8 @@ function stateFilePath(name, opts = {}) {
  */
 function readJsonObject(file) {
   try {
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    // A leading UTF-8 BOM (a hand-edited log-hub.json) is not part of the JSON (hook 5.1.0+).
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
   } catch {
     return null;

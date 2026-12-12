@@ -28,6 +28,7 @@ import {
   sessionHarnessUsage,
   sessionOkfAccess,
   sessionOkfEvent,
+  sessionOkfExternalBundles,
   sessionOkfPointer,
   sessionPromptWatermark,
   sessionRequestIds,
@@ -41,6 +42,7 @@ import {
   userFavoriteSessions,
 } from '../database/schema/index';
 import { deleteOrphanHarnessSnapshots } from '../logs/harness-snapshot';
+import { deleteOrphanOkfExternalSnapshots } from '../logs/okf/okf-external-snapshot';
 import { deleteOrphanOkfSnapshots } from '../logs/okf/okf-snapshot';
 import {
   getDescendantSessionIds,
@@ -438,11 +440,17 @@ export class SessionsService {
         okfEventsTruncated: false,
       })
       .where(inArray(sessions.id, ids));
+    // g2. The external OKF bindings of these sessions — they cascade on a hard delete, but a
+    // soft delete keeps the `sessions` row. Must run before h for the same reason as g.
+    await tx
+      .delete(sessionOkfExternalBundles)
+      .where(inArray(sessionOkfExternalBundles.sessionId, ids));
 
     // h. Delete every harness_snapshots row no session references any more (DD-11), across
     // all owners — shared with the team-repo orphan sweep (`teams.service.ts`).
     await deleteOrphanHarnessSnapshots(tx);
     await deleteOrphanOkfSnapshots(tx);
+    await deleteOrphanOkfExternalSnapshots(tx);
   }
 
   /**

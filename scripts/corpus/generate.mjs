@@ -8,7 +8,7 @@
 //   2. For every scenario of tests/corpus/scenarios/scenarios.json: copies its fixture repo
 //      (.claude/skills/big-prod-e2e-test/fixtures/<repo>) into a fresh dir under os.tmpdir() — never
 //      inside this repository, whose CLAUDE.md files would leak into the session — makes it a git
-//      repo with a fake origin, wires the real hook (hook/.claude/telemetry_tool, recording events
+//      repo with a fake origin, wires the real hook (the hook build of hook/scripts/build.js, recording events
 //      only: no upload, no OTEL, no post-turn analysis) through the repo's .claude/settings.json and
 //      runs `claude -p` with an isolated CLAUDE_CONFIG_DIR (credentials copied, nothing else).
 //   3. Collects the root transcript, the sub-agents (with their .meta.json) and the hook telemetry,
@@ -29,6 +29,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { run, runAsync } from '../../.claude/skills/big-prod-e2e-test/scripts/lib/proc.mjs';
 import { childEnv, prepareClaudeConfig } from '../../.claude/skills/big-prod-e2e-test/scripts/lib/preflight.mjs';
@@ -40,7 +41,8 @@ import { main as diffFormat } from './diff-format.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const SETS_DIR = path.join(ROOT, 'tests', 'corpus', 'sets');
 export const SCENARIOS_FILE = path.join(ROOT, 'tests', 'corpus', 'scenarios', 'scenarios.json');
-const HOOK_SOURCE_DIR = path.join(ROOT, 'hook', '.claude', 'telemetry_tool');
+// Hook 5.0.0+: the sessions run the hook as it ships (esbuild bundles), built fresh into hook/build/.
+const hookBuild = createRequire(import.meta.url)(path.join(ROOT, 'hook', 'scripts', 'build.js'));
 
 export const NOT_LOGGED_IN_EXIT_CODE = 3;
 export const NOT_LOGGED_IN_MESSAGE = 'Claude Code is not installed or not logged in';
@@ -395,8 +397,9 @@ export async function main(argv = process.argv.slice(2)) {
     log(`set ${set}, run dir ${runRoot}`);
 
     const toolDir = path.join(runRoot, '_hook', 'telemetry_tool');
-    fs.cpSync(HOOK_SOURCE_DIR, toolDir, { recursive: true, filter: (src) => !src.includes(`${path.sep}__tests__`) });
-    const hookVersion = JSON.parse(fs.readFileSync(path.join(HOOK_SOURCE_DIR, 'version.json'), 'utf8')).version;
+    hookBuild.buildHook();
+    hookBuild.copyBuild(toolDir);
+    const hookVersion = JSON.parse(fs.readFileSync(path.join(toolDir, 'version.json'), 'utf8')).version;
 
     const home = os.homedir();
     const neutralRoot = process.platform === 'win32' ? 'C:\\corpus' : '/corpus';

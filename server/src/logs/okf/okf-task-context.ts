@@ -7,7 +7,16 @@
  * slash command (`<command-message>` first) as `/<name> <args>`. The slash-command shape rule is the
  * one `docs/knowledgebase/harness-usage-tab.md` documents (whichever tag comes first decides).
  * Pinned by `docs/knowledgebase/algorithms/okf-task-context.md`. Pure: no DB, no I/O.
+ *
+ * Also the task context's KB-read rule ({@link isTaskContextKbPath}): which read paths are KB
+ * articles (in-repo or external KB) and which are other reads.
  */
+import {
+  isExternalAccessKey,
+  isExternalKbPath,
+  type OkfExternalIndex,
+} from './okf-external-match';
+import { bundleOfPath } from './okf-paths';
 
 /** A prompt starting with one of these is system traffic, not the task. */
 const DROPPED_PREFIXES = [
@@ -102,4 +111,29 @@ export function filterUserPrompts(
     if (cleaned !== null) out.push(cleaned);
   }
   return out;
+}
+
+/** An in-repo bundle of the root's snapshot, as the KB-path rule reads it. */
+export interface TaskContextBundle {
+  root: string;
+}
+
+/**
+ * Is an access key a KB article read of the task context (`kbReads`, `kbSeq`, and NOT one of the
+ * `otherReadsTop`)? Rule 5 of `okf-task-context.md`:
+ * - an external key (`ext:<root>/…`) is a KB file when a bound external snapshot lists it as an
+ *   `.md` file, or it is an `.md` file under a root whose line listed no files (a stub) — the
+ *   extraction's own rule, so an external KB read counts exactly like an in-repo one;
+ * - a repo-relative key is a KB file when it lies in an in-repo bundle of the root's snapshot
+ *   (deepest bundle, dot paths left out), or — with no snapshot at all — when it ends in `.md`.
+ */
+export function isTaskContextKbPath(
+  path: string,
+  bundles: readonly TaskContextBundle[] | null,
+  external: OkfExternalIndex | undefined,
+): boolean {
+  if (isExternalAccessKey(path)) return isExternalKbPath(path, external);
+  return bundles === null
+    ? path.toLowerCase().endsWith('.md')
+    : bundleOfPath(path, bundles) !== null;
 }

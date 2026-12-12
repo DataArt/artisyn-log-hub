@@ -46,6 +46,11 @@ import {
   stripArtisynLine,
   viewerIsSessionOwner,
 } from './harness-viewer-projection';
+import {
+  externalKeyCompareForm,
+  loadBoundOkfExternalSnapshots,
+  OKF_EXTERNAL_SNAPSHOT_LINE_TYPE,
+} from './okf/okf-external-snapshot';
 import { loadOkfSnapshot } from './okf/okf-snapshot';
 import {
   findForeignAuthorEmails,
@@ -990,11 +995,16 @@ export class RepositoryExportImportService {
           artisynLog.userId,
           artisynBodyLines,
         );
+        const okfExternalLines = await this.buildExportOkfExternalLines(
+          session.sessionRowId,
+          artisynBodyLines,
+        );
         archive.append(
           serializeArrayToJsonl([
             ...snapshotLines,
             ...okfSnapshotLines,
             ...artisynBodyLines,
+            ...okfExternalLines,
           ]),
           { name: `${baseDir}/artisyn.jsonl` },
         );
@@ -1074,6 +1084,46 @@ export class RepositoryExportImportService {
       lines.push({ type: 'okf-snapshot-ref', okfSnapshotId });
     }
     return lines;
+  }
+
+  /**
+   * External OKF counterpart of {@link buildExportOkfSnapshotLines} (2026-12-11
+   * okf-external-kb-bundles): one `okf-external-snapshot` line per external bundle key bound to
+   * the session, rebuilt from its `okf_external_snapshots` row. The lines go AFTER the body
+   * lines: import collapses several lines of one key to the last one, so the bound snapshot wins
+   * over any older line the stored body still carries. A key whose last body line already names
+   * the bound id gets no extra line, so a re-exported, re-imported body never grows. Returns
+   * `[]` for a session without external bindings. Older Log Hub versions skip the unknown line
+   * type.
+   */
+  private async buildExportOkfExternalLines(
+    sessionRowId: number,
+    bodyLines: unknown[],
+  ): Promise<object[]> {
+    const bound = await loadBoundOkfExternalSnapshots(this.db, sessionRowId);
+    if (bound.length === 0) return [];
+
+    const lastIdByKey = new Map<string, unknown>();
+    for (const line of bodyLines) {
+      const rec = line as {
+        type?: unknown;
+        key?: unknown;
+        okfExternalSnapshotId?: unknown;
+      } | null;
+      if (rec?.type !== OKF_EXTERNAL_SNAPSHOT_LINE_TYPE) continue;
+      if (typeof rec.key !== 'string') continue;
+      lastIdByKey.set(
+        externalKeyCompareForm(rec.key),
+        rec.okfExternalSnapshotId,
+      );
+    }
+    return bound
+      .filter(
+        (body) =>
+          lastIdByKey.get(externalKeyCompareForm(body.key)) !==
+          body.okfExternalSnapshotId,
+      )
+      .map((body) => ({ type: OKF_EXTERNAL_SNAPSHOT_LINE_TYPE, ...body }));
   }
 
   private async sumLogBytes(sessionRowIds: number[]): Promise<number> {

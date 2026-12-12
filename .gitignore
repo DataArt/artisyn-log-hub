@@ -40,6 +40,8 @@ server/src/public/static/*.tar.gz
 # local ignore file for it).
 server/src/public/static/installer-version.json
 /artisyn-hooks-installer/dist/
+# Hook bundles (hook/scripts/build.js, hook 5.0.0+): a build output; the shipped copy is packed from it.
+/hook/build/
 
 # E2E run scratch — never commit (storageState carries session cookies;
 # lock dir + run-id are per-run only).

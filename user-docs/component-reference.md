@@ -122,14 +122,19 @@ Main areas:
 
 ## 6. Telemetry hook
 
-A set of plain Node.js scripts (Node.js 22+ built-in modules only, no third-party
-dependencies, no native or minified code) packaged as the Claude Code plugin `log-hub-hooks`.
+A set of Node.js scripts (Node.js 22+) packaged as the Claude Code plugin `log-hub-hooks`.
+Since hook 5.0.0 each script Claude Code starts is one self-contained, readable (not minified)
+JavaScript file built from the hook's sources, plus a `wasm/` folder with the tree-sitter Bash and
+PowerShell grammars it uses to read shell commands while uploading. That is the only third-party
+code it ships — `web-tree-sitter` 0.27.1, `tree-sitter-bash` 0.25.1 and
+`tree-sitter-powershell` 0.26.6, all MIT (see **Third-Party Components & Licenses**). No native
+binaries or `.node` addons, and nothing is downloaded at run time.
 
 ### 6.1 What it installs into a project
 
 | Path | Purpose |
 |---|---|
-| `.artisyn/marketplace/plugins/log-hub-hooks/` | The plugin: hook scripts and `hooks.json` wiring. |
+| `.artisyn/marketplace/plugins/log-hub-hooks/` | The plugin: hook scripts (built bundles), `scripts/wasm/` (shell grammars) and `hooks.json` wiring. An upgrade from hook 4.x replaces the whole `scripts/` folder. |
 | `.artisyn/config/log-hub.json` | Project configuration (server URL, context labels, upload and OTEL settings). Tracked in git. |
 | `.artisyn/config/log-hub.local.json` | The user's API key. Git-ignored. |
 | `.artisyn/ai_work_dir/` | Local telemetry files, `hook.log`, upload state. |
@@ -159,6 +164,10 @@ dependencies, no native or minified code) packaged as the Claude Code plugin `lo
 - For monitored CLI tools: each call's exit code and captured output (`tool-calls`).
 - Aggregated code-inventory and edit-count data (per-file line counts only; file contents and
   diffs stay on the machine).
+- OKF knowledge-base snapshots — metadata only (paths, sizes, content hashes, front-matter fields,
+  gitignored flags), never the file content: for knowledge bases inside the repository and, since
+  hook 5.0.0, for those outside it that a session read (their absolute folder path included). Turn
+  the second part off with `"okf": {"external": false}` in `log-hub.json`.
 
 Everything is sent to the single server URL configured in `log-hub.json`, authenticated with the
 `x-api-key` header.

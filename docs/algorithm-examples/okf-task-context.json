@@ -117,5 +117,65 @@
     "input": {"text": "review the diff <pasted_content id=\"9"},
     "expected": {"text": "review the diff"},
     "note": "Rule 4: an opening tag cut off at the very end (no '>') is stripped too."
+  },
+  {
+    "id": "TC-19",
+    "input": {"kbPath":{"path":"ext:D:/work/team-kb/guides/setup.md","bundles":[{"root":"docs/knowledgebase"}],"external":[{"key":"D:/work/team-kb","takenAt":"2026-12-01T10:00:00.000Z","bundles":[{"root":"D:/work/team-kb","files":[{"path":"index.md","size":120},{"path":"guides/setup.md","size":900},{"path":"tools/lint.js","size":300}]}]}]}},
+    "expected": {"isKb":true},
+    "note": "Rule 5: an external key whose .md file is listed by a bound external snapshot is a KB read, exactly like an in-repo article (kbReads / kbSeq, not otherReadsTop)."
+  },
+  {
+    "id": "TC-20",
+    "input": {"kbPath":{"path":"ext:d:/work/team-kb/guides/setup.md","bundles":[{"root":"docs/knowledgebase"}],"external":[{"key":"D:/work/team-kb","takenAt":"2026-12-01T10:00:00.000Z","bundles":[{"root":"D:/work/team-kb","files":[{"path":"index.md","size":120},{"path":"guides/setup.md","size":900},{"path":"tools/lint.js","size":300}]}]}]}},
+    "expected": {"isKb":true},
+    "note": "Rule 5: a drive-letter key is compared case-insensitively — the lower-case drive still finds the listed file."
+  },
+  {
+    "id": "TC-21",
+    "input": {"kbPath":{"path":"ext:D:/work/team-kb/tools/lint.js","bundles":[{"root":"docs/knowledgebase"}],"external":[{"key":"D:/work/team-kb","takenAt":"2026-12-01T10:00:00.000Z","bundles":[{"root":"D:/work/team-kb","files":[{"path":"index.md","size":120},{"path":"guides/setup.md","size":900},{"path":"tools/lint.js","size":300}]}]}]}},
+    "expected": {"isKb":false},
+    "note": "Rule 5: a listed external file that is not .md is not a KB article — it is an other read."
+  },
+  {
+    "id": "TC-22",
+    "input": {"kbPath":{"path":"ext:D:/work/team-kb/new-note.md","bundles":[{"root":"docs/knowledgebase"}],"external":[{"key":"D:/work/team-kb","takenAt":"2026-12-01T10:00:00.000Z","bundles":[{"root":"D:/work/team-kb","files":[{"path":"index.md","size":120},{"path":"guides/setup.md","size":900},{"path":"tools/lint.js","size":300}]}]}]}},
+    "expected": {"isKb":false},
+    "note": "Rule 5: an .md file under a fully listed external root but not in its listing is not a KB article."
+  },
+  {
+    "id": "TC-23",
+    "input": {"kbPath":{"path":"ext:D:/work/big-kb/area/page.md","bundles":[{"root":"docs/knowledgebase"}],"external":[{"key":"D:/work/big-kb","takenAt":"2026-12-01T10:00:00.000Z","omitted":"max-files","bundles":[]}]}},
+    "expected": {"isKb":true},
+    "note": "Rule 5: the root came as a stub (omitted, no files listed) — every .md file under it counts as a KB read."
+  },
+  {
+    "id": "TC-24",
+    "input": {"kbPath":{"path":"ext:D:/work/team-kb/guides/setup.md","bundles":[{"root":"docs/knowledgebase"}],"external":[]}},
+    "expected": {"isKb":false},
+    "note": "Rule 5: no external snapshot bound to the root session — an ext: key is never a KB read."
+  },
+  {
+    "id": "TC-25",
+    "input": {"kbPath":{"path":"docs/knowledgebase/db-tables.md","bundles":[{"root":"docs/knowledgebase"}],"external":[{"key":"D:/work/team-kb","takenAt":"2026-12-01T10:00:00.000Z","bundles":[{"root":"D:/work/team-kb","files":[{"path":"index.md","size":120},{"path":"guides/setup.md","size":900},{"path":"tools/lint.js","size":300}]}]}]}},
+    "expected": {"isKb":true},
+    "note": "Rule 5: a repo-relative path inside an in-repo bundle is a KB read; bound external snapshots do not change it."
+  },
+  {
+    "id": "TC-26",
+    "input": {"kbPath":{"path":"README.md","bundles":[{"root":"docs/knowledgebase"}],"external":[{"key":"D:/work/team-kb","takenAt":"2026-12-01T10:00:00.000Z","bundles":[{"root":"D:/work/team-kb","files":[{"path":"index.md","size":120},{"path":"guides/setup.md","size":900},{"path":"tools/lint.js","size":300}]}]}]}},
+    "expected": {"isKb":false},
+    "note": "Rule 5: with an in-repo snapshot, an .md file outside every bundle is an other read."
+  },
+  {
+    "id": "TC-27",
+    "input": {"kbPath":{"path":"README.md","bundles":null}},
+    "expected": {"isKb":true},
+    "note": "Rule 5: no in-repo snapshot at all — any repo-relative .md file counts as a KB read."
+  },
+  {
+    "id": "TC-28",
+    "input": {"kbPath":{"path":"docs/knowledgebase/.drafts/idea.md","bundles":[{"root":"docs/knowledgebase"}]}},
+    "expected": {"isKb":false},
+    "note": "Rule 5: a dot path under the bundle root is not part of the bundle — an other read."
   }
 ]

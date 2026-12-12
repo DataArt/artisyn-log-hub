@@ -96,6 +96,9 @@ const NON_ACTIVITY_LINE_TYPES = new Set([
   // docs/tasks/todo/2026-10-27-okf-usage-tab/impl-plan.md). Neither is session activity.
   'okf-snapshot',
   'okf-snapshot-ref',
+  // The external OKF snapshot (2026-12-11 okf-external-kb-bundles) — the hook's inventory of a
+  // knowledge base outside the session repository. It carries no timestamp and is not activity.
+  'okf-external-snapshot',
   // The code-inventory snapshot is a throttled repo-size report the hook prefixes
   // onto an upload, not session activity. Its `capturedAt`/`timestamp` can predate the
   // session by up to the 6h throttle window, so counting it would stretch the session's

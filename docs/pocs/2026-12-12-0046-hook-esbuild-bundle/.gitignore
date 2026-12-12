@@ -1,0 +1,17 @@
+# dependencies
+node_modules/
+# build output
+dist/
+build/
+out/
+*.tsbuildinfo
+*.tgz
+# runtime copy of dist/ used to prove no node_modules is needed
+runtime-copy/
+# measurement output
+results/
+# runtime garbage
+*.log
+.cache/
+coverage/
+.env

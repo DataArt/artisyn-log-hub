@@ -7,6 +7,9 @@
  * - `reads` = Σ `calls`, `tokens` = Σ `bytes` / {@link OKF_BYTES_PER_TOKEN} (not rounded).
  * - KB cost per node = `min(1, kbTokens / ctxTokens) × ctxCost`, spread over the node's read rows
  *   by tokens; file, folder-search and summary costs are sums of row costs.
+ * - External KB roots (`input.external`) are counted exactly like in-repo bundles, in the
+ *   access-key form of `okf-external-view.ts` (`ext:<abs root>/…`); the response names their
+ *   bundles by the absolute root and lists them in `externalBundles`, never in `bundleRoots`.
  */
 import { OKF_BYTES_PER_TOKEN, OKF_DEFAULT_BRANCH_NAMES } from './okf-constants';
 import {
@@ -24,9 +27,22 @@ import {
   rootPrefix,
   type OkfUsageRow,
 } from './okf-paths';
+import {
+  externalAccessCompareForm,
+  isExternalAccessKey,
+} from './okf-external-match';
+import {
+  externalRootKey,
+  flattenExternalBundles,
+  isExternalEntryIgnored,
+  isExternalRoot,
+  stripExternalPrefix,
+  type OkfCountingExternal,
+} from './okf-external-view';
 import type { OkfSnapshotBundle } from './okf-snapshot';
 import type {
   OkfFormatProblem,
+  OkfUsageExternalBundle,
   OkfUsageFile,
   OkfUsageFolder,
   OkfUsageFormat,
@@ -46,10 +62,19 @@ export interface OkfCountingNode {
 
 export interface OkfCountingInput {
   unit: OkfUsageUnit;
-  /** Reference snapshot bundles after the team filter; null = no snapshot. */
+  /** Reference snapshot bundles after the team filter; null = no in-repo snapshot. */
   bundles: OkfSnapshotBundle[] | null;
+  /**
+   * External KB roots (one reference snapshot per key, after the team filter), counted like
+   * in-repo bundles. Absent / empty = none.
+   */
+  external?: OkfCountingExternal[];
+  /**
+   * The view's snapshot line; null = no KB at all. With external roots only (no in-repo
+   * snapshot) the service passes the newest external `takenAt`.
+   */
   snapshot: { branch: string | null; takenAt: string } | null;
-  /** Root of the bundle filter; undefined / unknown = all. */
+  /** In-repo bundle root or external key of the bundle filter; undefined / unknown = all. */
   bundle?: string;
   nodes: OkfCountingNode[];
   unitsTotal: number;
@@ -110,6 +135,30 @@ export function pickReferenceRoot<
     (r) => r.branch !== null && OKF_DEFAULT_BRANCH_NAMES.includes(r.branch),
   );
   return newest(onDefault.length > 0 ? onDefault : roots);
+}
+
+/**
+ * FR-11: the reference binding of every external key on the repo route — the binding of the
+ * root with the newest `startTime` among the roots that have one for that key (no branch
+ * preference; an unparseable `startTime` is older than any date; on a tie the earlier list item
+ * wins). Keys compare with drive letters case-insensitive. Result order: first appearance.
+ */
+export function pickExternalReferences<
+  R extends { startTime: string; bindings: readonly { key: string }[] },
+>(roots: readonly R[]): { root: R; binding: R['bindings'][number] }[] {
+  type B = R['bindings'][number];
+  const best = new Map<string, { root: R; binding: B; ms: number }>();
+  for (const root of roots) {
+    const ms = startMs(root.startTime);
+    for (const binding of root.bindings) {
+      const cmp = externalAccessCompareForm(externalRootKey(binding.key));
+      const known = best.get(cmp);
+      if (known === undefined || ms > known.ms) {
+        best.set(cmp, { root, binding, ms });
+      }
+    }
+  }
+  return [...best.values()].map(({ root, binding }) => ({ root, binding }));
 }
 
 /** Running totals of the read rows of one file / one folder search / the whole view. */
@@ -193,6 +242,8 @@ function emptyView(input: OkfCountingInput): OkfUsageResponse {
     unit: input.unit,
     snapshot: null,
     bundleRoots: [],
+    externalBundles: [],
+    externalBundlesDropped: 0,
     currentFormat: OKF_CURRENT_FORMAT_VERSION,
     summary: {
       unitsRead: 0,
@@ -211,18 +262,44 @@ function emptyView(input: OkfCountingInput): OkfUsageResponse {
   };
 }
 
+/** In-repo rows by `root` ascending, then external rows (absolute `root`) by `root` ascending. */
 function buildVersions(
   bundles: readonly OkfSnapshotBundle[],
 ): OkfUsageVersionRow[] {
   return bundles
-    .map((b) => ({
-      root: b.root,
-      files: b.files.length,
-      okfVersion: b.okfVersion ?? null,
-      older: okfVersionHint(b.okfVersion),
-      ignored: b.ignored,
-    }))
-    .sort((a, b) => byCodeUnit(a.root, b.root));
+    .map((b): OkfUsageVersionRow => {
+      const row: OkfUsageVersionRow = {
+        root: stripExternalPrefix(b.root),
+        files: b.files.length,
+        okfVersion: b.okfVersion ?? null,
+        older: okfVersionHint(b.okfVersion),
+        ignored: b.ignored,
+      };
+      if (isExternalRoot(b.root)) row.external = true;
+      return row;
+    })
+    .sort(
+      (a, b) =>
+        (a.external === true ? 1 : 0) - (b.external === true ? 1 : 0) ||
+        byCodeUnit(a.root, b.root),
+    );
+}
+
+/** The `externalBundles` list of the response, by `key` ascending. */
+function buildExternalList(
+  entries: readonly OkfCountingExternal[],
+): OkfUsageExternalBundle[] {
+  return entries
+    .map((e): OkfUsageExternalBundle => {
+      const item: OkfUsageExternalBundle = {
+        key: e.key,
+        takenAt: e.takenAt,
+        ignored: isExternalEntryIgnored(e),
+      };
+      if (e.omitted !== undefined) item.omitted = e.omitted;
+      return item;
+    })
+    .sort((a, b) => byCodeUnit(a.key, b.key));
 }
 
 /**
@@ -307,13 +384,34 @@ interface FolderEntry {
 
 /** The OKF tab response of one scope: summary, versions, format, files and folders. */
 export function buildOkfUsageView(input: OkfCountingInput): OkfUsageResponse {
-  const all = input.bundles;
-  if (all === null || input.snapshot === null) return emptyView(input);
+  const external = input.external ?? [];
+  if (
+    input.snapshot === null ||
+    (input.bundles === null && external.length === 0)
+  ) {
+    return emptyView(input);
+  }
+  const inRepo = input.bundles ?? [];
+  // External bundles in access-key form (`ext:<abs root>`), each root once.
+  const extBundles = flattenExternalBundles(external);
+  const all = [...inRepo, ...extBundles];
+  // An `ext:` key is matched only against external bundles, a repo-relative key only against
+  // in-repo ones (a repo-root bundle must not own an external path).
+  const ownerOf = (pathKey: string): OkfSnapshotBundle | null =>
+    isExternalAccessKey(pathKey)
+      ? bundleOfPath(pathKey, extBundles)
+      : bundleOfPath(pathKey, inRepo);
 
+  const filter = input.bundle;
   const selected =
-    input.bundle === undefined
+    filter === undefined
       ? undefined
-      : all.find((b) => b.root === input.bundle);
+      : (inRepo.find((b) => b.root === filter) ??
+        extBundles.find(
+          (b) =>
+            externalAccessCompareForm(b.root) ===
+            externalAccessCompareForm(externalRootKey(filter)),
+        ));
   const shown = selected === undefined ? all : [selected];
   const isShown = (b: OkfSnapshotBundle): boolean =>
     selected === undefined || b === selected;
@@ -333,7 +431,7 @@ export function buildOkfUsageView(input: OkfCountingInput): OkfUsageResponse {
   for (const listing of shown) {
     for (const f of listing.files) {
       if (files.has(f.path)) continue;
-      const owner = bundleOfPath(f.path, all) ?? listing;
+      const owner = ownerOf(f.path) ?? listing;
       if (!isShown(owner)) continue;
       files.set(f.path, {
         bundle: owner.root,
@@ -356,7 +454,7 @@ export function buildOkfUsageView(input: OkfCountingInput): OkfUsageResponse {
     let kbTokens = 0;
     for (const row of node.rows) {
       if (!isReadRow(row)) continue;
-      const owner = bundleOfPath(row.pathKey, all);
+      const owner = ownerOf(row.pathKey);
       if (owner === null) continue;
       kbRows.push({ row, owner });
       kbTokens += row.bytes / OKF_BYTES_PER_TOKEN;
@@ -407,7 +505,7 @@ export function buildOkfUsageView(input: OkfCountingInput): OkfUsageResponse {
 
   const fileList: OkfUsageFile[] = [...files.entries()]
     .map(([path, f]) => ({
-      bundle: f.bundle,
+      bundle: stripExternalPrefix(f.bundle),
       path,
       inSnapshot: f.inSnapshot,
       index: isReservedOkfName(path),
@@ -421,7 +519,7 @@ export function buildOkfUsageView(input: OkfCountingInput): OkfUsageResponse {
   const folderList: OkfUsageFolder[] = [...folders.entries()]
     .filter(([, f]) => f.listed)
     .map(([path, f]) => ({
-      bundle: f.bundle,
+      bundle: stripExternalPrefix(f.bundle),
       path,
       units: f.units.size,
       search:
@@ -445,7 +543,12 @@ export function buildOkfUsageView(input: OkfCountingInput): OkfUsageResponse {
       takenAt: input.snapshot.takenAt,
       hasMeta,
     },
-    bundleRoots: all.map((b) => b.root).sort(byCodeUnit),
+    bundleRoots: inRepo.map((b) => b.root).sort(byCodeUnit),
+    externalBundles: buildExternalList(external),
+    externalBundlesDropped:
+      input.teamView === true
+        ? 0
+        : external.reduce((n, e) => n + e.droppedRoots, 0),
     currentFormat: OKF_CURRENT_FORMAT_VERSION,
     summary: {
       unitsRead: summary.units.size,
