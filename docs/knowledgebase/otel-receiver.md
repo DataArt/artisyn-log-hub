@@ -5,7 +5,7 @@ description: "Why the hook runs its own loopback OTLP/JSON receiver, why it is o
 tags:
   - hooks
   - otel
-generated: { by: "claude-code", at: "2026-12-11T12:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-13T00:30:00+04:00" }
 ---
 
 # OTEL Receiver
@@ -59,7 +59,8 @@ the path of the repo's `log-hub.local.json` (`keyPath`) and the receiver reads t
 (see "Register contract 1" and "Realtime sender").
 
 The receiver is still project-agnostic at the process level: Node built-ins only, no `require` of
-any hook module, every parameter passed in, cwd `os.tmpdir()`.
+any hook module with state or a cwd (the one exception, hook `5.1.0`+: the pure `proxy-agent.js`,
+bundled in), every parameter passed in, cwd `os.tmpdir()`.
 
 ### User-level state: `~/.artisyn/otel/` (DD-4)
 
@@ -79,7 +80,8 @@ and its TS twin `artisyn-hooks-installer/src/user-state.ts`. Files are written t
 | `forward.json` | hook bootstrap (4.0.0+: `mode:'none'` at `SessionStart`, `proxy`/`keep`/`replace` only in installer mode; before: installer) | `{version:1, mode:'proxy'\|'keep'\|'replace'\|'none', fingerprint, signals:{logs?,metrics?,spans?:{endpoint, protocol}}, original:{env:{…}, otelHeadersHelper?, envOrder?}, savedAt}` — `original.env` holds the foreign connection keys plus every Artisyn-written key the user had set (e.g. `CLAUDE_CODE_ENABLE_TELEMETRY`), `envOrder` the user `env` key names in their original order (names only) |
 | `receiver.log` | receiver | shared diagnostics log, truncated above 1 MiB (`RECEIVER_LOG_MAX_BYTES`) |
 | `claude-version.json` | hook | `{version, seenAt}` — cached Claude Code version (`otel-status.js`) |
-| `bin/otel-receiver.js`, `bin/version.json`, `bin/otel-ensure-receiver.js` | hook bootstrap (4.0.0+, never downgraded; before: installer) | receiver copy and the user-level SessionStart hook (below) |
+| `bin/core.js`, `bin/otel-receiver.js`, `bin/otel-ensure-receiver.js`, `bin/version.json` | hook bootstrap (4.0.0+, never downgraded; before: installer; `core.js` since 5.2.0) | receiver copy and the user-level SessionStart hook (below); since hook 5.2.0 both receiver files are minified thin entries that require the `core.js` next to them, so the four files are one version-matched set |
+| `~/.artisyn/compile-cache/` (sibling of `otel/`) | Node, turned on by every hook 5.2.0+ thin entry | Node's compile cache for `core.js` and the entries (per user, ~0.2–0.3 MB per Node version and hook build); pure cache, always safe to delete; removed by the installer's uninstall together with `bin/` |
 
 The `user-state.js` helpers read and write these files; the installer's TS `user-state.ts` keeps
 only what uninstall needs (`removeRepoEntry` and the readers), since the 4.0.0 installer writes the
@@ -142,7 +144,15 @@ Pieces:
   top-level and entry fields kept, other repos untouched; rewritten only when missing or when
   `hookVersion`, `uploader`, `otelDir` or `traces` differ.
 - **`bin/`** — copied when missing, incomplete or older (semver) than the hook, never downgraded;
-  the version is re-checked inside the lock, `version.json` is copied last. The bootstrap never
+  the version is re-checked inside the lock. The set (`BIN_FILES`) is written in this order:
+  `core.js` first (hook `5.2.0`+), then `otel-receiver.js` and `otel-ensure-receiver.js`, then
+  `version.json` last; a `bin/` without `core.js` counts as incomplete, so a 5.0/5.1 standalone
+  receiver is upgraded as a set and never runs next to a `core.js` of another version. A running
+  receiver survives the swap (`core.js` is read into memory at its start). A 5.x hook that never
+  downgrades may leave a newer `bin/core.js` next to its own older standalone receiver — harmless,
+  that receiver never requires it. Thin-entry fail-open applies here too: a missing or
+  mismatched `core.js` makes `otel-ensure-receiver.js` exit 0 with no output (a mismatch writes
+  one best-effort `hook.log` line). The bootstrap never
   restarts a running receiver; a hook `4.1.0`+ replaces an older one in `otel-register.js` (see
   "Replacing an older shared receiver").
 - **`Read` deny rules (hook `4.1.0`+, FR-6)** — a per-project step outside the lock that runs
@@ -687,7 +697,7 @@ answers `200` and exits only once the response has been flushed.
 | Working directory | `os.tmpdir()` (see "Neutral working directory" above). |
 | Missing otel dir | `dir-gone` — see "On-disk chunk layout". |
 | Crash safety | Every handler is wrapped in `try/catch` ⇒ `500`; `uncaughtException` is logged and the process keeps running. |
-| Dependencies | Node built-ins only (`http`, `https`, `fs`, `path`, `zlib`, `os`, `crypto`, `child_process`); it `require`s no other hook module, so every parameter is passed in. It launches the uploader **by path** (`send-logs-hook.js` next to itself), never by `require`. |
+| Dependencies | Node built-ins only (`http`, `https`, `fs`, `path`, `zlib`, `os`, `crypto`, `child_process`); it `require`s no other hook module except the pure `proxy-agent.js` (hook `5.1.0`+: `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` for the realtime and forward sends, loopback always direct), so every parameter is passed in. It launches the uploader **by path** (`send-logs-hook.js` next to itself), never by `require`. |
 | Diagnostics | `<ISO> <event> <message>` lines appended to `<telemetryDir>/otel/receiver.log` (shared mode: `~/.artisyn/otel/receiver.log`, with the per-repo `ingest` lines mirrored into each repo's file), truncated to empty above 1 MiB. Named `.log`, not `.jsonl`, so it is never uploaded. |
 
 **Why the origin defence is not optional:** this is an unauthenticated local HTTP endpoint whose
@@ -804,7 +814,7 @@ realtime failure never touches chunk files.
   `os.tmpdir()`) shallow-merges `.artisyn/config/log-hub.json` and `log-hub.local.json` with `fs`
   (local wins, as `env-context.js` does) into `{ serverUrl, apiKey, enabled: otelRealtime !== false,
   intervalMs }`, and re-reads on a config file mtime change. No `serverUrl` / `apiKey` → no
-  realtime. Built-ins only (`http` / `https` / `zlib`), no `require` of hook modules.
+  realtime. Built-ins only (`http` / `https` / `zlib`) plus `proxy-agent.js` for an outbound proxy (hook `5.1.0`+).
 - **Queue** — after each chunk write, the lines are appended to an in-memory per-session queue.
   `RT_BUFFER_MAX_LINES` = 2000 per receiver: on overflow the oldest lines are dropped and counted
   in `droppedLines` (`rt-overflow` log line).

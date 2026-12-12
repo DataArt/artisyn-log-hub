@@ -53,6 +53,17 @@ export const STAND_STATIC_DIR =
   process.env.STAND_STATIC_DIR || path.join(REPO_ROOT, 'tmp', 'scenarios', 'stand', 'public', 'static');
 
 /**
+ * The hook as it ships (hook 5.0.0+: esbuild bundles of hook/scripts/build.js): the stand's own copy
+ * `<stand>/hook-build` (build-stand.mjs step 3b; dev-stand.mjs into server/dist-scn/hook-build),
+ * which sits two levels above `STAND_STATIC_DIR`. Without a stand copy it falls back to hook/build.
+ * Its source maps name the files of `HOOK_SOURCE_DIR`, so V8 coverage of a hook run maps onto them.
+ */
+export const HOOK_BUILD_DIR = ((): string => {
+  const standCopy = path.join(STAND_STATIC_DIR, '..', '..', 'hook-build');
+  return fs.existsSync(path.join(standCopy, 'send-logs-hook.js')) ? path.resolve(standCopy) : path.join(REPO_ROOT, 'hook', 'build');
+})();
+
+/**
  * Slack for the start-up of a hook's Node process in a wall-clock bound measured from outside
  * (`run…().elapsedMs`). All scenario modes run at once, and on a loaded Windows host the spawn
  * alone has been measured at up to ~4 s (2026-12-08). A bound is «what the hook logic may take +
@@ -134,8 +145,8 @@ function copyDirExcluding(src: string, dest: string, exclude: ReadonlySet<string
 }
 
 /**
- * Copies hook/.claude/telemetry_tool (without tests, env files and node_modules) into a fresh
- * sandbox dir, so a scenario runs the source hook without ever touching the source files.
+ * Copies the hook build (`HOOK_BUILD_DIR`: entry bundles, `wasm/`, `version.json`, source maps) into a
+ * fresh sandbox dir, so a scenario runs the hook as it ships without ever touching the build.
  */
 export function copyToolDir(dirs: TempDirs): string {
   return copyToolDirTo(dirs.make('hook-tool'));
@@ -146,7 +157,10 @@ export function copyToolDir(dirs: TempDirs): string {
  * fake repo, where a shared receiver accepts its `send-logs-hook.js` as a registered uploader.
  */
 export function copyToolDirTo(dest: string): string {
-  copyDirExcluding(HOOK_SOURCE_DIR, dest, new Set(['__tests__', '.env', '.env.local', 'node_modules']));
+  if (!fs.existsSync(path.join(HOOK_BUILD_DIR, 'send-logs-hook.js'))) {
+    throw new Error(`${HOOK_BUILD_DIR} has no hook build — run npm run build:hooks-installer (or node hook/scripts/build.js)`);
+  }
+  copyDirExcluding(HOOK_BUILD_DIR, dest, new Set(['.hook-build', '.env', '.env.local']));
   return dest;
 }
 
@@ -560,6 +574,82 @@ export async function startFakeLogHub(responder: FakeResponder = () => OK_REPLY)
       current = next;
     },
     uploads: () => requests.map((r) => `${r.type}/${r.sessionId}`),
+    close: () =>
+      new Promise<void>((resolve) => {
+        for (const s of sockets) s.destroy();
+        server.close(() => resolve());
+      }),
+  };
+}
+
+export interface FakeProxyRequest {
+  /** `GET`/`POST`/… for a forwarded plain-HTTP request, `CONNECT` for a tunnel. */
+  method: string;
+  /** `host:port` the client asked the proxy for (whatever it resolves to — the proxy never does). */
+  target: string;
+  /** The `Proxy-Authorization` header the client sent, or null. */
+  proxyAuthorization: string | null;
+}
+
+export interface FakeProxy {
+  port: number;
+  requests: FakeProxyRequest[];
+  close(): Promise<void>;
+}
+
+/**
+ * A loopback HTTP forward proxy (plain requests by absolute URI, `https:` by CONNECT) that sends
+ * every request to `127.0.0.1:<upstreamPort>` whatever host it names — so a hook configured with an
+ * unresolvable `serverUrl` host (`*.invalid`) can only ever reach the fake hub through it.
+ */
+export async function startFakeProxy(upstreamPort: number): Promise<FakeProxy> {
+  const requests: FakeProxyRequest[] = [];
+  const sockets = new Set<net.Socket>();
+  const auth = (req: http.IncomingMessage): string | null => {
+    const v = req.headers['proxy-authorization'];
+    return typeof v === 'string' ? v : null;
+  };
+  const server = http.createServer((req, res) => {
+    let target: URL;
+    try {
+      target = new URL(req.url ?? '');
+    } catch {
+      res.writeHead(400).end();
+      return;
+    }
+    requests.push({ method: req.method ?? '', target: target.host, proxyAuthorization: auth(req) });
+    const headers = { ...req.headers };
+    delete headers['proxy-authorization'];
+    delete headers['proxy-connection'];
+    const upstream = http.request(
+      { hostname: '127.0.0.1', port: upstreamPort, path: target.pathname + target.search, method: req.method, headers },
+      (up) => {
+        res.writeHead(up.statusCode ?? 502, up.headers);
+        up.pipe(res);
+      },
+    );
+    upstream.on('error', () => res.destroy());
+    req.pipe(upstream);
+  });
+  server.on('connect', (req: http.IncomingMessage, client: net.Socket, head: Buffer) => {
+    requests.push({ method: 'CONNECT', target: req.url ?? '', proxyAuthorization: auth(req) });
+    const upstream = net.connect(upstreamPort, '127.0.0.1', () => {
+      client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      upstream.write(head);
+      upstream.pipe(client);
+      client.pipe(upstream);
+    });
+    upstream.on('error', () => client.destroy());
+    client.on('error', () => upstream.destroy());
+  });
+  server.on('connection', (s: net.Socket) => {
+    sockets.add(s);
+    s.on('close', () => sockets.delete(s));
+  });
+  const port = await listenLoopback(server);
+  return {
+    port,
+    requests,
     close: () =>
       new Promise<void>((resolve) => {
         for (const s of sockets) s.destroy();

@@ -41,6 +41,7 @@ const { spawnSync } = require('child_process');
 const { loadConfig, resolveTelemetryDir } = require('./env-context');
 const { getGitContext, getGitRoot } = require('./git-context');
 const { hookLog, hookLogTo } = require('./hook-log');
+const { proxyAgentFor } = require('./proxy-agent');
 const { buildSkillCatalog } = require('./skill-catalog');
 const { callLlmAsync, describeLlmFailure } = require('./claude-invoke-async');
 const {
@@ -85,9 +86,13 @@ const DEFAULT_LLM_TIMEOUT_MS = 600000;
 // `+N more files` line").
 const MAX_CHANGED_FILES = 200;
 
-// Hand-port of `cost.sql.ts`'s `FAST_MODE_MULTIPLIER`. Keep
-// in sync with that constant.
-const FAST_MODE_MULTIPLIER = 2;
+// The LLM cost formula is the repo-local package `@loghub/pricing` (the server's and the client's
+// code), bundled into this entry by hook/scripts/build.js.
+const {
+  FAST_MODE_MULTIPLIER,
+  computeCostBreakdown,
+  pickCallRates,
+} = require('@loghub/pricing');
 
 // ---------------------------------------------------------------------------
 // argv / env parsing
@@ -190,6 +195,8 @@ function httpRequestJson(method, urlStr, apiKey, bodyObj, timeoutMs) {
         path: urlObj.pathname + urlObj.search,
         method,
         headers,
+        // HTTP(S)_PROXY / NO_PROXY (hook 5.1.0+); undefined = Node's default agent, as before.
+        agent: proxyAgentFor(urlObj),
       },
       (res) => {
         const chunks = [];
@@ -1285,63 +1292,42 @@ async function fetchModelPricing(serverUrl, apiKey, timeoutMs) {
   return resp.body;
 }
 
-/**
- * Hand-port of `cost.sql.ts`'s `pickCallRates()`: the rates of the last tier whose
- * `aboveTokens` the call's prompt size strictly exceeds, or the base rates when no tier
- * matches (or the model has none).
- * @param {number} promptTokens input + cache read + cache write 5m + cache write 1h of one call
- * @param {{ priceIn:number, priceOut:number, priceCacheR:number, priceCacheW5m:number, priceCacheW1h:number, tiers?: Array<{ aboveTokens:number, priceIn:number, priceOut:number, priceCacheR:number, priceCacheW5m:number, priceCacheW1h:number }>|null }} rates
- * @returns {{ priceIn:number, priceOut:number, priceCacheR:number, priceCacheW5m:number, priceCacheW1h:number }}
- */
-function pickCallRates(promptTokens, rates) {
-  let chosen = rates;
-  for (const tier of Array.isArray(rates.tiers) ? rates.tiers : []) {
-    if (promptTokens > tier.aboveTokens) chosen = tier;
-  }
-  return chosen;
+/** The hook's per-call token row (`deriveTokenTotals().calls[]`) as `@loghub/pricing`'s `CallTokens`. */
+function toCallTokens(c) {
+  return {
+    input: c.inputTokens,
+    output: c.outputTokens,
+    cacheRead: c.cacheReadTokens,
+    cacheWrite5m: c.cacheWrite5mTokens,
+    cacheWrite1h: c.cacheWrite1hTokens,
+    inputFast: c.inputTokensFast,
+    outputFast: c.outputTokensFast,
+  };
 }
 
 /**
- * Hand-port of `cost.sql.ts`'s `computeSessionCostBreakdown()` (its `cost`) — same formula,
- * same `FAST_MODE_MULTIPLIER` fast-token surcharge, restricted to the fields
- * {@link deriveTokenTotals}/the `GET /api/v1/model-pricing` response actually provide (both
- * already plain numbers here, unlike the server's `NumericLike` DB-row inputs, so no `num()`
- * coercion helper is needed).
+ * The session's cost from the transcript's token totals and the `GET /api/v1/model-pricing`
+ * rates: `@loghub/pricing`'s `computeCostBreakdown(...).total`, the same formula the server
+ * stores and the client shows.
  *
  * - **Per-call path**: `tokens.calls` present **and** `rates.tiers` non-empty — each call is
- *   priced at {@link pickCallRates} for its prompt size; web search at the base rate.
+ *   priced at the package's `pickCallRates` for its prompt size; web search at the base rate.
  * - **Aggregate path**: otherwise (including every response from a server too old to send
  *   `tiers`) — the aggregate totals at base rates. Both paths agree for an untiered model.
+ * A `calls` / `tiers` value that is not an array counts as absent.
  * @param {ReturnType<typeof deriveTokenTotals>} tokens
  * @param {{ priceIn:number, priceOut:number, priceCacheR:number, priceCacheW5m:number, priceCacheW1h:number, priceWebSearch:number, tiers?: Array<{ aboveTokens:number, priceIn:number, priceOut:number, priceCacheR:number, priceCacheW5m:number, priceCacheW1h:number }>|null }} rates
  * @returns {number}
  */
 function computeLocalSessionCost(tokens, rates) {
-  const fastSurcharge = FAST_MODE_MULTIPLIER - 1;
-  if (Array.isArray(tokens.calls) && Array.isArray(rates.tiers) && rates.tiers.length > 0) {
-    let total = tokens.webSearchRequests * rates.priceWebSearch;
-    for (const c of tokens.calls) {
-      const prompt = c.inputTokens + c.cacheReadTokens + c.cacheWrite5mTokens + c.cacheWrite1hTokens;
-      const r = pickCallRates(prompt, rates);
-      total +=
-        ((c.inputTokens + c.inputTokensFast * fastSurcharge) / 1_000_000) * r.priceIn +
-        ((c.outputTokens + c.outputTokensFast * fastSurcharge) / 1_000_000) * r.priceOut +
-        (c.cacheReadTokens / 1_000_000) * r.priceCacheR +
-        (c.cacheWrite5mTokens / 1_000_000) * r.priceCacheW5m +
-        (c.cacheWrite1hTokens / 1_000_000) * r.priceCacheW1h;
-    }
-    return total;
-  }
-  const input = tokens.inputTokens + tokens.inputTokensFast * fastSurcharge;
-  const output = tokens.outputTokens + tokens.outputTokensFast * fastSurcharge;
-  return (
-    (input / 1_000_000) * rates.priceIn +
-    (output / 1_000_000) * rates.priceOut +
-    (tokens.cacheReadTokens / 1_000_000) * rates.priceCacheR +
-    (tokens.cacheWrite5mTokens / 1_000_000) * rates.priceCacheW5m +
-    (tokens.cacheWrite1hTokens / 1_000_000) * rates.priceCacheW1h +
-    tokens.webSearchRequests * rates.priceWebSearch
-  );
+  return computeCostBreakdown(
+    {
+      ...toCallTokens(tokens),
+      webSearchRequests: tokens.webSearchRequests,
+      calls: Array.isArray(tokens.calls) ? tokens.calls.map(toCallTokens) : null,
+    },
+    { ...rates, tiers: Array.isArray(rates.tiers) ? rates.tiers : null },
+  ).total;
 }
 
 /**
@@ -2081,6 +2067,8 @@ async function main() {
 }
 
 if (require.main === module) {
+  // `--self-check`: the load check of every bundled entry (hook 5.0.0+).
+  require('./hook-log').exitIfSelfCheck(HOOK_FILE);
   main().catch((err) => {
     hookLog(HOOK_FILE, null, 'error', err.message, null);
     process.exit(0);

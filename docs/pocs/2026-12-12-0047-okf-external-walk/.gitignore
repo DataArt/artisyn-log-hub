@@ -1,0 +1,14 @@
+# dependencies
+node_modules/
+# build output
+dist/
+build/
+out/
+*.tsbuildinfo
+# runtime garbage
+*.log
+.cache/
+coverage/
+.env
+# measurement output (fixture trees are generated under <repo>/tmp/okf-external-walk-fixtures/)
+results/

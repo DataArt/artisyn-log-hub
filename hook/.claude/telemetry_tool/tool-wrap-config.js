@@ -27,6 +27,7 @@ const http = require('http');
 const https = require('https');
 
 const { getGitContext, getWorkDirPath, ensureWorkDir } = require('./git-context');
+const { proxyAgentFor } = require('./proxy-agent');
 const {
   validateToolName,
   normalizeToolName,
@@ -129,6 +130,8 @@ function httpGetJson(urlStr, apiKey, timeoutMs) {
           path: urlObj.pathname + urlObj.search,
           method: 'GET',
           headers: { 'X-API-Key': apiKey, Accept: 'application/json' },
+          // HTTP(S)_PROXY / NO_PROXY (hook 5.1.0+); undefined = Node's default agent, as before.
+          agent: proxyAgentFor(urlObj),
         },
         (res) => {
           const chunks = [];

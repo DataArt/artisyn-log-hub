@@ -1,14 +1,14 @@
 ---
 type: "Architecture Guide"
 title: "OKF Usage (knowledge-base use tabs)"
-description: "How Log Hub measures agents' use of a repository's OKF knowledge bases: the hook's okf-snapshot, the session_okf_access and okf_snapshots tables, the extraction, the one response shape of the session and repo OKF tabs (summary line, Versions, Wrong format, Hot files, Explorer), the reference snapshot, the KB cost estimate, the API-key facts route, the team fail-closed filter, lifecycle (recompute, delete, export) and backward compatibility."
+description: "How Log Hub measures agents' use of a repository's OKF knowledge bases: the hook's okf-snapshot, the session_okf_access and okf_snapshots tables, the extraction, the one response shape of the session and repo OKF tabs (summary line, Versions, Wrong format, Hot files, Explorer), the reference snapshot, the KB cost estimate, the API-key facts route, the team fail-closed filter, knowledge bases outside the session repository (okf-external-snapshot line, binding, ext: keys), lifecycle (recompute, delete, export) and backward compatibility."
 tags:
   - okf
   - knowledge-base
   - session-view
   - reports
   - hook
-generated: { by: "ai:claude", at: "2026-11-22T00:00:00+04:00" }
+generated: { by: "ai:claude", at: "2026-12-12T18:00:00+04:00" }
 ---
 
 # OKF Usage
@@ -26,7 +26,9 @@ Tasks of origin: `2026-10-27-okf-usage-tab` (snapshot, extraction, routes),
 `2026-11-19-okf-v03-support` (front-matter metadata) and `2026-11-21-okf-tab-minimal`, which cut
 both tabs down to the summary line and four views and removed the verdict, the value signals, the
 agent trail, the article drill-down and the OKF thresholds settings (see "Removed features").
-"DD-n" below refers to the impl-plan of the last one.
+"DD-n" below refers to the impl-plan of the last one. `2026-12-11-okf-external-kb-bundles` (hook
+`5.0.0`) added knowledge bases that live **outside** the session's repository — see "External
+knowledge bases" below.
 
 ## Data flow
 
@@ -36,7 +38,9 @@ agent trail, the article drill-down and the OKF thresholds settings (see "Remove
    Query params `okfSnapshotId` (+ `okfSnapshotFull=1` with the full line). Detection, ids and
    ignored flags: [algorithms/okf-snapshot.md](algorithms/okf-snapshot.md). Hook `3.1.0`+ also
    sends the OKF v0.3 front-matter metadata (bundle `okfVersion` / `title` / `description`, file
-   `meta`) — see "OKF v0.3 metadata and article rules" below.
+   `meta`) — see "OKF v0.3 metadata and article rules" below. Hook `5.0.0`+ also appends one
+   `okf-external-snapshot` line per external KB root the session touched (see "External
+   knowledge bases").
 2. **Ingest** (`logs.service.ts` Step 5d2, `okf/okf-snapshot.ts` `storeAndBindOkfSnapshot`): a
    full line is stored in `okf_snapshots` (per owner, `ON CONFLICT DO NOTHING`); the root
    `sessions` row is bound with `okf_snapshot_id = $id WHERE okf_snapshot_id IS NULL` — first
@@ -71,6 +75,14 @@ Server modules in `server/src/logs/okf/`:
 | `okf-usage.types.ts` | `OkfUsageResponse` and the facts types |
 | `okf-facts.controller.ts`, `okf-facts.service.ts`, `okf-task-context.ts` | the API-key facts route |
 | `okf-constants.ts` | fixed limits, `OKF_DEFAULT_BRANCH_NAMES`, `OKF_BYTES_PER_TOKEN` |
+| `okf-external-snapshot.ts` | validate / store / bind the `okf-external-snapshot` lines (`storeAndBindOkfExternalSnapshots`), orphan sweep, `loadBoundOkfExternalSnapshots` |
+| `okf-external-match.ts` | pure matcher of a path outside every repo root against the bound external bundle roots → `ext:` key (`buildOkfExternalIndex`, `matchExternalPath`, `isExternalKbPath`) |
+| `okf-external-view.ts` | pure: a stored external body in the counting module's access-key form (`toCountingExternal`, `flattenExternalBundles`, `isExternalEntryIgnored`) |
+
+The path-producing stage of the extraction (tool call → absolute paths) and the path helpers
+(`resolveRepoPath`, `collapseDots`, `msysToWindows`, `normaliseExternalKey`) live in the repo-local
+package `@loghub/okf-access` (`packages/okf-access/`), shared with the hook, which runs the same
+code to detect external KBs ([repo-local-packages.md](repo-local-packages.md)).
 
 ## Tables
 
@@ -82,9 +94,12 @@ Server modules in `server/src/logs/okf/`:
 | `session_okf_access` | One row per tree node × `(path_key, op, after_own_edit)`: `bytes`, `calls`, `seq` (first-access rank in the node). `op` ∈ `read`, `grep`, `list`, `write`; a folder key ends in `/` (repo root `/`). Also `ranged_calls` / `ranged_bytes` and `search_hits` (written, not read by the tabs). Cascades with its `sessions` row. The tabs read `path_key`, `op`, `bytes`, `calls` only. |
 | `sessions.okf_extract_version`, `sessions.okf_events_truncated` | The **marker**: the writer sets `OKF_EXTRACT_VERSION` (5) on every node it rebuilds, even with zero rows, and `okf_events_truncated` when the extractor hit a cap. Reading: `NULL` = no OKF analysis yet; a non-null version below the current one = rows of an older extractor, re-extracted only where that version's change applies. No tab reads it (the "no OKF analysis yet" banner is gone); its only reader is the [shell-figures backfill](#shell-figures-backfill-okf_extract_version-5). Version 5 (2026-11-22): PowerShell calls count — OKF accesses and the commit / PR counts; v4 rows of a node without PowerShell calls equal v5 output. |
 | `session_okf_event`, `session_okf_pointer` | **No longer written since 2026-11-21** (DD-15). Rows written before stay until a follow-up task drops the tables; the session delete still removes them. Nothing reads them. |
+| `okf_external_snapshots` | One external KB snapshot per owner: PK `(user_id, id)` (`id` = the line's 64-hex `okfExternalSnapshotId`); `bundle_key` (the normalised absolute root), `taken_at`, `file_count`, `omitted` (`max-files` / `max-bundles` for a stub, else `NULL`), `body jsonb` = the line without its `type`. |
+| `session_okf_external_bundles` | The binding: PK `(session_id, bundle_key)` — the **root** session, one row per external key; `user_id` + `snapshot_id` point at the bound `okf_external_snapshots` row (no FK, like `okf_snapshot_id`); `bound_at`. Indexed on `bundle_key` and `(user_id, snapshot_id)`; cascades with its `sessions` row. |
 
-Migrations `server/drizzle/migrations/0075_okf_usage.sql` and `0091_okf_value_signals.sql`; the
-2026-11-21 cut has no migration. Details: [db-tables.md](db-tables.md).
+Migrations `server/drizzle/migrations/0075_okf_usage.sql`, `0091_okf_value_signals.sql` and
+`0112_okf_external_snapshots.sql` (additive, no backfill); the 2026-11-21 cut has no migration.
+Details: [db-tables.md](db-tables.md).
 
 ## Where the rows are written
 
@@ -247,7 +262,111 @@ summary and in the explorer), but they are not hot files and not checked by Wron
 whose path below its bundle root has a segment starting with `.` (e.g. `kb/.drafts/a.md`) is
 dropped by `normaliseSnapshot` and `bundleOfPath` returns `null` for it: it is not KB at all and
 the extractor treats it as code. A file belongs to the deepest bundle above it, so a nested
-bundle's files never count in the outer one.
+bundle's files never count in the outer one. The Explorer still lists a nested bundle as its own
+root but marks it with a ⚠ whose hint names the outer bundle (`nestedIn` in
+`okf-explorer-tree.ts`): a sub-folder `index.md` carrying `okf_version` is usually a data mistake.
+
+## External knowledge bases (hook `5.0.0`+)
+
+Task `2026-12-11-okf-external-kb-bundles`. Agents often read a KB that is not inside the
+repository they work in: a sibling folder, a shared team KB, another repository's
+`docs/knowledgebase/`. Such a base is an **external KB**; its tabs, counts and filters work like an
+in-repo bundle's.
+
+**What travels.** Only metadata, never content: the same snapshot the in-repo walk builds (paths,
+sizes, content hashes, front-matter `meta`, ignored flags — about 255 B per file), as one
+additive artisyn line per external root:
+
+```json
+{ "type": "okf-external-snapshot", "schemaVersion": 1,
+  "okfExternalSnapshotId": "<64 hex>", "key": "D:/work/team-kb",
+  "takenAt": "2026-12-12T10:00:00.000Z",
+  "bundles": [ { "root": "D:/work/team-kb", "index": "index.md", "ignored": false,
+                 "files": [ { "path": "guides/a.md", "ignored": false, "size": 812, "hash": "<sha256>" } ] } ] }
+```
+
+- `key` = the normalised absolute root (`normaliseExternalKey` of `@loghub/okf-access`: `/`
+  separators, upper-case drive letter, Git Bash `/d/…` → `D:/…` on Windows, `\\?\` dropped, no
+  trailing slash, no `.` / `..`); it is also the label shown in the UI.
+- `bundles[].root` is absolute (the outermost bundle's root = `key`, nested OKF bases inside it are
+  their own bundles); `index` and `files[].path` are relative to that bundle's root.
+- A **stub** line carries `omitted: 'max-files' | 'max-bundles'` and `bundles: []`; the last stub
+  of a session may carry `droppedRoots` (roots past the hook's stub cap, only counted).
+- No `timestamp`; the id is the sha256 of the canonical `[key, omitted, droppedRoots, bundles]`
+  (`takenAt` is not part of it). Body ≤ `OKF_SNAPSHOT_MAX_BYTES`.
+
+**Hook side** (`okf-external.js`, rules in [algorithms/okf-snapshot.md](algorithms/okf-snapshot.md)
+"External KB roots"): detection runs at upload over the `tool_use` blocks of the transcripts that
+run uploads (root, sub-agent and workflow-agent logs), with the server's own path extraction
+(`@loghub/okf-access`). An `.md` or folder access outside both the main checkout and the worktree
+root starts a walk up to the outermost OKF `index.md`; that folder is the root, tracked per root
+session in `okf-state.json`. The session's `artisyn` upload carries the **full line only on first
+sight and whenever the root's id changes**; the id is recorded as sent after that upload
+succeeded. At most `OKF_EXTERNAL_BUNDLES_MAX` = 10 roots get a full line per session; further roots
+and roots over `OKF_SNAPSHOT_MAX_FILES` go as stubs (at most `OKF_EXTERNAL_STUBS_MAX` = 50), the
+rest is counted in `droppedRoots`. `okf.external: false` in `log-hub.json` turns it all off.
+There is no ref line, no query param and no response field: the upload API is unchanged.
+
+**Ingest** (`logs.service.ts` Step 5d3, also import): `storeAndBindOkfExternalSnapshots` validates
+every line (FR-8a: 64-hex id, `schemaVersion` 1, a normalised `key`, bundle roots under the key,
+relative contained paths, `omitted` from the allowed set, body size) — an invalid line is skipped
+and logged, the upload still succeeds. Several lines of one key in one upload: the last wins. The
+body is stored per owner (`ON CONFLICT DO NOTHING`) and the **root** session is bound per key:
+
+- grow-only — a key once bound stays bound; a new key adds a binding;
+- latest wins — a newer id of a bound key moves the binding and deletes the replaced
+  `okf_external_snapshots` row in the same transaction when no other binding points to it, so N
+  content-changing uploads leave exactly one row per binding;
+- breakage guard — `OKF_EXTERNAL_KEYS_PER_SESSION_MAX` = 200 keys per root session; further keys
+  are logged and not bound, but shown: the first one is bound as a server-made stub
+  (`omitted: 'max-bundles'`, no files, marked by `serverGuardDroppedKeys` in its body) whose
+  `droppedRoots` counts every further key once (the counted keys are listed, up to 1,000), so the
+  tabs show a left-out KB and "+N external KBs not tracked" exactly as for the hook's own caps;
+- only a **newly bound key** triggers the tree's OKF access rebuild (`rewriteSessionTreeFileStats`
+  → `rebuildOkfAccessForNodes`); a content-only change of a known key does not.
+
+`okf-external-snapshot` is a non-activity line type of `artisyn-extractor.ts`. The in-repo
+`okf-snapshot` line, its id and `sessions.okf_snapshot_id` are untouched by external roots.
+
+**Extraction** (rules in [algorithms/okf-access-extraction.md](algorithms/okf-access-extraction.md)
+"External KB roots"): `loadSnapshotForNode` also loads the external bodies bound to the node's
+root; a path that `resolveRepoPath` drops (outside every repo root) is matched against their
+bundle roots, the deepest root wins across snapshots, and the row key is
+`ext:<bundle root>/<path in bundle>` (a folder `…/`, the root itself `ext:<root>/`). Every other
+rule — ops, byte split, ranges — applies unchanged; file sizes come from the newest snapshot that
+lists the file. `OKF_EXTRACT_VERSION` was not bumped: sessions without external bundles produce
+identical rows. The facts route uses the same matcher: external KB reads are `kbReads` / `kbSeq`
+/ `accessSeq` items with the `ext:` path and no longer appear in `otherReadsTop`.
+
+**Read side** (`okf-usage.service.ts`, counting rules 28–33 of
+[algorithms/okf-usage-counting.md](algorithms/okf-usage-counting.md)):
+
+- Session route: every external snapshot bound to the tree's root. Repo route: per key, the
+  snapshot bound to the scoped root session with the newest `startTime` (tie → the earlier list
+  item; `pickExternalReferences`) — the main / master preference of the in-repo reference does not
+  apply. At most one external body is loaded per key.
+- External bundles are counted exactly like in-repo ones (summary, tokens, ≈ $, Versions, Wrong
+  format, Hot files, Explorer). The response adds `externalBundles[]`
+  (`{ key, takenAt, ignored, omitted? }`, by `key`) and `externalBundlesDropped` (Σ
+  `droppedRoots`, 0 in team views); `versions[]` rows of external bundles carry `external: true`;
+  `files[].bundle` / `folders[].bundle` = the absolute root, `files[].path` = the `ext:` key.
+  `bundleRoots` keeps listing in-repo bundles only, and the `bundle` query param also accepts an
+  external key.
+- With external KBs but no in-repo snapshot, `snapshot` names the newest external `takenAt`.
+- **Team view (FR-12):** stubs are never shown; a bundle whose index is ignored (gitignored, or a
+  plain folder not in git — the hook then flags everything ignored) is dropped; ignored files are
+  removed; a root with nothing left leaves no row, count or path. External access rows are kept
+  only when they hit a visible external file.
+
+**Client.** Summary chips "N external KBs" / "+N external KBs not tracked (limit 10)"; Versions
+rows with the "external · `<key>`" chip, the reference snapshot time and the "plain folder, not
+in git" / "left out: over OKF_SNAPSHOT_MAX_FILES" chips (`OkfExternalLabel.tsx`); Hot files show the
+bundle chip and the path inside the bundle (`okf-external-path.ts`); Explorer lists external roots
+after the in-repo ones; the KB folder select groups "In this repo" and "External".
+
+**Scope.** External reads count only for the session (and repository) that made them. A KB that
+is itself a registered repository shows no reads from another repository's sessions in its own
+tabs.
 
 ## Client: one view, two tabs
 
@@ -312,10 +431,17 @@ snapshot like any other.
   `harness_snapshot_id` and resets `okf_extract_version` to `NULL` and `okf_events_truncated` to
   `false`; step h sweeps orphan `okf_snapshots` (`deleteOrphanOkfSnapshots`). The team-repo
   removal (`teams.service.ts`) runs the same sweep. See [data-retention.md](data-retention.md).
+  External KBs: step g2 deletes the session's `session_okf_external_bundles` rows (they cascade
+  only on a hard delete) and the sweep `deleteOrphanOkfExternalSnapshots` removes every
+  `okf_external_snapshots` row no binding points to.
 - **Export / import**: the export zip's session shape carries `okfSnapshotId`; the root's
   `artisyn.jsonl` gets the full `okf-snapshot` line plus a ref line; import stores and rebinds
   like ingest. Older zips (no field, no lines) import with no snapshot. See
-  [session-export-import.md](session-export-import.md).
+  [session-export-import.md](session-export-import.md). The root's `artisyn.jsonl` also gets one
+  `okf-external-snapshot` line per bound external key, rebuilt from the bound rows
+  (`buildExportOkfExternalLines`); the session JSON gets no new field, and import reads the lines
+  through the same store-and-bind path. An old zip imports with no external rows; a new zip on an
+  old server has the lines skipped as an unknown line type.
 - **Recompute**: `recompute-all-sessions` rebuilds `session_okf_access` and the marker for every
   node; import rebuilds them like ingest. Nothing in the tabs needs a recompute after a server
   upgrade — every number is computed on read.
@@ -359,6 +485,11 @@ The marketing site (`site/`) still shows the old tab until a follow-up task refr
 | Older client → new server | Client and server ship in one build, so the removed response fields have no shim (DD-23): a browser tab opened before a redeploy shows the OKF tab's error state until reload. The removed routes answer 404. Settings responses no longer carry `okfDefaults` / `okfFixedLimits`. |
 | Local skills using `GET /api/v2/okf-usage/facts` | Unchanged — same response, `accessSeq` included. |
 | Hook | No hook change in the 2026-11-21 cut. OKF v0.3 metadata needs hook `3.1.0`+ (see above). |
+| Hook `< 5.0.0` → new server | No `okf-external-snapshot` lines: no external bindings, `externalBundles` is `[]`; reads outside the repository stay uncounted, exactly as before. |
+| Hook `5.0.0` → server older than the external-KB change | The new line has no `timestamp` and an unknown type, so the session-span rule and every extractor skip it; the upload succeeds. The hook records the id as sent, so a later server upgrade sees the line only when the KB changes or in the next session (accepted gap). |
+| Hook `5.0.0` → new server | Full external flow as above. The in-repo `okf-snapshot` line and id are byte-identical to hook 4.x. |
+| Older client → new server | `externalBundles`, `externalBundlesDropped` and `versions[].external` are additive; an old client simply shows external rows in `files` / `versions` with a long `bundle` string. |
+| Consumers of `GET /api/v2/okf-usage/facts` | Shape unchanged; `kbReads[].path`, `kbSeq` and `accessSeq` may now hold `ext:<root>/…` paths — a consumer recognises a non-repo path by the `ext:` prefix. |
 
-Hook side: [hook-api-versioning.md](hook-api-versioning.md) (2.26.0, 3.1.0) and the `okf` config key in
+Hook side: [hook-api-versioning.md](hook-api-versioning.md) (2.26.0, 3.1.0, 5.0.0) and the `okf` config key in
 [hook-installation.md](hook-installation.md).

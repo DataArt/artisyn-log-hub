@@ -110,12 +110,13 @@ function endOfCentralDirectory(count, size, offset) {
 }
 
 // Every file under dir, depth-first, as ZIP entry names: forward slashes, prefixed with the
-// folder's own name so unzipping produces one directory instead of scattering files.
+// folder's own name so unzipping produces one directory instead of scattering files — or with an
+// empty prefix, at the archive root.
 function collectFiles(dir, prefix) {
   const files = [];
   for (const item of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
     const absolute = path.join(dir, item.name);
-    const name = `${prefix}/${item.name}`;
+    const name = prefix ? `${prefix}/${item.name}` : item.name;
     if (item.isDirectory()) {
       files.push(...collectFiles(absolute, name));
     } else if (item.isFile()) {
@@ -156,8 +157,10 @@ function writeStoredFile(zipFd, absolute, size, position) {
 // Packs dir into destZip. No ZIP64 support: the format's 32-bit size fields cap an entry and
 // the archive at 4 GiB, which a release is nowhere near — but fail loudly rather than write a
 // silently truncated archive if that ever stops being true.
-function zipDir(dir, destZip) {
-  const prefix = path.basename(dir);
+// `opts.root: true` puts the entries at the archive root instead of under the folder's name (the
+// hook source-maps asset unpacks next to the installed scripts/).
+function zipDir(dir, destZip, opts = {}) {
+  const prefix = opts.root ? '' : path.basename(dir);
   const files = collectFiles(dir, prefix);
   if (files.length === 0) {
     throw new Error(`nothing to archive: ${dir} is empty`);

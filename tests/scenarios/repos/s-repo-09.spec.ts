@@ -26,6 +26,12 @@
 // sweeps the now-orphan `okf_snapshots` row (step 9). Since 2026-11-21 nothing writes
 // `session_okf_event` / `session_okf_pointer` rows, so they are not asserted.
 //
+// External KB (2026-12-11 okf-external-kb-bundles): the «refactor» session also reads a sibling KB
+// `/work/team-kb-<run>` reported by an `okf-external-snapshot` line. The export rebuilds that
+// line from the binding into artisyn.jsonl (step 2), B counts the external read (step 5a), the
+// delete purges the binding and its snapshot (step 9), and the exported session, imported under
+// another session id, is bound to the external KB again (step 9a).
+//
 // Step 10 (2026-12-10 strip transcript images, algorithm doc transcript-binary-stub.md): a
 // hand-made archive whose claude.jsonl carries base64 image / PDF payloads imports as stubs.
 //
@@ -42,7 +48,7 @@ import { createApiKey } from '../helpers/api-key';
 import { imageTranscript, payloadsIn, stubbedRows } from '../fixtures/binary/binary-payloads';
 import { importZip } from '../helpers/export-import';
 import { ndjson, postLogs, storedBody } from '../helpers/ingest';
-import { okfSnapshotBody, uploadOkfSessionTree } from '../helpers/okf';
+import { okfExternalSnapshotLine, okfSnapshotBody, uploadOkfSessionTree } from '../helpers/okf';
 import { ownRepoId, promptSessionBodies, uploadPromptSession, uploadSubagent } from '../helpers/prompt-session';
 import { waitForQueueIdle } from '../helpers/queue';
 import { addTeamRepo, browserAs, createTeam, inviteAndAccept, skipNewUserNudge } from '../helpers/teams';
@@ -76,6 +82,19 @@ test('@S-REPO-09 owner exports a repository to zip and imports it into another o
   const okfKb = `docs/kb-${run}`;
   const okfSnapshot = { bundles: [{ root: okfKb, files: [`${okfKb}/db.md`, `${okfKb}/api.md`] }] };
   const okfSnapshotId = okfSnapshotBody(okfSnapshot).okfSnapshotId;
+  const extKey = `/work/team-kb-${run}`;
+  const extLine = okfExternalSnapshotLine({ key: extKey, takenAt: '2026-12-01T10:00:00.000Z', files: ['guide.md'] });
+  /** External bindings of a session and the snapshot rows of the external key. */
+  const extBindings = async (sessionId: string) =>
+    (
+      await db.query<{ key: string; id: string }>(
+        `SELECT b.bundle_key AS key, b.snapshot_id AS id FROM session_okf_external_bundles b
+           JOIN sessions s ON s.id = b.session_id WHERE s.session_id = $1`,
+        [sessionId],
+      )
+    ).rows;
+  const extSnapshotRows = async () =>
+    Number((await db.query<{ n: string }>('SELECT count(*) AS n FROM okf_external_snapshots WHERE bundle_key = $1', [extKey])).rows[0].n);
   /** db.md's text, 2000 bytes long; it names a code file the agent then opens. */
   const DB_MD = 'The pool lives in `server/db/pool.ts`.\n'.padEnd(2000, '.');
   /** `session_okf_access` rows of a session (its root node). */
@@ -139,13 +158,21 @@ test('@S-REPO-09 owner exports a repository to zip and imports it into another o
         repoUrl: urlA,
         branch: 'main',
         snapshot: okfSnapshot,
-        // Two KB reads and one code read; the code file is not a KB file and counts nowhere.
-        actions: [{ read: `${okfKb}/index.md` }, { read: `${okfKb}/db.md`, result: DB_MD }, { read: 'server/db/pool.ts' }],
+        external: [{ raw: extLine }],
+        // Two KB reads, one read of the sibling KB and one code read; the code file is not a KB
+        // file and counts nowhere.
+        actions: [
+          { read: `${okfKb}/index.md` },
+          { read: `${okfKb}/db.md`, result: DB_MD },
+          { read: `../team-kb-${run}/guide.md`, bytes: 600 },
+          { read: 'server/db/pool.ts' },
+        ],
       },
       queue,
     );
     expect(okfTree.okfSnapshotId).toBe(okfSnapshotId);
-    expect(await okfRows(sid('refactor')), 'index.md and db.md reads').toBe(2);
+    expect(await okfRows(sid('refactor')), 'index.md, db.md and the external guide.md reads').toBe(3);
+    expect(await extBindings(sid('refactor'))).toEqual([{ key: extKey, id: extLine.okfExternalSnapshotId }]);
     await uploadPromptSession(api, key.key, { sessionId: sid('other'), prompt: prompts.other, repoUrl: urlB }, queue);
     const teamId = await createTeam(owner, `Export-${run}`);
     expect((await owner.api.patch(`/api/v1/teams/${teamId}`, { data: { accessMode: 'transparent' } })).status()).toBe(200);
@@ -208,6 +235,15 @@ test('@S-REPO-09 owner exports a repository to zip and imports it into another o
       .map((l) => JSON.parse(l) as { type?: string; okfSnapshotId?: string })
       .filter((l) => l.type === 'okf-snapshot');
     expect(okfLines.map((l) => l.okfSnapshotId)).toEqual([okfSnapshotId]);
+    // External KB: one `okf-external-snapshot` line per bound key, rebuilt from the binding.
+    const extLines = entries
+      .get(`sessions/${sid('refactor')}/artisyn.jsonl`)!
+      .toString('utf8')
+      .split('\n')
+      .filter((l) => l.trim() !== '')
+      .map((l) => JSON.parse(l) as { type?: string; key?: string; okfExternalSnapshotId?: string })
+      .filter((l) => l.type === 'okf-external-snapshot');
+    expect(extLines.map((l) => [l.key, l.okfExternalSnapshotId])).toEqual([[extKey, extLine.okfExternalSnapshotId]]);
   });
 
   await test.step('3. B → Import session → choose the zip: preview «3 sessions», from A (personal)', async () => {
@@ -239,23 +275,29 @@ test('@S-REPO-09 owner exports a repository to zip and imports it into another o
 
   await test.step('5a. OKF: the imported «refactor» session keeps its snapshot binding and its OKF rows; B’s OKF tab reads its KB', async () => {
     expect(await boundOkfSnapshot(sid('refactor'))).toBe(okfSnapshotId);
-    expect(await okfRows(sid('refactor'))).toBe(2);
+    expect(await okfRows(sid('refactor'))).toBe(3);
     const res = await owner.api.get(`/api/v1/repositories/${repoB}/sessions/${sid('refactor')}/okf-usage`);
     expect(res.status()).toBe(200);
     const usage = (await res.json()) as {
       snapshot: { branch: string | null; hasMeta: boolean } | null;
       bundleRoots: string[];
+      externalBundles: Array<{ key: string; ignored: boolean }>;
       summary: { unitsRead: number; unitsTotal: number; reads: number; tokens: number };
       files: Array<{ path: string; inSnapshot: boolean; index: boolean; units: number; reads: number; tokens: number }>;
     };
-    expect(usage.snapshot, 'the imported session is counted against its own snapshot').toMatchObject({ branch: 'main', hasMeta: false });
+    // `hasMeta`: the in-repo snapshot is an old hook's, the external one (hook 5.0.0) has metadata.
+    expect(usage.snapshot, 'the imported session is counted against its own snapshot').toMatchObject({ branch: 'main', hasMeta: true });
     expect(usage.bundleRoots).toEqual([okfKb]);
-    // index.md (1000 B) and db.md (2000 B) were read, api.md never; the code file is not listed.
-    expect(usage.summary).toMatchObject({ unitsRead: 1, unitsTotal: 1, reads: 2, tokens: 750 });
+    // index.md (1000 B), db.md (2000 B) and the external guide.md (600 B) were read, api.md
+    // never; the code file is not listed.
+    expect(usage.externalBundles.map((e) => ({ key: e.key, ignored: e.ignored }))).toEqual([{ key: extKey, ignored: false }]);
+    expect(usage.summary).toMatchObject({ unitsRead: 1, unitsTotal: 1, reads: 3, tokens: 900 });
     expect(usage.files.map(({ path, inSnapshot, index, units, reads, tokens }) => ({ path, inSnapshot, index, units, reads, tokens }))).toEqual([
       { path: `${okfKb}/api.md`, inSnapshot: true, index: false, units: 0, reads: 0, tokens: 0 },
       { path: `${okfKb}/db.md`, inSnapshot: true, index: false, units: 1, reads: 1, tokens: 500 },
       { path: `${okfKb}/index.md`, inSnapshot: true, index: true, units: 1, reads: 1, tokens: 250 },
+      { path: `ext:${extKey}/guide.md`, inSnapshot: true, index: false, units: 1, reads: 1, tokens: 150 },
+      { path: `ext:${extKey}/index.md`, inSnapshot: true, index: true, units: 0, reads: 0, tokens: 0 },
     ]);
   });
 
@@ -299,6 +341,36 @@ test('@S-REPO-09 owner exports a repository to zip and imports it into another o
     expect(await okfRows(sid('refactor'))).toBe(0);
     expect(await boundOkfSnapshot(sid('refactor'))).toBeNull();
     expect(await okfSnapshotRows(), 'no session references the snapshot any more').toBe(0);
+    expect(await extBindings(sid('refactor')), 'the external binding goes with it').toEqual([]);
+    expect(await extSnapshotRows(), 'and the external snapshot no session references').toBe(0);
+  });
+
+  await test.step('9a. External KB: the exported «refactor» session, imported under another session id, is bound to its external KB again and counts the external read', async () => {
+    const copy = sid('refactor-copy');
+    const entries = readZip(fs.readFileSync(zipPath));
+    const renamed = [...entries]
+      .filter(([name]) => name === 'meta.json' || name.startsWith(`sessions/${sid('refactor')}/`))
+      .map(([name, data]) => {
+        const text = data.toString('utf8');
+        // meta.json counts the one session the archive now holds.
+        const renamedText = name === 'meta.json' ? JSON.stringify({ ...(JSON.parse(text) as object), sessionCount: 1 }) : text.split(sid('refactor')).join(copy);
+        return { name: name.split(sid('refactor')).join(copy), data: Buffer.from(renamedText, 'utf8') };
+      });
+    await importZip(owner.api, repoB, buildZip(renamed));
+    await waitForQueueIdle(db, owner.id);
+    expect(await extBindings(copy)).toEqual([{ key: extKey, id: extLine.okfExternalSnapshotId }]);
+    expect(await extSnapshotRows()).toBe(1);
+    // An imported transcript is extracted with no repo root (import's known limitation); the
+    // recompute extracts it again against the imported binding.
+    expect((await owner.api.post(`/api/v1/repositories/${repoB}/recompute-all-sessions`)).status()).toBe(201);
+    const res = await owner.api.get(`/api/v1/repositories/${repoB}/sessions/${copy}/okf-usage`);
+    expect(res.status()).toBe(200);
+    const usage = (await res.json()) as {
+      externalBundles: Array<{ key: string }>;
+      files: Array<{ path: string; reads: number }>;
+    };
+    expect(usage.externalBundles.map((e) => e.key)).toEqual([extKey]);
+    expect(usage.files.find((f) => f.path === `ext:${extKey}/guide.md`)?.reads).toBe(1);
   });
 
   await test.step('10. transcript binary stub: an archive whose claude.jsonl carries PNG / JPEG / PDF payloads (an export made before the change) imports as stubs; every record is kept', async () => {

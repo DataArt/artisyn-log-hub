@@ -11,6 +11,8 @@ import type {
   OkfUsageFormat,
   OkfUsageFormatFile,
 } from '../../../../../models/repositories';
+import { OkfPathLabel } from './OkfExternalLabel';
+import { okfPathText } from './okf-external-path';
 import {
   OKF_FORMAT_FILES_TOP,
   OKF_FORMAT_GROUP_TITLE,
@@ -26,9 +28,11 @@ function indexFilesText(n: number): string {
 function FormatGroup({
   problem,
   files,
+  externalRoots,
 }: {
   problem: OkfFormatProblem;
   files: OkfUsageFormatFile[];
+  externalRoots: readonly string[];
 }) {
   const [open, setOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
@@ -57,11 +61,15 @@ function FormatGroup({
             <li
               key={f.path}
               data-testid="okf-format-file"
-              title={f.path}
-              className="break-all font-mono text-[11px] text-muted-foreground"
+              data-path={f.path}
+              className="text-[11px] text-muted-foreground"
             >
-              {f.path}
-              {f.supersededBy ? ` → replaced by ${f.supersededBy}` : ''}
+              <OkfPathLabel path={f.path} roots={externalRoots} />
+              {f.supersededBy ? (
+                <span className="break-all font-mono">
+                  {` → replaced by ${okfPathText(f.supersededBy, externalRoots)}`}
+                </span>
+              ) : null}
             </li>
           ))}
           {files.length > OKF_FORMAT_FILES_TOP && !showAll ? (
@@ -82,7 +90,14 @@ function FormatGroup({
   );
 }
 
-export function OkfWrongFormatBlock({ format }: { format: OkfUsageFormat }) {
+export function OkfWrongFormatBlock({
+  format,
+  externalRoots,
+}: {
+  format: OkfUsageFormat;
+  /** Absolute roots of the external bundles: their files show as chip + path in the bundle. */
+  externalRoots: readonly string[];
+}) {
   const clean = format.withProblems === 0;
   return (
     <section
@@ -109,6 +124,7 @@ export function OkfWrongFormatBlock({ format }: { format: OkfUsageFormat }) {
                 key={g.problem}
                 problem={g.problem}
                 files={g.files}
+                externalRoots={externalRoots}
               />
             ))}
           </ul>

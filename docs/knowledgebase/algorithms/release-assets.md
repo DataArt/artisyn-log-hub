@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "Release assets: install kit, checksums, release notes and VirusTotal scopes"
 description: "Decides what a GitHub Release ships and what its page says: which install-kit files are filled with the version and which are copied byte for byte, the `SHA256SUMS` file people verify their download with, and the release notes with the change list and the per-file VirusTotal verdict."
 tags: [algorithm]
-generated: { by: "human:denistsyplakov", at: "2026-11-03T17:31:26+04:00" }
+generated: { by: "ai:claude", at: "2026-12-12T23:30:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -21,14 +21,18 @@ rejects, or a VirusTotal cell that claims a file was scanned when it was not.
 ## Code
 
 - Implementation:
-  - `scripts/release-kit.js` (`kitFiles`, `sha256sums`); its CLI is the `kit` job of
+  - `scripts/release-kit.js` (`kitFiles`, `sha256sums`, `kitAssetNames`, `sourceMapsZipName`
+    from `scripts/hook-release-names.js`, `repoRelativeMapSources`); its CLI is the `kit` job of
     `.github/workflows/release.yml`, which reads `release-template/` and writes the loose files,
-    the zip and `SHA256SUMS`.
+    the install-kit zip, the hook source-maps zip (from a fresh, self-checked hook build) and
+    `SHA256SUMS`.
   - `scripts/ci/release-notes.js` (`renderNotes`, `parseSums`, `parseChangelogEntry`,
     `renderChanges`); its CLI is the `publish` job, which also writes the `CHANGES.md` asset.
   - `scripts/ci/virustotal-scan.js` (`scopeFor`); its CLI is the `vt-scan` job (and the PR
     security scans for the installer tarballs).
-- Twins: none. `generateReleaseEnv` (also in `release-kit.js`) is random and has no rows.
+- Twins: `repoRelativeMapSources` is the release-side twin of `absolutiseMapSources` in
+  `hook/scripts/build.js` (which keeps the maps in `hook/build/` absolute, for coverage).
+  `generateReleaseEnv` (also in `release-kit.js`) is random and has no rows.
 - Test: `scripts/__tests__/release-assets.algo.test.js` (`npm run test:scripts`).
 
 ## Rules
@@ -58,6 +62,21 @@ order:
 per file (two spaces, the `sha256sum -c` text format), sorted by `name` in plain code-unit order
 (uppercase before lowercase). An empty list gives `''`.
 
+**`kitAssetNames({version, hookVersion})`** is the list of files `SHA256SUMS` covers, in kit
+order: the five loose kit files (`name` column above), `artisyn-log-hub-<version>.zip`, then
+`sourceMapsZipName(hookVersion)` = `log-hub-hook-<hookVersion>-sourcemaps.zip`. The hook version
+(`hook/.claude/telemetry_tool/version.json`) is its own number, not the release version.
+`SHA256SUMS` itself and `CHANGES.md` (written later by the `publish` job) are not listed.
+
+**The hook source-maps zip** holds one `<name>.js.map` per shipped hook `.js` (`core.js` and every
+entry of `ENTRY_FILES`) at the zip root, so it unpacks next to an installed plugin's `scripts/`.
+Each map is the map of a fresh hook build with **`repoRelativeMapSources(map, repoRoot)`**
+applied: every `sources` entry becomes its path relative to the repository root, with `/`
+separators, and `sourceRoot` becomes `''`; every other field is kept. A generated module of the
+build (`hook/build/core-entry.generated.js`, a stub `hook/build/core-stub/<id>`) keeps its
+build-folder path. A source outside the repository throws
+`source map source is outside the repository: <source>`, so a build-machine path never ships.
+
 **`parseSums(text)`**: splits on `\n` or `\r\n`, trims each line and keeps the lines matching
 `^([0-9a-f]{64}) [ *]?(.+)$` (case-insensitive): one space, then an optional second space or a
 binary-mode `*`, then the name. Returns `[{name, sha256}]` in file order with the hex lowercased;
@@ -71,7 +90,9 @@ blank and malformed lines are skipped.
   -> `release-zip`
 - `install.sh` -> `install-sh`
 - `install.ps1` -> `install-ps1`
-- anything else -> `null` (the CLI turns it into a usage error).
+- anything else -> `null` (the CLI turns it into a usage error). This includes
+  `log-hub-hook-<v>-sourcemaps.zip`: it holds only JSON source maps, nothing executable, so it
+  is excluded from the scan and its release-notes cell is `not scanned`.
 
 **`renderNotes({version, tag, previousTag, repo, entries, commits, digest, sums, rows})`**:
 `entries` are the changelog files (see "Changelog entry lines" below), `commits` is
@@ -134,14 +155,20 @@ joined with `\n`:
 
 - `kitFiles`: the full layout with filled and unfilled files: RA-01; a placeholder used twice and
   an unknown placeholder: RA-02; `LOCAL-BUNDLE.md` not shipped: RA-03; a missing template: RA-04.
-- `sha256sums`: format and code-unit sort: RA-05; empty list: RA-06.
+- `sha256sums`: format and code-unit sort: RA-05; empty list: RA-06; the source-maps zip's own
+  line: RA-31.
+- `kitAssetNames`: the covered files, both zips named by their own versions: RA-29;
+  `sourceMapsZipName`: RA-30.
+- `repoRelativeMapSources`: real sources, a stub and a package source: RA-34; a source outside
+  the repository: RA-35.
 - `parseSums`: CRLF, blank, malformed lines, binary marker and uppercase hex: RA-07; empty text:
   RA-08.
-- `scopeFor`: every known name: RA-09 to RA-13; names that are almost right: RA-14 to RA-17.
+- `scopeFor`: every known name: RA-09 to RA-13; names that are almost right: RA-14 to RA-17; the
+  source-maps zip (excluded): RA-32.
 - `renderNotes`: the full page with changelog entries out of order, a title-only CRLF entry, a
   pass row with link, a neutral row, a missing row and unscanned files: RA-18; a pass row without link and an escaped `|`: RA-19; exactly 500 commits
   (no extra line): RA-20; 503 commits with a previous tag: RA-21; 501 commits on the first
-  release: RA-22; no commits and no rows: RA-23.
+  release: RA-22; no commits and no rows: RA-23; the source-maps zip's `not scanned` row: RA-33.
 - `parseChangelogEntry`: CRLF with a heading and bullets: RA-24; no heading: RA-25; a second
   heading stays in the body: RA-26.
 - `renderChanges`: sorting, an entry with no body and the previous-tag link: RA-27; first
@@ -161,7 +188,7 @@ In `args`, an object of the exact shape `{"$commits": <n>}` stands for `n` commi
 `{sha: "c<i>", subject: "s<i>"}` for `i` = 1 … n (newest first). Digests and checksums in the
 `renderNotes` rows are shortened: the function prints them as given.
 
-Rows (28): [`docs/algorithm-examples/release-assets.json`](../../algorithm-examples/release-assets.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (35): [`docs/algorithm-examples/release-assets.json`](../../algorithm-examples/release-assets.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 
@@ -181,13 +208,18 @@ Rows (28): [`docs/algorithm-examples/release-assets.json`](../../algorithm-examp
   `<details>` block around no commits -> RA-18, RA-23; `1 commits` -> RA-19.
 - Taking the last heading, or a `##` heading, as the title -> RA-26; dropping the body when there
   is no heading -> RA-25; keeping `` in the body -> RA-24.
+- Leaving the source-maps zip out of `SHA256SUMS`, or naming it by the release version ->
+  RA-29, RA-30; giving it a VirusTotal scope -> RA-32, RA-33.
+- Shipping absolute map sources, Windows separators or a dropped field -> RA-34; silently keeping
+  a source outside the repository -> RA-35.
 - Oldest-first or input-order entries -> RA-27; a previous-tag link or no placeholder line on an
   empty first release -> RA-28.
 
 ## Where the result is visible
 
 The assets of a GitHub Release (`README.md`, `docker-compose.yml`, `env.example`, `install.sh`,
-`install.ps1`, `artisyn-log-hub-<version>.zip`, `SHA256SUMS`, `CHANGES.md`) and the release notes on its page:
+`install.ps1`, `artisyn-log-hub-<version>.zip`, `log-hub-hook-<hook version>-sourcemaps.zip`,
+`SHA256SUMS`, `CHANGES.md`) and the release notes on its page:
 "What's new" from `docs/changelog/`, the folded commit list and the `File | SHA-256 | VirusTotal`
 table. Safe behaviour: a file that was not
 scanned or whose scan produced nothing never shows a verdict.

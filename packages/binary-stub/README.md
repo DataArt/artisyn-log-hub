@@ -1,9 +1,9 @@
 # @loghub/binary-stub
 
-Repo-local package with the transcript binary-payload rule shared by the Log Hub server and
-client: base64 images and PDFs in Claude Code transcripts are replaced by a small stub that keeps
-their decoded size and, for PNG/JPEG, their pixel size. It is never published; both sides consume
-its TypeScript sources directly.
+Repo-local package with the transcript binary-payload rule shared by the Log Hub server,
+client and hook: base64 images and PDFs in Claude Code transcripts are replaced by a small stub that keeps
+their decoded size and, for PNG/JPEG, their pixel size. It is never published; the server and the
+client consume its TypeScript sources directly, the hook through its bundle.
 
 | Export | Contents |
 |---|---|
@@ -15,14 +15,13 @@ its TypeScript sources directly.
 
 The rules, edge cases and rows: `docs/knowledgebase/algorithms/transcript-binary-stub.md`.
 
-## The hook copy
+## The hook
 
-The hook (`hook/`) does not use this package: it is plain CommonJS installed into user repos, so
-it keeps its own copy, `hook/.claude/telemetry_tool/binary-stub.js` (same names and semantics,
-plus `stripNdjsonBinary` for a whole NDJSON body). **Change both together.** Both are checked
-against the same rows file, `docs/algorithm-examples/transcript-binary-stub.json` (server
-`transcript-binary-stub.algo.spec.ts` runs this package, hook `transcript-binary-stub.algo.test.js`
-runs the copy).
+The hook (`hook/`) uses this package too (hook 5.0.0+). `hook/.claude/telemetry_tool/binary-stub.js`
+re-exports it and adds only the hook-only part: `stripNdjsonBinary` (a whole NDJSON upload body)
+and `stripUploadBody` (transcript namespaces only). Both sides run the same rows file,
+`docs/algorithm-examples/transcript-binary-stub.json` (server `transcript-binary-stub.algo.spec.ts`,
+hook `transcript-binary-stub.algo.test.js`).
 
 ## How it is wired
 
@@ -31,6 +30,11 @@ The same as `@loghub/pricing` (see `packages/pricing/README.md` and
 
 - **Server** — a `file:../packages/binary-stub` dependency in `server/package.json`.
 - **Client** — an alias in `client/vite.config.ts` and `client/tsconfig.json` (`paths`, `include`).
+- **Hook** — a `file:../packages/binary-stub` dev dependency in `hook/package.json` (npm links it
+  into `hook/node_modules`, so the hook sources and their `node --test` algorithm tests resolve it;
+  Node strips the types). What ships is the bundle: `hook/scripts/build.js` aliases
+  `@loghub/binary-stub` to `src/index.ts` and esbuild compiles it into each hook entry point, so an
+  installed hook needs neither the package nor type stripping.
 - **Docker** — nothing extra: both build stages copy the whole `packages/` folder.
 
 ## Rules

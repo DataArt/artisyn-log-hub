@@ -9,7 +9,8 @@
 #             points at HEAD and its release is missing or still a draft) or fail.
 #   build     per-arch image pushed by digest only; manifest joins both as IMAGE:sha-<commit>
 #             (the staging image). Skipped in resume mode — the staging image already exists.
-#   kit       scripts/release-kit.js, secret-free; vt-scan scans the kit with VIRUS_TOTAL_KEY
+#   kit       scripts/release-kit.js, secret-free (also builds the hook source-maps zip, after
+#             npm ci --prefix hook); vt-scan scans the kit with VIRUS_TOTAL_KEY
 #             (report-only: no key -> `skipped` rows, a failure or timeout never blocks publish).
 #   publish   attests the image and the kit, creates the tag (REST API), the draft release, the
 #             X.Y.Z / X.Y / latest image tags and finally publishes the release.
@@ -199,7 +200,7 @@ jobs:
   kit:
     needs: [plan, checks]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -212,7 +213,12 @@ jobs:
           node-version: 26
           package-manager-cache: false
 
-      # Node built-ins only — no npm ci.
+      # The hook's locked dependencies (esbuild, the parser wasm), for the fresh hook build behind
+      # log-hub-hook-<hook version>-sourcemaps.zip. No install scripts run.
+      - name: Install the hook's dependencies
+        run: npm ci --prefix hook --ignore-scripts
+
+      # Writes the loose kit files, both zips and SHA256SUMS.
       - name: Build the install kit
         env:
           VERSION: ${{ needs.plan.outputs.version }}
@@ -443,6 +449,7 @@ jobs:
         with:
           subject-path: |
             ${{ runner.temp }}/kit/artisyn-log-hub-${{ needs.plan.outputs.version }}.zip
+            ${{ runner.temp }}/kit/log-hub-hook-*-sourcemaps.zip
             ${{ runner.temp }}/kit/README.md
             ${{ runner.temp }}/kit/docker-compose.yml
             ${{ runner.temp }}/kit/env.example

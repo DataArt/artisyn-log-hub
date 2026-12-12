@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "OKF task context: the user's task text out of transcript traffic"
 description: "The OKF Agents panel shows each agent's task head, and the facts route hands the local KB-completeness skill the user's prompts so it can judge KB reads against the task."
 tags: [algorithm]
-generated: { by: "human:denistsyplakov", at: "2026-11-06T02:28:23+04:00" }
+generated: { by: "claude", at: "2026-12-12T12:00:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -22,10 +22,11 @@ task is often just a one-line question, which stays as it is.
 ## Code
 
 - Implementation: `server/src/logs/okf/okf-task-context.ts` (`cleanTaskText`,
-  `filterUserPrompts`).
+  `filterUserPrompts`, `isTaskContextKbPath`).
 - Callers: `server/src/logs/okf/okf-usage.service.ts` (agent `taskHead` = `cleanTaskText` of the
   node log's `first_prompt`, cut to `TASK_HEAD_MAX_CHARS` = 200), `okf-facts.service.ts`
-  (`prompts`, sub-agent `prompt`).
+  (`prompts`, sub-agent `prompt`; `isTaskContextKbPath` splits each agent's reads into `kbReads` /
+  `kbSeq` and `otherReadsTop`).
 - Twins: none. The slash-command shape rule (whichever of `<command-message>` /
   `<command-name>` comes first decides) is the one documented in
   [../harness-usage-tab.md](../harness-usage-tab.md).
@@ -56,6 +57,19 @@ is a candidate only when `type` is `user`, it is not `isMeta`, it has no `toolUs
 `message.content` is a string (a block array is a tool result), and — in a root log — it is not
 `isSidechain`. Each candidate goes through `cleanTaskText`; `null` results are left out.
 
+**5. `isTaskContextKbPath(path, bundles, external)`** — is a read a KB read of the task context
+(listed in `kbReads` / `kbSeq`) or an other read (`otherReadsTop`)? `bundles` = the in-repo
+bundles of the root's snapshot (`null` = no snapshot), `external` = the index of the external
+snapshots bound to the root session (`buildOkfExternalIndex`, see
+[okf-access-extraction.md](okf-access-extraction.md) "External KB roots").
+
+- An external key (`ext:<root>/<path>`) is a KB read when a bound external snapshot lists it
+  and it ends in `.md` (drive letters compared case-insensitively), or it is an `.md` file under
+  a root whose line listed no files (a stub). With no external snapshot bound it never is. An
+  external KB read therefore counts exactly like an in-repo one.
+- A repo-relative key is a KB read when it lies in an in-repo bundle (deepest root, a dot path
+  under the root left out); with no snapshot at all, any `.md` path is.
+
 ## Edge cases
 
 - Slash command kept with its arguments: TC-01; without arguments: TC-10; a command name without
@@ -68,6 +82,10 @@ is a candidate only when `type` is `user`, it is not `isMeta`, it has no `toolUs
 - Pasted-content wrapper stripped, inner text kept: TC-16; closing tag missing (truncated
   prompt): TC-17; opening tag cut off at the end: TC-18.
 - Whitespace only: TC-12. A dropped tag that is not at the start: TC-13.
+- External KB read listed by a bound snapshot: TC-19; lower-case drive letter: TC-20; listed non-`.md`
+  file: TC-21; `.md` not in a full listing: TC-22; stub root: TC-23; no external snapshot bound:
+  TC-24.
+- In-repo: inside a bundle TC-25, outside every bundle TC-26, no snapshot TC-27, dot path TC-28.
 - Entry filter (meta, block-array tool result, `toolUseResult`, assistant, sidechain in a root log,
   `/clear`): TC-14. Sidechain lines kept in a sub-agent log: TC-15.
 
@@ -76,9 +94,10 @@ is a candidate only when `type` is `user`, it is not `isMeta`, it has no `toolUs
 A row has either `input.text` — the test runs `cleanTaskText(text)` and compares with
 `expected.text` (`null` = dropped) — or `input.entries` (transcript entries) with optional
 `input.subagent` (`isSubagentLog`, default false) — the test runs `filterUserPrompts` and compares
-with `expected.prompts`.
+with `expected.prompts`, or `input.kbPath` (`path`, `bundles`, optional `external` snapshot
+bodies) — the test runs `isTaskContextKbPath` and compares with `expected.isKb`.
 
-Rows (18): [`docs/algorithm-examples/okf-task-context.json`](../../algorithm-examples/okf-task-context.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (28): [`docs/algorithm-examples/okf-task-context.json`](../../algorithm-examples/okf-task-context.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 
@@ -93,6 +112,10 @@ Rows (18): [`docs/algorithm-examples/okf-task-context.json`](../../algorithm-exa
   opening tag required to end with `>` -> TC-18.
 - `isMeta`, `toolUseResult` or the sidechain check missing from the entry filter -> TC-14;
   sidechain excluded in a sub-agent log -> TC-15.
+
+- External keys classified by the in-repo rule (`.md` suffix) -> TC-21, TC-22, TC-24; stub roots
+  not counted -> TC-23; external match case-sensitive on the drive -> TC-20.
+- Dot paths under an in-repo bundle counted -> TC-28.
 
 ## Where the result is visible
 

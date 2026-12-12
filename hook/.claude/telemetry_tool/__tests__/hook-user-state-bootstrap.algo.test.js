@@ -14,6 +14,7 @@ const { loadExamples } = require('../../../../scripts/algo-docs/load-examples.cj
 const {
   chooseOtelPort,
   binUpgradeDecision,
+  BIN_FILES,
   decideReceiverReplace,
   denyRuleStrings,
   mergeDenyReadRules,
@@ -36,12 +37,18 @@ for (const row of loadExamples('hook-user-state-bootstrap')) {
           row.expected,
         );
         break;
-      case 'bin':
+      case 'bin': {
+        // `binFiles` (hook 5.2.0): the files present in `bin/`; complete = every `BIN_FILES` entry
+        // present (what `readBinState` checks on disk). Otherwise `filesComplete` is given directly.
+        const complete = Array.isArray(input.binFiles)
+          ? BIN_FILES.every((name) => input.binFiles.includes(name))
+          : input.filesComplete;
         assert.deepEqual(
-          { decision: binUpgradeDecision(input.binVersion, input.filesComplete, input.hookVersion) },
+          { decision: binUpgradeDecision(input.binVersion, complete, input.hookVersion) },
           row.expected,
         );
         break;
+      }
       case 'settings':
         assert.deepEqual(
           {

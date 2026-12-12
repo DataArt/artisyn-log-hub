@@ -5,7 +5,10 @@
  * `okf-access-writer.ts`), the stored `okf_snapshots` bodies and the per-node cost figures
  * (`session_stats` / `session_costs`), apply the team fail-closed filter (`okf-team-filter.ts`)
  * when the caller looks through a team, and hand everything to `buildOkfUsageView`
- * (`okf-usage-counting.ts`). No counting rule lives here — see
+ * (`okf-usage-counting.ts`). External KB roots come from `session_okf_external_bundles`: the
+ * session route takes the tree root's bindings, the repo route one reference binding per key
+ * (FR-11, `pickExternalReferences`); either way at most one external body is loaded per key.
+ * No counting rule lives here — see
  * `docs/knowledgebase/algorithms/okf-usage-counting.md`.
  */
 import { Inject, Injectable } from '@nestjs/common';
@@ -20,6 +23,11 @@ import {
   type ScopedRootSession,
 } from '../analytics/scoped-sessions.sql';
 import { descendantSessionsCte } from '../session-tree.sql';
+import { loadBoundOkfExternalSnapshots } from './okf-external-snapshot';
+import {
+  toCountingExternal,
+  type OkfCountingExternal,
+} from './okf-external-view';
 import type { OkfUsageRow } from './okf-paths';
 import {
   normaliseSnapshot,
@@ -31,6 +39,7 @@ import {
 import { applyOkfTeamFilter } from './okf-team-filter';
 import {
   buildOkfUsageView,
+  pickExternalReferences,
   pickReferenceRoot,
   type OkfCountingNode,
 } from './okf-usage-counting';
@@ -116,6 +125,34 @@ function spendOf(costs: ReadonlyMap<number, NodeCost>): number | null {
   return priced ? total : null;
 }
 
+/** One binding of `session_okf_external_bundles` (no body). */
+interface ExternalBinding {
+  key: string;
+  userId: number;
+  snapshotId: string;
+}
+
+/** An external KB root of the view with the branch of the root session it was taken from. */
+interface ExternalRef {
+  entry: OkfCountingExternal;
+  branch: string | null;
+}
+
+/** The ref with the newest `takenAt` (unparseable = oldest; tie → earlier item); null for none. */
+function newestExternal(refs: readonly ExternalRef[]): ExternalRef | null {
+  let best: ExternalRef | null = null;
+  let bestMs = Number.NEGATIVE_INFINITY;
+  for (const ref of refs) {
+    const parsed = Date.parse(ref.entry.takenAt);
+    const ms = Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;
+    if (best === null || ms > bestMs) {
+      best = ref;
+      bestMs = ms;
+    }
+  }
+  return best;
+}
+
 /** Flattens the trees into counting nodes, joining the cost figures by node id. */
 function countingNodes(
   trees: readonly OkfTree[],
@@ -198,11 +235,13 @@ export class OkfUsageService {
     bundle: string | undefined,
   ): Promise<OkfUsageResponse> {
     const roots = await loadScopedRootSessions(this.db, repoIds, scope);
-    const [nodesByRoot, snapshotByRoot, costs] = await Promise.all([
-      this.loadRepoTreeRows(roots),
-      this.loadRootSnapshots(roots),
-      this.loadNodeCosts(roots.map((r) => r.sessionRowId)),
-    ]);
+    const [nodesByRoot, snapshotByRoot, costs, externalRefs] =
+      await Promise.all([
+        this.loadRepoTreeRows(roots),
+        this.loadRootSnapshots(roots),
+        this.loadNodeCosts(roots.map((r) => r.sessionRowId)),
+        this.loadRepoExternalReferences(roots),
+      ]);
 
     const reference = pickReferenceRoot(
       roots.filter((r) => snapshotByRoot.has(r.sessionRowId)),
@@ -211,7 +250,7 @@ export class OkfUsageService {
       reference === null
         ? undefined
         : snapshotByRoot.get(reference.sessionRowId);
-    if (reference === null || referenceSnapshot === undefined) {
+    if (referenceSnapshot === undefined && externalRefs.length === 0) {
       return this.emptyUsage('sessions');
     }
 
@@ -222,20 +261,41 @@ export class OkfUsageService {
         ([id, rows]: [number, OkfUsageRow[]]) => ({ id, rows }),
       ),
     }));
-    let bundles: OkfSnapshotBundle[] | null = referenceSnapshot.body.bundles;
+    let bundles: OkfSnapshotBundle[] | null =
+      referenceSnapshot?.body.bundles ?? null;
+    let external = externalRefs.map((r) => r.entry);
     if (scope.teamId !== undefined) {
-      const filtered = applyOkfTeamFilter(trees, bundles);
+      const filtered = applyOkfTeamFilter(trees, bundles, external);
       trees = filtered.trees;
       bundles = filtered.bundles;
+      external = filtered.external;
+    }
+
+    let snapshotLine: { branch: string | null; takenAt: string };
+    if (reference !== null && referenceSnapshot !== undefined) {
+      snapshotLine = {
+        branch: reference.branch,
+        takenAt: referenceSnapshot.createdAt,
+      };
+    } else {
+      // External KBs only: the snapshot line names the newest visible external reference (a
+      // team view never names a hidden one).
+      const visible = new Set(external.map((e) => e.key));
+      const newestExt = newestExternal(
+        externalRefs.filter((r) => visible.has(r.entry.key)),
+      );
+      if (newestExt === null) return this.emptyUsage('sessions');
+      snapshotLine = {
+        branch: newestExt.branch,
+        takenAt: newestExt.entry.takenAt,
+      };
     }
 
     return buildOkfUsageView({
       unit: 'sessions',
       bundles,
-      snapshot: {
-        branch: reference.branch,
-        takenAt: referenceSnapshot.createdAt,
-      },
+      external,
+      snapshot: snapshotLine,
       bundle,
       nodes: countingNodes(trees, costs, (tree) => tree.rootId),
       unitsTotal: roots.length,
@@ -253,32 +313,53 @@ export class OkfUsageService {
     sessionDbId: number,
     options: SessionOkfUsageOptions,
   ): Promise<OkfUsageResponse> {
-    const [nodes, stored, costs] = await Promise.all([
+    const [nodes, stored, costs, boundExternal] = await Promise.all([
       this.loadTreeNodes(sessionDbId),
       this.loadRootSnapshot(sessionDbId),
       this.loadNodeCosts([sessionDbId]),
+      this.loadSessionExternal(sessionDbId),
     ]);
-    if (stored === null) return this.emptyUsage('agents');
+    if (stored === null && boundExternal.entries.length === 0) {
+      return this.emptyUsage('agents');
+    }
 
     let trees: OkfTree[] = [
       {
         rootId: sessionDbId,
-        snapshot: stored.body,
+        snapshot: stored?.body ?? null,
         nodes: nodes.map((n) => ({ id: n.id, rows: n.rows })),
       },
     ];
-    let bundles: OkfSnapshotBundle[] | null = stored.body.bundles;
+    let bundles: OkfSnapshotBundle[] | null = stored?.body.bundles ?? null;
+    let external = boundExternal.entries;
     if (options.teamFilter) {
-      const filtered = applyOkfTeamFilter(trees, bundles);
+      const filtered = applyOkfTeamFilter(trees, bundles, external);
       trees = filtered.trees;
       bundles = filtered.bundles;
+      external = filtered.external;
+    }
+
+    let snapshotLine: { branch: string | null; takenAt: string };
+    if (stored !== null) {
+      snapshotLine = { branch: stored.branch, takenAt: stored.createdAt };
+    } else {
+      // External KBs only: the newest visible external snapshot names the line.
+      const newestExt = newestExternal(
+        external.map((entry) => ({ entry, branch: boundExternal.branch })),
+      );
+      if (newestExt === null) return this.emptyUsage('agents');
+      snapshotLine = {
+        branch: newestExt.branch,
+        takenAt: newestExt.entry.takenAt,
+      };
     }
 
     const opened = nodes.find((n) => n.id === sessionDbId);
     return buildOkfUsageView({
       unit: 'agents',
       bundles,
-      snapshot: { branch: stored.branch, takenAt: stored.createdAt },
+      external,
+      snapshot: snapshotLine,
       nodes: countingNodes(trees, costs, (_tree, nodeId) => nodeId),
       // The opened node always counts; a descendant counts when it has an agent log.
       unitsTotal: nodes.filter((n) => n.id === sessionDbId || n.hasAgentLog)
@@ -287,6 +368,102 @@ export class OkfUsageService {
       refMs: opened?.startTime ?? Date.now(),
       teamView: options.teamFilter,
     });
+  }
+
+  /**
+   * The external KB snapshots bound to the tree's root (one body per key by the binding's primary
+   * key) in counting form, plus the root's branch for an external-only snapshot line.
+   */
+  private async loadSessionExternal(
+    sessionDbId: number,
+  ): Promise<{ entries: OkfCountingExternal[]; branch: string | null }> {
+    const rootId = await resolveRootSessionDbId(this.db, sessionDbId);
+    const bodies = await loadBoundOkfExternalSnapshots(this.db, rootId);
+    const entries = bodies
+      .map((b) => toCountingExternal(b))
+      .filter((e): e is OkfCountingExternal => e !== null);
+    if (entries.length === 0) return { entries, branch: null };
+    const result = await this.db.execute(sql`
+      SELECT l.git_branch AS branch FROM logs l
+      WHERE l.session_id = ${rootId}
+      ORDER BY (l.log_type = 'artisyn') DESC, l.id
+      LIMIT 1
+    `);
+    const row = result.rows[0] as { branch: string | null } | undefined;
+    return { entries, branch: row?.branch ?? null };
+  }
+
+  /**
+   * FR-11: per external key, the snapshot bound to the scoped root with the newest `startTime`
+   * (`pickExternalReferences`). Bindings are read without bodies; then exactly one body is
+   * loaded per key. Result order: first appearance of each key over the roots.
+   */
+  private async loadRepoExternalReferences(
+    roots: ScopedRootSession[],
+  ): Promise<ExternalRef[]> {
+    if (roots.length === 0) return [];
+    const bindingResult = await this.db.execute(sql`
+      SELECT b.session_id, b.bundle_key, b.user_id, b.snapshot_id
+      FROM session_okf_external_bundles b
+      WHERE b.session_id = ANY(${sessionIdsArray(roots.map((r) => r.sessionRowId))})
+      ORDER BY b.bundle_key
+    `);
+    const bindingsByRoot = new Map<number, ExternalBinding[]>();
+    for (const r of bindingResult.rows as unknown as {
+      session_id: string | number;
+      bundle_key: string;
+      user_id: string | number;
+      snapshot_id: string;
+    }[]) {
+      const rootId = Number(r.session_id);
+      const list = bindingsByRoot.get(rootId) ?? [];
+      list.push({
+        key: r.bundle_key,
+        userId: Number(r.user_id),
+        snapshotId: r.snapshot_id,
+      });
+      bindingsByRoot.set(rootId, list);
+    }
+    if (bindingsByRoot.size === 0) return [];
+
+    const refs = pickExternalReferences(
+      roots.map((root) => ({
+        root,
+        startTime: root.startTime,
+        bindings: bindingsByRoot.get(root.sessionRowId) ?? [],
+      })),
+    );
+    if (refs.length === 0) return [];
+
+    const pairSql = sql.join(
+      refs.map(
+        ({ binding }) =>
+          sql`(${binding.userId}::int, ${binding.snapshotId}::text)`,
+      ),
+      sql`, `,
+    );
+    const bodyResult = await this.db.execute(sql`
+      SELECT user_id, id, body
+      FROM okf_external_snapshots
+      WHERE (user_id, id) IN (${pairSql})
+    `);
+    const bodies = new Map<string, unknown>();
+    for (const r of bodyResult.rows as unknown as {
+      user_id: string | number;
+      id: string;
+      body: unknown;
+    }[]) {
+      bodies.set(`${Number(r.user_id)}\0${r.id}`, r.body);
+    }
+    const out: ExternalRef[] = [];
+    for (const { root, binding } of refs) {
+      const entry = toCountingExternal(
+        bodies.get(`${binding.userId}\0${binding.snapshotId}`),
+      );
+      // A binding whose row is gone (race with the orphan sweep) is left out.
+      if (entry !== null) out.push({ entry, branch: root.root.branch });
+    }
+    return out;
   }
 
   /** The opened node plus every descendant, each with its rows; the opened node first. */

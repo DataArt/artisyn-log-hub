@@ -93,6 +93,17 @@ stops on an error or is abandoned because the file changed before the rest was s
 admin sees in the server's Upload Queue tab, so a row stuck as `partially uploaded` can be traced back to the
 hook's log. `hook.log` rotates at 1 MB and keeps 3 files.
 
+**An outbound (corporate) proxy** (hook `5.1.0`+): every request the hook sends to Log Hub — uploads, OTEL realtime
+batches, the tool-wrap config fetch, the post-turn analysis calls — and the receiver's forwards to your own collector
+honour the standard variables of the environment Claude Code runs in: `HTTPS_PROXY` for an `https://` server,
+`HTTP_PROXY` for an `http://` one (lowercase spellings too, credentials as `http://user:password@proxy:port`), and
+`NO_PROXY` (comma list of hosts or `.domain` suffixes, `*` for all) for servers that must be reached directly. Nothing
+to configure in Log Hub: if Claude Code itself works through your proxy, the hook does too. A loopback `serverUrl`
+(`localhost`, `127.x.x.x`, `::1`) is always reached directly, whatever the variables say. When an upload through a
+proxy fails, the `hook.log` line names it as `via=<proxy host:port>` — never its user name or password. Use a current
+Node.js 22 / 24 / 26 release: a Node.js without built-in proxy support ignores the variables and connects directly, as
+hooks before `5.1.0` always did.
+
 **Realtime batches behind a WAF or proxy** (OTEL realtime channel): every batch to a non-loopback server is
 compressed — zstd when the server advertised it (`X-LogHub-Accept-Encoding`) and your Node has zstd, otherwise
 gzip. When something in front of Log Hub refuses a batch (an HTML or empty `400` / `401` / `403` / `404`, or a `415`),
@@ -173,8 +184,9 @@ npx "<server-origin>/static/artisyn-hooks-installer.tgz" install --server-url "<
    choices — the installer itself writes nothing in your home folder. The bootstrap resolves the **per-user** OTEL
    receiver port (`--otel-port` if given, else the port in `~/.artisyn/otel/port.json`, else a freshly allocated
    random port) and creates or updates `port.json`, `~/.artisyn/otel/token` (the receiver's shared secret), this
-   repo's entry in `~/.artisyn/otel/repos.json`, the receiver copy in `~/.artisyn/otel/bin/` (`otel-receiver.js`,
-   `version.json`, `otel-ensure-receiver.js`; never replaced by an older copy) and the user-scope OTEL keys. Since
+   repo's entry in `~/.artisyn/otel/repos.json`, the receiver copy in `~/.artisyn/otel/bin/` (`core.js` since hook `5.2.0`,
+   `otel-receiver.js`, `otel-ensure-receiver.js`, `version.json` — one version-matched set, never replaced by an
+   older copy) and the user-scope OTEL keys. Since
    hook `4.1.0` it also merges two `Read` deny rules into this repo's `.claude/settings.local.json` (see
    [Configuration](#configuration)). The local file's `otelReceiverPort` is then overwritten with the port the bootstrap returned (hooks older than
    `2.30.0` still read it).
@@ -326,6 +338,7 @@ repos are still listed, nothing else in the user scope changes (`Kept the per-us
 - The shared receiver is stopped (authenticated shutdown); if that fails it exits on its own when idle.
 - The files Log Hub created in `~/.artisyn/otel/` and `~/.artisyn/otel/bin/` are unlinked one by one, then both
   folders are removed only if empty — a folder still holding other files is kept and named.
+- The hook's Node.js compile cache `~/.artisyn/compile-cache/` (hook `5.2.0`+, cache data only) is removed.
 
 If a leftover file can't be deleted (locked by an open editor or a running hook),
 the settings-key removal still succeeds and is reported; a warning names the leftover path and the next
@@ -356,7 +369,31 @@ leaving them would record every event twice.
 
 ## Plugin package structure
 
-The installer extracts this tree, generated at build time from `hook/.claude/telemetry_tool/`:
+The installer extracts this tree, generated at build time from `hook/.claude/telemetry_tool/`. Since hook `5.0.0`
+`scripts/` holds **build output**, not the source modules, built with esbuild (`hook/scripts/build.js`, target
+Node.js 22). Since hook `5.2.0` it is **minified** (not obfuscated) and split in two kinds of files: every script
+Node starts directly is a **thin entry** holding only its own code, and **`core.js`** holds every hook module the
+entries share (each module runs only when an entry first uses it, so the upload-only code never runs on the
+per-tool-call path). Next to them: `wasm/` with the tree-sitter runtime and the Bash / PowerShell grammars (loaded
+only while uploading, to read shell commands) and their licence files, `version.json` and `package.json`
+(`{"type":"commonjs"}`). Hooks `5.0.0`/`5.1.0` shipped one self-contained, unminified bundle per script instead.
+An upgrade from hook 4.x or 5.x removes every file the new archive does not have, so no older module is left
+next to the new files.
+
+How to audit the minified code (the plugin's own `README.md` gives the exact release, links and commands for this
+hook version): the readable sources are in the public Log Hub repository at the release tag and build to exactly
+these files (`npm ci --ignore-scripts && npm run build` in `hook/`); the source maps of every release are the
+release asset `log-hub-hook-<hook version>-sourcemaps.zip` (one `.js.map` per shipped `.js`, unpacked next to
+`scripts/`; every shipped `.js` keeps its `//# sourceMappingURL=` line). The maps are only for audit and readable
+stack traces — the hook runs without them and needs no network.
+
+**Thin entry start-up.** Each thin entry first turns on Node's compile cache in `~/.artisyn/compile-cache/` (per
+OS user; it keeps start-up as fast as hook `5.1.0`, ~0.2–0.3 MB per Node.js version and hook build, always safe to
+delete; `NODE_DISABLE_COMPILE_CACHE=1` turns it off and a `NODE_COMPILE_CACHE` you set yourself is respected), then
+loads `core.js` and checks that it is the same hook version. If `core.js` is missing or of another version (a
+broken or half-copied install) the script does nothing and exits 0 — `tool-wrap-tee.js` passes the wrapped
+command's output through unchanged — and a version mismatch writes one `hook.log` line; reinstall the hook to fix
+it.
 
 ```
 .artisyn/marketplace/
@@ -369,61 +406,30 @@ The installer extracts this tree, generated at build time from `hook/.claude/tel
         ├── hooks/
         │   └── hooks.json
         ├── scripts/
-        │   ├── telemetry-hook.js
-        │   ├── lifecycle-hook.js
-        │   ├── send-logs-hook.js
-        │   ├── upload-logs.js
-        │   ├── upload-skip.js
-        │   ├── append-upload.js
-        │   ├── upload-queue.js
-        │   ├── node-version-check.js
-        │   ├── prompt-upload-hook.js
-        │   ├── session-files.js
-        │   ├── otel-receiver.js
-        │   ├── otel-register.js
-        │   ├── otel-endpoint-check.js
-        │   ├── otel-restart.js
-        │   ├── otel-status.js
-        │   ├── otel-ensure-receiver.js
-        │   ├── user-state.js
-        │   ├── user-state-bootstrap.js
-        │   ├── user-otel-settings.js
-        │   ├── managed-settings.js
-        │   ├── spawn-hidden.js
-        │   ├── env-context.js
-        │   ├── git-context.js
-        │   ├── write-telemetry.js
-        │   ├── hook-log.js
-        │   ├── recommendations.js
-        │   ├── throttle-state.js
-        │   ├── claude-invoke-async.js
-        │   ├── skill-catalog.js
-        │   ├── harness-snapshot.js
-        │   ├── harness-git-status.js
-        │   ├── post-turn-analysis-hook.js
-        │   ├── post-turn-analysis-worker.js
-        │   ├── advisor-evidence.js
-        │   ├── session-attribution-state.js
-        │   ├── process-marker.js
-        │   ├── harness-state.js
-        │   ├── okf-snapshot.js
-        │   ├── okf-state.js
-        │   ├── ndjson-sanitize.js
-        │   ├── binary-stub.js
-        │   ├── otel-blocked.js
-        │   ├── code-inventory.js
-        │   ├── edit-result-counts.js
-        │   ├── claude-config-dir.js
-        │   ├── project-root-override.js
-        │   ├── tool-wrap-names.js
-        │   ├── tool-wrap-config.js
-        │   ├── tool-wrap-shims.js
-        │   ├── tool-wrap-tee.js
-        │   ├── tool-wrap-powershell.js
-        │   ├── tool-wrap-records.js
+        │   ├── core.js                      (shared code of every entry, minified)
+        │   ├── telemetry-hook.js            (thin entry)
+        │   ├── lifecycle-hook.js            (thin entry)
+        │   ├── send-logs-hook.js            (thin entry)
+        │   ├── post-turn-analysis-hook.js   (thin entry)
+        │   ├── post-turn-analysis-worker.js (thin entry)
+        │   ├── prompt-upload-hook.js        (thin entry)
+        │   ├── otel-receiver.js             (thin entry)
+        │   ├── otel-ensure-receiver.js      (thin entry)
+        │   ├── tool-wrap-powershell.js      (thin entry)
+        │   ├── tool-wrap-tee.js             (thin entry)
+        │   ├── user-state-bootstrap.js      (thin entry)
+        │   ├── wasm/
+        │   │   ├── web-tree-sitter.wasm
+        │   │   ├── tree-sitter-bash.wasm
+        │   │   ├── tree-sitter-powershell.wasm
+        │   │   └── <package>.LICENSE        (web-tree-sitter, tree-sitter-bash, tree-sitter-powershell, js-yaml)
+        │   ├── package.json
         │   └── version.json
-        └── config-template/
-            └── log-hub.json
+        ├── config-template/
+        │   └── log-hub.json
+        ├── README.md                        (incl. "The scripts are minified — how to audit them", hook 5.2.0+)
+        ├── INSTALL_HOOK.md                  (this file, hook 5.2.0+)
+        └── HOW_HOOK_WORKS.md                (hook 5.2.0+)
 ```
 
 Schema reference: <https://code.claude.com/docs/en/plugins-reference> (marketplace/plugin manifest shape and the
@@ -529,13 +535,11 @@ up to 90 s for the new one to answer; every other event keeps Claude Code's defa
 }
 ```
 
-`prompt-upload-hook.js`, `otel-receiver.js`, `otel-register.js`, `otel-endpoint-check.js`, `otel-restart.js`, `otel-status.js`,
-`otel-ensure-receiver.js`, `user-state.js`, `user-state-bootstrap.js`, `user-otel-settings.js`, `managed-settings.js`, `session-files.js`,
-`throttle-state.js`, `claude-invoke-async.js`, `skill-catalog.js`, `harness-snapshot.js`, `harness-git-status.js`, `post-turn-analysis-worker.js`, `advisor-evidence.js`,
-`session-attribution-state.js`, `process-marker.js`, `harness-state.js`, `okf-snapshot.js`, `okf-state.js`, `ndjson-sanitize.js`, `binary-stub.js`, `otel-blocked.js`, `code-inventory.js`,
-`edit-result-counts.js`, `claude-config-dir.js`, `project-root-override.js`, `tool-wrap-names.js`, `tool-wrap-config.js`,
-`tool-wrap-shims.js`, `tool-wrap-tee.js`, `tool-wrap-records.js`, `upload-skip.js`, `append-upload.js`, `upload-queue.js` and `node-version-check.js` are **not** wired to any event — they are detached child processes / shared modules
-launched by the hooks above, so they never appear in `hooks.json`. The one exception is `otel-ensure-receiver.js`:
+`prompt-upload-hook.js`, `post-turn-analysis-worker.js`, `otel-receiver.js`, `otel-ensure-receiver.js`,
+`tool-wrap-tee.js` and `user-state-bootstrap.js` are **not** wired to any event — they are detached child processes,
+receiver copies and the installer's bootstrap CLI, started by path by the hooks or the installer. Every other hook
+module (`upload-logs.js`, `okf-snapshot.js`, `okf-external.js`, `shell-parsers.js`, …) has no file of its own since
+hook `5.0.0`: it was bundled into each script that uses it, and since hook `5.2.0` it lives in the shared `core.js`. These scripts therefore never appear in `hooks.json`. The one exception is `otel-ensure-receiver.js`:
 after a `proxy` choice (see [An existing OTEL collector](#an-existing-otel-collector)) the installer wires its
 `~/.artisyn/otel/bin/` copy as a **user-level** `SessionStart` hook in `~/.claude/settings.json`, so the receiver
 that forwards to your collector also runs for projects without the plugin. It answers within ~500 ms, never prints
@@ -602,6 +606,9 @@ else the git root of the hook's `cwd`. A nested or cloned repository the session
 Older hooks read the config at the git root of the payload `cwd`. Since hook `4.3.0` the whole session — not only its
 config — stays with the repository it was launched in, and a session launched outside any git repository is not
 recorded at all (see "A session that moves to another repository" below).
+
+Both are plain JSON; a file saved with a UTF-8 byte-order mark (Windows Notepad, PowerShell 5 `Set-Content
+-Encoding utf8`) is read normally since hook `5.1.0` (an older hook reports it as "not valid JSON" and uses defaults).
 
 - `.artisyn/config/log-hub.json` — tracked, non-secret settings shared by every checkout.
 - `.artisyn/config/log-hub.local.json` — gitignored per-developer settings: `apiKey`, `serverUrl`,
@@ -754,7 +761,7 @@ out-of-range value is ignored and the built-in default applies, so leaving them 
 | `sessionAttributionMaxPromptSizeKb` | `60` | number | Cap on the AI Session Attribution prompt's free-text "user prompts" sample; attribute definitions and the changed-file list are never truncated. |
 | `sessionAttributionLlmModel` | `"haiku"` | string | Claude model used for the AI Session Attribution branch's `claude -p` call. |
 | `sessionAttributionLlmTimeoutMs` | `600000` | number | Timeout for the attribution branch's LLM call (10 min — same rationale as the advisor branch's timeout above); on timeout the run is recorded as `failed` and counts toward the 3-consecutive-failure cap. |
-| `okf` | `{"exclude": []}` | object | OKF knowledge-base snapshot settings (hook `2.26.0`+). `okf.exclude` is an array of repo-relative globs (`**`, `*`, `?`) whose files and folders are never scanned for OKF bundles (folders whose `index.md` front matter — read from the file's first 8 KB since hook `3.1.0`, 512 bytes before — has an `okf_version:` key); since hook `3.1.0` the snapshot also carries each bundle's `okf_version` / `title` / `description` and each KB file's front-matter metadata (`type`, `status`, `superseded_by`, `stale_after`, whether it has front matter / `generated` / `timestamp`), dropped when the snapshot would exceed 8 MiB; `tmp/**` is always excluded on top of it. Like every top-level key, `log-hub.local.json`'s `okf` replaces `log-hub.json`'s whole object — the two `exclude` lists are not merged. A non-array `exclude` is ignored with one `[warn]` line. An older hook ignores the key. Example: `{"okf": {"exclude": ["vendor/**", "docs/archive/**"]}}`. |
+| `okf` | `{"exclude": []}` | object | OKF knowledge-base snapshot settings (hook `2.26.0`+). `okf.exclude` is an array of repo-relative globs (`**`, `*`, `?`) whose files and folders are never scanned for OKF bundles (folders whose `index.md` front matter — read from the file's first 8 KB since hook `3.1.0`, 512 bytes before — has an `okf_version:` key); since hook `3.1.0` the snapshot also carries each bundle's `okf_version` / `title` / `description` and each KB file's front-matter metadata (`type`, `status`, `superseded_by`, `stale_after`, whether it has front matter / `generated` / `timestamp`), dropped when the snapshot would exceed 8 MiB; `tmp/**` is always excluded on top of it. Like every top-level key, `log-hub.local.json`'s `okf` replaces `log-hub.json`'s whole object — the two `exclude` lists are not merged. A non-array `exclude` is ignored with one `[warn]` line. An older hook ignores the key. Example: `{"okf": {"exclude": ["vendor/**", "docs/archive/**"]}}`. Since hook `5.0.0`, `okf.external` (boolean, default `true`) turns on the detection of OKF knowledge bases **outside** the repository: when a session reads, searches or lists an `.md` file or folder outside the repository (Read, Grep, Glob, Bash, PowerShell, also in sub-agents), the hook walks up from it to the outermost folder whose `index.md` has `okf_version:` and sends that knowledge base's metadata snapshot (absolute root path, file paths, sizes, content hashes, front-matter metadata, gitignored flags — never file content) as an `okf-external-snapshot` line, the first time in a session and whenever it changes; at most 10 such knowledge bases per session get a full snapshot. `"external": false` turns it off. Example: `{"okf": {"exclude": [], "external": false}}`. |
 | `toolWrap` | `true` | boolean | CLI tool wrapper local kill switch (hook `2.27.0`+). `false` (or the environment variable `LOGHUB_TOOL_WRAP=0`) turns the wrapper off for this checkout: no shims are put on `PATH` at `SessionStart`, the `PreToolUse` PowerShell entry never rewrites a command and no `tool-calls` log is uploaded. The list of monitored tools itself is configured on the server, not here. An older hook ignores the key. |
 | `toolWrapConfigTimeoutMs` | `2000` | number | HTTP timeout for fetching the monitored-tools config from the server (hook `2.27.0`+); the once-a-minute refresh on each prompt caps it at 1000 ms. On timeout or any error the hook keeps its cached config (fail open — it never blocks a session). |
 
@@ -1166,6 +1173,7 @@ Where things live (per OS user):
 | `~/.artisyn/upload/uploader.lock` | which receiver process is the uploader |
 | `~/.artisyn/otel/receiver.log` | the receiver's log, including `uploader-role`, `job-start`, `job-done`, `job-retry`, `job-failed`, `job-requeued`, `queue-only` |
 | `~/.artisyn/node-check.json` | when the Node.js warning was last shown |
+| `~/.artisyn/compile-cache/` | Node.js compile cache of the hook scripts (hook `5.2.0`+): cache data only, safe to delete at any time, removed by uninstall |
 
 ### Troubleshooting
 

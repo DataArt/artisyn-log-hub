@@ -3,7 +3,7 @@ import type { PricingTier } from './tiers.ts';
 /**
  * The single definition of the LLM cost formula, shared by the server (stored session costs,
  * `server/src/logs/cost.sql.ts`) and the client (per-turn and per-session costs from the
- * transcript, `client/src/viewer/lib/format.ts`). The hook keeps its own plain-JS copy
+ * transcript, `client/src/viewer/lib/format.ts`). The hook bundles it too
  * (`computeLocalSessionCost` in `hook/`), checked against the same table
  * (`docs/knowledgebase/algorithms/cost-formula.md`).
  *
@@ -47,7 +47,7 @@ import type { PricingTier } from './tiers.ts';
  * Multiplier applied to the standard per-token rate for tokens billed in fast mode
  * (`usage.speed = "fast"`). Fast rates are **derived, not stored**: `model_pricing` holds only
  * the standard `price_in` / `price_out`. Cache reads/writes and web-search requests have no
- * fast-mode surcharge. The hook's copy must carry the same value.
+ * fast-mode surcharge.
  */
 export const FAST_MODE_MULTIPLIER = 2;
 

@@ -471,3 +471,54 @@ being dependency-free plain JS so it can run the server's own extraction code.
 ## Notes
 
 <!-- Append timestamped notes here as work progresses -->
+
+**2026-12-12 — planning: owner decisions and PoCs** (the plan `impl-plan.md` is authoritative where
+it differs from the FR text above)
+
+- A snapshot line is metadata only (~255 B per file; a 1,000-file / 100 MB KB is ~0.25 MB of body),
+  so the size machinery of FR-4 is dropped: no ref line, no `unknownOkfExternalSnapshotIds`, no
+  upload budget, no `max-bytes` stub, no old-server tracking, no separate known-ids list. The hook
+  sends the full `okf-external-snapshot` line on first sight in the session and on id change.
+  Evidence: `research/snapshot-size-check.md`.
+- Open questions answered: hand-kept hook copies of shared packages are replaced in this task; no
+  throttling; lines stay in `logs.body`; no per-session byte cap.
+- PoC `docs/pocs/2026-12-12-0046-hook-esbuild-bundle/`: esbuild bundles every hook entry with
+  tree-sitter and the server's OKF extraction into self-contained CJS (no `node_modules`), hot-path
+  start-up is faster than 4.3.x; the upload path needs `--no-wasm-tier-up` /
+  `--no-wasm-dynamic-tiering` set via `v8.setFlagsFromString`, or process exit takes 0.3–1.3 s.
+- PoC `docs/pocs/2026-12-12-0047-okf-external-walk/`: the FR-2 walk-up costs < 1 ms per check; the
+  git-root stop must come from the `.git` entry seen during the walk; `git check-ignore` must run in
+  the external repo with relative paths; a home folder under git would otherwise leak as the KB's
+  repo. Also confirmed a pre-existing bug: the in-repo file cap is checked before `git check-ignore`.
+- Path shapes of real external reads: `research/transcript-path-shapes.md`.
+
+**2026-12-12 — implementation: hook 5.0.0 bundled build, start-up time (FR-17)**
+
+Measured on Windows, Node v26.15.0: each entry run with `--self-check` (loads the whole module graph
+and exits), 20 round-robin runs after 3 discarded warm-up rounds, wall time in ms. 4.3.1 = the
+sources of the last 4.3.1 commit; 5.0.0 = `hook/build/` (send-logs-hook.js carries the lazy
+tree-sitter runtime but loads no WASM).
+
+| Entry (event) | 4.3.1 median / p90 | 5.0.0 median / p90 | Median change |
+|---|---|---|---|
+| `lifecycle-hook.js` (PostToolUse, SessionStart) | 46.3 / 58.7 | 44.2 / 45.8 | −4.6 % |
+| `send-logs-hook.js` (Stop, SessionEnd) | 57.4 / 71.2 | 50.9 / 74.4 | −11.4 % |
+| `post-turn-analysis-hook.js` (Stop) | 41.6 / 46.6 | 39.3 / 43.8 | −5.6 % |
+| `telemetry-hook.js` (UserPromptSubmit) | 51.1 / 61.6 | 47.2 / 51.1 | −7.6 % |
+
+All within the 20 % bound (all faster). Plugin tarball: 809 KiB gzip (20 files, 4.5 MiB raw) vs
+~377 KiB for 4.3.1.
+
+**2026-12-12 — implementation: visual check of the OKF tabs against the wireframes**
+
+Checked on the dev scenario stand (`@S-REPO-16` step 15 data, 1280 px wide), personal and team views,
+against `wireframes/session-okf-tab-external.svg`, `repo-okf-tab-external.svg` and
+`okf-kb-folder-select-external.svg` (screenshots kept locally in gitignored `tmp/visual/okf-external/`):
+summary chip "N external KBs", Versions rows with the "external · <key>" chip, the reference snapshot
+time and the "not tracked in git" chip, Hot files as chip + path in the bundle, Explorer roots after the
+in-repo ones, the KB folder select label "KB folder (N in this repo · M external)" with the "In this
+repo" / "External" groups, and the team view with no trace of the gitignored KB all match. One defect
+found and fixed: in the narrow repository-tab Explorer the external root chip of a gitignored KB shrank
+under its "external ·" lead and the "not tracked in git" chip overlapped it and the Files column; the
+chip now clips, keeps a minimum width there, and the not-in-git chip truncates (full text in its title).
+Step 15 of `@S-REPO-16` now also exercises the KB folder select groups and filtering by an external key.

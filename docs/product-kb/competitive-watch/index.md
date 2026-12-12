@@ -1,5 +1,4 @@
 ---
-okf_version: "0.3"
 type: "Index"
 title: "Competitive watch"
 description: "Running log of what competitors of Log Hub publish about Claude Code monitoring and cost optimisation: which sources are watched, when each was last checked, and every item already seen. Maintained by the morning-check skill."

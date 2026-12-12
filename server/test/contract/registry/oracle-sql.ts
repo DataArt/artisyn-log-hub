@@ -108,9 +108,11 @@ export function listedRootsSql(repoParam: string): string {
  * CTEs of the KB read rows of a `tree` CTE (its `id` = `sessions.id`; `unitCol` = the column
  * that is the counting unit — the root on the repo route, the node on the session route).
  *
- * - `okf_acc`: a read row is a `read` / `grep` row under the world's one bundle root `docs/kb`
- *   that passes `keep` (the team filter); `tokens` = `bytes` / 4. The world has no glob path and
- *   no dot-path read, so neither needs a rule here.
+ * - `okf_acc`: a read row is a `read` / `grep` row under the world's one in-repo bundle root
+ *   `docs/kb` or an external KB key (`ext:<absolute root>/…`, 2026-12-11 okf-external-kb-bundles:
+ *   the world's external reads are all under its one bound external root) that passes `keep`
+ *   (the team filter); `tokens` = `bytes` / 4. The world has no glob path and no dot-path read,
+ *   so neither needs a rule here.
  * - `okf_node`: per tree node its KB tokens, the tokens it put into its context
  *   (`input_tokens + cache_write_tokens`) and what that context cost (input + both cache writes
  *   + cache read; NULL when the node has no computed cost).
@@ -122,7 +124,8 @@ export function okfReadsCtes(unitCol: string, keep = 'true'): string {
     okf_acc AS (SELECT t.${unitCol} AS unit, t.id AS node_id, a.path_key, a.calls,
                        a.bytes / 4.0 AS tokens
                   FROM tree t JOIN session_okf_access a ON a.session_id = t.id
-                 WHERE a.op IN ('read', 'grep') AND a.path_key LIKE 'docs/kb/%'
+                 WHERE a.op IN ('read', 'grep')
+                   AND (a.path_key LIKE 'docs/kb/%' OR a.path_key LIKE 'ext:%')
                    AND (${keep})),
     okf_node AS (SELECT n.node_id, sum(n.tokens) AS kb_tokens,
                         (SELECT ss.input_tokens + ss.cache_write_tokens FROM session_stats ss
@@ -183,24 +186,46 @@ export function okfListedFileSql(visible = 'true'): string {
 
 /**
  * The `files` of an OKF usage response: one row per listed file of the snapshot in the `okf_snap`
- * CTE (column `body`), by path, with what `okf_reads` holds for it — a never opened file has
- * zero units, reads, tokens and cost. `index` = a reserved name (`index.md` / `log.md`, any
- * depth, any case). In the world every read row is on a listed file, so nothing is "not in the
- * snapshot".
+ * CTE (column `body`) and of every external snapshot body in the `okf_ext` CTE (column `body`;
+ * bundle = its absolute root, path = `ext:<root>/<path in bundle>`), by path (code-unit order), with
+ * what `okf_reads` holds for it — a never opened file has zero units, reads, tokens and cost.
+ * `index` = a reserved name (`index.md` / `log.md`, any depth, any case). In the world every read
+ * row is on a listed file, so nothing is "not in the snapshot".
  */
 export function okfFilesSelectSql(visible = 'true'): string {
-  const mine = `FROM okf_reads r WHERE r.path_key = f->>'path'`;
-  return `SELECT b->>'root' AS bundle, f->>'path' AS path, true AS in_snapshot,
-                 lower(regexp_replace(f->>'path', '^.*/', '')) IN ('index.md', 'log.md') AS is_index,
+  const mine = `FROM okf_reads r WHERE r.path_key = l.path`;
+  return `SELECT l.bundle, l.path, true AS in_snapshot,
+                 lower(regexp_replace(l.path, '^.*/', '')) IN ('index.md', 'log.md') AS is_index,
                  (SELECT count(DISTINCT r.unit) ${mine}) AS units,
                  (SELECT coalesce(sum(r.calls), 0) ${mine}) AS reads,
                  (SELECT coalesce(sum(r.tokens), 0) ${mine}) AS tokens,
                  (SELECT ${OKF_COST_OF_ROWS} ${mine}) AS cost
-            FROM okf_snap s, jsonb_array_elements(s.body->'bundles') b,
-                 jsonb_array_elements(b->'files') f
-           WHERE ${okfListedFileSql(visible)}
-           ORDER BY (f->>'path') COLLATE "C"`;
+            FROM (SELECT b->>'root' AS bundle, f->>'path' AS path
+                    FROM okf_snap s, jsonb_array_elements(s.body->'bundles') b,
+                         jsonb_array_elements(b->'files') f
+                   WHERE ${okfListedFileSql(visible)}
+                  UNION ALL
+                  SELECT b->>'root' AS bundle, 'ext:' || (b->>'root') || '/' || (f->>'path') AS path
+                    FROM okf_ext e, jsonb_array_elements(e.body->'bundles') b,
+                         jsonb_array_elements(b->'files') f
+                   WHERE (${visible}) AND (f->>'path') !~ '(^|/)[.]') l
+           ORDER BY l.path COLLATE "C"`;
 }
+
+/**
+ * SQL: the `versions` rows of the external snapshot bodies in the `okf_ext` CTE — one per bundle,
+ * its absolute root, listed files (no dot-path), declared version and `external: true`. `older`
+ * is golden (the world's external bundle declares `0.3`, not older).
+ */
+export const OKF_EXT_VERSIONS_SQL = `
+  SELECT b->>'root' AS root,
+         (SELECT count(*) FROM jsonb_array_elements(b->'files') f
+           WHERE (f->>'path') !~ '(^|/)[.]') AS files,
+         b->>'okfVersion' AS okf_version,
+         false AS older,
+         (b->>'ignored')::boolean AS ignored,
+         true AS external
+    FROM okf_ext e, jsonb_array_elements(e.body->'bundles') b`;
 
 export const OKF_FILE_FIELDS = {
   bundle: 'bundle',

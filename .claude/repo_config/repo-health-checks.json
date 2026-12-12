@@ -145,7 +145,7 @@
       "command": "npm test",
       "group": "static",
       "timeoutSeconds": 300,
-      "instructions": "Only doc-driven algorithm tests (*.algo.test.js) remain in hook/.claude/telemetry_tool/__tests__ (rows owned by the server side are skipped by design) — hook behaviour is covered by tests/scenarios/hook. The file list is collected by hook/scripts/run-tests.js. Needs neither the dev server nor the DB."
+      "instructions": "Builds the hook first (hook/scripts/build.js: esbuild bundles of every directly started script + wasm/ into the gitignored hook/build/, then --self-check of every entry; needs npm install in hook/ once). Only doc-driven algorithm tests (*.algo.test.js) remain in hook/.claude/telemetry_tool/__tests__ (rows owned by the server side are skipped by design) — hook behaviour is covered by tests/scenarios/hook. The file list is collected by hook/scripts/run-tests.js. Needs neither the dev server nor the DB."
     }
   ]
 }

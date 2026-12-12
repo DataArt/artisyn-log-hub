@@ -9,7 +9,9 @@
 //   - client: `vite build --watch` into server/dist-scn/public (served by ServeStaticModule), then
 //     precompress after every build; the in-app help is generated once at start;
 //   - installer: build-hooks-installer.js --static-dir server/dist-scn/public/static at start and
-//     again whenever hook/.claude/telemetry_tool or artisyn-hooks-installer/src changes;
+//     again whenever hook/.claude/telemetry_tool, hook/scripts, packages/ or
+//     artisyn-hooks-installer/src changes; it also rebuilds the hook bundles in hook/build/, which
+//     the hook scenarios run (tests/scenarios/helpers/hook-process.ts);
 //   - build.origin.json next to build-info.js (officialRelease: true, like the built stand).
 // The state of each part goes to tmp/scenarios/dev-stand/status.json; the runner waits on it and
 // then starts a stand from server/dist-scn/main.js per pass (fresh schema, like the built stand).
@@ -23,7 +25,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { killTree } from '../../.claude/skills/big-prod-e2e-test/scripts/lib/proc.mjs';
-import { ROOT, SCENARIOS_TMP } from './build-stand.mjs';
+import { ROOT, SCENARIOS_TMP, STAND_HOOK_BUILD_DIR_NAME } from './build-stand.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -39,7 +41,15 @@ export const DEV_PARTS = ['server', 'client', 'installer'];
 export const DEV_PART_INPUTS = {
   server: [path.join(ROOT, 'server', 'src')],
   client: [path.join(ROOT, 'client', 'src'), path.join(ROOT, 'client', 'index.html')],
-  installer: [path.join(ROOT, 'hook', '.claude', 'telemetry_tool'), path.join(ROOT, 'artisyn-hooks-installer', 'src')],
+  // Hook 5.0.0+: the installer build also rebuilds the hook bundles (hook/build/), which take in the
+  // hook sources, the hook build script and the repo-local packages. hook/build/ itself is not
+  // watched (it is the output).
+  installer: [
+    path.join(ROOT, 'hook', '.claude', 'telemetry_tool'),
+    path.join(ROOT, 'hook', 'scripts'),
+    path.join(ROOT, 'packages'),
+    path.join(ROOT, 'artisyn-hooks-installer', 'src'),
+  ],
 };
 
 const PUBLIC_DIR = path.join(DEV_OUT_DIR, 'public');
@@ -193,6 +203,8 @@ function buildInstaller() {
   setPart('installer', { state: 'building', buildStartedAt: new Date().toISOString() });
   try {
     runOnce('build-hooks-installer', [path.join(ROOT, 'scripts', 'build-hooks-installer.js'), '--static-dir', STATIC_DIR], ROOT);
+    // The hook bundles it just built, as the stand's own copy (like build-stand.mjs step 3b).
+    require(path.join(ROOT, 'hook', 'scripts', 'build.js')).copyBuild(path.join(DEV_OUT_DIR, STAND_HOOK_BUILD_DIR_NAME));
     setPart('installer', { state: 'ready', builtAt: new Date().toISOString(), errors: 0, message: null });
   } catch (err) {
     setPart('installer', { state: 'failed', message: err.message });

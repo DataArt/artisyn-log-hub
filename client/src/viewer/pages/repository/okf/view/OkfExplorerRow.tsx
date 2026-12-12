@@ -4,8 +4,13 @@
  * the sessions / agents and ≈ tokens; a never-opened file is greyed with dashes. Under
  * "Never opened" the only number is a folder's count of never-opened files.
  */
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
 import { formatApproxTokens } from '@/lib/okf/okf-format';
+import {
+  OkfExternalChip,
+  OkfExternalNotInGitChip,
+  OkfPathLabel,
+} from './OkfExternalLabel';
 import { OkfTip } from './OkfTip';
 import { OkfNotInGitChip } from './OkfVersionsBlock';
 import type { OkfExplorerFilter, OkfExplorerRow } from './okf-explorer-tree';
@@ -15,6 +20,7 @@ import {
   OKF_TIP_MISSING,
   OKF_TIP_SEARCH,
   okfFilesText,
+  okfNestedBundleTip,
 } from './okf-view-text';
 
 /** Column widths shared by the header and the rows. */
@@ -58,6 +64,19 @@ function RowLabel({ row }: { row: OkfExplorerRow }) {
       </span>
     );
   }
+  if (row.kind === 'bundle' && row.external === true) {
+    // In the narrow explorer a "not tracked in git" chip sits next to it: keep the lead and a
+    // few characters of the root visible instead of letting the chip shrink under its lead.
+    return (
+      <span className="flex min-w-24 shrink">
+        <OkfExternalChip root={row.label} />
+      </span>
+    );
+  }
+  if (row.kind === 'file' && row.externalRoot !== undefined) {
+    // A "Not in this snapshot" file of an external KB: chip + path in the bundle.
+    return <OkfPathLabel path={row.path} roots={[row.externalRoot]} />;
+  }
   return (
     <span className="truncate font-mono" title={row.path}>
       {row.label}
@@ -89,8 +108,21 @@ export function OkfExplorerRowView({
         <span className="size-3.5 shrink-0" />
       )}
       <RowLabel row={row} />
+      {row.nestedIn !== undefined ? (
+        <OkfTip
+          testId="okf-tip-nested-bundle"
+          label="Nested KB warning"
+          trigger={<AlertTriangle className="size-3.5 text-amber-500" />}
+        >
+          {okfNestedBundleTip(row.label, row.nestedIn)}
+        </OkfTip>
+      ) : null}
       {row.kind === 'bundle' && ignored ? (
-        <OkfNotInGitChip testId="okf-version-ignored" />
+        row.external === true ? (
+          <OkfExternalNotInGitChip shrinkable />
+        ) : (
+          <OkfNotInGitChip testId="okf-version-ignored" />
+        )
       ) : null}
     </span>
   );
@@ -106,7 +138,9 @@ export function OkfExplorerRowView({
         greyed ? 'text-muted-foreground' : 'text-foreground'
       } ${row.expandable ? 'hover:bg-accent/50' : ''}`}
     >
-      {row.expandable && row.kind !== 'missing-root' ? (
+      {row.expandable &&
+      row.kind !== 'missing-root' &&
+      row.nestedIn === undefined ? (
         <button
           type="button"
           aria-expanded={row.expanded}
@@ -116,7 +150,8 @@ export function OkfExplorerRowView({
           {name}
         </button>
       ) : row.expandable ? (
-        // The label holds a tooltip button, so the toggle is the row itself, not a button.
+        // The label holds a tooltip button (missing root, nested-bundle warning), so the toggle
+        // is the row itself, not a button.
         <div
           role="button"
           tabIndex={0}

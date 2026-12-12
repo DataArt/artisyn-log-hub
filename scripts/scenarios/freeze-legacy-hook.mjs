@@ -5,7 +5,10 @@
 // `hook/.claude/telemetry_tool/` at that commit through `git archive` (read-only: nothing in the
 // working tree or the index is touched) and writes it to `tests/fixtures/legacy-hooks/<label>/`,
 // plus a `FROZEN.json` with `{ commit, version, frozenFrom }`. Tests (`__tests__/`) and env files
-// (`.env`, `.env.local`) are left out: a scenario writes its own config.
+// (`.env`, `.env.local`) are left out: a scenario writes its own config. From hook 5.0.0 (the commit
+// has `hook/scripts/build.js`) the hook ships as bundles, so the frozen copy is that commit's build
+// output (built in tmp/freeze-legacy-hook/ with this checkout's hook/node_modules) and FROZEN.json
+// also carries `built`.
 //
 // A frozen hook is never refreshed — it stands for what users who never upgrade still run.
 //
@@ -29,6 +32,8 @@ import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const HOOK_DIR = 'hook/.claude/telemetry_tool';
+/** Present from hook 5.0.0: the commit ships bundles and is frozen from its build output. */
+const HOOK_BUILD_SCRIPT = 'hook/scripts/build.js';
 export const LEGACY_HOOKS_DIR = path.join(REPO_ROOT, 'tests', 'fixtures', 'legacy-hooks');
 const EXCLUDED_TOP_LEVEL = new Set(['__tests__', '.env', '.env.local', 'node_modules']);
 
@@ -133,6 +138,46 @@ export function selectHookFiles(entries) {
     .filter(([rel]) => rel !== '' && !EXCLUDED_TOP_LEVEL.has(rel.split('/')[0]));
 }
 
+/**
+ * Hook 5.0.0+: writes the commit's `hook/` (sources, build script) and `packages/` into
+ * tmp/freeze-legacy-hook/<sha>/ (a folder this script creates and removes), runs that commit's
+ * build script there with this checkout's hook/node_modules (esbuild, grammar packages) and returns
+ * its output as `[rel, data]` — bundles, `wasm/`, `version.json`, `package.json`; no source maps.
+ */
+function buildAtCommit(archive, commit) {
+  const work = path.join(REPO_ROOT, 'tmp', 'freeze-legacy-hook', commit.slice(0, 12));
+  if (fs.existsSync(work)) fail(`${path.relative(REPO_ROOT, work)} already exists — remove it and run again`);
+  try {
+    for (const [name, data] of archive) {
+      if (name.split('/').includes('..') || name.split('/').includes('node_modules')) continue;
+      const target = path.join(work, 'src', ...name.split('/'));
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, data);
+    }
+    const out = path.join(work, 'out');
+    const res = spawnSync(process.execPath, [
+      path.join(work, 'src', ...HOOK_BUILD_SCRIPT.split('/')),
+      '--out', out,
+      '--modules', path.join(REPO_ROOT, 'hook', 'node_modules'),
+    ], { cwd: path.join(work, 'src', 'hook'), encoding: 'utf8', windowsHide: true });
+    if (res.error || res.status !== 0) {
+      throw new Error(`the hook build of ${commit.slice(0, 10)} failed: ${res.error ? res.error.message : (res.stderr || res.stdout).trim()}`);
+    }
+    const files = [];
+    const walk = (dir, rel) => {
+      for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+        const childRel = rel ? `${rel}/${item.name}` : item.name;
+        if (item.isDirectory()) walk(path.join(dir, item.name), childRel);
+        else if (!item.name.endsWith('.map') && item.name !== '.hook-build') files.push([childRel, fs.readFileSync(path.join(dir, item.name))]);
+      }
+    };
+    walk(out, '');
+    return files;
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
 function main() {
   let args;
   try {
@@ -142,7 +187,13 @@ function main() {
   }
 
   const commit = git(['rev-parse', '--verify', `${args.commit}^{commit}`]).trim();
-  const files = selectHookFiles(untarEntries(git(['archive', '--format=tar', commit, '--', HOOK_DIR], { binary: true })));
+  const archive = untarEntries(git(['archive', '--format=tar', commit, '--', 'hook'], { binary: true }));
+  // Hook 5.0.0+ ships bundles: when the commit has the hook build script, freeze its build output
+  // (what users of that version run), not the sources. packages/ exists at every such commit.
+  const bundled = archive.some(([name]) => name === HOOK_BUILD_SCRIPT);
+  const files = bundled
+    ? buildAtCommit([...archive, ...untarEntries(git(['archive', '--format=tar', commit, '--', 'packages'], { binary: true }))], commit)
+    : selectHookFiles(archive);
   const versionFile = files.find(([rel]) => rel === 'version.json');
   if (!versionFile) fail(`${HOOK_DIR}/version.json does not exist at ${commit}`);
   const version = JSON.parse(versionFile[1].toString('utf8')).version;
@@ -162,7 +213,7 @@ function main() {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, data);
   }
-  const frozen = { commit, version, frozenFrom: HOOK_DIR };
+  const frozen = bundled ? { commit, version, frozenFrom: HOOK_DIR, built: 'hook/scripts/build.js' } : { commit, version, frozenFrom: HOOK_DIR };
   fs.writeFileSync(path.join(dest, 'FROZEN.json'), `${JSON.stringify(frozen, null, 2)}\n`, 'utf8');
   process.stdout.write(`Frozen hook ${version} (${commit.slice(0, 10)}): ${files.length} files → ${path.relative(REPO_ROOT, dest)}\n`);
   process.exit(0);

@@ -4,6 +4,33 @@ Technical reference for the artisyn-log-hub hook system. For installation steps 
 
 ---
 
+## What the shipped scripts are (hook `5.2.0`+)
+
+The files in the plugin's `scripts/` are build output of the hook's sources (`hook/.claude/telemetry_tool/` and
+`packages/` in the public Log Hub repository), built with esbuild for Node.js 22 and **minified** — not obfuscated
+or encrypted. Module and file names in this document (`hook-log.js`, `upload-logs.js`, `shell-parsers.js`, …) are
+those source modules; in an install they have no file of their own:
+
+- **Thin entries** — every script Claude Code or the hook starts directly (`telemetry-hook.js`,
+  `lifecycle-hook.js`, `send-logs-hook.js`, `otel-receiver.js`, … the names in `hooks/hooks.json` and the ones
+  started by path) holds only its own code.
+- **`core.js`** — every module the entries share. A module runs only when an entry first uses it, so the upload-only
+  code (tree-sitter, YAML front matter, knowledge-base snapshots) never runs on the per-tool-call path.
+- **Start-up** — each entry first turns on Node's compile cache in `~/.artisyn/compile-cache/` (per OS user, cache
+  data only, safe to delete; `NODE_DISABLE_COMPILE_CACHE=1` turns it off), so loading the shared `core.js` costs
+  about as much as the self-contained scripts of hook `5.1.0`. Then it checks that `core.js` is of its own hook
+  version. A missing or mismatched `core.js` makes the script do nothing and exit 0 (`tool-wrap-tee.js` passes the
+  command output through unchanged); a mismatch writes one `hook.log` line — reinstall the hook.
+- **The receiver copy** in `~/.artisyn/otel/bin/` is the same kind of set: `core.js`, `otel-receiver.js`,
+  `otel-ensure-receiver.js` and `version.json`, always copied together and never replaced by an older set.
+
+To audit them, see "The scripts are minified — how to audit them" in the plugin's `README.md` (next to this file in the installed plugin): the
+sources at the release tag build to exactly these files, and the release's
+`log-hub-hook-<hook version>-sourcemaps.zip` maps every shipped line back to them. The hook never needs the maps or
+the network to run.
+
+---
+
 ## Configuration reference
 
 All configuration lives in two JSON files under `.artisyn/config/`, resolved from the **git repo root**:
@@ -445,6 +472,34 @@ upload; losing the file only costs one full resend and one re-hash.
 the upload goes out without OKF lines; OKF never fails an upload. An older server ignores both the
 lines and the params.
 
+**Knowledge bases outside the repository (hook `5.0.0`+, `okf-external.js`).** Before uploading,
+the hook scans the new lines of the transcripts it is about to upload (root, sub-agent and
+workflow-agent logs) for tool calls that read, search or list an `.md` file or a folder outside
+the repository (main checkout and worktree): Read, Grep, Glob, Bash and PowerShell (shell commands
+are parsed with the bundled tree-sitter grammars, loaded only here). From such a path it walks up
+— one directory listing per folder, at most 8 levels, never testing your home folder or a drive
+root, never a folder that contains the project, stopping after the folder that holds `.git` — and
+takes the outermost folder whose `index.md` has `okf_version:` as the knowledge base's root. That
+root's snapshot is built with the same rules as above (its own `git check-ignore`; a folder not in
+git marks every file ignored) and sent on the session's `artisyn` upload as:
+
+```json
+{ "type": "okf-external-snapshot", "schemaVersion": 1, "okfExternalSnapshotId": "<64 hex>",
+  "key": "D:/work/team-kb", "takenAt": "<ISO time>",
+  "bundles": [ { "root": "D:/work/team-kb", "index": "index.md", "ignored": false,
+                 "files": [ { "path": "guides/a.md", "ignored": false, "size": 812, "hash": "<sha256 hex>" } ] } ] }
+```
+
+Metadata only, never content. The line goes out the first time a session sees the root and again
+only when its id changes; the id is remembered (`okf-state.json` → `external`) after the upload
+succeeded. At most 10 roots per session get a full line; further roots, and roots over 20 000 KB
+files, go as stub lines (`"omitted": "max-bundles"` / `"max-files"`, no files), at most 50, and the
+rest is only counted (`droppedRoots`). Per-root hash caches live in
+`.artisyn/ai_work_dir/okf-external-cache/` (deleted after 30 days unused), so an unchanged KB costs
+one `stat` per file. `"okf": {"external": false}` in `log-hub.json` turns all of it off. `hook.log`
+lines start with `okf-external:`. An older server skips the line (unknown type) and the upload
+succeeds.
+
 ---
 
 ## Upload mechanics
@@ -564,7 +619,7 @@ A `201` response is success; any other status or network error is logged to stde
 - **Server body-size limit** (currently 50 MB on the server) — surfaces as `HTTP 413`, or occasionally `HTTP 400` for payloads over 40 MB, from a reverse proxy / body-parser rejecting the request.
 - **`SEND_LOGS_TIMEOUT_MS`** (default 10000 ms) — surfaces as a `timeout` failure if the upload can't complete in time; large files on a slow connection are the usual cause.
 
-Failure log lines include the payload size, the configured timeout, the destination origin (`target=<origin>`) and (for HTTP failures) a snippet of the server's response body, so the actual cause is visible in `hook.log` without needing to reproduce the failure. `target=` is also appended to the per-run `done: …` line, so a successful upload to a stale/wrong `serverUrl` is just as visible as a failing one — the destination is entirely config-driven and no host is hardcoded in the hook. Only the origin is logged: the query string carries the `sessionId` and the API key travels in the `X-API-Key` header, and neither reaches the log. For persistent large-session failures, raise `sendLogsTimeoutMs` in `.artisyn/config/log-hub.json` or check the server/proxy body-size limit.
+Failure log lines include the payload size, the configured timeout, the destination origin (`target=<origin>`), the outbound proxy when `HTTPS_PROXY` / `HTTP_PROXY` applies (`via=<host:port>`, hook `5.1.0`+, never its credentials — see INSTALL_HOOK.md "An outbound (corporate) proxy") and (for HTTP failures) a snippet of the server's response body, so the actual cause is visible in `hook.log` without needing to reproduce the failure. `target=` is also appended to the per-run `done: …` line, so a successful upload to a stale/wrong `serverUrl` is just as visible as a failing one — the destination is entirely config-driven and no host is hardcoded in the hook. Only the origin is logged: the query string carries the `sessionId` and the API key travels in the `X-API-Key` header, and neither reaches the log. For persistent large-session failures, raise `sendLogsTimeoutMs` in `.artisyn/config/log-hub.json` or check the server/proxy body-size limit.
 
 ### Gzip transport (hook `2.8.0`+)
 
@@ -818,6 +873,9 @@ rm -f .artisyn/ai_work_dir/attribution.log .artisyn/ai_work_dir/attribution.log.
 
 # Remove local JSONL files
 rm .artisyn/ai_work_dir/telemetry/*.jsonl
+
+# Remove the per-user Node.js compile cache of the hook scripts (hook 5.2.0+)
+rm -rf ~/.artisyn/compile-cache
 ```
 
-Both are regenerated automatically on the next Claude Code session.
+All are regenerated automatically on the next Claude Code session.

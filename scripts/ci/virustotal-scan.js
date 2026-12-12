@@ -27,7 +27,8 @@
 //   artisyn-log-hub-X.Y.Z.zip   -> release-zip   -> <out>/row-virustotal-release-zip.json
 //   install.sh                  -> install-sh    -> <out>/row-virustotal-install-sh.json
 //   install.ps1                 -> install-ps1   -> <out>/row-virustotal-install-ps1.json
-//   any other name              -> usage error
+//   any other name              -> usage error (e.g. log-hub-hook-<v>-sourcemaps.zip: JSON source
+//                                  maps only, nothing executable, so it is never scanned)
 //   malicious + suspicious > 0  -> neutral (high = malicious, medium = suspicious, engines in note)
 //   API error, timeout, no key  -> neutral (reason in note)
 //   zero detections             -> pass

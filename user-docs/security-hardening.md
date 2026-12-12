@@ -487,8 +487,11 @@ transcript, use Claude Code's own permission rules in `.claude/settings.json`:
 }
 ```
 
-The hook itself runs only as plain, readable Node.js scripts with no third-party dependencies,
-and its OTEL receiver binds to `127.0.0.1` only.
+The hook itself runs only as Node.js scripts: no native binary, no `.node` addon, nothing
+downloaded at run time. Since hook 5.2.0 the scripts are minified (not obfuscated) esbuild bundles
+that include a small, listed set of third-party packages — see
+[Third-party components](third-party-components.md) for what ships and under which licence. Its
+OTEL receiver binds to `127.0.0.1` only.
 
 ### 6.4 Repository export and import
 

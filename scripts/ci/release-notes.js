@@ -18,7 +18,8 @@
 //   artisyn-log-hub-X.Y.Z.zip -> release-zip, install.sh -> install-sh, install.ps1 -> install-ps1
 //   row status pass            -> `<note> [permalink](<link>)`
 //   any other row status       -> `<status>: <note>`
-//   file without a scope       -> `not scanned`
+//   file without a scope       -> `not scanned` (README.md, docker-compose.yml, env.example and
+//                                 log-hub-hook-<v>-sourcemaps.zip, which holds only JSON maps)
 //   scope without a row file   -> `no result`
 //
 // Changelog entries are the docs/changelog/ files (<YYYY-MM-DD-HHmm>-<slug>.md) added between

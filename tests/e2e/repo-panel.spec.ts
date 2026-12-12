@@ -332,6 +332,10 @@ test.describe('Back/forward navigation', () => {
 // ────────────────────────────────────────────────────────────
 
 test.describe('Session favorites', () => {
+  // All three tests flip the favorite flag of the same session; under fullyParallel they race
+  // (one sets it while another clears it), so they must run one after another.
+  test.describe.configure({ mode: 'serial' });
+
   test('toggle favorite via star button — gold star appears in session list', async ({
     page,
   }) => {
@@ -367,6 +371,7 @@ test.describe('Session favorites', () => {
         const btn = document.querySelector('[aria-label="Toggle favorite"]');
         return btn?.getAttribute('aria-pressed') === 'true';
       },
+      undefined,
       { timeout: 5_000 },
     );
 
@@ -427,6 +432,7 @@ test.describe('Session favorites', () => {
         const btn = document.querySelector('[aria-label="Toggle favorite"]');
         return btn?.getAttribute('aria-pressed') === 'false';
       },
+      undefined,
       { timeout: 5_000 },
     );
 

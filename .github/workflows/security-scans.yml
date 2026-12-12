@@ -117,6 +117,7 @@ jobs:
           set -eu
           npm ci --ignore-scripts
           (cd artisyn-hooks-installer && npm ci --ignore-scripts)
+          (cd hook && npm ci --ignore-scripts)
           npm run build:hooks-installer -- --static-dir "$RUNNER_TEMP/kit"
           ls -l "$RUNNER_TEMP/kit"
 

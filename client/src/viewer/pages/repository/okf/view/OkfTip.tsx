@@ -13,11 +13,14 @@ import {
 export function OkfTip({
   testId,
   label,
+  trigger,
   children,
 }: {
   testId: string;
   /** Accessible name of the trigger, e.g. "About Reads". */
   label: string;
+  /** What the trigger shows instead of "ⓘ" (e.g. a warning icon). */
+  trigger?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -30,7 +33,7 @@ export function OkfTip({
             aria-label={label}
             className="cursor-help font-normal normal-case text-muted-foreground hover:text-foreground"
           >
-            ⓘ
+            {trigger ?? 'ⓘ'}
           </button>
         </TooltipTrigger>
         <TooltipContent className="max-w-sm text-left font-normal normal-case tracking-normal">

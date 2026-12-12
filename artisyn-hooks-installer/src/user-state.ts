@@ -19,7 +19,7 @@
 //   .bootstrap.lock      hook bootstrap  {pid, startedAt, version}
 //   receiver-replace.json hook (user-state-bootstrap.js, under .bootstrap.lock)
 //                        {lastAttemptAt, hookVersion, failures} — older-receiver replacement throttle
-//   bin/                 hook bootstrap  otel-receiver.js, version.json, otel-ensure-receiver.js
+//   bin/                 hook bootstrap  core.js, otel-receiver.js, otel-ensure-receiver.js, version.json
 //
 // The dir is resolved per call from `os.homedir()` — never cached — so a fake HOME/USERPROFILE (the
 // scenario suite) isolates it. Files are written tmp + rename, mode 0o600 on POSIX; on Windows the
@@ -79,7 +79,8 @@ export function stateFilePath(name: StateFileName, opts: StateDirOpts = {}): str
 /** Parse a JSON object file; `null` when missing, unreadable, not JSON or not a plain object. */
 export function readJsonObject(file: string): Record<string, unknown> | null {
   try {
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+    // A leading UTF-8 BOM is not part of the JSON (twin of the hook's user-state.js).
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) as unknown;
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
   } catch {
     return null;

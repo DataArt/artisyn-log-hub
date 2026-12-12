@@ -1,6 +1,6 @@
-// CLI tool monitoring rules shared by the Log Hub server and client (DD-4 of the
-// 2026-06-19-mcp-invocation-log-tab plan). The hook keeps a plain-JS twin,
-// hook/.claude/telemetry_tool/tool-wrap-names.js — change both together; both are tested from
+// CLI tool monitoring rules shared by the Log Hub server, client and hook (DD-4 of the
+// 2026-06-19-mcp-invocation-log-tab plan). The hook bundles this package and re-exports it from
+// hook/.claude/telemetry_tool/tool-wrap-names.js; every side is tested from
 // docs/knowledgebase/algorithms/tool-monitor-name-validation.md.
 
 /** Longest accepted tool name. */

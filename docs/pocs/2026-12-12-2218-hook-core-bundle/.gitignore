@@ -1,0 +1,16 @@
+# dependencies
+node_modules/
+# build output (the PoC builds of the hook)
+dist/
+build/
+out/
+*.tsbuildinfo
+# per-run scratch (throw-away repo, isolated HOME, copies of builds)
+work/
+# raw measurement output
+results/
+# runtime garbage
+*.log
+.cache/
+coverage/
+.env

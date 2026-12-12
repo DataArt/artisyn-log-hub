@@ -26,9 +26,15 @@
  *   and, trimmed, is neither empty nor `No files found` / `No matches found` adds 1 to the row's
  *   `searchHits`.
  * - A shell `list` of a path with an extension (`ls a.md`) yields no access at all (FR-8).
+ * - The absolute paths of a call come from `extractOkfAccessPaths` (`@loghub/okf-access`, shared
+ *   with the hook); the op, range and pattern rules above live there.
  * - Paths resolve to repo-relative keys through `resolveRepoPath` (DD-5, DD-6); a path outside
  *   every root, or any path when the node has no root, yields nothing. File rows are kept only for
  *   `.md` files; folder rows (`<rel>/`, repo root `/`) for any folder (DD-3, DD-4).
+ * - External KB (FR-9 of the external-KB task): with `options.externalSnapshots`, a path outside
+ *   every repo root that lies under an external bundle root (deepest root wins) is keyed
+ *   `ext:<root>/<path>` (`okf-external-match.ts`) and then follows every rule above — byte split
+ *   (sizes from the external listing), ranges, ops, KB-article test against that listing.
  * - `afterOwnEdit`: a `read` / `grep` of a path this node already wrote (DD-7).
  * - A `tool_use` id seen twice counts once, first occurrence wins (DD-8).
  * - `seq` = 1-based rank of the path's first stored access in the node; all rows of one path share
@@ -59,10 +65,17 @@
  *   like events), with range, pattern and the new pointers of a single-article KB read, and `hit`
  *   (the DD-6 search-hit test of the call's result) on search items; uncapped.
  */
-import { analyzeShellCommand, type ShellParsers } from '@loghub/bash-view';
+import type { ShellParsers } from '@loghub/bash-view';
+import {
+  extractOkfAccessPaths,
+  resolveRepoPath,
+  toPosix,
+  toolResultBytes,
+  type OkfAccessOp,
+  type OkfAccessPath,
+} from '@loghub/okf-access';
 import {
   collapseRepoRelative,
-  resolveRepoPath,
   truncateChangedPath,
 } from '../change-surface/path-normalise';
 import {
@@ -73,13 +86,27 @@ import {
   OKF_POINTER_CAP_PER_NODE,
 } from './okf-constants';
 import {
+  buildOkfExternalIndex,
+  externalFileInfo,
+  isExternalAccessKey,
+  matchExternalPath,
+  type OkfExternalIndex,
+  type OkfExternalSnapshotInput,
+} from './okf-external-match';
+import {
   extractPointerSpans,
   isNewPointer,
   isPartialResult,
   pointerCandidates,
 } from './okf-pointers';
 
-export type OkfAccessOp = 'read' | 'grep' | 'list' | 'write';
+export type { OkfAccessOp } from '@loghub/okf-access';
+export {
+  globStaticPrefix,
+  hasExtension,
+  toAbsolute,
+  toolResultBytes,
+} from '@loghub/okf-access';
 
 /** One `session_okf_access` row of a node (without the node's session id). */
 export interface OkfAccessRow {
@@ -121,6 +148,13 @@ export interface ExtractOkfAccessOptions {
    * against the article's bundle root (DD-P4); absent → the repo root.
    */
   bundleRoots?: readonly string[];
+  /**
+   * Bodies of the external OKF snapshots bound to the tree's root session (FR-9 of the external
+   * KB task). A path outside every repo root that lies under one of their roots becomes an
+   * `ext:<root>/<path>` access (`okf-external-match.ts`); absent / empty → no external accesses,
+   * the rows are exactly those without the option.
+   */
+  externalSnapshots?: readonly OkfExternalSnapshotInput[];
 }
 
 /** Result of one `tool_use` id (first result wins, DD-8). */
@@ -140,20 +174,6 @@ function asRecord(v: unknown): AnyRecord | null {
 
 function asString(v: unknown): string | null {
   return typeof v === 'string' ? v : null;
-}
-
-/** DD-1: UTF-8 bytes of a tool_result's text (string content or `text` blocks). */
-export function toolResultBytes(content: unknown): number {
-  if (typeof content === 'string') return Buffer.byteLength(content, 'utf8');
-  if (!Array.isArray(content)) return 0;
-  let total = 0;
-  for (const item of content) {
-    const b = asRecord(item);
-    if (b === null || b['type'] !== 'text') continue;
-    const text = asString(b['text']);
-    if (text !== null) total += Buffer.byteLength(text, 'utf8');
-  }
-  return total;
 }
 
 /** Text of a tool_result: string content, or the concatenated `text` blocks. */
@@ -179,78 +199,8 @@ function isSearchHit(result: CallResult | undefined): boolean {
   );
 }
 
-/** A finite, non-negative integer input value, else null. */
-function asLineNumber(v: unknown): number | null {
-  return typeof v === 'number' && Number.isFinite(v) && v >= 0
-    ? Math.floor(v)
-    : null;
-}
-
-/** DD-4: the line range of a Read call's `offset` / `limit`, or null when it has neither. */
-function readRange(input: AnyRecord): AccessRange | null {
-  const offset = asLineNumber(input['offset']);
-  const limit = asLineNumber(input['limit']);
-  if (offset === null && limit === null) return null;
-  const from = offset ?? 1;
-  return { from, to: limit ? from + limit - 1 : null };
-}
-
-function toPosix(value: string): string {
-  return value.replace(/\\/g, '/');
-}
-
-function isAbsolutePosix(p: string): boolean {
-  return p.startsWith('/') || /^[a-zA-Z]:(\/|$)/.test(p);
-}
-
-/**
- * Absolute spelling of `p` against the base directories (DD-5): an absolute `p` is kept, a
- * relative one is joined onto the first base, which itself may be relative to the next. `~` paths
- * and relative paths without an absolute base cannot be resolved (`null`).
- */
-export function toAbsolute(
-  p: string,
-  ...bases: (string | null | undefined)[]
-): string | null {
-  let current = toPosix(p.trim());
-  if (current.startsWith('~')) return null;
-  for (const base of bases) {
-    if (isAbsolutePosix(current)) return current;
-    if (base === null || base === undefined || base === '') continue;
-    const b = toPosix(base.trim());
-    if (b.startsWith('~')) return null;
-    current = current === '' ? b : `${b.replace(/\/+$/, '')}/${current}`;
-  }
-  return isAbsolutePosix(current) ? current : null;
-}
-
-function lastSegment(p: string): string {
-  const parts = p.split('/').filter((s) => s.length > 0);
-  return parts.length === 0 ? '' : parts[parts.length - 1];
-}
-
-/** A name with an extension (`a.md`, `x.test.ts`); a dot-folder such as `.claude` has none. */
-export function hasExtension(p: string): boolean {
-  return /^.+\.[^.]+$/.test(lastSegment(p));
-}
-
 function folderKey(rel: string): string {
   return rel === '' ? '/' : `${rel}/`;
-}
-
-/** Static leading segments of a glob pattern (before the first segment with a glob char). */
-export function globStaticPrefix(pattern: string): string {
-  const segs = toPosix(pattern).split('/');
-  const out: string[] = [];
-  for (const seg of segs) {
-    if (/[*?[\]{}]/.test(seg)) {
-      return out.length === 1 && out[0] === '' ? '/' : out.join('/');
-    }
-    out.push(seg);
-  }
-  // No glob char at all: the pattern names one file — its folder is listed.
-  out.pop();
-  return out.length === 1 && out[0] === '' ? '/' : out.join('/');
 }
 
 /** A line range of a read: 1-based, `to` inclusive; `to: null` = to the end; negative `from` counts from the end. */
@@ -270,133 +220,84 @@ interface CallAccess {
   range: AccessRange | null;
   /** Search pattern of a grep access (Grep `pattern`, Bash `BashReadAccess.pattern`); else null. */
   pattern: string | null;
+  /** An `ext:` access of an external KB root. */
+  external: boolean;
+  /** External only: the matched root's snapshot listed no files (a stub line). */
+  externalFilesUnknown: boolean;
+}
+
+/**
+ * Size / hash of an access target: in-repo keys from the in-repo snapshot, `ext:` keys from the
+ * external index. `undefined` when the relevant listing does not have it.
+ */
+function fileInfoOf(
+  key: string,
+  snapshotFiles: ReadonlyMap<string, OkfSnapshotFileInfo> | undefined,
+  external: OkfExternalIndex | undefined,
+): OkfSnapshotFileInfo | undefined {
+  return isExternalAccessKey(key)
+    ? externalFileInfo(external, key)
+    : snapshotFiles?.get(key);
 }
 
 function isStoredKey(access: CallAccess): boolean {
   return access.isFolder || access.key.toLowerCase().endsWith('.md');
 }
 
-/** Accesses of one tool call, in the order the bytes split and `seq` see them. */
+/** Line range of a package access: `offset` / `limit` back to `{ from, to }`. */
+function rangeOf(access: OkfAccessPath): AccessRange | null {
+  if (access.offset === undefined) return null;
+  return {
+    from: access.offset,
+    to: access.limit === undefined ? null : access.offset + access.limit - 1,
+  };
+}
+
+/**
+ * Accesses of one tool call, in the order the bytes split and `seq` see them: the absolute paths
+ * of {@link extractOkfAccessPaths}, resolved to repo-relative keys (`resolveRepoPath`); a path
+ * outside every repo root is tried against the external KB roots (`ext:` key) and otherwise
+ * dropped, and so is a root named as a file.
+ */
 function accessesOfCall(
   name: string,
   input: AnyRecord,
   cwd: string | null,
   roots: readonly string[],
   parsers: ShellParsers,
+  external: OkfExternalIndex | undefined,
 ): CallAccess[] {
-  const resolve = (
-    p: string | null,
-    ...bases: (string | null)[]
-  ): string | null => {
-    if (p === null) return null;
-    const abs = toAbsolute(p, ...bases);
-    return abs === null ? null : resolveRepoPath(abs, roots);
-  };
-  const file = (
-    rel: string | null,
-    op: OkfAccessOp,
-    readSide: boolean,
-    range: AccessRange | null = null,
-    pattern: string | null = null,
-  ): CallAccess[] =>
-    rel === null || rel === ''
-      ? []
-      : [
-          {
-            key: rel,
-            isFolder: false,
-            op,
-            readSide,
-            range: op === 'read' ? range : null,
-            pattern: op === 'grep' ? pattern : null,
-          },
-        ];
-  const folder = (
-    rel: string | null,
-    op: OkfAccessOp,
-    pattern: string | null = null,
-  ): CallAccess[] =>
-    rel === null
-      ? []
-      : [
-          {
-            key: folderKey(rel),
-            isFolder: true,
-            op,
-            readSide: true,
-            range: null,
-            pattern: op === 'grep' ? pattern : null,
-          },
-        ];
-
-  switch (name) {
-    case 'Read':
-      return file(
-        resolve(asString(input['file_path']), cwd),
-        'read',
-        true,
-        readRange(input),
-      );
-    case 'Edit':
-    case 'MultiEdit':
-    case 'Write':
-      return file(resolve(asString(input['file_path']), cwd), 'write', false);
-    case 'NotebookEdit':
-      return file(
-        resolve(asString(input['notebook_path']), cwd),
-        'write',
-        false,
-      );
-    case 'Grep': {
-      const given = asString(input['path']);
-      const rel = resolve(given ?? '', cwd);
-      const pattern = asString(input['pattern']);
-      if (given !== null && !given.endsWith('/') && hasExtension(given)) {
-        return file(rel, 'grep', true, null, pattern);
-      }
-      return folder(rel, 'grep', pattern);
+  const out: CallAccess[] = [];
+  for (const access of extractOkfAccessPaths({ name, input }, cwd, parsers)) {
+    const base = {
+      isFolder: access.folder,
+      op: access.op,
+      readSide: access.op !== 'write',
+      range: rangeOf(access),
+      pattern: access.pattern ?? null,
+    };
+    const rel = resolveRepoPath(access.absPath, roots);
+    if (rel !== null) {
+      if (rel === '' && !access.folder) continue;
+      out.push({
+        ...base,
+        key: access.folder ? folderKey(rel) : rel,
+        external: false,
+        externalFilesUnknown: false,
+      });
+      continue;
     }
-    case 'Glob': {
-      const base = asString(input['path']);
-      const pattern = asString(input['pattern']) ?? '';
-      const prefix = globStaticPrefix(pattern);
-      return folder(resolve(prefix, base, cwd), 'list');
-    }
-    case 'Bash':
-    case 'PowerShell': {
-      const command = asString(input['command']);
-      if (command === null) return [];
-      const analysis = analyzeShellCommand(parsers, name, command);
-      if (analysis === null) return [];
-      const out: CallAccess[] = [];
-      for (const access of analysis.readAccess) {
-        const named = !access.path.endsWith('/') && hasExtension(access.path);
-        // FR-8: `ls a.md` lists one named file — no folder row and no access row.
-        if (access.kind === 'list' && named) continue;
-        const rel = resolve(access.path, analysis.workDir, cwd);
-        if (access.kind === 'list') out.push(...folder(rel, 'list'));
-        else if (access.kind === 'grep' && !named) {
-          out.push(...folder(rel, 'grep', access.pattern ?? null));
-        } else {
-          out.push(
-            ...file(
-              rel,
-              access.kind,
-              true,
-              access.range ?? null,
-              access.pattern ?? null,
-            ),
-          );
-        }
-      }
-      for (const p of analysis.changes) {
-        out.push(...file(resolve(p, analysis.workDir, cwd), 'write', false));
-      }
-      return out;
-    }
-    default:
-      return [];
+    if (external === undefined) continue;
+    const match = matchExternalPath(access.absPath, access.folder, external);
+    if (match === null) continue;
+    out.push({
+      ...base,
+      key: match.key,
+      external: true,
+      externalFilesUnknown: match.filesUnknown,
+    });
   }
+  return out;
 }
 
 /** Drop a repeated `(key, op)` within one call (two spellings of one path). */
@@ -414,26 +315,26 @@ function dedupeWithinCall(accesses: CallAccess[]): CallAccess[] {
  * DD-7: splits a call's result bytes over its read-side accesses — in proportion to each target's
  * snapshot size (`Math.floor` per path, the remainder to the first), or evenly (remainder to the
  * first) when there is no snapshot map, any target has no known size (folders never do) or the
- * sizes sum to 0.
+ * sizes sum to 0. An `ext:` target takes its size from the external index.
  */
 function splitBytes(
   total: number,
   readSide: readonly CallAccess[],
   snapshotFiles: ReadonlyMap<string, OkfSnapshotFileInfo> | undefined,
+  external: OkfExternalIndex | undefined,
 ): Map<CallAccess, number> {
   const out = new Map<CallAccess, number>();
   if (readSide.length === 0) return out;
-  let sizes: number[] | null = null;
-  if (snapshotFiles !== undefined) {
-    sizes = [];
-    for (const a of readSide) {
-      const size = a.isFolder ? null : (snapshotFiles.get(a.key)?.size ?? null);
-      if (size === null || !Number.isFinite(size) || size < 0) {
-        sizes = null;
-        break;
-      }
-      sizes.push(size);
+  let sizes: number[] | null = [];
+  for (const a of readSide) {
+    const size = a.isFolder
+      ? null
+      : (fileInfoOf(a.key, snapshotFiles, external)?.size ?? null);
+    if (size === null || !Number.isFinite(size) || size < 0) {
+      sizes = null;
+      break;
     }
+    sizes.push(size);
   }
   const sizeSum = sizes === null ? 0 : sizes.reduce((s, v) => s + v, 0);
   const shares =
@@ -524,15 +425,36 @@ function hasSkipSegment(path: string): boolean {
     .some((seg) => OKF_EVENT_SKIP_SEGMENTS.includes(seg.toLowerCase()));
 }
 
-/** A KB article access: an `.md` file of the snapshot (any `.md` file when there is none). */
+/**
+ * A KB article access: an `.md` file of the snapshot (any `.md` file when there is none). An
+ * external access: an `.md` file listed by a bound external snapshot (any `.md` file under a root
+ * whose line listed no files).
+ */
 function isKbArticle(
   access: CallAccess,
   snapshotFiles: ReadonlyMap<string, OkfSnapshotFileInfo> | undefined,
+  external: OkfExternalIndex | undefined,
 ): boolean {
   if (access.isFolder || !access.key.toLowerCase().endsWith('.md')) {
     return false;
   }
+  if (access.external) {
+    return (
+      access.externalFilesUnknown ||
+      externalFileInfo(external, access.key) !== undefined
+    );
+  }
   return snapshotFiles === undefined || snapshotFiles.has(access.key);
+}
+
+/** The access's listing is known: an in-repo snapshot exists, or the external root listed files. */
+function hasListing(
+  access: CallAccess,
+  snapshotFiles: ReadonlyMap<string, OkfSnapshotFileInfo> | undefined,
+): boolean {
+  return access.external
+    ? !access.externalFilesUnknown
+    : snapshotFiles !== undefined;
 }
 
 /** A code-side path kept for events and the sequence (DD-5). */
@@ -628,7 +550,13 @@ export function extractOkfDetail(
   }
   const isSubagentLog = options.isSubagentLog === true;
   const snapshotFiles = options.snapshotFiles;
-  const bundleRoots = (options.bundleRoots ?? []).map(normaliseBundleRoot);
+  const external = buildOkfExternalIndex(options.externalSnapshots);
+  // External roots join as `ext:<root>` so an external article resolves its pointers against
+  // its own bundle root; no repo-relative key starts with `ext:`.
+  const bundleRoots = [
+    ...(options.bundleRoots ?? []).map(normaliseBundleRoot),
+    ...(external?.roots.map((r) => `ext:${r.root}`) ?? []),
+  ];
 
   const visible = entries.filter((line) => {
     const rec = line as AnyRecord;
@@ -704,7 +632,7 @@ export function extractOkfDetail(
       if (name === null || input === null) continue;
 
       const accesses = dedupeWithinCall(
-        accessesOfCall(name, input, cwd, usableRoots, parsers),
+        accessesOfCall(name, input, cwd, usableRoots, parsers, external),
       );
       if (accesses.length === 0) continue;
 
@@ -714,6 +642,7 @@ export function extractOkfDetail(
         total,
         accesses.filter((a) => a.readSide),
         snapshotFiles,
+        external,
       );
       const hit = isSearchHit(result);
 
@@ -777,7 +706,8 @@ export function extractOkfDetail(
       if (kbReads.length === 1) {
         const articleKey = kbReads[0].key;
         const articlePath = truncateChangedPath(articleKey);
-        const articleHash = snapshotFiles?.get(articleKey)?.hash ?? null;
+        const articleHash =
+          fileInfoOf(articleKey, snapshotFiles, external)?.hash ?? null;
         const text = result?.text ?? '';
         const isError = result?.isError ?? false;
         const partial = isPartialResult(text, isError);
@@ -834,7 +764,8 @@ export function extractOkfDetail(
         for (const a of kbReads) {
           pushPointer({
             articlePath: truncateChangedPath(a.key),
-            articleHash: snapshotFiles?.get(a.key)?.hash ?? null,
+            articleHash:
+              fileInfoOf(a.key, snapshotFiles, external)?.hash ?? null,
             readOrd: ord,
             pointer: '',
             isNew: false,
@@ -848,12 +779,12 @@ export function extractOkfDetail(
       const eventIds = new Set<string>();
       for (const access of accesses) {
         const op = eventOp(access.op);
-        const kb = isKbArticle(access, snapshotFiles);
+        const kb = isKbArticle(access, snapshotFiles, external);
         const pattern = cutPattern(access.pattern);
         const range = access.range;
         const keepCode = isKeptCodePath(access.key);
         // DD-5: every access except `.md` files of the snapshot (no snapshot → every access).
-        const inSnapshotMd = snapshotFiles !== undefined && kb;
+        const inSnapshotMd = hasListing(access, snapshotFiles) && kb;
         if (!inSnapshotMd && keepCode) {
           const eventId = `${op}\0${access.key}`;
           if (!eventIds.has(eventId)) {
@@ -900,7 +831,7 @@ export function extractOkfDetail(
 
   // DD-P5: choose each span's pointer and its followed flag now that every touch is known.
   const isKnown = (c: string): boolean =>
-    snapshotFiles?.has(c) === true || lastTouch.has(c);
+    fileInfoOf(c, snapshotFiles, external) !== undefined || lastTouch.has(c);
   for (const p of pending) {
     p.chosen = p.candidates.find(isKnown) ?? p.fallback;
     if (p.row === null) continue;

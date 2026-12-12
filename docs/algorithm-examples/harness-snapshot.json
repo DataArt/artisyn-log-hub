@@ -362,5 +362,89 @@
     },
     "expected": { "sameId": true },
     "note": "Rule 7: the deny tuples are sorted by (source, rule), so reordering the same rules inside one file leaves the id unchanged."
+  },
+  {
+    "id": "HS-25",
+    "kind": "catalog",
+    "input": {
+      "tree": {
+        "user:skills/crlf/SKILL.md": "---\r\nname: crlf-skill\r\ndescription: Saved with Windows line ends\r\nargument-hint: [message]\r\n---\r\nBody"
+      }
+    },
+    "expected": {
+      "present": [
+        {
+          "name": "crlf-skill",
+          "kind": "skill",
+          "source": "user",
+          "description": "Saved with Windows line ends",
+          "argumentHint": "[message]"
+        }
+      ]
+    },
+    "note": "Front matter with CRLF line ends is read like LF (before hook 5.1.0 it did not match at all, so the name fell back to the folder and the description was empty). `argument-hint: [message]` is a YAML list, so that key keeps the line reader's text `[message]`."
+  },
+  {
+    "id": "HS-26",
+    "kind": "catalog",
+    "input": {
+      "tree": {
+        "user:skills/rules/SKILL.md": "Intro text\n---\nname: not-front-matter\n---\nRest"
+      }
+    },
+    "expected": {
+      "present": [
+        {
+          "name": "rules",
+          "kind": "skill",
+          "source": "user",
+          "description": ""
+        }
+      ],
+      "absentNames": [
+        "not-front-matter"
+      ]
+    },
+    "note": "Front matter only counts when `---` is the very first line: a file without front matter whose body has two `---` rules keeps the directory-name fallback (before hook 5.1.0 the `m` flag made the rules front matter)."
+  },
+  {
+    "id": "HS-27",
+    "kind": "catalog",
+    "input": {
+      "tree": {
+        "user:skills/yaml/SKILL.md": "---\nname: \"yaml-skill\"  # quoted, with a comment\ndescription: >-\n  Use when: the value\n  is a folded block\n---\nBody"
+      }
+    },
+    "expected": {
+      "present": [
+        {
+          "name": "yaml-skill",
+          "kind": "skill",
+          "source": "user",
+          "description": "Use when: the value is a folded block"
+        }
+      ]
+    },
+    "note": "Valid YAML is read by a YAML parser (js-yaml, JSON schema): quotes and a `# comment` are dropped and a `>-` block scalar is folded into one line (the line reader alone gave `>-`)."
+  },
+  {
+    "id": "HS-28",
+    "kind": "catalog",
+    "input": {
+      "tree": {
+        "user:skills/colon/SKILL.md": "---\nname: colon-skill\ndescription: Use when: a colon is not quoted\n---\nBody"
+      }
+    },
+    "expected": {
+      "present": [
+        {
+          "name": "colon-skill",
+          "kind": "skill",
+          "source": "user",
+          "description": "Use when: a colon is not quoted"
+        }
+      ]
+    },
+    "note": "An unquoted `: ` inside a value is invalid YAML (common in hand-written skills); the whole block falls back to the line reader, so every key still reads as before."
   }
 ]
