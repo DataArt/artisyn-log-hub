@@ -1,7 +1,8 @@
 # @loghub/pricing
 
-Repo-local package with the LLM pricing math shared by the Log Hub server and client. It is
-never published; both sides consume its TypeScript sources directly.
+Repo-local package with the LLM pricing math shared by the Log Hub server, client and hook.
+It is never published; the server and the client consume its TypeScript sources directly, the
+hook through its bundle.
 
 | Module | Contents |
 |---|---|
@@ -10,8 +11,10 @@ never published; both sides consume its TypeScript sources directly.
 | `src/effort.ts` | Effort-level rules: `EFFORT_LEVELS`, `MODEL_DEFAULT_EFFORT` (Claude Code default per model), `isKnownEffort`, `compareEffort`, `modelDefaultEffort`, `isAboveDefault`, `dominantEffort`; pinned by `docs/knowledgebase/algorithms/effort-level.md` (which also pins `computeCostSplit` in `src/cost.ts`) |
 | `src/tiers.ts` | `PricingTier`, `validatePricingTiers` (its texts are shown as is in the admin dialog and in the API's 400), `normalizeTiers`, `tiersEqual`, `crossedTiers` (the tiers a call steps into when the prompt grows from the previous call's), `isValidRate`, `round6`, `MAX_RATE`, `MAX_PRICING_TIERS`, `MAX_TIER_THRESHOLD` |
 
-The hook (`hook/`) does not use this package: it is plain CommonJS installed into user repos, so
-it keeps its own copy (`computeLocalSessionCost`), checked against the same examples table
+The hook (`hook/`) uses this package too (hook 5.0.0+): its local session cost
+(`computeLocalSessionCost` in `post-turn-analysis-worker.js`) is `computeCostBreakdown(...).total`,
+and the Turn-End Cost Advisor's per-call pricer takes `pickCallRates` and `FAST_MODE_MULTIPLIER`
+from here. The hook's `cost-formula.algo.test.js` runs the same examples table
 (`docs/knowledgebase/algorithms/cost-formula.md`).
 
 ## How it is wired
@@ -27,6 +30,11 @@ it keeps its own copy (`computeLocalSessionCost`), checked against the same exam
 - **Client** — an alias in `client/vite.config.ts` and `client/tsconfig.json` (`paths`). It is not
   a bun dependency: bun cannot link a `file:` dependency on Windows. `server.fs.allow` lets the
   Vite dev server serve the files. Vitest uses the same alias.
+- **Hook** — a `file:../packages/pricing` dev dependency in `hook/package.json` (npm links it
+  into `hook/node_modules`, so the hook sources and their `node --test` algorithm tests resolve it;
+  Node strips the types). What ships is the bundle: `hook/scripts/build.js` aliases
+  `@loghub/pricing` to `src/index.ts` and esbuild compiles it into each hook entry point, so an
+  installed hook needs neither the package nor type stripping.
 - **Docker** — the client and server build stages `COPY packages/` next to their own folder.
 
 ## Rules

@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "OKF access extraction: which KB paths a tree node read, searched, listed or wrote"
 description: "How one transcript (a root session or a sub-agent) becomes session_okf_access rows — per repo path and operation, with result bytes and call counts — and the ordered access sequence of the facts route."
 tags: [algorithm]
-generated: { by: "ai:claude", at: "2026-11-22T00:00:00+04:00" }
+generated: { by: "ai:claude", at: "2026-12-12T18:00:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -30,15 +30,24 @@ longer written) and no tab reads them: rules 13–16 now feed only the sequence 
 ## Code
 
 - Implementation: `server/src/logs/okf/okf-access-extractor.ts` (`extractOkfDetail`,
-  `extractOkfAccess` = its `.access`, `toolResultBytes`, `toAbsolute`, `globStaticPrefix`).
+  `extractOkfAccess` = its `.access`). The path-producing stage (rules 3–5: tool call → absolute
+  paths with op, range, pattern, folder flag) is `extractOkfAccessPaths` of the repo-local package
+  `@loghub/okf-access` (`packages/okf-access/src/extract.ts`, with `toolResultBytes`, `toAbsolute`,
+  `globStaticPrefix`, `resolveRepoPath`, `collapseRepoRelative`, `msysToWindows`,
+  `normaliseExternalKey` in `paths.ts`); the hook runs the same package to detect external KBs
+  ([okf-snapshot](okf-snapshot.md) rules 11–13).
+- External KB roots (rule 19): `server/src/logs/okf/okf-external-match.ts`
+  (`buildOkfExternalIndex`, `matchExternalPath`, `isExternalKbPath`, `externalFileInfo`,
+  `OKF_EXTERNAL_KEY_PREFIX` = `ext:`).
 - Pointers: `server/src/logs/okf/okf-pointers.ts` (`extractPointerSpans`, `pointerCandidates`,
   `isNewPointer`, `isPartialResult`).
 - Fixed limits: `server/src/logs/okf/okf-constants.ts` (`OKF_EXTRACT_VERSION`,
   `OKF_EVENT_SKIP_SEGMENTS`, `OKF_PATTERN_MAX_CHARS`, `OKF_EVENT_CAP_PER_NODE`,
   `OKF_POINTER_CAP_PER_NODE`, `OKF_POINTER_MAX_CHARS`, `OKF_PATH_MAX_CHARS`).
 - Helpers it relies on:
-  - `server/src/logs/change-surface/path-normalise.ts` — `resolveRepoPath(absPath, roots)` (rule 3),
-    `collapseRepoRelative(p)` (rules 3, 14) and `truncateChangedPath` (`CHANGED_PATH_MAX_LENGTH` = 1024);
+  - `server/src/logs/change-surface/path-normalise.ts` — re-exports `resolveRepoPath(absPath, roots)`
+    (rule 3) and `collapseRepoRelative(p)` (rules 3, 14) from `@loghub/okf-access`, plus
+    `truncateChangedPath` (`CHANGED_PATH_MAX_LENGTH` = 1024);
   - `packages/bash-view/src/shell.ts` — `analyzeShellCommand(parsers, toolName, command)`, which
     dispatches to `analyzeBash` (`bash-analyze.ts`, its `readAccess` field documented in
     [bash-command-view](bash-command-view.md) rule 5.9) or `analyzePowerShell` (`ps-analyze.ts`,
@@ -261,6 +270,29 @@ resolution uses them, rule 14). It returns
 18. **Caps.** At most `OKF_EVENT_CAP_PER_NODE` (3000) events and `OKF_POINTER_CAP_PER_NODE` (5000)
     pointer rows per node. Anything beyond is dropped and `truncated = true`, which the writer
     stores as `sessions.okf_events_truncated`. Access rows and the sequence are not capped.
+19. **External KB roots** (option `externalSnapshots`: the bodies of the `okf-external-snapshot`
+    lines bound to the tree's root session, [../okf-usage.md](../okf-usage.md); absent or empty →
+    every rule above behaves exactly as without them).
+    - **Candidates.** Every snapshot's `key` and the absolute `root` of each of its bundles
+      (nested OKF bases included), trailing `/` dropped, each once; ordered deepest (longest)
+      first. A root whose snapshot listed no files (a stub, or no bundles) is *files-unknown*.
+    - **When.** Only a path that rule 3's `resolveRepoPath` drops — outside every repo root — is
+      tried. A worktree read of the main checkout resolves through rule 3 and stays in-repo; an
+      external root never captures a repo path.
+    - **Match.** `resolveRepoPath(absPath, [root])` against each candidate in order — the same
+      lexical rules as repo roots (`\` → `/`, `.` / `..` resolved, case-insensitive on a `/`
+      boundary, Git Bash `/d/…` retried as `D:/…`); the first (= deepest) match wins, across
+      snapshots. The root named as a file is no access (as the repo root).
+    - **Key.** `ext:<root>/<rest>` for a file, `ext:<root>/<rest>/` for a folder, `ext:<root>/` for
+      the root folder — the root in its stored spelling, the rest in the call's spelling. Such a
+      key can never collide with a repo-relative key, and it is the stored `path_key`.
+    - **Everything else unchanged.** Ops, ranges, patterns, the byte split (rule 6; sizes from the
+      external listing) and the sequence apply as for repo paths. **KB article** (rules 6, 13, 17):
+      an `.md` file listed by a bound external snapshot, or any `.md` file under a files-unknown
+      root. **Metadata** (size, hash): from the newest (`takenAt`) snapshot that lists the file;
+      a listed file with a dot segment below its bundle root is not KB. Pointers of an external
+      article resolve against the external roots as bundle roots (`ext:<root>`).
+    - `OKF_EXTRACT_VERSION` is unchanged: without external snapshots the output is identical.
 
 ## Edge cases
 
@@ -314,6 +346,13 @@ resolution uses them, rule 14). It returns
   dotfiles), known extensions kept case-insensitively, the read's `newPointers` in `seq`: OA-35.
 - Partial reads (`<persisted-output>`, empty, error): OA-32; a multi-file KB read stores only
   `''` partial rows: OA-27, OA-28; the pointer cap: OA-33.
+- External KB roots (rule 19): Read, Bash `cat` with a relative `../` path and a Grep of the root
+  folder under a bound root, a path under no root dropped: OA-46; Windows root with Git Bash
+  `/d/…`, lower-case drive and `\` spellings and a PowerShell `Get-Content`, merged under the
+  stored spelling: OA-47; a worktree read of the main checkout stays in-repo although an external
+  root contains it: OA-48; overlapping roots (deepest wins) and metadata from the newest snapshot
+  in the byte split and pointer hash: OA-49; a stub (files-unknown) root, its `.md` read as a KB
+  read (`kb_read`) and a non-`.md` file as a code read: OA-50.
 
 ## Examples
 
@@ -332,9 +371,21 @@ emitted N times (ids keep counting `t<k>`). `expected.rows` is the exact `access
 `input.bundleRoots` (passed as the `bundleRoots` option) and
 `expected.events` / `expected.pointers`, which are then compared with `extractOkfDetail`'s lists,
 and `expected.eventCount` / `expected.pointerCount` (list lengths), `expected.truncated` and
-`expected.seq` (the exact sequence).
+`expected.seq` (the exact sequence). `input.externalSnapshots` (rule 19) is passed as the
+`externalSnapshots` option: bound `okf-external-snapshot` bodies `{ key, takenAt, omitted?,
+bundles: [{ root, files: [{ path, size, hash }] }] }`.
 
-Rows (45): [`docs/algorithm-examples/okf-access-extraction.json`](../../algorithm-examples/okf-access-extraction.json) — test data for the table test; the rules above are enough to understand the algorithm.
+The hook runs the rows that give `input.externalSnapshots` too
+(`hook/.claude/telemetry_tool/__tests__/okf-snapshot.algo.test.js`), through an esbuild bundle
+built with the hook build's options: the same transcript lines go through the hook's
+`toolCallsOfTranscript` and `@loghub/okf-access` `extractOkfAccessPaths` with the hook's
+tree-sitter parsers; every `.md` / folder access outside the row's roots, keyed by
+`normaliseExternalKey` (Git Bash `/d/…` read as `D:/…` when the row's roots are drive-letter
+paths), that lies under one of the snapshot roots must be exactly an `ext:` key of
+`expected.rows`, and every `ext:` row key must be such an access — so the hook detects exactly the
+paths the server counts.
+
+Rows (50): [`docs/algorithm-examples/okf-access-extraction.json`](../../algorithm-examples/okf-access-extraction.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 
@@ -381,6 +432,11 @@ Rows (45): [`docs/algorithm-examples/okf-access-extraction.json`](../../algorith
   OA-38 (`b.md`); `followed` checked only on the stored pointer, or the stored pointer not taken
   from a touched candidate -> OA-37 (`kb/a/src/q.ts`, followed false).
 - `seq.newPointers` keeping the raw span text -> OA-36, OA-37.
+- External roots tried before the repo roots -> OA-48; the shallowest root winning -> OA-49
+  (`ext:/work/kb/team/t.md` keyed under `/work/kb`); metadata from the first instead of the newest
+  snapshot -> OA-49 (bytes 500 / 500, hash `old`); the call's root spelling kept in the key ->
+  OA-47 (two rows for `guide.md`); Git Bash paths not retried -> OA-47; a stub root not a
+  candidate -> OA-50 (no rows).
 
 ## Where the result is visible
 

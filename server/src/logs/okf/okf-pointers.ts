@@ -25,9 +25,9 @@
  */
 import {
   collapseRepoRelative,
+  globStaticPrefix,
   resolveRepoPath,
-} from '../change-surface/path-normalise';
-import { globStaticPrefix } from './okf-access-extractor';
+} from '@loghub/okf-access';
 import {
   OKF_POINTER_FILE_EXTENSIONS,
   OKF_POINTER_MAX_CHARS,

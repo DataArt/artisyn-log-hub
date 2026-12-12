@@ -28,6 +28,7 @@ import {
   type OkfSnapshotFileInfo,
 } from './okf-access-extractor';
 import { OKF_EXTRACT_VERSION } from './okf-constants';
+import type { OkfExternalSnapshotBody } from './okf-external-snapshot';
 import { normaliseSnapshot } from './okf-snapshot';
 import { getServerShellParsers } from './server-shell-parsers';
 
@@ -76,6 +77,34 @@ export async function loadSnapshotForNode(
     }
   }
   return { files, bundleRoots: body.bundles.map((b) => b.root) };
+}
+
+/**
+ * Bodies of the external OKF snapshots bound to the node's tree ROOT (FR-9 of the external-KB
+ * task), in bundle-key order; empty when the root has none (old hooks, sessions without external
+ * KBs — the extraction is then exactly as before). A binding whose row is gone is left out.
+ */
+export async function loadExternalSnapshotsForNode(
+  db: DrizzleDb,
+  sessionDbId: number,
+): Promise<OkfExternalSnapshotBody[]> {
+  const result = await db.execute(sql`
+    WITH RECURSIVE ${topAncestorIdsSql(sql`${`{${sessionDbId}}`}::bigint[]`)}
+    SELECT oes.body
+    FROM top_ancestors t
+    JOIN session_okf_external_bundles b ON b.session_id = t.top_id
+    JOIN okf_external_snapshots oes
+      ON oes.user_id = b.user_id AND oes.id = b.snapshot_id
+    ORDER BY b.bundle_key
+  `);
+  return (result.rows as { body: unknown }[])
+    .map((r) => r.body)
+    .filter(
+      (body): body is OkfExternalSnapshotBody =>
+        body !== null &&
+        typeof body === 'object' &&
+        typeof (body as { key?: unknown }).key === 'string',
+    );
 }
 
 /** Replaces the `session_okf_access` rows of one tree node with `rows`. */
@@ -153,6 +182,7 @@ export async function rebuildSessionOkfAccess(
   isSubagentLog: boolean,
 ): Promise<void> {
   const snapshot = await loadSnapshotForNode(db, sessionDbId);
+  const externalSnapshots = await loadExternalSnapshotsForNode(db, sessionDbId);
   const detail = extractOkfDetail(
     lines,
     repoRoots,
@@ -161,6 +191,7 @@ export async function rebuildSessionOkfAccess(
       isSubagentLog,
       snapshotFiles: snapshot?.files,
       bundleRoots: snapshot?.bundleRoots,
+      externalSnapshots,
     },
   );
   await writeSessionOkfAccess(db, sessionDbId, detail.access);

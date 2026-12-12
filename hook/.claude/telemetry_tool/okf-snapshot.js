@@ -379,6 +379,17 @@ function readHead(absFile) {
   }
 }
 
+/**
+ * A folder path in the form external-KB code compares folders in: `/` separators, no trailing
+ * `/`, lower-cased on Windows (case-insensitive file system).
+ * @param {string} p
+ * @returns {string}
+ */
+function dirCompareForm(p) {
+  const s = String(p).replace(/\\/g, '/').replace(/(.)\/+$/, '$1');
+  return process.platform === 'win32' ? s.toLowerCase() : s;
+}
+
 /** @param {string} name @returns {boolean} */
 function isMarkdownName(name) {
   return name.toLowerCase().endsWith('.md');
@@ -388,14 +399,24 @@ function isMarkdownName(name) {
  * Walk the tree under `projectRoot` and return every bundle root with its `.md` files (paths
  * only — no content is read except the `index.md` heads). Files outside every bundle are dropped.
  *
- * @param {string} projectRoot
+ * @param {string} projectRoot - the walk root (the project root, or an external KB root)
  * @param {string[]} [exclude] - globs applied in addition to nothing else (the caller adds
  *   `OKF_DEFAULT_EXCLUDE`; see {@link buildOkfSnapshot})
+ * @param {{ excludePrefix?: string, skipDirs?: string[] }} [options] - external KB walks only:
+ *   `excludePrefix` is the walk root's path relative to the folder the globs are relative to (the
+ *   KB's git root), with a trailing `/` (`''` = the walk root itself); `skipDirs` are folders
+ *   never entered (the session's project roots), in {@link dirCompareForm}. The in-repo walk passes
+ *   neither, so it behaves exactly as before.
  * @returns {DetectedOkfBundle[]} sorted by `root`, files sorted; `okfVersion` / `title` /
  *   `description` (OKF v0.3 DD-H1) only when the root `index.md` front matter carries them
  */
-function detectOkfBundles(projectRoot, exclude = []) {
-  const isExcluded = compileExclude(Array.isArray(exclude) ? exclude : []);
+function detectOkfBundles(projectRoot, exclude = [], options = {}) {
+  const matchesExclude = compileExclude(Array.isArray(exclude) ? exclude : []);
+  const excludePrefix = options && typeof options.excludePrefix === 'string' ? options.excludePrefix : '';
+  const isExcluded = excludePrefix ? (rel) => matchesExclude(excludePrefix + rel) : matchesExclude;
+  const skipDirs = options && Array.isArray(options.skipDirs) && options.skipDirs.length > 0
+    ? new Set(options.skipDirs)
+    : null;
   /** @type {string[]} */
   const mdFiles = [];
   /** @type {Map<string, { index: string, fields: Record<string, string> }>} bundle root folder ('' = repo root) → its index.md path + front-matter fields */
@@ -426,6 +447,7 @@ function detectOkfBundles(projectRoot, exclude = []) {
       if (isDir) {
         if (OKF_SKIP_DIR_NAMES.has(e.name)) continue;
         if (isExcluded(rel)) continue;
+        if (skipDirs !== null && skipDirs.has(dirCompareForm(path.join(absDir, e.name)))) continue;
         walk(path.join(absDir, e.name), rel);
         continue;
       }
@@ -477,7 +499,7 @@ function detectOkfBundles(projectRoot, exclude = []) {
  * @param {(line: string) => void} [log]
  * @returns {Set<string>|null} the ignored paths, or `null` when git failed (caller fails closed)
  */
-function checkIgnored(projectRoot, relPaths, log) {
+function checkIgnored(projectRoot, relPaths, log, label = 'okf-snapshot') {
   if (relPaths.length === 0) return new Set();
   const input = relPaths.join('\0') + '\0';
   const { status, stdout } = gitWithInput(
@@ -488,7 +510,7 @@ function checkIgnored(projectRoot, relPaths, log) {
   );
   if (status === 1) return new Set();
   if (status !== 0) {
-    if (log) log(`okf-snapshot: git check-ignore failed (status ${status}) — marking every KB file ignored`);
+    if (log) log(`${label}: git check-ignore failed (status ${status}) — marking every KB file ignored`);
     return null;
   }
   return new Set(stdout.split('\0').filter(Boolean).map((p) => p.replace(/\\/g, '/')));
@@ -512,8 +534,18 @@ function checkIgnored(projectRoot, relPaths, log) {
  * @returns {string} 64-char lowercase hex
  */
 function computeOkfSnapshotId(bundles) {
+  return sha256Hex(JSON.stringify(canonicalOkfBundles(bundles)));
+}
+
+/**
+ * The DD-14 / DD-H4 projection {@link computeOkfSnapshotId} hashes: bundles sorted by `root`, files
+ * by `path`, known keys only, in a fixed order.
+ * @param {OkfSnapshotBundle[]} bundles
+ * @returns {Array<Record<string, *>>}
+ */
+function canonicalOkfBundles(bundles) {
   const list = Array.isArray(bundles) ? bundles : [];
-  const canon = [...list]
+  return [...list]
     .sort((a, b) => cmpStr(a.root, b.root))
     .map((b) => {
       /** @type {Record<string, *>} */
@@ -536,7 +568,6 @@ function computeOkfSnapshotId(bundles) {
       }
       return cb;
     });
-  return sha256Hex(JSON.stringify(canon));
 }
 
 // ---------------------------------------------------------------------------
@@ -544,8 +575,28 @@ function computeOkfSnapshotId(bundles) {
 // ---------------------------------------------------------------------------
 
 /**
- * Size and sha256 of every file in `relPaths`. With `workDir`, hashes are reused from the
- * `okf-state.json` cache for files whose `(mtimeMs, size)` did not change: the cache key is the
+ * @typedef {Object} OkfHashCacheStore - where one walk root's content-hash cache lives: the
+ *   `hashCache` key of `okf-state.json` for the in-repo snapshot, one file per external KB root
+ *   (`okf-state.js`) for the external ones
+ * @property {() => (import('./okf-state').OkfHashCache|null)} read
+ * @property {(cache: import('./okf-state').OkfHashCache) => *} write
+ */
+
+/**
+ * The in-repo cache store: `okf-state.json`'s `hashCache` in `workDir`.
+ * @param {string} workDir
+ * @returns {OkfHashCacheStore}
+ */
+function workDirHashCacheStore(workDir) {
+  return {
+    read: () => readOkfHashCache(workDir),
+    write: (cache) => writeOkfHashCache(workDir, cache),
+  };
+}
+
+/**
+ * Size and sha256 of every file in `relPaths`. With a cache store, hashes are reused from the
+ * cache for files whose `(mtimeMs, size)` did not change: the cache key is the
  * sorted `(path, mtimeMs, size)` list, so an untouched KB costs one `stat` per file instead of a
  * read + hash (Chunk 7: ~1.3 s → ~0.15 s for 5 000 files on Windows). The cache never holds
  * ignored flags — `git check-ignore` runs on every build, since `.gitignore` can change without
@@ -559,10 +610,10 @@ function computeOkfSnapshotId(bundles) {
  *
  * @param {string} projectRoot
  * @param {string[]} relPaths
- * @param {string|undefined} workDir
+ * @param {OkfHashCacheStore|undefined} store
  * @returns {Map<string, { size: number, hash: string, meta: OkfFileMeta }>} files that vanished or are unreadable are absent
  */
-function hashFiles(projectRoot, relPaths, workDir) {
+function hashFiles(projectRoot, relPaths, store) {
   /** @type {Map<string, { size: number, hash: string, meta: OkfFileMeta }>} */
   const out = new Map();
   const abs = (rel) => path.join(projectRoot, ...rel.split('/'));
@@ -576,7 +627,7 @@ function hashFiles(projectRoot, relPaths, workDir) {
     }
   };
 
-  if (!workDir) {
+  if (!store) {
     for (const rel of relPaths) {
       const r = readAndHash(rel);
       if (r) out.set(rel, r);
@@ -595,7 +646,7 @@ function hashFiles(projectRoot, relPaths, workDir) {
     }
   }
   const treeKey = sha256Hex(JSON.stringify(stats));
-  const cache = readOkfHashCache(workDir);
+  const cache = store.read();
   const cached = cache ? cache.files : {};
   const now = Date.now();
   /** @type {Record<string, [number, number, string, OkfFileMeta]>} */
@@ -624,7 +675,7 @@ function hashFiles(projectRoot, relPaths, workDir) {
     cache.treeKey !== treeKey ||
     Object.keys(cache.files).length !== Object.keys(nextFiles).length
   ) {
-    writeOkfHashCache(workDir, { treeKey, files: nextFiles });
+    store.write({ treeKey, files: nextFiles });
   }
   return out;
 }
@@ -667,7 +718,11 @@ function buildOkfSnapshot({ projectRoot, config, log, workDir } = {}) {
     const allFiles = detected.flatMap((b) => b.files);
     const ignoredSet = checkIgnored(projectRoot, allFiles, say);
     const isIgnored = (p) => ignoredSet === null || ignoredSet.has(p);
-    const hashes = hashFiles(projectRoot, allFiles, typeof workDir === 'string' && workDir ? workDir : undefined);
+    const hashes = hashFiles(
+      projectRoot,
+      allFiles,
+      typeof workDir === 'string' && workDir ? workDirHashCacheStore(workDir) : undefined,
+    );
 
     /** @type {OkfSnapshotBundle[]} */
     const bundles = [];
@@ -720,6 +775,223 @@ function buildOkfSnapshot({ projectRoot, config, log, workDir } = {}) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// External KB snapshot (plan `2026-12-11-okf-external-kb-bundles`, hook 5.0.0)
+// ---------------------------------------------------------------------------
+
+/** Schema version of the `okf-external-snapshot` line. */
+const OKF_EXTERNAL_SNAPSHOT_SCHEMA_VERSION = 1;
+
+/** The server's cap on one snapshot line body (`OKF_SNAPSHOT_MAX_BYTES` in the server). */
+const OKF_SNAPSHOT_MAX_BYTES = 10 * 1024 * 1024;
+
+/**
+ * @typedef {Object} OkfExternalSnapshot - the `okf-external-snapshot` artisyn line
+ * @property {'okf-external-snapshot'} type
+ * @property {number} schemaVersion
+ * @property {string} okfExternalSnapshotId - 64 lowercase hex, {@link computeOkfExternalSnapshotId}
+ * @property {string} key - the normalised absolute external root (`D:/work/kb`, `/home/u/kb`)
+ * @property {string} takenAt - ISO time the hook built the line (not part of the id)
+ * @property {'max-files'|'max-bundles'} [omitted] - a stub: no bundles, left out for this cap
+ * @property {number} [droppedRoots] - last stub line only: roots past `OKF_EXTERNAL_STUBS_MAX`
+ * @property {OkfSnapshotBundle[]} bundles - same shape as `okf-snapshot` bundles, except that
+ *   `root` is the bundle's absolute root (the key for the outermost bundle) and `index` /
+ *   `files[].path` are relative to that bundle's own root
+ */
+
+/**
+ * Content id of an external snapshot line: sha256 over `[key, omitted, droppedRoots, bundles]`
+ * with the bundles in the DD-14 / DD-H4 projection of {@link computeOkfSnapshotId}. `takenAt` is
+ * left out, so the id changes only when the KB (or the stub's reason / count) changes.
+ *
+ * @param {{ key: string, omitted?: string, droppedRoots?: number, bundles?: OkfSnapshotBundle[] }} line
+ * @returns {string} 64-char lowercase hex
+ */
+function computeOkfExternalSnapshotId(line) {
+  const omitted = line && typeof line.omitted === 'string' ? line.omitted : null;
+  const dropped = line && typeof line.droppedRoots === 'number' ? line.droppedRoots : 0;
+  return sha256Hex(JSON.stringify([line.key, omitted, dropped, canonicalOkfBundles(line.bundles)]));
+}
+
+/**
+ * Assemble an `okf-external-snapshot` line (field order fixed) and its id.
+ * @param {{ key: string, takenAt: string, omitted?: 'max-files'|'max-bundles', droppedRoots?: number,
+ *   bundles: OkfSnapshotBundle[] }} parts
+ * @returns {OkfExternalSnapshot}
+ */
+function makeOkfExternalLine({ key, takenAt, omitted, droppedRoots, bundles }) {
+  /** @type {Record<string, *>} */
+  const line = {
+    type: 'okf-external-snapshot',
+    schemaVersion: OKF_EXTERNAL_SNAPSHOT_SCHEMA_VERSION,
+    okfExternalSnapshotId: computeOkfExternalSnapshotId({ key, omitted, droppedRoots, bundles }),
+    key,
+    takenAt,
+  };
+  if (omitted) line.omitted = omitted;
+  if (typeof droppedRoots === 'number' && droppedRoots > 0) line.droppedRoots = droppedRoots;
+  line.bundles = bundles;
+  return /** @type {OkfExternalSnapshot} */ (line);
+}
+
+/**
+ * A stub line: the root is known but its files are left out (`max-files` / `max-bundles`).
+ * @param {string} key
+ * @param {'max-files'|'max-bundles'} omitted
+ * @param {number} [droppedRoots]
+ * @param {Date} [now]
+ * @returns {OkfExternalSnapshot}
+ */
+function buildOkfExternalStub(key, omitted, droppedRoots, now = new Date()) {
+  return makeOkfExternalLine({ key, takenAt: now.toISOString(), omitted, droppedRoots, bundles: [] });
+}
+
+/**
+ * Whether `dir` holds an OKF `index.md` (any case) — the test of FR-2 / rule 3.
+ * @param {string} dir
+ * @returns {boolean|null} `null` when the folder cannot be listed
+ */
+function folderHasOkfIndex(dir) {
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  for (const e of entries) {
+    if (e.name.toLowerCase() !== 'index.md') continue;
+    if (!e.isFile() && !e.isSymbolicLink()) continue;
+    if (hasOkfFrontMatter(readHead(path.join(dir, e.name)))) return true;
+  }
+  return false;
+}
+
+/** @param {string} rel @param {string} root @returns {string} `rel` (walk-root-relative) inside bundle `root` */
+function relativeToBundle(rel, root) {
+  return root === '' ? rel : rel.slice(root.length + 1);
+}
+
+/**
+ * Build the `okf-external-snapshot` line of one external KB root with the in-repo rules
+ * (`detectOkfBundles` / `checkIgnored` / `hashFiles` / DD-H5), parameterised by walk root, git
+ * root, exclude base and cache store:
+ *   - the walk covers `key`'s subtree only and never enters `skipDirs` (the session's project
+ *     roots); `tmp/**` and `okf.exclude` globs are relative to the KB's git root (or the KB root
+ *     when it is not in git);
+ *   - `git check-ignore` runs once, with cwd = `gitRoot` and paths relative to it; no git root, or
+ *     any git failure, marks every file ignored (fail closed);
+ *   - over `OKF_SNAPSHOT_MAX_FILES` files the root is a `max-files` stub.
+ *
+ * Never throws.
+ *
+ * @param {{
+ *   key: string,
+ *   gitRoot?: string|null,
+ *   config?: Record<string, *>,
+ *   log?: (line: string) => void,
+ *   cache?: OkfHashCacheStore,
+ *   skipDirs?: string[],
+ *   now?: Date,
+ * }} options - `key` is the normalised absolute root, used as the file-system path too;
+ *   `gitRoot` the normalised folder that holds the KB's `.git` (found by the walk-up), if any
+ * @returns {{ line: OkfExternalSnapshot, fileCount: number }
+ *   | { unwalkable: string }} `unwalkable` names why nothing can be sent for this root
+ */
+function buildOkfExternalSnapshot({ key, gitRoot, config, log, cache, skipDirs, now } = {}) {
+  const say = typeof log === 'function' ? log : () => {};
+  const takenAt = (now instanceof Date ? now : new Date()).toISOString();
+  try {
+    if (typeof key !== 'string' || !key) return { unwalkable: 'no key' };
+    const okfIndex = folderHasOkfIndex(key);
+    if (okfIndex === null) return { unwalkable: 'folder not readable' };
+    if (!okfIndex) return { unwalkable: 'index.md is no OKF index any more' };
+
+    let repo = typeof gitRoot === 'string' && gitRoot ? gitRoot : null;
+    if (repo !== null && !fs.existsSync(path.join(repo, '.git'))) repo = null;
+    let prefix = '';
+    if (repo !== null) {
+      const lowerRepo = dirCompareForm(repo);
+      const lowerKey = dirCompareForm(key);
+      if (lowerKey === lowerRepo) prefix = '';
+      else if (lowerKey.startsWith(`${lowerRepo}/`)) prefix = `${key.slice(repo.replace(/\/+$/, '').length + 1)}/`;
+      else repo = null; // the git root must contain the KB root
+    }
+
+    const okf = config && config.okf && typeof config.okf === 'object' ? config.okf : {};
+    const userExclude = Array.isArray(okf.exclude) ? okf.exclude.filter((g) => typeof g === 'string') : [];
+    const detected = detectOkfBundles(key, [...OKF_DEFAULT_EXCLUDE, ...userExclude], {
+      excludePrefix: prefix,
+      skipDirs: Array.isArray(skipDirs) ? skipDirs.map(dirCompareForm) : [],
+    });
+    if (detected.length === 0) return { unwalkable: 'no OKF bundle found' };
+
+    const fileCount = detected.reduce((n, b) => n + b.files.length, 0);
+    if (fileCount > OKF_SNAPSHOT_MAX_FILES) {
+      say(`okf-external: ${key}: ${fileCount} KB files exceed the ${OKF_SNAPSHOT_MAX_FILES} cap — sent as a max-files stub`);
+      return { line: buildOkfExternalStub(key, 'max-files', undefined, new Date(takenAt)), fileCount };
+    }
+
+    const allFiles = detected.flatMap((b) => b.files);
+    /** @type {Set<string>|null} walk-root-relative ignored paths; null = fail closed */
+    let ignoredSet = null;
+    if (repo !== null) {
+      const fromRepo = checkIgnored(repo, allFiles.map((f) => prefix + f), say, `okf-external: ${key}`);
+      if (fromRepo !== null) {
+        ignoredSet = new Set();
+        for (const p of fromRepo) {
+          if (p.startsWith(prefix)) ignoredSet.add(p.slice(prefix.length));
+        }
+      }
+    }
+    const isIgnored = (p) => ignoredSet === null || ignoredSet.has(p);
+    const hashes = hashFiles(key, allFiles, cache);
+
+    /** @type {OkfSnapshotBundle[]} */
+    let bundles = [];
+    for (const b of detected) {
+      /** @type {OkfSnapshotFile[]} */
+      const files = [];
+      for (const rel of b.files) {
+        const h = hashes.get(rel);
+        if (!h) continue;
+        files.push({ path: relativeToBundle(rel, b.root), ignored: isIgnored(rel), size: h.size, hash: h.hash, meta: h.meta });
+      }
+      /** @type {OkfSnapshotBundle} */
+      const bundle = {
+        root: b.root === '' ? key : `${key.replace(/\/+$/, '')}/${b.root}`,
+        index: relativeToBundle(b.index, b.root),
+        ignored: isIgnored(b.index),
+        files,
+      };
+      for (const [, field] of OKF_BUNDLE_META_FIELDS) {
+        if (typeof b[field] === 'string') bundle[field] = b[field];
+      }
+      bundles.push(bundle);
+    }
+
+    let line = makeOkfExternalLine({ key, takenAt, bundles });
+    const bodyBytes = Buffer.byteLength(JSON.stringify(line));
+    if (bodyBytes > OKF_SNAPSHOT_META_BUDGET_BYTES) {
+      // DD-H5, as for the in-repo snapshot.
+      bundles = bundles.map((b) => ({
+        root: b.root,
+        index: b.index,
+        ignored: b.ignored,
+        files: b.files.map((f) => ({ path: f.path, ignored: f.ignored, size: f.size, hash: f.hash })),
+      }));
+      line = makeOkfExternalLine({ key, takenAt, bundles });
+      say(`okf-external: ${key}: body with metadata is ${bodyBytes} bytes, over the ${OKF_SNAPSHOT_META_BUDGET_BYTES} budget — metadata dropped`);
+    }
+    const finalBytes = Buffer.byteLength(JSON.stringify(line));
+    if (finalBytes > OKF_SNAPSHOT_MAX_BYTES) {
+      return { unwalkable: `body is ${finalBytes} bytes, over the ${OKF_SNAPSHOT_MAX_BYTES} line cap` };
+    }
+    return { line, fileCount };
+  } catch (err) {
+    return { unwalkable: `failed (${err && err.message ? err.message : String(err)})` };
+  }
+}
+
 /**
  * The cheap reference line sent on every root `artisyn` upload (DD-13).
  * @param {string} okfSnapshotId
@@ -745,4 +1017,11 @@ module.exports = {
   computeOkfSnapshotId,
   buildOkfSnapshot,
   buildOkfSnapshotRef,
+  OKF_EXTERNAL_SNAPSHOT_SCHEMA_VERSION,
+  OKF_SNAPSHOT_MAX_BYTES,
+  dirCompareForm,
+  readOkfHead: readHead,
+  computeOkfExternalSnapshotId,
+  buildOkfExternalStub,
+  buildOkfExternalSnapshot,
 };

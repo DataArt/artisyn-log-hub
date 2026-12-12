@@ -69,9 +69,12 @@ export type OkfFormatProblem =
   | 'past_stale_after';
 
 export interface OkfUsageFile {
-  /** Deepest bundle root above the file. */
+  /**
+   * Deepest bundle root above the file: a repo-relative root, or for an external KB its
+   * normalised absolute root (the external key, or a nested bundle's absolute root).
+   */
   bundle: string;
-  /** Repo-relative path. */
+  /** Repo-relative path, or `ext:<absolute bundle root>/<path in bundle>` for an external KB. */
   path: string;
   inSnapshot: boolean;
   /** `index.md` / `log.md`: left out of hot files and of the format checks. */
@@ -107,6 +110,26 @@ export interface OkfUsageVersionRow {
   older: boolean;
   /** Gitignored bundle (owner-only; never present in a team view). */
   ignored: boolean;
+  /**
+   * The bundle lives outside the session repository (an external KB; `root` is its absolute
+   * root). Absent for in-repo rows.
+   */
+  external?: true;
+}
+
+/** Stub reason of an external KB whose files were left out by the hook. */
+export type OkfExternalOmittedReason = 'max-files' | 'max-bundles';
+
+/** One external KB root of the view (`OkfUsageResponse.externalBundles`). */
+export interface OkfUsageExternalBundle {
+  /** Normalised absolute root, `/` separators (also the label and the `bundle` filter value). */
+  key: string;
+  /** `takenAt` of the reference snapshot of this key. */
+  takenAt: string;
+  /** Not tracked in git per the author's machine (gitignored, or a plain non-git folder). */
+  ignored: boolean;
+  /** Left out by the hook: no files listed (`max-files` / `max-bundles`). */
+  omitted?: OkfExternalOmittedReason;
 }
 
 export interface OkfUsageFormat {
@@ -128,8 +151,15 @@ export interface OkfUsageResponse {
     takenAt: string;
     hasMeta: boolean;
   } | null;
-  /** Every visible bundle root, also with a `bundle` filter. */
+  /** Every visible in-repo bundle root, also with a `bundle` filter (external roots: never). */
   bundleRoots: string[];
+  /**
+   * Every visible external KB root, by `key` ascending, also with a `bundle` filter; `[]` when
+   * none. Team views list only tracked, non-stub ones.
+   */
+  externalBundles: OkfUsageExternalBundle[];
+  /** External roots the hook only counted (past its stub cap); 0 in team views. */
+  externalBundlesDropped: number;
   /** `OKF_CURRENT_FORMAT_VERSION`. */
   currentFormat: string;
   summary: {

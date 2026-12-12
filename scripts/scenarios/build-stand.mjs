@@ -32,6 +32,8 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 export const SCENARIOS_TMP = path.join(ROOT, 'tmp', 'scenarios');
 export const STAND_DIR = path.join(SCENARIOS_TMP, 'stand');
 export const HASH_FILE_NAME = '.inputs-hash';
+/** `<stand>/hook-build`: the stand's own copy of the hook bundles (hook 5.0.0+, step 3b). */
+export const STAND_HOOK_BUILD_DIR_NAME = 'hook-build';
 
 /** Input trees whose content decides whether the stand must be rebuilt (DD C1). */
 export const INPUT_DIRS = ['client', 'server/src', 'server/drizzle', 'hook', 'artisyn-hooks-installer', 'packages', 'user-docs'];
@@ -101,7 +103,8 @@ export function readStoredHash(standDir = STAND_DIR) {
 
 /** True when the stand on disk is complete and was built from exactly these inputs. */
 export function isStandUpToDate(hash, standDir = STAND_DIR) {
-  return readStoredHash(standDir) === hash && fs.existsSync(path.join(standDir, 'index.js'));
+  return readStoredHash(standDir) === hash && fs.existsSync(path.join(standDir, 'index.js'))
+    && fs.existsSync(path.join(standDir, STAND_HOOK_BUILD_DIR_NAME, 'send-logs-hook.js'));
 }
 
 /**
@@ -170,6 +173,12 @@ export function buildStandFresh(standDir = STAND_DIR) {
     [path.join(ROOT, 'scripts', 'build-hooks-installer.js'), '--static-dir', path.join(publicDir, 'static')],
     ROOT,
   );
+
+  // 3b. The hook bundles the installer build just made (hook/build/, hook 5.0.0+) into
+  //     <stand>/hook-build: the hook scenarios run this copy (tests/scenarios/helpers/hook-process.ts),
+  //     with its source maps, so a later rebuild of hook/build/ never changes a running suite.
+  process.stderr.write('[build-stand] copy hook build\n');
+  require(path.join(ROOT, 'hook', 'scripts', 'build.js')).copyBuild(path.join(standDir, STAND_HOOK_BUILD_DIR_NAME));
 
   // 4. Migrations next to the bundle (resolveMigrationsFolder).
   process.stderr.write('[build-stand] copy migrations\n');

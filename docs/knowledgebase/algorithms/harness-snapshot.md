@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "Harness snapshot: skill/workflow/command catalog and its id"
 description: "System Context (Skills, Agents, MCP, Files, Rules) is built from one `harness-snapshot` line the hook uploads, never from older per-tab events; the Files and Rules tabs additionally merge the Claude log's own `instructions` / `nested_memory` attachments (log wins per path — see…"
 tags: [algorithm]
-generated: { by: "claude-code", at: "2026-12-07T12:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-12T22:00:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -55,6 +55,13 @@ Context).
    — the file is text-matched, never executed; name falls back to the file basename),
    `commands/*.md` at the top level only (kind `command`; name is **always** the file basename,
    frontmatter `name` is not read for commands).
+   **Frontmatter** (`parseFrontmatter` in `skill-catalog.js`, also used for agent definitions;
+   hook `5.1.0`+): only a `---` on the very first line (an optional BOM before it) opens it, up to
+   the next line that is only `---`; LF or CRLF. Values come from a YAML parse (`js-yaml`, JSON
+   schema) when it gives a string, number or boolean for the key — quotes, escapes, `# comments`,
+   `>` / `|` blocks; any other key (a YAML list such as `argument-hint: [message]`), or every key
+   when the block is not valid YAML (an unquoted `: ` in a value), keeps the line reader's text
+   (`key: value` per line, surrounding quotes dropped — the pre-5.1.0 parser).
 2. **Plugin enablement.** `enabledPlugins` is merged from three settings files, in order:
    `<claudeConfigDir>/settings.json`, `<projectRoot>/.claude/settings.json`, `<projectRoot>/
    .claude/settings.local.json`. Each later file overwrites the same `<id>@<marketplace>` key —
@@ -190,6 +197,9 @@ transcript-secret-audit):
   mis-shaped settings files add nothing: HS-21.
 - A settings file with no `Read(...)` deny rule keeps the literal pre-3.6.0 id: HS-22. Adding a
   (local) deny rule changes the id: HS-23. Reordering rules in one file does not: HS-24.
+- Frontmatter saved with CRLF line ends, with a YAML-list `argument-hint`: HS-25. `---` rules in
+  the body of a file without frontmatter: HS-26. Quoted values, a comment and a folded block:
+  HS-27. Invalid YAML (an unquoted `: `) falling back to the line reader: HS-28.
 
 ## Examples
 
@@ -277,6 +287,9 @@ Rows (24): [`docs/algorithm-examples/harness-snapshot.json`](../../algorithm-exa
 - The `deny` key always added to the canon (even as `[]`) -> HS-22 (the literal id would differ).
   Deny rules left out of the id -> HS-23 (would match). Deny tuples hashed in file order -> HS-24
   (would differ).
+- The frontmatter regex matching only `\n` -> HS-25 (name falls back to `crlf`). The `m` flag back
+  on the opening `---` -> HS-26. The line reader alone (no YAML parse) -> HS-27 (`>-`). A YAML
+  error dropping every key instead of falling back -> HS-28.
 
 ## Where the result is visible
 

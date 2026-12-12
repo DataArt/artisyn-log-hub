@@ -43,6 +43,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const yaml = require('js-yaml');
 const { claudeConfigDir } = require('./claude-config-dir');
 
 // DD-5's exact regex shape for a workflow's `meta = {...}` object literal — applied twice, once
@@ -51,22 +52,56 @@ const WORKFLOW_META_NAME_RE = /meta\s*=\s*\{[\s\S]*?name:\s*['"]([^'"]+)['"]/;
 const WORKFLOW_META_DESCRIPTION_RE = /meta\s*=\s*\{[\s\S]*?description:\s*['"]([^'"]+)['"]/;
 
 /**
- * Parse YAML-style frontmatter from a markdown string.
- * Returns { fm: Record<string,string>, body: string }.
+ * The front matter block: `---` on the very first line (after an optional BOM), up to the next line
+ * that is only `---`. LF or CRLF. Anything else — `---` rules further down a file without front
+ * matter included — is not front matter.
+ */
+const FRONTMATTER_RE = /^\uFEFF?---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
+
+/**
+ * Line-by-line `key: value` reader (the pre-5.1.0 parser, kept as the fallback): one value per
+ * line, surrounding quotes dropped. Used for a key YAML gives no string for — a block YAML refuses
+ * (an unquoted `: ` in a description, very common in skills) or a value YAML reads as a list /
+ * object (`argument-hint: [message]`).
+ * @param {string} block
+ * @returns {Record<string, string>}
+ */
+function parseFrontmatterLines(block) {
+  const result = {};
+  for (const line of block.split(/\r?\n/)) {
+    const m = /^([\w-]+):[ \t]*["']?(.+?)["']?[ \t]*$/.exec(line);
+    if (m) result[m[1]] = m[2];
+  }
+  return result;
+}
+
+/**
+ * Parse the YAML front matter of a markdown file (SKILL.md, a command, an agent definition).
+ * Values come from a real YAML parse (`js-yaml`, JSON schema — no custom types) when it yields a
+ * string, number or boolean, so quoted values, escapes, `# comments` and `>` / `|` block scalars
+ * read right; every other key falls back to the line reader. Never throws.
  * @param {string} text
  * @returns {{ fm: Record<string, string>, body: string }}
  */
 function parseFrontmatter(text) {
-  const fmMatch = text.match(/^---\n([\s\S]*?)\n---/m);
-  const fm = fmMatch ? fmMatch[1] : '';
-  const result = {};
-  const re = /^([\w-]+):\s*["']?(.+?)["']?\s*$/gm;
-  let m;
-  while ((m = re.exec(fm)) !== null) result[m[1]] = m[2];
-  return {
-    fm: result,
-    body: fmMatch ? text.slice(text.indexOf(fmMatch[0]) + fmMatch[0].length).trimStart() : text,
-  };
+  const src = typeof text === 'string' ? text : '';
+  const fmMatch = FRONTMATTER_RE.exec(src);
+  if (!fmMatch) return { fm: {}, body: src.replace(/^\uFEFF/, '') };
+  const block = fmMatch[1] || '';
+  const result = parseFrontmatterLines(block);
+  let parsed = null;
+  try {
+    parsed = yaml.load(block, { schema: yaml.JSON_SCHEMA });
+  } catch {
+    parsed = null; // not valid YAML: the line reader's values stand
+  }
+  if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === 'string') result[key] = value.trim();
+      else if (typeof value === 'number' || typeof value === 'boolean') result[key] = String(value);
+    }
+  }
+  return { fm: result, body: src.slice(fmMatch.index + fmMatch[0].length).trimStart() };
 }
 
 /**

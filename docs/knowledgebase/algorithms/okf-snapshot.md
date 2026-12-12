@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "OKF snapshot: KB bundle detection, ignored flags and the snapshot id"
 description: "The OKF tabs judge KB use \"as of session start\": which bundles (knowledge bases) the repository had, which files each held, how big they were and which were gitignored (private, never shown in a team view). The hook builds that picture — the `okf-snapshot` line — at upload time."
 tags: [algorithm]
-generated: { by: "human:denistsyplakov", at: "2026-11-20T22:18:32+04:00" }
+generated: { by: "ai:claude", at: "2026-12-12T18:00:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -36,8 +36,20 @@ real change.
   (`OKF_KNOWN_SNAPSHOTS_MAX` = 20, `OKF_STATE_VERSION` = 1) and the content-hash cache.
 - `hook/.claude/telemetry_tool/env-context.js` — the `okf` config key (`{ exclude: string[] }`).
 - Delivery: `send-logs-hook.js` `getOkfPrefix()` (see [../okf-usage.md](../okf-usage.md)).
+- External KB roots (hook 5.0.0+, rules 11–24): `hook/.claude/telemetry_tool/okf-external.js` —
+  `createOkfExternalRun` (scan / `linesFor` / `commit`), `walkUpForOkfRoot`, `registerRoot`;
+  constants `OKF_EXTERNAL_BUNDLES_MAX` = 10, `OKF_EXTERNAL_STUBS_MAX` = 50,
+  `OKF_EXTERNAL_WALK_MAX_LEVELS` = 8, `OKF_EXTERNAL_FOLDER_CACHE_MAX` = 2000. Snapshot of a root:
+  `okf-snapshot.js` `buildOkfExternalSnapshot`, `buildOkfExternalStub`,
+  `computeOkfExternalSnapshotId`. State: `okf-state.js` `readExternalSession`,
+  `writeExternalSessions`, per-root hash caches (`OKF_EXTERNAL_CACHE_DIR` = `okf-external-cache`,
+  `OKF_EXTERNAL_STATE_TTL_MS` = 30 days, `OKF_EXTERNAL_SESSIONS_MAX` = 200). Key and access paths:
+  `@loghub/okf-access` (`normaliseExternalKey`, `extractOkfAccessPaths`, `resolveRepoPath`) — the
+  same code the server's extraction runs. Tree-sitter: `shell-parsers.js` (lazy).
 - Twins: none. The server never recomputes the id; it only accepts `^[0-9a-f]{64}$`
-  (`server/src/logs/okf/okf-snapshot.ts`, `OKF_SNAPSHOT_ID_RE`) and ignores an invalid one.
+  (`server/src/logs/okf/okf-snapshot.ts`, `OKF_SNAPSHOT_ID_RE`) and ignores an invalid one; it
+  validates an external line's shape (`okf-external-snapshot.ts`, see
+  [../okf-usage.md](../okf-usage.md)).
 - Test: `hook/.claude/telemetry_tool/__tests__/okf-snapshot.algo.test.js` (`node --test`).
 
 ## Input and output
@@ -157,6 +169,85 @@ generated tree of 5 002 `.md` files in 2 bundles ~1.4 s without the cache (read 
 ms, `git check-ignore --stdin` ~70 ms; `git ls-files -o -i --exclude-standard` (~500 ms) is not
 used.
 
+**External KB roots** (hook 5.0.0+; plan of `2026-12-11-okf-external-kb-bundles`). The in-repo
+rules 1–10 and the `okf-snapshot` line are unchanged — external roots never affect the in-repo
+walk, line or id.
+
+11. **Accesses.** At upload, before any file is sent, the hook reads the not yet scanned complete
+    lines of every `claude` / `claude-subagent` transcript of the run (offset per transcript in
+    the session's state; a transcript first seen starts at 0 for the current session and at the
+    size the upload manifest last recorded for a backlog one, so lines uploaded by an older hook
+    are not re-read) and runs each `tool_use` block through `extractOkfAccessPaths` with the
+    line's `cwd` (Read, Edit / Write, Grep, Glob, Bash, PowerShell — the server's rules of
+    [okf-access-extraction](okf-access-extraction.md) rules 3–5). A shell call whose command has
+    no `/`, `\`, `.md` or `..` skips the parse; the tree-sitter parsers load only on the first
+    shell call that needs them (a load failure skips shell calls only, logged). The accesses
+    count for the transcript's **root** session.
+12. **External.** An access is external when its path is an `.md` file (any case) or a folder and
+    lies outside both the main checkout root (`getGitRoot`) and the worktree root
+    (`git rev-parse --show-toplevel`). `~`, variable, UNC and unresolvable relative paths give no
+    key and are ignored, as in-repo.
+13. **Key** (`normaliseExternalKey`, FR-5, lexical, no `realpath`): `\` → `/`; a `\\?\` prefix
+    dropped; on Windows a Git Bash `/d/…` becomes `D:/…` (on POSIX `/d/…` is a real folder and
+    stays); upper-case drive letter; `.` / `..` and empty segments resolved; no trailing slash
+    (a drive root stays `D:/`, the POSIX root `/`). `~`, relative, drive-relative (`D:x`) and UNC
+    paths → `null`. Keys compare case-insensitively on Windows, as they are on POSIX.
+14. **Walk-up** (`walkUpForOkfRoot`, FR-2) from the file's folder (or the accessed folder). Per
+    folder, in this order: stop **before** it when it is the home folder (`home`), a drive or
+    file-system root (`fs-root`), or a folder that contains a project root (`contains-project-
+    root`); otherwise inspect it with **one directory listing**: an `index.md` entry (any case,
+    file or symlink) whose first 8192 bytes pass rule 3 marks it OKF; a `.git` entry (folder or
+    file) marks it a git root. An OKF folder becomes the current root (so the **outermost** OKF
+    folder seen wins); a git root stops the walk **after** it (`git-root`) and is the KB's git
+    root; after `OKF_EXTERNAL_WALK_MAX_LEVELS` = 8 parent steps the walk stops (`max-levels`). An
+    unreadable folder is neither. No OKF folder → no root. The git root is never found by running
+    git; with no `.git` on the walk the KB is "not in git".
+15. **Folder cache.** Inspection results are cached per session (`[okf, git]` per folder, cap
+    `OKF_EXTERNAL_FOLDER_CACHE_MAX` = 2000, oldest dropped first). A recorded Write / Edit of an
+    external `index.md` drops that folder and all its ancestors from the cache.
+16. **Tracking and containment** (`registerRoot`): a root inside a tracked one adds nothing; a
+    root that contains tracked ones replaces the first of them **in its slot** (keeping its
+    first-seen time) and removes the others — the inner bundle then travels as a nested bundle of
+    the outer snapshot; otherwise it takes the next slot. Slots keep first-detection order and are
+    never reordered. Up to `OKF_EXTERNAL_BUNDLES_MAX` + `OKF_EXTERNAL_STUBS_MAX` roots are tracked;
+    later ones are only counted (distinct keys up to 1000, then a plain counter).
+17. **Snapshot of a root** (`buildOkfExternalSnapshot`): rules 1–9 with the walk root = the key,
+    never entering a project root; `tmp/**` and `okf.exclude` are matched relative to the KB's git
+    root (the KB root when not in git). `git check-ignore` runs **once**, with `cwd` = the KB's git
+    root and paths relative to it (a foreign absolute path through the session repo fails with
+    exit 128); no git root, a git root that no longer holds `.git` or does not contain the key, or
+    any git failure / timeout / "dubious ownership" → every file ignored (fail closed). The hash
+    cache is the root's own file `okf-external-cache/<first 16 hex of sha256(key)>.json` (rule 8's
+    entry shape), so an unchanged KB costs one `stat` per file and no reads.
+18. **Line shape.** `{ type: 'okf-external-snapshot', schemaVersion: 1, okfExternalSnapshotId, key,
+    takenAt, omitted?, droppedRoots?, bundles }`; every bundle has the absolute `root` (the
+    outermost = `key`, nested OKF bases as their own bundles, deepest root owns a file as in rule
+    4), `index` and `files[].path` relative to that bundle's root, `ignored` and the rule 3b fields.
+    Field order fixed; no `timestamp`.
+19. **Id** (`computeOkfExternalSnapshotId`): `sha256Hex(JSON.stringify([key, omitted ?? null,
+    droppedRoots ?? 0, canon(bundles)]))` with rule 9's bundle canon. `takenAt` is not part of it,
+    so an unchanged KB keeps its id.
+20. **Size.** Over `OKF_SNAPSHOT_META_BUDGET_BYTES` the metadata is dropped as in rule 9a (logged
+    `okf-external: <key>: body with metadata is …`); still over `OKF_SNAPSHOT_MAX_BYTES` → nothing
+    is sent for the root (`not sent — body is …`).
+21. **Stubs.** A root over `OKF_SNAPSHOT_MAX_FILES` files → stub `omitted: 'max-files'`; a tracked
+    root past the first `OKF_EXTERNAL_BUNDLES_MAX` slots → stub `omitted: 'max-bundles'`; a stub
+    has `bundles: []`. At most `OKF_EXTERNAL_STUBS_MAX` stubs per session; the number of roots past
+    them (rule 16's dropped ones included) goes as `droppedRoots` on the **last** stub line only.
+22. **Unwalkable.** A root that is gone, unreadable, whose `index.md` is no OKF index any more, or
+    with no bundle left: nothing is sent for it this upload (`okf-external: <key>: not sent — …`);
+    the server keeps the last bound snapshot.
+23. **Sending.** Per session and root the state keeps `lastSentId`. A root's line is appended to
+    that root session's `artisyn` body (current or backlog session) only when its id differs from
+    `lastSentId` — first sight, or a content change; otherwise nothing. `lastSentId` is written
+    only after that upload succeeded (`commit`). Accepted gap: a line the server accepted but did
+    not bind is not resent while the KB is unchanged.
+24. **Opt-out and timing.** `okf.external: false` skips rules 11–23 entirely. Scan + build time
+    over `OKF_DETECTION_BUDGET_MS` = 300 ms is logged (`detection took N ms`), never cut. Any
+    failure is logged and yields no external lines, never a failed upload. Sessions unused for 30
+    days (and the oldest beyond 200) are pruned from the state, hash cache files unused for 30 days
+    deleted.
+
 ## Edge cases
 
 - Two bundles, files outside every bundle dropped: OS-01.
@@ -187,6 +278,21 @@ used.
 - No bundle → `bundles: []`: OS-10.
 - Id stable under an mtime-only change: OS-11; changes on content: OS-12; changes on an ignored
   flag: OS-13; independent of bundle and file order (an extra field ignored): OS-14.
+- External walk-up (rule 14): a deep file, no git, stop at the file-system root: OS-32; nested
+  OKF bases (outermost wins) and the git-root stop: OS-33; a non-OKF `index.md` above the KB, on
+  disk: OS-34; `INDEX.md` in another case and a `.git` file, on disk: OS-35; the home folder never
+  tested: OS-36; a drive root never tested: OS-37; a folder containing the project root never
+  tested: OS-38; the 8-level cap: OS-39.
+- External key (rule 13): Windows, `.` / `..`, drive root, Git Bash with and without `msys`:
+  OS-40; POSIX, empty segments, the POSIX root, `\\?\`: OS-41; `~`, relative, drive-relative, UNC
+  and empty → no key: OS-42.
+- External line (rules 17–19, 21): a sibling KB in its own git repo with a nested bundle and a
+  gitignored file, field order, the id independent of `takenAt`, the in-repo id unchanged by the
+  sibling KB: OS-43; a plain folder not in git → everything ignored: OS-44; a `max-bundles` stub
+  with `droppedRoots` in its id: OS-45.
+- The hook's detection of the external paths of
+  [okf-access-extraction](okf-access-extraction.md) OA-46 to OA-50 equals the server's `ext:` keys
+  (run by this doc's test, see that doc's Examples).
 
 ## Examples
 
@@ -214,7 +320,27 @@ repository.
 - **`id`**: `computeOkfSnapshotId(input.bundles)`; `expected.id` is the id it must equal,
   `expected.differsFrom` an id it must not equal (either or both).
 
-Rows (30): [`docs/algorithm-examples/okf-snapshot.json`](../../algorithm-examples/okf-snapshot.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Four more kinds for external roots. A `<base>` in a row's strings is the normalised key of the
+row's temporary folder.
+
+- **`walk`** (rule 14): `walkUpForOkfRoot(input.start, {projectRoots, home})`; `expected` is
+  `{root, gitRoot, stop}`. With `input.folders` the folder results are given as keys →
+  `[okf, git]` (a folder not listed is `[0, 0]`); with `input.tree` the tree is written under a
+  fresh `<base>` (no `git init`; a `.git` key writes a `.git` file) and inspected from disk.
+- **`key`** (rule 13): `normaliseExternalKey(path, {msys})` for each `[path, msys]` of
+  `input.cases`; `expected.keys` lists the results (`null` = no key).
+- **`external`** (rules 17–19): the tree is written as for `detect` (KB files under `../kb/…`);
+  `input.kbGit` runs `git init` in the KB folder, which is then its git root (otherwise there is
+  none); `buildOkfExternalSnapshot({key: input.root, gitRoot, skipDirs: [projectRoot]})`.
+  `expected.fields` is the line's key order, `expected.bundles` / `ignored` / `ignoredBundles` as
+  for `detect` (absolute roots, paths relative to each bundle root); `expected.sameIdLater`
+  compares the id with a rebuild one day later; `expected.inRepoSameId` compares the in-repo id of
+  the tree with and without the `../` files.
+- **`stub`** (rule 21): `buildOkfExternalStub(key, omitted, droppedRoots)`; `expected.fields`,
+  `expected.bundles`, and `expected.differsWithoutDropped` (the id differs from the stub without
+  `droppedRoots`).
+
+Rows (45): [`docs/algorithm-examples/okf-snapshot.json`](../../algorithm-examples/okf-snapshot.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 
@@ -236,6 +362,15 @@ Rows (30): [`docs/algorithm-examples/okf-snapshot.json`](../../algorithm-example
 - New fields always in the canon (even when absent), breaking the legacy id -> OS-27; meta or
   bundle fields left out of the canon -> OS-28, OS-29; meta keys in input order or unknown keys
   kept -> OS-30.
+- The innermost instead of the outermost OKF folder kept -> OS-33, OS-34; the walk going on past
+  a `.git` -> OS-33, OS-35; a `.git` file not counted -> OS-35; `index.md` matched case-sensitively
+  -> OS-35; home, drive root or the project root's parent tested -> OS-36, OS-37, OS-38; no level
+  cap, or off by one -> OS-39.
+- `/d/…` always (or never) read as a drive -> OS-40; a trailing slash kept -> OS-40, OS-41;
+  `~` / relative / UNC paths keyed -> OS-42.
+- `takenAt` in the id -> OS-43 (`sameIdLater`); `check-ignore` run in the session repo or with
+  absolute paths -> OS-43 (`private.md` not ignored); not-in-git read as "nothing ignored" ->
+  OS-44; `droppedRoots` left out of the id -> OS-45.
 
 ## Where the result is visible
 
@@ -245,6 +380,9 @@ Rows (30): [`docs/algorithm-examples/okf-snapshot.json`](../../algorithm-example
   "No longer in KB" group, the team view's hiding of ignored files.
 - API: `POST /api/v2/logs` `okfSnapshotId` / `okfSnapshotFull` and `unknownOkfSnapshotId`;
   `okf_snapshots.body`.
+- Hook 5.0.0+ external roots (rules 11–24): the "N external KBs" chip and the external Versions
+  rows of both OKF tabs; `okf_external_snapshots.body` / `session_okf_external_bundles`; `hook.log`
+  lines `okf-external: …`.
 - Hook 3.1.0+ metadata: bundle card title / description / "OKF x.y" chip, the deprecated,
   past-`stale_after` and can-improve chips (derived on the server, see
   [okf-metadata](okf-metadata.md)).

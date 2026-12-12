@@ -5,7 +5,7 @@ description: "Why the hook runs its own loopback OTLP/JSON receiver, why it is o
 tags:
   - hooks
   - otel
-generated: { by: "claude-code", at: "2026-12-11T12:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-12T22:00:00+04:00" }
 ---
 
 # OTEL Receiver
@@ -59,7 +59,8 @@ the path of the repo's `log-hub.local.json` (`keyPath`) and the receiver reads t
 (see "Register contract 1" and "Realtime sender").
 
 The receiver is still project-agnostic at the process level: Node built-ins only, no `require` of
-any hook module, every parameter passed in, cwd `os.tmpdir()`.
+any hook module with state or a cwd (the one exception, hook `5.1.0`+: the pure `proxy-agent.js`,
+bundled in), every parameter passed in, cwd `os.tmpdir()`.
 
 ### User-level state: `~/.artisyn/otel/` (DD-4)
 
@@ -687,7 +688,7 @@ answers `200` and exits only once the response has been flushed.
 | Working directory | `os.tmpdir()` (see "Neutral working directory" above). |
 | Missing otel dir | `dir-gone` — see "On-disk chunk layout". |
 | Crash safety | Every handler is wrapped in `try/catch` ⇒ `500`; `uncaughtException` is logged and the process keeps running. |
-| Dependencies | Node built-ins only (`http`, `https`, `fs`, `path`, `zlib`, `os`, `crypto`, `child_process`); it `require`s no other hook module, so every parameter is passed in. It launches the uploader **by path** (`send-logs-hook.js` next to itself), never by `require`. |
+| Dependencies | Node built-ins only (`http`, `https`, `fs`, `path`, `zlib`, `os`, `crypto`, `child_process`); it `require`s no other hook module except the pure `proxy-agent.js` (hook `5.1.0`+: `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` for the realtime and forward sends, loopback always direct), so every parameter is passed in. It launches the uploader **by path** (`send-logs-hook.js` next to itself), never by `require`. |
 | Diagnostics | `<ISO> <event> <message>` lines appended to `<telemetryDir>/otel/receiver.log` (shared mode: `~/.artisyn/otel/receiver.log`, with the per-repo `ingest` lines mirrored into each repo's file), truncated to empty above 1 MiB. Named `.log`, not `.jsonl`, so it is never uploaded. |
 
 **Why the origin defence is not optional:** this is an unauthenticated local HTTP endpoint whose
@@ -804,7 +805,7 @@ realtime failure never touches chunk files.
   `os.tmpdir()`) shallow-merges `.artisyn/config/log-hub.json` and `log-hub.local.json` with `fs`
   (local wins, as `env-context.js` does) into `{ serverUrl, apiKey, enabled: otelRealtime !== false,
   intervalMs }`, and re-reads on a config file mtime change. No `serverUrl` / `apiKey` → no
-  realtime. Built-ins only (`http` / `https` / `zlib`), no `require` of hook modules.
+  realtime. Built-ins only (`http` / `https` / `zlib`) plus `proxy-agent.js` for an outbound proxy (hook `5.1.0`+).
 - **Queue** — after each chunk write, the lines are appended to an in-memory per-session queue.
   `RT_BUFFER_MAX_LINES` = 2000 per receiver: on overflow the oldest lines are dropped and counted
   in `droppedLines` (`rt-overflow` log line).

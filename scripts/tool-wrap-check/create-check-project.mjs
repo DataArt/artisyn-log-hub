@@ -29,6 +29,8 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
 const TEMPLATE_DIR = path.join(SCRIPT_DIR, 'template');
 const HOOK_DIR = path.join(REPO_ROOT, 'hook', '.claude', 'telemetry_tool');
+// Hook 5.0.0+: the live run mounts the hook as it ships (hook/build/, esbuild bundles), built below.
+const HOOK_BUILD_DIR = path.join(REPO_ROOT, 'hook', 'build');
 const MARKER = '.loghub-tool-wrap-check';
 const DEFAULT_DIR_NAME = 'loghub-tool-wrap-check';
 
@@ -119,7 +121,7 @@ function generatedFiles(target, opts) {
   }, null, 2) + '\n', false]);
   files.push(['check.config.json', JSON.stringify({
     repoRoot: REPO_ROOT,
-    hookDir: HOOK_DIR,
+    hookDir: HOOK_BUILD_DIR,
     fidelityTest: 'hook/.claude/telemetry_tool/__tests__/tool-wrap-fidelity.algo.test.js',
     claudeHome: opts.claudeHome,
     linuxImage: 'loghub-tool-wrap-check:local',
@@ -142,6 +144,9 @@ try {
     process.stderr.write(`create-check-project: refusing to write ${target}: ${refusal}. Nothing was written.\n`);
     process.exit(1);
   }
+
+  // The hook bundles the live run mounts at /hook (inside the repo: hook/build/).
+  require(path.join(REPO_ROOT, 'hook', 'scripts', 'build.js')).buildHook();
 
   const files = generatedFiles(target, { claudeHome });
   fs.mkdirSync(target, { recursive: true });

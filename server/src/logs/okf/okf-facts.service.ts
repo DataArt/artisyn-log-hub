@@ -38,9 +38,17 @@ import {
   resolveRootOkfSnapshotId,
   type OkfSnapshotBody,
 } from './okf-snapshot';
-import { filterUserPrompts } from './okf-task-context';
+import {
+  buildOkfExternalIndex,
+  externalFileInfo,
+  isExternalAccessKey,
+} from './okf-external-match';
+import {
+  loadBoundOkfExternalSnapshots,
+  type OkfExternalSnapshotBody,
+} from './okf-external-snapshot';
+import { filterUserPrompts, isTaskContextKbPath } from './okf-task-context';
 import type { OkfFactsResponse, OkfFactsSeqItem } from './okf-usage.types';
-import { bundleOfPath } from './okf-paths';
 import { getServerShellParsers } from './server-shell-parsers';
 
 /** DD-18: top non-KB reads per agent. */
@@ -311,14 +319,24 @@ export class OkfFactsService {
       (await getDescendantSessionIds(this.db, [rootId])).get(rootId) ?? [];
     const nodeIds = [rootId, ...descendants];
 
-    const [nodes, rootsBySessionId, snapshot, startedAt, parsers] =
-      await Promise.all([
-        loadOkfNodeTranscripts(this.db, nodeIds),
-        loadArtisynRootsBySessionIds(this.db, nodeIds),
-        this.loadSnapshot(rootId, userId),
-        this.loadStartedAt(rootId),
-        getServerShellParsers(),
-      ]);
+    const [
+      nodes,
+      rootsBySessionId,
+      snapshot,
+      externalSnapshots,
+      startedAt,
+      parsers,
+    ] = await Promise.all([
+      loadOkfNodeTranscripts(this.db, nodeIds),
+      loadArtisynRootsBySessionIds(this.db, nodeIds),
+      this.loadSnapshot(rootId, userId),
+      this.loadExternalSnapshots(rootId),
+      this.loadStartedAt(rootId),
+      getServerShellParsers(),
+    ]);
+    // External KB files (FR-9 of the external-KB task) are KB files like in-repo ones, keyed
+    // `ext:<root>/<path>` exactly as the writer stores them.
+    const external = buildOkfExternalIndex(externalSnapshots);
     const repoRootsOf = (id: number): string[] =>
       rootsBySessionId.get(id) ?? rootsBySessionId.get(rootId) ?? [];
     const bundles = snapshot?.bundles ?? null;
@@ -339,9 +357,11 @@ export class OkfFactsService {
       }
     }
     const isKbPath = (path: string): boolean =>
-      bundles === null
-        ? path.toLowerCase().endsWith('.md')
-        : bundleOfPath(path, bundles) !== null;
+      isTaskContextKbPath(path, bundles, external);
+    const sizeOfPath = (path: string): number | null =>
+      isExternalAccessKey(path)
+        ? (externalFileInfo(external, path)?.size ?? null)
+        : (sizeOf.get(path) ?? null);
 
     const rootNode = nodes.find((n) => n.id === rootId);
     const prompts = rootNode
@@ -361,6 +381,7 @@ export class OkfFactsService {
         isSubagentLog: node.isSubagent,
         snapshotFiles,
         bundleRoots: bundles?.map((b) => b.root),
+        externalSnapshots,
       });
       const access: OkfAccessRow[] = detail.access;
       const fileFacts = collectNodeFileFacts(
@@ -396,7 +417,7 @@ export class OkfFactsService {
           bytes: e.bytes,
           calls: e.calls,
           ownEditBytes: e.ownEditBytes,
-          size: sizeOf.get(path) ?? null,
+          size: sizeOfPath(path),
         }));
       const kbSeq = [...kb.entries()]
         .sort((a, b) => a[1].seq - b[1].seq || a[0].localeCompare(b[0]))
@@ -471,6 +492,13 @@ export class OkfFactsService {
     if (snapshotId === null) return null;
     const body = await loadOkfSnapshot(this.db, userId, snapshotId);
     return body !== null && Array.isArray(body.bundles) ? body : null;
+  }
+
+  /** Bodies of the external OKF snapshots bound to the root session (empty when none). */
+  private async loadExternalSnapshots(
+    rootId: number,
+  ): Promise<OkfExternalSnapshotBody[]> {
+    return loadBoundOkfExternalSnapshots(this.db, rootId);
   }
 
   /** Root `logs.start_time` (ISO), the earliest of its logs; `null` when unknown. */

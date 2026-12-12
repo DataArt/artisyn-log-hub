@@ -30,7 +30,15 @@
 // version 0.1, per-file `meta`): the Versions row, the five Wrong-format groups, no dot-path
 // file, the 1600×1000 fit, and a recompute after the extract-version bump (4).
 //
-// Step 15 — Delete repository (Settings › Maintenance, personal view only): the member deletes
+// Steps 15–17 — OKF knowledge bases outside the repository (2026-12-11 okf-external-kb-bundles,
+// hook 5.0.0 `okf-external-snapshot` lines): a session reads a sibling KB `/work/team-kb-<run>`
+// with Read, Bash `cat`, PowerShell `Get-Content` and a sub-agent, and a gitignored sibling KB;
+// both show in the session and repository tabs (personal), the gitignored one leaves no trace in
+// the team view. Step 16 the binding lifecycle (one snapshot row per key after content changes,
+// a malformed line skipped, session delete purges), step 17 the scope (the KB's own repository
+// shows no reads of the other repository's session).
+//
+// Step 18 — Delete repository (Settings › Maintenance, personal view only): the member deletes
 // their row of the shared URL through the UI (typed «confirm»); only the member's sessions go, the
 // owner's repository, sessions and the team link stay. Then the owner — the last user of the URL —
 // deletes it over the API and the whole repository goes with its team link.
@@ -41,8 +49,16 @@ import type { Locator, Page } from '@playwright/test';
 import { test, expect } from '../fixtures';
 import type { ScenarioUser } from '../fixtures';
 import { createApiKey } from '../helpers/api-key';
-import { expectOkfTreeFits, expectOkfViewFits, uploadOkfSessionTree, type OkfAction } from '../helpers/okf';
+import {
+  expectOkfTreeFits,
+  expectOkfViewFits,
+  okfSessionTree,
+  uploadOkfSessionTree,
+  type OkfAction,
+  type OkfSessionTreeSpec,
+} from '../helpers/okf';
 import { ownRepoId, rangeAround, uploadPromptSession } from '../helpers/prompt-session';
+import { waitForQueueIdle } from '../helpers/queue';
 import { addTeamRepo, browserAs, createTeam, inviteAndAccept } from '../helpers/teams';
 
 interface RepoConfig {
@@ -74,6 +90,9 @@ interface OkfUsage {
   unit: 'sessions' | 'agents';
   snapshot: { branch: string | null; takenAt: string; hasMeta: boolean } | null;
   bundleRoots: string[];
+  /** Hook 5.0.0+ external KB roots (2026-12-11 okf-external-kb-bundles). */
+  externalBundles: Array<{ key: string; takenAt: string; ignored: boolean; omitted?: string }>;
+  externalBundlesDropped: number;
   currentFormat: string;
   summary: {
     unitsRead: number;
@@ -84,7 +103,7 @@ interface OkfUsage {
     readsWithoutCost: number;
     spend: number | null;
   };
-  versions: Array<{ root: string; files: number; okfVersion: string | null; older: boolean; ignored: boolean }>;
+  versions: Array<{ root: string; files: number; okfVersion: string | null; older: boolean; ignored: boolean; external?: boolean }>;
   format: {
     articles: number;
     indexFiles: number;
@@ -606,6 +625,14 @@ test('@S-REPO-16 team-view analytics follow the team config for every member’s
       await expect(cleanRoot).toContainText('3 of 5');
       await expect(cleanRoot).toContainText('1.4K');
       await expect(treeRow(page, 'bundle', nested)).toContainText('1 of 2');
+      // The nested root carries a warning whose hint names the outer bundle; the outer one does not.
+      await expect(cleanRoot.getByTestId('okf-tip-nested-bundle')).toHaveCount(0);
+      const nestedTip = treeRow(page, 'bundle', nested).getByTestId('okf-tip-nested-bundle');
+      await nestedTip.hover();
+      await expect(page.getByRole('tooltip')).toContainText(`separate KB inside ${clean}`);
+      await page.mouse.move(0, 0);
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('tooltip')).toHaveCount(0);
       const missingRoot = page.locator('[data-testid="okf-tree-row"][data-kind="missing-root"]');
       await expect(missingRoot).toContainText('Not in this snapshot');
       await expect(missingRoot).toContainText('1 file');
@@ -837,7 +864,231 @@ test('@S-REPO-16 team-view analytics follow the team config for every member’s
     expect((await repoOkf(owner, {})).summary, 'the recompute keeps the reads').toMatchObject({ unitsRead: 1, reads: 2 });
   });
 
-  await test.step('15. Delete repository (Settings › Maintenance): the member’s delete removes only the member’s share; the last owner’s delete removes the whole repository', async () => {
+  // ── External OKF knowledge bases (2026-12-11 okf-external-kb-bundles) ─────────────────────
+  const teamKbKey = `/work/team-kb-${run}`;
+  const privKbKey = `/work/private-kb-${run}`;
+  const extSid = okfSid('ext');
+  const extFile = (rel: string) => `ext:${teamKbKey}/${rel}`;
+  const teamKbFiles = ['guide.md', 'bash.md', 'ps.md', 'sub.md'];
+  const extTree = (
+    teamFiles: string[],
+    extra: Array<{ raw: Record<string, unknown> }> = [],
+    sessionId = extSid,
+  ): OkfSessionTreeSpec => ({
+    sessionId,
+    repoUrl,
+    prompt: `okf ext ${run}`,
+    snapshot: null,
+    external: [
+      { key: teamKbKey, takenAt: '2026-12-01T10:00:00.000Z', files: teamFiles },
+      { key: privKbKey, takenAt: '2026-12-01T10:00:00.000Z', ignored: true, files: ['secret.md'] },
+      ...extra,
+    ],
+    // A sibling KB read with the Read tool, a Bash `cat` and a PowerShell `Get-Content` (all
+    // `../` from the repository root), a read of a gitignored sibling KB, and a sub-agent read.
+    actions: [
+      { read: `../team-kb-${run}/guide.md`, bytes: 400 },
+      { bash: `cat ../team-kb-${run}/bash.md`, result: 'b'.repeat(800) },
+      { psRead: `../team-kb-${run}/ps.md` },
+      { read: `../private-kb-${run}/secret.md`, bytes: 2000 },
+    ],
+    subAgents: [{ agentId: `${sessionId}-sub`, task: 'read the team KB', actions: [{ read: `../team-kb-${run}/sub.md`, bytes: 1200 }] }],
+  });
+  const extOnly = (u: OkfUsage) => u.files.filter((f) => f.path.startsWith('ext:'));
+  const countRows = async (query: string, params: unknown[]) => Number((await db.query<{ n: string }>(query, params)).rows[0].n);
+
+  await test.step('15. external KB: sibling-KB reads via Read, Bash, PowerShell and a sub-agent show in the session and repository tabs; a gitignored external KB is hidden in the team view', async () => {
+    const key = (await createApiKey(owner.api)).key;
+    await uploadOkfSessionTree(api, key, extTree(teamKbFiles), { db, userId: owner.id });
+
+    // Session route, personal: both external roots; every read counts like an in-repo one.
+    const session = await owner.api.get(`/api/v1/repositories/${repoOf(owner)}/sessions/${extSid}/okf-usage`);
+    expect(session.status()).toBe(200);
+    const s = (await session.json()) as OkfUsage;
+    expect(s.bundleRoots, 'no in-repo bundle').toEqual([]);
+    expect(s.externalBundles.map((e) => ({ key: e.key, ignored: e.ignored }))).toEqual([
+      { key: privKbKey, ignored: true },
+      { key: teamKbKey, ignored: false },
+    ]);
+    expect(s.externalBundlesDropped).toBe(0);
+    expect(s.summary, 'main agent and sub-agent; 400 + 800 + 1000 + 2000 + 1200 bytes / 4').toMatchObject({
+      unitsRead: 2,
+      unitsTotal: 2,
+      reads: 5,
+      tokens: 1350,
+    });
+    const byPath = new Map(s.files.map((f) => [f.path, f]));
+    expect(byPath.get(extFile('guide.md')), 'Read').toMatchObject({ bundle: teamKbKey, inSnapshot: true, units: 1, reads: 1, tokens: 100 });
+    expect(byPath.get(extFile('bash.md')), 'Bash cat').toMatchObject({ units: 1, reads: 1, tokens: 200 });
+    expect(byPath.get(extFile('ps.md')), 'PowerShell Get-Content').toMatchObject({ units: 1, reads: 1, tokens: 250 });
+    expect(byPath.get(extFile('sub.md')), 'sub-agent Read').toMatchObject({ units: 1, reads: 1, tokens: 300 });
+    expect(byPath.get(`ext:${privKbKey}/secret.md`), 'the gitignored KB in the personal view').toMatchObject({ reads: 1, tokens: 500 });
+    expect(s.versions.filter((v) => v.external).map((v) => ({ root: v.root, ignored: v.ignored }))).toEqual([
+      { root: privKbKey, ignored: true },
+      { root: teamKbKey, ignored: false },
+    ]);
+    expectOkfSums(s, 'external session');
+
+    // Session route, team view: the gitignored KB leaves no trace.
+    const teamRes = await member.api.get(`/api/v1/repositories/${repoOf(member)}/sessions/${extSid}/okf-usage`, {
+      params: { teamId: String(teamId) },
+    });
+    expect(teamRes.status()).toBe(200);
+    const st = (await teamRes.json()) as OkfUsage;
+    expect(st.externalBundles.map((e) => e.key)).toEqual([teamKbKey]);
+    expect(st.summary).toMatchObject({ unitsRead: 2, reads: 4, tokens: 850 });
+    expect(JSON.stringify(st)).not.toContain(privKbKey);
+
+    // Repository route: the same external files, personal and team.
+    const repoPersonal = await repoOkf(owner, {});
+    expect(repoPersonal.externalBundles.map((e) => e.key)).toEqual([privKbKey, teamKbKey]);
+    expect(repoPersonal.bundleRoots.some((r) => r.startsWith('/')), 'bundleRoots stays in-repo only').toBe(false);
+    expect(extOnly(repoPersonal).filter((f) => f.reads > 0).map((f) => f.path)).toEqual(
+      [`ext:${privKbKey}/secret.md`, ...['bash.md', 'guide.md', 'ps.md', 'sub.md'].map(extFile)],
+    );
+    expect(extOnly(repoPersonal).every((f) => f.reads === 0 || f.units === 1), 'one session read each').toBe(true);
+    const repoTeam = await repoOkf(member, { teamId: String(teamId) });
+    expect(repoTeam.externalBundles.map((e) => e.key)).toEqual([teamKbKey]);
+    expect(JSON.stringify(repoTeam)).not.toContain(privKbKey);
+    const filtered = await repoOkf(owner, { bundle: teamKbKey });
+    expect(filtered.files.map((f) => f.path).sort(), 'the bundle filter takes an external key').toEqual(
+      [...teamKbFiles, 'index.md'].map(extFile).sort(),
+    );
+
+    // The session tab, personal then team.
+    const { context, page } = await browserAs(browser, stand.url, owner, `/#/repos/${repoOf(owner)}?session=${encodeURIComponent(extSid)}&tab=okf`);
+    try {
+      const tab = page.getByTestId('session-okf-tab');
+      await expect(tab.getByTestId('okf-summary-external')).toHaveText('2 external KBs');
+      // Versions is folded when every KB folder is on the current format.
+      await tab.getByTestId('okf-versions-toggle').click();
+      await expect(tab.locator(`[data-testid="okf-version-row"][data-root="${teamKbKey}"]`)).toHaveAttribute('data-external', 'true');
+      await expect(tab.locator(`[data-testid="okf-version-row"][data-root="${privKbKey}"]`).getByTestId('okf-external-not-in-git')).toHaveCount(1);
+      await expect(hotRow(page, extFile('guide.md'))).toHaveCount(1);
+      // Hot files group by external KB: a header per bundle (chip + file count), its rows show
+      // the path inside the bundle and carry no chip of their own.
+      const hotGroup = (root: string) => tab.locator(`[data-testid="okf-hot-group"][data-root="${root}"]`);
+      await expect(hotGroup(teamKbKey).getByTestId('okf-hot-group-header')).toContainText(teamKbKey);
+      await expect(hotGroup(teamKbKey).getByTestId('okf-hot-group-header')).toContainText(/\d+ files?/);
+      await expect(hotGroup(teamKbKey).locator(`[data-testid="okf-hot-row"][data-path="${extFile('guide.md')}"]`)).toHaveText(/^guide\.md/);
+      await expect(hotGroup(teamKbKey).getByTestId('okf-hot-row').getByTestId('okf-external-chip')).toHaveCount(0);
+      await expect(hotGroup(privKbKey).locator(`[data-testid="okf-hot-row"][data-path="ext:${privKbKey}/secret.md"]`)).toHaveCount(1);
+      await page.goto(`/#/teams/${teamId}/repos/${repoOf(owner)}?session=${encodeURIComponent(extSid)}&tab=okf`);
+      await page.reload();
+      await expect(tab.getByTestId('okf-summary-external')).toHaveText('1 external KB');
+      await expect(hotRow(page, extFile('sub.md'))).toHaveCount(1);
+      await expect(tab).not.toContainText(privKbKey);
+      await expect(tab).not.toContainText('secret.md');
+    } finally {
+      await context.close();
+    }
+
+    // The repository tab's KB folder select: "In this repo" and "External" groups; an external
+    // key filters the tab (wireframe okf-kb-folder-select-external.svg).
+    const repoTab = await browserAs(browser, stand.url, owner, `/#/repos/${repoOf(owner)}?mtab=okf`);
+    try {
+      const rp = repoTab.page;
+      await expect(rp.getByTestId('repo-okf-tab').getByTestId('okf-summary-external')).toHaveText('2 external KBs');
+      await expect(rp.getByTestId('okf-filter-strip')).toContainText(/KB folder \(\d+ in this repo · 2 external\)/);
+      await rp.getByTestId('okf-bundle-select').click();
+      await expect(rp.getByTestId('okf-bundle-group-in-repo')).toContainText('In this repo');
+      const extGroup = rp.getByTestId('okf-bundle-group-external');
+      await expect(extGroup).toContainText('External');
+      await expect(extGroup.getByTestId('okf-bundle-option-external')).toHaveCount(2);
+      await expect(extGroup.locator(`[data-key="${privKbKey}"]`)).toContainText('not tracked in git');
+      await extGroup.locator(`[data-key="${teamKbKey}"]`).click();
+      await expect(rp).toHaveURL(new RegExp(`okfBundle=${escapeRe(encodeURIComponent(teamKbKey))}`));
+      await expect(hotRow(rp, extFile('guide.md'))).toHaveCount(1);
+      await expect(rp.getByTestId('okf-hot-files')).not.toContainText('secret.md');
+    } finally {
+      await repoTab.context.close();
+    }
+  });
+
+  await test.step('16. external KB lifecycle: content-changing uploads leave one snapshot row per key, a malformed line is skipped while the upload succeeds, deleting the session removes its external rows', async () => {
+    const key = (await createApiKey(owner.api)).key;
+    const snapshotRows = (k: string) => countRows('SELECT count(*) AS n FROM okf_external_snapshots WHERE bundle_key = $1', [k]);
+    const bindings = () =>
+      countRows(
+        'SELECT count(*) AS n FROM session_okf_external_bundles b JOIN sessions s ON s.id = b.session_id WHERE s.session_id = $1',
+        [extSid],
+      );
+    const boundId = async () =>
+      (
+        await db.query<{ id: string }>(
+          `SELECT b.snapshot_id AS id FROM session_okf_external_bundles b JOIN sessions s ON s.id = b.session_id
+            WHERE s.session_id = $1 AND b.bundle_key = $2`,
+          [extSid, teamKbKey],
+        )
+      ).rows[0].id;
+    const reuploadArtisyn = async (tree: OkfSessionTreeSpec) => {
+      const res = await api.post('/api/v2/logs', {
+        params: { sessionId: extSid, type: 'artisyn' },
+        headers: { 'Content-Type': 'application/x-ndjson', 'X-API-Key': key },
+        data: okfSessionTree(tree).uploads[0].body,
+      });
+      expect(res.status(), 'the upload succeeds').toBe(201);
+      await waitForQueueIdle(db, owner.id);
+    };
+    expect(await snapshotRows(teamKbKey)).toBe(1);
+    const firstId = await boundId();
+    // Two uploads whose team KB changed (a new article each time): one row per key remains.
+    await reuploadArtisyn(extTree([...teamKbFiles, 'new-1.md']));
+    await reuploadArtisyn(extTree([...teamKbFiles, 'new-1.md', 'new-2.md']));
+    expect(await snapshotRows(teamKbKey), 'the replaced snapshots are deleted').toBe(1);
+    expect(await boundId(), 'the latest upload wins').not.toBe(firstId);
+    expect(await bindings()).toBe(2);
+    expect(extOnly(await repoOkf(owner, { bundle: teamKbKey })).map((f) => f.path), 'the newest listing').toContain(extFile('new-2.md'));
+
+    // A malformed external line (bad id, relative key) is skipped; the valid lines still bind.
+    const latest = await boundId();
+    await reuploadArtisyn(
+      extTree([...teamKbFiles, 'new-1.md', 'new-2.md'], [
+        { raw: { type: 'okf-external-snapshot', schemaVersion: 1, okfExternalSnapshotId: 'not-hex', key: 'relative/kb', takenAt: 'x', bundles: [] } },
+      ]),
+    );
+    expect(await bindings()).toBe(2);
+    expect(await boundId()).toBe(latest);
+    expect(await countRows('SELECT count(*) AS n FROM okf_external_snapshots WHERE bundle_key = $1', ['relative/kb'])).toBe(0);
+
+    // Deleting the session purges its bindings and the snapshots no session uses any more.
+    expect((await owner.api.delete(`/api/v1/sessions/${encodeURIComponent(extSid)}`)).status()).toBe(204);
+    expect(await bindings()).toBe(0);
+    expect(await snapshotRows(teamKbKey)).toBe(0);
+    expect(await snapshotRows(privKbKey)).toBe(0);
+  });
+
+  await test.step('17. scope: the external KB’s own repository, registered in Log Hub, shows no reads from the other repository’s session', async () => {
+    const key = (await createApiKey(owner.api)).key;
+    const kbRepoUrl = `https://git.arrakis.test/scn/${run}/team-kb`;
+    // The other repository's session reads the KB again (step 16 deleted the first one).
+    await uploadOkfSessionTree(api, key, extTree(teamKbFiles, [], okfSid('ext2')), { db, userId: owner.id });
+    // The KB's own repository: rooted at the KB folder, its snapshot lists the same files.
+    await uploadOkfSessionTree(
+      api,
+      key,
+      {
+        sessionId: okfSid('kbrepo'),
+        repoUrl: kbRepoUrl,
+        repoRoot: teamKbKey,
+        prompt: `okf kb repo ${run}`,
+        snapshot: { bundles: [{ root: 'docs', files: ['docs/guide.md'] }] },
+        actions: [],
+      },
+      { db, userId: owner.id },
+    );
+    const kbRepoId = await ownRepoId(owner.api, kbRepoUrl);
+    const res = await owner.api.get(`/api/v1/repositories/${kbRepoId}/reports/okf-usage?${rangeAround()}`);
+    expect(res.status()).toBe(200);
+    const kbRepo = (await res.json()) as OkfUsage;
+    expect(kbRepo.summary, 'its only session read nothing').toMatchObject({ unitsRead: 0, reads: 0, tokens: 0 });
+    expect(kbRepo.externalBundles).toEqual([]);
+    expect(kbRepo.files.every((f) => f.reads === 0 && !f.path.startsWith('ext:'))).toBe(true);
+    // The reading repository still counts the KB reads of its own session.
+    expect(extOnly(await repoOkf(owner, {})).filter((f) => f.reads > 0)).toHaveLength(5);
+  });
+
+  await test.step('18. Delete repository (Settings › Maintenance): the member’s delete removes only the member’s share; the last owner’s delete removes the whole repository', async () => {
     const countOf = async (query: string, params: unknown[]) =>
       Number((await db.query<{ n: string }>(query, params)).rows[0].n);
     const sessionsOf = (userId: number) =>

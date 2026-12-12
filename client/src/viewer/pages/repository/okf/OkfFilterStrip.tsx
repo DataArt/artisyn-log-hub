@@ -1,6 +1,6 @@
 /**
  * Filter strip of the repo OKF tab: date range, branches, users (team view), attribute filter,
- * and bundle. Unlike the Reports strip there is no Generate
+ * and bundle (in-repo KB folders, then an "External" group of external KB roots). Unlike the Reports strip there is no Generate
  * button — every change is applied at once (the tab mirrors it to the `okf*` URL params).
  */
 import { useMemo, useState, type ReactNode } from 'react';
@@ -17,6 +17,15 @@ import {
 import { resolveSessionAttributionDefinitions } from '../../../lib/session-attribution-ui';
 import { DateRangePicker } from '../analytics/DateRangePicker';
 import { AttributeFilterPopover } from '../session-list/AttributeFilterPopover';
+import type { OkfUsageExternalBundle } from '../../../../models/repositories';
+import { OkfExternalChip } from './view/OkfExternalLabel';
+import {
+  OKF_EXTERNAL_GROUP_EXTERNAL,
+  OKF_EXTERNAL_GROUP_IN_REPO,
+  OKF_EXTERNAL_LEFT_OUT_SHORT,
+  OKF_EXTERNAL_NOT_IN_GIT_LABEL,
+  okfBundleSelectLabel,
+} from './view/okf-view-text';
 import {
   attrParamsToSelection,
   attrSelectionToParams,
@@ -36,8 +45,26 @@ export interface OkfFilterStripProps {
   teamId?: number;
   filters: RepoOkfFilters;
   onChange: (patch: Partial<RepoOkfFilters>) => void;
-  /** Bundle roots to offer in the bundle select. */
+  /** In-repo bundle roots to offer in the bundle select. */
   bundleRoots: readonly string[];
+  /** External KB roots to offer in the "External" group (team views: visible ones only). */
+  externalBundles: readonly OkfUsageExternalBundle[];
+}
+
+const GROUP_LABEL_CLASS =
+  'px-2 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground';
+
+/** An absolute external key (`D:/…`, `/home/…`), never a repo-relative bundle root. */
+function isAbsoluteBundleKey(key: string): boolean {
+  return key.startsWith('/') || /^[A-Za-z]:\//.test(key);
+}
+
+function InRepoItem({ root }: { root: string }) {
+  return (
+    <Select.Item value={root} className={`${ITEM_CLASS} font-mono`}>
+      <Select.ItemText>{root}</Select.ItemText>
+    </Select.Item>
+  );
 }
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -130,6 +157,7 @@ export function OkfFilterStrip({
   filters,
   onChange,
   bundleRoots,
+  externalBundles,
 }: OkfFilterStripProps) {
   const [datePickerOpen, setDatePickerOpen] = useState(false);
 
@@ -163,11 +191,22 @@ export function OkfFilterStrip({
     to: new Date(filters.endDate + 'T00:00:00'),
   };
 
-  // The selected bundle stays selectable even when the current list does not carry it.
+  // The selected bundle stays selectable even when the current list does not carry it; an
+  // absolute path goes to the "External" group.
+  const selected = filters.bundle;
+  const selectedMissing =
+    selected != null &&
+    selected !== '' &&
+    !bundleRoots.includes(selected) &&
+    !externalBundles.some((b) => b.key === selected);
   const bundleOptions =
-    filters.bundle && !bundleRoots.includes(filters.bundle)
-      ? [...bundleRoots, filters.bundle]
+    selectedMissing && !isAbsoluteBundleKey(selected)
+      ? [...bundleRoots, selected]
       : bundleRoots;
+  const externalOptions: readonly OkfUsageExternalBundle[] =
+    selectedMissing && isAbsoluteBundleKey(selected)
+      ? [...externalBundles, { key: selected, takenAt: '', ignored: false }]
+      : externalBundles;
 
   return (
     <div
@@ -226,7 +265,9 @@ export function OkfFilterStrip({
         </Field>
       ) : null}
 
-      <Field label={`KB folder (${bundleRoots.length} in this repo)`}>
+      <Field
+        label={okfBundleSelectLabel(bundleRoots.length, externalBundles.length)}
+      >
         <Select.Root
           value={filters.bundle ?? ALL_BUNDLES}
           onValueChange={(v) =>
@@ -253,15 +294,49 @@ export function OkfFilterStrip({
                 <Select.Item value={ALL_BUNDLES} className={ITEM_CLASS}>
                   <Select.ItemText>All KB folders</Select.ItemText>
                 </Select.Item>
-                {bundleOptions.map((root) => (
-                  <Select.Item
-                    key={root}
-                    value={root}
-                    className={`${ITEM_CLASS} font-mono`}
-                  >
-                    <Select.ItemText>{root}</Select.ItemText>
-                  </Select.Item>
-                ))}
+                {externalOptions.length > 0 ? (
+                  <Select.Group data-testid="okf-bundle-group-in-repo">
+                    <Select.Label className={GROUP_LABEL_CLASS}>
+                      {OKF_EXTERNAL_GROUP_IN_REPO}
+                    </Select.Label>
+                    {bundleOptions.map((root) => (
+                      <InRepoItem key={root} root={root} />
+                    ))}
+                  </Select.Group>
+                ) : (
+                  bundleOptions.map((root) => (
+                    <InRepoItem key={root} root={root} />
+                  ))
+                )}
+                {externalOptions.length > 0 ? (
+                  <Select.Group data-testid="okf-bundle-group-external">
+                    <Select.Label className={GROUP_LABEL_CLASS}>
+                      {OKF_EXTERNAL_GROUP_EXTERNAL}
+                    </Select.Label>
+                    {externalOptions.map((b) => (
+                      <Select.Item
+                        key={b.key}
+                        value={b.key}
+                        data-testid="okf-bundle-option-external"
+                        data-key={b.key}
+                        className={`${ITEM_CLASS} flex-wrap gap-x-2`}
+                      >
+                        <Select.ItemText>
+                          <OkfExternalChip root={b.key} />
+                        </Select.ItemText>
+                        {b.omitted !== undefined ? (
+                          <span className="text-xs text-amber-700 dark:text-amber-400">
+                            {OKF_EXTERNAL_LEFT_OUT_SHORT[b.omitted]}
+                          </span>
+                        ) : b.ignored ? (
+                          <span className="text-xs text-muted-foreground">
+                            ({OKF_EXTERNAL_NOT_IN_GIT_LABEL})
+                          </span>
+                        ) : null}
+                      </Select.Item>
+                    ))}
+                  </Select.Group>
+                ) : null}
               </Select.Viewport>
             </Select.Content>
           </Select.Portal>

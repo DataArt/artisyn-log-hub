@@ -198,7 +198,7 @@ export function OverflowRow({
     <button
       type="button"
       data-testid={testId}
-      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+      className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
     >
       {moreLabel}
       <ChevronDown aria-hidden="true" className="size-3.5" />
@@ -241,10 +241,21 @@ export function OverflowRow({
               // closing in the capture phase can unmount the entry before its handler fires.
               onClick={() => setOpen(false)}
             >
-              {menuGroups.map((g) => (
-                <div key={g.id} className="flex flex-col py-0.5">
+              {menuGroups.map((g, gi) => (
+                <div
+                  key={g.id}
+                  className={cn(
+                    'flex flex-col py-0.5',
+                    // A rule between groups, so a header reads as the start of a section.
+                    gi > 0 && 'mt-1 border-t border-border pt-1',
+                  )}
+                >
                   {g.label !== null && (
-                    <div className="px-2 pt-1.5 pb-1 text-xs text-muted-foreground uppercase">
+                    // A section header, not an entry: bold, letter-spaced, default cursor.
+                    <div
+                      role="presentation"
+                      className="cursor-default px-2 pt-1.5 pb-1 text-[11px] font-semibold tracking-wider text-foreground/70 uppercase select-none"
+                    >
                       {g.label}
                     </div>
                   )}

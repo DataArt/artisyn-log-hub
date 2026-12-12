@@ -1,9 +1,13 @@
 Once I ask to change something in hook it means that you need to change files in hook/ subproject —
 it is the source of truth. There is no top-level `.claude/telemetry_tool/` mirror (that predates the
-plugin/marketplace packaging and no longer exists) — propagate changes instead by running
-`npm run build:hooks-installer` (syncs the installer package/tarballs) and by refreshing this repo's
-own dogfooded install under `.artisyn/marketplace/plugins/log-hub-hooks/` (see `.claude/rules/hook.md`
-for the exact steps).
+plugin/marketplace packaging and no longer exists). Since hook 5.0.0 the hook ships as esbuild
+bundles built by `hook/scripts/build.js` into the gitignored `hook/build/` (`npm run build` in
+`hook/`; `npm test` there builds first) — never edit `hook/build/` or the dogfooded copy. Propagate
+changes by running `npm run build:hooks-installer` (builds the hook, syncs the installer
+package/tarballs) and `npm run refresh:dogfooded-hook` (refreshes this repo's own dogfooded install
+under `.artisyn/marketplace/plugins/log-hub-hooks/`; see `.claude/rules/hook.md` for the exact
+steps). A new hook config key (e.g. `okf.external`) is normalised in `env-context.js` and documented
+in `hook/INSTALL_HOOK.md`'s config table.
 
 # memory
 
@@ -193,12 +197,14 @@ visual checks, the Definition of Done checklist, and pre-completion cleanup. It 
 
 ## Shared packages (`packages/`)
 
-Code the server and the client must compute identically lives in repo-local packages under
-`packages/`, never as hand-kept twins. Today there is one, `@loghub/pricing` (cost formula,
-prompt-length tiers, tier validation). The server links it as a `file:` dependency; the client
-uses a Vite/tsconfig alias, because bun cannot link a `file:` dependency on Windows. Its own
-checks are the existing client/server typechecks and algorithm tests. The hook keeps its own
-plain-JS copy. How it is wired and its rules (pure TypeScript, erasable syntax only, `.ts`
+Code the server, the client and the hook must compute identically lives in repo-local packages
+under `packages/` (e.g. `@loghub/pricing`: cost formula, prompt-length tiers, tier validation),
+never as hand-kept twins. The server links a package as a `file:` dependency; the client uses a
+Vite/tsconfig alias, because bun cannot link a `file:` dependency on Windows; the hook consumes
+`@loghub/binary-stub`, `@loghub/tool-monitor` and `@loghub/pricing` through its esbuild bundle
+(alias in `hook/scripts/build.js`, plus a `file:` dev dependency so its sources and tests resolve
+them). Their checks are the existing client/server typechecks and the server, client and hook
+algorithm tests. How it is wired and the rules (pure TypeScript, erasable syntax only, `.ts`
 relative imports): `packages/pricing/README.md` and `docs/knowledgebase/repo-local-packages.md`.
 
 ## Build distribution

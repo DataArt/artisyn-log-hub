@@ -3,7 +3,8 @@
  * it only sums server values.
  *
  * Roots are the bundle roots in ascending order (a KB folder nested in another is its own root;
- * the outer one does not include it), then "Not in this snapshot" — a flat list of files that
+ * the outer one does not include it), the in-repo ones first and then the external KBs (keys
+ * `ext:<absolute root>/…`, labelled by the absolute root), then "Not in this snapshot" — a flat list of files that
  * were read but are not in the snapshot. Inside a folder: the search row, sub-folders ascending,
  * files ascending. A folder's "X of Y files opened" and tokens are sums over its in-snapshot
  * files (tokens also add the folder-level searches on it and below); its unit count is the
@@ -14,6 +15,10 @@ import type {
   OkfUsageFolder,
   OkfUsageFolderSearch,
 } from '../../../../../models/repositories';
+import {
+  isOkfExternalPath,
+  OKF_EXTERNAL_PATH_PREFIX,
+} from './okf-external-path';
 import { OKF_ROOT_BUNDLE_LABEL } from './okf-view-text';
 
 export type OkfExplorerFilter = 'all' | 'opened' | 'never';
@@ -26,13 +31,23 @@ export type OkfExplorerRowKind =
   | 'missing-root';
 
 export interface OkfExplorerFolderNode {
-  /** Bundle root as the server sends it (no trailing slash). */
+  /**
+   * Bundle root in key form (no trailing slash): as the server sends it for an in-repo bundle,
+   * `ext:<absolute root>` for an external one — the same namespace as its file and folder keys.
+   */
   bundle: string;
+  /** The bundle is an external KB (outside the session repository). */
+  external: boolean;
   /** Folder key ending in `/` (the repo root is `/`). */
   path: string;
   /** Text of the row: the bundle root, or the path below the parent folder. */
   label: string;
   isBundleRoot: boolean;
+  /**
+   * Bundle roots only: the label of the nearest other bundle root this one lies inside (a nested
+   * `index.md` with `okf_version` — usually a data mistake, shown with a warning), else undefined.
+   */
+  nestedIn?: string;
   units: number;
   search: OkfUsageFolderSearch | null;
   folders: OkfExplorerFolderNode[];
@@ -71,8 +86,14 @@ export interface OkfExplorerRow {
   opened: boolean;
   expandable: boolean;
   expanded: boolean;
-  /** Bundle root of a `bundle` row (for the "not in git" chip). */
+  /** Bundle root of a `bundle` row as the server names it (for the "not in git" chip). */
   bundle?: string;
+  /** A `bundle` row of an external KB (its label is the absolute root). */
+  external?: boolean;
+  /** A `bundle` row nested inside another bundle: that bundle's label (warning on the row). */
+  nestedIn?: string;
+  /** A "Not in this snapshot" file of an external KB: its absolute bundle root (chip + path). */
+  externalRoot?: string;
   /** Folder rows: in-snapshot files below. */
   filesTotal?: number;
   filesOpened?: number;
@@ -113,6 +134,23 @@ function nodeKey(bundle: string, path: string): string {
   return `${bundle}\n${path}`;
 }
 
+/**
+ * The bundle of a file / folder in key form: an external KB's keys are `ext:<root>/…` while the
+ * server names its bundle by the bare absolute root, so the prefix is put back here.
+ */
+function keyBundle(bundle: string, path: string): string {
+  return isOkfExternalPath(path)
+    ? `${OKF_EXTERNAL_PATH_PREFIX}${bundle}`
+    : bundle;
+}
+
+/** `ext:D:/work/kb` → `D:/work/kb`; an in-repo root unchanged. */
+function displayRoot(bundle: string): string {
+  return isOkfExternalPath(bundle)
+    ? bundle.slice(OKF_EXTERNAL_PATH_PREFIX.length)
+    : bundle;
+}
+
 /** Builds the tree: links folders inside their bundle, attaches files and sums the numbers. */
 export function buildOkfExplorerTree(
   files: readonly OkfUsageFile[],
@@ -125,6 +163,7 @@ export function buildOkfExplorerTree(
     if (node === undefined) {
       node = {
         bundle,
+        external: isOkfExternalPath(bundle),
         path,
         label: path,
         isBundleRoot: path === rootFolderKey(bundle),
@@ -143,7 +182,7 @@ export function buildOkfExplorerTree(
   };
 
   for (const f of folders) {
-    const node = ensure(f.bundle, f.path);
+    const node = ensure(keyBundle(f.bundle, f.path), f.path);
     node.units = f.units;
     node.search = f.search;
   }
@@ -167,7 +206,10 @@ export function buildOkfExplorerTree(
       missing.push(file);
       continue;
     }
-    nearest(file.bundle, parentFolder(file.path)).files.push(file);
+    nearest(
+      keyBundle(file.bundle, file.path),
+      parentFolder(file.path),
+    ).files.push(file);
   }
 
   const roots: OkfExplorerFolderNode[] = [];
@@ -182,9 +224,33 @@ export function buildOkfExplorerTree(
   }
   for (const node of nodes.values()) {
     if (!node.isBundleRoot) continue;
-    const root = node.bundle.replace(/\/+$/, '');
-    node.label = root === '' || root === '.' ? OKF_ROOT_BUNDLE_LABEL : root;
+    const root = displayRoot(node.bundle).replace(/\/+$/, '');
+    node.label =
+      !node.external && (root === '' || root === '.')
+        ? OKF_ROOT_BUNDLE_LABEL
+        : root;
     roots.push(node);
+  }
+  // A root inside another root of the same kind (in-repo / external) is a nested bundle.
+  for (const node of roots) {
+    const prefix = rootPrefix(node.bundle);
+    let outer: OkfExplorerFolderNode | undefined;
+    for (const other of roots) {
+      if (other === node || other.external !== node.external) continue;
+      const otherPrefix = rootPrefix(other.bundle);
+      if (
+        otherPrefix.length >= prefix.length ||
+        !prefix.startsWith(otherPrefix)
+      )
+        continue;
+      if (
+        outer === undefined ||
+        otherPrefix.length > rootPrefix(outer.bundle).length
+      ) {
+        outer = other;
+      }
+    }
+    node.nestedIn = outer?.label;
   }
 
   const sum = (node: OkfExplorerFolderNode): void => {
@@ -206,7 +272,11 @@ export function buildOkfExplorerTree(
       node.hasSearch = node.hasSearch || child.hasSearch;
     }
   };
-  roots.sort((a, b) => byCodeUnit(a.path, b.path));
+  // In-repo roots first, then the external ones.
+  roots.sort(
+    (a, b) =>
+      (a.external ? 1 : 0) - (b.external ? 1 : 0) || byCodeUnit(a.path, b.path),
+  );
   let filesOpened = 0;
   let filesTotal = 0;
   for (const root of roots) {
@@ -276,6 +346,7 @@ export function okfExplorerRows(
     file: OkfUsageFile,
     depth: number,
     label: string,
+    externalRoot?: string,
   ): OkfExplorerRow => {
     const opened = file.units > 0;
     return {
@@ -283,6 +354,7 @@ export function okfExplorerRows(
       key: `file:${file.path}`,
       path: file.path,
       label,
+      externalRoot,
       depth,
       opened,
       expandable: false,
@@ -299,13 +371,15 @@ export function okfExplorerRows(
     rows.push({
       kind: node.isBundleRoot ? 'bundle' : 'folder',
       key,
-      path: node.isBundleRoot ? node.bundle : node.path,
+      path: node.isBundleRoot ? displayRoot(node.bundle) : node.path,
       label: node.label,
       depth,
       opened: node.filesOpened > 0,
       expandable: true,
       expanded,
-      bundle: node.isBundleRoot ? node.bundle : undefined,
+      bundle: node.isBundleRoot ? displayRoot(node.bundle) : undefined,
+      external: node.isBundleRoot && node.external ? true : undefined,
+      nestedIn: node.isBundleRoot ? node.nestedIn : undefined,
       filesTotal: node.filesTotal,
       filesOpened: node.filesOpened,
       units: node.units,
@@ -352,7 +426,13 @@ export function okfExplorerRows(
       tokens: tree.missingTokens,
     });
     if (expanded) {
-      for (const file of tree.missing) rows.push(fileRow(file, 1, file.path));
+      for (const file of tree.missing) {
+        // A missing file of an external KB is shown as chip + path in the bundle.
+        const externalRoot = isOkfExternalPath(file.path)
+          ? file.bundle
+          : undefined;
+        rows.push(fileRow(file, 1, file.path, externalRoot));
+      }
     }
   }
   return rows;

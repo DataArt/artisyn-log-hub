@@ -65,6 +65,10 @@
 // install stops an older shared receiver (the frozen 4.0.0) and verifies the installed one, and
 // leaves a same-version receiver running.
 //
+// Hook 5.0.0 (2026-12-11 okf-external-kb-bundles, bundled build): step 13's upgrade runs over
+// 4.x source modules planted in the plugin's scripts/ (one in a sub-folder); the upgrade deletes
+// every file the new archive does not ship and keeps the bundles and wasm/.
+//
 // Replaces:
 //   - artisyn-hooks-installer/src/__tests__/install.test.ts — `happy path`, `guardrail defaults`,
 //     `settings.json merge`, early `exits 1` (4), `CLI flags` summary messages (8),
@@ -959,7 +963,7 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
     });
 
     const perProject = makeFakeGitRepo(dirs, { remote: 'git@git.arrakis.test:scn/inst01/per-project.git' });
-    await test.step('13, AC-A9. upgrade of a per-project-receiver install (otel-port.json, its own port in log-hub.local.json and in the local mirror, its receiver running): otel-port.json is deleted, otelReceiverPort and every endpoint move to the shared port, and the old receiver is left running to its idle-exit', async () => {
+    await test.step('13, AC-A9. upgrade of a per-project-receiver install (otel-port.json, its own port in log-hub.local.json and in the local mirror, its receiver running): otel-port.json is deleted, otelReceiverPort and every endpoint move to the shared port, and the old receiver is left running to its idle-exit; hook 5.0.0: no 4.x source module stays next to the bundles', async () => {
       fs.mkdirSync(path.join(perProject, '.claude'));
       const inst = await runInstaller(cli, perProject, ['install', '--server-url', hub!.url, '--api-key', API_KEY], { home, fakeClaudeDir: fakeClaude.dir });
       expect(inst.code, inst.output).toBe(0);
@@ -979,9 +983,24 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
         fs.writeFileSync(ppLocal, JSON.stringify({ ...readJson(ppLocal), otelReceiverPort: legacyPort }, null, 2));
         const mirror = path.join(perProject, '.claude', 'settings.local.json');
         fs.writeFileSync(mirror, `${JSON.stringify({ env: OTEL_ENV(legacyPort) }, null, 2)}\n`);
+        // Hook 5.0.0 (2026-12-11 okf-external-kb-bundles): a 4.x install shipped ~54 source modules
+        // under scripts/; the bundled hook does not. Modules of such an install (one in a
+        // sub-folder) must not survive an upgrade next to the bundles.
+        const ppScripts = path.join(pluginRoot(perProject), 'scripts');
+        const stale4x = ['okf-state.js', 'hook-guards.js', path.join('legacy-4x', 'old-module.js')];
+        for (const rel of stale4x) {
+          fs.mkdirSync(path.dirname(path.join(ppScripts, rel)), { recursive: true });
+          fs.writeFileSync(path.join(ppScripts, rel), "'use strict'; // a hook 4.3.0 source module\n");
+        }
 
         const up = await runInstaller(cli, perProject, ['upgrade'], { home, fakeClaudeDir: fakeClaude.dir });
         expect(up.code, up.output).toBe(0);
+        for (const rel of stale4x) expect(fs.existsSync(path.join(ppScripts, rel)), `stale 4.x module ${rel}`).toBe(false);
+        expect(fs.existsSync(path.join(ppScripts, 'legacy-4x')), 'its emptied folder too').toBe(false);
+        expect(up.stdout).toContain(`Removed ${stale4x.length} file(s) the new hook no longer ships`);
+        for (const f of ['send-logs-hook.js', 'version.json', path.join('wasm', 'tree-sitter-bash.wasm')]) {
+          expect(fs.existsSync(path.join(ppScripts, f)), `the 5.x plugin keeps ${f}`).toBe(true);
+        }
         expect(fs.existsSync(legacyPortFile), 'no stale per-project port store').toBe(false);
         expect(readJson(ppLocal).otelReceiverPort).toBe(port);
         expect(readJson(mirror).env).toEqual(MIRROR_ENV(port, perProject));

@@ -244,6 +244,12 @@ async function main() {
 }
 
 if (require.main === module) {
+  // `--self-check`: the load check of every bundled entry (hook 5.0.0+). Inline: this script stays
+  // standalone (it runs from `~/.artisyn/otel/bin/`).
+  if (process.argv.includes('--self-check')) {
+    process.stdout.write(JSON.stringify({ selfCheck: 'ok', script: 'otel-ensure-receiver.js', node: process.version }) + '\n');
+    process.exit(0);
+  }
   setTimeout(() => process.exit(0), HARD_EXIT_MS).unref();
   // stdin (the SessionStart payload) is not needed; never let it keep the process alive.
   try { process.stdin.destroy(); } catch { /* ignore */ }

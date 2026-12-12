@@ -6,7 +6,8 @@
  * at all, `noPowerShellParser: true` only the Bash one. A row
  * that also gives `expected.events` / `expected.pointers` / `expected.eventCount` /
  * `expected.pointerCount` / `expected.truncated` / `expected.seq` has those compared too.
- * `input.bundleRoots` is passed as the `bundleRoots` option (pointer resolution, DD-P4).
+ * `input.bundleRoots` is passed as the `bundleRoots` option (pointer resolution, DD-P4), and
+ * `input.externalSnapshots` as the `externalSnapshots` option (external KB roots, FR-9).
  */
 import type { ShellParsers } from '@loghub/bash-view';
 import { loadExamples } from '../../../../scripts/algo-docs/load-examples.cjs';
@@ -19,6 +20,7 @@ import {
   type OkfSeqItem,
   type OkfSnapshotFileInfo,
 } from './okf-access-extractor';
+import type { OkfExternalSnapshotInput } from './okf-external-match';
 import { getServerShellParsers } from './server-shell-parsers';
 
 interface CallInput {
@@ -45,6 +47,8 @@ interface RowInput {
   snapshotFiles?: Record<string, OkfSnapshotFileInfo>;
   /** `bundleRoots` of the extraction: repo-relative bundle root folders (`''` = repo root). */
   bundleRoots?: string[];
+  /** `externalSnapshots` of the extraction: bound external snapshot bodies (FR-9). */
+  externalSnapshots?: OkfExternalSnapshotInput[];
 }
 
 interface RowExpected {
@@ -135,6 +139,9 @@ it.each(rows)('$id', (row) => {
       : {}),
     ...(input.bundleRoots !== undefined
       ? { bundleRoots: input.bundleRoots }
+      : {}),
+    ...(input.externalSnapshots !== undefined
+      ? { externalSnapshots: input.externalSnapshots }
       : {}),
   };
   const entries = toEntries(input);

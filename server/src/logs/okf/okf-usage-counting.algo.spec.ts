@@ -2,7 +2,9 @@
  * Table test for docs/knowledgebase/algorithms/okf-usage-counting.md, server side. A row's `kind`
  * picks the function (see the doc's Examples preamble): `view` → `buildOkfUsageView`,
  * `teamFilter` → `applyOkfTeamFilter` then `buildOkfUsageView` with `teamView`, `reference` →
- * `pickReferenceRoot`. Rows of kind `format` belong to the client test
+ * `pickReferenceRoot`, `externalReference` → `pickExternalReferences`. `input.external` (external KB
+ * bodies, shorthand as for bundles with absolute roots and bundle-relative files) goes through
+ * `toCountingExternal` into the view, and into `applyOkfTeamFilter` for `teamFilter` rows. Rows of kind `format` belong to the client test
  * (`client/src/viewer/lib/okf/okf-format.algo.test.ts`) and are skipped here.
  *
  * Spec shorthands: a file is a path string or `{path, ignored?, meta?}`; a bundle defaults to
@@ -21,9 +23,14 @@ import type {
   OkfSnapshotFile,
   OkfSnapshotFileMeta,
 } from './okf-snapshot';
+import {
+  toCountingExternal,
+  type OkfCountingExternal,
+} from './okf-external-view';
 import { applyOkfTeamFilter } from './okf-team-filter';
 import {
   buildOkfUsageView,
+  pickExternalReferences,
   pickReferenceRoot,
   type OkfCountingNode,
 } from './okf-usage-counting';
@@ -60,6 +67,21 @@ interface RootSpec {
   branch: string | null;
 }
 
+/** An `okf-external-snapshot` body: absolute bundle roots, files relative to each root. */
+interface ExternalSpec {
+  key: string;
+  takenAt: string;
+  omitted?: string;
+  droppedRoots?: number;
+  bundles?: BundleSpec[];
+}
+
+interface ExternalRefRootSpec {
+  id: number;
+  startTime: string;
+  bindings: { key: string }[];
+}
+
 interface CountingRowInput {
   unit?: OkfUsageUnit;
   bundles?: BundleSpec[] | null;
@@ -71,6 +93,8 @@ interface CountingRowInput {
   spend?: number | null;
   refMs?: number;
   roots?: RootSpec[];
+  external?: ExternalSpec[];
+  refRoots?: ExternalRefRootSpec[];
 }
 
 const DUMMY_HASH = '0'.repeat(64);
@@ -102,6 +126,28 @@ function toBundles(
   return specs === null || specs === undefined ? null : specs.map(toBundle);
 }
 
+/** A stored external body (index default `index.md`) → the counting form. */
+function toExternal(spec: ExternalSpec): OkfCountingExternal {
+  const body = {
+    type: 'okf-external-snapshot',
+    schemaVersion: 1,
+    okfExternalSnapshotId: '1'.repeat(64),
+    key: spec.key,
+    takenAt: spec.takenAt,
+    ...(spec.omitted !== undefined ? { omitted: spec.omitted } : {}),
+    ...(spec.droppedRoots !== undefined
+      ? { droppedRoots: spec.droppedRoots }
+      : {}),
+    bundles: (spec.bundles ?? []).map((b) => ({
+      ...toBundle(b),
+      index: b.index ?? 'index.md',
+    })),
+  };
+  const entry = toCountingExternal(body);
+  if (entry === null) throw new Error(`invalid external spec ${spec.key}`);
+  return entry;
+}
+
 function toNode(spec: NodeSpec): OkfCountingNode {
   return {
     unit: spec.unit,
@@ -128,10 +174,12 @@ function view(
   bundles: OkfSnapshotBundle[] | null,
   nodes: OkfCountingNode[],
   teamView = false,
+  external: OkfCountingExternal[] = [],
 ) {
   return buildOkfUsageView({
     unit: input.unit ?? 'sessions',
     bundles,
+    ...(external.length > 0 ? { external } : {}),
     snapshot: input.snapshot ?? null,
     ...(input.bundle !== undefined ? { bundle: input.bundle } : {}),
     nodes,
@@ -206,6 +254,8 @@ it.each(rows)('$id', ({ kind, input, expected, tol }) => {
         input,
         toBundles(input.bundles),
         (input.nodes ?? []).map(toNode),
+        false,
+        (input.external ?? []).map(toExternal),
       );
       expectSubset(result, expected, tolerance, 'view');
       break;
@@ -216,12 +266,17 @@ it.each(rows)('$id', ({ kind, input, expected, tol }) => {
         snapshot: toSnapshotBody(t.snapshot, t.rootId),
         nodes: t.nodes.map((n) => toNode({ ...n, unit: t.rootId })),
       }));
-      const filtered = applyOkfTeamFilter(trees, toBundles(input.bundles));
+      const filtered = applyOkfTeamFilter(
+        trees,
+        toBundles(input.bundles),
+        (input.external ?? []).map(toExternal),
+      );
       const result = view(
         input,
         filtered.bundles,
         filtered.trees.flatMap((t) => t.nodes),
         true,
+        filtered.external,
       );
       expectSubset(result, expected, tolerance, 'view');
       break;
@@ -229,6 +284,13 @@ it.each(rows)('$id', ({ kind, input, expected, tol }) => {
     case 'reference': {
       const picked = pickReferenceRoot(input.roots ?? []);
       expect({ id: picked === null ? null : picked.id }).toEqual(expected);
+      break;
+    }
+    case 'externalReference': {
+      const picked = pickExternalReferences(input.refRoots ?? []);
+      expect(
+        picked.map((p) => ({ rootId: p.root.id, key: p.binding.key })),
+      ).toEqual(expected);
       break;
     }
     default:

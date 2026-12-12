@@ -4,6 +4,7 @@
 import type { ContractFamily } from '../types';
 import { MONTH, ROOTS_AND_TREES } from './f20-analytics';
 import {
+  OKF_EXT_VERSIONS_SQL,
   OKF_FILE_FIELDS,
   OKF_SUMMARY_FIELDS,
   okfFilesSelectSql,
@@ -17,7 +18,9 @@ import {
 /**
  * OKF usage (2026-11-21 OKF tab minimal) on R1 in January: the roots, their trees, the reference
  * snapshot (`okf_snap`: the newest root on `main` / `master` that has a stored snapshot, else the
- * newest of all — only s02 is bound to one) and the KB read rows, the unit being the root.
+ * newest of all — only s02 is bound to one), the external snapshots (`okf_ext`: per external key
+ * the one bound to the listed root with the newest start time, FR-11 — only s02 has one) and the
+ * KB read rows, the unit being the root.
  */
 const OKF_REPO_CTES = `${ROOTS_AND_TREES},
   okf_snap AS (SELECT o.body
@@ -27,15 +30,28 @@ const OKF_REPO_CTES = `${ROOTS_AND_TREES},
                                      AND o.user_id = r.user_id
                 ORDER BY coalesce(r.git_branch IN ('main', 'master'), false) DESC,
                          r.start_time DESC
-                LIMIT 1),${okfReadsCtes('root_id')}`;
+                LIMIT 1),
+  okf_ext AS (SELECT DISTINCT ON (sb.bundle_key) x.body
+                FROM roots r
+                JOIN session_okf_external_bundles sb ON sb.session_id = r.id
+                JOIN okf_external_snapshots x ON x.user_id = sb.user_id
+                                             AND x.id = sb.snapshot_id
+               ORDER BY sb.bundle_key, r.start_time DESC),${okfReadsCtes('root_id')}`;
 
 /**
  * Golden: the folders of the world's one bundle — the bundle root, opened by one session (the
- * s02 tree), and `sub/`, which only holds the never opened `sub/log.md`. No folder-level search.
+ * s02 tree), and `sub/`, which only holds the never opened `sub/log.md` — and of its one
+ * external KB root (2026-12-11), opened by the s02 tree too. No folder-level search.
  */
 const OKF_WORLD_FOLDERS = [
   { bundle: 'docs/kb', path: 'docs/kb/', units: 1, search: null },
   { bundle: 'docs/kb', path: 'docs/kb/sub/', units: 0, search: null },
+  {
+    bundle: '/work/team-kb',
+    path: 'ext:/work/team-kb/',
+    units: 1,
+    search: null,
+  },
 ];
 
 export const f21Reports: ContractFamily = {
@@ -568,6 +584,15 @@ export const f21Reports: ContractFamily = {
             hasMeta: true,
           },
           bundleRoots: ['docs/kb'],
+          // FR-11: the reference of the one external key is s02's binding (the only one).
+          externalBundles: [
+            {
+              key: '/work/team-kb',
+              takenAt: '2026-01-11T09:05:00.000Z',
+              ignored: false,
+            },
+          ],
+          externalBundlesDropped: 0,
           currentFormat: '0.3',
           folders: OKF_WORLD_FOLDERS,
           notInSnapshotUnits: 0,
@@ -593,7 +618,7 @@ export const f21Reports: ContractFamily = {
       actor: 'owner',
       params: { repoId: '@R1.id' },
       query: MONTH,
-      expect: { status: 200, minRows: 4 },
+      expect: { status: 200, minRows: 6 },
       read: {
         sql: `${OKF_REPO_CTES}
               ${okfFilesSelectSql()}`,
@@ -620,11 +645,12 @@ export const f21Reports: ContractFamily = {
       query: MONTH,
       expect: {
         status: 200,
-        minRows: 1,
+        minRows: 2,
         bodyMatches: {
+          // The external root adds an article (guide.md, no problem) and an index file.
           format: {
-            articles: 2,
-            indexFiles: 2,
+            articles: 3,
+            indexFiles: 3,
             withProblems: 2,
             groups: [
               {
@@ -646,14 +672,18 @@ export const f21Reports: ContractFamily = {
       },
       read: {
         sql: `${OKF_REPO_CTES}
-              SELECT b->>'root' AS root,
-                     (SELECT count(*) FROM jsonb_array_elements(b->'files') f
-                       WHERE ${okfListedFileSql()}) AS files,
-                     b->>'okfVersion' AS okf_version,
-                     true AS older,
-                     (b->>'ignored')::boolean AS ignored
-                FROM okf_snap s, jsonb_array_elements(s.body->'bundles') b
-               ORDER BY root`,
+              SELECT * FROM (
+                SELECT b->>'root' AS root,
+                       (SELECT count(*) FROM jsonb_array_elements(b->'files') f
+                         WHERE ${okfListedFileSql()}) AS files,
+                       b->>'okfVersion' AS okf_version,
+                       true AS older,
+                       (b->>'ignored')::boolean AS ignored,
+                       NULL::boolean AS external
+                  FROM okf_snap s, jsonb_array_elements(s.body->'bundles') b
+                UNION ALL
+                ${OKF_EXT_VERSIONS_SQL}) v
+               ORDER BY v.external NULLS FIRST, v.root COLLATE "C"`,
         args: ['@R1.id'],
         shape: 'array',
         path: 'versions',
@@ -663,6 +693,8 @@ export const f21Reports: ContractFamily = {
           okfVersion: 'okf_version',
           older: 'older',
           ignored: 'ignored',
+          // In-repo rows carry no `external` key; external rows `external: true`.
+          external: { col: 'external', undefinedIsNull: true },
         },
         strict: true,
       },

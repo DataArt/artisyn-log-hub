@@ -19,8 +19,11 @@ import { OkfTip } from './OkfTip';
 import {
   OKF_SUMMARY_LEAD,
   OKF_TIP_COST,
+  OKF_TIP_EXTERNAL_DROPPED,
   OKF_TIP_SNAPSHOT,
   okfCostCoverageText,
+  okfExternalCountText,
+  okfExternalDroppedText,
 } from './okf-view-text';
 
 function Dot() {
@@ -31,10 +34,16 @@ export function OkfSummaryLine({
   unit,
   summary,
   snapshot,
+  externalCount,
+  externalDropped,
 }: {
   unit: OkfUsageUnit;
   summary: OkfUsageSummary;
   snapshot: OkfUsageSnapshot;
+  /** Visible external KBs of the view (`externalBundles.length`). */
+  externalCount: number;
+  /** External KBs the hook only counted (past its stub cap); 0 in team views. */
+  externalDropped: number;
 }) {
   const { lead, noun } = OKF_SUMMARY_LEAD[unit];
   const share = formatKbShare(summary.cost, summary.spend);
@@ -83,6 +92,28 @@ export function OkfSummaryLine({
           </p>
         </OkfTip>
       </span>
+      {externalCount > 0 || externalDropped > 0 ? <Dot /> : null}
+      {externalCount > 0 ? (
+        <span
+          data-testid="okf-summary-external"
+          className="rounded border border-indigo-300 bg-indigo-50 px-1.5 py-px text-xs text-indigo-800 dark:border-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200"
+        >
+          {okfExternalCountText(externalCount)}
+        </span>
+      ) : null}
+      {externalDropped > 0 ? (
+        <span className="inline-flex items-baseline gap-1 text-xs text-amber-700 dark:text-amber-400">
+          <span data-testid="okf-summary-external-dropped">
+            {okfExternalDroppedText(externalDropped)}
+          </span>
+          <OkfTip
+            testId="okf-tip-external-dropped"
+            label="About external KBs not tracked"
+          >
+            {OKF_TIP_EXTERNAL_DROPPED}
+          </OkfTip>
+        </span>
+      ) : null}
       <span className="ml-auto inline-flex items-baseline gap-1 pl-4 text-xs text-muted-foreground">
         <span data-testid="okf-summary-snapshot">
           {snapshotOrigin ? `snapshot from ${snapshotOrigin}` : 'snapshot'}

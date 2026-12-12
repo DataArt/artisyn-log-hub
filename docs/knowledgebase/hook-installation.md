@@ -411,6 +411,12 @@ Two fixed limits on the upload side are not config keys:
   `okf-snapshot: detection took N ms …` when over 300 ms; `okf-snapshot: N KB files exceed the
   20000 cap — no snapshot sent`; `okf: snapshot skipped (…)` on any failure (the upload still goes
   out).
+- **`okf.external`** (hook `5.0.0`+, boolean, default `true`; anything but a boolean is the
+  default): detection of OKF knowledge bases **outside** the repository from the session's
+  transcripts and their `okf-external-snapshot` lines (`okf-external.js`); `false` skips it
+  entirely. `hook.log` lines start with `okf-external:` (roots tracked / dropped, `not sent — …`,
+  `detection took N ms` over 300 ms). Rules: `algorithms/okf-snapshot.md` "External KB roots";
+  server side: `okf-usage.md` "External knowledge bases".
 - An older hook ignores the key; this hook ignores unknown sub-keys.
 
 ### CLI Tool Wrapper (hook `2.27.0`+)

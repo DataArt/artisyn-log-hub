@@ -35,6 +35,7 @@ import {
   loadHarnessSnapshot,
   storeHarnessSnapshot,
 } from './harness-snapshot';
+import { storeAndBindOkfExternalSnapshots } from './okf/okf-external-snapshot';
 import { storeAndBindOkfSnapshot } from './okf/okf-snapshot';
 import {
   lockSessionTreeForIngest,
@@ -1057,6 +1058,16 @@ export class LogsService {
           sessionRowId,
           lines,
         );
+        // Step 5d3 — external OKF snapshots (2026-12-11 okf-external-kb-bundles, FR-8): every
+        // valid `okf-external-snapshot` line is stored and bound to the ROOT session per bundle
+        // key (grow-only, latest wins; an invalid line is skipped and logged). Only a newly bound
+        // key changes the tree's OKF rows, so only that triggers the 5f rebuild.
+        const okfExternalKeyBound = await storeAndBindOkfExternalSnapshots(
+          tx,
+          userId,
+          sessionRowId,
+          lines,
+        );
 
         // Step 5e — change surface. Two independent pieces, both artisyn-only:
         //
@@ -1102,7 +1113,8 @@ export class LogsService {
           logResult.isNewInsert ||
           linksInserted > 0 ||
           rootsChanged ||
-          okfBound
+          okfBound ||
+          okfExternalKeyBound
         ) {
           await rewriteSessionTreeFileStats(tx, sessionRowId, userId);
         }
@@ -1483,6 +1495,14 @@ export class LogsService {
     // OKF snapshot: same store-then-bind as upsert() Step 5d2, scoped to the archive's
     // resolved author. An old zip without OKF lines leaves the session unbound.
     await storeAndBindOkfSnapshot(tx, log.resolvedUserId, sessionRowId, lines);
+    // External OKF snapshots: same store-then-bind as upsert() Step 5d3. An old zip carries no
+    // `okf-external-snapshot` line and imports with no external rows.
+    await storeAndBindOkfExternalSnapshots(
+      tx,
+      log.resolvedUserId,
+      sessionRowId,
+      lines,
+    );
 
     await tx
       .insert(repositories)

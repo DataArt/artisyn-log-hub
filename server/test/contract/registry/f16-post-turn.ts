@@ -388,8 +388,11 @@ export const f16PostTurn: ContractFamily = {
     },
     {
       // OKF facts (FR-20, DD-34): the caller's own session tree, rebuilt from the stored claude
-      // bodies — the root (main agent) first, then its sub-agent. The world's bodies carry no
-      // tool calls, so every read/change list is empty; the prompts are the root's own.
+      // bodies — the root (main agent) first, then its sub-agent. The only tool call of the
+      // world's bodies is s02's Read of the external KB file /work/team-kb/guide.md (2026-12-11
+      // okf-external-kb-bundles): bound as an external snapshot, it is a KB read keyed
+      // `ext:/work/team-kb/guide.md` — in the tree's reads and as s02's one `kb_read` (call 1,
+      // no pointer in its result); no change, no run. The prompts are the root's own.
       id: 'F16-okf-facts',
       route: 'GET /api/v2/okf-usage/facts',
       actor: 'ownerKey',
@@ -401,7 +404,11 @@ export const f16PostTurn: ContractFamily = {
           sessionId: '@s02.sessionId',
           startedAt: '2026-01-11T09:00:00.000Z',
           prompts: ['Refactor the harvester scheduler'],
-          tree: { changes: [], reads: [], runs: [] },
+          tree: {
+            changes: [],
+            reads: ['ext:/work/team-kb/guide.md'],
+            runs: [],
+          },
         },
       },
       read: {
@@ -410,17 +417,74 @@ export const f16PostTurn: ContractFamily = {
                 UNION ALL
                 SELECT c.id, c.session_id, c.parent_session_id
                   FROM sessions c JOIN tree t ON c.parent_session_id = t.session_id)
-              SELECT session_id, parent_session_id, '[]'::jsonb AS access_seq FROM tree
-               ORDER BY (parent_session_id IS NOT NULL), id`,
+              SELECT t.session_id, t.parent_session_id,
+                     (SELECT coalesce(jsonb_agg(jsonb_build_object(
+                               'ord', 1, 'op', 'kb_read', 'path', a.path_key,
+                               'newPointers', '[]'::jsonb)), '[]'::jsonb)
+                        FROM session_okf_access a
+                       WHERE a.session_id = t.id AND a.path_key LIKE 'ext:%') AS access_seq
+                FROM tree t
+               ORDER BY (t.parent_session_id IS NOT NULL), t.id`,
         args: ['@s02.id'],
         shape: 'array',
         path: 'agents',
         // `accessSeq` (2026-11-03 value signals, server-only) is rebuilt from the stored bodies
-        // like every other list here, so with no tool calls it is empty for every agent.
+        // like every other list here: s02's one external KB read (its access row), nothing for
+        // s03, whose body has no tool call.
         fields: {
           id: 'session_id',
           parentId: 'parent_session_id',
           accessSeq: { col: 'access_seq', as: 'json' },
+        },
+      },
+    },
+    {
+      // External KB (2026-12-11 okf-external-kb-bundles): per agent the KB reads rebuilt from
+      // the body equal s02's stored `ext:` access row — bytes and calls of the Read, no own-edit
+      // bytes, `size` from the bound external snapshot's listing of that file; `kbSeq` names it;
+      // an external KB read is no "other read". s03 has none.
+      id: 'F16-okf-facts-external-kb',
+      route: 'GET /api/v2/okf-usage/facts',
+      actor: 'ownerKey',
+      query: { sessionId: '@s02.sessionId' },
+      expect: { status: 200, minRows: 2 },
+      read: {
+        sql: `WITH RECURSIVE tree AS (
+                SELECT id, session_id, parent_session_id FROM sessions WHERE id = $1
+                UNION ALL
+                SELECT c.id, c.session_id, c.parent_session_id
+                  FROM sessions c JOIN tree t ON c.parent_session_id = t.session_id),
+              ext_files AS (
+                SELECT sb.session_id, 'ext:' || (b->>'root') || '/' || (f->>'path') AS path,
+                       (f->>'size')::int AS size
+                  FROM session_okf_external_bundles sb
+                  JOIN okf_external_snapshots x ON x.user_id = sb.user_id
+                                               AND x.id = sb.snapshot_id,
+                       jsonb_array_elements(x.body->'bundles') b,
+                       jsonb_array_elements(b->'files') f)
+              SELECT t.session_id,
+                     (SELECT coalesce(jsonb_agg(jsonb_build_object(
+                               'path', a.path_key, 'bytes', a.bytes, 'calls', a.calls,
+                               'ownEditBytes', 0,
+                               'size', (SELECT e.size FROM ext_files e
+                                         WHERE e.session_id = $1 AND e.path = a.path_key))
+                               ORDER BY a.bytes DESC, a.path_key), '[]'::jsonb)
+                        FROM session_okf_access a
+                       WHERE a.session_id = t.id AND a.path_key LIKE 'ext:%') AS kb_reads,
+                     (SELECT coalesce(jsonb_agg(a.path_key ORDER BY a.seq), '[]'::jsonb)
+                        FROM session_okf_access a
+                       WHERE a.session_id = t.id AND a.path_key LIKE 'ext:%') AS kb_seq,
+                     '[]'::jsonb AS other_reads_top
+                FROM tree t
+               ORDER BY (t.parent_session_id IS NOT NULL), t.id`,
+        args: ['@s02.id'],
+        shape: 'array',
+        path: 'agents',
+        fields: {
+          id: 'session_id',
+          kbReads: { col: 'kb_reads', as: 'json' },
+          kbSeq: { col: 'kb_seq', as: 'json' },
+          otherReadsTop: { col: 'other_reads_top', as: 'json' },
         },
       },
     },

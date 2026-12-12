@@ -8,8 +8,9 @@
   "scripts": {
     "prepare": "node scripts/install-git-hooks.js",
     "build:clean": "node scripts/clean-dist.js",
-    "install:hooks-installer": "cd artisyn-hooks-installer && npm install",
+    "install:hooks-installer": "cd artisyn-hooks-installer && npm install && cd ../hook && npm install",
     "build:hooks-installer": "node scripts/build-hooks-installer.js",
+    "refresh:dogfooded-hook": "node scripts/refresh-dogfooded-hook.js",
     "build:help": "node scripts/user-docs/generate-help.js",
     "build:site": "node scripts/site/build-site.mjs",
     "record:demo": "node scripts/site/record-demo.mjs",

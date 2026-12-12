@@ -1130,6 +1130,16 @@
         "a306ae2fc4f981a1ae75418def0a2f228a5befbe9cf4e5684423435bb294feab",
         "fe28f674f3ebda414840b1512eb2b5e65a921226c67a2320b5dbcdd396a25233"
       ]
+    },
+    {
+      "idx": 112,
+      "tag": "0112_okf_external_snapshots",
+      "when": 1797153600000,
+      "sha256": "af33ff8f52f18773835c744822b3dbea15465821945132b1e080c8128e08c4af",
+      "acceptedHashes": [
+        "370e9da413d69f88168871002bdd1ed799e0381215a9d5bd671373a2ae3647f8",
+        "af33ff8f52f18773835c744822b3dbea15465821945132b1e080c8128e08c4af"
+      ]
     }
   ]
 }

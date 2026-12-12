@@ -93,6 +93,34 @@ export function readTarEntry(buffer: Buffer, entryName: string): Buffer | null {
   return null;
 }
 
+/** Names of every regular-file entry of a decompressed tar buffer, in archive order. */
+export function listTarEntryNames(buffer: Buffer): string[] {
+  const names: string[] = [];
+  let offset = 0;
+
+  while (offset + 512 <= buffer.length) {
+    const header = buffer.slice(offset, offset + 512);
+    offset += 512;
+
+    if (isZeroBlock(header)) {
+      break;
+    }
+
+    const name = readString(header, 0, 100);
+    if (!name) {
+      break;
+    }
+
+    const size = parseInt(readString(header, 124, 12), 8) || 0;
+    const typeflag = String.fromCharCode(header[156]);
+    offset += Math.ceil(size / 512) * 512;
+
+    if (typeflag === '0' || typeflag === '\0') names.push(name);
+  }
+
+  return names;
+}
+
 /**
  * Map tar entry name to destination path inside destDir.
  *

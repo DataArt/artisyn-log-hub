@@ -6,9 +6,21 @@
  */
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
-import type { OkfUsageVersionRow } from '../../../../../models/repositories';
-import { OkfTip } from './OkfTip';
+import { localDayKey } from '@/lib/format';
+import type {
+  OkfUsageExternalBundle,
+  OkfUsageUnit,
+  OkfUsageVersionRow,
+} from '../../../../../models/repositories';
 import {
+  OkfExternalChip,
+  OkfExternalLeftOut,
+  OkfExternalNotInGitChip,
+} from './OkfExternalLabel';
+import { OkfTip } from './OkfTip';
+import { okfExternalOwner } from './okf-external-path';
+import {
+  OKF_EXTERNAL_VERSIONS_NOTE,
   OKF_NOT_IN_GIT_LABEL,
   OKF_OLD_HOOK_TEXT,
   OKF_ROOT_BUNDLE_LABEL,
@@ -39,15 +51,98 @@ export function OkfNotInGitChip({ testId }: { testId: string }) {
   );
 }
 
+function VersionRow({
+  v,
+  currentFormat,
+  owner,
+  unit,
+}: {
+  v: OkfUsageVersionRow;
+  currentFormat: string;
+  /** The external bundle the row belongs to; null for an in-repo row. */
+  owner: OkfUsageExternalBundle | null;
+  unit: OkfUsageUnit;
+}) {
+  const external = v.external === true;
+  const omitted = external && owner?.key === v.root ? owner.omitted : undefined;
+  return (
+    <li
+      data-testid="okf-version-row"
+      data-root={v.root}
+      data-external={external ? 'true' : undefined}
+      className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs"
+    >
+      <span className="flex min-w-0 items-baseline gap-1.5">
+        {external ? (
+          <OkfExternalChip root={v.root} />
+        ) : (
+          <span className="truncate font-mono" title={v.root}>
+            {v.root === '' || v.root === '.' ? OKF_ROOT_BUNDLE_LABEL : v.root}
+          </span>
+        )}
+        {v.ignored ? (
+          external ? (
+            <OkfExternalNotInGitChip />
+          ) : (
+            <OkfNotInGitChip testId="okf-version-ignored" />
+          )
+        ) : null}
+      </span>
+      {omitted !== undefined ? (
+        <OkfExternalLeftOut reason={omitted} />
+      ) : (
+        <>
+          <span className="tabular-nums text-muted-foreground">
+            {okfFilesText(v.files)}
+          </span>
+          <span
+            className={
+              v.okfVersion === null
+                ? 'text-muted-foreground'
+                : 'font-mono tabular-nums'
+            }
+          >
+            {v.okfVersion ?? 'not declared'}
+          </span>
+          {v.older ? (
+            <span
+              data-testid="okf-version-older"
+              className="text-amber-700 dark:text-amber-400"
+            >
+              older than the current format {currentFormat}
+            </span>
+          ) : null}
+          {external && unit === 'sessions' && owner !== null ? (
+            <span
+              data-testid="okf-version-external-taken"
+              className="text-muted-foreground"
+            >
+              snapshot {localDayKey(owner.takenAt)}
+            </span>
+          ) : null}
+        </>
+      )}
+    </li>
+  );
+}
+
 export function OkfVersionsBlock({
   versions,
   currentFormat,
+  externalBundles,
+  unit,
 }: {
   versions: OkfUsageVersionRow[];
   currentFormat: string;
+  externalBundles: OkfUsageExternalBundle[];
+  unit: OkfUsageUnit;
 }) {
   const olderCount = versions.filter((v) => v.older).length;
-  const [open, setOpen] = useState(olderCount > 0);
+  const leftOutCount = externalBundles.filter(
+    (b) => b.omitted !== undefined,
+  ).length;
+  const hasExternal = versions.some((v) => v.external === true);
+  const [open, setOpen] = useState(olderCount > 0 || leftOutCount > 0);
   const Chevron = open ? ChevronDown : ChevronRight;
 
   return (
@@ -68,12 +163,17 @@ export function OkfVersionsBlock({
           <span className="font-semibold text-foreground">Versions</span>
           <span
             className={
-              olderCount > 0
+              olderCount > 0 || leftOutCount > 0
                 ? 'text-amber-700 dark:text-amber-400'
                 : 'text-muted-foreground'
             }
           >
-            {okfVersionsSummaryText(versions.length, olderCount, currentFormat)}
+            {okfVersionsSummaryText(
+              versions.length,
+              olderCount,
+              currentFormat,
+              leftOutCount,
+            )}
           </span>
         </button>
         {open ? (
@@ -86,47 +186,31 @@ export function OkfVersionsBlock({
         ) : null}
       </div>
       {open ? (
-        <ul className="mt-1.5 space-y-0.5">
-          {versions.map((v) => (
-            <li
-              key={v.root}
-              data-testid="okf-version-row"
-              data-root={v.root}
-              className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs"
-            >
-              <span className="flex min-w-0 items-baseline gap-1.5">
-                <span className="truncate font-mono" title={v.root}>
-                  {v.root === '' || v.root === '.'
-                    ? OKF_ROOT_BUNDLE_LABEL
-                    : v.root}
-                </span>
-                {v.ignored ? (
-                  <OkfNotInGitChip testId="okf-version-ignored" />
-                ) : null}
-              </span>
-              <span className="tabular-nums text-muted-foreground">
-                {okfFilesText(v.files)}
-              </span>
-              <span
-                className={
-                  v.okfVersion === null
-                    ? 'text-muted-foreground'
-                    : 'font-mono tabular-nums'
+        <>
+          <ul className="mt-1.5 space-y-0.5">
+            {versions.map((v) => (
+              <VersionRow
+                key={`${v.external === true ? 'ext' : 'repo'}:${v.root}`}
+                v={v}
+                currentFormat={currentFormat}
+                owner={
+                  v.external === true
+                    ? okfExternalOwner(v.root, externalBundles)
+                    : null
                 }
-              >
-                {v.okfVersion ?? 'not declared'}
-              </span>
-              {v.older ? (
-                <span
-                  data-testid="okf-version-older"
-                  className="text-amber-700 dark:text-amber-400"
-                >
-                  older than the current format {currentFormat}
-                </span>
-              ) : null}
-            </li>
-          ))}
-        </ul>
+                unit={unit}
+              />
+            ))}
+          </ul>
+          {hasExternal ? (
+            <p
+              data-testid="okf-versions-external-note"
+              className="mt-1.5 text-[11px] text-muted-foreground"
+            >
+              {OKF_EXTERNAL_VERSIONS_NOTE[unit]}
+            </p>
+          ) : null}
+        </>
       ) : null}
     </section>
   );

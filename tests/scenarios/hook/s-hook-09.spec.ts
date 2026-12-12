@@ -642,6 +642,69 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
       expect(await uploadsMeasured(db, sid), 'the SessionEnd-recorded transcript is not re-sent').toBe(before + 1);
     });
 
+    await test.step('5e. external KB (hook 5.0.0): the agent reads a KB in a sibling folder — the bundled plugin sends one okf-external-snapshot line for it, the server binds the session; a second, unchanged Stop sends none', async () => {
+      // A sibling git repository holding an OKF knowledge base, outside the session repository.
+      const kb = dirs.make('team-kb');
+      execFileSync('git', ['init', '-q'], { cwd: kb, stdio: 'ignore' });
+      fs.writeFileSync(path.join(kb, 'index.md'), '---\nokf_version: "0.3"\ntitle: Team KB\n---\n# Team KB\n');
+      fs.writeFileSync(path.join(kb, 'guide.md'), '---\ntype: Article\n---\n# Guide\n');
+      const old = new Date(Date.now() - 60 * 60_000);
+      for (const f of ['index.md', 'guide.md']) fs.utimesSync(path.join(kb, f), old, old);
+      const kbKey = normalizePath(kb).replace(/^([a-z]):/, (_m: string, d: string) => `${d.toUpperCase()}:`);
+      const guide = path.join(kb, 'guide.md');
+      const at = new Date().toISOString();
+      fs.appendFileSync(
+        transcript,
+        ndjson([
+          {
+            type: 'assistant', uuid: 'a-kb', sessionId: sid, timestamp: at, cwd: repo,
+            message: { id: `msg-${run}-kb`, role: 'assistant', model: 'claude-sonnet-4-6', usage: { input_tokens: 10, output_tokens: 5 },
+              content: [{ type: 'tool_use', id: 'toolu_kb', name: 'Read', input: { file_path: guide } }] },
+          },
+          {
+            type: 'user', uuid: 'u-kb', parentUuid: 'a-kb', sessionId: sid, timestamp: at, cwd: repo,
+            message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_kb', content: '# Guide' }] },
+          },
+        ]),
+      );
+      await fire({ hook_event_name: 'Stop', transcript_path: transcript });
+      await waitForQueueIdle(db, owner.id, { timeoutMs: 10_000 });
+      const sent = (l: string) => l.includes(`okf-external: session ${sid.slice(0, 8)}: 1 line(s) sent`);
+      await expect.poll(() => readHookLog(repo, 'send-logs-hook.js').filter(sent).length, { message: 'the external line went out once' }).toBe(1);
+      const artisyn = (await storedBody(db, sid, 'artisyn')) ?? [];
+      const lines = artisyn.filter((e) => isRecord(e) && e.type === 'okf-external-snapshot') as Array<{
+        key: string;
+        okfExternalSnapshotId: string;
+        bundles: Array<{ root: string; files: Array<{ path: string; ignored: boolean }> }>;
+      }>;
+      expect(lines.map((l) => l.key), 'one line, keyed by the KB folder').toEqual([kbKey]);
+      expect(lines[0].bundles[0].files.map((f) => [f.path, f.ignored])).toEqual([
+        ['guide.md', false],
+        ['index.md', false],
+      ]);
+      const bound = await db.query<{ bundle_key: string; snapshot_id: string }>(
+        `SELECT b.bundle_key, b.snapshot_id FROM session_okf_external_bundles b JOIN sessions s ON s.id = b.session_id
+          WHERE s.session_id = $1`,
+        [sid],
+      );
+      expect(bound.rows).toEqual([{ bundle_key: kbKey, snapshot_id: lines[0].okfExternalSnapshotId }]);
+      const usage = (await (await owner.api.get(`/api/v1/repositories/${repoId}/sessions/${sid}/okf-usage`)).json()) as {
+        externalBundles: Array<{ key: string }>;
+        files: Array<{ path: string; reads: number }>;
+      };
+      expect(usage.externalBundles.map((e) => e.key)).toEqual([kbKey]);
+      expect(usage.files.find((f) => f.path === `ext:${kbKey}/guide.md`)?.reads, 'the read counts').toBe(1);
+
+      // Unchanged KB: the next Stop carries no external line, the binding stays.
+      await fire({ hook_event_name: 'Stop', transcript_path: transcript });
+      await waitForQueueIdle(db, owner.id, { timeoutMs: 10_000 });
+      const log = readHookLog(repo, 'send-logs-hook.js');
+      expect(log.filter(sent), 'no second send').toHaveLength(1);
+      expect(log.some((l) => l.includes(`okf-external: session ${sid.slice(0, 8)}: 1 root(s), 0 line(s) to send, 1 unchanged`))).toBe(true);
+      const rows = await db.query<{ n: string }>('SELECT count(*) AS n FROM okf_external_snapshots WHERE user_id = $1', [owner.id]);
+      expect(Number(rows.rows[0].n)).toBe(1);
+    });
+
     await test.step('6. Installed Hooks page: version = plugin version.json, up to date, no issue badge', async () => {
       const state = await hookState(owner, repoId);
       expect(state.hookVersion).toBe(pluginVersion);
@@ -1112,7 +1175,8 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
     await test.step('no visible window: no .vbs in the plugin, windowsHide in its launcher, no hidden-launch files in TEMP', async () => {
       const files = fs.readdirSync(path.join(plugin, 'scripts'));
       expect(files.filter((n) => n.toLowerCase().endsWith('.vbs'))).toEqual([]);
-      expect(fs.readFileSync(path.join(plugin, 'scripts', 'spawn-hidden.js'), 'utf8')).toMatch(/windowsHide:\s*true/);
+      // Hook 5.0.0+: spawn-hidden.js ships inside the bundles of the entries that spawn (not as a file).
+      expect(fs.readFileSync(path.join(plugin, 'scripts', 'lifecycle-hook.js'), 'utf8')).toMatch(/windowsHide:\s*true/);
       if (process.platform === 'win32') {
         expect(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('artisyn-hidden-launch-'))).toEqual([]);
       }

@@ -110,13 +110,28 @@ function gitWithInput(args, cwd, input, timeoutMs = GIT_EFFECTIVE_TIMEOUT_MS) {
 // directory). Returns null if there is no override and `cwd` is not inside a git repo at all.
 // Every root lookup in the hook goes through here, so getGitRoot, getGitContext().root and
 // getWorkDirPath always agree.
+//
+// Memoised per process and cwd for COMMON_DIR_MEMO_TTL_MS (hook 5.1.0+): one hook event used to
+// spawn the same `git rev-parse --git-common-dir` six times (hook log, telemetry dir, work dir,
+// installed root…), ~25 ms each on Windows — about 150 ms of every per-tool-call hook
+// (docs/pocs/2026-12-12-2031-hook-compile-cache/). The TTL only matters to a longer-lived process
+// (an upload job), which then still notices a repo that appears or moves.
+const COMMON_DIR_MEMO_TTL_MS = 10000;
+/** @type {Map<string, { at: number, root: string }>} */
+const commonDirMemo = new Map();
+
 function resolveRootFromCommonDir(cwd) {
   const override = projectRootOverride(cwd);
   if (override) return override;
+  const key = path.resolve(cwd);
+  const now = Date.now();
+  const hit = commonDirMemo.get(key);
+  if (hit && now - hit.at >= 0 && now - hit.at < COMMON_DIR_MEMO_TTL_MS) return hit.root;
   const rawCommonDir = git(['rev-parse', '--git-common-dir'], cwd);
-  if (!rawCommonDir) return null;
-  const absoluteCommonDir = path.resolve(cwd, rawCommonDir);
-  return path.normalize(path.dirname(absoluteCommonDir));
+  if (!rawCommonDir) return null; // not memoised: a failed or timed-out lookup is retried
+  const root = path.normalize(path.dirname(path.resolve(cwd, rawCommonDir)));
+  commonDirMemo.set(key, { at: now, root });
+  return root;
 }
 
 // Resolves the project root for the given directory — for linked worktrees this is

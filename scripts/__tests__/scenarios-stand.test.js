@@ -247,13 +247,16 @@ describe('input hash', () => {
     assert.ok(!files.some((f) => f.startsWith('tests/') || f.startsWith('dist/')));
   });
 
-  test('stand is up to date only with the same hash and an index.js', () => {
+  test('stand is up to date only with the same hash, an index.js and its hook build copy', () => {
     const dir = tmpDir();
     try {
       assert.equal(build.isStandUpToDate('h', dir), false);
       fs.writeFileSync(path.join(dir, build.HASH_FILE_NAME), 'h\n');
       assert.equal(build.isStandUpToDate('h', dir), false, 'no index.js yet');
       fs.writeFileSync(path.join(dir, 'index.js'), '');
+      assert.equal(build.isStandUpToDate('h', dir), false, 'no hook-build copy yet (hook 5.0.0+)');
+      fs.mkdirSync(path.join(dir, build.STAND_HOOK_BUILD_DIR_NAME));
+      fs.writeFileSync(path.join(dir, build.STAND_HOOK_BUILD_DIR_NAME, 'send-logs-hook.js'), '');
       assert.equal(build.isStandUpToDate('h', dir), true);
       assert.equal(build.isStandUpToDate('other', dir), false);
     } finally {

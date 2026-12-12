@@ -48,6 +48,8 @@ scheduled jobs.
 | `yauzl` | 3.4.0 | MIT | Reads the zip archives on session import. |
 | `multer` | 2.4.0 | MIT | Receives the uploaded zip file on repository import. |
 | `@secretlint/core`, `@secretlint/secretlint-rule-preset-recommend` | 14.1.0, 13.1.0 | MIT | Finds secrets (keys, tokens, private keys) in stored session transcripts for the secret audit; runs in-process, no network calls. |
+| `web-tree-sitter` | 0.27.1 | MIT | Parser runtime (JavaScript + WebAssembly) that reads the shell commands in transcripts — which files a Bash or PowerShell command read or changed. |
+| `tree-sitter-bash`, `tree-sitter-powershell` | 0.25.1, 0.26.6 | MIT | The Bash and PowerShell grammars for that parser; only their prebuilt `.wasm` files are used. |
 | `nodemailer` | 10.1.1 | MIT-0 | Sends confirmation and password-reset email. |
 | `pino` | 10.3.1 | MIT | Structured application and SQL logging. |
 | `pino-pretty` | 13.1.3 | MIT | Human-readable log formatting. |
@@ -99,15 +101,36 @@ Both are delivered to you and installed into your own project.
 
 | Component | Third-party dependencies | Role |
 |---|---|---|
-| Telemetry hook (bundled version 2.20.0) | **None** | Captures Claude Code session events in your project and uploads them. It uses only Node.js built-in modules, so installing it adds no third-party code to your project. |
-| `artisyn-hooks-installer` 1.0.66 | **None** | The installer that puts the hook into a project. Ships as a single JavaScript file. |
+| Telemetry hook (version 5.1.0) | `web-tree-sitter`, `tree-sitter-bash`, `tree-sitter-powershell`, `js-yaml` (see below) | Captures Claude Code session events in your project and uploads them. |
+| `artisyn-hooks-installer` 1.1.31 | **None** | The installer that puts the hook into a project. Ships as a single JavaScript file. |
+
+**What the hook bundles (since hook 5.0.0).** The hook is shipped as built files, not as its
+source modules: each script Claude Code starts (`scripts/*.js` in the installed plugin) is one
+self-contained, readable (not minified) JavaScript file built with esbuild from the hook's sources
+and Log Hub's own shared packages. Apart from Node.js built-in modules, the only third-party code
+in those files and next to them is:
+
+| Package | Version | License | What ships | Role |
+|---|---|---|---|---|
+| `web-tree-sitter` | 0.27.1 | MIT | its JavaScript, bundled into the upload scripts, and `scripts/wasm/web-tree-sitter.wasm` | Parser runtime used to read Bash and PowerShell commands in your transcripts, so knowledge-base files read through a shell command are recognised. Loaded only while uploading, never on the per-tool-call path. |
+| `tree-sitter-bash` | 0.25.1 | MIT | `scripts/wasm/tree-sitter-bash.wasm` only | Bash grammar for that parser. |
+| `tree-sitter-powershell` | 0.26.6 | MIT | `scripts/wasm/tree-sitter-powershell.wasm` only | PowerShell grammar for that parser. |
+| `js-yaml` | 4.3.2 | MIT | its JavaScript, bundled into the upload and post-turn scripts (since hook 5.1.0) | Reads the YAML front matter of your skills, commands and agent definitions (name, description, argument hint) for the session's System Context. Not on the per-tool-call path. |
+
+The WebAssembly files are the packages' own prebuilt grammar files, copied unchanged; no native
+binary or `.node` addon is installed and nothing is downloaded at run time. Each package's MIT
+licence text ships as `scripts/wasm/<package>.LICENSE` (next to its grammar; `js-yaml.LICENSE` too,
+although `js-yaml` has no WebAssembly file) — the bundled scripts carry no licence comments. The hook's sources
+(`hook/.claude/telemetry_tool/` in the source repository) build to the same files. Hooks before
+5.0.0 used only Node.js built-in modules.
 
 ## Summary
 
 **606** unique packages make up the delivered product's dependency set — the server and client
-dependencies plus everything they pull in transitively. The telemetry hook and its installer add
-nothing, having no third-party dependencies at all. The full list, with the licence text of every
-non-MIT package, is in `THIRD_PARTY_NOTICES.md` at the root of the source repository.
+dependencies plus everything they pull in transitively. The telemetry hook adds the three MIT
+packages listed above (the server already ships the same three); its installer adds nothing. The
+full list, with the licence text of every non-MIT package, is in `THIRD_PARTY_NOTICES.md` at the
+root of the source repository.
 
 | Count | License |
 |---:|---|

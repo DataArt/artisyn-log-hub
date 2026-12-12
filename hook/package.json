@@ -8,14 +8,24 @@
   "scripts": {
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "test": "node scripts/run-tests.js"
+    "build": "node scripts/build.js",
+    "test": "node scripts/build.js && node scripts/run-tests.js"
   },
   "engines": {
     "node": ">=22"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
-    "eslint": "^9.0.0"
+    "@loghub/binary-stub": "file:../packages/binary-stub",
+    "@loghub/okf-access": "file:../packages/okf-access",
+    "@loghub/pricing": "file:../packages/pricing",
+    "@loghub/tool-monitor": "file:../packages/tool-monitor",
+    "esbuild": "0.28.2",
+    "eslint": "^9.0.0",
+    "js-yaml": "4.3.2",
+    "tree-sitter-bash": "0.25.1",
+    "tree-sitter-powershell": "0.26.6",
+    "web-tree-sitter": "0.27.1"
   },
   "overrides": {
     "cross-spawn": "^7.1.2"

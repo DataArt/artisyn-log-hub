@@ -1,7 +1,7 @@
-// Transcript binary-payload rule shared by the Log Hub server and client
-// (docs/knowledgebase/algorithms/transcript-binary-stub.md). The hook keeps a plain-JS twin,
-// hook/.claude/telemetry_tool/binary-stub.js — change both together; both are tested from the
-// same rows file, docs/algorithm-examples/transcript-binary-stub.json.
+// Transcript binary-payload rule shared by the Log Hub server, client and hook
+// (docs/knowledgebase/algorithms/transcript-binary-stub.md). The hook bundles it and adds only
+// the NDJSON-body wrapper (hook/.claude/telemetry_tool/binary-stub.js); every side is tested from
+// the same rows file, docs/algorithm-examples/transcript-binary-stub.json.
 //
 // Pure TypeScript: no Node or DOM APIs (base64 is decoded here, not with atob/Buffer), so the
 // hook, the server and the browser decode byte-identically.

@@ -42,7 +42,9 @@ npm run check:linux-live                        # live `claude -p` session in lo
   with a non-zero exit code. `find` is reported for information only: Claude Code's Bash tool
   defines `find` and `grep` as shell functions (its embedded bfs / ugrep), and a shell function
   always wins over a PATH shim, so those two are seen through the transcript only (`no wrapper`).
-  It spends a small amount of real Claude credits.
+  It spends a small amount of real Claude credits. The hook it runs is the repo's `hook/build/`
+  (hook 5.0.0+: the bundles as they ship), built by the generator; after a hook change rebuild it with
+  `node hook/scripts/build.js` in the repo.
 
 ## Reading the results
 

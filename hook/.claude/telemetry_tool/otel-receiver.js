@@ -60,9 +60,11 @@
  * Deliberate constraints:
  *   - **Node built-ins only** (`http`, `https`, `fs`, `path`, `zlib`, `os`, `crypto`,
  *     `child_process`) and **no
- *     `require` of any other hook module**: `env-context.js` and `hook-log.js` both resolve a git root from a cwd, and this
+ *     `require` of any other hook module** with state or a cwd: `env-context.js` and `hook-log.js` both resolve a git root from a cwd, and this
  *     process has no meaningful cwd (it is detached and long-lived). Everything it needs is
- *     passed in. Diagnostics therefore go to `<otelDir>/receiver.log`, not `hook.log`.
+ *     passed in. Diagnostics therefore go to `<otelDir>/receiver.log`, not `hook.log`. The one
+ *     exception is `proxy-agent.js` (hook 5.1.0+): a pure leaf module (built-ins only, no file or
+ *     cwd access) that the build bundles in.
  *   - One receiver per project directory. A second instance for the same project fails to bind
  *     and exits 0 — the first one already serves every session of that project.
  *   - It self-exits after `idleTimeoutMs` without a request of any kind, so a closed editor never
@@ -86,6 +88,8 @@ const https = require('https');
 const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
+// Pure leaf module (built-ins only, no cwd / file access): the one allowed hook-module require.
+const { proxyAgentFor } = require('./proxy-agent');
 
 // ---------------------------------------------------------------------------
 // constants
@@ -2400,7 +2404,8 @@ function readConfigFile(file) {
     return { value: {}, state: err && err.code === 'ENOENT' ? 'missing' : 'unreadable' };
   }
   try {
-    const parsed = JSON.parse(text);
+    // A leading UTF-8 BOM is not part of the JSON (hook 5.1.0+, as env-context.js).
+    const parsed = JSON.parse(text.charCodeAt(0) === 0xFEFF ? text.slice(1) : text);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return { value: parsed, state: 'ok' };
   } catch {
     // falls through to `invalid`
@@ -3615,6 +3620,8 @@ function postRealtime(target, rawBody, timeoutMs, encoding = 'gzip') {
         path: url.pathname + url.search,
         method: 'POST',
         headers,
+        // HTTP(S)_PROXY / NO_PROXY (hook 5.1.0+); undefined = Node's default agent, as before.
+        agent: proxyAgentFor(url),
       }, (res) => {
         const chunks = [];
         let size = 0;
@@ -4974,6 +4981,8 @@ function sendForward(url, item, done) {
       method: 'POST',
       headers: { ...item.headers, 'content-length': String(item.body.length) },
       timeout: FORWARD_REQUEST_TIMEOUT_MS,
+      // HTTP(S)_PROXY / NO_PROXY (hook 5.1.0+), as Claude Code's own OTEL exporter would use.
+      agent: proxyAgentFor(url),
     }, (res) => {
       // The body is irrelevant; drain it so the socket is released.
       res.resume();
@@ -5689,6 +5698,12 @@ function listen(onListening) {
 }
 
 if (require.main === module) {
+  // `--self-check`: the load check of every bundled entry (hook 5.0.0+). Inline, not hook-log.js:
+  // this script stays standalone (it runs from `~/.artisyn/otel/bin/`).
+  if (process.argv.includes('--self-check')) {
+    process.stdout.write(JSON.stringify({ selfCheck: 'ok', script: 'otel-receiver.js', hookVersion: getReceiverVersion(), node: process.version }) + '\n');
+    process.exit(0);
+  }
   main();
 }
 

@@ -16,6 +16,12 @@
 // filter drops the gitignored file and its read row. The snapshot carries hook 3.1.0
 // front-matter metadata (scheduler.md deprecated, private.md without front matter), so the
 // response has `versions` and `format` — golden, their rules are okf-metadata.md's.
+//
+// External KB (2026-12-11 okf-external-kb-bundles): s02 is also bound to a snapshot of the
+// sibling KB `/work/team-kb` (index.md and guide.md, in git, nothing ignored) and read guide.md
+// once. Its read row (`ext:/work/team-kb/guide.md`) counts in the summary and its files are
+// listed (bundle = the absolute root) in both views; `bundleRoots` stays in-repo only, the root
+// is listed in `externalBundles` and has its own `versions` row with `external: true`.
 import type { ContractFamily } from '../types';
 import {
   listedRootsSql,
@@ -53,7 +59,11 @@ function okfSessionCtes(team: boolean): string {
   return `${TREE_NODES},
     okf_snap AS (SELECT o.body FROM okf_snapshots o
                   WHERE o.snapshot_id = (SELECT okf_snapshot_id FROM sessions WHERE id = $1)
-                    AND o.user_id = (SELECT min(user_id) FROM logs WHERE session_id = $1)),${okfReadsCtes('id', keep)}`;
+                    AND o.user_id = (SELECT min(user_id) FROM logs WHERE session_id = $1)),
+    okf_ext AS (SELECT x.body FROM session_okf_external_bundles sb
+                  JOIN okf_external_snapshots x ON x.user_id = sb.user_id
+                                               AND x.id = sb.snapshot_id
+                 WHERE sb.session_id = $1),${okfReadsCtes('id', keep)}`;
 }
 
 /**
@@ -84,18 +94,44 @@ const OKF_SESSION_GOLDEN = {
     hasMeta: true,
   },
   bundleRoots: ['docs/kb'],
+  // The bound external root: in git, nothing ignored, so the team view keeps it too.
+  externalBundles: [
+    {
+      key: '/work/team-kb',
+      takenAt: '2026-01-11T09:05:00.000Z',
+      ignored: false,
+    },
+  ],
+  externalBundlesDropped: 0,
   currentFormat: '0.3',
   notInSnapshotUnits: 0,
+};
+
+/** Golden: the `versions` row of the bound external root (OKF 0.3 → not older). */
+const OKF_EXTERNAL_VERSION_ROW = {
+  root: '/work/team-kb',
+  files: 2,
+  okfVersion: '0.3',
+  older: false,
+  ignored: false,
+  external: true,
 };
 
 /**
  * Golden: the folders of the bundle — `agents` = the tree nodes that read a file under the bundle
  * root (s02 and s03 in both views: a team view still has s02's index.md read); `sub/` only holds
- * the never opened `sub/log.md`. No folder-level search.
+ * the never opened `sub/log.md`. The external root's folder (bundle = its absolute root, path
+ * keeps the `ext:` key) was opened by s02 only. No folder-level search.
  */
 const OKF_SESSION_FOLDERS = [
   { bundle: 'docs/kb', path: 'docs/kb/', units: 2, search: null },
   { bundle: 'docs/kb', path: 'docs/kb/sub/', units: 0, search: null },
+  {
+    bundle: '/work/team-kb',
+    path: 'ext:/work/team-kb/',
+    units: 1,
+    search: null,
+  },
 ];
 
 const OKF_ROUTE =
@@ -286,7 +322,7 @@ export const f19ChangeSurface: ContractFamily = {
       params: { repoId: '@R1.id', sessionId: '@s02.sessionId' },
       expect: {
         status: 200,
-        minRows: 4,
+        minRows: 6,
         bodyMatches: {
           versions: [
             {
@@ -296,10 +332,13 @@ export const f19ChangeSurface: ContractFamily = {
               older: true,
               ignored: false,
             },
+            OKF_EXTERNAL_VERSION_ROW,
           ],
+          // The external guide.md (an article with front matter and a type) and index.md add
+          // one article and one index file, neither with a problem.
           format: {
-            articles: 2,
-            indexFiles: 2,
+            articles: 3,
+            indexFiles: 3,
             withProblems: 2,
             groups: [
               {
@@ -338,7 +377,7 @@ export const f19ChangeSurface: ContractFamily = {
       query: { teamId: '@T1.id' },
       expect: {
         status: 200,
-        minRows: 3,
+        minRows: 5,
         bodyMatches: {
           versions: [
             {
@@ -348,10 +387,11 @@ export const f19ChangeSurface: ContractFamily = {
               older: true,
               ignored: false,
             },
+            OKF_EXTERNAL_VERSION_ROW,
           ],
           format: {
-            articles: 1,
-            indexFiles: 2,
+            articles: 2,
+            indexFiles: 3,
             withProblems: 1,
             groups: [
               {
@@ -384,6 +424,8 @@ export const f19ChangeSurface: ContractFamily = {
           unit: 'agents',
           snapshot: null,
           bundleRoots: [],
+          externalBundles: [],
+          externalBundlesDropped: 0,
           currentFormat: '0.3',
           summary: {
             unitsRead: 0,
