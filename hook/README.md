@@ -5,6 +5,35 @@ artisyn-log-hub server. Installation, configuration and the full list of setting
 [INSTALL_HOOK.md](./INSTALL_HOOK.md); how each script works internally is in
 [HOW_HOOK_WORKS.md](./HOW_HOOK_WORKS.md).
 
+## The scripts are minified — how to audit them
+
+<!-- The {{…}} tokens below are filled in by scripts/build-hooks-installer.js when the plugin is
+packed (hook version, release tag); in the source repository they stay as they are. -->
+
+This is hook `{{HOOK_VERSION}}`.
+
+1. **Minified, not obfuscated.** The JavaScript in `scripts/` is minified, so it is hard to read as
+   shipped. It is minified, not obfuscated or encrypted, and nothing is hidden: there is no extra
+   logic and there are no network calls beyond those documented here and in
+   [INSTALL_HOOK.md](./INSTALL_HOOK.md).
+2. **The readable sources.** If that is a concern, or for a security review, the readable sources
+   are in the public repository at {{SOURCE_REF}} (`hook/.claude/telemetry_tool/` and `packages/`).
+   They build to exactly these files: in `hook/` of that checkout run
+   `npm ci --ignore-scripts && npm run build` and compare `hook/build/*.js` with `scripts/*.js`.
+3. **The source maps.** The source maps that map every shipped line back to those sources are
+   attached to {{RELEASE_REF}} as `{{SOURCEMAPS_ZIP}}`. They are only for audit and readable stack
+   traces: the hook runs without them and needs no network to work.
+4. **Fetch them.** Run one of these in the installed `scripts/` folder
+   (`.artisyn/marketplace/plugins/log-hub-hooks/scripts/`); it leaves each `.map` next to its
+   `.js`.{{URL_NOTE}}
+   - Windows (PowerShell; `curl.exe` and `tar` ship with Windows 10+):
+     `curl.exe -fLo maps.zip {{SOURCEMAPS_URL}}; tar -xf maps.zip; Remove-Item maps.zip`
+   - Linux / macOS (`unzip`, or a `tar` that reads zip files — GNU tar, the default on most Linux
+     distributions, does not):
+     `curl -fLo maps.zip {{SOURCEMAPS_URL}} && { unzip -oq maps.zip || tar -xf maps.zip; } && rm maps.zip`
+
+## Install and requirements
+
 Requirements on each developer machine: Claude Code and `node` on PATH (the hooks run with it).
 **Node.js:** 22, 24 or 26 recommended, patched to at least 22.24.0 / 24.24.0 / 26.15.0 (the November
 2026 security releases); 22 minimum — the installer refuses an older Node.js. Since hook
@@ -214,9 +243,11 @@ installing it, and before asking anyone else to.
   no MCP servers and no skills, so it can only answer; it cannot read, run or change anything.
 - **The hook runs with your user rights.** Like any Claude Code plugin, its scripts can read anything
   you can. Review the scripts under `.artisyn/marketplace/plugins/log-hub-hooks/scripts/` if in doubt.
-  Since hook `5.0.0` they are build output: each script Claude Code starts is one self-contained,
-  readable (not minified) JavaScript file built with esbuild from the sources in
-  `hook/.claude/telemetry_tool/` of the Log Hub source repository (`npm run build` in `hook/`), and
+  Since hook `5.0.0` they are build output built with esbuild from the sources in
+  `hook/.claude/telemetry_tool/` of the Log Hub source repository (`npm run build` in `hook/`).
+  Since hook `5.2.0` they are minified, not obfuscated: each script Claude Code starts is a thin
+  file that loads the shared `scripts/core.js`, and the readable sources and the source maps of
+  every release are public (see "The scripts are minified — how to audit them" above).
   `scripts/wasm/` holds the prebuilt tree-sitter Bash / PowerShell grammars and runtime
   (`web-tree-sitter` 0.27.1, `tree-sitter-bash` 0.25.1, `tree-sitter-powershell` 0.26.6, all MIT),
   used only while uploading to read shell commands. No native binaries, no `.node` addons, nothing

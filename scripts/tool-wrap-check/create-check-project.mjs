@@ -146,7 +146,7 @@ try {
   }
 
   // The hook bundles the live run mounts at /hook (inside the repo: hook/build/).
-  require(path.join(REPO_ROOT, 'hook', 'scripts', 'build.js')).buildHook();
+  await require(path.join(REPO_ROOT, 'hook', 'scripts', 'build.js')).buildHook();
 
   const files = generatedFiles(target, { claudeHome });
   fs.mkdirSync(target, { recursive: true });

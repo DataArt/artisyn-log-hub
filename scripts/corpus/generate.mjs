@@ -397,7 +397,7 @@ export async function main(argv = process.argv.slice(2)) {
     log(`set ${set}, run dir ${runRoot}`);
 
     const toolDir = path.join(runRoot, '_hook', 'telemetry_tool');
-    hookBuild.buildHook();
+    await hookBuild.buildHook();
     hookBuild.copyBuild(toolDir);
     const hookVersion = JSON.parse(fs.readFileSync(path.join(toolDir, 'version.json'), 'utf8')).version;
 

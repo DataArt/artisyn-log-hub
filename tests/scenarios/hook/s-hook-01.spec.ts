@@ -855,7 +855,10 @@ test('@S-HOOK-01 a Stop run uploads the right files in the right order and never
       expect(hub!.requests.map((r) => `${r.type}/${r.sessionId}`), 'nothing uploaded').toEqual([]);
       expect(fs.existsSync(workDir(ngRepo)), 'no work dir (no hook.log) in the repo').toBe(false);
       expect(fs.existsSync(path.join(launch, '.artisyn')), 'no .artisyn/ in the launch dir').toBe(false);
-      expect(fs.existsSync(path.join(ngHome, '.artisyn')), 'no per-user state in the home').toBe(false);
+      // Hook 5.2.0: Node's own compile cache (~/.artisyn/compile-cache, turned on before anything
+      // else runs) is the only thing a no-op run may leave in the home — a cache, not hook state.
+      const ngState = path.join(ngHome, '.artisyn');
+      expect(fs.existsSync(ngState) ? fs.readdirSync(ngState).filter((n) => n !== 'compile-cache') : [], 'no per-user state in the home').toEqual([]);
     });
 
     await test.step('16. AC-13 (old server): the receiver tries one realtime batch, gets 404 and goes silent; the chunks (logs and spans) still upload as claude-otel', async () => {

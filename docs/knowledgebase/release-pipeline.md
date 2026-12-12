@@ -3,7 +3,7 @@ type: reference
 title: Release Pipeline
 description: How a release is published - push to the release branch runs .github/workflows/release.yml, which computes the version from the root package.json line and the git tags, builds the multi-arch GHCR image, builds and scans the install kit, attests everything and publishes the GitHub Release; plus the install scripts, verification commands, the local test bundle and the owner rollout checklist
 tags: [ci, release, github-actions, docker, ghcr, install]
-generated: { by: "claude-code", at: "2026-12-10T13:20:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-13T00:30:00+04:00" }
 ---
 
 # Release Pipeline
@@ -100,7 +100,7 @@ table-tested in `algorithms/release-version.md`.
 | `checks` | Calls `checks.yml`: client/server/tests typechecks, client/server/hook algorithm tests, build-script tests, and `db-state` (`npm run db:state -- --check` on a Postgres service: `docs/knowledgebase/db_state.sql` matches the migrations). A release is never built from a commit that fails them. |
 | `build` | Full mode only. One native runner per arch (`ubuntu-24.04`, `ubuntu-24.04-arm`; pinned, not `ubuntu-latest`), `docker/build-push-action` with `VERSION=<version>`, `GIT_COMMIT=<sha>`, `GIT_BRANCH=<github.ref_name>`, `OFFICIAL_RELEASE=true` (the only build that marks an image as an official release), `provenance: mode=max`, `sbom: true`, pushed **by digest only** (no tag). |
 | `manifest` | Full mode only. Joins both digests into the staging index `IMAGE:sha-<commit>`. |
-| `kit` | Secret-free: `node scripts/release-kit.js --version <version> --commit <sha> --out …`, uploaded as artifact `release-kit`. |
+| `kit` | Secret-free: `npm ci --prefix hook --ignore-scripts` (the hook's locked esbuild and parser packages, for the source-maps zip — the job is no longer built-ins only), then `node scripts/release-kit.js --version <version> --commit <sha> --out …`, uploaded as artifact `release-kit`. |
 | `vt-scan` | VirusTotal on the zip, `install.sh`, `install.ps1` (scopes `release-zip`, `install-sh`, `install-ps1`). Report-only: no `VIRUS_TOTAL_KEY` → `skipped` rows; a failure or the 40 min timeout never blocks `publish`. |
 | `publish` | Runs when `plan`, `checks` and `kit` succeeded and either the mode is `resume` or `manifest` succeeded. Steps below. |
 
@@ -152,7 +152,8 @@ Assets of each GitHub Release (built by `scripts/release-kit.js` from `release-t
 | `install.sh` | unchanged (POSIX `sh`, LF via `.gitattributes`) |
 | `install.ps1` | unchanged (Windows PowerShell 5.1 and pwsh 7) |
 | `artisyn-log-hub-<version>.zip` | the five files above under one folder `artisyn-log-hub/`, with `.env.example` named with the dot |
-| `SHA256SUMS` | `<sha256>  <name>` for the zip and every loose file, sorted by name |
+| `log-hub-hook-<hook version>-sourcemaps.zip` | the hook's source maps (hook `5.2.0`+): a fresh hook build (`buildSourceMapsZip`, the same deterministic build the image ships), one `.js.map` per shipped `.js` (the 11 thin entries and `core.js`) at the zip root, so it unpacks next to the installed plugin's `scripts/`; `sources` rewritten to repo-relative paths (`hook/.claude/telemetry_tool/…`, `packages/…`, `hook/node_modules/…`). Name from `sourceMapsZipName()` in `scripts/hook-release-names.js`, shared with the README the plugin ships. Attested with the kit; excluded from VirusTotal (JSON maps only, no executable content) |
+| `SHA256SUMS` | `<sha256>  <name>` for both zips and every loose file, sorted by name |
 | `CHANGES.md` | "What's new": every `docs/changelog/` entry added since the previous release tag, newest first (all entries on the first release). Written by the `publish` job, attested, but not in `SHA256SUMS` |
 
 The same entries are the "What's new" section at the top of the release notes. So every change
@@ -161,6 +162,26 @@ it reaches `release`. An entry edited after a release is not repeated in the nex
 newly added files count.
 
 `release-template/LOCAL-BUNDLE.md` belongs to the local test bundle and is never shipped.
+
+**Auditing the minified hook** (hook `5.2.0`+; the hook ships minified thin entries plus one
+`core.js`, see [hook-system-overview.md](hook-system-overview.md) → "Design rules"). The audit path
+a user or security team follows, also printed for the exact hook version in the plugin's own
+`README.md` ("The scripts are minified — how to audit them", filled at pack time from
+`LOGHUB_RELEASE_VERSION`, i.e. the Docker `VERSION` arg):
+
+1. **Sources at the tag build to these files.** Check out `vX.Y.Z` of this repository, run
+   `npm ci --ignore-scripts && npm run build` in `hook/` and compare `hook/build/*.js` with the
+   installed `scripts/*.js` — the minified output is byte-identical whatever the working directory.
+2. **Maps from the release.** `log-hub-hook-<hook version>-sourcemaps.zip` of that release maps
+   every shipped line back to those sources; the README gives one `curl` + `tar` command for
+   Windows and one for Linux / macOS that unpacks it next to `scripts/` (each shipped `.js` keeps its
+   `//# sourceMappingURL=` line, so a debugger or stack trace picks the map up).
+3. **Licence files.** Each third-party package's licence ships next to the grammars as
+   `scripts/wasm/<package>.LICENSE` (`user-docs/third-party-components.md`).
+
+**Offline first.** The source maps are only for audit and readable stack traces. They are never in
+the plugin tarball, the image or the dogfooded copy, and the hook, its README and its docs never
+need them or the network to work; the release link is an extra.
 
 ### Install scripts
 

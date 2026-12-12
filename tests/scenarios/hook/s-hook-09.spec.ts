@@ -1175,8 +1175,8 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
     await test.step('no visible window: no .vbs in the plugin, windowsHide in its launcher, no hidden-launch files in TEMP', async () => {
       const files = fs.readdirSync(path.join(plugin, 'scripts'));
       expect(files.filter((n) => n.toLowerCase().endsWith('.vbs'))).toEqual([]);
-      // Hook 5.0.0+: spawn-hidden.js ships inside the bundles of the entries that spawn (not as a file).
-      expect(fs.readFileSync(path.join(plugin, 'scripts', 'lifecycle-hook.js'), 'utf8')).toMatch(/windowsHide:\s*true/);
+      // Hook 5.2.0+: spawn-hidden.js ships inside the minified core.js (`true` is written `!0`).
+      expect(fs.readFileSync(path.join(plugin, 'scripts', 'core.js'), 'utf8')).toMatch(/windowsHide:\s*(?:true|!0)/);
       if (process.platform === 'win32') {
         expect(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('artisyn-hidden-launch-'))).toEqual([]);
       }

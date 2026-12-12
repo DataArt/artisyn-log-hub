@@ -4,6 +4,33 @@ Technical reference for the artisyn-log-hub hook system. For installation steps 
 
 ---
 
+## What the shipped scripts are (hook `5.2.0`+)
+
+The files in the plugin's `scripts/` are build output of the hook's sources (`hook/.claude/telemetry_tool/` and
+`packages/` in the public Log Hub repository), built with esbuild for Node.js 22 and **minified** — not obfuscated
+or encrypted. Module and file names in this document (`hook-log.js`, `upload-logs.js`, `shell-parsers.js`, …) are
+those source modules; in an install they have no file of their own:
+
+- **Thin entries** — every script Claude Code or the hook starts directly (`telemetry-hook.js`,
+  `lifecycle-hook.js`, `send-logs-hook.js`, `otel-receiver.js`, … the names in `hooks/hooks.json` and the ones
+  started by path) holds only its own code.
+- **`core.js`** — every module the entries share. A module runs only when an entry first uses it, so the upload-only
+  code (tree-sitter, YAML front matter, knowledge-base snapshots) never runs on the per-tool-call path.
+- **Start-up** — each entry first turns on Node's compile cache in `~/.artisyn/compile-cache/` (per OS user, cache
+  data only, safe to delete; `NODE_DISABLE_COMPILE_CACHE=1` turns it off), so loading the shared `core.js` costs
+  about as much as the self-contained scripts of hook `5.1.0`. Then it checks that `core.js` is of its own hook
+  version. A missing or mismatched `core.js` makes the script do nothing and exit 0 (`tool-wrap-tee.js` passes the
+  command output through unchanged); a mismatch writes one `hook.log` line — reinstall the hook.
+- **The receiver copy** in `~/.artisyn/otel/bin/` is the same kind of set: `core.js`, `otel-receiver.js`,
+  `otel-ensure-receiver.js` and `version.json`, always copied together and never replaced by an older set.
+
+To audit them, see "The scripts are minified — how to audit them" in the plugin's `README.md` (next to this file in the installed plugin): the
+sources at the release tag build to exactly these files, and the release's
+`log-hub-hook-<hook version>-sourcemaps.zip` maps every shipped line back to them. The hook never needs the maps or
+the network to run.
+
+---
+
 ## Configuration reference
 
 All configuration lives in two JSON files under `.artisyn/config/`, resolved from the **git repo root**:
@@ -846,6 +873,9 @@ rm -f .artisyn/ai_work_dir/attribution.log .artisyn/ai_work_dir/attribution.log.
 
 # Remove local JSONL files
 rm .artisyn/ai_work_dir/telemetry/*.jsonl
+
+# Remove the per-user Node.js compile cache of the hook scripts (hook 5.2.0+)
+rm -rf ~/.artisyn/compile-cache
 ```
 
-Both are regenerated automatically on the next Claude Code session.
+All are regenerated automatically on the next Claude Code session.

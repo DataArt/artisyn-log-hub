@@ -1823,9 +1823,17 @@ function assertServerUrlAllowed(cwd: string, serverUrl: string | undefined): voi
 
 // The files of `~/.artisyn/otel/bin/` (DD-4, DD-21): the receiver copy that
 // `otel-ensure-receiver.js` and the post-install check spawn, its `version.json`, and the
-// user-level SessionStart hook itself. The hook's bootstrap copies them (hook 4.0.0); the installer
-// only checks them after an install and removes them at the last uninstall.
-const RECEIVER_BIN_FILES = ['otel-receiver.js', 'version.json', 'otel-ensure-receiver.js'] as const;
+// user-level SessionStart hook itself, plus `core.js` — the shared code both thin entries require
+// (hook 5.2.0; an older hook's `bin/` has none, which uninstall's ENOENT-tolerant unlink ignores).
+// The hook's bootstrap copies them (hook 4.0.0); the installer only checks them after an install and
+// removes them at the last uninstall.
+const RECEIVER_BIN_FILES = ['core.js', 'otel-receiver.js', 'version.json', 'otel-ensure-receiver.js'] as const;
+
+// `<home>/.artisyn/compile-cache` — Node's compile cache the hook's thin entries turn on (hook
+// 5.2.0). Pure cache data written by Node, always safe to remove; uninstall removes it with `bin/`.
+function compileCacheDir(): string {
+  return path.join(path.dirname(otelStateDir()), 'compile-cache');
+}
 
 // ---------------------------------------------------------------------------
 // The hook's user-state bootstrap (hook 4.0.0, FR-10 / FR-15)
@@ -3148,7 +3156,12 @@ async function removeUserOtelState(ownedPorts: Set<number>): Promise<void> {
       }
     }
   }
-  console.log(`  Removed the per-user OTEL receiver state (${otelStateDir()}).`);
+  try {
+    fs.rmSync(compileCacheDir(), { recursive: true, force: true });
+  } catch (err) {
+    console.warn(`Warning: could not remove ${compileCacheDir()}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  console.log(`  Removed the per-user OTEL receiver state (${otelStateDir()}) and the hook's compile cache (${compileCacheDir()}).`);
 }
 
 // `--restart-otel-receiver` (DD-25): an authenticated `POST /artisyn/shutdown` to the shared

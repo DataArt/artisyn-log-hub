@@ -79,6 +79,7 @@ import { spawnSync } from 'child_process';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as zlib from 'zlib';
 import { test, expect } from '../fixtures';
 import {
   authedRequest,
@@ -100,6 +101,7 @@ import {
   startSharedReceiver,
   stopReceiver,
   tempDirs,
+  untar,
   waitForExit,
   waitForPort,
   writeFakeClaude,
@@ -302,7 +304,7 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
     const port = await test.step('4. the plugin tree, the manifests the build script defines, the config pair, .gitignore; otelReceiverPort is the shared port of ~/.artisyn/otel/port.json and there is no otel-port.json', async () => {
       expect(fs.existsSync(path.join(plugin, 'hooks', 'hooks.json'))).toBe(true);
       const scripts = fs.readdirSync(path.join(plugin, 'scripts')).filter((n) => n.endsWith('.js')).sort();
-      expect(scripts, 'every bundled module exactly once').toEqual([...build.HOOK_JS_FILES].sort());
+      expect(scripts, 'every thin entry exactly once, plus core.js (hook 5.2.0)').toEqual(['core.js', ...build.HOOK_JS_FILES].sort());
       const version = readJson<{ version: string }>(path.join(plugin, 'scripts', 'version.json')).version;
       const pluginJson = readJson(path.join(plugin, '.claude-plugin', 'plugin.json'));
       expect(pluginJson).toEqual(build.buildPluginJson(version));
@@ -1012,6 +1014,83 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
       }
     });
 
+    // Hook 5.2.0 (2026-12-12 hook-minify-core-bundle): thin minified entries plus one core.js.
+    const ppScripts = path.join(pluginRoot(perProject), 'scripts');
+    const archiveScripts = (): Map<string, Buffer> => {
+      const prefix = '.artisyn/marketplace/plugins/log-hub-hooks/scripts/';
+      const out = new Map<string, Buffer>();
+      for (const [name, data] of untar(zlib.gunzipSync(fs.readFileSync(path.join(path.dirname(cli.entry), 'hooks.tar.gz'))))) {
+        if (name.startsWith(prefix) && !name.endsWith('/')) out.set(name.slice(prefix.length), data);
+      }
+      return out;
+    };
+    await test.step('13b (hook 5.2.0). upgrade of a 5.1.0-shaped plugin (standalone bundles, no core.js, no README, a leftover .map and source module): scripts/ holds exactly the archive’s files — core.js in, no .map, nothing stale; every entry passes --self-check; README.md is there with the hook version filled in', async () => {
+      const shipped = archiveScripts();
+      expect(shipped.has('core.js'), 'the archive ships core.js').toBe(true);
+      expect([...shipped.keys()].filter((f) => f.endsWith('.map')), 'the archive ships no source map').toEqual([]);
+      // What a 5.1.0 install looks like next to the 5.2.0 archive, plus leftovers to be removed.
+      fs.rmSync(path.join(ppScripts, 'core.js'));
+      for (const doc of ['README.md', 'INSTALL_HOOK.md', 'HOW_HOOK_WORKS.md']) fs.rmSync(path.join(pluginRoot(perProject), doc), { force: true });
+      fs.writeFileSync(path.join(ppScripts, 'version.json'), JSON.stringify({ version: '5.1.0' }, null, 2));
+      fs.writeFileSync(path.join(ppScripts, 'send-logs-hook.js.map'), '{"version":3,"sources":[],"mappings":""}');
+      fs.writeFileSync(path.join(ppScripts, 'okf-state.js'), "'use strict'; // a stray source module\n");
+
+      const up = await runInstaller(cli, perProject, ['upgrade'], { home, fakeClaudeDir: fakeClaude.dir });
+      expect(up.code, up.output).toBe(0);
+      expect(treeHashes(ppScripts), 'scripts/ is the archive’s scripts/, file for file and byte for byte').toEqual(
+        new Map([...shipped].map(([name, data]) => [name, crypto.createHash('sha256').update(data).digest('hex')])),
+      );
+      const hookVersion = readJson<{ version: string }>(path.join(ppScripts, 'version.json')).version;
+      const entries = [...shipped.keys()].filter((f) => !f.includes('/') && f.endsWith('.js') && f !== 'core.js');
+      expect(entries.length, 'the 11 thin entries').toBe(11);
+      for (const entry of entries) {
+        const res = await runNodeScript(path.join(ppScripts, entry), perProject, null, { home, argv: ['--self-check'] });
+        expect(res.code, `${entry} --self-check: ${res.stderr}`).toBe(0);
+        const check: { selfCheck?: string; script?: string; hookVersion?: string } = JSON.parse(res.stdout.trim());
+        expect(check, entry).toMatchObject({ selfCheck: 'ok', script: entry });
+        // otel-ensure-receiver.js has never reported its version in --self-check; the others must match.
+        if (check.hookVersion !== undefined) expect(check.hookVersion, entry).toBe(hookVersion);
+      }
+      const readme = fs.readFileSync(path.join(pluginRoot(perProject), 'README.md'), 'utf8');
+      expect(readme).toContain(`This is hook \`${hookVersion}\``);
+      expect(readme, 'no unfilled placeholder').not.toMatch(/\{\{[A-Z_]+\}\}/);
+      for (const doc of ['INSTALL_HOOK.md', 'HOW_HOOK_WORKS.md']) expect(fs.existsSync(path.join(pluginRoot(perProject), doc)), `${doc} next to the README`).toBe(true);
+    });
+
+    await test.step('13c (hook 5.2.0). fail-open: with scripts/core.js missing, then replaced by one reporting another version, tool-wrap-tee.js passes its input through byte for byte and exits 0, lifecycle-hook.js fed a PostToolUse payload exits 0 with no output; only the mismatch writes a hook.log line, one per run', async () => {
+      const failRepo = makeFakeGitRepo(dirs);
+      const scripts = path.join(dirs.make('fail-open'), 'scripts');
+      fs.cpSync(ppScripts, scripts, { recursive: true });
+      const realCore = fs.readFileSync(path.join(scripts, 'core.js'), 'utf8');
+      const hookVersion = readJson<{ version: string }>(path.join(scripts, 'version.json')).version;
+      // > 64 KiB (several read chunks), CRLF, NUL bytes and non-ASCII: a pipe must not touch any of it.
+      const payload = Buffer.concat([Buffer.from('line one\r\nzwei — drei\n\u0000ÿ', 'utf8'), crypto.randomBytes(200_000), Buffer.from('\nend')]);
+      const mismatchLines = () => readHookLog(failRepo).filter((l) => l.includes('core.js reports hook v0.0.1'));
+      const runBoth = async (label: string) => {
+        const tee = spawnSync(process.execPath, [path.join(scripts, 'tool-wrap-tee.js'), '--name', 'Bash'], {
+          cwd: failRepo, input: payload, env: { ...process.env, HOME: home, USERPROFILE: home }, windowsHide: true, maxBuffer: 16 * 1024 * 1024,
+        });
+        expect(tee.status, `${label}: tee exit ${tee.stderr.toString()}`).toBe(0);
+        expect(tee.stdout.equals(payload), `${label}: tee output is its input byte for byte`).toBe(true);
+        const hook = await runNodeScript(path.join(scripts, 'lifecycle-hook.js'), failRepo, JSON.stringify({
+          hook_event_name: 'PostToolUse', session_id: `fail-open-${label}`, cwd: failRepo, tool_name: 'Bash',
+          tool_input: { command: 'echo hi' }, tool_response: { stdout: 'hi', stderr: '', interrupted: false },
+        }), { home });
+        expect(hook.code, `${label}: ${hook.stderr}`).toBe(0);
+        expect(hook.stdout + hook.stderr, `${label}: no output`).toBe('');
+      };
+
+      fs.rmSync(path.join(scripts, 'core.js'));
+      await runBoth('missing');
+      expect(mismatchLines(), 'a missing core.js logs nothing (the logger lives in it)').toHaveLength(0);
+
+      const versioned = `exports.v=${JSON.stringify(hookVersion)}`;
+      expect(realCore.split(versioned).length, 'core.js carries its version once').toBe(2);
+      fs.writeFileSync(path.join(scripts, 'core.js'), realCore.replace(versioned, 'exports.v="0.0.1"'));
+      await runBoth('mismatch');
+      expect(mismatchLines(), 'one hook.log line per mismatched run').toHaveLength(2);
+    });
+
     await test.step('14, AC-A9. install --otel-port <free port Q>: port.json, ~/.claude/settings.json and the local mirror and otelReceiverPort of this and every other installed repo move to Q; the summary says to restart Claude Code; the receiver verifies on Q', async () => {
       const q = await freeLoopbackPort();
       const res = await runInstaller(cli, perProject, ['install', '--otel-port', String(q)], { home, fakeClaudeDir: fakeClaude.dir });
@@ -1198,6 +1277,28 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
       } finally {
         hub!.respond(() => ({ status: 201, body: JSON.stringify({ warnings: [] }) }));
         await shutdownSharedReceiver(dHome);
+      }
+    });
+
+    await test.step('20 (hook 5.2.0). the hook’s runs fill the per-user compile cache ~/.artisyn/compile-cache/; uninstalling the last repo removes it together with ~/.artisyn/otel/bin/', async () => {
+      const cHome = makeFakeHome(dirs);
+      const cRepo = makeFakeGitRepo(dirs, { remote: 'git@git.arrakis.test:scn/inst01/compile-cache.git' });
+      fs.mkdirSync(path.join(cRepo, '.claude'));
+      const cacheDir = path.join(cHome, '.artisyn', 'compile-cache');
+      try {
+        const inst = await runInstaller(cli, cRepo, ['install', '--server-url', hub!.url, '--api-key', API_KEY], { home: cHome, fakeClaudeDir: fakeClaude.dir });
+        expect(inst.code, inst.output).toBe(0);
+        // The install's own bootstrap and self-checks ran the thin entries under this home.
+        expect(fs.existsSync(cacheDir) && fs.readdirSync(cacheDir).length > 0, 'Node wrote its compile cache under the fake home').toBe(true);
+        expect(fs.existsSync(stateFile(cHome, path.join('bin', 'core.js'))), 'bin/ holds core.js').toBe(true);
+        const removed = await runInstaller(cli, cRepo, ['uninstall'], { home: cHome, fakeClaudeDir: fakeClaude.dir });
+        expect(removed.code, removed.output).toBe(0);
+        expect(removed.stdout).toContain('compile cache');
+        expect(fs.existsSync(cacheDir), 'the compile cache is gone').toBe(false);
+        expect(fs.existsSync(stateFile(cHome, 'bin')), 'bin/ is gone').toBe(false);
+      } finally {
+        if (fs.existsSync(stateFile(cHome, 'port.json'))) await shutdownSharedReceiver(cHome);
+        killUploaderOf(cHome);
       }
     });
   } finally {

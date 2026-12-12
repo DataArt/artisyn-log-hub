@@ -1,11 +1,11 @@
 ---
 type: "Architecture Guide"
 title: "Hook System Overview"
-description: "Current behaviour of the Claude Code hook: where its source lives versus the build output and the installed and dogfooded copies, the esbuild bundle build (entry points, WASM, source maps), event wiring, the non-obvious scripts, path resolution, the upload pipeline (namespaces, manifest, append path, lock, chunking/gzip, injected lines), local files and the design rules (fail-open, readable shipped code, every Node.js LTS, CommonJS)."
+description: "Current behaviour of the Claude Code hook: where its source lives versus the build output and the installed and dogfooded copies, the minified esbuild build (thin entries plus one shared core.js, compile cache, WASM, source maps as a release asset), event wiring, the non-obvious scripts, path resolution, the upload pipeline (namespaces, manifest, append path, lock, chunking/gzip, injected lines), local files and the design rules (fail-open, minified but auditable shipped code, every Node.js LTS, CommonJS)."
 tags:
   - hooks
   - otel
-generated: { by: "claude-code", at: "2026-12-12T22:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-13T00:30:00+04:00" }
 ---
 
 # Hook System Overview
@@ -27,10 +27,10 @@ hook still installed on a user's machine does, is in [hook-api-versioning.md](ho
 | Location | What it is |
 |---|---|
 | `hook/.claude/telemetry_tool/` | **The source of truth.** Every hook module, `version.json`, and the algorithm tests (`__tests__/*.algo.test.js`, run by `npm test` in `hook/`, which builds first and runs them against the build). Edit only here — plus the repo-local `packages/` the hook imports as `@loghub/*`. |
-| `hook/scripts/build.js`, `hook/build/` | The hook build (hook `5.0.0`+, `npm run build` in `hook/`): esbuild bundles per entry point, `wasm/`, `version.json`, `package.json` and linked source maps into the gitignored `hook/build/` — see "Build" below. |
-| `scripts/build-hooks-installer.js` | Packs the plugin from the build: runs the hook build, checks that every entry point the plugin starts exists (`hooks.json` commands, spawned `__dirname, '<x>.js'` / `*_SCRIPT` names, `BIN_FILES`; `HOOK_JS_FILES` is now this entry-point list), **generates** `hooks/hooks.json` from its `HOOKS_JSON` constant (there is no hand-written `hooks.json` in the source; its event list is checked against `hook/INSTALL_HOOK.md`), writes `.claude-plugin/plugin.json` and `config-template/log-hub.json`, packs `hook/build/` without the maps and prints the tarball size. Run via `npm run build:hooks-installer`. |
+| `hook/scripts/build.js`, `hook/build/` | The hook build (hook `5.0.0`+, `npm run build` in `hook/`): minified thin entry files plus one shared `core.js` (hook `5.2.0`+; self-contained bundles per entry point in `5.0.0`/`5.1.0`), `wasm/`, `version.json`, `package.json` and linked source maps into the gitignored `hook/build/` — see "Build" below. |
+| `scripts/build-hooks-installer.js` | Packs the plugin from the build: runs the hook build, checks that every entry point the plugin starts exists (`hooks.json` commands, spawned `__dirname, '<x>.js'` / `*_SCRIPT` names, `BIN_FILES`; `HOOK_JS_FILES` is now this entry-point list), **generates** `hooks/hooks.json` from its `HOOKS_JSON` constant (there is no hand-written `hooks.json` in the source; its event list is checked against `hook/INSTALL_HOOK.md`), writes `.claude-plugin/plugin.json` and `config-template/log-hub.json`, packs `hook/build/` without the `.map` files (`core.js` is a shipped non-entry file) plus `hook/README.md` (its audit section filled with the hook version and, from `LOGHUB_RELEASE_VERSION`, the release tag), `INSTALL_HOOK.md` and `HOW_HOOK_WORKS.md`, and prints the tarball size. Run via `npm run build:hooks-installer`. |
 | `artisyn-hooks-installer/` | The installer package (TypeScript). Its version tracks the bundled hook version; some hook modules have TS twins here (`user-state.ts`, `managed-settings.ts`). Tarballs go to `server/src/public/static/` (gitignored) and are served by the installer download route. An upgrade from 4.x replaces the plugin's `scripts/` content, so no 4.x module stays next to a bundle; `install` / `upgrade` refuse Node.js < 22. |
-| `<user repo>/.artisyn/marketplace/plugins/log-hub-hooks/` | The **installed** plugin: `scripts/` (the bundles, `wasm/`, `version.json`, `package.json`), `hooks/hooks.json`, `.claude-plugin/plugin.json`, `config-template/`. Paths that hook logs and `hook.log` lines print (`scripts/…`) are these. |
+| `<user repo>/.artisyn/marketplace/plugins/log-hub-hooks/` | The **installed** plugin: `scripts/` (the thin entries, `core.js`, `wasm/`, `version.json`, `package.json`), `hooks/hooks.json`, `.claude-plugin/plugin.json`, `config-template/`, and (hook `5.2.0`+) `README.md`, `INSTALL_HOOK.md`, `HOW_HOOK_WORKS.md`. Paths that hook logs and `hook.log` lines print (`scripts/…`) are these. |
 | This repo's `.artisyn/marketplace/plugins/log-hub-hooks/` | This repo **dogfoods** its own install: a git-tracked installed copy (a fresh clone must run its own hooks), loaded via `.claude/settings.json` `enabledPlugins`. Never edited by hand: `npm run build:hooks-installer` then `npm run refresh:dogfooded-hook` (`scripts/refresh-dogfooded-hook.js`) writes the packed plugin tree and removes the files the tarball no longer has (steps in `.claude/rules/hook.md`). |
 | `hook/HOW_HOOK_WORKS.md`, `hook/INSTALL_HOOK.md`, `hook/README.md` | Shipped, user-facing docs (offline-first: they must stay self-contained). `HOW_HOOK_WORKS.md` has the per-event payloads, config reference and upload mechanics in user terms; keep it in sync via the `update-install-instructions` skill. |
 
@@ -95,30 +95,72 @@ The hook ships as bundles, not as its source modules. `hook/scripts/build.js` (`
 - **Entry points** (`ENTRY_FILES`, 11): every script Node starts directly — the `hooks.json`
   commands, the scripts the hooks spawn by path (`prompt-upload-hook.js`,
   `post-turn-analysis-worker.js`, `otel-receiver.js`, `tool-wrap-tee.js`), the receiver files the
-  bootstrap copies to `~/.artisyn/otel/bin/` (`otel-receiver.js`, `otel-ensure-receiver.js`) and
+  bootstrap copies to `~/.artisyn/otel/bin/` (`otel-receiver.js`, `otel-ensure-receiver.js`,
+  together with `core.js` and `version.json` as one version-matched set, hook `5.2.0`+) and
   the installer's bootstrap CLI (`user-state-bootstrap.js`). Each source starts with
   `#!/usr/bin/env node`; the build fails when that set and `ENTRY_FILES` differ. A module that is
-  only `require`d needs nothing — it is bundled into every entry that uses it.
+  only `require`d needs nothing — it goes into `core.js`.
 - **Output** (`hook/build/`, gitignored, same folder depth as the old `scripts/`, so `hooks.json`
-  and every `__dirname`-relative path are unchanged): one self-contained CommonJS file per entry
-  (esbuild, `platform: node`, `format: cjs`, `target: node22`, **not minified**), `wasm/`
-  (`web-tree-sitter.wasm`, `tree-sitter-bash.wasm`, `tree-sitter-powershell.wasm`, copied from
-  `node_modules` by direct path; the grammar packages are installed with `ignore-scripts`),
-  `version.json`, `package.json` (`{"type":"commonjs"}`) and linked source maps
-  (`<entry>.js.map`, not shipped) whose `sources` point at `hook/.claude/telemetry_tool/`, so
-  scenario V8 coverage of a copy anywhere still maps onto the sources.
-- **Checks**: a bundle may `require` Node built-ins only; after the build every entry runs
-  `--self-check` and `send-logs-hook.js` also `--self-check-parsers` (loads both grammars).
+  and every `__dirname`-relative path are unchanged), all esbuild, `platform: node`, `format: cjs`,
+  `target: node22`, **minified** (hook `5.2.0`+; `5.0.0`/`5.1.0` shipped one self-contained,
+  unminified bundle per entry):
+  - **Thin entries** — one file per entry holding only that entry's own source; every import it
+    makes is a stub `require("./core.js").get("<repo-relative id>")` (pass 1, an esbuild plugin;
+    esbuild's async API, so `buildHook()` returns a Promise).
+  - **`core.js`** — one file with every module any entry imports plus what those pull in (pass 2,
+    from a generated id → lazy `require` table). esbuild's per-module wrappers keep each module
+    unevaluated until its first `get()`, so tree-sitter, `js-yaml`, OKF and the other upload-only
+    code never run on the per-tool-call path (`lifecycle-hook.js`, `telemetry-hook.js`,
+    `tool-wrap-powershell.js`). The build fails when any input lands in more than one output
+    (metafile check). Stub ids are not a public contract: entries and `core.js` always ship and
+    are copied together.
+  - **Library entry** — an entry source that another module also requires (today only
+    `user-state-bootstrap.js`) exports its CLI start as `main()`; the generated thin entry calls
+    `core.get(<id>).main()`. A library entry without `main` fails the build.
+  - `wasm/` (`web-tree-sitter.wasm`, `tree-sitter-bash.wasm`, `tree-sitter-powershell.wasm`, copied
+    from `node_modules` by direct path; the grammar packages are installed with `ignore-scripts`),
+    `version.json`, `package.json` (`{"type":"commonjs"}`).
+  - Linked source maps (`<file>.js.map`, one per entry and `core.js`) whose `sources` point at
+    `hook/.claude/telemetry_tool/` and `packages/`, so scenario V8 coverage of a copy anywhere
+    still maps onto the sources. They are **not in the plugin** (the shipped `.js` keep their
+    `//# sourceMappingURL=` line); they ship as the GitHub Release asset
+    `log-hub-hook-<hook version>-sourcemaps.zip`, with `sources` rewritten to repo-relative paths
+    (`release-pipeline.md` → "Install kit").
+- **Thin-entry prologue** (generated, right after `"use strict"`): (1) turn on Node's **compile
+  cache** in `<home>/.artisyn/compile-cache/` (`module.enableCompileCache`, try/catch;
+  `NODE_DISABLE_COMPILE_CACHE` and a user-set `NODE_COMPILE_CACHE` keep Node's own meaning; an
+  unwritable folder silently disables it); (2) `require('./core.js')` (try/catch); (3) compare
+  `core.v` with the hook version baked into the entry. Missing `core.js` → fail open silently
+  (`core.js` holds the logger); mismatched version → one best-effort `hook.log` line, then fail
+  open. Fail-open is exit 0 with no output, except `tool-wrap-tee.js` (it sits in the user's pipe),
+  which copies stdin to stdout unchanged and exits 0. Under `--self-check` / `--self-check-parsers`
+  (the build's and the installer's diagnostics) a missing, broken or mismatched `core.js` is
+  reported on stderr with exit 1 instead, so the post-install check names the failing script and
+  its error (e.g. an ESM `package.json` next to the scripts). The cache folder is per user, not the shared
+  `os.tmpdir()` default, so another user on the same machine cannot plant a code cache; Node keys
+  it by file content and Node version and ignores stale entries (~0.2–0.3 MB per Node version and
+  hook build). The installer's uninstall removes it together with `~/.artisyn/otel/bin/`.
+- **Checks**: a shipped file may `require` Node built-ins and `./core.js` only (FR-3,
+  `foreignRequires` with a `./core.js` allowlist); after the build every entry runs
+  `--self-check` and `send-logs-hook.js` also `--self-check-parsers` (loads both grammars). The
+  `npm test` bundle pass (`buildModuleBundles`) uses the same esbuild options, `minify` included,
+  so the algorithm rows check minified code.
 - **`@loghub/*`** imports resolve through esbuild aliases to `packages/<name>/src/index.ts`, as the
   client aliases them; `web-tree-sitter` resolves through its `require` export condition.
 - **Consumers**: every in-repo consumer runs the build output, never the raw sources — the
   installer tarball, the dogfooded copy, corpus generation, the tool-wrap check project, the
   legacy-hook freezer (`--modules` builds an older commit's hook), the scenario stand and the
   dev-stand supervisor (rebuilds on hook change).
-- **Payload**: plugin tarball ~809 KiB gzip, 4.5 MiB raw (4.3.1: ~377 KiB); the WASM files
-  change only on a tree-sitter version bump. Start-up (`--self-check`, Windows, Node 26) is 5–11 %
-  faster than 4.3.1 for every hook entry (`requirements.md` of
-  `2026-12-11-okf-external-kb-bundles`, FR-17 note); the bound is "within 20 %".
+- **Payload** (hook `5.2.0`, measured on the build): shipped JavaScript 597 947 B (`core.js`
+  417 508 B, the 11 thin entries 858 B – 72 147 B; `otel-receiver.js` and `send-logs-hook.js` are
+  the largest because their own sources are) versus 2 425 583 B of self-contained bundles in
+  `5.1.0`; `wasm/` ~2.7 MB, unchanged, and changes only on a tree-sitter version bump. Plugin
+  tarball `hooks.tar.gz` ~634 000 B gzip including the three shipped docs (~57 KB gzip), versus
+  911 477 B in `5.1.0` (4.3.1: ~377 KiB). Start-up: with the compile cache, `require('./core.js')`
+  takes ~2.5 ms instead of ~8 ms, and every entry lands within noise of `5.1.0` (Linux Node 22/24:
+  −3…+2 ms); without the cache every start would be +6–8 ms. Earlier bound (`5.0.0`): within 20 %
+  of 4.3.1 (`requirements.md` of `2026-12-11-okf-external-kb-bundles`, FR-17 note). Numbers and
+  method: PoC `docs/pocs/2026-12-12-2218-hook-core-bundle/`.
 
 ---
 
@@ -563,9 +605,9 @@ Debugging procedure: the `hook-debugging` skill.
 ## Design rules
 
 - **Fail-open** — hooks always exit 0; nothing a hook does may block Claude Code.
-- **Self-contained bundles, nothing installed in the monitored project** — no `npm install` there;
-  each shipped script may `require` Node.js built-ins only (checked by the build). Third-party code
-  is limited to what the bundle carries: `web-tree-sitter` and the Bash / PowerShell grammars
+- **Self-contained build output, nothing installed in the monitored project** — no `npm install`
+  there; each shipped script may `require` Node.js built-ins and `./core.js` only (checked by the
+  build). Third-party code is limited to what the build carries: `web-tree-sitter` and the Bash / PowerShell grammars
   (MIT) and, since hook `5.1.0`, `js-yaml` (MIT, frontmatter of skills / agents;
   `BUNDLED_JS_PACKAGES` in `build.js`, licence shipped as `wasm/js-yaml.LICENSE`), listed in
   `user-docs/third-party-components.md`. A new runtime dependency needs the same
@@ -575,18 +617,34 @@ Debugging procedure: the `hook-debugging` skill.
   than the oldest supported line, no reliance on version-specific module-loader behaviour (hence
   the explicit CommonJS marker above), and a fix that depends on Node behaviour is verified on
   each current LTS line. The `engines` floor in `hook/package.json` is not raised without a
-  decision. Requiring Node on the user's machine is a deliberate trade-off (plain, auditable JS).
+  decision. Requiring Node on the user's machine is a deliberate trade-off (auditable JS built from public sources).
   **Rejected: running the hooks with Claude Code's own runtime** — the native `claude` executable
   is a Bun-compiled binary that does not run an arbitrary script (`BUN_BE_BUN=1 claude script.js`
   is treated as a prompt) and `CLAUDE_CODE_EXECPATH` only names the binary; even if it worked it
   would be an undocumented, non-Node interface. Since hook `5.0.0` the bundles target `node22`
   and `install` / `upgrade` refuse an older Node.js.
-- **Readable shipped code** — the bundles are not minified (module boundaries and names stay as
-  in the sources), so a user (and their security team / AV) can still read them in the installed
-  folder, and the sources in `hook/.claude/telemetry_tool/` build to exactly these files. The only
-  binary content is the three tree-sitter `.wasm` files (the packages' own prebuilt grammars,
-  copied unchanged, loaded only in the upload path). No native binaries, no `.node` addons, no
-  run-time downloads. Performance-motivated native code still belongs on the server.
+- **Minified, not obfuscated — auditable from the sources** (hook `5.2.0`+; replaces the former
+  "readable shipped code / not minified" rule). The shipped JavaScript is minified and the shared
+  code lives in one `core.js`. Why:
+  - *Release-diff size* — the git-tracked dogfooded copy made the `5.0.0`/`5.1.0` release diff
+    +54k/−25k lines of build output; minified files are a few long lines each.
+  - *Tarball size* — every entry carried its own copy of the shared modules: shipped JS
+    2 425 583 B → 597 947 B, tarball 911 477 B → ~634 000 B (with the three docs).
+  - *Start-up* — kept within noise of `5.1.0` by Node's compile cache (see "Build").
+  - *The WASM precedent* — since `5.0.0` the hook already ships the tree-sitter `.wasm` grammars,
+    which nobody reads in the installed folder either, so "plain readable source" was no longer
+    true; auditability moved to "the public sources build to exactly these files".
+  The audit path (stated in the shipped `README.md` for the exact hook version, offline): the
+  sources at the release tag build to exactly the shipped files (`npm ci --ignore-scripts &&
+  npm run build` in `hook/`, then compare `hook/build/*.js` with `scripts/*.js`; the minified
+  output is byte-identical whatever the working directory), the
+  `log-hub-hook-<hook version>-sourcemaps.zip` release asset maps every shipped line back to those
+  sources, and each third-party licence ships as `wasm/<package>.LICENSE`. Nothing needs the
+  maps to run. Rejected along the way: a hot/cold `core` split (owner: the size difference is
+  small) and a WASM `core.js` (a JS engine in WASM interpreting it is slower and has no Node APIs).
+  The only binary content is the three tree-sitter `.wasm` files (the packages' own prebuilt
+  grammars, copied unchanged, loaded only in the upload path). No native binaries, no `.node`
+  addons, no run-time downloads. Performance-motivated native code still belongs on the server.
 - **Never augment Claude Code's transcripts** — upload them as is; the hook's own knowledge goes
   into `artisyn` lines (`.claude/rules/hook.md`). One owner-approved exception (hook `4.2.0`+):
   base64 binary payloads (images, PDFs) in a `claude` / `claude-subagent` upload are replaced with a

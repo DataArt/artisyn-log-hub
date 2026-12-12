@@ -1512,6 +1512,68 @@ test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tric
         for (const key of keys) expect(text.includes(key), `${key} in ${path.relative(kHome, file)}`).toBe(false);
       }
     });
+
+    await test.step('40 (hook 5.2.0, core.js). the bootstrap writes bin/ as one set — core.js and both receiver entries of the hook’s version, byte for byte; a 5.1.0-shaped standalone bin/ (no core.js) is upgraded as a set and the receiver started from it accepts OTEL; a newer set is never downgraded', async () => {
+      const bHome = makeFakeHome(dirs);
+      const bRepo = makeFakeGitRepo(dirs, { remote: 'git@git.arrakis.test:o/bin-set.git' });
+      const binDir = path.join(bHome, '.artisyn', 'otel', 'bin');
+      const SET = ['core.js', 'otel-ensure-receiver.js', 'otel-receiver.js', 'version.json'];
+      const bootstrap = async (): Promise<{ created: string[]; upgraded: string[] }> => {
+        const res = await runScript(toolDir, 'user-state-bootstrap.js', { cwd: bRepo }, {
+          home: bHome,
+          argv: ['--installer'],
+          rawStdin: JSON.stringify({ cwd: bRepo, traces: false }),
+        });
+        expect(res.code, `${res.stdout}\n${res.stderr}`).toBe(0);
+        const result: { ok: boolean; created: string[]; upgraded: string[] } = JSON.parse(res.stdout.trim().split('\n').pop() ?? '{}');
+        expect(result.ok, res.stdout).toBe(true);
+        return result;
+      };
+      const binFiles = () => fs.readdirSync(binDir).sort();
+      const expectToolSet = () => {
+        expect(binFiles(), 'bin/ holds exactly the receiver set').toEqual(SET);
+        for (const name of SET) {
+          expect(fs.readFileSync(path.join(binDir, name)).equals(fs.readFileSync(path.join(toolDir, name))), `bin/${name} is the hook’s own`).toBe(true);
+        }
+      };
+
+      // A fresh home: the set is created, core.js included.
+      const fresh = await bootstrap();
+      expect(fresh.created).toContain('bin');
+      expectToolSet();
+
+      // What hook 5.1.0 left: two standalone receiver bundles and its version.json, no core.js.
+      fs.rmSync(path.join(binDir, 'core.js'));
+      for (const name of ['otel-receiver.js', 'otel-ensure-receiver.js']) {
+        fs.writeFileSync(path.join(binDir, name), "#!/usr/bin/env node\n'use strict'; // a hook 5.1.0 standalone receiver bundle\n");
+      }
+      fs.writeFileSync(path.join(binDir, 'version.json'), JSON.stringify({ version: '5.1.0' }));
+      const upgraded = await bootstrap();
+      expect(upgraded.upgraded, 'the 5.1.0 bin/ is upgraded').toContain('bin');
+      expectToolSet();
+
+      // The receiver started from the upgraded bin/ answers as this hook and takes OTEL logs.
+      const bState = path.join(bHome, '.artisyn', 'otel');
+      const bAuth = { token: fs.readFileSync(path.join(bState, 'token'), 'utf8'), home: bHome };
+      const fromBin = await startSharedReceiver(binDir, { home: bHome, stateDir: bState, port: JSON.parse(fs.readFileSync(path.join(bState, 'port.json'), 'utf8')).port, idleTimeoutMs: 30_000 });
+      receivers.push(fromBin);
+      const hello = await sharedHello(fromBin.port, bAuth);
+      expect(hello.proofValid, hello.res.body).toBe(true);
+      expect(hello.res.json?.receiverVersion).toBe(version);
+      const logs = await rawRequest(fromBin.port, '/v1/logs', logsBody([{ sessionId: 'bin-set-1', nano: '1700000000000000000' }]));
+      expect(logs.status, logs.body).toBe(200);
+      await stopReceiver(fromBin);
+
+      // A newer set in bin/: this hook never downgrades it, not a byte changes.
+      const [major] = version.split('.');
+      fs.writeFileSync(path.join(binDir, 'version.json'), JSON.stringify({ version: `${Number(major) + 1}.0.0` }));
+      const before = new Map(SET.map((name) => [name, fs.readFileSync(path.join(binDir, name)).toString('base64')]));
+      const downgrade = await bootstrap();
+      expect(downgrade.created).not.toContain('bin');
+      expect(downgrade.upgraded).not.toContain('bin');
+      expect(binFiles()).toEqual(SET);
+      for (const name of SET) expect(fs.readFileSync(path.join(binDir, name)).toString('base64'), `bin/${name} untouched`).toBe(before.get(name));
+    });
   } finally {
     for (const r of receivers) await stopReceiver(r);
     killUploaderOf(keyHome);

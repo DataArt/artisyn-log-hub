@@ -271,7 +271,9 @@ test('@S-HOOK-04 the hook never blocks Claude: server down, hanging, 500 or 401 
         expect(res.stdout, `${script} / non-git dir: stdout`).toBe('');
         expect(res.stderr, `${script} / non-git dir: stderr`).toBe('');
         expect(fs.readdirSync(path.join(plain, '.artisyn')), `${script} / non-git dir: only the config, no work dir`).toEqual(['config']);
-        expect(fs.existsSync(path.join(home, '.artisyn')), `${script} / non-git dir: nothing in the home`).toBe(false);
+        // Hook 5.2.0: only Node's compile cache (~/.artisyn/compile-cache) may appear — a cache, not hook state.
+        const homeState = path.join(home, '.artisyn');
+        expect(fs.existsSync(homeState) ? fs.readdirSync(homeState).filter((n) => n !== 'compile-cache') : [], `${script} / non-git dir: nothing in the home`).toEqual([]);
       }
       // The other cases run in a git repo, where the hook does work: in a non-git dir they would be
       // no-ops too and no longer show the «one `exit:` line» contract.

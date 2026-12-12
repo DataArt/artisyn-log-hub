@@ -60,6 +60,11 @@ function listTarGzEntryNames(gz) {
   return names;
 }
 
+/** `Map<name, data>` of the archive's regular files. */
+function readTarGzFiles(gz) {
+  return new Map(require('../refresh-dogfooded-hook.js').readTarGz(gz));
+}
+
 function fixtureInstallMd(eventNames) {
   const hooks = {};
   for (const name of eventNames) hooks[name] = [];
@@ -253,11 +258,12 @@ describe('HOOK_JS_FILES packaging list', () => {
     assert.deepEqual(findEntryDrift(['a.js', 'b.js'], ['b.js', 'c.js']), { missing: ['a.js'], extra: ['c.js'] });
   });
 
-  test('a shipped bundle loses its sourceMappingURL line (the map is not shipped)', () => {
-    const { stripSourceMapComment } = require('../build-hooks-installer.js');
-    assert.equal(stripSourceMapComment(Buffer.from('x();\n//# sourceMappingURL=a.js.map\n')).toString(), 'x();\n');
-    const plain = Buffer.from('x();\n');
-    assert.equal(stripSourceMapComment(plain), plain);
+  test('core.js ships next to the entries and no source map ships (bundles keep their sourceMappingURL line)', () => {
+    const { shippedBuildFiles } = require('../build-hooks-installer.js');
+    const rels = shippedBuildFiles(path.join(os.tmpdir(), 'b')).map(([rel]) => rel);
+    assert.ok(rels.includes('core.js'), 'the thin entries require ./core.js');
+    for (const filename of HOOK_JS_FILES) assert.ok(rels.includes(filename), `${filename} is not shipped`);
+    assert.ok(!rels.some((rel) => rel.endsWith('.map')), 'source maps are a release asset, not part of the plugin');
   });
 
   test('the built tarball carries every listed script plus scripts/version.json', (t) => {
@@ -278,12 +284,24 @@ describe('HOOK_JS_FILES packaging list', () => {
     for (const [, licence] of require('../../hook/scripts/build.js').LICENSE_FILES) {
       assert.ok(names.includes(`${PLUGIN_ROOT}/scripts/wasm/${licence}`), `wasm/${licence} (MIT notice of a bundled package) is missing from the packed tarball`);
     }
+    assert.ok(names.includes(`${PLUGIN_ROOT}/scripts/core.js`), 'core.js is missing from the packed tarball');
     assert.deepEqual(
       names.filter(n => n.startsWith(`${PLUGIN_ROOT}/scripts/`) && /\.js$/.test(n)).length,
-      HOOK_JS_FILES.length,
-      'only the entry bundles ship as .js files',
+      HOOK_JS_FILES.length + 1,
+      'only the entries and core.js ship as .js files',
     );
     assert.ok(!names.some(n => n.endsWith('.map')), 'source maps are not shipped');
+    const files = readTarGzFiles(fs.readFileSync(HOOKS_TARBALL));
+    for (const [name, data] of files) {
+      if (!name.startsWith(`${PLUGIN_ROOT}/scripts/`) || !name.endsWith('.js')) continue;
+      const base = name.slice(name.lastIndexOf('/') + 1);
+      assert.match(data.toString('utf8'), new RegExp(`//# sourceMappingURL=${base.replace(/\./g, '\\.')}\\.map\\s*$`), `${base} keeps its sourceMappingURL line`);
+    }
+    for (const doc of ['README.md', 'INSTALL_HOOK.md', 'HOW_HOOK_WORKS.md']) {
+      assert.ok(names.includes(`${PLUGIN_ROOT}/${doc}`), `${doc} is missing from the plugin root`);
+    }
+    const readme = files.get(`${PLUGIN_ROOT}/README.md`).toString('utf8');
+    assert.ok(!/\{\{[A-Z_]+\}\}/.test(readme), 'the README audit section is filled at pack time');
     assert.ok(
       names.includes(`${PLUGIN_ROOT}/scripts/version.json`),
       'otel-receiver.js reads its receiverVersion from this sibling of its own __dirname',
