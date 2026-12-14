@@ -688,7 +688,8 @@ export const otelCalls = pgTable(
 );
 
 // One row per OTEL trace span. `attributes` holds the raw flattened span attributes (or
-// { _truncated: true, _bytes } over OTEL_SPAN_ATTRIBUTES_MAX_BYTES); `rollup_cost_usd_micros` =
+// over OTEL_SPAN_ATTRIBUTES_MAX_BYTES the largest values dropped and `_truncated`, `_bytes`,
+// `_dropped` added, or only { _truncated, _bytes }); `rollup_cost_usd_micros` =
 // own cost + the children's rollups.
 export const otelSpans = pgTable(
   'otel_spans',

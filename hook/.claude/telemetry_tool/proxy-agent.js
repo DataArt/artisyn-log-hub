@@ -133,4 +133,16 @@ function proxyLabel(url, env = process.env) {
   }
 }
 
-module.exports = { proxyAgentFor, proxyLabel, isLoopbackHostname, noProxyMatches };
+/**
+ * The `hostname` to put in `http(s).request` options for `url`: `URL.hostname` without the
+ * brackets of an IPv6 literal (`http://[fd00::10]:3000` → `fd00::10`). Node hands the option to
+ * `getaddrinfo` as is; Windows resolves `[fd00::10]`, glibc and macOS answer ENOTFOUND (hook 5.2.1).
+ * @param {URL} url
+ * @returns {string}
+ */
+function requestHostname(url) {
+  const h = url.hostname;
+  return h.startsWith('[') && h.endsWith(']') ? h.slice(1, -1) : h;
+}
+
+module.exports = { proxyAgentFor, proxyLabel, isLoopbackHostname, noProxyMatches, requestHostname };

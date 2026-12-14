@@ -41,7 +41,7 @@ const { spawnSync } = require('child_process');
 const { loadConfig, resolveTelemetryDir } = require('./env-context');
 const { getGitContext, getGitRoot } = require('./git-context');
 const { hookLog, hookLogTo } = require('./hook-log');
-const { proxyAgentFor } = require('./proxy-agent');
+const { proxyAgentFor, requestHostname } = require('./proxy-agent');
 const { buildSkillCatalog } = require('./skill-catalog');
 const { callLlmAsync, describeLlmFailure } = require('./claude-invoke-async');
 const {
@@ -190,7 +190,7 @@ function httpRequestJson(method, urlStr, apiKey, bodyObj, timeoutMs) {
     const transport = urlObj.protocol === 'https:' ? https : http;
     const req = transport.request(
       {
-        hostname: urlObj.hostname,
+        hostname: requestHostname(urlObj),
         port: urlObj.port || (urlObj.protocol === 'https:' ? 443 : 80),
         path: urlObj.pathname + urlObj.search,
         method,

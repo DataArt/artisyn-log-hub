@@ -27,7 +27,7 @@ const http = require('http');
 const https = require('https');
 
 const { getGitContext, getWorkDirPath, ensureWorkDir } = require('./git-context');
-const { proxyAgentFor } = require('./proxy-agent');
+const { proxyAgentFor, requestHostname } = require('./proxy-agent');
 const {
   validateToolName,
   normalizeToolName,
@@ -125,7 +125,7 @@ function httpGetJson(urlStr, apiKey, timeoutMs) {
       const transport = urlObj.protocol === 'https:' ? https : http;
       const req = transport.request(
         {
-          hostname: urlObj.hostname,
+          hostname: requestHostname(urlObj),
           port: urlObj.port || (urlObj.protocol === 'https:' ? 443 : 80),
           path: urlObj.pathname + urlObj.search,
           method: 'GET',

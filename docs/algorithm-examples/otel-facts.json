@@ -305,8 +305,8 @@
     "input": {"kind": "spans", "lines": [
       {"signal": "spans", "record": {"traceId": "t-44", "spanId": "s-44", "name": "claude_code.tool", "startTimeUnixNano": "1793354400000000000", "attributes": [{"key": "big", "value": {"stringValue": {"$repeat": ["x", 70000]}}}]}}
     ]},
-    "expected": {"skipped": 0, "spans": [{"spanId": "s-44", "attributes": {"_truncated": true, "_bytes": 70010}}]},
-    "note": "Rule 9: the JSON {\"big\":\"<70000 x>\"} is 8 + 70000 + 2 = 70010 bytes > 65536 -> replaced by the truncation marker with _bytes 70010"
+    "expected": {"skipped": 0, "spans": [{"spanId": "s-44", "attributes": {"_truncated": true, "_bytes": 70010, "_dropped": ["big"]}}]},
+    "note": "Rule 9: the JSON {\"big\":\"<70000 x>\"} is 8 + 70000 + 2 = 70010 bytes > 65536 -> its only value is dropped; the marker names it in _dropped"
   },
   {
     "id": "OF-45",
@@ -659,5 +659,37 @@
     "input": {"kind": "reclassSeq", "queuedSeq": 12, "transcriptSeq": null, "stateSeq": 9},
     "expected": {"coveredSeq": 9},
     "note": "Rule 2a: never past stateSeq (the root's OTEL state was recreated after the transcript was queued)"
+  },
+  {
+    "id": "OF-79",
+    "input": {"kind": "spans", "lines": [
+      {"signal": "spans", "record": {"traceId": "t-79", "spanId": "s-79", "name": "claude_code.llm_request", "startTimeUnixNano": "1793354400000000000", "attributes": [{"key": "big", "value": {"stringValue": {"$repeat": ["x", 70000]}}}, {"key": "a", "value": {"stringValue": "1"}}, {"key": "b", "value": {"stringValue": "2"}}]}}
+    ]},
+    "expected": {"skipped": 0, "spans": [{"spanId": "s-79", "attributes": {"a": "1", "b": "2", "_truncated": true, "_bytes": 70026, "_dropped": ["big"]}}]},
+    "note": "Rule 9: one huge value among small ones (70026 bytes > 65536) -> only the huge one is dropped, a and b are kept"
+  },
+  {
+    "id": "OF-80",
+    "input": {"kind": "spans", "lines": [
+      {"signal": "spans", "record": {"traceId": "t-80", "spanId": "s-80", "name": "claude_code.llm_request", "startTimeUnixNano": "1793354400000000000", "attributes": [{"key": "k1", "value": {"stringValue": {"$repeat": ["x", 40000]}}}, {"key": "k2", "value": {"stringValue": {"$repeat": ["y", 30000]}}}, {"key": "c", "value": {"stringValue": "z"}}]}}
+    ]},
+    "expected": {"skipped": 0, "spans": [{"spanId": "s-80", "attributes": {"k2": {"$repeat": ["y", 30000]}, "c": "z", "_truncated": true, "_bytes": 70025, "_dropped": ["k1"]}}]},
+    "note": "Rule 9: two large values (70025 bytes) -> dropping the largest (k1, 40000) is enough; k2 (30000) and c stay"
+  },
+  {
+    "id": "OF-81",
+    "input": {"kind": "spans", "lines": [
+      {"signal": "spans", "record": {"traceId": "t-81", "spanId": "s-81", "name": "claude_code.llm_request", "startTimeUnixNano": "1793354400000000000", "attributes": [{"key": "a1", "value": {"stringValue": {"$repeat": ["x", 40000]}}}, {"key": "a2", "value": {"stringValue": {"$repeat": ["y", 40000]}}}]}}
+    ]},
+    "expected": {"skipped": 0, "spans": [{"spanId": "s-81", "attributes": {"a2": {"$repeat": ["y", 40000]}, "_truncated": true, "_bytes": 80017, "_dropped": ["a1"]}}]},
+    "note": "Rule 9: two values of equal size (80017 bytes) -> the tie goes by key order, a1 is dropped first and a2 then fits"
+  },
+  {
+    "id": "OF-82",
+    "input": {"kind": "spans", "lines": [
+      {"signal": "spans", "record": {"traceId": "t-82", "spanId": "s-82", "name": "claude_code.llm_request", "startTimeUnixNano": "1793354400000000000", "attributes": {"$attrs": ["tag", 10000, "v"]}}}
+    ]},
+    "expected": {"skipped": 0, "spans": [{"spanId": "s-82", "attributes": {"_truncated": true, "_bytes": 138895}}]},
+    "note": "Rule 9: 10000 tiny values (138895 bytes) -> even with every value dropped, the _dropped list (98895 bytes) does not fit, so only the bare marker is stored"
   }
 ]

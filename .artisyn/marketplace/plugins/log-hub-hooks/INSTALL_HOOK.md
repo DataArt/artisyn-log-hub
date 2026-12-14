@@ -737,7 +737,7 @@ out-of-range value is ignored and the built-in default applies, so leaving them 
 
 | Key | Default | Type | Description |
 |---|---|---|---|
-| `serverUrl` | `""` | string | Either file; the local one wins (new installs write it to `log-hub.local.json`). Base URL of artisyn-log-hub, and the **only** thing deciding where logs are uploaded — no host is hardcoded anywhere in the hook. Empty → upload skipped. Every upload run records the origin it used as `target=<origin>` in `hook.log`. |
+| `serverUrl` | `""` | string | Either file; the local one wins (new installs write it to `log-hub.local.json`). Base URL of artisyn-log-hub, and the **only** thing deciding where logs are uploaded — no host is hardcoded anywhere in the hook. Empty → upload skipped. Every upload run records the origin it used as `target=<origin>` in `hook.log`. An IPv6 literal (`http://[fd00::10]:3000`) works on every OS since hook `5.2.1`; older hooks fail it on Linux / macOS with `ENOTFOUND` — use a host name there. |
 | `apiKey` | _(absent)_ | string | `log-hub.local.json` only. Empty/absent → upload skipped. |
 | `requireHttps` | _(absent)_ | boolean | `log-hub.local.json` only (hook `3.5.0`+, written by the installer for an https server). `true` refuses a plain `http://` non-loopback `serverUrl`; absent/`false` allows it (the installer warns once). |
 | `telemetryDir` | `""` | string | Where JSONL event files are written; relative to the project root, or absolute inside it. A UNC path or a path outside the root is rejected (hook `3.5.0`+). Empty → `<repo-root>/.artisyn/ai_work_dir/telemetry`. |

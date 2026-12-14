@@ -168,7 +168,9 @@ it.each(rows)('$id', ({ input, expected }) => {
         startTime: s.startTime.toISOString(),
         endTime: iso(s.endTime),
       }));
-      expect({ spans, skipped: result.skipped }).toMatchObject(expected);
+      expect({ spans, skipped: result.skipped }).toMatchObject(
+        expandRepeat(expected) as Record<string, unknown>,
+      );
       return;
     }
     case 'account': {
