@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "OTEL facts: call structure, event time, call key, buckets, intervals, spans, query sources, account, tags"
 description: "The OTEL tabs (repository, session, team) show what Claude Code's telemetry reports: every API call with its cost, where it came from (main thread, sub-agent, or a hidden call no transcript records), when it happened, and the trace spans of each turn; the same lines also give the session's user tags."
 tags: [algorithm]
-generated: { by: "claude:opus-5.5", at: "2026-12-09T12:00:00+04:00" }
+generated: { by: "claude:opus-5.5", at: "2026-12-15T12:00:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -135,9 +135,13 @@ expands them in the input and in the expected values), so a large value fits in 
    - `name` as sent (cut to 255; an unknown name is kept); `requestId`, `agentId` from their
      attributes; `querySource` = `query_source_safe`, else `query_source`; `context` =
      `llm_request.context` cut to 32.
-   - `attributes` = the flattened attribute map (`key → unwrapped value`). When its JSON is
-     larger than `OTEL_SPAN_ATTRIBUTES_MAX_BYTES` = 65536 bytes it becomes
-     `{ "_truncated": true, "_bytes": <that size> }`.
+   - `attributes` = the flattened attribute map (`key → unwrapped value`), as is while its JSON
+     is at most `OTEL_SPAN_ATTRIBUTES_MAX_BYTES` = 65536 bytes. Over that, values are dropped
+     largest first (size of the value's JSON; ties in key order) until the rest plus
+     `"_truncated": true, "_bytes": <original size>, "_dropped": [<dropped keys, in drop order>]`
+     fits; the other attributes stay as they are (Claude Code `2.1.346`+ can put a long list of
+     offered tool names on a span). When even every value dropped does not fit (the `_dropped`
+     list itself is too long), the map is `{ "_truncated": true, "_bytes": <original size> }`.
 10. **Query-source dictionary** (DD-21): the names the dictionary marks visible equal
     `TRANSCRIPT_QUERY_SOURCES`. `lookupQuerySource(name)`: a dictionary name → its description
     and `hidden`, `known: true`; `agent:<x>` → `"Sub-agent thread (<x>)"`, visible, known; any
@@ -199,7 +203,9 @@ expands them in the input and in the expected values), so a large value fits in 
 - Time zones: OF-34..OF-37 (blank OF-37).
 - Calls: field extraction and filtering OF-38, duplicate key keeps the last OF-39, no time OF-40.
 - Spans: full row OF-41, empty parent / open span / unknown name OF-42, every skip reason OF-43,
-  oversized attributes OF-44.
+  oversized attributes: the only value dropped OF-44, the small ones kept OF-79, the largest
+  first and only as many as needed OF-80, a size tie in key order OF-81, the bare marker when the
+  `_dropped` list does not fit OF-82.
 - Dictionary: OF-45..OF-49 (unknown name OF-48).
 - Optional call fields (rule 8): the 5m/1h split and all seven attributes present OF-50; a
   reported `0` vs a non-numeric split, empty / non-string text and absent attributes OF-51;
@@ -218,7 +224,7 @@ expands them in the input and in the expected values), so a large value fits in 
 
 ## Examples
 
-Rows (78): [`docs/algorithm-examples/otel-facts.json`](../../algorithm-examples/otel-facts.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (82): [`docs/algorithm-examples/otel-facts.json`](../../algorithm-examples/otel-facts.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 
@@ -234,6 +240,9 @@ Rows (78): [`docs/algorithm-examples/otel-facts.json`](../../algorithm-examples/
 - "Interval boundaries exclusive" (`<` instead of `<=`) -> OF-28, OF-30.
 - "Duplicate key keeps the first occurrence" -> OF-39.
 - "query_source wins over query_source_safe" -> OF-41.
+- "Over the cap the whole map becomes the marker" -> OF-79, OF-80; "drop every value" -> OF-80;
+  "drop the smallest first" -> OF-80; "a tie drops the last key" -> OF-81; "no fallback when the
+  `_dropped` list is too long" -> OF-82.
 - "Unknown query source is visible" -> OF-48.
 - "A missing 5m/1h split reads as 0" -> OF-53; "a non-numeric split reads as 0" -> OF-51;
   "no width cap" -> OF-52.

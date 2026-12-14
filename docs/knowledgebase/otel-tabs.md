@@ -145,7 +145,9 @@ ids), so backfilled history never stays provisional.
 
 - `extractOtelSpans` reads `signal === 'spans'` lines; ids over their caps skip the span
   (counted), names etc. are cut to 255, `context` to 32, attributes over
-  `OTEL_SPAN_ATTRIBUTES_MAX_BYTES` (64 KiB) become `{ _truncated, _bytes }`. Unknown names or
+  `OTEL_SPAN_ATTRIBUTES_MAX_BYTES` (64 KiB) lose their largest values first and gain
+  `_truncated`, `_bytes`, `_dropped` (the bare `{ _truncated, _bytes }` only when even that does
+  not fit; `algorithms/otel-facts.md` rule 9). Unknown names or
   attributes never fail ingest.
 - An `llm_request` span takes `cost_usd_micros` from `otel_calls` by `request_id`, in either
   arrival order.

@@ -54,7 +54,7 @@ const zlib = require('zlib');
 
 const { hookLog } = require('./hook-log');
 const { canResumePending } = require('./upload-skip');
-const { proxyAgentFor, proxyLabel } = require('./proxy-agent');
+const { proxyAgentFor, proxyLabel, requestHostname } = require('./proxy-agent');
 
 const HOOK_FILE = 'upload-logs.js';
 
@@ -1202,7 +1202,8 @@ function uploadFile(serverUrl, apiKey, namespace, sessionId, body, timeoutMs, ho
 
     const transport = urlObj.protocol === 'https:' ? https : http;
     const options = {
-      hostname: urlObj.hostname,
+      // Without IPv6 brackets: glibc / macOS getaddrinfo reject `[::1]` (hook 5.2.1).
+      hostname: requestHostname(urlObj),
       port: urlObj.port || (urlObj.protocol === 'https:' ? 443 : 80),
       path: urlObj.pathname + urlObj.search,
       method: 'POST',

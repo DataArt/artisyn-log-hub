@@ -68,7 +68,6 @@
 //   - hook/.claude/telemetry_tool/__tests__/otel-register.test.js — receiver side of register (≈ 6)
 import { spawnSync } from 'child_process';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import * as zlib from 'zlib';
 import { test, expect } from '../fixtures';
@@ -78,6 +77,7 @@ import {
   clockShift,
   copyToolDir,
   copyToolDirTo,
+  externalIPv4,
   freeLoopbackPort,
   HOOK_SOURCE_DIR,
   makeFakeGitRepo,
@@ -235,14 +235,6 @@ function sessionLines(otelDir: string, sessionId: string): Array<Record<string, 
           return parsed;
         }),
     );
-}
-
-/** A non-internal IPv4 address of this machine, or null. */
-function externalIPv4(): string | null {
-  for (const list of Object.values(os.networkInterfaces())) {
-    for (const a of list ?? []) if (a.family === 'IPv4' && !a.internal) return a.address;
-  }
-  return null;
 }
 
 /**

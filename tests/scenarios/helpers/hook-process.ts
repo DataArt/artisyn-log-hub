@@ -713,6 +713,58 @@ export function waitForPort(port: number, { timeoutMs = 5000, intervalMs = 50 } 
   });
 }
 
+/** A non-internal IPv4 address of this machine, or null. */
+export function externalIPv4(): string | null {
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const a of list ?? []) if (a.family === 'IPv4' && !a.internal) return a.address;
+  }
+  return null;
+}
+
+export interface TcpForwarder {
+  /** `http://<external IPv4>:<port>` — a remote-looking URL that reaches 127.0.0.1:`targetPort`. */
+  url: string;
+  close: () => Promise<void>;
+}
+
+/**
+ * A TCP forwarder on this machine's external IPv4 to 127.0.0.1:`targetPort`, or null when the
+ * machine has no external IPv4. For a hook that must see a non-loopback, bracket-free server URL —
+ * a frozen hook dials `[::ffff:127.0.0.1]` with its brackets, which glibc / macOS cannot resolve.
+ */
+export async function startTcpForwarder(targetPort: number): Promise<TcpForwarder | null> {
+  const ip = externalIPv4();
+  if (!ip) return null;
+  const sockets = new Set<net.Socket>();
+  const server = net.createServer((client) => {
+    const upstream = net.connect({ host: '127.0.0.1', port: targetPort });
+    sockets.add(client).add(upstream);
+    const drop = () => {
+      client.destroy();
+      upstream.destroy();
+    };
+    client.on('error', drop).on('close', () => sockets.delete(client));
+    upstream.on('error', drop).on('close', () => sockets.delete(upstream));
+    client.pipe(upstream).pipe(client);
+  });
+  const port = await new Promise<number>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, ip, () => {
+      const addr = server.address();
+      if (addr && typeof addr === 'object') resolve(addr.port);
+      else reject(new Error('forwarder has no port'));
+    });
+  });
+  return {
+    url: `http://${ip}:${port}`,
+    close: () =>
+      new Promise<void>((resolve) => {
+        for (const s of sockets) s.destroy();
+        server.close(() => resolve());
+      }),
+  };
+}
+
 export interface ReceiverParams {
   port?: number;
   dir?: string;

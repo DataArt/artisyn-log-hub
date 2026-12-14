@@ -132,6 +132,7 @@ import {
   spawnReceiver,
   startFakeLogHub,
   startSharedReceiver,
+  startTcpForwarder,
   stopReceiver,
   subagentsDir,
   tempDirs,
@@ -1191,33 +1192,45 @@ test('@S-COMPAT-01 frozen 1.6.2, 2.6.1 and 2.28.0 hooks against the current serv
 
     // Steps 33–34 (2026-12-10 otel-loss-waf-heal, FR-8): the server now stages bodies as received
     // and advertises zstd; the hook compresses every remote send and steps down its encoding
-    // ladder. Both URLs below address loopback in a form the hooks do not treat as loopback
-    // (`[::ffff:127.0.0.1]`), so they compress exactly as for a remote server.
+    // ladder. The current hook (step 34) gets a URL that addresses loopback in a form the hooks do
+    // not treat as loopback (`[::ffff:127.0.0.1]`), so it compresses exactly as for a remote server.
+    // The frozen 4.0.0 hook (step 33) passes that host to getaddrinfo with its brackets, which only
+    // Windows resolves (fixed in 5.2.1, GH-253), so it reaches the stand through a TCP forwarder on
+    // this machine's external IPv4 instead — remote-looking and bracket-free on every OS.
     const remote = (url: string) => `http://[::ffff:127.0.0.1]:${new URL(url).port}`;
 
     await test.step('33. FR-8: the frozen 4.0.0 hook (the last before this change; same upload and gzip code as 3.7.1) against the new server as a remote one — a full upload and an append, gzipped above its size gates, are accepted and the stored body equals the file', async () => {
-      const legacy40 = copyFrozenHook(dirs, '4.0.0');
-      expect(legacy40.frozen.version).toBe('4.0.0');
-      const repo = makeFakeGitRepo(dirs, { remote: `git@git.arrakis.test:compat/${run}/v40-waf.git` });
-      const home = makeFakeHome(dirs);
-      writeStandConfig(repo, remote(stand.url), key.key, { sendLogsTimeoutMs: 15_000 });
-      const sid = `c40w-${run}`;
-      const file = path.join(claudeProjectDir(home, repo), `${sid}.jsonl`);
-      // ≈ 40 KB: over 4.0.0's 16 KB append and 8 KB realtime gates, so it sends gzip.
-      const rows = transcriptLines(sid, 'main', repo, 20, 1000);
-      fs.writeFileSync(file, ndjson(rows));
-      const stop = () => runScript(legacy40.toolDir, 'send-logs-hook.js', { hook_event_name: 'Stop', session_id: sid, cwd: repo }, { home, timeoutMs: 60_000 });
-      expectRunOk(await stop(), '4.0.0 first Stop');
-      expect(lastDone(readHookLog(repo, 'send-logs-hook.js')).failed).toBe(0);
-      await waitForQueueIdle(db, owner.id);
-      expect(await storedBody(db, sid, 'claude')).toEqual(rows);
+      const forwarder = await startTcpForwarder(Number(new URL(stand.url).port));
+      if (!forwarder) {
+        test.info().annotations.push({ type: 'skipped-step', description: 'step 33: no external IPv4 to address the stand as a remote server' });
+        return;
+      }
+      try {
+        const legacy40 = copyFrozenHook(dirs, '4.0.0');
+        expect(legacy40.frozen.version).toBe('4.0.0');
+        const repo = makeFakeGitRepo(dirs, { remote: `git@git.arrakis.test:compat/${run}/v40-waf.git` });
+        const home = makeFakeHome(dirs);
+        writeStandConfig(repo, forwarder.url, key.key, { sendLogsTimeoutMs: 15_000 });
+        const sid = `c40w-${run}`;
+        const file = path.join(claudeProjectDir(home, repo), `${sid}.jsonl`);
+        // ≈ 40 KB: over 4.0.0's 16 KB append and 8 KB realtime gates, so it sends gzip.
+        const rows = transcriptLines(sid, 'main', repo, 20, 1000);
+        fs.writeFileSync(file, ndjson(rows));
+        const stop = () => runScript(legacy40.toolDir, 'send-logs-hook.js', { hook_event_name: 'Stop', session_id: sid, cwd: repo }, { home, timeoutMs: 60_000 });
+        expectRunOk(await stop(), '4.0.0 first Stop');
+        expect(lastDone(readHookLog(repo, 'send-logs-hook.js')).failed).toBe(0);
+        await waitForQueueIdle(db, owner.id);
+        expect(await storedBody(db, sid, 'claude')).toEqual(rows);
 
-      const more = transcriptLines(sid, 'main', repo, 40, 1000).slice(rows.length).map((r, i) => ({ ...r, uuid: `g${i}` }));
-      fs.appendFileSync(file, ndjson(more));
-      expectRunOk(await stop(), '4.0.0 second Stop');
-      expect(lastDone(readHookLog(repo, 'send-logs-hook.js')).failed).toBe(0);
-      await waitForQueueIdle(db, owner.id);
-      expect(await storedBody(db, sid, 'claude'), 'the append delta landed').toEqual([...rows, ...more]);
+        const more = transcriptLines(sid, 'main', repo, 40, 1000).slice(rows.length).map((r, i) => ({ ...r, uuid: `g${i}` }));
+        fs.appendFileSync(file, ndjson(more));
+        expectRunOk(await stop(), '4.0.0 second Stop');
+        expect(lastDone(readHookLog(repo, 'send-logs-hook.js')).failed).toBe(0);
+        await waitForQueueIdle(db, owner.id);
+        expect(await storedBody(db, sid, 'claude'), 'the append delta landed').toEqual([...rows, ...more]);
+      } finally {
+        await forwarder.close();
+      }
     });
 
     await test.step('34. FR-8: the current hook against a fake older Log Hub (no X-LogHub-Accept-Encoding, zstd → 415): every upload goes gzip, never zstd, nothing fails; the append delta goes gzip too', async () => {
