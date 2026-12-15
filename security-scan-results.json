@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "commit": "0ccbd4d4563fb952cfa123b87f9863415d3c0de3",
-  "date": "2026-12-14T22:44:49.771Z",
+  "date": "2026-12-15T23:00:04.334Z",
   "ref": "main",
   "rows": [
     {
@@ -18,7 +18,7 @@
       "fixable": 0,
       "note": "6 medium",
       "version": "1.1308.3",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49411439984"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49668674080"
     },
     {
       "tool": "snyk-oss",
@@ -34,7 +34,7 @@
       "fixable": 0,
       "note": "3 high, 11 medium",
       "version": "1.1308.3",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49411439984"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49668674080"
     },
     {
       "tool": "snyk-oss",
@@ -50,7 +50,7 @@
       "fixable": 0,
       "note": "no issues",
       "version": "1.1308.3",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49411439984"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49668674080"
     },
     {
       "tool": "config-guard",
@@ -65,7 +65,7 @@
       },
       "fixable": 0,
       "note": "",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49411439984"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49668674080"
     },
     {
       "tool": "lockfile-lint",
@@ -81,7 +81,7 @@
       "fixable": 0,
       "note": "ok",
       "version": "5.1.0",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49411439984"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49668674080"
     },
     {
       "tool": "npm-signatures",
@@ -97,7 +97,7 @@
       "fixable": 0,
       "note": "ok",
       "version": "11.20.0",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49411439984"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49668674080"
     },
     {
       "tool": "actionlint",
@@ -113,7 +113,7 @@
       "fixable": 0,
       "note": "ok",
       "version": "1.7.12",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49411439984"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49668674080"
     },
     {
       "tool": "zizmor",
@@ -129,7 +129,7 @@
       "fixable": 0,
       "note": "no issues",
       "version": "1.31.1",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49411439984"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49668674080"
     },
     {
       "tool": "hadolint",
@@ -145,7 +145,7 @@
       "fixable": 0,
       "note": "no issues",
       "version": "2.15.1",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49411439984"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49668674080"
     },
     {
       "tool": "compose",
@@ -161,7 +161,7 @@
       "fixable": 0,
       "note": "ok",
       "version": "2.38.2",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49411439984"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49668674080"
     },
     {
       "tool": "snyk-container",
@@ -175,9 +175,9 @@
         "low": 14
       },
       "fixable": 0,
-      "note": "as of 2026-12-14 19:04 UTC: 14 low",
+      "note": "14 low",
       "version": "1.1308.3",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49367388782"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49668674080"
     },
     {
       "tool": "node-runtime",
@@ -193,7 +193,7 @@
       "fixable": 0,
       "note": "26.15.0 is the latest patch",
       "version": "26.15.0",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49411439984"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49668674080"
     },
     {
       "tool": "node-runtime",
@@ -209,7 +209,7 @@
       "fixable": 0,
       "note": "26.15.0 is the latest patch",
       "version": "26.15.0",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49411439984"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/49668674080"
     },
     {
       "tool": "virustotal",
@@ -223,8 +223,8 @@
         "low": 0
       },
       "fixable": 0,
-      "note": "as of 2026-12-14 19:04 UTC: 0/73 engines",
-      "link": "https://www.virustotal.com/gui/file/d19512dab8cf2e2fd87d8e77efb3573ab927dde623e85d0211e184351b2a7c0d"
+      "note": "0/73 engines",
+      "link": "https://www.virustotal.com/gui/file/372dce515cc70e88f8a55989dcf3dac3e6d7108873e10bfd72569c8511c4b653"
     },
     {
       "tool": "virustotal",
@@ -238,8 +238,8 @@
         "low": 0
       },
       "fixable": 0,
-      "note": "as of 2026-12-14 19:04 UTC: 0/73 engines",
-      "link": "https://www.virustotal.com/gui/file/32b85e9402077a7e7089be860e138d229ce2d4a797e34f6c89158ce1684e83dc"
+      "note": "0/73 engines",
+      "link": "https://www.virustotal.com/gui/file/8730e95540b446f45702c64869a1d859b7ecd3140b734310a92c77df3542abae"
     }
   ]
 }
