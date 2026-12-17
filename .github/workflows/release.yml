@@ -218,12 +218,22 @@ jobs:
       - name: Install the hook's dependencies
         run: npm ci --prefix hook --ignore-scripts
 
-      # Writes the loose kit files, both zips and SHA256SUMS.
+      # Writes the loose kit files, both zips and SHA256SUMS. The output goes to a file and is
+      # printed afterwards: a child the kit leaves behind (the esbuild service of the hook build -
+      # release-kit.js now stops it) then cannot hold the step's stdout/stderr open, which kept the
+      # 2026-12-17 run in this step for the whole job timeout after the kit was already written.
+      # The step timeout turns any other hang into a quick, re-runnable failure (a run takes ~1 s).
       - name: Build the install kit
+        timeout-minutes: 5
         env:
           VERSION: ${{ needs.plan.outputs.version }}
           SHA: ${{ github.sha }}
-        run: node scripts/release-kit.js --version "$VERSION" --commit "$SHA" --out "$RUNNER_TEMP/kit"
+        run: |
+          rc=0
+          node scripts/release-kit.js --version "$VERSION" --commit "$SHA" --out "$RUNNER_TEMP/kit" \
+            > "$RUNNER_TEMP/release-kit.log" 2>&1 < /dev/null || rc=$?
+          cat "$RUNNER_TEMP/release-kit.log"
+          exit "$rc"
 
       - name: Upload release-kit
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
