@@ -527,7 +527,13 @@ since hook `4.0.0` there is no `~/.artisyn/installer/` either (the downgrade gua
 
 **A teammate who only cloned the repo** (hook `4.0.0`+) does not need to run the installer for the shared
 receiver: the plugin is enabled by the committed `.claude/settings.json`, and the first Claude Code session
-creates their per-user state and writes the user OTEL keys (they take effect from the next session). They
+creates their per-user state and writes the user OTEL keys (they take effect from the next session). That first
+session must be **interactive** in a trusted folder: Claude Code then registers the repo-local directory marketplace
+(`known_marketplaces.json`) and loads the plugin; `claude -p` in a never-opened clone loads nothing, on 2.1.348 and
+2.1.351 alike (PoC `docs/pocs/2026-12-17-1313-cc-2-1-349-plugin-and-otel/`; the 2.1.349 "project marketplaces are
+no longer downloaded at startup" change does not affect a directory marketplace). For scripts / CI the installer, or
+`claude plugin marketplace add ./.artisyn/marketplace` + `claude plugin install log-hub-hooks@<name> --scope project`
+(what `runClaudePluginActivation` runs; no committed file changes), activates it. They
 still need their own API key in the gitignored `.artisyn/config/log-hub.local.json` (`serverUrl`, `apiKey`).
 A foreign collector in their user settings is left alone with one `warn`; running the installer there lets
 them choose `proxy` / `keep` / `replace`. The hook (`lifecycle-hook.js` `SessionStart`, and every

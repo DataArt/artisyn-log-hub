@@ -1,0 +1,13 @@
+{
+  "enabledPlugins": {
+    "probe@probe-mkt": true
+  },
+  "extraKnownMarketplaces": {
+    "probe-mkt": {
+      "source": {
+        "source": "directory",
+        "path": "./.artisyn/marketplace"
+      }
+    }
+  }
+}

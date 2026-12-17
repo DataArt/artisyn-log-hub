@@ -177,6 +177,8 @@ export interface ExtractedOtelCall {
   agentName: string | null;
   mcpServerName: string | null;
   mcpToolName: string | null;
+  /** `request_status` (Claude Code 2.1.349+: `failed` / `cancelled`); null when absent. */
+  requestStatus: string | null;
 }
 
 /**
@@ -245,6 +247,11 @@ export function extractOtelCalls(lines: unknown[]): ExtractedOtelCall[] {
         NAME_TEXT_MAX,
       ),
       mcpToolName: cappedStringAttrOf(attrs, 'mcp_tool.name', NAME_TEXT_MAX),
+      requestStatus: cappedStringAttrOf(
+        attrs,
+        'request_status',
+        SHORT_TEXT_MAX,
+      ),
     });
   }
   return [...byKey.values()];
@@ -499,14 +506,58 @@ function idOf(value: unknown): string | null | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
-/** The attributes, or the truncation marker when they serialize over the byte cap (DD-10). */
+/**
+ * The attributes as they are when they serialize within the byte cap (DD-10). Over it, values are
+ * dropped largest first (serialized size; ties in key order) until the rest plus the marker
+ * `{ _truncated, _bytes, _dropped }` fits, so one huge attribute (Claude Code 2.1.346+ lists the
+ * offered tool names) no longer costs every other one. When even the marker alone does not fit,
+ * only `{ _truncated, _bytes }` is kept.
+ */
 function capAttributes(
   attrs: Record<string, unknown>,
 ): Record<string, unknown> {
   const bytes = Buffer.byteLength(JSON.stringify(attrs), 'utf8');
-  return bytes > OTEL_SPAN_ATTRIBUTES_MAX_BYTES
-    ? { _truncated: true, _bytes: bytes }
-    : attrs;
+  if (bytes <= OTEL_SPAN_ATTRIBUTES_MAX_BYTES) return attrs;
+  const utf8 = (s: string) => Buffer.byteLength(s, 'utf8');
+  const entries = Object.keys(attrs).map((key, order) => {
+    const keyBytes = utf8(JSON.stringify(key));
+    // `"key":value` — JSON.stringify drops an undefined value, which flattening never produces.
+    return {
+      key,
+      order,
+      keyBytes,
+      size: utf8(JSON.stringify(attrs[key]) ?? 'null'),
+    };
+  });
+  const bySize = [...entries].sort(
+    (a, b) => b.size - a.size || a.order - b.order,
+  );
+  // Running byte count of `{...kept, _truncated, _bytes, _dropped}`; the final check is exact.
+  let keptBytes = entries.reduce((n, e) => n + e.keyBytes + 1 + e.size, 0);
+  let keptCount = entries.length;
+  const markerFixed = utf8(`"_truncated":true,"_bytes":${bytes},"_dropped":`);
+  let droppedListBytes = 2; // `[]`
+  const dropped: string[] = [];
+  const kept: Record<string, unknown> = { ...attrs };
+  for (const e of bySize) {
+    delete kept[e.key];
+    keptBytes -= e.keyBytes + 1 + e.size;
+    keptCount--;
+    droppedListBytes += e.keyBytes + (dropped.length > 0 ? 1 : 0);
+    dropped.push(e.key);
+    const estimate = 2 + keptBytes + keptCount + markerFixed + droppedListBytes;
+    if (estimate > OTEL_SPAN_ATTRIBUTES_MAX_BYTES) continue;
+    const capped = {
+      ...kept,
+      _truncated: true,
+      _bytes: bytes,
+      _dropped: dropped,
+    };
+    if (utf8(JSON.stringify(capped)) <= OTEL_SPAN_ATTRIBUTES_MAX_BYTES) {
+      return capped;
+    }
+  }
+  return { _truncated: true, _bytes: bytes };
 }
 
 /**

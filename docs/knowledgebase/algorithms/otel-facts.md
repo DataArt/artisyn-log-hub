@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "OTEL facts: call structure, event time, call key, buckets, intervals, spans, query sources, account, tags"
 description: "The OTEL tabs (repository, session, team) show what Claude Code's telemetry reports: every API call with its cost, where it came from (main thread, sub-agent, or a hidden call no transcript records), when it happened, and the trace spans of each turn; the same lines also give the session's user tags."
 tags: [algorithm]
-generated: { by: "claude:opus-5.5", at: "2026-12-09T12:00:00+04:00" }
+generated: { by: "claude:opus-5.5", at: "2026-12-17T15:00:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -54,7 +54,7 @@ Every example row has `input.kind`, which picks the rule:
 
 | `kind` | Input | Expected |
 |---|---|---|
-| `classify` | `inTree`, `inSubagentTranscript`, `querySource`, `treeHasRequestIds`, `provisional` | `{ structure }` |
+| `classify` | `inTree`, `inSubagentTranscript`, `querySource`, `treeHasRequestIds`, `provisional`, optional `requestStatus` | `{ structure }` |
 | `provisional` | `firstSeq`, `transcriptSeq` (number or null) | `{ provisional }` |
 | `reclassSeq` | `queuedSeq` (number or null), `transcriptSeq` (number or null), `stateSeq` | `{ coveredSeq }` |
 | `eventTime` | `line` | `{ eventTime }` (ISO or null) |
@@ -84,6 +84,10 @@ expands them in the input and in the expected values), so a large value fits in 
      has not caught up yet), the transcript fallback: `agent` → `subagent`; `querySource` in
      `TRANSCRIPT_QUERY_SOURCES` = `repl_main_thread`, `sdk` → `main`; anything else, `null`
      included → `hidden`.
+   - Else, when `requestStatus` is `failed` or `cancelled` (Claude Code 2.1.349+: a try whose
+     response broke or was stopped is its own call with its own request id and cost; only the
+     retry reaches the transcript), the same transcript fallback, so the try's cost stays in the
+     thread that made it. Any other value, `null` or absent (older versions) is a completed call.
    - Else (the transcript is complete and does not hold the call) → `hidden`, whatever the
      `querySource`. This is "equality at rest": once nothing is provisional, `hidden` is exactly
      the set of calls missing from the transcript.
@@ -127,6 +131,8 @@ expands them in the input and in the expected values), so a large value fits in 
        `pluginName` = `plugin.name`, `agentName` = `agent.name`, `mcpServerName` =
        `mcp_server.name`, `mcpToolName` = `mcp_tool.name`, cut to 255 (`cappedStringAttrOf`:
        empty or non-string → null, otherwise sliced to the column width).
+     - `requestStatus` = `request_status` (Claude Code 2.1.349+), cut to 64, null when absent.
+       A broken try and its retry carry different request ids, so they are two calls.
    - One call per key (rule 4): a key repeated in the lines keeps the **last** occurrence.
 9. **Spans** (`extractOtelSpans`, DD-10): only `signal: "spans"` lines.
    - Skipped and counted in `skipped`: no record, a missing or empty `traceId` / `spanId`,
@@ -135,9 +141,13 @@ expands them in the input and in the expected values), so a large value fits in 
    - `name` as sent (cut to 255; an unknown name is kept); `requestId`, `agentId` from their
      attributes; `querySource` = `query_source_safe`, else `query_source`; `context` =
      `llm_request.context` cut to 32.
-   - `attributes` = the flattened attribute map (`key → unwrapped value`). When its JSON is
-     larger than `OTEL_SPAN_ATTRIBUTES_MAX_BYTES` = 65536 bytes it becomes
-     `{ "_truncated": true, "_bytes": <that size> }`.
+   - `attributes` = the flattened attribute map (`key → unwrapped value`), as is while its JSON
+     is at most `OTEL_SPAN_ATTRIBUTES_MAX_BYTES` = 65536 bytes. Over that, values are dropped
+     largest first (size of the value's JSON; ties in key order) until the rest plus
+     `"_truncated": true, "_bytes": <original size>, "_dropped": [<dropped keys, in drop order>]`
+     fits; the other attributes stay as they are (Claude Code `2.1.346`+ can put a long list of
+     offered tool names on a span). When even every value dropped does not fit (the `_dropped`
+     list itself is too long), the map is `{ "_truncated": true, "_bytes": <original size> }`.
 10. **Query-source dictionary** (DD-21): the names the dictionary marks visible equal
     `TRANSCRIPT_QUERY_SOURCES`. `lookupQuerySource(name)`: a dictionary name → its description
     and `hidden`, `known: true`; `agent:<x>` → `"Sub-agent thread (<x>)"`, visible, known; any
@@ -189,6 +199,9 @@ expands them in the input and in the expected values), so a large value fits in 
 - AC-18 provisional: a transcript source stays visible, a utility source is hidden: OF-10, OF-11.
 - Equality at rest: a transcript-source or agent call missing from a complete transcript is
   hidden: OF-12, OF-13.
+- Broken try (`requestStatus` `failed` / `cancelled`) missing from a complete transcript: main
+  OF-83, subagent OF-84, a utility source stays hidden OF-85, another status is not a broken try
+  OF-86; extraction of the status and of a try / retry pair OF-87.
 - Provisional boundary `firstSeq = transcriptSeq`: OF-15 vs OF-16; no transcript: OF-14.
 - Reclassification cover (rule 2a): realtime data newer than the transcript OF-73; transcript
   before any OTEL data OF-74; no queued seq OF-75; never backwards OF-76; forwards to the queued
@@ -199,7 +212,9 @@ expands them in the input and in the expected values), so a large value fits in 
 - Time zones: OF-34..OF-37 (blank OF-37).
 - Calls: field extraction and filtering OF-38, duplicate key keeps the last OF-39, no time OF-40.
 - Spans: full row OF-41, empty parent / open span / unknown name OF-42, every skip reason OF-43,
-  oversized attributes OF-44.
+  oversized attributes: the only value dropped OF-44, the small ones kept OF-79, the largest
+  first and only as many as needed OF-80, a size tie in key order OF-81, the bare marker when the
+  `_dropped` list does not fit OF-82.
 - Dictionary: OF-45..OF-49 (unknown name OF-48).
 - Optional call fields (rule 8): the 5m/1h split and all seven attributes present OF-50; a
   reported `0` vs a non-numeric split, empty / non-string text and absent attributes OF-51;
@@ -218,13 +233,14 @@ expands them in the input and in the expected values), so a large value fits in 
 
 ## Examples
 
-Rows (78): [`docs/algorithm-examples/otel-facts.json`](../../algorithm-examples/otel-facts.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (82): [`docs/algorithm-examples/otel-facts.json`](../../algorithm-examples/otel-facts.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 
 - "Check the query source before the tree" (a utility source in the tree becomes hidden) -> OF-04.
 - "Keep the fallback at rest" (`!treeHasRequestIds || provisional` dropped to `!treeHasRequestIds`
   only for provisional) -> OF-10, OF-11; (fallback applied always) -> OF-12, OF-13.
+- "Ignore `requestStatus`" -> OF-83, OF-84; "any non-null status is a broken try" -> OF-86.
 - "Provisional uses `>=`" -> OF-15.
 - "Reclassification covers the state seq" (the old race) -> OF-73, OF-74; "a null queued seq
   covers nothing" -> OF-75; "the queued seq replaces transcriptSeq" -> OF-76; "no cap" -> OF-78.
@@ -234,6 +250,9 @@ Rows (78): [`docs/algorithm-examples/otel-facts.json`](../../algorithm-examples/
 - "Interval boundaries exclusive" (`<` instead of `<=`) -> OF-28, OF-30.
 - "Duplicate key keeps the first occurrence" -> OF-39.
 - "query_source wins over query_source_safe" -> OF-41.
+- "Over the cap the whole map becomes the marker" -> OF-79, OF-80; "drop every value" -> OF-80;
+  "drop the smallest first" -> OF-80; "a tie drops the last key" -> OF-81; "no fallback when the
+  `_dropped` list is too long" -> OF-82.
 - "Unknown query source is visible" -> OF-48.
 - "A missing 5m/1h split reads as 0" -> OF-53; "a non-numeric split reads as 0" -> OF-51;
   "no width cap" -> OF-52.

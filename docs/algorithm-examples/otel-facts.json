@@ -78,6 +78,36 @@
     "note": "Rule 1 last step (at rest): the agent: prefix only counts in the fallback -> hidden"
   },
   {
+    "id": "OF-83",
+    "input": {"kind": "classify", "inTree": false, "inSubagentTranscript": false, "querySource": "repl_main_thread", "treeHasRequestIds": true, "provisional": false, "requestStatus": "failed"},
+    "expected": {"structure": "main"},
+    "note": "Rule 1 broken try (CC 2.1.349+): a failed try is never in the transcript, its retry is -> the fallback puts it in its own thread, main"
+  },
+  {
+    "id": "OF-84",
+    "input": {"kind": "classify", "inTree": false, "inSubagentTranscript": false, "querySource": "agent:Explore", "treeHasRequestIds": true, "provisional": false, "requestStatus": "cancelled"},
+    "expected": {"structure": "subagent"},
+    "note": "Rule 1 broken try: a cancelled try of a sub-agent -> subagent"
+  },
+  {
+    "id": "OF-85",
+    "input": {"kind": "classify", "inTree": false, "inSubagentTranscript": false, "querySource": "generate_session_title", "treeHasRequestIds": true, "provisional": false, "requestStatus": "failed"},
+    "expected": {"structure": "hidden"},
+    "note": "Rule 1 broken try: a failed try of a call no transcript records stays hidden"
+  },
+  {
+    "id": "OF-86",
+    "input": {"kind": "classify", "inTree": false, "inSubagentTranscript": false, "querySource": "sdk", "treeHasRequestIds": true, "provisional": false, "requestStatus": "completed"},
+    "expected": {"structure": "hidden"},
+    "note": "Rule 1 broken try: any other request_status value is not a broken try -> the at-rest rule, hidden"
+  },
+  {
+    "id": "OF-87",
+    "input": {"kind": "calls", "lines": [{"signal": "logs", "resource": {"service.version": "2.1.351"}, "record": {"timeUnixNano": "1797508800000000000", "body": {"stringValue": "claude_code.api_request"}, "attributes": [{"key": "request_id", "value": {"stringValue": "req_087a"}}, {"key": "query_source", "value": {"stringValue": "sdk"}}, {"key": "request_status", "value": {"stringValue": "failed"}}, {"key": "cost_usd", "value": {"doubleValue": 0.038}}]}}, {"signal": "logs", "resource": {"service.version": "2.1.351"}, "record": {"timeUnixNano": "1797508801000000000", "body": {"stringValue": "claude_code.api_request"}, "attributes": [{"key": "request_id", "value": {"stringValue": "req_087b"}}, {"key": "query_source", "value": {"stringValue": "sdk"}}, {"key": "cost_usd", "value": {"doubleValue": 0.016}}]}}]},
+    "expected": {"calls": [{"callKey": "req_087a", "requestStatus": "failed", "costUsdMicros": "38000"}, {"callKey": "req_087b", "requestStatus": null, "costUsdMicros": "16000"}]},
+    "note": "Rule 8 (CC 2.1.349+): a broken try and its retry are two calls with their own request ids and costs; request_status is extracted, null when absent"
+  },
+  {
     "id": "OF-14",
     "input": {"kind": "provisional", "firstSeq": 5, "transcriptSeq": null},
     "expected": {"provisional": true},
@@ -305,8 +335,8 @@
     "input": {"kind": "spans", "lines": [
       {"signal": "spans", "record": {"traceId": "t-44", "spanId": "s-44", "name": "claude_code.tool", "startTimeUnixNano": "1793354400000000000", "attributes": [{"key": "big", "value": {"stringValue": {"$repeat": ["x", 70000]}}}]}}
     ]},
-    "expected": {"skipped": 0, "spans": [{"spanId": "s-44", "attributes": {"_truncated": true, "_bytes": 70010}}]},
-    "note": "Rule 9: the JSON {\"big\":\"<70000 x>\"} is 8 + 70000 + 2 = 70010 bytes > 65536 -> replaced by the truncation marker with _bytes 70010"
+    "expected": {"skipped": 0, "spans": [{"spanId": "s-44", "attributes": {"_truncated": true, "_bytes": 70010, "_dropped": ["big"]}}]},
+    "note": "Rule 9: the JSON {\"big\":\"<70000 x>\"} is 8 + 70000 + 2 = 70010 bytes > 65536 -> its only value is dropped; the marker names it in _dropped"
   },
   {
     "id": "OF-45",
@@ -659,5 +689,37 @@
     "input": {"kind": "reclassSeq", "queuedSeq": 12, "transcriptSeq": null, "stateSeq": 9},
     "expected": {"coveredSeq": 9},
     "note": "Rule 2a: never past stateSeq (the root's OTEL state was recreated after the transcript was queued)"
+  },
+  {
+    "id": "OF-79",
+    "input": {"kind": "spans", "lines": [
+      {"signal": "spans", "record": {"traceId": "t-79", "spanId": "s-79", "name": "claude_code.llm_request", "startTimeUnixNano": "1793354400000000000", "attributes": [{"key": "big", "value": {"stringValue": {"$repeat": ["x", 70000]}}}, {"key": "a", "value": {"stringValue": "1"}}, {"key": "b", "value": {"stringValue": "2"}}]}}
+    ]},
+    "expected": {"skipped": 0, "spans": [{"spanId": "s-79", "attributes": {"a": "1", "b": "2", "_truncated": true, "_bytes": 70026, "_dropped": ["big"]}}]},
+    "note": "Rule 9: one huge value among small ones (70026 bytes > 65536) -> only the huge one is dropped, a and b are kept"
+  },
+  {
+    "id": "OF-80",
+    "input": {"kind": "spans", "lines": [
+      {"signal": "spans", "record": {"traceId": "t-80", "spanId": "s-80", "name": "claude_code.llm_request", "startTimeUnixNano": "1793354400000000000", "attributes": [{"key": "k1", "value": {"stringValue": {"$repeat": ["x", 40000]}}}, {"key": "k2", "value": {"stringValue": {"$repeat": ["y", 30000]}}}, {"key": "c", "value": {"stringValue": "z"}}]}}
+    ]},
+    "expected": {"skipped": 0, "spans": [{"spanId": "s-80", "attributes": {"k2": {"$repeat": ["y", 30000]}, "c": "z", "_truncated": true, "_bytes": 70025, "_dropped": ["k1"]}}]},
+    "note": "Rule 9: two large values (70025 bytes) -> dropping the largest (k1, 40000) is enough; k2 (30000) and c stay"
+  },
+  {
+    "id": "OF-81",
+    "input": {"kind": "spans", "lines": [
+      {"signal": "spans", "record": {"traceId": "t-81", "spanId": "s-81", "name": "claude_code.llm_request", "startTimeUnixNano": "1793354400000000000", "attributes": [{"key": "a1", "value": {"stringValue": {"$repeat": ["x", 40000]}}}, {"key": "a2", "value": {"stringValue": {"$repeat": ["y", 40000]}}}]}}
+    ]},
+    "expected": {"skipped": 0, "spans": [{"spanId": "s-81", "attributes": {"a2": {"$repeat": ["y", 40000]}, "_truncated": true, "_bytes": 80017, "_dropped": ["a1"]}}]},
+    "note": "Rule 9: two values of equal size (80017 bytes) -> the tie goes by key order, a1 is dropped first and a2 then fits"
+  },
+  {
+    "id": "OF-82",
+    "input": {"kind": "spans", "lines": [
+      {"signal": "spans", "record": {"traceId": "t-82", "spanId": "s-82", "name": "claude_code.llm_request", "startTimeUnixNano": "1793354400000000000", "attributes": {"$attrs": ["tag", 10000, "v"]}}}
+    ]},
+    "expected": {"skipped": 0, "spans": [{"spanId": "s-82", "attributes": {"_truncated": true, "_bytes": 138895}}]},
+    "note": "Rule 9: 10000 tiny values (138895 bytes) -> even with every value dropped, the _dropped list (98895 bytes) does not fit, so only the bare marker is stored"
   }
 ]

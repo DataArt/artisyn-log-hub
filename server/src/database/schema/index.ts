@@ -660,6 +660,9 @@ export const otelCalls = pgTable(
     agentName: varchar('agent_name', { length: 255 }),
     mcpServerName: varchar('mcp_server_name', { length: 255 }),
     mcpToolName: varchar('mcp_tool_name', { length: 255 }),
+    // Migration 0113: `request_status` of the api_request (Claude Code 2.1.349+: 'failed' /
+    // 'cancelled' for a broken try); NULL = completed or not reported.
+    requestStatus: varchar('request_status', { length: 64 }),
     costUsdMicros: bigint('cost_usd_micros', { mode: 'bigint' }),
     structure: varchar('structure', { length: 16 }).notNull(),
     provisional: boolean('provisional').notNull(),
@@ -688,7 +691,8 @@ export const otelCalls = pgTable(
 );
 
 // One row per OTEL trace span. `attributes` holds the raw flattened span attributes (or
-// { _truncated: true, _bytes } over OTEL_SPAN_ATTRIBUTES_MAX_BYTES); `rollup_cost_usd_micros` =
+// over OTEL_SPAN_ATTRIBUTES_MAX_BYTES the largest values dropped and `_truncated`, `_bytes`,
+// `_dropped` added, or only { _truncated, _bytes }); `rollup_cost_usd_micros` =
 // own cost + the children's rollups.
 export const otelSpans = pgTable(
   'otel_spans',
