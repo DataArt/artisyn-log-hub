@@ -308,6 +308,7 @@ function structureOf(
   requestId: string | null,
   querySource: string | null,
   provisional: boolean,
+  requestStatus: string | null,
 ): OtelStructure {
   const hit = requestId === null ? undefined : membership.inTree.get(requestId);
   return classifyOtelCall({
@@ -316,6 +317,7 @@ function structureOf(
     querySource,
     treeHasRequestIds: membership.treeHasRequestIds,
     provisional,
+    requestStatus,
   });
 }
 
@@ -359,6 +361,7 @@ interface OldCallRow {
   agent_name: string | null;
   mcp_server_name: string | null;
   mcp_tool_name: string | null;
+  request_status: string | null;
   structure: OtelStructure;
   provisional: boolean;
   source_mask: number;
@@ -527,7 +530,8 @@ function callDataChanged(old: OldCallRow, call: ExtractedOtelCall): boolean {
     old.plugin_name !== call.pluginName ||
     old.agent_name !== call.agentName ||
     old.mcp_server_name !== call.mcpServerName ||
-    old.mcp_tool_name !== call.mcpToolName
+    old.mcp_tool_name !== call.mcpToolName ||
+    (old.request_status ?? null) !== call.requestStatus
   );
 }
 
@@ -981,7 +985,8 @@ export async function upsertOtelCalls(
            agent_id, event_time, input_tokens, output_tokens, cache_read_tokens,
            cache_write_tokens, cost_usd_micros, cache_write_5m_tokens,
            cache_write_1h_tokens, effort, speed, skill_name, plugin_name, agent_name,
-           mcp_server_name, mcp_tool_name, structure, provisional, source_mask, first_seq
+           mcp_server_name, mcp_tool_name, request_status, structure, provisional,
+           source_mask, first_seq
       FROM otel_calls
      WHERE session_id = ${rootId}
        AND call_key IN (SELECT jsonb_array_elements_text(${textArrayJson(keys)}))
@@ -1014,6 +1019,7 @@ export async function upsertOtelCalls(
       call.requestId,
       call.querySource,
       provisional,
+      call.requestStatus,
     );
     const sourceMask = (old?.source_mask ?? 0) | bit;
 
@@ -1084,6 +1090,7 @@ export async function upsertOtelCalls(
       agent_name: call.agentName,
       mcp_server_name: call.mcpServerName,
       mcp_tool_name: call.mcpToolName,
+      request_status: call.requestStatus,
       structure,
       provisional,
       source_mask: sourceMask,
@@ -1099,14 +1106,15 @@ export async function upsertOtelCalls(
       agent_id, event_time, input_tokens, output_tokens, cache_read_tokens,
       cache_write_tokens, cost_usd_micros, cache_write_5m_tokens, cache_write_1h_tokens,
       effort, speed, skill_name, plugin_name, agent_name, mcp_server_name, mcp_tool_name,
-      structure, provisional, source_mask, first_seq, seq, change_kind
+      request_status, structure, provisional, source_mask, first_seq, seq, change_kind
     )
     SELECT ${rootId}, r.call_key, r.request_id, r.query_source, r.model,
            r.claude_code_version, r.prompt_id, r.agent_id, r.event_time, r.input_tokens,
            r.output_tokens, r.cache_read_tokens, r.cache_write_tokens, r.cost_usd_micros,
            r.cache_write_5m_tokens, r.cache_write_1h_tokens, r.effort, r.speed,
            r.skill_name, r.plugin_name, r.agent_name, r.mcp_server_name, r.mcp_tool_name,
-           r.structure, r.provisional, r.source_mask, r.first_seq, ${seq}, r.change_kind
+           r.request_status, r.structure, r.provisional, r.source_mask, r.first_seq, ${seq},
+           r.change_kind
       FROM jsonb_to_recordset(${jsonParam(writes)}::jsonb) AS r(
              call_key text, request_id text, query_source text, model text,
              claude_code_version text, prompt_id text, agent_id text,
@@ -1114,7 +1122,7 @@ export async function upsertOtelCalls(
              cache_read_tokens bigint, cache_write_tokens bigint, cost_usd_micros bigint,
              cache_write_5m_tokens bigint, cache_write_1h_tokens bigint, effort text,
              speed text, skill_name text, plugin_name text, agent_name text,
-             mcp_server_name text, mcp_tool_name text,
+             mcp_server_name text, mcp_tool_name text, request_status text,
              structure text, provisional boolean, source_mask smallint, first_seq bigint,
              change_kind text)
     ON CONFLICT ON CONSTRAINT otel_calls_pk DO UPDATE SET
@@ -1139,6 +1147,7 @@ export async function upsertOtelCalls(
       agent_name = EXCLUDED.agent_name,
       mcp_server_name = EXCLUDED.mcp_server_name,
       mcp_tool_name = EXCLUDED.mcp_tool_name,
+      request_status = EXCLUDED.request_status,
       structure = EXCLUDED.structure,
       provisional = EXCLUDED.provisional,
       source_mask = EXCLUDED.source_mask,
@@ -1731,6 +1740,7 @@ interface ReclassCallRow {
   call_key: string;
   request_id: string | null;
   query_source: string | null;
+  request_status: string | null;
   structure: OtelStructure;
   provisional: boolean;
   first_seq: number | string;
@@ -1768,7 +1778,8 @@ export async function reclassifyOtelSession(
   if (!lock) return { rootId, hasOtel: false, calls: 0, buckets: 0 };
 
   const callsRes = await tx.execute(sql`
-    SELECT call_key, request_id, query_source, structure, provisional, first_seq
+    SELECT call_key, request_id, query_source, request_status, structure, provisional,
+           first_seq
       FROM otel_calls
      WHERE session_id = ${rootId}
   `);
@@ -1805,6 +1816,7 @@ export async function reclassifyOtelSession(
       call.request_id,
       call.query_source,
       provisional,
+      call.request_status,
     );
     if (structure !== call.structure || provisional !== call.provisional) {
       changes.push({ call_key: call.call_key, structure, provisional });

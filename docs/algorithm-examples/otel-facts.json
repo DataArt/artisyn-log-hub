@@ -78,6 +78,36 @@
     "note": "Rule 1 last step (at rest): the agent: prefix only counts in the fallback -> hidden"
   },
   {
+    "id": "OF-83",
+    "input": {"kind": "classify", "inTree": false, "inSubagentTranscript": false, "querySource": "repl_main_thread", "treeHasRequestIds": true, "provisional": false, "requestStatus": "failed"},
+    "expected": {"structure": "main"},
+    "note": "Rule 1 broken try (CC 2.1.349+): a failed try is never in the transcript, its retry is -> the fallback puts it in its own thread, main"
+  },
+  {
+    "id": "OF-84",
+    "input": {"kind": "classify", "inTree": false, "inSubagentTranscript": false, "querySource": "agent:Explore", "treeHasRequestIds": true, "provisional": false, "requestStatus": "cancelled"},
+    "expected": {"structure": "subagent"},
+    "note": "Rule 1 broken try: a cancelled try of a sub-agent -> subagent"
+  },
+  {
+    "id": "OF-85",
+    "input": {"kind": "classify", "inTree": false, "inSubagentTranscript": false, "querySource": "generate_session_title", "treeHasRequestIds": true, "provisional": false, "requestStatus": "failed"},
+    "expected": {"structure": "hidden"},
+    "note": "Rule 1 broken try: a failed try of a call no transcript records stays hidden"
+  },
+  {
+    "id": "OF-86",
+    "input": {"kind": "classify", "inTree": false, "inSubagentTranscript": false, "querySource": "sdk", "treeHasRequestIds": true, "provisional": false, "requestStatus": "completed"},
+    "expected": {"structure": "hidden"},
+    "note": "Rule 1 broken try: any other request_status value is not a broken try -> the at-rest rule, hidden"
+  },
+  {
+    "id": "OF-87",
+    "input": {"kind": "calls", "lines": [{"signal": "logs", "resource": {"service.version": "2.1.351"}, "record": {"timeUnixNano": "1797508800000000000", "body": {"stringValue": "claude_code.api_request"}, "attributes": [{"key": "request_id", "value": {"stringValue": "req_087a"}}, {"key": "query_source", "value": {"stringValue": "sdk"}}, {"key": "request_status", "value": {"stringValue": "failed"}}, {"key": "cost_usd", "value": {"doubleValue": 0.038}}]}}, {"signal": "logs", "resource": {"service.version": "2.1.351"}, "record": {"timeUnixNano": "1797508801000000000", "body": {"stringValue": "claude_code.api_request"}, "attributes": [{"key": "request_id", "value": {"stringValue": "req_087b"}}, {"key": "query_source", "value": {"stringValue": "sdk"}}, {"key": "cost_usd", "value": {"doubleValue": 0.016}}]}}]},
+    "expected": {"calls": [{"callKey": "req_087a", "requestStatus": "failed", "costUsdMicros": "38000"}, {"callKey": "req_087b", "requestStatus": null, "costUsdMicros": "16000"}]},
+    "note": "Rule 8 (CC 2.1.349+): a broken try and its retry are two calls with their own request ids and costs; request_status is extracted, null when absent"
+  },
+  {
     "id": "OF-14",
     "input": {"kind": "provisional", "firstSeq": 5, "transcriptSeq": null},
     "expected": {"provisional": true},

@@ -58,7 +58,7 @@ export const OTEL_NOT_REPORTED_COLOR = '#64748b';
 
 /** Legend hint of the `''` series under an attribution stack-by (Design Decision 17). */
 export const OTEL_NOT_REPORTED_HINT =
-  'Calls without this attribute: not sent by this Claude Code version or left at the default value; skill / MCP names also need OTEL_LOG_TOOL_DETAILS=1.';
+  'Calls without this attribute: not sent by this Claude Code version or left at the default value; skill / MCP names also need OTEL_LOG_TOOL_DETAILS=1, and since Claude Code 2.1.348 third-party plugin and skill names are sent only when the user is signed in to Claude (OTEL_LOG_TOOL_DETAILS=0 hides them).';
 
 const ATTRIBUTION_STACK_BYS: ReadonlySet<string> = new Set([
   'skill',

@@ -1,0 +1,5 @@
+{
+  "name": "probe",
+  "version": "0.0.1",
+  "description": "Writes a line on SessionStart."
+}

@@ -1,0 +1,7 @@
+{
+  "name": "probe-mkt",
+  "owner": { "name": "PoC" },
+  "plugins": [
+    { "name": "probe", "source": "./plugins/probe", "description": "Writes a line on SessionStart." }
+  ]
+}

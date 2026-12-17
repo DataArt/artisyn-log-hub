@@ -102,6 +102,7 @@ it.each(rows)('$id', ({ input, expected }) => {
           querySource: input.querySource,
           treeHasRequestIds: input.treeHasRequestIds,
           provisional: input.provisional,
+          requestStatus: input.requestStatus,
         }),
       }).toEqual(expected);
       return;

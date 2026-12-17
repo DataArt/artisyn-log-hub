@@ -231,7 +231,14 @@ Configuration.
 ### A teammate who only cloned the repository (hook `4.0.0`+)
 
 Once one person has installed the hook and committed `.artisyn/` and `.claude/settings.json`, a teammate who clones
-the repository does **not** need to run the installer. The plugin is enabled by the committed settings, and the
+the repository does **not** need to run the installer. Claude Code registers the repository's own marketplace
+(`.artisyn/marketplace`, a folder in the repository, so nothing is downloaded) and loads the plugin in the first
+**interactive** session they start in the clone, once they trust the folder — checked on Claude Code 2.1.348 and
+2.1.351. A non-interactive `claude -p` (a script, CI) in a clone that was never opened interactively loads no plugin;
+there, run the installer once, or these two commands from the repository root (they change no committed file):
+`claude plugin marketplace add ./.artisyn/marketplace` and
+`claude plugin install log-hub-hooks@<marketplace name> --scope project` (the name is the `artisyn-…` key under
+`extraKnownMarketplaces` in `.claude/settings.json`). The plugin is enabled by the committed settings, and the
 first `SessionStart` on their machine runs the same per-user state bootstrap as the installer: it creates
 `~/.artisyn/otel/port.json`, `token`, this repo's `repos.json` entry and `bin/`, and the session already uses the
 shared receiver. When their user settings have no OTEL endpoint yet (and no managed policy sets one), it also

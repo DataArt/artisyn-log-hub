@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "OTEL facts: call structure, event time, call key, buckets, intervals, spans, query sources, account, tags"
 description: "The OTEL tabs (repository, session, team) show what Claude Code's telemetry reports: every API call with its cost, where it came from (main thread, sub-agent, or a hidden call no transcript records), when it happened, and the trace spans of each turn; the same lines also give the session's user tags."
 tags: [algorithm]
-generated: { by: "claude:opus-5.5", at: "2026-12-15T12:00:00+04:00" }
+generated: { by: "claude:opus-5.5", at: "2026-12-17T15:00:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -54,7 +54,7 @@ Every example row has `input.kind`, which picks the rule:
 
 | `kind` | Input | Expected |
 |---|---|---|
-| `classify` | `inTree`, `inSubagentTranscript`, `querySource`, `treeHasRequestIds`, `provisional` | `{ structure }` |
+| `classify` | `inTree`, `inSubagentTranscript`, `querySource`, `treeHasRequestIds`, `provisional`, optional `requestStatus` | `{ structure }` |
 | `provisional` | `firstSeq`, `transcriptSeq` (number or null) | `{ provisional }` |
 | `reclassSeq` | `queuedSeq` (number or null), `transcriptSeq` (number or null), `stateSeq` | `{ coveredSeq }` |
 | `eventTime` | `line` | `{ eventTime }` (ISO or null) |
@@ -84,6 +84,10 @@ expands them in the input and in the expected values), so a large value fits in 
      has not caught up yet), the transcript fallback: `agent` → `subagent`; `querySource` in
      `TRANSCRIPT_QUERY_SOURCES` = `repl_main_thread`, `sdk` → `main`; anything else, `null`
      included → `hidden`.
+   - Else, when `requestStatus` is `failed` or `cancelled` (Claude Code 2.1.349+: a try whose
+     response broke or was stopped is its own call with its own request id and cost; only the
+     retry reaches the transcript), the same transcript fallback, so the try's cost stays in the
+     thread that made it. Any other value, `null` or absent (older versions) is a completed call.
    - Else (the transcript is complete and does not hold the call) → `hidden`, whatever the
      `querySource`. This is "equality at rest": once nothing is provisional, `hidden` is exactly
      the set of calls missing from the transcript.
@@ -127,6 +131,8 @@ expands them in the input and in the expected values), so a large value fits in 
        `pluginName` = `plugin.name`, `agentName` = `agent.name`, `mcpServerName` =
        `mcp_server.name`, `mcpToolName` = `mcp_tool.name`, cut to 255 (`cappedStringAttrOf`:
        empty or non-string → null, otherwise sliced to the column width).
+     - `requestStatus` = `request_status` (Claude Code 2.1.349+), cut to 64, null when absent.
+       A broken try and its retry carry different request ids, so they are two calls.
    - One call per key (rule 4): a key repeated in the lines keeps the **last** occurrence.
 9. **Spans** (`extractOtelSpans`, DD-10): only `signal: "spans"` lines.
    - Skipped and counted in `skipped`: no record, a missing or empty `traceId` / `spanId`,
@@ -193,6 +199,9 @@ expands them in the input and in the expected values), so a large value fits in 
 - AC-18 provisional: a transcript source stays visible, a utility source is hidden: OF-10, OF-11.
 - Equality at rest: a transcript-source or agent call missing from a complete transcript is
   hidden: OF-12, OF-13.
+- Broken try (`requestStatus` `failed` / `cancelled`) missing from a complete transcript: main
+  OF-83, subagent OF-84, a utility source stays hidden OF-85, another status is not a broken try
+  OF-86; extraction of the status and of a try / retry pair OF-87.
 - Provisional boundary `firstSeq = transcriptSeq`: OF-15 vs OF-16; no transcript: OF-14.
 - Reclassification cover (rule 2a): realtime data newer than the transcript OF-73; transcript
   before any OTEL data OF-74; no queued seq OF-75; never backwards OF-76; forwards to the queued
@@ -231,6 +240,7 @@ Rows (82): [`docs/algorithm-examples/otel-facts.json`](../../algorithm-examples/
 - "Check the query source before the tree" (a utility source in the tree becomes hidden) -> OF-04.
 - "Keep the fallback at rest" (`!treeHasRequestIds || provisional` dropped to `!treeHasRequestIds`
   only for provisional) -> OF-10, OF-11; (fallback applied always) -> OF-12, OF-13.
+- "Ignore `requestStatus`" -> OF-83, OF-84; "any non-null status is a broken try" -> OF-86.
 - "Provisional uses `>=`" -> OF-15.
 - "Reclassification covers the state seq" (the old race) -> OF-73, OF-74; "a null queued seq
   covers nothing" -> OF-75; "the queued seq replaces transcriptSeq" -> OF-76; "no cap" -> OF-78.
