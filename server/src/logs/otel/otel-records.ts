@@ -177,6 +177,8 @@ export interface ExtractedOtelCall {
   agentName: string | null;
   mcpServerName: string | null;
   mcpToolName: string | null;
+  /** `request_status` (Claude Code 2.1.349+: `failed` / `cancelled`); null when absent. */
+  requestStatus: string | null;
 }
 
 /**
@@ -245,6 +247,11 @@ export function extractOtelCalls(lines: unknown[]): ExtractedOtelCall[] {
         NAME_TEXT_MAX,
       ),
       mcpToolName: cappedStringAttrOf(attrs, 'mcp_tool.name', NAME_TEXT_MAX),
+      requestStatus: cappedStringAttrOf(
+        attrs,
+        'request_status',
+        SHORT_TEXT_MAX,
+      ),
     });
   }
   return [...byKey.values()];

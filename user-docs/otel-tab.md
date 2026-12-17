@@ -28,7 +28,9 @@ Open a repository and pick **OTEL** (between **OKF** and **Settings**). From top
   the cache read ratio and the cost per user. When Claude Code reports a plan, the total cost tile
   also shows the **Mix of plans** — see [Plan and notional cost](#plan-and-notional-cost).
 - **Cost structure & hidden calls** — the share of each `query_source` (click a row to isolate it
-  in the chart) and the hidden calls.
+  in the chart) and the hidden calls. A try whose answer broke off or was stopped (Claude Code
+  2.1.349 and later report it with its own cost, and the retry that follows separately) is counted
+  in the main thread or sub-agent it belongs to, not as hidden.
 - **Cost flow** — how the cost splits from model to branch (and to user, when the repository is
   opened from a team).
 - **query_source breakdown** — calls, sessions, cost, share, hidden share and the context : output
@@ -249,7 +251,8 @@ Values are shown exactly as Claude Code sends them. Calls without the tag form o
 **not reported** series; hover its ⓘ in the legend for the reason. A call is "not reported" when
 the Claude Code version does not send that tag yet, when the setting was left at its default, or —
 for skill and MCP server names — when `OTEL_LOG_TOOL_DETAILS=1` is not set (the installer sets
-it). Older sessions, or sessions from an older Claude Code, show only the **not reported** series;
+it). Since Claude Code 2.1.348, real names of third-party plugins and their skills are sent only
+when the user is signed in to Claude. Older sessions, or sessions from an older Claude Code, show only the **not reported** series;
 the totals are the same under every grouping.
 
 ![Repository OTEL tab, 7 days, cost stacked by Skill: one colour per skill and a grey "not reported" series](images/otel-cost-by-skill.png)

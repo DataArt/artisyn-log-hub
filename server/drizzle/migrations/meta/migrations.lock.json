@@ -1140,6 +1140,16 @@
         "370e9da413d69f88168871002bdd1ed799e0381215a9d5bd671373a2ae3647f8",
         "af33ff8f52f18773835c744822b3dbea15465821945132b1e080c8128e08c4af"
       ]
+    },
+    {
+      "idx": 113,
+      "tag": "0113_otel_request_status",
+      "when": 1797508800000,
+      "sha256": "0dab13ce768d8417581774d362f5955fb884a5ffc519bd4ce456da67237405d9",
+      "acceptedHashes": [
+        "0dab13ce768d8417581774d362f5955fb884a5ffc519bd4ce456da67237405d9",
+        "446cd3420d04bdb0bf3e407dad357dd04e2fb8887898b7e0eeeb832a8595e3e1"
+      ]
     }
   ]
 }

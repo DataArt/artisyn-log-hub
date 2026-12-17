@@ -133,7 +133,7 @@ async function tagValues(
 }
 
 /** `OTEL_NOT_REPORTED_HINT` (client `otel-chart-data.ts`, DD-17). */
-const NOT_REPORTED_HINT = 'Calls without this attribute: not sent by this Claude Code version or left at the default value; skill / MCP names also need OTEL_LOG_TOOL_DETAILS=1.';
+const NOT_REPORTED_HINT = 'Calls without this attribute: not sent by this Claude Code version or left at the default value; skill / MCP names also need OTEL_LOG_TOOL_DETAILS=1, and since Claude Code 2.1.348 third-party plugin and skill names are sent only when the user is signed in to Claude (OTEL_LOG_TOOL_DETAILS=0 hides them).';
 /** `OTEL_PLAN_NOTE(plan)` (client `otel.constants.ts`, DD-18). */
 const planNote = (plan: string) => `Claude Code reports plan ${plan}. On a subscription plan, OTEL cost_usd is a list-price equivalent, not billed money.`;
 
@@ -417,6 +417,40 @@ test('@S-OTEL-01 repository and session OTEL tabs from uploaded chunks @mode-a',
     await expect(warning).toContainText('Tag key "build.sha" has 12 values in this session');
     await expect(warning).toContainText('remove it from OTEL_RESOURCE_ATTRIBUTES');
     await expect(page.getByTestId('session-tags-row').getByTestId('session-tag-chip')).toHaveCount(13);
+  });
+
+  await test.step('2026-12-17 cc-2-1-349-compat FR-1. a broken try (Claude Code 2.1.349+: request_status failed, its own request id, never in the transcript) counts in its own thread: main, not hidden; the session total holds both tries', async () => {
+    const retryRepoUrl = `https://git.arrakis.test/scn/${run}/otel-retry`;
+    const retry = `otel01-${run}-retry`;
+    const okReq = `rt${run}-req-ok`;
+    const broken = apiRequestLine(retry, {
+      requestId: `rt${run}-req-broken`,
+      querySource: 'repl_main_thread',
+      model: MODEL_A,
+      at: plus(base, 60),
+      costUsd: 0.038,
+      input: 2,
+      output: 8,
+      attributes: { request_status: 'failed' },
+    });
+    const ok = apiRequestLine(retry, { requestId: okReq, querySource: 'repl_main_thread', model: MODEL_A, at: plus(base, 61), costUsd: 0.016, input: 2, output: 601 });
+    await uploadTranscript(api, key.key, { sessionId: retry, prompt: `retry ${run}`, repoUrls: [retryRepoUrl], branch: 'main', at: plus(base, 59), requestIds: [okReq] }, queue);
+    await uploadOtelChunk(api, key.key, retry, [broken, ok], queue);
+    await waitForOtelProjected(db, retry);
+    const { rows } = await db.query<{ call_key: string; request_status: string | null; structure: string }>(
+      `SELECT c.call_key, c.request_status, c.structure FROM otel_calls c JOIN sessions s ON s.id = c.session_id
+        WHERE s.session_id = $1 ORDER BY c.call_key`,
+      [retry],
+    );
+    expect(rows).toEqual([
+      { call_key: `rt${run}-req-broken`, request_status: 'failed', structure: 'main' },
+      { call_key: okReq, request_status: null, structure: 'main' },
+    ]);
+    const retryRepoId = await ownRepoId(owner.api, retryRepoUrl);
+    const f = await repoFacts(owner, retryRepoId);
+    expect(Number(f.kpis.totalCostUsdMicros)).toBe(micros(0.038) + micros(0.016));
+    expect(Number(f.kpis.hiddenCostUsdMicros), 'the broken try is not hidden').toBe(0);
+    expect(f.kpis.hiddenCalls).toBe(0);
   });
 
   await test.step('AC-1 (API). the facts route: OTEL present, total = Σ cost_usd of every call, buckets keyed by structure', async () => {

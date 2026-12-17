@@ -19,6 +19,27 @@ export interface OtelClassifyInput {
   treeHasRequestIds: boolean;
   /** See {@link isOtelCallProvisional}. */
   provisional: boolean;
+  /**
+   * The call's `request_status` (Claude Code 2.1.349+): `failed` / `cancelled` for a try whose
+   * response broke or was stopped, null / absent for a completed one (and for older versions).
+   */
+  requestStatus?: string | null;
+}
+
+/** `request_status` values of a try that never reaches the transcript (Claude Code 2.1.349+). */
+export const OTEL_BROKEN_TRY_STATUSES: readonly string[] = [
+  'failed',
+  'cancelled',
+];
+
+/** True for a `failed` / `cancelled` try (see {@link OTEL_BROKEN_TRY_STATUSES}). */
+export function isOtelBrokenTry(
+  requestStatus: string | null | undefined,
+): boolean {
+  return (
+    typeof requestStatus === 'string' &&
+    OTEL_BROKEN_TRY_STATUSES.includes(requestStatus)
+  );
 }
 
 function isSubagentSource(querySource: string | null): boolean {
@@ -35,14 +56,21 @@ function isSubagentSource(querySource: string | null): boolean {
  * 2. else, when the tree has no request ids or the call is provisional → the `utilityCostsCte`
  *    fallback: a transcript `query_source` (`TRANSCRIPT_QUERY_SOURCES`) or the `agent:` prefix is
  *    visible (with step 1's split), anything else `hidden`;
- * 3. else `hidden`.
+ * 3. else, for a `failed` / `cancelled` try ({@link isOtelBrokenTry}) — its `request_id` never
+ *    reaches the transcript, only the retry's does — the same fallback, so its cost stays in the
+ *    thread that made it;
+ * 4. else `hidden`.
  */
 export function classifyOtelCall(input: OtelClassifyInput): OtelStructure {
   const subagent = isSubagentSource(input.querySource);
   if (input.inTree) {
     return input.inSubagentTranscript || subagent ? 'subagent' : 'main';
   }
-  if (!input.treeHasRequestIds || input.provisional) {
+  if (
+    !input.treeHasRequestIds ||
+    input.provisional ||
+    isOtelBrokenTry(input.requestStatus)
+  ) {
     if (subagent) return 'subagent';
     if (
       input.querySource !== null &&
