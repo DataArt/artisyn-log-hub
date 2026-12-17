@@ -6,7 +6,8 @@ description: "One PR for everything the morning checks of 2026-12-14..17 left op
 
 # 2026-12-17: Morning-Check Backlog 2026-12-14..17
 
-**Status:** todo
+**Status:** done
+**Archived:** 2026-12-17
 **Priority:** high
 **Type:** bug
 **Module(s):** server | client | hook docs | tests | dependencies
@@ -118,3 +119,10 @@ PoC [docs/pocs/2026-12-17-1313-cc-2-1-349-plugin-and-otel/](../../../pocs/2026-1
 **2026-12-17:** Scope widened at the owner's request from the Claude Code 2.1.349 check to the whole
 morning-check backlog of 2026-12-14..17 in one PR. Decision: failed / cancelled tries go to the
 thread they belong to (owner's choice), not to a new structure.
+
+**2026-12-17:** Done. FR-1..FR-6 merged in PR #256 (final health run 15/15 green, perf without
+regressions). The first 1.6.11 release run hung in the `kit` step (esbuild service child kept the
+step's stdio open until the job timeout); fixed in PR #258 (release-kit stops esbuild; the step
+writes to a file, 5-minute step timeout) and released as 1.6.11 from `f78d7c1`. Left out on
+purpose: the `glob` / `minimatch` advisories (need major bumps of archiver, @nestjs/cli, ts-jest,
+c8); closing #216 waits for the first green nightly scenario run after the `main → release` sync.
