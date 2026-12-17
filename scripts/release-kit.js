@@ -155,12 +155,32 @@ function repoRelativeMapSources(map, root) {
   };
 }
 
+// Stops the esbuild service child the hook build started (the same cached module instance
+// hook/scripts/build.js loads). Left running, that child holds the step's inherited stderr open
+// after this process exits, and the CI step never ends: the release run of 2026-12-17 sat in
+// "Build the install kit" for its whole 15-minute job timeout after printing every kit file, and
+// the runner killed an orphaned esbuild at cleanup. Never throws: a missing / older esbuild has
+// nothing to stop.
+function stopEsbuildService() {
+  try {
+    const esbuild = require(path.join(repoRoot, 'hook', 'node_modules', 'esbuild'));
+    if (typeof esbuild.stop === 'function') esbuild.stop();
+  } catch {
+    // nothing to stop
+  }
+}
+
 // Builds the hook afresh (hook/build/, self-checked) and packs one map per shipped .js into
 // <outDir>/log-hub-hook-<hook version>-sourcemaps.zip, at the zip root. Returns { name, hookVersion }.
 async function buildSourceMapsZip(outDir) {
   // Loaded here, not at the top: only this step needs esbuild from hook/node_modules.
   const hookBuild = require(hookBuildScript);
-  const { outDir: buildDir } = await hookBuild.buildHook();
+  let buildDir;
+  try {
+    ({ outDir: buildDir } = await hookBuild.buildHook());
+  } finally {
+    stopEsbuildService();
+  }
   const problems = hookBuild.checkBuild(buildDir);
   if (problems.length) throw new Error(`hook build self-check failed: ${problems.join('; ')}`);
   const hookVersion = JSON.parse(fs.readFileSync(path.join(buildDir, 'version.json'), 'utf8')).version;
