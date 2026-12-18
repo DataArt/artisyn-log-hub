@@ -30,5 +30,17 @@
     }
   ],
   "snyk-oss/kit": [],
-  "snyk-container/image": []
+  "snyk-container/image": [
+    {
+      "severity": "high",
+      "id": "SNYK-ALPINE324-BUSYBOX-24543483",
+      "title": "Out-of-bounds Write",
+      "package": "busybox",
+      "version": "1.37.0-r31",
+      "fixedIn": [
+        "1.37.0-r35"
+      ],
+      "project": "Dockerfile"
+    }
+  ]
 }
