@@ -1,5 +1,17 @@
 {
-  "snyk-oss/prod": [],
+  "snyk-oss/prod": [
+    {
+      "severity": "high",
+      "id": "SNYK-JS-NODEMAILER-24632918",
+      "title": "Directory Traversal",
+      "package": "nodemailer",
+      "version": "10.5.0",
+      "fixedIn": [
+        "10.6.3"
+      ],
+      "project": "server/package-lock.json"
+    }
+  ],
   "snyk-oss/dev": [
     {
       "severity": "high",
@@ -17,6 +29,17 @@
       "package": "formidable",
       "version": "3.5.4",
       "fixedIn": [],
+      "project": "server/package-lock.json"
+    },
+    {
+      "severity": "high",
+      "id": "SNYK-JS-NODEMAILER-24632918",
+      "title": "Directory Traversal",
+      "package": "nodemailer",
+      "version": "10.5.0",
+      "fixedIn": [
+        "10.6.3"
+      ],
       "project": "server/package-lock.json"
     },
     {
