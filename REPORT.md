@@ -1,6 +1,6 @@
 # Security scan report
 
-_Commit [`378b31e`](https://github.com/DataArt/artisyn-log-hub/commit/378b31eaeb54d8bc54a2ea99512b6c23ef3b2a81) on `main` · updated 2026-12-20 09:18 UTC · [workflow run](https://github.com/DataArt/artisyn-log-hub/actions/runs/50606431548)_
+_Commit [`378b31e`](https://github.com/DataArt/artisyn-log-hub/commit/378b31eaeb54d8bc54a2ea99512b6c23ef3b2a81) on `main` · updated 2026-12-21 10:29 UTC · [workflow run](https://github.com/DataArt/artisyn-log-hub/actions/runs/50780183346)_
 
 The README badge counts every row below except Snyk Open Source (dev) — devDependencies do not
 ship — and skipped rows. How the scans work: [ci-security-scans.md](https://github.com/DataArt/artisyn-log-hub/blob/main/docs/knowledgebase/ci-security-scans.md).
@@ -9,19 +9,19 @@ ship — and skipped rows. How the scans work: [ci-security-scans.md](https://gi
 
 | Tool | Status | Critical | High | Medium | Low | Details |
 |---|---|---|---|---|---|---|
-| Snyk Open Source (prod) | ❌ findings | 0 | 1 | 6 | 1 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50606431548) 1 fixable high/critical |
-| Snyk Open Source (dev) | ❌ findings | 0 | 4 | 10 | 1 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50606431548) 1 fixable high/critical |
-| Snyk — installer tarballs | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50606431548) no issues |
-| Executable-config guard | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50606431548) |
-| Lock-file registry | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50606431548) ok |
-| npm registry signatures | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50606431548) ok |
-| actionlint | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50606431548) ok |
-| zizmor | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50606431548) no issues |
-| hadolint | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50606431548) no issues |
-| docker compose config | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50606431548) ok |
-| Snyk Container | ❌ findings | 1 | 1 | 0 | 18 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50606431548) 1 critical, 1 high, 18 low |
-| Node runtime (Dockerfile) | ⚠️ warning | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50606431548) 26.15.0  26.15.1 |
-| Node runtime (docker-dev) | ⚠️ warning | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50606431548) 26.15.0  26.15.1 |
+| Snyk Open Source (prod) | ❌ findings | 0 | 1 | 6 | 1 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50780183346) 1 fixable high/critical |
+| Snyk Open Source (dev) | ❌ findings | 0 | 4 | 10 | 1 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50780183346) 1 fixable high/critical |
+| Snyk — installer tarballs | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50780183346) no issues |
+| Executable-config guard | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50780183346) |
+| Lock-file registry | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50780183346) ok |
+| npm registry signatures | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50780183346) ok |
+| actionlint | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50780183346) ok |
+| zizmor | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50780183346) no issues |
+| hadolint | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50780183346) no issues |
+| docker compose config | ✅ pass | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50780183346) ok |
+| Snyk Container | ❌ findings | 1 | 1 | 0 | 18 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50780183346) 1 critical, 1 high, 18 low |
+| Node runtime (Dockerfile) | ⚠️ warning | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50780183346) 26.15.0  26.15.1 |
+| Node runtime (docker-dev) | ⚠️ warning | 0 | 0 | 0 | 0 | [link](https://github.com/DataArt/artisyn-log-hub/actions/runs/50780183346) 26.15.0  26.15.1 |
 | VirusTotal — artisyn-hooks-installer.tgz | ✅ pass | 0 | 0 | 0 | 0 | [link](https://www.virustotal.com/gui/file/b5dac8308ba297ceca16b77395ab99ed913c9ca3f1b209979abea0a8a6e83d1e) 0/73 engines |
 | VirusTotal — hooks.tar.gz | ✅ pass | 0 | 0 | 0 | 0 | [link](https://www.virustotal.com/gui/file/56f047b148382c9a45388e54be4fc6c40008f5ef6f0bf0188ec9215dbdbb8feb) 0/73 engines |
 
