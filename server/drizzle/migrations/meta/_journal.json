@@ -799,6 +799,13 @@
       "when": 1797508800000,
       "tag": "0113_otel_request_status",
       "breakpoints": true
+    },
+    {
+      "idx": 114,
+      "version": "7",
+      "when": 1797595200000,
+      "tag": "0114_model_pricing_opus_sonnet_5_6",
+      "breakpoints": true
     }
   ]
 }

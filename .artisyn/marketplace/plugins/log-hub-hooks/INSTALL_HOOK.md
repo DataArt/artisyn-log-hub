@@ -11,13 +11,13 @@ editing.
   even if you installed Claude Code with the native installer (which does not need Node itself). Any
   current LTS (22, 24 or 26) works; **Node.js 22 is the minimum** — the installer refuses to install or
   upgrade on an older Node.js.
-  **Security:** keep that Node.js patched: use 22, 24 or 26 at no less than **22.24.0 / 24.24.0 / 26.15.0**
-  (the December 2026 security releases, which fix high-severity HTTP/2 and TLS CVEs). A hook installed
+  **Security:** keep that Node.js patched: use 22, 24 or 26 at no less than **22.24.0 / 24.24.0 / 26.15.1**
+  (the December 2026 security releases, which fix high-severity HTTP/2 and TLS CVEs; 26.15.1 also fixes the critical V8 `JSON.parse` memory corruption CVE-2026-143945). A hook installed
   earlier on Node.js 18 or 20 keeps working, but it runs on an end-of-life, unpatched runtime.
   **Node.js warning (since hook `3.0.0`):** when the `node` the hooks run with is end-of-life or misses those
   security fixes, Claude Code shows at session start, at most once a day per Node.js version (state in
   `~/.artisyn/node-check.json`): `Log Hub: Node.js <v> is end-of-life — upgrade to Node.js 22.24.0, 24.24.0 or
-  26.15.0 or newer. Log Hub hooks keep working.` (or `… misses the December 2026 security fixes …`). The installer
+  26.15.1 or newer. Log Hub hooks keep working.` (or `… misses the December 2026 security fixes …`). The installer
   prints the same line. It never blocks anything; to clear it, install a patched Node.js LTS from nodejs.org (or with
   your version manager), make sure it is the `node` on `PATH`, and restart Claude Code. A Node.js line newer than the
   hook knows gets no warning.
@@ -231,7 +231,14 @@ Configuration.
 ### A teammate who only cloned the repository (hook `4.0.0`+)
 
 Once one person has installed the hook and committed `.artisyn/` and `.claude/settings.json`, a teammate who clones
-the repository does **not** need to run the installer. The plugin is enabled by the committed settings, and the
+the repository does **not** need to run the installer. Claude Code registers the repository's own marketplace
+(`.artisyn/marketplace`, a folder in the repository, so nothing is downloaded) and loads the plugin in the first
+**interactive** session they start in the clone, once they trust the folder — checked on Claude Code 2.1.348 and
+2.1.351. A non-interactive `claude -p` (a script, CI) in a clone that was never opened interactively loads no plugin;
+there, run the installer once, or these two commands from the repository root (they change no committed file):
+`claude plugin marketplace add ./.artisyn/marketplace` and
+`claude plugin install log-hub-hooks@<marketplace name> --scope project` (the name is the `artisyn-…` key under
+`extraKnownMarketplaces` in `.claude/settings.json`). The plugin is enabled by the committed settings, and the
 first `SessionStart` on their machine runs the same per-user state bootstrap as the installer: it creates
 `~/.artisyn/otel/port.json`, `token`, this repo's `repos.json` entry and `bin/`, and the session already uses the
 shared receiver. When their user settings have no OTEL endpoint yet (and no managed policy sets one), it also

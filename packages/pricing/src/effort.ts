@@ -19,7 +19,7 @@ export type EffortLevel = (typeof EFFORT_LEVELS)[number];
  * suffix). `'unsupported'` = Claude Code does not offer effort for that model, so there is no
  * default to compare with. A model missing from the table is unknown — same outcome.
  *
- * Sources (checked 2026-12-11; the Claude Code column, not the API default):
+ * Sources (checked 2026-12-21; the Claude Code column, not the API default):
  * - https://code.claude.com/docs/en/model-config — "Adjust effort level" ("Models not listed
  *   here do not support effort");
  * - https://platform.claude.com/docs/en/build-with-claude/effort
@@ -29,6 +29,8 @@ export const MODEL_DEFAULT_EFFORT: Readonly<
   Record<string, EffortLevel | 'unsupported'>
 > = {
   'claude-fable-5-2': 'medium',
+  'claude-opus-5-6': 'medium',
+  'claude-sonnet-5-6': 'medium',
   'claude-opus-5-5': 'medium',
   'claude-sonnet-5-5': 'medium',
   'claude-haiku-5-5': 'medium',

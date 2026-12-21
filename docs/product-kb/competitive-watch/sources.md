@@ -4,7 +4,7 @@ title: "Competitive watch — sources"
 description: "The competitor sources the morning-check skill watches (GitHub releases, blogs, docs, changelogs, search queries) with the date each was last checked."
 tags:
   - competitive-research
-generated: { by: "agent:morning-check", at: "2026-12-17T12:56:14+04:00" }
+generated: { by: "agent:morning-check", at: "2026-12-21T23:48:29+04:00" }
 ---
 
 # Sources
@@ -21,55 +21,58 @@ than the last check; `search` — a web search query, newest results first.
 
 | Id | Tool | Kind | URL | Last checked |
 |---|---|---|---|---|
-| anthropic-analytics | Anthropic built-in analytics | docs | https://code.claude.com/docs/en/analytics | 2026-12-17 |
-| anthropic-costs | Anthropic built-in analytics | docs | https://code.claude.com/docs/en/costs | 2026-12-17 |
-| ccusage | ccusage | gh-releases | https://github.com/ccusage/ccusage | 2026-12-17 |
-| cc-usage-monitor | Claude Code Usage Monitor | gh-releases | https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor | 2026-12-17 |
-| ccboard | ccboard | gh-releases | https://github.com/FlorianBruniaux/ccboard | 2026-12-17 |
-| claude-hindsight | Claude Hindsight | gh-releases | https://github.com/codestz/claude-hindsight | 2026-12-17 |
-| agents-observe | agents-observe | gh-releases | https://github.com/simple10/agents-observe | 2026-12-17 |
-| disler-mao | Multi-Agent Observability (disler) | gh-releases | https://github.com/disler/claude-code-hooks-multi-agent-observability | 2026-12-17 |
-| claude-code-otel | claude-code-otel | gh-releases | https://github.com/ColeMurray/claude-code-otel | 2026-12-17 |
-| grafana-cloud | Grafana Cloud integration | docs | https://grafana.com/docs/grafana-cloud/monitor-infrastructure/integrations/integration-reference/integration-claude-code/ | 2026-12-17 |
-| langfuse-plugin | Langfuse + Claude Code plugin | gh-releases | https://github.com/langfuse/Claude-Observability-Plugin | 2026-12-17 |
-| langfuse-changelog | Langfuse | changelog | https://langfuse.com/changelog | 2026-12-17 |
-| datadog-blog | Datadog Agent Console | blog | https://www.datadoghq.com/blog/claude-code-monitoring/ | 2026-12-17 |
-| datadog-docs | Datadog Agent Console | docs | https://docs.datadoghq.com/ai_agents_console | 2026-12-17 |
-| dynatrace-blog | Dynatrace Claude Code monitoring | blog | https://www.dynatrace.com/news/blog/dynatrace-expands-ai-coding-agent-monitoring/ | 2026-12-17 |
-| coralogix-docs | Coralogix Code Agents | docs | https://coralogix.com/docs/user-guides/ai/code-agents/ | 2026-12-17 |
-| jellyfish-blog | Jellyfish AI Impact | blog | https://jellyfish.co/blog/ai-impact-claude-code/ | 2026-12-17 |
-| grafana-agento11y | Grafana Cloud AI Observability (agento11y) | docs | https://grafana.com/docs/grafana-cloud/machine-learning/ai-observability/guides/instrument-coding-agents/ | 2026-12-17 |
-| newrelic-ai-coding | New Relic AI Coding Observability | blog | https://newrelic.com/press-release/20260608 | 2026-12-17 |
-| cc-agent-monitor | Claude Code Agent Monitor (hoangsonww) | gh-releases | https://github.com/hoangsonww/Claude-Code-Agent-Monitor | 2026-12-17 |
-| phuryn-claude-usage | claude-usage (phuryn) | gh-releases | https://github.com/phuryn/claude-usage | 2026-12-17 |
-| cc-lens | cc-lens | gh-releases | https://github.com/Arindam200/cc-lens | 2026-12-17 |
-| anthropic-gateway | Anthropic Claude apps gateway | docs | https://code.claude.com/docs/en/claude-apps-gateway | 2026-12-17 |
-| honeyhive-coding | HoneyHive for Coding Agents | blog | https://www.honeyhive.ai/post/honeyhive-for-coding-agents | 2026-12-17 |
-| openlit-coding | OpenLIT coding agents | docs | https://docs.openlit.io/latest/openlit/coding-agents/overview | 2026-12-17 |
-| revenium-cc | Revenium AI Coding Dashboard | docs | https://docs.revenium.io/claude-code-dashboard | 2026-12-17 |
-| superbased-observer | SuperBased Observer | gh-releases | https://github.com/superbasedapp/observer | 2026-12-17 |
-| braintrust-coding | Braintrust Coding Agent Insights | blog | https://www.braintrust.dev/articles/best-coding-agent-observability-tools | 2026-12-17 |
-| speakeasy-control-plane | Speakeasy AI Control Plane | blog | https://www.speakeasy.com/blog/track-claude-code-usage | 2026-12-17 |
-| agentsview | AgentsView | docs | https://www.agentsview.io/ | 2026-12-17 |
-| agentsview-releases | AgentsView | gh-releases | https://github.com/kenn-io/agentsview | 2026-12-17 |
-| dash0-coding | Dash0 AI Coding Insights | blog | https://www.dash0.com/blog/introducing-agentic-engineering-intelligence-stop-guessing-what-your-coding-agents-deliver | 2026-12-17 |
-| newrelic-preflight | New Relic Preflight (AI Coding Observability renamed) | blog | https://newrelic.com/blog/news/introducing-ai-coding-observability | 2026-12-17 |
-| opik-coding | Opik (Comet) coding agents Cost Intelligence | docs | https://www.comet.com/docs/opik/integrations/coding-agents | 2026-12-17 |
-| faros-blog | Faros AI (Faros Desktop, Token Engineering Platform) | blog | https://www.faros.ai/blog | 2026-12-17 |
-| aws-cloudwatch-cai | Amazon CloudWatch Coding Agent Insights | docs | https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/coding-agents-insights.html | 2026-12-17 |
-| ai-observer | AI Observer (tobilg) | gh-releases | https://github.com/tobilg/ai-observer | 2026-12-17 |
-| cloudbyte | CloudByte AI | docs | https://www.cloudbyte.ai/integrations/claude-code | 2026-12-17 |
-| anthropic-monitoring | Anthropic Claude Code OTEL telemetry (events / metrics reference) | docs | https://code.claude.com/docs/en/monitoring-usage | 2026-12-17 |
-| tokendoctor | tokendoctor (localixai) | docs | https://github.com/localixai/tokendoctor (now redirects to `localixai/plugins`, releases tagged `tokendoctor-vX.Y.Z` since v0.7.0, 2026-11-26; docs at https://tokendoctor.localix.ai/docs) | 2026-12-17 |
-| retrysight | RetrySight (self-hosted, tiered repos; the Analytics tier is `arkaprava/retrysight-tier-2-analytics`) | gh-releases | https://github.com/arkaprava/retrysight-tier-1-core | 2026-12-17 |
-| tokentab | TokenTab (getsupertab, Claude Code plugin in the `getsupertab/claude-marketplace` repo) | docs | https://github.com/getsupertab/claude-marketplace/blob/main/plugins/tokentab/README.md | 2026-12-17 |
+| anthropic-analytics | Anthropic built-in analytics | docs | https://code.claude.com/docs/en/analytics | 2026-12-21 |
+| anthropic-costs | Anthropic built-in analytics | docs | https://code.claude.com/docs/en/costs | 2026-12-21 |
+| ccusage | ccusage | gh-releases | https://github.com/ccusage/ccusage | 2026-12-21 |
+| cc-usage-monitor | Claude Code Usage Monitor | gh-releases | https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor | 2026-12-21 |
+| ccboard | ccboard | gh-releases | https://github.com/FlorianBruniaux/ccboard | 2026-12-21 |
+| claude-hindsight | Claude Hindsight | gh-releases | https://github.com/codestz/claude-hindsight | 2026-12-21 |
+| agents-observe | agents-observe | gh-releases | https://github.com/simple10/agents-observe | 2026-12-21 |
+| disler-mao | Multi-Agent Observability (disler) | gh-releases | https://github.com/disler/claude-code-hooks-multi-agent-observability | 2026-12-21 |
+| claude-code-otel | claude-code-otel | gh-releases | https://github.com/ColeMurray/claude-code-otel | 2026-12-21 |
+| grafana-cloud | Grafana Cloud integration | docs | https://grafana.com/docs/grafana-cloud/monitor-infrastructure/integrations/integration-reference/integration-claude-code/ | 2026-12-21 |
+| langfuse-plugin | Langfuse + Claude Code plugin | gh-releases | https://github.com/langfuse/Claude-Observability-Plugin | 2026-12-21 |
+| langfuse-changelog | Langfuse | changelog | https://langfuse.com/changelog | 2026-12-21 |
+| datadog-blog | Datadog Agent Console | blog | https://www.datadoghq.com/blog/claude-code-monitoring/ | 2026-12-21 |
+| datadog-docs | Datadog Agent Console | docs | https://docs.datadoghq.com/ai_agents_console | 2026-12-21 |
+| dynatrace-blog | Dynatrace Claude Code monitoring | blog | https://www.dynatrace.com/news/blog/dynatrace-expands-ai-coding-agent-monitoring/ | 2026-12-21 |
+| coralogix-docs | Coralogix Code Agents | docs | https://coralogix.com/docs/user-guides/ai/code-agents/ | 2026-12-21 |
+| jellyfish-blog | Jellyfish AI Impact | blog | https://jellyfish.co/blog/ai-impact-claude-code/ | 2026-12-21 |
+| grafana-agento11y | Grafana Cloud AI Observability (agento11y) | docs | https://grafana.com/docs/grafana-cloud/machine-learning/ai-observability/guides/instrument-coding-agents/ | 2026-12-21 |
+| newrelic-ai-coding | New Relic AI Coding Observability | blog | https://newrelic.com/press-release/20260608 | 2026-12-21 |
+| cc-agent-monitor | Claude Code Agent Monitor (hoangsonww) | gh-releases | https://github.com/hoangsonww/Claude-Code-Agent-Monitor | 2026-12-21 |
+| phuryn-claude-usage | claude-usage (phuryn) | gh-releases | https://github.com/phuryn/claude-usage | 2026-12-21 |
+| cc-lens | cc-lens | gh-releases | https://github.com/Arindam200/cc-lens | 2026-12-21 |
+| anthropic-gateway | Anthropic Claude apps gateway | docs | https://code.claude.com/docs/en/claude-apps-gateway | 2026-12-21 |
+| honeyhive-coding | HoneyHive for Coding Agents | blog | https://www.honeyhive.ai/post/honeyhive-for-coding-agents | 2026-12-21 |
+| openlit-coding | OpenLIT coding agents | docs | https://docs.openlit.io/latest/openlit/coding-agents/overview | 2026-12-21 |
+| revenium-cc | Revenium AI Coding Dashboard | docs | https://docs.revenium.io/claude-code-dashboard | 2026-12-21 |
+| superbased-observer | SuperBased Observer | gh-releases | https://github.com/superbasedapp/observer | 2026-12-21 |
+| braintrust-coding | Braintrust Coding Agent Insights | blog | https://www.braintrust.dev/articles/best-coding-agent-observability-tools | 2026-12-21 |
+| speakeasy-control-plane | Speakeasy AI Control Plane | blog | https://www.speakeasy.com/blog/track-claude-code-usage | 2026-12-21 |
+| agentsview | AgentsView | docs | https://www.agentsview.io/ | 2026-12-21 |
+| agentsview-releases | AgentsView | gh-releases | https://github.com/kenn-io/agentsview | 2026-12-21 |
+| dash0-coding | Dash0 AI Coding Insights | blog | https://www.dash0.com/blog/introducing-agentic-engineering-intelligence-stop-guessing-what-your-coding-agents-deliver | 2026-12-21 |
+| newrelic-preflight | New Relic Preflight (AI Coding Observability renamed) | blog | https://newrelic.com/blog/news/introducing-ai-coding-observability | 2026-12-21 |
+| opik-coding | Opik (Comet) coding agents Cost Intelligence | docs | https://www.comet.com/docs/opik/integrations/coding-agents | 2026-12-21 |
+| faros-blog | Faros AI (Faros Desktop, Token Engineering Platform) | blog | https://www.faros.ai/blog | 2026-12-21 |
+| aws-cloudwatch-cai | Amazon CloudWatch Coding Agent Insights | docs | https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/coding-agents-insights.html | 2026-12-21 |
+| ai-observer | AI Observer (tobilg) | gh-releases | https://github.com/tobilg/ai-observer | 2026-12-21 |
+| cloudbyte | CloudByte AI | docs | https://www.cloudbyte.ai/integrations/claude-code | 2026-12-21 |
+| anthropic-monitoring | Anthropic Claude Code OTEL telemetry (events / metrics reference) | docs | https://code.claude.com/docs/en/monitoring-usage | 2026-12-21 |
+| tokendoctor | tokendoctor (localixai) | docs | https://github.com/localixai/tokendoctor (now redirects to `localixai/plugins`, releases tagged `tokendoctor-vX.Y.Z` since v0.7.0, 2026-11-26; docs at https://tokendoctor.localix.ai/docs) | 2026-12-21 |
+| retrysight | RetrySight (self-hosted, tiered repos; the Analytics tier is `arkaprava/retrysight-tier-2-analytics`) | gh-releases | https://github.com/arkaprava/retrysight-tier-1-core | 2026-12-21 |
+| tokentab | TokenTab (getsupertab, Claude Code plugin in the `getsupertab/claude-marketplace` repo) | docs | https://github.com/getsupertab/claude-marketplace/blob/main/plugins/tokentab/README.md | 2026-12-21 |
 | costgauge | CostGauge (Seramys, self-hosted cost governance for 43 coding tools) | gh-releases | https://github.com/Seramys/costgauge | 2026-12-07 |
-| grafana-agento11y-oss | agento11y (Grafana Labs, open-source local CLI + app, Apache 2.0; blog 2026-12-02: https://grafana.com/blog/agento11y-open-source-safety-and-observability-for-local-coding-agents-by-grafana-labs/) | gh-releases | https://github.com/grafana/agento11y (monorepo; the CLI is tagged `plugins/agento11y/vX.Y.Z`) | 2026-12-17 |
-| coding-sh | coding.sh (jackulau, local-first observability + evals, MIT, npm `coding.sh`; docs https://coding.sh/docs, changelog https://coding.sh/changelog) | gh-releases | https://github.com/jackulau/coding.sh | 2026-12-17 |
-| tokenkitty | Tokenkitty (open-source self-hosted team dashboard of AI coding agent spend, Go, Apache 2.0, alpha; Homebrew tap `tokenkitty/homebrew-tap`) | gh-releases | https://github.com/tokenkitty/tokenkitty | 2026-12-17 |
-| span-auspex | Span Auspex (developer intelligence platform; on-device trace agent for Claude Code, Cursor, Codex, Copilot, OpenCode; spend by team / repo / model / work type, sessions linked to PRs) | blog | https://www.span.app/blog (first post: https://www.span.app/blog/building-auspex) | 2026-12-17 |
-| quesma | Quesma (Quesma Shipper: Claude Code / Codex session transcripts via local files + OTEL, planned FOCUS billing join) | blog | https://quesma.com/blog/ (first post: https://quesma.com/blog/collect-session-transcripts-opentelemetry/) | 2026-12-17 |
-| procgent-cost-estimator | Procgent AI Cost Estimator (commercial company dashboard; Claude Code plugin links each turn to its ticket, pseudonymised developer, managed-settings rollout; no public site found yet) | docs | https://github.com/Procgent/cost-estimator-plugin (no releases yet; read the README and commits) | 2026-12-17 |
+| grafana-agento11y-oss | agento11y (Grafana Labs, open-source local CLI + app, Apache 2.0; blog 2026-12-02: https://grafana.com/blog/agento11y-open-source-safety-and-observability-for-local-coding-agents-by-grafana-labs/) | gh-releases | https://github.com/grafana/agento11y (monorepo; the CLI is tagged `plugins/agento11y/vX.Y.Z`) | 2026-12-21 |
+| coding-sh | coding.sh (jackulau, local-first observability + evals, MIT, npm `coding.sh`; docs https://coding.sh/docs, changelog https://coding.sh/changelog) | gh-releases | https://github.com/jackulau/coding.sh | 2026-12-21 |
+| tokenkitty | Tokenkitty (open-source self-hosted team dashboard of AI coding agent spend, Go, Apache 2.0, alpha; Homebrew tap `tokenkitty/homebrew-tap`) | gh-releases | https://github.com/tokenkitty/tokenkitty | 2026-12-21 |
+| span-auspex | Span Auspex (developer intelligence platform; on-device trace agent for Claude Code, Cursor, Codex, Copilot, OpenCode; spend by team / repo / model / work type, sessions linked to PRs) | blog | https://www.span.app/blog (first post: https://www.span.app/blog/building-auspex) | 2026-12-21 |
+| quesma | Quesma (Quesma Shipper: Claude Code / Codex session transcripts via local files + OTEL, planned FOCUS billing join) | blog | https://quesma.com/blog/ (first post: https://quesma.com/blog/collect-session-transcripts-opentelemetry/) | 2026-12-21 |
+| procgent-cost-estimator | Procgent AI Cost Estimator (commercial company dashboard; Claude Code plugin links each turn to its ticket, pseudonymised developer, managed-settings rollout; no public site found yet) | docs | https://github.com/Procgent/cost-estimator-plugin (no releases yet; read the README and commits) | 2026-12-21 |
+| agent-telemetry | agent-telemetry (niradler, OTLP gateway with on-machine privacy filter for Claude Code / Codex CLI / OpenCode; local SQLite / DuckDB or company OTel Collector + ClickHouse + Grafana; Go, MIT) | gh-releases | https://github.com/niradler/agent-telemetry | 2026-12-21 |
+
+Note (2026-12-21): `costgauge` still 404 (stays 2026-12-07). Reddit still unread: the `site:reddit.com/r/ClaudeAI` WebSearches returned only Product Hunt, dev.to, Indie Hackers, news and forum pages, so it stays at 2026-12-02. GitHub releases read via `gh api`; docs / blog pages read via curl (Claude Code pages as `.md`, Datadog via `/blog/index.xml`) and scanned for 2026-12-17..21 dates; Anthropic docs show no version marker above 2.1.349. `q-new-github` was run as GitHub repository searches (`created:>=2026-12-17`) plus the WebSearch query; HN also read with broad `claude`, `token usage`, `coding agent`, `Claude Code token`, `agent spend`, `Claude tokens`, `Claude limits`, `Claude Code` queries.
 
 Note (2026-12-17): `costgauge` still 404 (stays 2026-12-07). Reddit still unread: the `site:reddit.com/r/ClaudeAI` WebSearches returned only Product Hunt, dev.to, PyPI and aggregator pages and WebFetch refuses reddit.com, so it stays at 2026-12-02 (one r/ClaudeAI post was seen through HN). `grafana.com/blog/index.xml` returns 403; agento11y read via its GitHub releases. GitHub releases read via `gh api`; docs / blog pages read via fetch and scanned for 2026-12-16..17 dates. `q-new-github` was run as GitHub repository searches (`created:>=2026-12-16`) plus the WebSearch query; HN also read with broad `claude`, `token usage`, `coding agent`, `Claude Code token`, `agent spend`, `Claude tokens` queries.
 
@@ -102,12 +105,12 @@ Run each with WebSearch; keep results published after `Last checked` (or after 2
 
 | Id | Query | Last checked |
 |---|---|---|
-| q-cost-monitoring | Claude Code cost monitoring dashboard | 2026-12-17 |
-| q-cost-optimization | reduce Claude Code token cost blog | 2026-12-17 |
-| q-otel-observability | Claude Code OpenTelemetry observability | 2026-12-17 |
-| q-team-usage | Claude Code team usage analytics tool | 2026-12-17 |
-| q-agent-observability | AI coding agent observability new tool | 2026-12-17 |
-| q-new-github | github Claude Code usage tracker new | 2026-12-17 |
+| q-cost-monitoring | Claude Code cost monitoring dashboard | 2026-12-21 |
+| q-cost-optimization | reduce Claude Code token cost blog | 2026-12-21 |
+| q-otel-observability | Claude Code OpenTelemetry observability | 2026-12-21 |
+| q-team-usage | Claude Code team usage analytics tool | 2026-12-21 |
+| q-agent-observability | AI coding agent observability new tool | 2026-12-21 |
+| q-new-github | github Claude Code usage tracker new | 2026-12-21 |
 
 ## Community sources
 
@@ -117,5 +120,5 @@ to WebSearch with `site:` (e.g. `site:reddit.com/r/ClaudeAI Claude Code cost`) a
 
 | Id | Where | Kind | How to read | Last checked |
 |---|---|---|---|---|
-| hn | Hacker News | community | `https://hn.algolia.com/api/v1/search_by_date?tags=story&query=<q>` for each of: `Claude Code cost`, `Claude Code usage`, `Claude Code observability`, `Claude Code telemetry`, `AI coding agent cost` | 2026-12-17 |
+| hn | Hacker News | community | `https://hn.algolia.com/api/v1/search_by_date?tags=story&query=<q>` for each of: `Claude Code cost`, `Claude Code usage`, `Claude Code observability`, `Claude Code telemetry`, `AI coding agent cost` | 2026-12-21 |
 | reddit-claudeai | Reddit r/ClaudeAI | community | Reddit blocks anonymous fetches (HTTP 403, checked 2026-11-05), so use WebSearch `site:reddit.com/r/ClaudeAI <q>` for each of: `Claude Code cost`, `usage tracker`, `token usage`, `monitoring`, `dashboard`; try `https://www.reddit.com/r/ClaudeAI/search.json?restrict_sr=1&sort=new&t=week&q=<q>` first only if WebFetch is known to work there | 2026-12-02 |

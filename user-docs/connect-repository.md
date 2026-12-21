@@ -5,7 +5,7 @@ flowing. You do this once per repository.
 
 ## Prerequisites
 
-- **Node.js** — a current LTS line (22, 24 or 26), patched to at least 22.24.0 / 24.24.0 / 26.15.0.
+- **Node.js** — a current LTS line (22, 24 or 26), patched to at least 22.24.0 / 24.24.0 / 26.15.1.
   Node.js 22 is the minimum: the hook installer refuses to install or upgrade on an older Node.js.
 - **Git** (the project must be a git repository; start Claude Code inside it — from hook 4.3.0 a
   session started in a folder outside git is not recorded, and a session that later moves into

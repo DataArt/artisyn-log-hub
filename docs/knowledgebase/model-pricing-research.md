@@ -5,7 +5,7 @@ description: "Where to look up current Claude model pricing and context-window v
 tags:
   - pricing
   - database
-generated: { by: "claude-code", at: "2026-12-10T13:20:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-21T23:59:00+04:00" }
 ---
 
 # Researching Model Pricing & Context Length
@@ -275,6 +275,10 @@ existing row and only fills NULL `chars_per_token` / `context_length` on rows th
 $0.10 = 0.05×, effective 2026-09-28) and Claude Haiku 5.5 (effective 2026-10-07), the first seeded row
 with a prompt-length tier: base $0.10 / $0.50 (cache hits $0.01) and, above 100,000 prompt tokens,
 $0.50 / $2.50 (cache hits $0.05) in `tiers`. Same never-override rules as 0092.
+`0114_model_pricing_opus_sonnet_5_6.sql` (2026-12-21) adds Claude Opus 5.6 ($4 / $20, cache hits $0.20)
+and Claude Sonnet 5.6 ($2 / $10, cache hits $0.10) — same rates as 5.5, 1M context, effective
+2026-12-21 (release day; retire not sooner than 2027-12-21). Claude Code 2.1.354 made them the
+defaults. Opus 5.6 fast mode ($8 / $40) is the existing 2× multiplier. Same never-override rules.
 
 **A pricing migration must flag the stored costs it re-prices.** A runtime pricing write
 (`writeEffectivePrices`) marks `session_costs` rows `stale` through `markModelSessionsStale()`, and the

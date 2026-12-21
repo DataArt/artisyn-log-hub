@@ -37,7 +37,7 @@ docker compose version
 `github.com` and `ghcr.io`.
 
 The hooks on developer machines (not this server) run with the developer's own `node` from PATH.
-**Node.js:** 22, 24 or 26 recommended, patched to at least 22.24.0 / 24.24.0 / 26.15.0 (the November
+**Node.js:** 22, 24 or 26 recommended, patched to at least 22.24.0 / 24.24.0 / 26.15.1 (the December
 2026 security releases); 22 minimum — the hook installer refuses an older Node.js.
 
 ## Install or upgrade with one command
