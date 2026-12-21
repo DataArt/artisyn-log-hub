@@ -30,29 +30,5 @@
     }
   ],
   "snyk-oss/kit": [],
-  "snyk-container/image": [
-    {
-      "severity": "critical",
-      "id": "SNYK-UPSTREAM-NODE-24578092",
-      "title": "Use After Free",
-      "package": "node",
-      "version": "26.15.0",
-      "fixedIn": [
-        "26.15.1",
-        "27.0.0-alpha.0.4.0"
-      ],
-      "project": "Dockerfile"
-    },
-    {
-      "severity": "high",
-      "id": "SNYK-ALPINE324-BUSYBOX-24543483",
-      "title": "Out-of-bounds Write",
-      "package": "busybox",
-      "version": "1.37.0-r31",
-      "fixedIn": [
-        "1.37.0-r35"
-      ],
-      "project": "Dockerfile"
-    }
-  ]
+  "snyk-container/image": []
 }
