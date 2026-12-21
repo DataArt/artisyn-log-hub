@@ -11,7 +11,7 @@
 export const NODE_PATCHED_MINIMUMS: Readonly<Record<number, string>> = Object.freeze({
   22: '22.24.0',
   24: '24.24.0',
-  26: '26.15.0',
+  26: '26.15.1',
 });
 
 /** The security release the minimums come from. */
@@ -75,7 +75,7 @@ export function classifyNodeVersion(v: string): NodeVersionClass {
   return { status: 'ok', line: major, target };
 }
 
-/** `22.24.0, 24.24.0 or 26.15.0` */
+/** `22.24.0, 24.24.0 or 26.15.1` */
 export function targetVersionsText(): string {
   const list = Object.keys(NODE_PATCHED_MINIMUMS)
     .map(Number)

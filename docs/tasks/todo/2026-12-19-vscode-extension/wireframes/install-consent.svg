@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" font-family="Segoe UI, Arial, sans-serif" font-size="13">
+  <!-- Wireframe: install with consent (FR-3) and "Docker is required" (FR-4). Light theme. -->
+  <rect width="1200" height="760" fill="#ffffff"/>
+
+  <!-- Title bar -->
+  <rect x="0" y="0" width="1200" height="34" fill="#f8f8f8" stroke="#e5e5e5"/>
+  <text x="600" y="22" text-anchor="middle" fill="#3b3b3b">my-service — Visual Studio Code</text>
+
+  <!-- Activity + side bar (no Log Hub found) -->
+  <rect x="0" y="34" width="48" height="700" fill="#f8f8f8" stroke="#e5e5e5"/>
+  <rect x="0" y="182" width="2" height="34" fill="#005fb8"/>
+  <circle cx="24" cy="199" r="10" fill="#3b5bdb"/>
+  <path d="M19 196 h10 M19 200 h10 M19 204 h6" stroke="#ffffff" stroke-width="1.5"/>
+  <rect x="48" y="34" width="330" height="700" fill="#f8f8f8" stroke="#e5e5e5"/>
+  <text x="64" y="58" fill="#3b3b3b" font-size="11" font-weight="600" letter-spacing="0.5">LOG HUB</text>
+  <text x="60" y="86" fill="#3b3b3b" font-size="11" font-weight="700">⌄ LOCAL SERVER</text>
+  <circle cx="72" cy="110" r="5" fill="none" stroke="#9ca3af" stroke-width="1.5"/>
+  <text x="84" y="114" fill="#1f1f1f" font-weight="600">Not found</text>
+  <text x="152" y="114" fill="#6b7280">on http://localhost:5003</text>
+  <circle cx="72" cy="134" r="5" fill="#16a34a"/>
+  <text x="84" y="138" fill="#6b7280">Docker 27.3 · Compose v2.29</text>
+  <rect x="64" y="154" width="300" height="30" rx="4" fill="#3b5bdb"/>
+  <text x="214" y="174" text-anchor="middle" fill="#ffffff" font-weight="600">Install Log Hub locally…</text>
+  <text x="64" y="204" fill="#6b7280" font-size="12">Already have one elsewhere? Set logHub.url.</text>
+
+  <!-- Editor area -->
+  <rect x="378" y="34" width="822" height="700" fill="#ffffff"/>
+  <rect x="378" y="34" width="822" height="35" fill="#f8f8f8" stroke="#e5e5e5"/>
+
+  <!-- Dim overlay -->
+  <rect x="0" y="34" width="1200" height="700" fill="#000000" opacity="0.18"/>
+
+  <!-- Consent modal -->
+  <rect x="380" y="110" width="560" height="420" rx="8" fill="#ffffff" stroke="#d1d5db"/>
+  <circle cx="412" cy="146" r="12" fill="#3b5bdb"/>
+  <path d="M406 143 h12 M406 147 h12 M406 151 h7" stroke="#ffffff" stroke-width="1.5"/>
+  <text x="434" y="151" fill="#111827" font-size="16" font-weight="700">Install Log Hub on this machine?</text>
+  <text x="404" y="182" fill="#4b5563">The extension will run the Log Hub install kit. It runs in Docker,</text>
+  <text x="404" y="200" fill="#4b5563">independent of VS Code, and keeps collecting when the editor is closed.</text>
+
+  <rect x="404" y="216" width="512" height="196" rx="6" fill="#f9fafb" stroke="#e5e7eb"/>
+  <text x="420" y="242" fill="#6b7280">Install folder</text>
+  <text x="560" y="242" fill="#111827" font-family="Consolas, monospace">~/artisyn-log-hub</text>
+  <text x="864" y="242" fill="#3b5bdb" font-size="12" text-decoration="underline">Change…</text>
+  <text x="420" y="268" fill="#6b7280">URL / port</text>
+  <text x="560" y="268" fill="#111827" font-family="Consolas, monospace">http://localhost:5003</text>
+  <text x="420" y="294" fill="#6b7280">Containers</text>
+  <text x="560" y="294" fill="#111827" font-family="Consolas, monospace">log-hub (app), postgres</text>
+  <text x="420" y="320" fill="#6b7280">Downloads</text>
+  <text x="560" y="320" fill="#111827">kit from GitHub Releases, image from GHCR</text>
+  <text x="420" y="346" fill="#6b7280">Auth mode</text>
+  <text x="560" y="346" fill="#111827">none (local, no password)</text>
+  <text x="420" y="372" fill="#6b7280">Version</text>
+  <text x="560" y="372" fill="#111827">5.6.0 (latest)</text>
+  <text x="420" y="398" fill="#6b7280">Resources</text>
+  <text x="560" y="398" fill="#111827">idle RAM ≈ ? (open question)</text>
+
+  <text x="404" y="440" fill="#6b7280" font-size="12">Nothing is downloaded or started until you click Install.</text>
+  <text x="404" y="458" fill="#6b7280" font-size="12">Progress and errors go to the "Log Hub" Output channel.</text>
+
+  <rect x="696" y="482" width="104" height="32" rx="4" fill="#ffffff" stroke="#d1d5db"/>
+  <text x="748" y="503" text-anchor="middle" fill="#1f1f1f">Cancel</text>
+  <rect x="812" y="482" width="104" height="32" rx="4" fill="#3b5bdb"/>
+  <text x="864" y="503" text-anchor="middle" fill="#ffffff" font-weight="600">Install</text>
+
+  <!-- Progress notification (after consent) -->
+  <rect x="790" y="560" width="400" height="74" rx="6" fill="#ffffff" stroke="#d1d5db"/>
+  <text x="806" y="584" fill="#1f1f1f" font-weight="600">Log Hub: installing…</text>
+  <text x="806" y="604" fill="#6b7280" font-size="12">Pulling image ghcr.io/dataart/artisyn-log-hub:5.6.0</text>
+  <rect x="806" y="616" width="368" height="4" rx="2" fill="#e5e7eb"/>
+  <rect x="806" y="616" width="190" height="4" rx="2" fill="#3b5bdb"/>
+  <text x="1130" y="584" fill="#6b7280" font-size="12">Cancel</text>
+
+  <!-- FR-4 variant: no Docker -->
+  <rect x="790" y="648" width="400" height="76" rx="6" fill="#ffffff" stroke="#d1d5db"/>
+  <circle cx="812" cy="672" r="8" fill="#d97706"/>
+  <text x="812" y="676" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="700">!</text>
+  <text x="828" y="676" fill="#1f1f1f">Log Hub: a local install needs Docker.</text>
+  <text x="828" y="694" fill="#6b7280" font-size="12">Docker (engine + Compose v2) is not available or not running.</text>
+  <text x="828" y="712" fill="#6b7280" font-size="12">Nothing was installed.</text>
+  <text x="1176" y="676" text-anchor="end" fill="#6b7280">✕</text>
+  <rect x="640" y="690" width="140" height="18" fill="#ffffff" opacity="0.9"/>
+  <text x="648" y="703" fill="#92400e" font-size="12" font-weight="600">FR-4 variant, no button →</text>
+
+  <!-- Status bar -->
+  <rect x="0" y="734" width="1200" height="26" fill="#f8f8f8" stroke="#e5e5e5"/>
+  <rect x="1010" y="737" width="180" height="20" rx="3" fill="#e8ecfb"/>
+  <circle cx="1024" cy="747" r="4" fill="none" stroke="#9ca3af"/>
+  <text x="1034" y="751" fill="#1f1f1f" font-size="12">Log Hub: not installed</text>
+</svg>

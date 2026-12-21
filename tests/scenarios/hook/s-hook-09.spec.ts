@@ -832,7 +832,7 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
       await expect(page.getByText('rule: broken-upload-file')).toHaveCount(0);
     });
 
-    await test.step('13. Node.js advisory (hook 3.0.0, DD-15/DD-16): SessionStart on Node 20.11.0 with otelEnabled and no OTEL exporter env prints ONE JSON object whose systemMessage holds the OTEL warning and the Node warning; a second SessionStart shows no Node warning (24 h throttle) and, since hook 4.0.0, no OTEL warning either (the first session wrote the user OTEL keys); 26.15.0 shows none', async () => {
+    await test.step('13. Node.js advisory (hook 3.0.0, DD-15/DD-16): SessionStart on Node 20.11.0 with otelEnabled and no OTEL exporter env prints ONE JSON object whose systemMessage holds the OTEL warning and the Node warning; a second SessionStart shows no Node warning (24 h throttle) and, since hook 4.0.0, no OTEL warning either (the first session wrote the user OTEL keys); 26.15.1 shows none', async () => {
       // Its own repo and home, so the throttle file and step 1's SessionStart do not interfere. No
       // port.json in the home: since hook 4.0.0 the first SessionStart bootstraps the per-user state
       // there (FR-10) and runs shared, writing the OTEL keys into the fake home's user settings.
@@ -873,7 +873,7 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
         const parts = String(first).split('\n\n');
         expect(parts, String(first)).toHaveLength(2);
         expect(parts[0]).toMatch(/^Artisyn log-hub: OTEL telemetry of this session will be lost/);
-        expect(parts[1]).toBe('Log Hub: Node.js 20.11.0 is end-of-life — upgrade to Node.js 22.24.0, 24.24.0 or 26.15.0 or newer. Log Hub hooks keep working.');
+        expect(parts[1]).toBe('Log Hub: Node.js 20.11.0 is end-of-life — upgrade to Node.js 22.24.0, 24.24.0 or 26.15.1 or newer. Log Hub hooks keep working.');
         const state: unknown = JSON.parse(fs.readFileSync(path.join(nHome, '.artisyn', 'node-check.json'), 'utf8'));
         expect(state).toMatchObject({ nodeVersion: '20.11.0' });
         // Hook 4.0.0: the first session bootstrapped the home and wrote the user OTEL keys.
@@ -886,7 +886,7 @@ test('@S-HOOK-09 the installed hook reaches the real server and the session show
         expect(second ?? '', 'throttled: no Node warning within 24 h').not.toMatch(nodeWarning);
         expect(second ?? '', 'the OTEL keys the first session wrote are in effect now').not.toMatch(otelLost);
 
-        const patched = await sessionStart(`h09n3-${run}`, '26.15.0');
+        const patched = await sessionStart(`h09n3-${run}`, '26.15.1');
         expect(patched ?? '', 'a patched Node gets no warning').not.toMatch(nodeWarning);
         expect(readHookLog(nRepo, 'lifecycle-hook.js').filter((l) => l.includes('node-version warning shown'))).toHaveLength(1);
       } finally {

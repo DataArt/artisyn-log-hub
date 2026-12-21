@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "Effort level: order, model defaults, dominant level and per-level cost split"
 description: "The shared rules for the Claude Code effort level of an LLM call: how levels sort, the Claude Code default per model, when a level is above that default, which level dominates a session, and how a session's cost is split per level without changing its total."
 tags: [algorithm, effort, cost]
-generated: { by: "claude-code", at: "2026-12-11T18:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-21T23:59:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -106,7 +106,7 @@ lists the groups in level order (rule 1). Costs are compared with a tolerance of
 EL-23 … EL-32 use the Opus 5 rates (`5 / 25 / 0.5 / 6.25 / 10`, web search `0.01`), EL-29 the
 Claude Haiku 5.5 rates and tier of cost-formula CF-23 onwards.
 
-Rows (32): [`docs/algorithm-examples/effort-level.json`](../../algorithm-examples/effort-level.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (33): [`docs/algorithm-examples/effort-level.json`](../../algorithm-examples/effort-level.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 
