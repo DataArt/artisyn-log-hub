@@ -6,7 +6,7 @@
 #
 # Build context: this Dockerfile plus `node-linux.tar.xz`.
 # Build args (set by the engine from agentbook_core::pins):
-#   NODE_VERSION  e.g. v24.22.3
+#   NODE_VERSION  e.g. v24.24.0
 #   NODE_SHA256   sha256 of node-linux.tar.xz, checked again inside the build
 # HTTP_PROXY / HTTPS_PROXY / NO_PROXY are Docker's predefined proxy args and reach RUN as-is.
 FROM ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55

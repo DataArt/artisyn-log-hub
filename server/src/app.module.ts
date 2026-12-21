@@ -77,8 +77,10 @@ dotenvConfig(); // load .env before the guard below — ConfigModule runs later
 // Local, un-committed overrides (e.g. developer-specific SMTP/Azure secrets).
 // Resolved via __dirname (server/src → server/.env.local), not cwd, so behavior
 // doesn't depend on where the process happens to be launched from.
+// SKIP_ENV_LOCAL=1 (set by the scenario stand) ignores it: its override would replace the
+// stand's own AUTH_MODE / SMTP settings with the developer's.
 const envLocalPath = resolve(__dirname, '..', '.env.local');
-if (fs.existsSync(envLocalPath)) {
+if (process.env.SKIP_ENV_LOCAL !== '1' && fs.existsSync(envLocalPath)) {
   dotenvConfig({ path: envLocalPath, override: true });
 }
 

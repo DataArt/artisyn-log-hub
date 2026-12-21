@@ -172,6 +172,9 @@ export function standEnv(input: StandEnvInput): Record<string, string> {
     ...FAST_TICK_ENV,
     ...SUITE_LIMITS_ENV,
     AUTH_MODE: spec.authMode,
+    // The stand server runs from server/dist-scn/, so it would load the developer's
+    // server/.env.local with override and replace AUTH_MODE / SMTP_* above (CI has no such file).
+    SKIP_ENV_LOCAL: '1',
     NODE_ENV: spec.nodeEnv,
     PORT: String(input.port),
     DATABASE_URL: input.databaseUrl,

@@ -4,7 +4,7 @@ title: Scenario suite (isolated stand, Playwright)
 description: npm run test:scenarios — builds an isolated stand into tmp/scenarios/stand once, runs every auth mode (A none, B password-confirm, C password, D strict-managed, E cognito-oauth) at the same time on stands of their own (port, scn_* schema; modes A and C as a 6-worker parallel and a 1-worker @serial invocation on two stands at once), drives them with Playwright through shared fixtures and helpers, and proves the dev DB and server/src/public/static stayed untouched.
 resource: scripts/scenarios/run.mjs
 tags: [testing, scenarios, playwright, stand, e2e, fixtures]
-generated: { by: "claude-code", at: "2026-12-08T20:00:00+03:00" }
+generated: { by: "claude-code", at: "2026-12-22T01:00:00+04:00" }
 ---
 
 The scenario suite replaces the dev-server e2e suite ([e2e-tests.md](./e2e-tests.md)) step by
@@ -160,7 +160,12 @@ The input hash covers every file `git ls-files -co --exclude-standard` lists und
 - 2026-12-04 public-deploy-hardening additions to `standEnv()`: modes A and C run with `TRUST_PROXY=loopback` (a request with `X-Forwarded-Proto: https` is Secure and gets `__Host-loghub.sid`, S-PLAT-01 step 8; the browser and the hook never send it); every mode has `API_KEY_FAIL_LIMIT=1000`, and S-KEY-01 step 16 reaches it from the IPv6 loopback so 127.0.0.1 is never throttled; mode E adds `COGNITO_ALLOWED_PROVIDERS=DataArt,Partner` and `COGNITO_PROVIDER_EMAIL_DOMAINS=Partner:partner.test`, and the mock OIDC provider puts an `identities` claim naming the authorize request's `identity_provider` into every ID token unless the login overrides it (S-AUTH-10 steps 13–17).
 - Environment: only OS essentials are inherited; everything app-related comes from
   `standEnv()` in `tests/scenarios/modes.ts`. No `.env` file is ever read (the bundle would load
-  `.env.local` from `tmp/scenarios/`, hence the preflight check). `CLUSTER_MODE` is never set.
+  `.env.local` from `tmp/scenarios/`, hence the preflight check). `standEnv()` also sets
+  `SKIP_ENV_LOCAL=1`, which makes `app.module.ts` skip `.env.local`: the `--dev` stand runs the
+  `tsc` output in `server/dist-scn/`, whose `__dirname/..` is `server/`, so the developer's
+  `server/.env.local` would otherwise override the stand's `AUTH_MODE` / `SMTP_*` with
+  `override: true` (mode B then answered 404 on signup locally, never in CI). `CLUSTER_MODE` is
+  never set.
 - Coverage (`SCENARIOS_COVERAGE=1` or `startStand({ coverage: true })`): the stand gets
   `NODE_V8_COVERAGE` and the `scripts/scenarios/coverage-flush.cjs` preload. V8 writes the profile
   only on a normal exit and `stopStand` hard-kills the tree, so `stopStand` first creates the flush
