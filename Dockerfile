@@ -57,7 +57,10 @@ RUN mkdir -p /app/dist/drizzle /app/dist/prebuilds /app/dist/wasm \
 # npm, npx, corepack and yarn are removed: the server never runs them, and npm's bundled packages
 # are the image's only remaining high findings.
 FROM node:26.15.1-alpine3.24 AS runtime
-RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+# `apk upgrade`: the node image is rebuilt only on a Node release, so Alpine security fixes that
+# land between them (e.g. busybox 1.37.0-r35) would otherwise stay out of the image (Snyk Container).
+RUN apk upgrade --no-cache \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
     /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
     /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 ARG VERSION=unknown
