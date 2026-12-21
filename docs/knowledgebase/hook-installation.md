@@ -33,7 +33,7 @@ Prerequisites:
   floor is `engines >=22`, the oldest supported LTS line, enforced by the installer: `install` /
   `upgrade` exit 1 on an older Node.js (`exitIfNodeTooOld`, `NODE_MIN_MAJOR` in
   `artisyn-hooks-installer/src/node-version.ts`); `uninstall` still runs and hooks installed earlier keep
-  working; the docs recommend a patched 22.24.0 / 24.24.0 / 26.15.0 or later). The hook runs with the user's own `node`; see the
+  working; the docs recommend a patched 22.24.0 / 24.24.0 / 26.15.1 or later). The hook runs with the user's own `node`; see the
   "Runs on every current Node.js LTS" principle in [hook-system-overview.md](hook-system-overview.md)
 - Git installed; project must be a git repository
 - Claude Code with plugin support on `PATH` (the installer shells out to `claude plugin marketplace add` /

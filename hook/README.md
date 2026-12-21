@@ -35,11 +35,11 @@ This is hook `{{HOOK_VERSION}}`.
 ## Install and requirements
 
 Requirements on each developer machine: Claude Code and `node` on PATH (the hooks run with it).
-**Node.js:** 22, 24 or 26 recommended, patched to at least 22.24.0 / 24.24.0 / 26.15.0 (the December
+**Node.js:** 22, 24 or 26 recommended, patched to at least 22.24.0 / 24.24.0 / 26.15.1 (the December
 2026 security releases); 22 minimum — the installer refuses an older Node.js. Since hook
 `3.0.0` the hook warns about an end-of-life or unpatched Node.js at session start (at most once a day
 per Node.js version, `~/.artisyn/node-check.json`), and the installer prints the same warning:
-`Log Hub: Node.js <v> is end-of-life — upgrade to Node.js 22.24.0, 24.24.0 or 26.15.0 or newer. Log
+`Log Hub: Node.js <v> is end-of-life — upgrade to Node.js 22.24.0, 24.24.0 or 26.15.1 or newer. Log
 Hub hooks keep working.` It never blocks anything; install a patched Node.js LTS, make sure it is the
 `node` on `PATH` and restart Claude Code to clear it.
 

@@ -1,0 +1,5 @@
+services:
+  app:
+    image: ghcr.io/dataart/artisyn-log-hub:ipv6-span-cap-20261215-amd64
+    entrypoint: ["sleep","30"]
+    mem_limit: ${LOGHUB_APP_MEM_LIMIT:-0}

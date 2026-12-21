@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" font-family="Segoe UI, Arial, sans-serif" font-size="13">
+  <!-- Wireframe: VS Code extension sidebar view "Log Hub" (FR-1, FR-5, FR-6, FR-7, FR-8, FR-9) + status bar item. Light theme. -->
+  <rect width="1200" height="760" fill="#ffffff"/>
+
+  <!-- Title bar -->
+  <rect x="0" y="0" width="1200" height="34" fill="#f8f8f8" stroke="#e5e5e5"/>
+  <text x="600" y="22" text-anchor="middle" fill="#3b3b3b">my-service — Visual Studio Code</text>
+
+  <!-- Activity bar -->
+  <rect x="0" y="34" width="48" height="700" fill="#f8f8f8" stroke="#e5e5e5"/>
+  <rect x="14" y="50" width="20" height="18" rx="2" fill="none" stroke="#616161" stroke-width="1.5"/>
+  <circle cx="24" cy="102" r="8" fill="none" stroke="#616161" stroke-width="1.5"/>
+  <path d="M18 140 h12 M18 146 h12 M18 152 h8" stroke="#616161" stroke-width="1.5"/>
+  <!-- Log Hub icon (active) -->
+  <rect x="0" y="182" width="2" height="34" fill="#005fb8"/>
+  <circle cx="24" cy="199" r="10" fill="#3b5bdb"/>
+  <path d="M19 196 h10 M19 200 h10 M19 204 h6" stroke="#ffffff" stroke-width="1.5"/>
+  <text x="56" y="203" fill="#9ca3af" font-size="10">← Log Hub view</text>
+
+  <!-- Side bar -->
+  <rect x="48" y="34" width="330" height="700" fill="#f8f8f8" stroke="#e5e5e5"/>
+  <text x="64" y="58" fill="#3b3b3b" font-size="11" font-weight="600" letter-spacing="0.5">LOG HUB</text>
+  <text x="352" y="58" fill="#616161" font-size="14">⟳</text>
+
+  <!-- Section: Local server -->
+  <text x="60" y="86" fill="#3b3b3b" font-size="11" font-weight="700">⌄ LOCAL SERVER</text>
+  <circle cx="72" cy="110" r="5" fill="#16a34a"/>
+  <text x="84" y="114" fill="#1f1f1f" font-weight="600">Running</text>
+  <text x="146" y="114" fill="#6b7280">http://localhost:5003</text>
+  <text x="84" y="134" fill="#6b7280">Version 5.4.0 · AUTH_MODE none</text>
+  <text x="84" y="152" fill="#6b7280">Install folder ~/artisyn-log-hub</text>
+  <circle cx="72" cy="172" r="5" fill="#16a34a"/>
+  <text x="84" y="176" fill="#6b7280">Docker 27.3 · Compose v2.29</text>
+
+  <!-- Update available callout -->
+  <rect x="64" y="190" width="300" height="62" rx="6" fill="#eef2ff" stroke="#c7d2fe"/>
+  <text x="76" y="210" fill="#1e3a8a" font-weight="600">Update available: 5.4.0 → 5.6.0</text>
+  <text x="76" y="228" fill="#4b5563" font-size="12">Data is kept; migrations run on start.</text>
+  <rect x="76" y="233" width="88" height="14" rx="0" fill="none"/>
+  <text x="76" y="245" fill="#3b5bdb" font-size="12" text-decoration="underline">Release notes</text>
+
+  <!-- Actions -->
+  <rect x="64" y="264" width="300" height="30" rx="4" fill="#3b5bdb"/>
+  <text x="214" y="284" text-anchor="middle" fill="#ffffff" font-weight="600">Open Log Hub panel</text>
+  <rect x="64" y="302" width="146" height="28" rx="4" fill="#ffffff" stroke="#d1d5db"/>
+  <text x="137" y="321" text-anchor="middle" fill="#1f1f1f">Open in browser</text>
+  <rect x="218" y="302" width="146" height="28" rx="4" fill="#ffffff" stroke="#d1d5db"/>
+  <text x="291" y="321" text-anchor="middle" fill="#1f1f1f">Update to 5.6.0</text>
+  <rect x="64" y="338" width="146" height="28" rx="4" fill="#ffffff" stroke="#d1d5db"/>
+  <text x="137" y="357" text-anchor="middle" fill="#1f1f1f">Stop</text>
+  <rect x="218" y="338" width="146" height="28" rx="4" fill="#ffffff" stroke="#d1d5db"/>
+  <text x="291" y="357" text-anchor="middle" fill="#1f1f1f">Show log</text>
+
+  <!-- Section: Projects -->
+  <line x1="48" y1="384" x2="378" y2="384" stroke="#e5e5e5"/>
+  <text x="60" y="406" fill="#3b3b3b" font-size="11" font-weight="700">⌄ PROJECTS (OPEN WORKSPACE FOLDERS)</text>
+
+  <rect x="56" y="418" width="316" height="44" rx="4" fill="#ffffff" stroke="#e5e7eb"/>
+  <circle cx="72" cy="440" r="5" fill="#16a34a"/>
+  <text x="84" y="436" fill="#1f1f1f" font-weight="600">my-service</text>
+  <text x="84" y="453" fill="#6b7280" font-size="12">Connected · hook 5.6.0 · localhost:5003</text>
+
+  <rect x="56" y="470" width="316" height="44" rx="4" fill="#ffffff" stroke="#e5e7eb"/>
+  <circle cx="72" cy="492" r="5" fill="#d97706"/>
+  <text x="84" y="488" fill="#1f1f1f" font-weight="600">shared-lib</text>
+  <text x="84" y="505" fill="#6b7280" font-size="12">Connected · hook 5.3.1 (older)</text>
+  <rect x="290" y="482" width="72" height="22" rx="4" fill="#ffffff" stroke="#d1d5db"/>
+  <text x="326" y="497" text-anchor="middle" fill="#1f1f1f" font-size="12">Upgrade</text>
+
+  <rect x="56" y="522" width="316" height="44" rx="4" fill="#ffffff" stroke="#e5e7eb"/>
+  <circle cx="72" cy="544" r="5" fill="none" stroke="#9ca3af" stroke-width="1.5"/>
+  <text x="84" y="540" fill="#1f1f1f" font-weight="600">web-client</text>
+  <text x="84" y="557" fill="#6b7280" font-size="12">Not connected</text>
+  <rect x="290" y="534" width="72" height="22" rx="4" fill="#3b5bdb"/>
+  <text x="326" y="549" text-anchor="middle" fill="#ffffff" font-size="12">Connect</text>
+
+  <rect x="56" y="574" width="316" height="44" rx="4" fill="#ffffff" stroke="#e5e7eb"/>
+  <circle cx="72" cy="596" r="5" fill="#9ca3af"/>
+  <text x="84" y="592" fill="#1f1f1f" font-weight="600">infra-scripts</text>
+  <text x="84" y="609" fill="#6b7280" font-size="12">Points to loghub.team.example</text>
+  <rect x="290" y="586" width="72" height="22" rx="4" fill="#ffffff" stroke="#d1d5db"/>
+  <text x="326" y="601" text-anchor="middle" fill="#1f1f1f" font-size="12">Switch…</text>
+
+  <text x="60" y="644" fill="#6b7280" font-size="12">Other windows connected to this server:</text>
+  <text x="60" y="662" fill="#1f1f1f" font-size="12">• billing-api (another VS Code window)</text>
+
+  <!-- Editor area placeholder -->
+  <rect x="378" y="34" width="822" height="700" fill="#ffffff"/>
+  <rect x="378" y="34" width="822" height="35" fill="#f8f8f8" stroke="#e5e5e5"/>
+  <rect x="378" y="34" width="150" height="35" fill="#ffffff"/>
+  <rect x="378" y="34" width="150" height="2" fill="#005fb8"/>
+  <text x="396" y="56" fill="#1f1f1f">index.ts</text>
+  <g fill="#e5e7eb">
+    <rect x="410" y="96" width="260" height="10" rx="2"/>
+    <rect x="430" y="118" width="340" height="10" rx="2"/>
+    <rect x="430" y="140" width="300" height="10" rx="2"/>
+    <rect x="410" y="162" width="120" height="10" rx="2"/>
+  </g>
+
+  <!-- Callout notes -->
+  <rect x="760" y="260" width="400" height="190" rx="6" fill="#fffbeb" stroke="#fcd34d"/>
+  <text x="776" y="284" fill="#92400e" font-weight="700">Notes</text>
+  <text x="776" y="306" fill="#78350f" font-size="12">• Server section is read from GET /api/v1/auth/config (up/down)</text>
+  <text x="776" y="324" fill="#78350f" font-size="12">  plus a version endpoint (open question).</text>
+  <text x="776" y="344" fill="#78350f" font-size="12">• Update / Stop are shown only when the extension can manage</text>
+  <text x="776" y="362" fill="#78350f" font-size="12">  the install (otherwise: "not managed by the extension").</text>
+  <text x="776" y="382" fill="#78350f" font-size="12">• Projects list = open workspace folders of this window;</text>
+  <text x="776" y="400" fill="#78350f" font-size="12">  dot: green connected, amber older hook, grey other server.</text>
+  <text x="776" y="420" fill="#78350f" font-size="12">• Connect runs artisyn-hooks-installer against the local URL,</text>
+  <text x="776" y="438" fill="#78350f" font-size="12">  output streams to the "Log Hub" Output channel.</text>
+
+  <!-- Status bar -->
+  <rect x="0" y="734" width="1200" height="26" fill="#f8f8f8" stroke="#e5e5e5"/>
+  <text x="12" y="751" fill="#3b3b3b" font-size="12">⎇ main</text>
+  <rect x="980" y="737" width="210" height="20" rx="3" fill="#e8ecfb"/>
+  <circle cx="994" cy="747" r="4" fill="#16a34a"/>
+  <text x="1004" y="751" fill="#1f1f1f" font-size="12">Log Hub 5.4.0 · ↑ update · 3 projects</text>
+</svg>

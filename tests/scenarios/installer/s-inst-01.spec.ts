@@ -1202,7 +1202,7 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
         const second = repoFor('second');
         const secondRes = await installIn(second, { ARTISYN_NODE_VERSION_OVERRIDE: '22.23.4' });
         expect(secondRes.code, secondRes.output).toBe(0);
-        expect(secondRes.stderr).toContain('Warning: Log Hub: Node.js 22.23.4 misses the December 2026 security fixes — upgrade to Node.js 22.24.0, 24.24.0 or 26.15.0 or newer. Log Hub hooks keep working.');
+        expect(secondRes.stderr).toContain('Warning: Log Hub: Node.js 22.23.4 misses the December 2026 security fixes — upgrade to Node.js 22.24.0, 24.24.0 or 26.15.1 or newer. Log Hub hooks keep working.');
         expect(secondRes.stdout, 'the install still completes').toContain('Hooks are fully configured and ready to use.');
         expect(fs.readFileSync(qUserFile).equals(userAfterFirst), 'the second install changes nothing in ~/.claude/settings.json').toBe(true);
 

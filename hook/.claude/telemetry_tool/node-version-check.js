@@ -22,7 +22,7 @@ const os = require('os');
 const path = require('path');
 
 /** Patched minimum per supported even line. */
-const NODE_PATCHED_MINIMUMS = Object.freeze({ 22: '22.24.0', 24: '24.24.0', 26: '26.15.0' });
+const NODE_PATCHED_MINIMUMS = Object.freeze({ 22: '22.24.0', 24: '24.24.0', 26: '26.15.1' });
 
 /** The security release the minimums come from. */
 const NODE_ADVISORY = 'December 2026';
@@ -96,7 +96,7 @@ function classifyNodeVersion(v) {
   return { status: 'ok', line: major, target };
 }
 
-/** `22.24.0, 24.24.0 or 26.15.0` */
+/** `22.24.0, 24.24.0 or 26.15.1` */
 function targetVersionsText() {
   const list = Object.keys(NODE_PATCHED_MINIMUMS)
     .map(Number)

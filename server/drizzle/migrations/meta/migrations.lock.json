@@ -1150,6 +1150,16 @@
         "0dab13ce768d8417581774d362f5955fb884a5ffc519bd4ce456da67237405d9",
         "446cd3420d04bdb0bf3e407dad357dd04e2fb8887898b7e0eeeb832a8595e3e1"
       ]
+    },
+    {
+      "idx": 114,
+      "tag": "0114_model_pricing_opus_sonnet_5_6",
+      "when": 1797595200000,
+      "sha256": "fe0323cdfc9488b40de6e9d03c81b97f81e8b0f7a73fc03a2018b11cc86fa875",
+      "acceptedHashes": [
+        "6d86b6e2be6c56940f41a581eccac4d18cc62fd9b6aa224302304f29f7e860cb",
+        "fe0323cdfc9488b40de6e9d03c81b97f81e8b0f7a73fc03a2018b11cc86fa875"
+      ]
     }
   ]
 }
