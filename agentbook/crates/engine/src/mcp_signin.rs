@@ -84,11 +84,14 @@ pub trait LaptopShell: Send + Sync {
     fn spawn_pty(&self, laptop: &str, script: &str) -> Result<CliProcess, String>;
 }
 
+/// Opens a URL in the user's browser.
+pub type OpenUrl = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
+
 /// What a sign-in needs besides the request.
 #[derive(Clone)]
 pub struct SignInDeps {
     pub shell: Arc<dyn LaptopShell>,
-    pub open_url: Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>,
+    pub open_url: OpenUrl,
     /// Called once a sign-in finished successfully.
     pub signed_in: Arc<dyn Fn(&SignInRequest) + Send + Sync>,
     pub timeout: Duration,
