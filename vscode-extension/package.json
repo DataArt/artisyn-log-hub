@@ -16,6 +16,10 @@
     "url": "https://github.com/DataArt/artisyn-log-hub.git",
     "directory": "vscode-extension"
   },
+  "homepage": "https://dataart.github.io/artisyn-log-hub/",
+  "bugs": {
+    "url": "https://github.com/DataArt/artisyn-log-hub/issues"
+  },
   "engines": {
     "vscode": "^1.100.0"
   },

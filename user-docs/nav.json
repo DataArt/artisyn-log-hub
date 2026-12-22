@@ -44,6 +44,11 @@
         "title": "Connecting a repository",
         "downloadable": true,
         "description": "Connect a git repository to Log Hub with one install command and one Claude Code session, confirm data flows, and fix the common problems on the way."
+      },
+      {
+        "slug": "vscode-extension",
+        "title": "VS Code extension",
+        "description": "Run a local Log Hub from VS Code: the email step, install and update with Docker, connecting folders with Node.js, the Live and Sessions views, several Log Hubs and remote sign-in."
       }
     ]
   },

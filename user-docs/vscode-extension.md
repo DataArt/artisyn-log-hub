@@ -31,9 +31,11 @@ Hub in browser, Connect project, Upgrade hook, View Claude Sessions, Switch Log 
 
 ## Install the extension
 
-Install **Artisyn Log Hub** from the Extensions view: it is published on the VS Code Marketplace
-and on Open VSX (VSCodium, Cursor and other VS Code forks). In a network without either, install a
-`.vsix` file you were given: Extensions view → `…` menu → **Install from VSIX…**, or
+Install **Artisyn Log Hub** from the Extensions view: search for it on the VS Code Marketplace.
+Every Log Hub release also carries the extension as a file, `artisyn-log-hub-vscode-<version>.vsix`
+(listed in the release's `SHA256SUMS`). Use it in a network without the Marketplace, or in a VS
+Code fork that installs from Open VSX (VSCodium, Cursor), where the extension is not published yet:
+Extensions view → `…` menu → **Install from VSIX…**, or
 `code --install-extension artisyn-log-hub-vscode-<version>.vsix`.
 
 ## Step 1 — Your email
@@ -201,6 +203,10 @@ browser cannot reach VS Code, press **Paste a code instead** and paste the code 
 - To go back to the local Log Hub, click **Local server** in Servers.
 
 ## The Live view, the Sessions view and the panel
+
+> **Light theme only, for now.** The Sessions view and the Log Hub panel show Log Hub's own pages,
+> which have a light theme only. With a dark VS Code theme they stay light. A dark theme that
+> follows VS Code is planned.
 
 The **Live** view is a tree of what runs now in the repositories of the folders connected in this
 window: each repository, its live sessions and their agents, with what each costs so far. Other

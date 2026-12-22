@@ -151,8 +151,8 @@ to the **VS Code Marketplace** and **Open VSX** (which VSCodium, Cursor and othe
   `artisyn-log-hub-vscode-<extension version>.vsix`. So the
   `.vsix` is a **release asset** (listed in `SHA256SUMS`, attested with the kit, scanned by
   `vt-scan`): an offline install takes it from the release page (Extensions → Install from
-  VSIX…). While the extension is unannounced it has no row in the kit README's "Release files"
-  table and no page in the user docs (`user-docs/vscode-extension.md` is kept out of `nav.json`). The `vscode-extension` job downloads the
+  VSIX…), and a VS Code fork that uses Open VSX takes it while the extension is not published
+  there; the kit README's "Release files" table has a row for it. The `vscode-extension` job downloads the
   `release-kit` artifact and publishes that same file, so the marketplaces and the release carry the
   same bytes.
 - **Publish.** `@vscode/vsce publish --packagePath <vsix> --skip-duplicate` (token `VSCE_PAT`) and
@@ -188,11 +188,13 @@ One-time setup of the publisher accounts (owner, see the rollout checklist below
    `OVSX_PAT`. Optionally claim namespace ownership (an issue in `EclipseFdn/open-vsx.org`) so
    the extension shows as verified.
 3. Run a release, or re-run the `vscode-extension` job of the last release, and check both listings show the extension version.
-4. Before the first listing the package needs: a `README.md` with screenshots (absolute `https`
-   image URLs), `homepage` / `bugs` and a `CHANGELOG.md`; add the kit README row and the
-   user-docs page back to `nav.json` in the same change. Already there: the PNG `icon`
-   (`media/icon.png`, 256×256, rendered from `media/icon.svg` — the Marketplace refuses SVG),
-   `galleryBanner`, `repository` and `LICENSE`.
+4. The listing: the PNG `icon` (`media/icon.png`, 256×256, rendered from `media/icon.svg` — the
+   Marketplace refuses SVG), `galleryBanner`, `repository` / `homepage` / `bugs`, `LICENSE`,
+   `CHANGELOG.md` (one section per extension version) and `README.md`, whose screenshots
+   (`vscode-extension/media/screenshots/`, kept out of the `.vsix`) are absolute
+   `https://raw.githubusercontent.com/<org>/artisyn-log-hub/main/…` URLs, so they show once merged to
+   `main`. Screenshots come from the `@S-VSC-01` run's attachments (synthetic stand data only,
+   never a real install).
 
 ## GHCR tags
 

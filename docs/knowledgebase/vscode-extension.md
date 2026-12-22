@@ -245,6 +245,10 @@ blocks Connect.
 
 ### Panel frame (host side)
 
+- **Light only.** The framed pages (panel, Sessions view) are the web UI, which has no dark theme
+  yet, so in a dark VS Code they stay light (documented in `user-docs/vscode-extension.md`). The
+  test VS Code of `@S-VSC-01` runs `Default Light Modern` for that reason. Following the VS Code
+  theme is task `2026-12-22-dark-theme`.
 - Before loading any frame the host calls `POST /api/v1/auth/identify` with the FR-0 email
   (`LogHubSession`). That creates the user if needed and accepts granted invitations, so the
   server's hint stays find-only.
