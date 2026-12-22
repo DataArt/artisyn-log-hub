@@ -1,4 +1,7 @@
-# Artisyn Log Hub for VS Code
+# Log Hub Companion for VS Code (unofficial)
+
+> An unofficial, personally maintained extension for Artisyn Log Hub. It is not an official
+> Artisyn Log Hub or DataArt product.
 
 See what your Claude Code sessions do and what they cost, without leaving VS Code.
 [Artisyn Log Hub](https://dataart.github.io/artisyn-log-hub/) is a self-hosted monitor for AI
