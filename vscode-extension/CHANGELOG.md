@@ -3,6 +3,11 @@
 The extension has its own version, independent of the Log Hub version. It works with every Log Hub
 release: features a Log Hub does not offer yet show a notice with **Open in browser**.
 
+## 0.0.3
+
+- The Marketplace page explains how to connect to an existing Log Hub (a local one is optional)
+  and what the extension downloads and runs on your machine.
+
 ## 0.0.2
 
 - Extension icon and Marketplace listing.

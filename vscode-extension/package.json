@@ -2,7 +2,7 @@
   "name": "artisyn-log-hub",
   "displayName": "Artisyn Log Hub",
   "description": "Run a local Artisyn Log Hub, connect your projects to it and watch live Claude Code telemetry without leaving VS Code.",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "publisher": "tsyplakov-labs",
   "icon": "media/icon.png",
   "galleryBanner": {
