@@ -194,10 +194,11 @@ One-time setup of the publisher accounts (owner, see the rollout checklist below
    the extension shows as verified.
 3. Set the repository variable `VSCODE_MARKETPLACE` to `publish`, run a release, or re-run the
    `vscode-extension` job of the last release, and check both listings show the extension version.
-4. Before the first listing the package needs: a PNG `icon` of at least 128×128 in
-   `vscode-extension/package.json` (the Marketplace refuses SVG), a `README.md` with screenshots
-   (absolute `https` image URLs), `repository` / `homepage` / `bugs`, a `LICENSE` and a
-   `CHANGELOG.md`; add the kit README row and the user-docs page back to `nav.json` in the same change.
+4. Before the first listing the package needs: a `README.md` with screenshots (absolute `https`
+   image URLs), `homepage` / `bugs` and a `CHANGELOG.md`; add the kit README row and the
+   user-docs page back to `nav.json` in the same change. Already there: the PNG `icon`
+   (`media/icon.png`, 256×256, rendered from `media/icon.svg` — the Marketplace refuses SVG),
+   `galleryBanner`, `repository` and `LICENSE`.
 
 ## GHCR tags
 

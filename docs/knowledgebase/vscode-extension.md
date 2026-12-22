@@ -31,6 +31,9 @@ User-facing text: `user-docs/vscode-extension.md`. Task: `2026-12-19-vscode-exte
   (tsc) and `npm run test` (`node --test` over `src/__tests__/*.algo.test.ts`, run directly with
   Node's type stripping — so the sources use erasable syntax only and `.ts` relative imports, as
   `packages/` does).
+- Listing icon `media/icon.png` (256×256 PNG, rendered from the source `media/icon.svg`, which
+  `.vscodeignore` keeps out of the `.vsix`; the Marketplace takes no SVG icon) and `galleryBanner`
+  `#2238a3` dark. The activity-bar icon stays the monochrome `media/log-hub.svg`.
 - Manifest (`package.json` `contributes`): View Container `logHub` with three views — the native
   trees `logHub.live` (Live) and `logHub.server` (Servers, with `viewsWelcome` asking for the
   email while the context key `logHub.hasEmail` is false) and the webview `logHub.sessions`
