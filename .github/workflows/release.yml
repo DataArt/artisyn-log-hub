@@ -17,7 +17,8 @@
 #   publish   attests the image and the kit, creates the tag (REST API), the draft release, the
 #             X.Y.Z / X.Y / latest image tags and finally publishes the release.
 #   vscode-extension  publishes the kit's .vsix (also a release asset) to the VS Code Marketplace
-#             and Open VSX (only after publish, never a pre-release).
+#             and Open VSX (only after publish, never a pre-release, and only when the repository
+#             variable VSCODE_MARKETPLACE is `publish`: shadow by default, the .vsix is a release asset).
 #
 # Image: IMAGE below, hardcoded lowercase (never derived from github.repository). Pushed with
 # GITHUB_TOKEN. Secrets: VIRUS_TOTAL_KEY (vt-scan only, optional), VSCE_PAT / OVSX_PAT
