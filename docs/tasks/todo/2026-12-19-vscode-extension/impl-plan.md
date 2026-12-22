@@ -102,8 +102,9 @@ built-in type stripping, with no build step.
 
 ### Views
 
-- **Local server & projects** is a `WebviewView` with the extension's own plain HTML and TS (no
-  React). It renders:
+- **Local server & projects** (superseded on 2026-12-22 by the native **Servers** tree, see
+  "Native trees" below) was a `WebviewView` with the extension's own plain HTML and TS (no
+  React). It rendered:
   - the FR-0 email form;
   - the server section (status, version, auth mode, managed or not, update banner, buttons);
   - one row per open workspace folder.
@@ -326,8 +327,54 @@ None.
   `release-assets` algorithm test is unaffected, because the file list does not change. The
   implementing chunk verifies it by hand with the PoC's compose procedure, on a fresh install and
   on an existing install.
-- **The extension's VS Code behaviour** (views, commands, Docker runs) has no allowed test kind
-  beyond the decisions table. It is verified by hand in the Extension Development Host.
+- **The extension's VS Code behaviour** is tested on the packaged `.vsix`, never only in the
+  Extension Development Host. It is driven through VS Code's real UI with Playwright's
+  `_electron.launch`, the way VS Code's own smoke tests are.
+  - **Harness.**
+    - A separate VS Code copy, downloaded with `@vscode/test-electron`'s
+      `downloadAndUnzipVSCode`, gets its own `--user-data-dir` and `--extensions-dir` under
+      `tmp/`. The developer's running VS Code is never touched.
+    - The `.vsix` is installed with `--install-extension`, so the manifest, bundle and activation
+      are tested as shipped.
+    - The test profile sets `window.dialogStyle: "custom"`, so the modal confirmations (consent,
+      Update, Stop) are DOM, not native OS dialogs. It also turns off workspace trust,
+      auto-update and telemetry.
+  - **What a run does.**
+    - It clicks the Activity Bar container, both views and the command palette.
+    - It fills the email form inside the webview, through the frame chain `iframe.webview` →
+      `#active-frame` → the extension's page → the inner frame on the Log Hub origin.
+    - It reads notifications, the view badge, the status bar item and the "Log Hub" Output
+      channel, and takes a screenshot at each step.
+    - It checks the side effects outside the UI:
+      - `docker ps` / `docker inspect` (`mem_limit`, `RestartCount`, the removed image);
+      - the install's `.env` and the backup file;
+      - the fixture repo's hook config;
+      - that a session from the connected repo reaches the server through the API.
+  - **New scenario `tests/scenarios/vscode/s-vsc-01.spec.ts`.** This is a genuinely new feature
+    that no existing scenario covers. It runs only the non-destructive flows, against the
+    scenario stand through `logHub.url`:
+    - FR-0;
+    - detection (found, not managed, Update and Stop disabled);
+    - the panel and the Live view as the FR-0 user;
+    - the badge and the status bar;
+    - Connect on a fixture repo, including a re-connect that keeps the key;
+    - two windows (FR-9);
+    - the "too old" and "Update Log Hub to see Live here" states against a server without
+      `vscode-embed-1`.
+  - **Install, update and stop are never run on a developer's host.** The kit's port 5003 and the
+    `artisyn-log-hub` container name collide with any Log Hub already running there.
+    - A manual skill, in the style of `big-prod-e2e-test`, runs these flows in an isolated Linux
+      container with its own Docker daemon (dind), with VS Code under xvfb. Its flows:
+      - "Docker is required" and "port in use by something else";
+      - a fresh install (FR-3 / FR-3a);
+      - a previous release updated with Safe update on and off (FR-6 / FR-6a), with a hook of the
+        previous version still uploading afterwards;
+      - image cleanup (FR-6b), the hook upgrade offer (FR-6c), Stop, and the cross-window lock.
+    - This covers `install.sh`. The Windows path (`install.ps1`, run by the extension) gets no
+      automated check: the owner verifies it by hand (owner's decision of 2026-12-22). That check
+      includes chunk 1's `install.ps1` change.
+  - **FR-10** is checked after the first release, by installing the extension from the
+    Marketplace and Open VSX into a clean profile.
 
 ## Visual/UX notes
 
@@ -420,7 +467,7 @@ Where: `vscode-extension/src/` (`views` panel and Live view, `live`)
 - [ ] FR-11 view: the Live view frames `#/embed/live`. It shows "No local Log Hub found" before an email is set or when nothing is detected. It shows "Update Log Hub to see Live here" without the capability. When the server stops answering, it greys out the last content under "offline since hh:mm".
 - [ ] FR-11 badge: the host identifies with the FR-0 email, keeps the cookie in memory and re-identifies on a 401. It polls `/otel/live/status` every 10 s only while focused and a Mode 1 Log Hub is detected. When live it shows the view badge, tooltip and spinning status bar item; otherwise it shows none.
 - [ ] Messages from the frame are accepted only from the configured origin. `open` opens that path in the panel, and `selection` updates the remembered node. View Claude Sessions opens the panel on the target chosen by `decisions.ts`: the selected node's repository, then the connected folder's repository from the lookup route, then `#/main`. A 404 from an older server falls back to `#/main`.
-- [ ] Checked by hand in the Extension Development Host against a local Log Hub in Mode `none`: the panel and the Live view show the FR-0 user's data, and they recover after a server restart without user action.
+- [ ] S-VSC-01 (see Test coverage plan) installs the packaged `.vsix` into an isolated VS Code and drives it with Playwright: the panel and the Live view show the FR-0 user's data, and they recover after a server restart without user action. The dind manual skill covers install, update and stop.
 
 ### Chunk 8 — Publishing
 Each release publishes the extension to both marketplaces when the tokens are configured.
@@ -435,3 +482,56 @@ Where: `user-docs/` plus `nav.json`, `docs/knowledgebase/` (new `vscode-extensio
 - [ ] A shipped `user-docs/` page explains what the extension does, the email step, install and update, Connect, the Live view and its Docker / Node.js needs. It is in `nav.json`, and any help-slug registry row exists.
 - [ ] `docs/knowledgebase/vscode-extension.md` describes the modules, the embed contract, the managed check and the lock. It is listed in the KB index. The auth and routing articles describe the hint header and `/embed/live`.
 - [ ] The full check set passes.
+
+## Changes after implementation (owner, 2026-12-22)
+
+Requested by the owner after the first run of the chunks; `requirements.md` FR-5 / FR-5a / FR-11
+carry the wording. Implemented directly, not as chunks.
+
+- **Blank Live frame.** The first report was a stand build without its `<script>` tag. The web UI
+  now posts `{type: 'ready'}` after its first render (`main.tsx`), and `frame-host.ts` shows
+  "Log Hub did not load in this view" with Retry / Open in browser when a new frame stays silent
+  for 20 s. S-VSC-01 checks it with the proxy serving the page without scripts, and checks that the
+  panel frame fills its view (`expectFrameFillsView`, screenshots attached).
+- **FR-5a Try update.** `tryUpdatePlan` / `retagImage` in `decisions.ts` (rows `VX-T*`),
+  detection of the container on the port in `detect.ts`, `Kit.tryUpdate()` with rollback, the
+  **Try update…** button, command `logHub.tryUpdate` and the reason note. Manual flows F10–F12 in
+  `vscode-dind-check`; S-VSC-01 checks the note on a non-Docker server.
+- **Native Live tree.** The Live view is a `TreeView` (`views/live-tree.ts`) of the window's
+  connected repositories (`windowLiveTree`, rows `VX-L*`); `views/live-view.ts` is gone. A click
+  opens `#/embed/live?live=<key>&tree=0` in the panel; the client's `LiveWorkspace` got
+  `hideTree`. The badge stays user-wide. S-VSC-01's Live steps were rewritten for the tree (a
+  live session in a repository no window opens must stay out).
+- **Light-theme full-screen review.** The panel's "Open in browser" strip above the page became
+  the editor title button **Open this page in browser** (`logHub.panel.openInBrowser`, shown while
+  the panel is active); a new frame is covered by "Loading Log Hub…" until it posts `ready`
+  (instead of up to 20 s of white); going offline re-runs detection so the server view stops
+  saying "Running", while the Live tree keeps its rows. S-VSC-01 checks all three.
+- **Hands-on walkthrough fixes.** Connect waits for the Data Collection Notice (opens the panel on
+  it, **Connect now** afterwards; S-VSC-01's owner starts without consent and the FR-8 step checks
+  the gate); the too-old notice no longer offers Update… when no newer release exists
+  (`tooOldAdvice`), and the server view's Update… is disabled then; the Live tree gained the
+  no-email and "Connected. Sessions show up here…" notices; a one-time "Log Hub is installed" hint
+  without an email; "1 agent" pluralised; the web Install tab shows a "connect with Connect in VS
+  Code" hint in embed mode.
+- **Native trees: Sessions and Servers** (owner feedback 2026-12-22). The webview "Local server &
+  projects" became the native `logHub.server` tree "Servers" (`views/servers-tree.ts`, pure
+  `localServerRow`; welcome content gated by `logHub.hasEmail`; actions via child rows and
+  `view/item/context` menus; "Connect to another Log Hub…"). A new native `logHub.sessions` tree
+  (`views/sessions-tree.ts`) lists every session of the window's repositories, grouped by branch /
+  day / none with a filter, rows "<when> · <cost>" + first prompt + tooltip; a click opens the
+  session with `panes=0` (`embedPanesHidden` in the client hides AppShell's left nav and the
+  session list column). Live and Sessions share `frameNotice` and label repos by folder name.
+  `webview/server-view.ts` and `webview/protocol.ts` are gone. S-VSC-01 drives the trees (helpers
+  `viewPane` / `treeRow` / `contextMenu`) and gained a Sessions step.
+- **FR-12 remote sign-in** (owner request 2026-12-22). Server: migration 0115 `api_keys.kind`
+  (`hook` | `vscode`), `vscode-auth/` (`POST /api/v1/vscode/auth/code` with a stateless HMAC code
+  bound to the PKCE challenge and a local redirect, public `POST token`, single use through the
+  token name's nonce), `VscodeBearerMiddleware` (only `vscode` keys; a refused Bearer stops
+  `AutoIdentifyGuard`), capability `vscode-remote-1`. Client: `#/vscode/authorize`
+  (`VscodeAuthorizePage`), login returns with the query, embed `auth=bearer` token hand-over.
+  Extension: `remote-auth.ts` (PKCE, loopback, paste fallback, SecretStorage, sign-out),
+  `Detection.signedInAs` (token checked on every detection), Bearer in `LogHubSession`, "Log Hub at
+  <host>" in Servers. Tests: contract rows in `f04-api-keys.ts` / `f01-infra.ts`, `@S-AUTH-07` step
+  6, the `vscode.authorize` screen-registry row; the extension side was checked live against a
+  remote Log Hub (no scenario stand on another host).

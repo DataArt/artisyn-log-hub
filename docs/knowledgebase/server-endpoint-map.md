@@ -6,7 +6,7 @@ tags:
   - server
   - api
   - auth
-generated: { by: "ai:claude", at: "2026-12-11T20:00:00+04:00" }
+generated: { by: "ai:claude", at: "2026-12-22T12:00:00+04:00" }
 ---
 
 # Server HTTP API map
@@ -138,13 +138,28 @@ Most repository routes are only `session`-guarded; the real check is in the hand
 ## Cross-cutting behaviour
 
 - **Security headers** on every response (API, SPA, static): `Content-Security-Policy`
-  (same-origin, `frame-ancestors 'none'`, `'unsafe-inline'` for styles only, no
+  (same-origin, `frame-ancestors 'self' vscode-webview: vscode-file:` — only desktop VS Code
+  webviews (the Log Hub extension) may frame the app, no website can; `'unsafe-inline'` for styles only, no
   `upgrade-insecure-requests` so plain-HTTP internal deployments work), `X-Frame-Options: DENY`,
   `X-Content-Type-Options: nosniff`, and helmet's default HSTS
   (`Strict-Transport-Security: max-age=31536000; includeSubDomains`; browsers ignore it over
   plain HTTP). Set by `common/security-headers.ts` in
   `AppModule.configure()` (helmet) before session/passport/body parsers; `main.ts` also
-  registers an earlier `X-Frame-Options` / `frame-ancestors` middleware.
+  registers an earlier `X-Frame-Options` / `frame-ancestors` middleware. Both take the value from
+  the one `FRAME_ANCESTORS` constant in `security-headers.ts`.
+- **Mode 1 identity hint** `X-LogHub-Identify-As: <email>` (`auth/identify-hint.middleware.ts`,
+  registered in `AppModule` right after session/passport, so before every guard): under
+  `AUTH_MODE=none`, for a localhost request with no session, an existing enabled user with that
+  email is logged in for that one request (`session: false`, no cookie). It never creates a user.
+  A header naming no enabled user leaves the request unauthenticated and `AutoIdentifyGuard`
+  skips its fallback. Other modes and non-local requests ignore it. Used by the VS Code
+  extension's frames, where the `SameSite=Lax` cookie never sticks.
+- **VS Code token** `Authorization: Bearer <token>` (`vscode-auth/vscode-bearer.middleware.ts`,
+  registered right after the identity hint, same routes): every auth mode; an unauthenticated
+  request with a valid, unexpired `api_keys` row of **kind `vscode`** of an enabled user is logged
+  in for that request only (`session: false`, no cookie). A hook key (kind `hook`) never signs in.
+  A refused token counts against the failed-key throttle, leaves the request unauthenticated and,
+  like a refused hint, stops `AutoIdentifyGuard`'s Mode 1 fallback.
 - **`Cache-Control: no-store`** on every `/api/*` and `/health*` answer (FR-15,
   `noStoreApiResponses` in `security-headers.ts`, set up front so 401s and parser errors carry it
   too). No route on those paths may set another `Cache-Control`.
@@ -257,7 +272,8 @@ The client reads `GET /api/v1/auth/config` first and renders the matching login 
 
 - `none`: `POST identify` (email only, localhost-only), `GET local-check` (installer probe);
   `GET me` auto-identifies a local caller
-  (one user → that user; several → id 1; none → 401).
+  (one user → that user; several → id 1; none → 401), unless the request carries
+  `X-LogHub-Identify-As` (see Cross-cutting behaviour).
 - `password` / `password-confirm`: `signup` (first user becomes admin), `login`, `forgot-password`
   → `reset-password`; `password-confirm` adds `confirm-email` / `resend-confirmation` (60 s
   cooldown shared with the admin "Resend"). Password strength is `PASSWORD_POLICY`
@@ -296,6 +312,7 @@ controller itself. Several controllers share the `api/v1/repositories` prefix �
 | `auth/azure/azure-callback.controller.ts` | `/api/auth` | Azure OIDC callback | — · `f03` |
 | `auth/cognito/cognito.controller.ts` | `/api/v1/auth/cognito` | `mode:cognito-oauth`: Cognito sign-in start + callback | `auth/cognito/cognito-config.ts` · `f03` |
 | `api-keys/api-keys.controller.ts` | `/api/v1/api-keys` | Own API keys CRUD | `api-keys/dto/` · `f04` |
+| `vscode-auth/vscode-auth.controller.ts` | `/api/v1/vscode/auth` | VS Code remote sign-in: `POST code` (session), `POST token` (public) | DTOs in the controller · `f04` |
 | `user-settings/user-settings.controller.ts` | `/api/v1/user-settings` | Per-user key/value store | `user-settings/dto/`, client `models/user-settings.ts` · `f05` |
 | `logs/model-pricing.controller.ts` | `/api/v1/model-pricing` | Public price table (hook-facing) | `PublicModelPricingEntry` in the controller · `f22` |
 | `ai-tool-versions/ai-tool-versions.controller.ts` | `/api/v1/ai-tool-versions` | Tool release history | `ai-tool-versions.types.ts` · `f22` |
@@ -356,12 +373,27 @@ grep the controller.
   into the served static dir.
 - `GET /health` — public; same shape, but the DB status is cached for 5 s with at most one
   in-flight probe, so polls open no connection each. `GET /health/version` and the static
-  `/static/build-info.json` stay public.
+  `/static/build-info.json` stay public. `/health/version` carries an additive `capabilities`
+  list (`SERVER_CAPABILITIES`; `vscode-embed-1` = framing by VS Code, the identity hint and
+  `repositories/lookup`; `vscode-remote-1` = VS Code sign-in from another machine); entries are
+  never removed or renamed.
+- `POST /api/v1/vscode/auth/code` — `SessionAuthGuard`, a browser session only (a VS Code token →
+  403). Body `{codeChallenge (S256, 43 chars), redirectUri, clientName?}`; `redirectUri` must be
+  `http://127.0.0.1|localhost|[::1]:<port>/…`, `vscode://tsyplakov-labs.artisyn-log-hub/…` (and the forks'
+  schemes) or `urn:loghub:paste` → 400 otherwise. Answers `{code, expiresInSeconds: 300}`. The code
+  is stateless: `v1.<payload>.<HMAC-SHA256 with SESSION_SECRET>` (user, challenge, redirect, client
+  name, nonce, expiry), so any worker checks it; no DB write.
+- `POST /api/v1/vscode/auth/token` — public. `{code, codeVerifier, redirectUri}` → creates an
+  `api_keys` row of kind `vscode` named `VS Code · <client> · <nonce>` and answers `{token, keyId,
+  keyName, email}`. The name carries the code's nonce and `(user_id, name)` is unique, so a second
+  exchange of the same code fails. Any mismatch (signature, expiry, redirect, verifier, disabled
+  user, reused code) → 400 `invalid, expired or already used sign-in code`, counted by the
+  failed-key throttle (429 over the limit). Code: `vscode-auth/`.
 - `GET /api/v1/model-pricing` — **public** so the hook can price sessions locally; hook-facing, so
   its shape only grows (optional `asOf=YYYY-MM-DD`).
 - `POST /api/v1/log-echo` — the installer's API-key check; must keep answering 200.
 - `POST /api/v1/api-keys` creates a **format-2** key `<slug(6)>-<partA(26)>-<partB(26)>`;
-  `GET /api/v1/api-keys` items carry `formatVersion: 1 | 2` (the UI only marks format-1 keys as
+  `GET /api/v1/api-keys` items carry `formatVersion: 1 | 2` and `kind: 'hook' | 'vscode'` (migration 0115; the UI only marks format-1 keys as
   "old format"; there is no rotate route — a user who wants a format-2 key generates a new one and
   revokes the old). Validation: three dash parts → format 2 (lookup by
   slug, constant-time salted SHA3-256 of partB, argon2id of partA only after that matched);
@@ -412,6 +444,11 @@ grep the controller.
 
 **Repositories and sessions** (all `session`; access per the rules above)
 
+- `GET /api/v1/repositories/lookup?repo=<raw>` — the VS Code extension maps a folder's raw repo
+  value (git remote or absolute root path, as the hook sends it) to `{repoId: number | null}`.
+  The ingest identity rule (local path → `toLocalRepoIdentity(caller email, raw)`, else
+  `normalizeRepoUrl`) and the list route's visibility (owned, or linked to the caller's logs);
+  the caller's own row wins. Missing `repo` → 400. Declared before `:repoId`.
 - `DELETE /api/v1/repositories/:repoId` — the owner removes the repository from their own list
   (Settings › Maintenance, personal view only; no `teamId`, 404 unless the caller owns the row).
   `RepositoryRemovalService.removeForUser`: when another user still has a `repositories` row of

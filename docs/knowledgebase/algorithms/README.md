@@ -128,6 +128,7 @@ format where the two differ).
 | [release-assets](release-assets.md) | `scripts/release-kit.js`, `scripts/ci/release-notes.js`, `scripts/ci/virustotal-scan.js` (`scopeFor`) | `node --test` (`npm run test:scripts`) |
 | [user-docs-links](user-docs-links.md) | `scripts/user-docs/links.js` (`resolveLink`, `rewritePageLinks`) | `node --test` (`npm run test:scripts`) |
 | [site-example-dataset](site-example-dataset.md) | `scripts/site/dataset.mjs` (`checkDataset`, `fillPlaceholders`) | `node --test` (`npm run test:scripts`) |
+| [vscode-extension-decisions](vscode-extension-decisions.md) | `vscode-extension/src/decisions.ts` (`classifyProbe`, `isManaged`, `serverActions`, `updateAvailability`, `isReleaseCacheFresh`, `freeSpaceVerdict`, `folderConnection`, `viewSessionsTarget`, `emailPrefill`) | `node --test` (`npm test` in `vscode-extension/`) |
 
 ## File layout
 
@@ -138,6 +139,9 @@ format where the two differ).
   - server (jest): `<module>.algo.spec.ts` beside the module in `server/src/...`;
   - client (vitest): `<module>.algo.test.ts` under `client/src/...`;
   - hook (`node --test`): `hook/.claude/telemetry_tool/__tests__/<name>.algo.test.js`;
+  - VS Code extension (`node --test` on the `.ts` file through Node's type stripping):
+    `vscode-extension/src/__tests__/<module>.algo.test.ts`, importing the loader with a plain
+    `import { loadExamples } from '…/load-examples.cjs'`; run by `npm test` from `vscode-extension/`;
   - Work Hub server (Rust): one `#[test]` per doc in `work-hub/server/tests/algo.rs`, which reads
     the rows file from `CARGO_MANIFEST_DIR/../../docs/algorithm-examples` with `serde_json`;
   - Work Hub web (vitest): `<module>.algo.test.ts` under `work-hub/web/src/`, importing the rows

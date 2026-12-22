@@ -48,6 +48,8 @@ the order of the help menu and of the site sidebar.
 | Data and security | `data-collection-notice`, `data-collection`, `trust-model`, `component-reference`, `responsibility-matrix`, `third-party-components`, `how-hook-works` (source `../hook/HOW_HOOK_WORKS.md`) |
 | Changelog | `changelog` |
 
+`user-docs/vscode-extension.md` ("VS Code extension") is written but kept out of `nav.json` until the extension is announced: it is in neither the in-app help nor the site. Add it back under "Get started", after `connect-repository`, when the extension is listed in the marketplaces.
+
 - `downloadable: true` adds the "Download .md" button in the app; the downloaded file is the
   generated copy, named `artisyn-log-hub-<slug>.md`.
 - The two hook pages keep their own H1s; the nav title may differ by design. Hook files are edited

@@ -21,8 +21,10 @@ import * as path from 'path';
 import { test, expect, loginPastBackoff } from '../fixtures';
 
 // helmet joins CSP directives with ';' and no spaces (server/src/common/security-headers.ts).
+// frame-ancestors admits only the app itself and desktop VS Code webviews (FRAME_ANCESTORS);
+// X-Frame-Options: DENY stays for browsers that ignore CSP.
 const EXPECTED_CSP =
-  "default-src 'self';script-src 'self' 'wasm-unsafe-eval';style-src 'self' 'unsafe-inline';img-src 'self' data:;font-src 'self' data:;connect-src 'self';object-src 'none';base-uri 'self';form-action 'self';frame-ancestors 'none'";
+  "default-src 'self';script-src 'self' 'wasm-unsafe-eval';style-src 'self' 'unsafe-inline';img-src 'self' data:;font-src 'self' data:;connect-src 'self';object-src 'none';base-uri 'self';form-action 'self';frame-ancestors 'self' vscode-webview: vscode-file:";
 
 /** File-system or stack fragments that must never reach an error body. */
 const LEAKS = [/\/home\//, /[A-Z]:\\/, /node_modules/, /\n\s+at /, /\.ts:\d+/];
@@ -41,13 +43,17 @@ test('@S-PLAT-01 health, build version and security headers everywhere @mode-a @
     expect(await res.json()).toMatchObject({ status: 'ok', info: { database: { status: 'up' } } });
   });
 
-  await test.step('2. GET /health/version without a session → exactly {version, gitCommit, origin}, none empty; origin is the stand\'s official build.origin.json', async () => {
+  await test.step('2. GET /health/version without a session → exactly {version, gitCommit, origin, capabilities, vscodeApi}, none empty; origin is the stand\'s official build.origin.json; capabilities names vscode-embed-1, vscode-remote-1 and vscode-sessions-1', async () => {
     const res = await api.get('/health/version');
     expect(res.status()).toBe(200);
     const info = (await res.json()) as Record<string, unknown>;
     // Exactly these keys: an old extra field (the removed release stamp) fails here. `origin` is
     // present because the stand ships build.origin.json (build-stand.mjs step 7).
-    expect(Object.keys(info).sort()).toEqual(['gitCommit', 'origin', 'version']);
+    expect(Object.keys(info).sort()).toEqual(['capabilities', 'gitCommit', 'origin', 'version', 'vscodeApi']);
+    // The VS Code extension detects embed support, remote sign-in and the framed session list by
+    // these entries, not by version; `vscodeApi` is their version number (API contract article).
+    expect(info.capabilities).toEqual(['vscode-embed-1', 'vscode-remote-1', 'vscode-sessions-1']);
+    expect(info.vscodeApi).toBe(3);
     for (const field of ['version', 'gitCommit']) {
       expect(typeof info[field], field).toBe('string');
       expect((info[field] as string).length, field).toBeGreaterThan(0);

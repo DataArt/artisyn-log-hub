@@ -28,6 +28,8 @@ interface PageTabsProps {
    * and scenario tours can address a tab by its id rather than its label.
    */
   testIdGroup?: string;
+  /** Hides the tab bar (the panels still switch by `value`): a page framed with one panel only. */
+  hideBar?: boolean;
 }
 
 function PageTabs({
@@ -39,10 +41,14 @@ function PageTabs({
   actions,
   leftActions,
   testIdGroup,
+  hideBar = false,
 }: PageTabsProps) {
   return (
     <Tabs value={value} onValueChange={onValueChange} className={className}>
-      <div className="flex items-center border-b border-border px-4">
+      <div
+        className="flex items-center border-b border-border px-4"
+        hidden={hideBar}
+      >
         {leftActions != null && <div className="pr-2">{leftActions}</div>}
         <TooltipProvider>
           <TabsList variant="line">

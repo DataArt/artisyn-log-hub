@@ -28,6 +28,10 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # Memory cap of the app container, e.g. 1g. Unset or 0 means no limit, which is what every
+    # install had before this line existed. Set LOGHUB_APP_MEM_LIMIT in .env (or for the installer's
+    # first run, which copies it into the new .env). Postgres is deliberately not capped.
+    mem_limit: ${LOGHUB_APP_MEM_LIMIT:-0}
     # Every variable in .env reaches the app as is, so any setting documented in .env.example
     # (e.g. SESSION_RETENTION_DAYS) works by adding it to .env — no edit of this file. A variable
     # that is not in .env stays unset and the app uses its own default. The entries under

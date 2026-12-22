@@ -1,9 +1,9 @@
 ---
 type: reference
 title: Release Pipeline
-description: How a release is published - push to the release branch runs .github/workflows/release.yml, which computes the version from the root package.json line and the git tags, builds the multi-arch GHCR image, builds and scans the install kit, attests everything and publishes the GitHub Release; plus the install scripts, verification commands, the local test bundle and the owner rollout checklist
+description: How a release is published - push to the release branch runs .github/workflows/release.yml, which computes the version from the root package.json line and the git tags, builds the multi-arch GHCR image, builds and scans the install kit, attests everything and publishes the GitHub Release, then publishes the VS Code extension to the Marketplace and Open VSX (secrets VSCE_PAT / OVSX_PAT, publisher setup); plus the install scripts, verification commands, the local test bundle and the owner rollout checklist
 tags: [ci, release, github-actions, docker, ghcr, install]
-generated: { by: "claude-code", at: "2026-12-13T00:30:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-22T12:00:00+04:00" }
 ---
 
 # Release Pipeline
@@ -92,7 +92,8 @@ table-tested in `algorithms/release-version.md`.
 
 ## Full-run order
 
-`plan` → `checks` → `build` (amd64 + arm64) → `manifest` → `kit` → `vt-scan` → `publish`.
+`plan` → `checks` → `build` (amd64 + arm64) → `manifest` → `kit` → `vt-scan` → `publish` →
+`vscode-extension`.
 
 | Job | Does |
 |---|---|
@@ -100,9 +101,10 @@ table-tested in `algorithms/release-version.md`.
 | `checks` | Calls `checks.yml`: client/server/tests typechecks, client/server/hook algorithm tests, build-script tests, and `db-state` (`npm run db:state -- --check` on a Postgres service: `docs/knowledgebase/db_state.sql` matches the migrations). A release is never built from a commit that fails them. |
 | `build` | Full mode only. One native runner per arch (`ubuntu-24.04`, `ubuntu-24.04-arm`; pinned, not `ubuntu-latest`), `docker/build-push-action` with `VERSION=<version>`, `GIT_COMMIT=<sha>`, `GIT_BRANCH=<github.ref_name>`, `OFFICIAL_RELEASE=true` (the only build that marks an image as an official release), `provenance: mode=max`, `sbom: true`, pushed **by digest only** (no tag). |
 | `manifest` | Full mode only. Joins both digests into the staging index `IMAGE:sha-<commit>`. |
-| `kit` | Secret-free: `npm ci --prefix hook --ignore-scripts` (the hook's locked esbuild and parser packages, for the source-maps zip — the job is no longer built-ins only), then `node scripts/release-kit.js --version <version> --commit <sha> --out …`, uploaded as artifact `release-kit`. |
-| `vt-scan` | VirusTotal on the zip, `install.sh`, `install.ps1` (scopes `release-zip`, `install-sh`, `install-ps1`). Report-only: no `VIRUS_TOTAL_KEY` → `skipped` rows; a failure or the 40 min timeout never blocks `publish`. |
+| `kit` | Secret-free: `npm ci --prefix hook --ignore-scripts` (the hook's locked esbuild and parser packages, for the source-maps zip — the job is no longer built-ins only), then the VS Code extension: `npm ci`, `node scripts/build.mjs --production` and `@vscode/vsce package` in `vscode-extension/` into `$RUNNER_TEMP/vsix/extension.vsix`; then `node scripts/release-kit.js --version <version> --commit <sha> --out … --vsix <that file>`, which names it `artisyn-log-hub-vscode-<extension version>.vsix`; uploaded as artifact `release-kit` (the `.vsix` is in it). |
+| `vt-scan` | VirusTotal on the zip, the `.vsix`, `install.sh`, `install.ps1` (scopes `release-zip`, `release-vsix`, `install-sh`, `install-ps1`). Report-only: no `VIRUS_TOTAL_KEY` → `skipped` rows; a failure or the 40 min timeout never blocks `publish`. |
 | `publish` | Runs when `plan`, `checks` and `kit` succeeded and either the mode is `resume` or `manifest` succeeded. Steps below. |
+| `vscode-extension` | Runs only when `publish` succeeded, never for a pre-release version, and only when the repository variable `VSCODE_MARKETPLACE` is `publish` (shadow by default). Publishes the kit's `.vsix` to the marketplaces — see [VS Code extension publishing](#vs-code-extension-publishing). |
 
 `publish` steps:
 
@@ -126,6 +128,76 @@ A run that stops after step 4 leaves a tag (and at most a draft) on the commit; 
 the same commit finishes it in `resume` mode. A run that stops before the tag exists leaves no tag
 or release (at most a staging image), and the next run is a `full` run that computes the same
 version again.
+
+## VS Code extension publishing
+
+The `vscode-extension` job publishes `vscode-extension/` (Marketplace id `tsyplakov-labs.artisyn-log-hub`)
+to the **VS Code Marketplace** and **Open VSX** (which VSCodium, Cursor and other forks use).
+
+- **Shadow by default.** The job runs only when the repository variable `VSCODE_MARKETPLACE`
+  (Settings → Secrets and variables → Actions → Variables) is `publish`. Unset, a release still
+  builds, scans, attests and attaches the `.vsix`, but nothing reaches the marketplaces — the
+  extension can ship as an unannounced release asset first and be listed later by setting the
+  variable and re-running the job (or the next release).
+- **When.** `needs: [plan, publish]` and `publish` must have succeeded. A marketplace publish
+  cannot be taken back, so it never runs before the GitHub Release is public. It is skipped when the
+  version contains `-` (a semver pre-release), because the Marketplace takes no pre-release versions.
+  A step also refuses anything that is not a strict `X.Y.Z`. The pipeline itself only produces
+  strict versions, so this is a guard.
+- **Version.** The extension has its **own semver**, the committed `vscode-extension/package.json`
+  `version` (started at `0.0.1`), independent of the Log Hub version; bump it with every extension
+  change that ships. `release-kit.js` reads it to name the asset, the publish job reads it for the
+  X.Y.Z guard. A release that did not bump it publishes the same version again, which
+  `--skip-duplicate` turns into a no-op. Compatibility with servers is not by version but by the
+  VS Code API version — [vscode-extension-api-contract](vscode-extension-api-contract.md).
+- **Package.** In the `kit` job, before the kit: `npm ci --ignore-scripts` in `vscode-extension/`,
+  `node scripts/build.mjs --production`, then `@vscode/vsce package --no-dependencies` into
+  `extension.vsix`, which `release-kit.js --vsix` copies into the kit as
+  `artisyn-log-hub-vscode-<extension version>.vsix`. So the
+  `.vsix` is a **release asset** (listed in `SHA256SUMS`, attested with the kit, scanned by
+  `vt-scan`): an offline install takes it from the release page (Extensions → Install from
+  VSIX…). While the extension is unannounced it has no row in the kit README's "Release files"
+  table and no page in the user docs (`user-docs/vscode-extension.md` is kept out of `nav.json`). The `vscode-extension` job downloads the
+  `release-kit` artifact and publishes that same file, so the marketplaces and the release carry the
+  same bytes.
+- **Publish.** `@vscode/vsce publish --packagePath <vsix> --skip-duplicate` (token `VSCE_PAT`) and
+  `ovsx publish --packagePath <vsix> --skip-duplicate` (token `OVSX_PAT`). Both tools run through
+  `npx` at versions pinned in the job's env (`VSCE_VERSION`, `OVSX_VERSION`), so they are not
+  dependencies. Bump those by hand. `--skip-duplicate` makes a re-run of an already published
+  version a no-op.
+- **Missing secret.** Each target is gated on its own secret. A missing one skips that publish step
+  with a `::warning::` annotation and a line in the job summary ("VS Code Marketplace publish
+  skipped: VSCE_PAT not set"). The job still succeeds and the release is unaffected. The `.vsix` is
+  a release asset either way, so packaging is exercised on every release.
+- **Failure.** A failing publish (bad or expired token, wrong publisher) fails only this job. The
+  release is already public. Fix the token and re-run the failed job.
+
+Secrets (repository → Settings → Secrets and variables → Actions), both optional:
+
+| Secret | Used by | What it is |
+|---|---|---|
+| `VSCE_PAT` | `vsce publish` | Azure DevOps personal access token, organization **All accessible organizations**, scope **Marketplace → Manage** |
+| `OVSX_PAT` | `ovsx publish` | Open VSX access token (open-vsx.org → Settings → Access Tokens) |
+
+One-time setup of the publisher accounts (owner, see the rollout checklist below):
+
+1. **VS Code Marketplace.** Sign in at `marketplace.visualstudio.com/manage` with a Microsoft
+   account and create the publisher with ID **`tsyplakov-labs`** (display name "Tsyplakov Labs"; the `publisher` field of
+   `vscode-extension/package.json`; changing either one later breaks the extension's identity).
+   In Azure DevOps (`dev.azure.com`, same account) create a personal access token with
+   organization "All accessible organizations" and scope Marketplace → Manage. Save it as `VSCE_PAT`.
+   Tokens expire (at most one year), so note the date and renew it before then.
+2. **Open VSX.** Sign in at `open-vsx.org` with GitHub, link an Eclipse account and sign the
+   Eclipse Foundation Open VSX Publisher Agreement in the profile. Create the namespace once
+   (`npx ovsx create-namespace tsyplakov-labs -p <token>`), create an access token and save it as
+   `OVSX_PAT`. Optionally claim namespace ownership (an issue in `EclipseFdn/open-vsx.org`) so
+   the extension shows as verified.
+3. Set the repository variable `VSCODE_MARKETPLACE` to `publish`, run a release, or re-run the
+   `vscode-extension` job of the last release, and check both listings show the extension version.
+4. Before the first listing the package needs: a PNG `icon` of at least 128×128 in
+   `vscode-extension/package.json` (the Marketplace refuses SVG), a `README.md` with screenshots
+   (absolute `https` image URLs), `repository` / `homepage` / `bugs`, a `LICENSE` and a
+   `CHANGELOG.md`; add the kit README row and the user-docs page back to `nav.json` in the same change.
 
 ## GHCR tags
 
@@ -212,6 +284,24 @@ print the install dir and the URL
 `$HOME/artisyn-log-hub` / `%USERPROFILE%\artisyn-log-hub`. The user-facing guide is
 `release-template/INSTALL.md`.
 
+**Resource budget (`LOGHUB_WORKERS`, `LOGHUB_APP_MEM_LIMIT`).** Both are optional installer env vars
+(the VS Code extension sets `LOGHUB_WORKERS=2` and `LOGHUB_APP_MEM_LIMIT=1g` on a fresh install).
+The installers check them before downloading anything (`LOGHUB_WORKERS` 1-15,
+`LOGHUB_APP_MEM_LIMIT` a Docker size such as `1g`, `512m` or `1073741824`; anything else stops the
+run) and append the set ones to a **newly generated** `.env` only, so an existing `.env` is never
+touched (a note says so when they were passed). `LOGHUB_WORKERS` is read by the server
+([worker-count](algorithms/worker-count.md)). `LOGHUB_APP_MEM_LIMIT` feeds the app service's
+`mem_limit: ${LOGHUB_APP_MEM_LIMIT:-0}` in `docker-compose.yml`; unset or `0` means no limit (PoC
+`docs/pocs/2026-12-19-2034-webview-frame-cookies/`, Docker 29 / Compose v5), so installs made
+before this key existed keep running without a limit. Postgres is never capped. Compose reads an
+interpolation variable from the calling shell before `.env`, so both installers clear
+`LOGHUB_APP_MEM_LIMIT` from their own environment while running `docker compose` (`install.ps1`
+restores it afterwards for an `irm | iex` caller): the install's `.env` alone decides the limit.
+Hand check (2026-12-22, release-template installer against local kit files): a fresh install with
+`LOGHUB_APP_MEM_LIMIT=1g` gives `HostConfig.Memory` 1073741824, an existing old-kit `.env` re-run
+with the var in the shell gives 0 and an unchanged `.env`, and an update under `1g` that runs the
+migrations and the startup backfills ends with `RestartCount` 0 and `OOMKilled` false.
+
 ## Verification commands
 
 The notes of every release end with a "Security scan" section: the image digest, a
@@ -258,3 +348,7 @@ Settings, not files — do these once:
 3. Enable immutable releases in the repository settings.
 4. Set Actions → "Require approval for all outside collaborators" (first-time and outside
    contributors).
+5. Create the VS Code Marketplace publisher `tsyplakov-labs` (done) and the Open VSX namespace `tsyplakov-labs`, and add
+   the secrets `VSCE_PAT` / `OVSX_PAT` (steps in
+   [VS Code extension publishing](#vs-code-extension-publishing)). Until then every release logs
+   "publish skipped" warnings and publishes no extension.

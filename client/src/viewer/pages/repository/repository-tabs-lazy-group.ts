@@ -14,6 +14,11 @@ export { RepoOtelTab } from './otel/RepoOtelTab';
 // The Live view modal shares this chunk: it carries Recharts and the OTEL tab code it reuses
 // (2026-11-04 otel-live-view, DD-17).
 export { LiveModal } from '../../live/LiveModal';
+// The bare `#/embed/live` page the VS Code extension frames (2026-12-19 vscode-extension): the same
+// Live workspace, so no own chunk (the 10 `import()` targets stay).
+export { EmbedLivePage } from '../../live/EmbedLivePage';
+// The bare `#/embed/sessions` page of the extension's Sessions view: the same chunk, no new target.
+export { EmbedSessionsPage } from './EmbedSessionsPage';
 // The Spend tab (2026-11-05 budgets-threshold-alerts, DD-16); also the team page's Spend tab.
 export { SpendTab } from '../spend/SpendTab';
 // The secret audit (2026-12-06 transcript-secret-audit): the repo Secrets tab, Settings › Secret

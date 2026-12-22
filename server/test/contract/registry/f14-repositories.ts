@@ -86,6 +86,47 @@ export const f14Repositories: ContractFamily = {
       },
     },
     {
+      // Folder → repoId (2026-12-19 vscode-extension): the raw SSH remote the hook would send
+      // is normalised as ingest does (normalizeRepoUrl) and found among the caller's own rows.
+      id: 'F14-lookup',
+      route: 'GET /api/v1/repositories/lookup',
+      actor: 'owner',
+      query: { repo: 'git@github.com:arrakis/spice-harvester.git' },
+      expect: { status: 200, bodyMatches: { repoId: '@R1.id' } },
+      noDb: true,
+    },
+    {
+      // Repository rows are per user: the author gets their own row for the same URL.
+      id: 'F14-lookup-author',
+      route: 'GET /api/v1/repositories/lookup',
+      actor: 'author',
+      query: { repo: 'https://github.com/arrakis/spice-harvester' },
+      expect: { status: 200, bodyMatches: { repoId: '@R1author.id' } },
+      noDb: true,
+    },
+    {
+      // The list route's visibility: a URL the caller has no row or log for answers null.
+      id: 'F14-lookup-outsider',
+      route: 'GET /api/v1/repositories/lookup',
+      actor: 'outsider',
+      query: { repo: 'https://github.com/arrakis/spice-harvester' },
+      expect: { status: 200, bodyMatches: { repoId: null } },
+      noDb: true,
+    },
+    {
+      id: 'F14-lookup-missing-repo',
+      route: 'GET /api/v1/repositories/lookup',
+      actor: 'owner',
+      expect: { status: 400 },
+    },
+    {
+      id: 'F14-lookup-anon',
+      route: 'GET /api/v1/repositories/lookup',
+      actor: 'anon',
+      query: { repo: 'https://github.com/arrakis/spice-harvester' },
+      expect: { status: 401 },
+    },
+    {
       // Repositories a hook has reported from. issueCount = recommendations + (outdated) +
       // (an error line in the log tail); R1 has one recommendation and a clean tail.
       id: 'F14-hooks',

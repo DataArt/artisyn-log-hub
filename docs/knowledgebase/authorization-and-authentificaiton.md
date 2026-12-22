@@ -1,10 +1,10 @@
 ---
 type: "Overview"
 title: "Authorization and Authentication"
-description: "The six configurable auth modes (incl. strict-managed admin-provisioned accounts and cognito-oauth AWS Cognito OIDC sign-in), their env vars, per-mode route gating, the auth security hardening (TRUST_PROXY, brute-force login delay, self-service password change and account deletion), how Mode 1's localhost gate works inside a container, the per-team access modes and the four team roles (owner, manager as co-owner, ADLC trainer as session reader, member) that decide whose sessions and prompts a caller may read and who manages the team, and the 2026-12-04 public-deploy hardening: Cognito provider policy and subject binding, session cookie name, user disable / admin rename rules, API-key format 2 and failed-key throttle, logged security events, team reads limited to current members' repository rows and 404-for-not-yours."
+description: "The six configurable auth modes (incl. strict-managed admin-provisioned accounts and cognito-oauth AWS Cognito OIDC sign-in), their env vars, per-mode route gating, the auth security hardening (TRUST_PROXY, brute-force login delay, self-service password change and account deletion), how Mode 1's localhost gate works inside a container, the per-team access modes and the four team roles (owner, manager as co-owner, ADLC trainer as session reader, member) that decide whose sessions and prompts a caller may read and who manages the team, and the 2026-12-04 public-deploy hardening: Cognito provider policy and subject binding, session cookie name, user disable / admin rename rules, API-key format 2 and failed-key throttle, logged security events, team reads limited to current members' repository rows and 404-for-not-yours; and the Mode 1 identity hint header X-LogHub-Identify-As used by the VS Code extension's frames."
 tags:
   - auth
-generated: { by: "claude-code", at: "2026-12-11T13:30:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-22T12:00:00+04:00" }
 ---
 
 # Authorization and Authentication
@@ -462,6 +462,75 @@ expired Mode 1 session re-identifies silently. The exception is a user who left 
 `client/src/viewer/api.ts`, and while it is set a 401 only clears the user — otherwise a request
 still in flight at logout would 401 and the re-ask would log the browser in as user #1. The next
 successful `login` / `identify` / `confirmEmail` / `resetPassword` clears it (a full reload resets it too).
+
+## VS Code token (`Authorization: Bearer`)
+
+The VS Code extension on another machine (or against a Log Hub in a sign-in mode) cannot use the
+identity hint. It signs in through the browser instead (2026-12-19 vscode-extension FR-12):
+`#/vscode/authorize` → `POST /api/v1/vscode/auth/code` (browser session, PKCE challenge, a redirect
+that ends on the user's machine) → `POST /api/v1/vscode/auth/token` (verifier) → an `api_keys` row
+of **kind `vscode`** (migration 0115). Routes and the code format:
+[server-endpoint-map.md](server-endpoint-map.md#routes-with-non-obvious-behaviour).
+
+`VscodeBearerMiddleware` (`server/src/vscode-auth/vscode-bearer.middleware.ts`, global, right after
+`IdentifyHintMiddleware`) logs an unauthenticated request in for that request only
+(`req.logIn(user, { session: false })`) when `Authorization: Bearer` carries a valid `vscode` key of
+an enabled user (`ApiKeysService.validateVscodeToken`: the usual format-2 validation, cache and
+FR-16 re-check, then the kind). Every auth mode. Rules:
+
+- A hook key (kind `hook`) is refused: it sits in plain files inside repositories and must never
+  open the web UI.
+- A refused token counts against the failed-key throttle and stops `AutoIdentifyGuard`'s Mode 1
+  fallback (`bearerToken(req) !== null`), as a refused hint does.
+- A token cannot mint codes (`POST code` → 403): only a browser session allows a new VS Code.
+- Revocation is My API Keys (or the extension's Sign out, `DELETE /api-keys/:id` with the token);
+  disabling the user ends it within `API_KEY_CACHE_TTL_SECONDS`.
+- The embedded frame gets the token by `postMessage` from the extension's page, never in a URL;
+  see [vscode-extension.md](vscode-extension.md#remote-sign-in-fr-12).
+- Two exchanges of one code racing past the name check: the unique `(user_id, name)` index refuses
+  the second insert and `ApiKeysService.create` maps the Postgres unique violation to the same
+  conflict, so the loser gets the 400 "already used", not a 500.
+- Known limits (security review 2026-12-22, open): the token has no expiry and the user's full
+  access (key management and admin routes included); single use rests on the key name, so revoking
+  or renaming the token frees the name for the rest of the code's 5 minutes (the verifier is still
+  needed); a `vscode` token is also accepted as `x-api-key` by the ingest routes; over plain `http`
+  to another machine the token crosses the network in clear.
+
+## Mode 1 identity hint (`X-LogHub-Identify-As`)
+
+The VS Code extension frames the web UI in a webview, where the session cookie never sticks
+(`SameSite=Lax` inside a `vscode-webview:` parent). So in embed mode the SPA names its user on
+every request instead: the boot-time `fetch` wrapper in `client/src/viewer/lib/embed-mode.ts`
+(active only with `?embed=vscode&as=<email>` in the hash) adds `X-LogHub-Identify-As: <email>`
+to every same-origin request. The header name is a registered twin
+([twins-and-cross-cutting-rules.md](twins-and-cross-cutting-rules.md)).
+
+`IdentifyHintMiddleware` (`server/src/auth/identify-hint.middleware.ts`) is a global Express
+middleware registered in `AppModule.configure` right after session/passport, so it runs before
+every guard. It acts only when **all** hold:
+
+- `AUTH_MODE=none`;
+- `isLocalhostRequest(req)` — the same gate as `POST /auth/identify` (loopback, the container
+  gateway, `AUTH_NONE_TRUSTED_PEERS`);
+- the request is not already authenticated (a real session wins);
+- the header value is a valid email naming an existing **enabled** user (`findByEmail`,
+  `disabledAt === null`).
+
+Then it calls `req.logIn(user, { session: false })`: that one request is authenticated, no session
+is written and no cookie is set. It is **find-only**: it never creates a user and never accepts
+invitations — the extension calls `POST /api/v1/auth/identify` with the same email before it loads
+any frame, which does both.
+
+When the header is present but names no enabled user, the request stays unauthenticated, and
+`AutoIdentifyGuard` skips `autoIdentifyMode1()` (`hasIdentifyHint(req)`), so `GET me` answers 401
+and a frame can never show user #1's data. The SPA then shows `EmbedSignInFailed` (`could not
+sign you in as <email>`), not the identify form. Without the header nothing changes; other modes,
+non-local and already authenticated requests ignore it. Scenario: `@S-AUTH-07` steps 2d / 2e.
+
+Related embed pieces on the server: `frame-ancestors 'self' vscode-webview: vscode-file:` (one
+constant shared by `security-headers.ts` and the `main.ts` header middleware; `X-Frame-Options:
+DENY` stays) and `capabilities: ["vscode-embed-1"]` in `GET /health/version`. The whole contract:
+[vscode-extension.md](vscode-extension.md#frames-live-and-the-embed-contract).
 
 ## Mode 1 inside a container
 

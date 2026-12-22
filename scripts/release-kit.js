@@ -16,11 +16,14 @@
 //                        self-checked), `sources` rewritten to repo-relative paths. Unpacked next to
 //                        an installed plugin's scripts/ it maps the minified code back to the sources
 //                        at this release's tag. Needs the hook's dependencies (npm ci --prefix hook).
-//   SHA256SUMS           `<sha256>  <name>` for both zips and every loose file, sorted by name
+//   artisyn-log-hub-vscode-<extension version>.vsix
+//                        the VS Code extension, only with --vsix <file> (a package the release job
+//                        builds with vsce); copied, never built here
+//   SHA256SUMS           `<sha256>  <name>` for both zips, the .vsix and every loose file, sorted by name
 // release-template/LOCAL-BUNDLE.md belongs to scripts/local-release-bundle.js and is never shipped.
 //
 // Modes:
-//   node scripts/release-kit.js --version X.Y.Z --commit <sha> --out <dir>
+//   node scripts/release-kit.js --version X.Y.Z --commit <sha> --out <dir> [--vsix <file>]
 //
 //   require('scripts/release-kit.js') exports IMAGE, kitFiles, sha256sums, kitAssetNames,
 //   repoRelativeMapSources and the helpers shared with scripts/local-release-bundle.js and
@@ -129,11 +132,23 @@ function zipFileName(version) {
   return `artisyn-log-hub-${version}.zip`;
 }
 
+// The VS Code extension package of a release (vscode-extension/, packaged by the kit job). It is
+// named by the extension's own version (vscode-extension/package.json), not the Log Hub version.
+function vsixFileName(extensionVersion) {
+  return `artisyn-log-hub-vscode-${extensionVersion}.vsix`;
+}
+
 // Pure: the release assets SHA256SUMS lists, in kit order — the loose kit files, the install-kit
-// zip and the hook source-maps zip. (SHA256SUMS itself and CHANGES.md, written by the publish
-// job, are not listed.)
-function kitAssetNames({ version, hookVersion }) {
-  return [...KIT_LAYOUT.map((entry) => entry.name), zipFileName(version), sourceMapsZipName(hookVersion)];
+// zip, the hook source-maps zip and, when the kit carries it (`vsixVersion`, the extension's own
+// version), the VS Code extension.
+// (SHA256SUMS itself and CHANGES.md, written by the publish job, are not listed.)
+function kitAssetNames({ version, hookVersion, vsixVersion = null }) {
+  return [
+    ...KIT_LAYOUT.map((entry) => entry.name),
+    zipFileName(version),
+    sourceMapsZipName(hookVersion),
+    ...(vsixVersion ? [vsixFileName(vsixVersion)] : []),
+  ];
 }
 
 // Pure twin of absolutiseMapSources in hook/scripts/build.js: rewrites a map's absolute `sources`
@@ -209,7 +224,7 @@ function parseArgs(argv) {
   const args = {};
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
-    if ((a === '--version' || a === '--commit' || a === '--out') && i + 1 < argv.length) {
+    if ((a === '--version' || a === '--commit' || a === '--out' || a === '--vsix') && i + 1 < argv.length) {
       args[a.slice(2)] = argv[i + 1];
       i += 1;
     } else {
@@ -232,7 +247,7 @@ function readTemplates() {
   return templates;
 }
 
-async function buildKit({ version, commit, out }) {
+async function buildKit({ version, commit, out, vsix }) {
   const outDir = path.resolve(out);
   fs.mkdirSync(outDir, { recursive: true });
   const files = kitFiles(readTemplates(), { version, commit });
@@ -255,7 +270,19 @@ async function buildKit({ version, commit, out }) {
 
   const { hookVersion } = await buildSourceMapsZip(outDir);
 
-  const names = kitAssetNames({ version, hookVersion });
+  // The extension package is built by the caller (vsce, in the release job) and only copied here,
+  // so the published Marketplace package and the release asset are the same bytes.
+  let vsixVersion = null;
+  if (vsix) {
+    if (!fs.statSync(vsix, { throwIfNoEntry: false })?.isFile()) throw new Error(`--vsix: no such file: ${vsix}`);
+    vsixVersion = JSON.parse(fs.readFileSync(path.join(repoRoot, 'vscode-extension', 'package.json'), 'utf8')).version;
+    if (typeof vsixVersion !== 'string' || !/^\d+\.\d+\.\d+$/.test(vsixVersion)) {
+      throw new Error(`vscode-extension/package.json: not an X.Y.Z version: ${vsixVersion}`);
+    }
+    fs.copyFileSync(vsix, path.join(outDir, vsixFileName(vsixVersion)));
+  }
+
+  const names = kitAssetNames({ version, hookVersion, vsixVersion });
   const sums = sha256sums(names.map((name) => ({ name, content: fs.readFileSync(path.join(outDir, name)) })));
   fs.writeFileSync(path.join(outDir, 'SHA256SUMS'), sums, 'utf8');
   return { outDir, names: [...names, 'SHA256SUMS'] };
@@ -264,7 +291,7 @@ async function buildKit({ version, commit, out }) {
 if (require.main === module) {
   const fail = (err) => {
     process.stderr.write(`release-kit: ${err && err.message ? err.message : String(err)}\n`
-      + 'Usage: node scripts/release-kit.js --version X.Y.Z --commit <sha> --out <dir>\n');
+      + 'Usage: node scripts/release-kit.js --version X.Y.Z --commit <sha> --out <dir> [--vsix <file>]\n');
     process.exit(1);
   };
   try {
@@ -289,6 +316,7 @@ module.exports = {
   kitFiles,
   sha256sums,
   zipFileName,
+  vsixFileName,
   kitAssetNames,
   sourceMapsZipName,
   repoRelativeMapSources,

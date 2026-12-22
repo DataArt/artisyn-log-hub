@@ -6,7 +6,7 @@ tags:
   - twins
   - invariants
   - backward-compatibility
-generated: { by: "claude-code", at: "2026-12-10T18:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-22T12:00:00+04:00" }
 ---
 
 # Twins Registry and Cross-Cutting Rules
@@ -88,6 +88,16 @@ known differences between copies.
 
 All hook paths are under `hook/.claude/telemetry_tool/`; installer paths under
 `artisyn-hooks-installer/src/`.
+
+### Server ↔ client ↔ VS Code extension
+
+| Logic / value | Copies | Test that pins them |
+|---|---|---|
+| VS Code sign-in paste redirect `urn:loghub:paste` and the frame token messages `{source: 'loghub', type: 'auth-request'}` / `{source: 'loghub-host', type: 'auth', token}` (2026-12-19 vscode-extension FR-12) | server `server/src/vscode-auth/vscode-auth.util.ts` (`PASTE_REDIRECT`); client `viewer/pages/vscode-authorize/VscodeAuthorizePage.tsx` (`PASTE_REDIRECT`), `viewer/lib/embed-mode.ts` (`installBearer`, `parseHostAuth`); extension `src/remote-auth.ts` (`PASTE_REDIRECT`), `src/webview/frame-host.ts` (`isAuthRequest`) | scenario `@S-AUTH-07` step 6 (server side); live check of the extension against a remote Log Hub |
+| VS Code sign-in redirect allow-list: a loopback `http` URL with a port, `<editor scheme>://tsyplakov-labs.artisyn-log-hub/…` (vscode, vscode-insiders, vscodium, cursor, windsurf) or the paste marker; no userinfo or fragment (2026-12-19 vscode-extension FR-12) | server `server/src/vscode-auth/vscode-auth.util.ts` (`isAllowedRedirect`, `EDITOR_SCHEMES`, `EXTENSION_AUTHORITY`); client `viewer/pages/vscode-authorize/VscodeAuthorizePage.tsx` (`isAllowedRedirect`: Cancel navigates without the server, so the page refuses a foreign redirect itself) | `@S-AUTH-07` step 6 (server refuses a foreign redirect); `@TOUR-03` screen `vscode.authorize` (page shows no Allow for one) |
+| Session path opened in the VS Code panel: `/repos/<id>?session=<encoded sid>&panes=0` (2026-12-19 vscode-extension) | client `viewer/pages/repository/EmbedSessionsPage.tsx` (`embedSessionPath`); extension `src/view-sessions.ts` (`sessionPath`) | scenario `@S-VSC-01` step "Sessions" (a click in the list opens that path in the panel) |
+| Mode 1 identity hint header name `X-LogHub-Identify-As` (2026-12-19 vscode-extension) | server `server/src/auth/identify-hint.middleware.ts` (`IDENTIFY_AS_HEADER`, honoured by `IdentifyHintMiddleware`, skipped-fallback check in `AutoIdentifyGuard`); client embed mode's boot-time `fetch` wrapper (`?embed=vscode&as=<email>`); scenario `tests/scenarios/auth/s-auth-07.spec.ts` | scenario `@S-AUTH-07` steps 2d / 2e (server side) |
+| Folder → raw repo value: the `origin` remote, else the first remote, with `user[:password]@` stripped; with no remote the main repo root from `git rev-parse --git-common-dir` (a linked worktree resolves to the main checkout). The server then applies the ingest identity rule (`isRawLocalPath` → `toLocalRepoIdentity(email, raw)`, else `normalizeRepoUrl`) in `GET /api/v1/repositories/lookup` | hook `git-context.js` (`getGitContext`: `remote \|\| root`, `stripRemoteUserinfo`); the VS Code extension's `vscode-extension/src/git.ts` (`rawRepoValue`, `stripRemoteUserinfo`; Connect and "View Claude Sessions") | contract rows `F14-lookup*` (server side); **none** pins the hook and extension copies to each other |
 
 ### Log Hub server ↔ Work Hub (Rust ports)
 

@@ -22,10 +22,22 @@ export const f01Infra: ContractFamily = {
       // `origin` (build.origin.json) is optional and absent here: the contract app runs unbundled,
       // so `readBuildOrigin()` finds no file next to `server/src/common/`. The bundled stand
       // asserts it in @S-PLAT-01.
+      // `capabilities` (2026-12-19 vscode-extension) lets the extension detect embed support and
+      // remote sign-in (`vscode-remote-1`, FR-12) and the framed session list (`vscode-sessions-1`).
       id: 'F01-health-version',
       route: 'GET /health/version',
       actor: 'anon',
-      expect: { status: 200 },
+      expect: {
+        status: 200,
+        bodyMatches: {
+          capabilities: [
+            'vscode-embed-1',
+            'vscode-remote-1',
+            'vscode-sessions-1',
+          ],
+          vscodeApi: 3,
+        },
+      },
       noDb: true,
     },
     {

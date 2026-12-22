@@ -517,6 +517,37 @@ const OWNER_REPO_ROWS: ScreenRow[] = (
       expectTestId: 'map-filter',
       expectText: '{repoUrl}',
     },
+    {
+      // The bare Live page the VS Code extension frames (2026-12-19 vscode-extension); S-OTEL-02
+      // walks its tree, empty state and the missing top nav.
+      id: 'embed.live',
+      route: '/embed/live',
+      query: '?embed=vscode',
+      title: 'VS Code embed: bare Live view',
+      expectTestId: 'embed-live',
+      forbidText: ['Edit email'],
+    },
+    {
+      // The bare session list the VS Code extension's Sessions view frames (2026-12-19
+      // vscode-extension); S-VSC-01 clicks a session in it inside VS Code.
+      id: 'embed.sessions',
+      route: '/embed/sessions',
+      query: '?embed=vscode&repo={repoId}&name=tour',
+      title: 'VS Code embed: session list of a repository',
+      expectTestId: 'embed-sessions',
+      forbidText: ['Edit email'],
+    },
+    {
+      // The browser page that lets VS Code on another machine sign in (2026-12-19 vscode-extension
+      // FR-12); S-VSC-01 clicks Allow on it, the tour only shows the question.
+      id: 'vscode.authorize',
+      route: '/vscode/authorize',
+      query:
+        '?challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&redirect=urn%3Aloghub%3Apaste&state=tour&client=Tour',
+      title: 'VS Code sign-in: allow VS Code',
+      expectTestId: 'vscode-authorize-allow',
+      expectText: 'asks to use this Log Hub',
+    },
   ] satisfies Array<Omit<ScreenRow, 'story' | 'role' | 'modes'>>
 ).map((r): ScreenRow => ({ ...r, story: 'tour-03', role: 'owner', modes: A }));
 
@@ -1126,6 +1157,7 @@ const HELP_ARTICLES: Array<[string, string]> = [
   ['data-collection-notice', 'Data Collection Notice'],
   ['secret-audit', 'Secret audit'],
   ['connect-repository', 'Connecting a Repository'],
+  ['vscode-extension', 'VS Code extension'],
   ['all-views', 'All views'],
   ['session-list', 'Working with the Session List'],
   ['team-roles', 'Team roles and access modes'],

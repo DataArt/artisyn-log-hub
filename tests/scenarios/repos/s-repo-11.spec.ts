@@ -597,8 +597,22 @@ test('@S-REPO-11 import conflicts: the longer log wins; bootstrap import creates
         (e) => Date.parse(e.timestamp) >= since && e.message.includes('Export/import job cleanup sweep failed'),
       ).length;
     };
+    // On Windows renaming a dir fails with EPERM/EBUSY while anything (the virus scanner reading
+    // the export zips written seconds ago) holds a file inside it open: retry for a few seconds.
+    const renameDir = async (from: string, to: string) => {
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          fs.renameSync(from, to);
+          return;
+        } catch (err) {
+          const code = err instanceof Error && 'code' in err ? err.code : undefined;
+          if ((code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES') || attempt >= 50) throw err;
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+      }
+    };
+    await renameDir(stagingDir, backupDir);
     const t0 = Date.now();
-    fs.renameSync(stagingDir, backupDir);
     try {
       fs.writeFileSync(stagingDir, 'not a directory');
       await expect
@@ -610,7 +624,7 @@ test('@S-REPO-11 import conflicts: the longer log wins; bootstrap import creates
       expect(await sweepErrors(t0), 'one ERROR for repeated identical sweep failures').toBe(1);
     } finally {
       fs.rmSync(stagingDir, { force: true });
-      fs.renameSync(backupDir, stagingDir);
+      await renameDir(backupDir, stagingDir);
     }
     await exportRepo(owner.api, repoA);
     const logsDir = path.join(stand.runDir, 'logs');

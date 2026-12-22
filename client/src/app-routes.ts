@@ -20,6 +20,12 @@ export const ROUTE = {
   hookState: '/repos/:repoId/hook-state',
   admin: '/admin',
   map: '/map',
+  // The bare Live page the VS Code extension frames (2026-12-19 vscode-extension): no app shell.
+  embedLive: '/embed/live',
+  // The repository session list the VS Code extension's Sessions view frames: no app shell.
+  embedSessions: '/embed/sessions',
+  // The browser page where the user allows VS Code on another machine to sign in (FR-12).
+  vscodeAuthorize: '/vscode/authorize',
   // Catch-all: an unknown path inside the authenticated layout redirects to `/main`.
   notFound: '*',
 } as const;
@@ -48,5 +54,8 @@ export const ROUTE_ACCESS: Record<RoutePath, 'public' | 'auth' | 'admin'> = {
   [ROUTE.hookState]: 'auth',
   [ROUTE.admin]: 'admin',
   [ROUTE.map]: 'auth',
+  [ROUTE.embedLive]: 'auth',
+  [ROUTE.embedSessions]: 'auth',
+  [ROUTE.vscodeAuthorize]: 'auth',
   [ROUTE.notFound]: 'auth',
 };

@@ -146,6 +146,24 @@
       "group": "static",
       "timeoutSeconds": 300,
       "instructions": "Builds the hook first (hook/scripts/build.js: esbuild bundles of every directly started script + wasm/ into the gitignored hook/build/, then --self-check of every entry; needs npm install in hook/ once). Only doc-driven algorithm tests (*.algo.test.js) remain in hook/.claude/telemetry_tool/__tests__ (rows owned by the server side are skipped by design) — hook behaviour is covered by tests/scenarios/hook. The file list is collected by hook/scripts/run-tests.js. Needs neither the dev server nor the DB."
+    },
+    {
+      "name": "vscode-extension-typecheck",
+      "dir": "vscode-extension",
+      "module": "VS Code extension typecheck (tsc)",
+      "command": "npm run typecheck",
+      "group": "static",
+      "timeoutSeconds": 120,
+      "instructions": "Zero type errors. tsc --noEmit over vscode-extension/src (host, webview script, decisions and its test); esbuild bundles without checking types, so this is the only check that typechecks the extension. Needs npm install in vscode-extension/ once. Never weaken a type or add `any`/`as` to silence it, fix the root cause."
+    },
+    {
+      "name": "vscode-extension-algo",
+      "dir": "vscode-extension",
+      "module": "VS Code extension algorithm tests (node --test)",
+      "command": "npm test",
+      "group": "static",
+      "timeoutSeconds": 60,
+      "instructions": "node --test runs src/__tests__/*.algo.test.ts directly through Node 26's type stripping (no build): the rows of docs/algorithm-examples/vscode-extension-decisions.json against src/decisions.ts, which imports nothing from vscode. Extension behaviour in VS Code is covered by the S-VSC scenario, never by other tests here. Needs neither the dev server nor the DB."
     }
   ]
 }

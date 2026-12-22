@@ -404,21 +404,42 @@ on.
 
 You can label sessions — by feature, team, ticket, environment — with Claude Code's standard
 `OTEL_RESOURCE_ATTRIBUTES` variable. Log Hub reads each `key=value` pair of it as a **session tag**.
-Set it wherever Claude Code takes its environment, for example in `~/.claude/settings.json`:
+
+**Where to set it.** In a repository where the hook is installed, the installer has already written
+`OTEL_RESOURCE_ATTRIBUTES` into the project's `.claude/settings.local.json` (with its own
+`artisyn.repo=…` entry). Claude Code takes the project value over the one in
+`~/.claude/settings.json` and over a shell `export`, so add your pairs **to that line**, comma
+separated, and keep the `artisyn.repo` entry:
 
 ```json
 {
   "env": {
-    "OTEL_RESOURCE_ATTRIBUTES": "feature=checkout,team.name=payments"
+    "OTEL_RESOURCE_ATTRIBUTES": "artisyn.repo=3f9c…,feature=checkout,team.name=payments"
   }
 }
 ```
 
-or in the shell before you start Claude Code
-(`export OTEL_RESOURCE_ATTRIBUTES="feature=checkout"`). The installer keeps your pairs when it adds
-its own `artisyn.repo` entry. Tags arrive with the OTEL telemetry, so OTEL must reach Log Hub (see
+A value in `~/.claude/settings.json` also works, but only after the next hook install or upgrade in
+that repository: the installer copies your user pairs into `.claude/settings.local.json` then. A
+shell `export` is not used in a repository with the hook installed. Restart Claude Code after the
+change: a running session keeps the settings it started with.
+
+Tags arrive with the OTEL telemetry, so OTEL must reach Log Hub (see
 [Troubleshooting: OTEL tab is empty](#troubleshooting-otel-tab-is-empty)); sessions recorded earlier
 get their tags too once the server has re-read their OTEL data.
+
+**Example: separate sessions by environment.** You run the same repository under the same account
+on your workstation and on a test stand, and want to tell their sessions apart. On each machine,
+open the repository's `.claude/settings.local.json` and append an `env` tag to the existing value:
+
+- workstation: `"OTEL_RESOURCE_ATTRIBUTES": "artisyn.repo=3f9c…,env=dev"`
+- test stand: `"OTEL_RESOURCE_ATTRIBUTES": "artisyn.repo=3f9c…,env=stand"`
+
+Restart Claude Code on both. In the session list open the filter, pick **TAGS → env → stand** to
+see only the stand's sessions, or group the list **by tag** `env` to see both side by side; the same
+filter and **Group by** work in Analytics, Reports and Spend. Use a fixed name such as `env`, not
+`host.name` or `deployment.environment`: keys with those prefixes are not tags (see the rules
+below).
 
 Where tags show up:
 
