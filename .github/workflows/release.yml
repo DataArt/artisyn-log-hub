@@ -17,8 +17,7 @@
 #   publish   attests the image and the kit, creates the tag (REST API), the draft release, the
 #             X.Y.Z / X.Y / latest image tags and finally publishes the release.
 #   vscode-extension  publishes the kit's .vsix (also a release asset) to the VS Code Marketplace
-#             and Open VSX (only after publish, never a pre-release, and only when the repository
-#             variable VSCODE_MARKETPLACE is `publish`: shadow by default, the .vsix is a release asset).
+#             and Open VSX (only after publish, never a pre-release).
 #
 # Image: IMAGE below, hardcoded lowercase (never derived from github.repository). Pushed with
 # GITHUB_TOKEN. Secrets: VIRUS_TOTAL_KEY (vt-scan only, optional), VSCE_PAT / OVSX_PAT
@@ -522,9 +521,7 @@ jobs:
   # The VS Code extension (vscode-extension/) on the VS Code Marketplace (vsce, VSCE_PAT) and Open
   # VSX (ovsx, OVSX_PAT). Only after publish succeeded, because a marketplace publish cannot be
   # taken back, and never for a pre-release version (the Marketplace takes no semver pre-release).
-  # Shadow by default: it publishes only when the repository variable VSCODE_MARKETPLACE is
-  # `publish`, so a release can ship the .vsix as an asset without the extension appearing in the
-  # marketplaces. The extension has its own version (vscode-extension/package.json): a release that
+  # The extension has its own version (vscode-extension/package.json): a release that
   # did not bump it re-publishes the same version, which --skip-duplicate turns into a no-op.
   # It publishes the kit's .vsix (built by the kit job, attested and
   # attached to the release), so the marketplaces and the release carry the same bytes. A missing
@@ -538,7 +535,6 @@ jobs:
       && needs.publish.result == 'success'
       && needs.plan.outputs.version != ''
       && !contains(needs.plan.outputs.version, '-')
-      && vars.VSCODE_MARKETPLACE == 'publish'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

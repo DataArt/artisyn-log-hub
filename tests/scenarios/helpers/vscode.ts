@@ -166,6 +166,9 @@ export async function launchVsCode(
         'workbench.startupEditor': 'none',
         'workbench.tips.enabled': false,
         'chat.disableAIFeatures': true,
+        // The Log Hub pages the extension frames are light only (a dark theme is a separate task):
+        // the supported setup, and screenshots that do not mix a dark editor with a light page.
+        'workbench.colorTheme': 'Default Light Modern',
         ...settings,
       },
       null,

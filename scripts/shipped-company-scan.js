@@ -54,6 +54,9 @@ const PROJECT_IDENTITY = /[\w.-]+\/artisyn-log-hub\b/gi;
 const ALLOW = [
   { rule: 'user-name', file: /(?:^|\/)package\.json$/, match: /^\s*"author":/,
     reason: 'the published npm packages name their author' },
+  { rule: 'user-name', file: /^(?:server\/src\/vscode-auth\/vscode-auth\.util\.ts|client\/src\/viewer\/pages\/vscode-authorize\/VscodeAuthorizePage\.tsx)$/,
+    match: /EXTENSION_AUTHORITY = '[\w-]+\.artisyn-log-hub'|vscode:\/\/[\w-]+\.artisyn-log-hub\//,
+    reason: 'the VS Code extension id (Marketplace publisher chosen by the owner) is the allowed redirect authority' },
   { rule: 'company', file: /^user-docs\/about\.md$/, match: /^Copyright \(c\) \d{4} /,
     reason: 'the About article quotes the project LICENSE, whose copyright line names its holder' },
 ];
