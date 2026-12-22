@@ -48,7 +48,7 @@
       {
         "slug": "vscode-extension",
         "title": "VS Code extension",
-        "description": "Run a local Log Hub from VS Code: the email step, install and update with Docker, connecting folders with Node.js, the Live and Sessions views, several Log Hubs and remote sign-in."
+        "description": "Use Log Hub from VS Code: install it with Docker, connect folders, watch the Live and Sessions views, work with several Log Hubs and sign in remotely."
       }
     ]
   },
