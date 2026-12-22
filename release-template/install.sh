@@ -7,6 +7,8 @@
 #   VERSION      release to install: `latest` (default), `X.Y.Z` or `vX.Y.Z`
 #   INSTALL_DIR  install directory (default: $HOME/artisyn-log-hub)
 #   FORCE=1      allow installing a version lower than the one already installed
+#   LOGHUB_WORKERS        server worker processes (1-15), written into a newly generated .env only
+#   LOGHUB_APP_MEM_LIMIT  app container memory cap (e.g. 1g), written into a newly generated .env only
 #
 # It downloads docker-compose.yml and env.example of the release into INSTALL_DIR, generates a
 # `.env` with random secrets on the first install only, then runs `docker compose pull` and
@@ -168,6 +170,20 @@ main() {
   install_dir=${INSTALL_DIR:-$HOME/artisyn-log-hub}
   force=${FORCE:-}
 
+  # Optional resource budget for a first install (copied into the new .env only, never into an
+  # existing one). Checked before anything is downloaded or changed.
+  workers=${LOGHUB_WORKERS:-}
+  mem_limit=${LOGHUB_APP_MEM_LIMIT:-}
+  if [ -n "$workers" ]; then
+    printf '%s\n' "$workers" | grep -Eq '^([1-9]|1[0-5])$' || die "LOGHUB_WORKERS must be 1-15, got '$workers'"
+  fi
+  if [ -n "$mem_limit" ]; then
+    printf '%s\n' "$mem_limit" | grep -Eiq '^[0-9]+([bkmg]|[kmg]b)?$' || die "LOGHUB_APP_MEM_LIMIT must be a size such as 1g, 512m or 1073741824, got '$mem_limit'"
+  fi
+  # docker compose would read LOGHUB_APP_MEM_LIMIT from this shell before .env; unset it so the
+  # install's .env alone decides the limit and an existing install keeps what it has.
+  unset LOGHUB_APP_MEM_LIMIT
+
   # 3. Download the release files into a temp directory.
   TMP_DIR=$(mktemp -d)
   trap cleanup EXIT
@@ -210,11 +226,19 @@ main() {
         | sed -e "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$pg_password/" \
               -e "s/^SESSION_SECRET=.*/SESSION_SECRET=$session_secret/" >"$env_tmp"
       printf '\nNODE_ENV=production\n' >>"$env_tmp"
+      if [ -n "$workers" ] || [ -n "$mem_limit" ]; then
+        printf '\n# Resource budget set by the installer run that created this file.\n' >>"$env_tmp"
+        [ -z "$workers" ] || printf 'LOGHUB_WORKERS=%s\n' "$workers" >>"$env_tmp"
+        [ -z "$mem_limit" ] || printf 'LOGHUB_APP_MEM_LIMIT=%s\n' "$mem_limit" >>"$env_tmp"
+      fi
     )
     mv "$env_tmp" "$install_dir/.env"
     printf 'Generated %s/.env with random secrets.\n' "$install_dir"
   else
     printf 'Keeping the existing %s/.env.\n' "$install_dir"
+    if [ -n "$workers" ] || [ -n "$mem_limit" ]; then
+      printf 'LOGHUB_WORKERS / LOGHUB_APP_MEM_LIMIT apply to a new .env only — edit %s/.env to change them.\n' "$install_dir"
+    fi
   fi
 
   # 7. Pull and start.

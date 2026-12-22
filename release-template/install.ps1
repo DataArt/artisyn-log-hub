@@ -6,6 +6,8 @@
 #   $env:VERSION      release to install: 'latest' (default), 'X.Y.Z' or 'vX.Y.Z'
 #   $env:INSTALL_DIR  install directory (default: $env:USERPROFILE\artisyn-log-hub)
 #   $env:FORCE = '1'  allow installing a version lower than the one already installed
+#   $env:LOGHUB_WORKERS        server worker processes (1-15), written into a newly generated .env only
+#   $env:LOGHUB_APP_MEM_LIMIT  app container memory cap (e.g. 1g), written into a newly generated .env only
 #
 # It downloads docker-compose.yml and env.example of the release into INSTALL_DIR, generates a
 # .env with random secrets on the first install only, then runs `docker compose pull` and
@@ -205,6 +207,17 @@ function Install-ArtisynLogHub {
   }
   $force = $env:FORCE -eq '1'
 
+  # Optional resource budget for a first install (copied into the new .env only, never into an
+  # existing one). Checked before anything is downloaded or changed.
+  $workers = [string]$env:LOGHUB_WORKERS
+  $memLimit = [string]$env:LOGHUB_APP_MEM_LIMIT
+  if (($workers -ne '') -and ($workers -notmatch '^([1-9]|1[0-5])$')) {
+    Stop-Install "LOGHUB_WORKERS must be 1-15, got '$workers'"
+  }
+  if (($memLimit -ne '') -and ($memLimit -notmatch '^[0-9]+([bkmg]|[kmg]b)?$')) {
+    Stop-Install "LOGHUB_APP_MEM_LIMIT must be a size such as 1g, 512m or 1073741824, got '$memLimit'"
+  }
+
   $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ('artisyn-log-hub-' + [IO.Path]::GetRandomFileName())
   New-Item -ItemType Directory -Path $tmpDir | Out-Null
   try {
@@ -247,15 +260,28 @@ function Install-ArtisynLogHub {
       $text = $text -replace '(?m)^SESSION_SECRET=.*$', ('SESSION_SECRET=' + (Get-RandomHex 32))
       if (-not $text.EndsWith("`n")) { $text += "`n" }
       $text += "`nNODE_ENV=production`n"
+      if (($workers -ne '') -or ($memLimit -ne '')) {
+        $text += "`n# Resource budget set by the installer run that created this file.`n"
+        if ($workers -ne '') { $text += "LOGHUB_WORKERS=$workers`n" }
+        if ($memLimit -ne '') { $text += "LOGHUB_APP_MEM_LIMIT=$memLimit`n" }
+      }
       $envTmp = Join-Path $installDir ('.env.tmp.' + [IO.Path]::GetRandomFileName())
       [IO.File]::WriteAllText($envTmp, $text, $utf8NoBom)
       Move-Item -LiteralPath $envTmp -Destination $envPath
       Write-Host "Generated $envPath with random secrets."
     } else {
       Write-Host "Keeping the existing $envPath."
+      if (($workers -ne '') -or ($memLimit -ne '')) {
+        Write-Host "LOGHUB_WORKERS / LOGHUB_APP_MEM_LIMIT apply to a new .env only - edit $envPath to change them."
+      }
     }
 
     # 7. Pull and start.
+    # docker compose would read LOGHUB_APP_MEM_LIMIT from this process before .env; clear it while
+    # compose runs so the install's .env alone decides the limit (restored below, so an `irm | iex`
+    # caller's shell keeps its value).
+    $savedMemLimit = $env:LOGHUB_APP_MEM_LIMIT
+    Remove-Item Env:LOGHUB_APP_MEM_LIMIT -ErrorAction SilentlyContinue
     Push-Location -LiteralPath $installDir
     try {
       if (-not (Invoke-Docker @('compose', 'pull'))) {
@@ -297,6 +323,7 @@ function Install-ArtisynLogHub {
       }
     } finally {
       Pop-Location
+      if ($null -ne $savedMemLimit) { $env:LOGHUB_APP_MEM_LIMIT = $savedMemLimit }
     }
 
     # 9. Where to find it.

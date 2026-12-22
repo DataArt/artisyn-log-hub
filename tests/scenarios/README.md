@@ -20,6 +20,7 @@ suites are described in [`tests/README.md`](../README.md).
 | PostgreSQL | every stand gets its own schema in `DATABASE_URL` |
 | Mailpit (SMTP + HTTP API) | mode B (`password-confirm`) confirms signups through real emails; mode D (`strict-managed`) sends set-password links through it |
 | Playwright Chromium | `npx playwright install chromium` once |
+| Internet (first run) and `npm install` in `vscode-extension/` | S-VSC-01 (mode A) downloads a VS Code copy into `tmp/scenarios/vscode/cache/` once (~350 MB, reused later), packages the extension with `npm run package` and drives it in its own profile — the developer's VS Code is never touched |
 | Docker | the easiest way to get Postgres and Mailpit (`docker compose -f tests/scenarios/docker-compose.yml up`); **required by S-HOOK-10** (mode A), which runs the hook on a "laptop" container from `public.ecr.aws/docker/library/node:24-bookworm` (pulled once when missing) that reaches the stand at `host.docker.internal:<stand port>` |
 
 `npm install` in the repo root, `server/` and `artisyn-hooks-installer/`, and `bun install` in

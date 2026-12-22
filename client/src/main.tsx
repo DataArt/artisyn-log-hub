@@ -36,10 +36,25 @@ import {
 import { LazyFallback } from './viewer/components/LazyFallback';
 import { RepositoryView } from './viewer/pages/repository/RepositoryView';
 import { Button } from './viewer/ui/button';
+import {
+  installEmbedMode,
+  isEmbedMode,
+  postEmbedMessage,
+} from './viewer/lib/embed-mode';
+import { EmbedSignInFailed } from './viewer/components/EmbedSignInFailed';
+
+// Embed mode (2026-12-19 vscode-extension): reads `embed=vscode&as=<email>` from the hash once,
+// before any request, and adds the identity hint header to every same-origin fetch.
+installEmbedMode();
 
 const LoginPage = lazyWithRetry(() =>
   import('./viewer/pages/auth-lazy-group').then((m) => ({
     default: m.LoginPage,
+  })),
+);
+const VscodeAuthorizePage = lazyWithRetry(() =>
+  import('./viewer/pages/auth-lazy-group').then((m) => ({
+    default: m.VscodeAuthorizePage,
   })),
 );
 const SignupPage = lazyWithRetry(() =>
@@ -92,6 +107,17 @@ const HookStatePage = lazyWithRetry(() =>
     default: m.HookStatePage,
   })),
 );
+// The bare Live page shares the repository-tabs chunk with the Live modal (no new `import()` target).
+const EmbedLivePage = lazyWithRetry(() =>
+  import('./viewer/pages/repository/repository-tabs-lazy-group').then((m) => ({
+    default: m.EmbedLivePage,
+  })),
+);
+const EmbedSessionsPage = lazyWithRetry(() =>
+  import('./viewer/pages/repository/repository-tabs-lazy-group').then((m) => ({
+    default: m.EmbedSessionsPage,
+  })),
+);
 const AdminPage = lazyWithRetry(() =>
   import('./viewer/pages/admin/AdminPage').then((m) => ({
     default: m.AdminPage,
@@ -139,7 +165,8 @@ function Bootstrap() {
         .then((profile) => setUser(profile))
         .catch(() => {
           setUser(null);
-          navigate(routes.login, { replace: true });
+          // Embed mode: AuthGuard shows the could-not-sign-in message, no identify form.
+          if (!isEmbedMode()) void navigate(routes.login, { replace: true });
         })
         .finally(() => clearLogoutGuard());
     });
@@ -204,6 +231,8 @@ function AuthGuard() {
   const { user } = useAuth();
   const location = useLocation();
   if (user === null) {
+    // In a VS Code frame a login cannot persist: say which email failed instead.
+    if (isEmbedMode()) return <EmbedSignInFailed />;
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
   return <Outlet />;
@@ -259,6 +288,28 @@ function AppLayout() {
   );
 }
 
+// The bare embed pages (`/embed/live`): the same consent and disclosure gates as AppLayout, but
+// no AppShell — no top nav, no left nav.
+function EmbedLayout() {
+  const consent = useDataCollectionConsent();
+  if (consent === 'loading') {
+    return (
+      <div className="flex h-screen items-center justify-center bg-background text-foreground font-sans">
+        <Loader2 className="animate-spin size-6" />
+      </div>
+    );
+  }
+  if (consent === 'required') {
+    return <DataCollectionConsentScreen />;
+  }
+  return (
+    <>
+      <PendingDisclosureGate />
+      <Outlet />
+    </>
+  );
+}
+
 function withSuspense(element: ReactElement) {
   return <Suspense fallback={<LazyFallback fullScreen />}>{element}</Suspense>;
 }
@@ -281,6 +332,24 @@ const router = createHashRouter([
       {
         element: <AuthGuard />,
         children: [
+          // No app shell: the page only asks whether VS Code may sign in.
+          {
+            path: ROUTE.vscodeAuthorize,
+            element: withSuspense(<VscodeAuthorizePage />),
+          },
+          {
+            element: <EmbedLayout />,
+            children: [
+              {
+                path: ROUTE.embedLive,
+                element: withSuspense(<EmbedLivePage />),
+              },
+              {
+                path: ROUTE.embedSessions,
+                element: withSuspense(<EmbedSessionsPage />),
+              },
+            ],
+          },
           {
             element: <AppLayout />,
             children: [
@@ -330,3 +399,6 @@ createRoot(root).render(
     </AuthProvider>
   </QueryClientProvider>,
 );
+
+// Embed contract: tell the VS Code view the page booted, so it never sits on a blank frame.
+requestAnimationFrame(() => postEmbedMessage({ type: 'ready' }));

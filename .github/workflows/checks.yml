@@ -65,6 +65,8 @@ jobs:
           (cd client && bun install --frozen-lockfile --ignore-scripts)
           # The hook builds its bundles first (npm test runs hook/scripts/build.js: esbuild + grammars).
           (cd hook && npm ci --ignore-scripts)
+          # The VS Code extension (vscode-extension/): typescript + @types for its typecheck.
+          (cd vscode-extension && npm ci --ignore-scripts)
 
       # A broken user-docs link, dataset figure or site placeholder fails the PR here, not only the
       # post-merge Pages deploy (pages.yml). Generator in --check mode writes nothing.
@@ -98,6 +100,15 @@ jobs:
 
       - name: Hook algorithm tests
         working-directory: hook
+        run: npm test
+
+      - name: VS Code extension typecheck
+        working-directory: vscode-extension
+        run: npm run typecheck
+
+      # node --test runs the .ts test directly through Node 26's type stripping (no build).
+      - name: VS Code extension algorithm tests
+        working-directory: vscode-extension
         run: npm test
 
   # The published site in a browser (S-SITE-01, tests/site/; `npm run test:site`): a build check of

@@ -5,6 +5,7 @@ import { AppModule } from './app.module';
 import { getTrustedGateway } from './auth/utils/container-gateway.util';
 import { getTrustedPeers } from './auth/utils/trusted-peers.util';
 import { HttpExceptionFilter } from './common/http-exception.filter';
+import { FRAME_ANCESTORS_CSP } from './common/security-headers';
 import { warnKnownSecrets } from './common/known-secrets';
 import { AppLogger } from './common/app-logger';
 import { createPrecompressedStaticMiddleware } from './common/precompressed-static';
@@ -130,7 +131,7 @@ async function bootstrap() {
       next: () => void,
     ) => {
       res.setHeader('X-Frame-Options', 'DENY');
-      res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+      res.setHeader('Content-Security-Policy', FRAME_ANCESTORS_CSP);
       next();
     },
   );

@@ -1,4 +1,6 @@
 import { useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { embedPanesHidden } from '../../lib/embed-mode';
 import { X } from 'lucide-react';
 import type {
   OtelReasonKey,
@@ -138,6 +140,9 @@ export function RepositorySessionsPanel({
   onTargetToolUseConsumed,
 }: RepositorySessionsPanelProps) {
   const panelRef = useRef<HTMLDivElement>(null);
+  // A session framed by the VS Code extension (`panes=0`): its native tree is the session list.
+  const [searchParams] = useSearchParams();
+  const panesHidden = embedPanesHidden(searchParams);
   const { width: sessionListWidth, onMouseDown: handleSessionListDragStart } =
     useDraggableWidth({
       storageKey: 'artisyn:sessionListWidth',
@@ -149,51 +154,58 @@ export function RepositorySessionsPanel({
 
   return (
     <div ref={panelRef} className="flex h-full overflow-hidden">
-      <div
-        id="session-list"
-        style={{ width: sessionListWidth }}
-        className="shrink-0 flex flex-col overflow-hidden"
-      >
-        {otelReasonFilter !== null && (
-          <div className="shrink-0 border-b border-border px-2 py-1.5">
-            <button
-              type="button"
-              onClick={onOtelReasonFilterClear}
-              title={`Sessions without OTEL data for this reason: ${otelReasonTooltip(otelReasonFilter)} Click to clear the filter.`}
-              className="inline-flex max-w-full items-center gap-1 rounded bg-primary px-1.5 py-0.5 text-xs text-primary-foreground hover:bg-primary/90"
-              data-testid="session-list-otel-reason-chip"
-              data-reason={otelReasonFilter}
-            >
-              <span className="truncate">
-                OTEL: {otelReasonShortLabel(otelReasonFilter)}
-              </span>
-              <X className="size-3 shrink-0" aria-label="Clear OTEL filter" />
-            </button>
+      {!panesHidden && (
+        <>
+          <div
+            id="session-list"
+            style={{ width: sessionListWidth }}
+            className="shrink-0 flex flex-col overflow-hidden"
+          >
+            {otelReasonFilter !== null && (
+              <div className="shrink-0 border-b border-border px-2 py-1.5">
+                <button
+                  type="button"
+                  onClick={onOtelReasonFilterClear}
+                  title={`Sessions without OTEL data for this reason: ${otelReasonTooltip(otelReasonFilter)} Click to clear the filter.`}
+                  className="inline-flex max-w-full items-center gap-1 rounded bg-primary px-1.5 py-0.5 text-xs text-primary-foreground hover:bg-primary/90"
+                  data-testid="session-list-otel-reason-chip"
+                  data-reason={otelReasonFilter}
+                >
+                  <span className="truncate">
+                    OTEL: {otelReasonShortLabel(otelReasonFilter)}
+                  </span>
+                  <X
+                    className="size-3 shrink-0"
+                    aria-label="Clear OTEL filter"
+                  />
+                </button>
+              </div>
+            )}
+            <SessionListPanel
+              sessions={sessions}
+              isLoading={sessionsLoading}
+              error={sessionsError}
+              selectedSession={selectedSession}
+              onSelect={onSessionSelect}
+              repoId={repoId}
+              teamId={teamId}
+              viewMode={viewMode}
+              onViewModeChange={onViewModeChange}
+              filterByUserEmail={filterByUserEmail}
+              onShowAllUsers={onShowAllUsers}
+              hideHookSessions={hideHookSessions}
+              isBranchOpen={isBranchOpen}
+              onToggleBranch={onToggleBranch}
+            />
           </div>
-        )}
-        <SessionListPanel
-          sessions={sessions}
-          isLoading={sessionsLoading}
-          error={sessionsError}
-          selectedSession={selectedSession}
-          onSelect={onSessionSelect}
-          repoId={repoId}
-          teamId={teamId}
-          viewMode={viewMode}
-          onViewModeChange={onViewModeChange}
-          filterByUserEmail={filterByUserEmail}
-          onShowAllUsers={onShowAllUsers}
-          hideHookSessions={hideHookSessions}
-          isBranchOpen={isBranchOpen}
-          onToggleBranch={onToggleBranch}
-        />
-      </div>
 
-      <div
-        data-slot="resizable-handle"
-        className="w-[5px] shrink-0 bg-border hover:bg-primary/30 transition-colors cursor-col-resize"
-        onMouseDown={handleSessionListDragStart}
-      />
+          <div
+            data-slot="resizable-handle"
+            className="w-[5px] shrink-0 bg-border hover:bg-primary/30 transition-colors cursor-col-resize"
+            onMouseDown={handleSessionListDragStart}
+          />
+        </>
+      )}
 
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
         {isSessionNotFound ? (

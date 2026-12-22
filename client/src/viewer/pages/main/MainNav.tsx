@@ -7,6 +7,7 @@ import { useAuthConfig } from '../../hooks/useAuthConfig';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { routes } from '../../hooks/useHashRoute';
 import { leaveForSsoLogout } from '../../lib/sso-logout';
+import { isEmbedMode } from '../../lib/embed-mode';
 import { NotificationBell } from '../../components/top-nav/NotificationBell';
 import { AppLogo } from '../../components/top-nav/AppLogo';
 import { LiveNavItem } from '../../components/top-nav/LiveNavItem';
@@ -114,7 +115,11 @@ export function MainNav() {
         </span>
       </Button>
       <NotificationBell />
-      {isNoAuthMode ? (
+      {isEmbedMode() ? (
+        // In a VS Code frame (2026-12-19 vscode-extension) the identity comes from the extension's
+        // Log Hub view: no Edit email, no logout — a sign-in could not persist in the frame.
+        <span className="text-sm text-muted-foreground">{user?.email}</span>
+      ) : isNoAuthMode ? (
         <>
           <span className="text-sm text-muted-foreground">{user?.email}</span>
           <Button

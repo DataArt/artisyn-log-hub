@@ -332,7 +332,10 @@ carries a `context` field. Sessions are labelled through the standard OTEL varia
 
 Set it wherever Claude Code reads its environment — `~/.claude/settings.json`, `.claude/settings.local.json`, a
 managed settings file or the shell. The installer keeps such user keys when it merges its own
-`artisyn.repo=<repoKey>` entry into the mirror (see "`OTEL_RESOURCE_ATTRIBUTES` in the mirror" below). Every
+`artisyn.repo=<repoKey>` entry into the mirror (see "`OTEL_RESOURCE_ATTRIBUTES` in the mirror" below). Gotcha:
+the merge runs only at install / upgrade, and the mirror's project-level value then wins over the user-scope value
+and a shell `export` — so in an installed repo the user adds pairs to the `.claude/settings.local.json` line itself
+(user doc `otel-tab.md`, "Tagging sessions", has the `env=dev` / `env=stand` example). Every
 resource attribute whose key is outside the server's deny-list (`artisyn.`, `service.`, `telemetry.`, `host.`,
 `os.`, `user.`, `session.`, … — the full list and limits are in `algorithms/otel-facts.md`, rule 13) becomes a
 session tag of the root session (`session_tags`, `source='otel'`). Tags are shown in the session header and can

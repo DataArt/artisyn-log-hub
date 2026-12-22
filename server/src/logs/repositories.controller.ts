@@ -42,6 +42,8 @@ import type {
 } from '../database/schema/index';
 import * as schema from '../database/schema';
 import { RepositoriesService } from './repositories.service';
+import { isRawLocalPath, toLocalRepoIdentity } from './local-repo-identity';
+import { normalizeRepoUrl } from './repo-url-normalizer';
 import type { RepoSettingsResponse } from './repositories.service';
 import {
   RepositoryRemovalService,
@@ -496,6 +498,63 @@ export class RepositoriesController {
       .orderBy(asc(schema.repositories.repoUrl));
 
     return rows;
+  }
+
+  /**
+   * Maps a folder's raw repo value — a git remote URL or an absolute repo-root path, the same
+   * value the hook sends — to the caller's repository id (the Log Hub VS Code extension). The
+   * ingest identity rule: a local path is scoped by the caller's email (`toLocalRepoIdentity`),
+   * anything else goes through `normalizeRepoUrl`. Visibility is the list route's (owned, or
+   * linked to the caller's logs); the caller's own row wins when both exist. `{repoId: null}`
+   * when nothing visible matches. Declared before `:repoId`.
+   */
+  @Get('lookup')
+  async lookupRepository(
+    @Req() req: Request,
+    @Query('repo') repo?: string,
+  ): Promise<{ repoId: number | null }> {
+    const raw = typeof repo === 'string' ? repo.trim() : '';
+    if (raw === '') {
+      throw new BadRequestException('repo is required');
+    }
+    const user = req.user as AuthUser & { email: string };
+    const repoUrl = isRawLocalPath(raw)
+      ? toLocalRepoIdentity(user.email, raw)
+      : normalizeRepoUrl(raw);
+
+    const rows = await this.db
+      .select({
+        id: schema.repositories.id,
+        userId: schema.repositories.userId,
+      })
+      .from(schema.repositories)
+      .where(
+        and(
+          eq(schema.repositories.repoUrl, repoUrl),
+          or(
+            eq(schema.repositories.userId, user.id),
+            exists(
+              this.db
+                .select({ one: sql`1` })
+                .from(schema.logRepositories)
+                .innerJoin(
+                  schema.logs,
+                  eq(schema.logs.id, schema.logRepositories.logId),
+                )
+                .where(
+                  and(
+                    eq(schema.logRepositories.repoId, schema.repositories.id),
+                    eq(schema.logs.userId, user.id),
+                  ),
+                ),
+            ),
+          ),
+        ),
+      )
+      .orderBy(asc(schema.repositories.id));
+
+    const own = rows.find((r) => r.userId === user.id);
+    return { repoId: (own ?? rows[0])?.id ?? null };
   }
 
   // Must be declared before @Get(':repoId') — Nest/Express match routes in declaration

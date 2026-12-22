@@ -17,6 +17,13 @@ export const LIVE_DETAILS_MIN_WIDTH_PX = 240;
 /** The middle view pane never gets narrower than this while a splitter is dragged. */
 export const LIVE_VIEW_MIN_WIDTH_PX = 360;
 
+/**
+ * The bare `/embed/live` page (2026-12-19 vscode-extension) stacks the tree above the details and
+ * the view below this width — a VS Code side bar is far narrower than the three panes.
+ */
+export const LIVE_EMBED_STACK_WIDTH_PX =
+  LIVE_TREE_WIDTH_PX + LIVE_VIEW_MIN_WIDTH_PX + 40;
+
 /** Header status poll (`LiveNavItem`), only while the page is visible. */
 export const LIVE_STATUS_POLL_MS = 10_000;
 

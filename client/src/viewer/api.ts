@@ -249,6 +249,25 @@ export async function login(
   throw await readApiError(res);
 }
 
+/**
+ * VS Code remote sign-in (2026-12-19 vscode-extension FR-12): a one-time code bound to the
+ * extension's PKCE challenge and redirect, for the signed-in browser user.
+ */
+export async function issueVscodeCode(body: {
+  codeChallenge: string;
+  redirectUri: string;
+  clientName: string;
+}): Promise<{ code: string; expiresInSeconds: number }> {
+  const res = await apiFetch('/api/v1/vscode/auth/code', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (res.ok)
+    return res.json() as Promise<{ code: string; expiresInSeconds: number }>;
+  throw await readApiError(res);
+}
+
 export async function identify(email: string): Promise<UserProfile> {
   const res = await fetch('/api/v1/auth/identify', {
     method: 'POST',

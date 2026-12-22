@@ -15,6 +15,9 @@ import { LogHubReleaseModule } from './log-hub-release/log-hub-release.module';
 import { LogRetentionModule } from './log-retention/log-retention.module';
 import { ApiKeysModule } from './api-keys/api-keys.module';
 import { AuthModule } from './auth/auth.module';
+import { IdentifyHintMiddleware } from './auth/identify-hint.middleware';
+import { VscodeAuthModule } from './vscode-auth/vscode-auth.module';
+import { VscodeBearerMiddleware } from './vscode-auth/vscode-bearer.middleware';
 import { validateAuthStartupConfig } from './auth/config/auth-startup-validation';
 import { enforceSecureConfig } from './auth/config/secure-config-gate';
 import {
@@ -77,8 +80,10 @@ dotenvConfig(); // load .env before the guard below — ConfigModule runs later
 // Local, un-committed overrides (e.g. developer-specific SMTP/Azure secrets).
 // Resolved via __dirname (server/src → server/.env.local), not cwd, so behavior
 // doesn't depend on where the process happens to be launched from.
+// SKIP_ENV_LOCAL=1 (set by the scenario stand) ignores it: its override would replace the
+// stand's own AUTH_MODE / SMTP settings with the developer's.
 const envLocalPath = resolve(__dirname, '..', '.env.local');
-if (fs.existsSync(envLocalPath)) {
+if (process.env.SKIP_ENV_LOCAL !== '1' && fs.existsSync(envLocalPath)) {
   dotenvConfig({ path: envLocalPath, override: true });
 }
 
@@ -132,6 +137,7 @@ function requireSessionSecret(): string {
     UsersModule,
     AuthModule,
     ApiKeysModule,
+    VscodeAuthModule,
     LogsModule,
     PostTurnAnalysisModule,
     SessionsModule,
@@ -258,6 +264,20 @@ export class AppModule implements NestModule, BeforeApplicationShutdown {
         throwMiddlewareErrors(passport.initialize()),
         throwMiddlewareErrors(passport.session()),
       )
+      .exclude(...LOG_INGEST_ROUTES, ...HOOK_API_ROUTES)
+      .forRoutes('*');
+
+    // Mode 1 identity hint (X-LogHub-Identify-As, the VS Code extension's frames): right after
+    // passport, so it runs before every guard; same routes as the session middleware.
+    consumer
+      .apply(IdentifyHintMiddleware)
+      .exclude(...LOG_INGEST_ROUTES, ...HOOK_API_ROUTES)
+      .forRoutes('*');
+
+    // VS Code sign-in token (Authorization: Bearer, FR-12 of 2026-12-19-vscode-extension): the
+    // extension's API calls and frames on a remote Log Hub; same routes as the session middleware.
+    consumer
+      .apply(VscodeBearerMiddleware)
       .exclude(...LOG_INGEST_ROUTES, ...HOOK_API_ROUTES)
       .forRoutes('*');
 

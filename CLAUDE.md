@@ -85,8 +85,9 @@ scenario is missing (add a step) or the code is not needed (delete it) — not a
 ## Fast set (every iteration) vs full set (before done)
 
 - **While iterating** (`adlc-lh:check-health` with `finalRun: false`) run only the **fast set**:
-  every `static` check in `repo-health-checks.json` (lint, the three typechecks, the algorithm
-  tests of server / client / hook, the build-script tests) plus `build`. No DB, no stand, no dev
+  every `static` check in `repo-health-checks.json` (lint, the typechecks of client / server /
+  tests / VS Code extension, the algorithm tests of server / client / hook / VS Code extension, the
+  build-script tests) plus `build`. No DB, no stand, no dev
   app — a few minutes.
 - To see the behaviour you are changing while iterating, run **only the touched scenarios**, on the
   warm dev stand and **in one batch** at the end of an iteration (not after every edit):
@@ -122,6 +123,8 @@ skills and workflows); this table is human documentation and must be kept in syn
 | Stop the warm dev stand supervisor | `node scripts/scenarios/dev-stand.mjs --stop` | repo root |
 | Tests typecheck (tsc over `tests/`) | `npm run typecheck:tests` | repo root |
 | Hook algorithm tests (`node --test`, `__tests__/*.algo.test.js`) | `npm test` | `hook/` |
+| VS Code extension typecheck (tsc) | `npm run typecheck` | `vscode-extension/` |
+| VS Code extension algorithm tests (`node --test`, `src/__tests__/*.algo.test.ts`, Node 26 type stripping) | `npm test` | `vscode-extension/` |
 | E2E — fast `@core` loop (< 3 min; legacy `tests/e2e/` specs not yet replaced by scenarios) | `npm run test:e2e` | repo root |
 | E2E — rest of the suite (legacy `tests/e2e/`, every spec not tagged `@core`; `test:e2e` + `test:e2e:full` = whole suite) | `npm run test:e2e:full` | repo root |
 | Scenarios — isolated stand, auth modes A/B/C/D/E (`--mode a --only scenarios,corpus`, `--mode b\|c\|d\|e --only scenarios` per check) | `npm run test:scenarios` | repo root |

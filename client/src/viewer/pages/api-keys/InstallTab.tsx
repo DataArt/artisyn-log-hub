@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { createApiKey } from '../../api';
 import { useCopyToClipboard } from '../../hooks/useCopyToClipboard';
 import { useIsNewUser } from '../../hooks/useNewUserNudge';
+import { isEmbedMode } from '../../lib/embed-mode';
 import { Button } from '../../ui/button';
 import { CopyButton } from './CopyButton';
 import { PowerShellNpxHint } from './PowerShellNpxHint';
@@ -85,6 +86,17 @@ export function InstallTab() {
 
   return (
     <div className="p-6 flex flex-col gap-6">
+      {/* Inside the VS Code extension the folder is connected with one click there, no terminal. */}
+      {isEmbedMode() && (
+        <div
+          className="border border-border rounded-md bg-card p-4 text-sm"
+          data-testid="install-embed-hint"
+        >
+          In VS Code, connect a folder with <strong>Connect</strong> in the Log
+          Hub view (Local server &amp; projects): it installs the hook and its
+          key for you. The steps below are for a terminal.
+        </div>
+      )}
       {/* Full Auto Install */}
       <div className="border border-border rounded-md bg-card p-6 flex flex-col gap-5">
         <div className="flex flex-col gap-1">

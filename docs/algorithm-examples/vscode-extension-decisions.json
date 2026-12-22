@@ -1,0 +1,1963 @@
+[
+  {
+    "id": "VX-P01",
+    "input": {
+      "fn": "classifyProbe",
+      "args": {
+        "authConfig": null,
+        "version": null
+      }
+    },
+    "expected": {
+      "state": "not-found"
+    },
+    "note": "Probe rule 1: nothing answered auth/config -> not found."
+  },
+  {
+    "id": "VX-P02",
+    "input": {
+      "fn": "classifyProbe",
+      "args": {
+        "authConfig": {
+          "status": 200,
+          "body": "<!doctype html><html></html>"
+        },
+        "version": null
+      }
+    },
+    "expected": {
+      "state": "foreign"
+    },
+    "note": "Probe rule 2: 2xx but the body is not JSON -> something else uses the port."
+  },
+  {
+    "id": "VX-P03",
+    "input": {
+      "fn": "classifyProbe",
+      "args": {
+        "authConfig": {
+          "status": 200,
+          "body": "{\"ok\":true}"
+        },
+        "version": null
+      }
+    },
+    "expected": {
+      "state": "foreign"
+    },
+    "note": "Probe rule 2: a JSON object without `mode` -> foreign."
+  },
+  {
+    "id": "VX-P04",
+    "input": {
+      "fn": "classifyProbe",
+      "args": {
+        "authConfig": {
+          "status": 404,
+          "body": "{\"mode\":\"none\"}"
+        },
+        "version": null
+      }
+    },
+    "expected": {
+      "state": "foreign"
+    },
+    "note": "Probe rule 2: the answer must be 2xx; 404 -> foreign even with a `mode`."
+  },
+  {
+    "id": "VX-P05",
+    "input": {
+      "fn": "classifyProbe",
+      "args": {
+        "authConfig": {
+          "status": 200,
+          "body": "{\"mode\":\"  \"}"
+        },
+        "version": null
+      }
+    },
+    "expected": {
+      "state": "foreign"
+    },
+    "note": "Probe rule 2: `mode` must be a non-empty string after trimming -> foreign."
+  },
+  {
+    "id": "VX-P06",
+    "input": {
+      "fn": "classifyProbe",
+      "args": {
+        "authConfig": {
+          "status": 200,
+          "body": "{\"mode\":\"none\"}"
+        },
+        "version": {
+          "status": 200,
+          "body": "{\"version\":\"5.4.0\",\"gitCommit\":\"abc\",\"capabilities\":[\"vscode-embed-1\"]}"
+        }
+      }
+    },
+    "expected": {
+      "state": "found",
+      "authMode": "none",
+      "supported": true,
+      "version": "5.4.0",
+      "capabilities": [
+        "vscode-embed-1"
+      ],
+      "embed": true,
+      "apiVersion": 1
+    },
+    "note": "Probe rule 3: Log Hub in mode none (supported); version 5.4.0; capabilities contain vscode-embed-1 -> embed."
+  },
+  {
+    "id": "VX-P07",
+    "input": {
+      "fn": "classifyProbe",
+      "args": {
+        "authConfig": {
+          "status": 200,
+          "body": "{\"mode\":\"none\"}"
+        },
+        "version": {
+          "status": 200,
+          "body": "{\"version\":\"5.3.0\",\"gitCommit\":\"abc\"}"
+        }
+      }
+    },
+    "expected": {
+      "state": "found",
+      "authMode": "none",
+      "supported": true,
+      "version": "5.3.0",
+      "capabilities": [],
+      "embed": false,
+      "apiVersion": 0
+    },
+    "note": "Probe rule 4: an older server has no `capabilities` -> [] and no embed support."
+  },
+  {
+    "id": "VX-P08",
+    "input": {
+      "fn": "classifyProbe",
+      "args": {
+        "authConfig": {
+          "status": 200,
+          "body": "{\"mode\":\"none\"}"
+        },
+        "version": null
+      }
+    },
+    "expected": {
+      "state": "found",
+      "authMode": "none",
+      "supported": true,
+      "version": null,
+      "capabilities": [],
+      "embed": false,
+      "apiVersion": 0
+    },
+    "note": "Probe rule 4: /health/version did not answer -> version null, capabilities [], no embed."
+  },
+  {
+    "id": "VX-P09",
+    "input": {
+      "fn": "classifyProbe",
+      "args": {
+        "authConfig": {
+          "status": 200,
+          "body": "{\"mode\":\"password\"}"
+        },
+        "version": {
+          "status": 200,
+          "body": "{\"version\":\"5.4.0\",\"capabilities\":[\"vscode-embed-1\"]}"
+        }
+      }
+    },
+    "expected": {
+      "state": "found",
+      "authMode": "password",
+      "supported": false,
+      "version": "5.4.0",
+      "capabilities": [
+        "vscode-embed-1"
+      ],
+      "embed": true,
+      "apiVersion": 1
+    },
+    "note": "Probe rule 3: any mode other than none is found but not supported."
+  },
+  {
+    "id": "VX-P10",
+    "input": {
+      "fn": "classifyProbe",
+      "args": {
+        "authConfig": {
+          "status": 200,
+          "body": "{\"mode\":\"none\"}"
+        },
+        "version": {
+          "status": 200,
+          "body": "{\"version\":\"dev\",\"capabilities\":[\"vscode-embed-1\",3,null]}"
+        }
+      }
+    },
+    "expected": {
+      "state": "found",
+      "authMode": "none",
+      "supported": true,
+      "version": "dev",
+      "capabilities": [
+        "vscode-embed-1"
+      ],
+      "embed": true,
+      "apiVersion": 1
+    },
+    "note": "Probe rule 4: non-string capability entries are dropped; the version is taken as-is (dev)."
+  },
+  {
+    "id": "VX-P11",
+    "input": {
+      "fn": "classifyProbe",
+      "args": {
+        "authConfig": {
+          "status": 200,
+          "body": "[\"none\"]"
+        },
+        "version": null
+      }
+    },
+    "expected": {
+      "state": "foreign"
+    },
+    "note": "Probe rule 2: a JSON array is not an object -> foreign."
+  },
+  {
+    "id": "VX-P12",
+    "input": {
+      "fn": "classifyProbe",
+      "args": {
+        "authConfig": {
+          "status": 200,
+          "body": "{\"mode\":\"none\"}"
+        },
+        "version": {
+          "status": 503,
+          "body": "{\"version\":\"5.4.0\",\"capabilities\":[\"vscode-embed-1\"]}"
+        }
+      }
+    },
+    "expected": {
+      "state": "found",
+      "authMode": "none",
+      "supported": true,
+      "version": null,
+      "capabilities": [],
+      "embed": false,
+      "apiVersion": 0
+    },
+    "note": "Probe rule 4: a non-2xx /health/version is ignored -> version null, capabilities []."
+  },
+  {
+    "id": "VX-M01",
+    "input": {
+      "fn": "isManaged",
+      "args": {
+        "installDir": "/home/u/artisyn-log-hub",
+        "composeFileExists": true,
+        "containerRunning": true,
+        "containerWorkingDir": "/home/u/artisyn-log-hub",
+        "windows": false
+      }
+    },
+    "expected": true,
+    "note": "Managed rule: compose file present, container running, label equals the folder -> managed."
+  },
+  {
+    "id": "VX-M02",
+    "input": {
+      "fn": "isManaged",
+      "args": {
+        "installDir": "/home/u/artisyn-log-hub",
+        "composeFileExists": false,
+        "containerRunning": true,
+        "containerWorkingDir": "/home/u/artisyn-log-hub",
+        "windows": false
+      }
+    },
+    "expected": false,
+    "note": "Managed rule: no docker-compose.yml in the default folder -> not managed."
+  },
+  {
+    "id": "VX-M03",
+    "input": {
+      "fn": "isManaged",
+      "args": {
+        "installDir": "/home/u/artisyn-log-hub",
+        "composeFileExists": true,
+        "containerRunning": false,
+        "containerWorkingDir": "/home/u/artisyn-log-hub",
+        "windows": false
+      }
+    },
+    "expected": false,
+    "note": "Managed rule: the container is not running (the answering server is something else) -> not managed."
+  },
+  {
+    "id": "VX-M04",
+    "input": {
+      "fn": "isManaged",
+      "args": {
+        "installDir": "/home/u/artisyn-log-hub",
+        "composeFileExists": true,
+        "containerRunning": true,
+        "containerWorkingDir": "/home/u/dev/loghub",
+        "windows": false
+      }
+    },
+    "expected": false,
+    "note": "Managed rule: the container was started from another folder -> not managed."
+  },
+  {
+    "id": "VX-M05",
+    "input": {
+      "fn": "isManaged",
+      "args": {
+        "installDir": "C:\\Users\\U\\artisyn-log-hub",
+        "composeFileExists": true,
+        "containerRunning": true,
+        "containerWorkingDir": "c:/users/u/artisyn-log-hub/",
+        "windows": true
+      }
+    },
+    "expected": true,
+    "note": "Windows: backslashes become '/', case is ignored, the trailing '/' is dropped -> equal -> managed."
+  },
+  {
+    "id": "VX-M06",
+    "input": {
+      "fn": "isManaged",
+      "args": {
+        "installDir": "/home/U/artisyn-log-hub",
+        "composeFileExists": true,
+        "containerRunning": true,
+        "containerWorkingDir": "/home/u/artisyn-log-hub",
+        "windows": false
+      }
+    },
+    "expected": false,
+    "note": "Not Windows: case matters, /home/U != /home/u -> not managed."
+  },
+  {
+    "id": "VX-M07",
+    "input": {
+      "fn": "isManaged",
+      "args": {
+        "installDir": "/home/u/artisyn-log-hub",
+        "composeFileExists": true,
+        "containerRunning": true,
+        "containerWorkingDir": null,
+        "windows": false
+      }
+    },
+    "expected": false,
+    "note": "Managed rule: no working_dir label (not started by Compose) -> not managed."
+  },
+  {
+    "id": "VX-A01",
+    "input": {
+      "fn": "serverActions",
+      "args": {
+        "probe": "not-found",
+        "authMode": null,
+        "managed": false,
+        "dockerEngine": true,
+        "dockerCompose": true
+      }
+    },
+    "expected": {
+      "install": true,
+      "update": false,
+      "stop": false,
+      "note": null
+    },
+    "note": "Actions rule 2: nothing answers, Docker and Compose present -> offer install only."
+  },
+  {
+    "id": "VX-A02",
+    "input": {
+      "fn": "serverActions",
+      "args": {
+        "probe": "not-found",
+        "authMode": null,
+        "managed": false,
+        "dockerEngine": false,
+        "dockerCompose": false
+      }
+    },
+    "expected": {
+      "install": false,
+      "update": false,
+      "stop": false,
+      "note": "docker-required"
+    },
+    "note": "Actions rule 2: nothing answers, no Docker engine -> only 'Docker is required'."
+  },
+  {
+    "id": "VX-A03",
+    "input": {
+      "fn": "serverActions",
+      "args": {
+        "probe": "not-found",
+        "authMode": null,
+        "managed": false,
+        "dockerEngine": true,
+        "dockerCompose": false
+      }
+    },
+    "expected": {
+      "install": false,
+      "update": false,
+      "stop": false,
+      "note": "docker-required"
+    },
+    "note": "Actions rule 2: the engine runs but Compose v2 is missing -> 'Docker is required'."
+  },
+  {
+    "id": "VX-A04",
+    "input": {
+      "fn": "serverActions",
+      "args": {
+        "probe": "foreign",
+        "authMode": null,
+        "managed": false,
+        "dockerEngine": true,
+        "dockerCompose": true
+      }
+    },
+    "expected": {
+      "install": false,
+      "update": false,
+      "stop": false,
+      "note": "port-in-use"
+    },
+    "note": "Actions rule 1: something else answers -> no install even with Docker, note port in use."
+  },
+  {
+    "id": "VX-A05",
+    "input": {
+      "fn": "serverActions",
+      "args": {
+        "probe": "found",
+        "authMode": "none",
+        "managed": true,
+        "dockerEngine": true,
+        "dockerCompose": true
+      }
+    },
+    "expected": {
+      "install": false,
+      "update": true,
+      "stop": true,
+      "note": null
+    },
+    "note": "Actions rule 5: a managed Mode 1 Log Hub -> Update and Stop, never install (FR-2)."
+  },
+  {
+    "id": "VX-A06",
+    "input": {
+      "fn": "serverActions",
+      "args": {
+        "probe": "found",
+        "authMode": "none",
+        "managed": false,
+        "dockerEngine": true,
+        "dockerCompose": true
+      }
+    },
+    "expected": {
+      "install": false,
+      "update": false,
+      "stop": false,
+      "note": "not-managed"
+    },
+    "note": "Actions rule 4: found but not managed -> Update/Stop disabled with the FR-5 note."
+  },
+  {
+    "id": "VX-A07",
+    "input": {
+      "fn": "serverActions",
+      "args": {
+        "probe": "found",
+        "authMode": "password",
+        "managed": true,
+        "dockerEngine": true,
+        "dockerCompose": true
+      }
+    },
+    "expected": {
+      "install": false,
+      "update": false,
+      "stop": false,
+      "note": "sign-in"
+    },
+    "note": "Actions rule 3: another auth mode -> only the sign-in notice, even when managed."
+  },
+  {
+    "id": "VX-U01",
+    "input": {
+      "fn": "updateAvailability",
+      "args": {
+        "running": "5.4.0",
+        "latestTag": "v5.6.0"
+      }
+    },
+    "expected": {
+      "available": true,
+      "latestVersion": "5.6.0"
+    },
+    "note": "Update rule: tag v5.6.0 -> 5.6.0; 5.4.0 < 5.6.0 -> available."
+  },
+  {
+    "id": "VX-U02",
+    "input": {
+      "fn": "updateAvailability",
+      "args": {
+        "running": "5.4.0",
+        "latestTag": "v5.4.0"
+      }
+    },
+    "expected": {
+      "available": false,
+      "latestVersion": "5.4.0"
+    },
+    "note": "Update rule: equal versions -> not available."
+  },
+  {
+    "id": "VX-U03",
+    "input": {
+      "fn": "updateAvailability",
+      "args": {
+        "running": "5.7.0",
+        "latestTag": "v5.6.0"
+      }
+    },
+    "expected": {
+      "available": false,
+      "latestVersion": "5.6.0"
+    },
+    "note": "Update rule: running newer than latest -> not available."
+  },
+  {
+    "id": "VX-U04",
+    "input": {
+      "fn": "updateAvailability",
+      "args": {
+        "running": "dev",
+        "latestTag": "v5.6.0"
+      }
+    },
+    "expected": {
+      "available": false,
+      "latestVersion": "5.6.0"
+    },
+    "note": "Update rule: running 'dev' is not strict x.y.z -> never available."
+  },
+  {
+    "id": "VX-U05",
+    "input": {
+      "fn": "updateAvailability",
+      "args": {
+        "running": "local-abc123",
+        "latestTag": "v5.6.0"
+      }
+    },
+    "expected": {
+      "available": false,
+      "latestVersion": "5.6.0"
+    },
+    "note": "Update rule: a local build version is not strict x.y.z -> never available."
+  },
+  {
+    "id": "VX-U06",
+    "input": {
+      "fn": "updateAvailability",
+      "args": {
+        "running": "5.4.0",
+        "latestTag": null
+      }
+    },
+    "expected": {
+      "available": false,
+      "latestVersion": null
+    },
+    "note": "Update rule: latest unknown (release check failed) -> latestVersion null, not available."
+  },
+  {
+    "id": "VX-U07",
+    "input": {
+      "fn": "updateAvailability",
+      "args": {
+        "running": "5.4.0",
+        "latestTag": "v5.6.0-beta.1"
+      }
+    },
+    "expected": {
+      "available": false,
+      "latestVersion": null
+    },
+    "note": "Update rule: a pre-release tag is not v?x.y.z -> latest unknown."
+  },
+  {
+    "id": "VX-U08",
+    "input": {
+      "fn": "updateAvailability",
+      "args": {
+        "running": "5.9.1",
+        "latestTag": "v5.10.0"
+      }
+    },
+    "expected": {
+      "available": true,
+      "latestVersion": "5.10.0"
+    },
+    "note": "Update rule: numeric comparison, minor 9 < 10 (a string compare would say otherwise)."
+  },
+  {
+    "id": "VX-U09",
+    "input": {
+      "fn": "updateAvailability",
+      "args": {
+        "running": null,
+        "latestTag": "v5.6.0"
+      }
+    },
+    "expected": {
+      "available": false,
+      "latestVersion": "5.6.0"
+    },
+    "note": "Update rule: running version unknown -> not available; the latest is still reported."
+  },
+  {
+    "id": "VX-U10",
+    "input": {
+      "fn": "updateAvailability",
+      "args": {
+        "running": "5.4.0",
+        "latestTag": "5.6.0"
+      }
+    },
+    "expected": {
+      "available": true,
+      "latestVersion": "5.6.0"
+    },
+    "note": "Update rule: the leading 'v' is optional."
+  },
+  {
+    "id": "VX-C01",
+    "input": {
+      "fn": "isReleaseCacheFresh",
+      "args": {
+        "cache": null,
+        "now": "2026-12-22T12:00:00Z"
+      }
+    },
+    "expected": false,
+    "note": "Cache rule: no cache -> stale (check now)."
+  },
+  {
+    "id": "VX-C02",
+    "input": {
+      "fn": "isReleaseCacheFresh",
+      "args": {
+        "cache": {
+          "tag": "v5.6.0",
+          "checkedAt": "2026-12-22T11:00:00Z"
+        },
+        "now": "2026-12-22T12:00:00Z"
+      }
+    },
+    "expected": true,
+    "note": "Cache rule: age 1 h < 24 h -> fresh."
+  },
+  {
+    "id": "VX-C03",
+    "input": {
+      "fn": "isReleaseCacheFresh",
+      "args": {
+        "cache": {
+          "tag": "v5.6.0",
+          "checkedAt": "2026-12-21T12:00:00Z"
+        },
+        "now": "2026-12-22T12:00:00Z"
+      }
+    },
+    "expected": false,
+    "note": "Cache rule: age exactly 24 h is not < 24 h -> stale."
+  },
+  {
+    "id": "VX-C04",
+    "input": {
+      "fn": "isReleaseCacheFresh",
+      "args": {
+        "cache": {
+          "tag": "v5.6.0",
+          "checkedAt": "2026-12-21T12:00:01Z"
+        },
+        "now": "2026-12-22T12:00:00Z"
+      }
+    },
+    "expected": true,
+    "note": "Cache rule: age 23:59:59 < 24 h -> fresh."
+  },
+  {
+    "id": "VX-C05",
+    "input": {
+      "fn": "isReleaseCacheFresh",
+      "args": {
+        "cache": {
+          "tag": "v5.6.0",
+          "checkedAt": "2026-12-22T12:01:00Z"
+        },
+        "now": "2026-12-22T12:00:00Z"
+      }
+    },
+    "expected": false,
+    "note": "Cache rule: a check time in the future (clock moved back) -> stale, so it heals itself."
+  },
+  {
+    "id": "VX-C06",
+    "input": {
+      "fn": "isReleaseCacheFresh",
+      "args": {
+        "cache": {
+          "tag": null,
+          "checkedAt": "yesterday"
+        },
+        "now": "2026-12-22T12:00:00Z"
+      }
+    },
+    "expected": false,
+    "note": "Cache rule: an unparseable check time -> stale."
+  },
+  {
+    "id": "VX-F01",
+    "input": {
+      "fn": "freeSpaceVerdict",
+      "args": {
+        "dbBytes": 2000,
+        "imageBytes": 1000,
+        "freeBytes": 10000
+      }
+    },
+    "expected": {
+      "fits": true,
+      "neededBytes": 3000,
+      "shortfallBytes": 0
+    },
+    "note": "Free space: needed 2000 + 1000 = 3000 <= 10000 -> fits."
+  },
+  {
+    "id": "VX-F02",
+    "input": {
+      "fn": "freeSpaceVerdict",
+      "args": {
+        "dbBytes": 2000,
+        "imageBytes": 1000,
+        "freeBytes": 3000
+      }
+    },
+    "expected": {
+      "fits": true,
+      "neededBytes": 3000,
+      "shortfallBytes": 0
+    },
+    "note": "Free space: needed 3000 equals free 3000 -> fits (boundary)."
+  },
+  {
+    "id": "VX-F03",
+    "input": {
+      "fn": "freeSpaceVerdict",
+      "args": {
+        "dbBytes": 2000,
+        "imageBytes": 1000,
+        "freeBytes": 2999
+      }
+    },
+    "expected": {
+      "fits": false,
+      "neededBytes": 3000,
+      "shortfallBytes": 1
+    },
+    "note": "Free space: needed 3000 > free 2999 -> refuse, shortfall 3000 - 2999 = 1."
+  },
+  {
+    "id": "VX-D01",
+    "input": {
+      "fn": "folderConnection",
+      "args": {
+        "localConfig": {
+          "serverUrl": "http://localhost:5003/"
+        },
+        "sharedConfig": null,
+        "url": "http://localhost:5003",
+        "installedHookVersion": "5.6.0",
+        "serverHookVersion": "5.6.0"
+      }
+    },
+    "expected": {
+      "state": "connected",
+      "serverUrl": "http://localhost:5003/"
+    },
+    "note": "Folder rule: local serverUrl equals the URL with the trailing slash ignored; hooks equal -> connected."
+  },
+  {
+    "id": "VX-D02",
+    "input": {
+      "fn": "folderConnection",
+      "args": {
+        "localConfig": {
+          "serverUrl": "http://localhost:5003"
+        },
+        "sharedConfig": null,
+        "url": "http://localhost:5003",
+        "installedHookVersion": "5.3.1",
+        "serverHookVersion": "5.6.0"
+      }
+    },
+    "expected": {
+      "state": "older-hook",
+      "serverUrl": "http://localhost:5003"
+    },
+    "note": "Folder rule: connected and 5.3.1 < 5.6.0 -> older hook."
+  },
+  {
+    "id": "VX-D03",
+    "input": {
+      "fn": "folderConnection",
+      "args": {
+        "localConfig": null,
+        "sharedConfig": {
+          "serverUrl": "http://localhost:5003"
+        },
+        "url": "http://localhost:5003",
+        "installedHookVersion": null,
+        "serverHookVersion": null
+      }
+    },
+    "expected": {
+      "state": "connected",
+      "serverUrl": "http://localhost:5003"
+    },
+    "note": "Folder rule: no local file -> the shared file's serverUrl; equal -> connected; unknown versions are not older."
+  },
+  {
+    "id": "VX-D04",
+    "input": {
+      "fn": "folderConnection",
+      "args": {
+        "localConfig": {
+          "serverUrl": "https://loghub.team.example"
+        },
+        "sharedConfig": null,
+        "url": "http://localhost:5003",
+        "installedHookVersion": "5.6.0",
+        "serverHookVersion": "5.6.0"
+      }
+    },
+    "expected": {
+      "state": "other-server",
+      "serverUrl": "https://loghub.team.example"
+    },
+    "note": "Folder rule: another URL -> points to another server, with that URL."
+  },
+  {
+    "id": "VX-D05",
+    "input": {
+      "fn": "folderConnection",
+      "args": {
+        "localConfig": {
+          "serverUrl": "http://localhost:5003"
+        },
+        "sharedConfig": {
+          "serverUrl": "https://loghub.team.example"
+        },
+        "url": "http://localhost:5003",
+        "installedHookVersion": null,
+        "serverHookVersion": "5.6.0"
+      }
+    },
+    "expected": {
+      "state": "connected",
+      "serverUrl": "http://localhost:5003"
+    },
+    "note": "Folder rule: the local file wins over the shared one -> connected."
+  },
+  {
+    "id": "VX-D06",
+    "input": {
+      "fn": "folderConnection",
+      "args": {
+        "localConfig": {
+          "apiKey": "k"
+        },
+        "sharedConfig": {
+          "serverUrl": "http://localhost:5003"
+        },
+        "url": "http://localhost:5003",
+        "installedHookVersion": "5.6.0",
+        "serverHookVersion": "5.6.0"
+      }
+    },
+    "expected": {
+      "state": "connected",
+      "serverUrl": "http://localhost:5003"
+    },
+    "note": "Folder rule: a local file without serverUrl does not hide the shared serverUrl -> connected."
+  },
+  {
+    "id": "VX-D07",
+    "input": {
+      "fn": "folderConnection",
+      "args": {
+        "localConfig": null,
+        "sharedConfig": null,
+        "url": "http://localhost:5003",
+        "installedHookVersion": null,
+        "serverHookVersion": "5.6.0"
+      }
+    },
+    "expected": {
+      "state": "not-connected",
+      "serverUrl": null
+    },
+    "note": "Folder rule: no serverUrl anywhere -> not connected."
+  },
+  {
+    "id": "VX-D08",
+    "input": {
+      "fn": "folderConnection",
+      "args": {
+        "localConfig": {
+          "serverUrl": "http://localhost:5003"
+        },
+        "sharedConfig": null,
+        "url": "http://localhost:5003",
+        "installedHookVersion": "5.7.0",
+        "serverHookVersion": "5.6.0"
+      }
+    },
+    "expected": {
+      "state": "connected",
+      "serverUrl": "http://localhost:5003"
+    },
+    "note": "Folder rule: an installed hook newer than the server's is not older -> connected."
+  },
+  {
+    "id": "VX-D09",
+    "input": {
+      "fn": "folderConnection",
+      "args": {
+        "localConfig": {
+          "serverUrl": "http://localhost:5003"
+        },
+        "sharedConfig": null,
+        "url": "http://localhost:5003",
+        "installedHookVersion": "unknown",
+        "serverHookVersion": "5.6.0"
+      }
+    },
+    "expected": {
+      "state": "connected",
+      "serverUrl": "http://localhost:5003"
+    },
+    "note": "Folder rule: a hook version that is not x.y.z cannot be compared -> connected, no upgrade offer."
+  },
+  {
+    "id": "VX-D10",
+    "input": {
+      "fn": "folderConnection",
+      "args": {
+        "localConfig": {
+          "serverUrl": ""
+        },
+        "sharedConfig": {
+          "serverUrl": "https://loghub.team.example"
+        },
+        "url": "http://localhost:5003",
+        "installedHookVersion": null,
+        "serverHookVersion": null
+      }
+    },
+    "expected": {
+      "state": "other-server",
+      "serverUrl": "https://loghub.team.example"
+    },
+    "note": "Folder rule: an empty local serverUrl counts as none -> the shared URL -> other server."
+  },
+  {
+    "id": "VX-S01",
+    "input": {
+      "fn": "viewSessionsTarget",
+      "args": {
+        "selectedRepoId": 12,
+        "folderConnected": false,
+        "folderRepoId": null
+      }
+    },
+    "expected": "/repos/12",
+    "note": "Target rule 1: a selected node's repository wins."
+  },
+  {
+    "id": "VX-S02",
+    "input": {
+      "fn": "viewSessionsTarget",
+      "args": {
+        "selectedRepoId": null,
+        "folderConnected": true,
+        "folderRepoId": 7
+      }
+    },
+    "expected": "/repos/7",
+    "note": "Target rule 2: nothing selected, the folder is connected and the lookup found repo 7."
+  },
+  {
+    "id": "VX-S03",
+    "input": {
+      "fn": "viewSessionsTarget",
+      "args": {
+        "selectedRepoId": null,
+        "folderConnected": true,
+        "folderRepoId": null
+      }
+    },
+    "expected": "/main",
+    "note": "Target rule 3: connected but the lookup found nothing (or answered 404 on an older server) -> /main."
+  },
+  {
+    "id": "VX-S04",
+    "input": {
+      "fn": "viewSessionsTarget",
+      "args": {
+        "selectedRepoId": null,
+        "folderConnected": false,
+        "folderRepoId": 7
+      }
+    },
+    "expected": "/main",
+    "note": "Target rule 2 needs a connected folder; not connected -> /main."
+  },
+  {
+    "id": "VX-S05",
+    "input": {
+      "fn": "viewSessionsTarget",
+      "args": {
+        "selectedRepoId": 12,
+        "folderConnected": true,
+        "folderRepoId": 7
+      }
+    },
+    "expected": "/repos/12",
+    "note": "Target rule 1 before rule 2: the selection beats the folder."
+  },
+  {
+    "id": "VX-S06",
+    "input": {
+      "fn": "viewSessionsTarget",
+      "args": {
+        "selectedRepoId": 0,
+        "folderConnected": false,
+        "folderRepoId": null
+      }
+    },
+    "expected": "/main",
+    "note": "A repo id must be a positive integer; 0 is no selection -> /main."
+  },
+  {
+    "id": "VX-E01",
+    "input": {
+      "fn": "emailPrefill",
+      "args": {
+        "stored": "me@example.com",
+        "accountLabel": "work@example.com",
+        "gitEmail": "git@example.com"
+      }
+    },
+    "expected": "me@example.com",
+    "note": "Prefill rule: the stored email comes first."
+  },
+  {
+    "id": "VX-E02",
+    "input": {
+      "fn": "emailPrefill",
+      "args": {
+        "stored": null,
+        "accountLabel": "work@example.com",
+        "gitEmail": "git@example.com"
+      }
+    },
+    "expected": "work@example.com",
+    "note": "Prefill rule: no stored email -> the Microsoft account label, which is an email."
+  },
+  {
+    "id": "VX-E03",
+    "input": {
+      "fn": "emailPrefill",
+      "args": {
+        "stored": null,
+        "accountLabel": "octocat",
+        "gitEmail": "git@example.com"
+      }
+    },
+    "expected": "git@example.com",
+    "note": "Prefill rule: an account label that is not an email is skipped -> git config user.email."
+  },
+  {
+    "id": "VX-E04",
+    "input": {
+      "fn": "emailPrefill",
+      "args": {
+        "stored": null,
+        "accountLabel": null,
+        "gitEmail": null
+      }
+    },
+    "expected": "",
+    "note": "Prefill rule: nothing known -> empty field."
+  },
+  {
+    "id": "VX-E05",
+    "input": {
+      "fn": "emailPrefill",
+      "args": {
+        "stored": null,
+        "accountLabel": null,
+        "gitEmail": " dev@example.com\n"
+      }
+    },
+    "expected": "dev@example.com",
+    "note": "Prefill rule: candidates are trimmed (git output ends with a newline)."
+  },
+  {
+    "id": "VX-T01",
+    "input": {
+      "fn": "tryUpdatePlan",
+      "args": {
+        "container": null,
+        "composeTexts": [],
+        "projectServices": []
+      }
+    },
+    "expected": {
+      "kind": "no",
+      "reason": "not-docker"
+    },
+    "note": "Try update rule 1: no container publishes the port (dev server, non-Docker) -> no Try update."
+  },
+  {
+    "id": "VX-T02",
+    "input": {
+      "fn": "tryUpdatePlan",
+      "args": {
+        "container": {
+          "image": "ghcr.io/dataart/artisyn-log-hub:1.6.10",
+          "project": null,
+          "workingDir": null,
+          "configFiles": [],
+          "service": null
+        },
+        "composeTexts": [],
+        "projectServices": []
+      }
+    },
+    "expected": {
+      "kind": "no",
+      "reason": "not-compose"
+    },
+    "note": "Try update rule 2: a plain `docker run` container has no Compose labels -> no Try update."
+  },
+  {
+    "id": "VX-T03",
+    "input": {
+      "fn": "tryUpdatePlan",
+      "args": {
+        "container": {
+          "image": "nginx:1.27",
+          "project": "loghub",
+          "workingDir": "/srv/loghub",
+          "configFiles": [
+            "/srv/loghub/docker-compose.yml"
+          ],
+          "service": "app"
+        },
+        "composeTexts": [
+          "services:\n  db:\n    image: postgres:18.7-alpine\n  app:\n    image: ghcr.io/dataart/artisyn-log-hub:1.6.10\n    container_name: artisyn-log-hub\n"
+        ],
+        "projectServices": [
+          "app"
+        ]
+      }
+    },
+    "expected": {
+      "kind": "no",
+      "reason": "not-log-hub-image"
+    },
+    "note": "Try update rule 3: the container on the port does not run the Log Hub image -> no Try update."
+  },
+  {
+    "id": "VX-T04",
+    "input": {
+      "fn": "tryUpdatePlan",
+      "args": {
+        "container": {
+          "image": "ghcr.io/dataart/artisyn-log-hub:1.6.10",
+          "project": "loghub",
+          "workingDir": "/srv/loghub",
+          "configFiles": [
+            "/srv/loghub/docker-compose.yml"
+          ],
+          "service": "app"
+        },
+        "composeTexts": [
+          null
+        ],
+        "projectServices": [
+          "app",
+          "db"
+        ]
+      }
+    },
+    "expected": {
+      "kind": "no",
+      "reason": "compose-unreadable"
+    },
+    "note": "Try update rule 4: a compose file cannot be read -> no Try update."
+  },
+  {
+    "id": "VX-T05",
+    "input": {
+      "fn": "tryUpdatePlan",
+      "args": {
+        "container": {
+          "image": "ghcr.io/dataart/artisyn-log-hub:1.6.10",
+          "project": "loghub",
+          "workingDir": "/srv/loghub",
+          "configFiles": [
+            "/srv/loghub/docker-compose.yml"
+          ],
+          "service": "app"
+        },
+        "composeTexts": [
+          "services:\n  app:\n    image: ${LOGHUB_IMAGE}\n"
+        ],
+        "projectServices": [
+          "app"
+        ]
+      }
+    },
+    "expected": {
+      "kind": "no",
+      "reason": "image-line"
+    },
+    "note": "Try update rule 5: the image comes from a variable, no literal line names it -> no Try update."
+  },
+  {
+    "id": "VX-T06",
+    "input": {
+      "fn": "tryUpdatePlan",
+      "args": {
+        "container": {
+          "image": "ghcr.io/dataart/artisyn-log-hub:1.6.10",
+          "project": "loghub",
+          "workingDir": "/srv/loghub",
+          "configFiles": [
+            "/srv/loghub/docker-compose.yml"
+          ],
+          "service": "app"
+        },
+        "composeTexts": [
+          "services:\n  db:\n    image: postgres:18.7-alpine\n  app:\n    image: ghcr.io/dataart/artisyn-log-hub:1.6.10\n    container_name: artisyn-log-hub\n"
+        ],
+        "projectServices": [
+          "app",
+          "db"
+        ]
+      }
+    },
+    "expected": {
+      "kind": "ok",
+      "project": "loghub",
+      "service": "app",
+      "workingDir": "/srv/loghub",
+      "configFiles": [
+        "/srv/loghub/docker-compose.yml"
+      ],
+      "file": "/srv/loghub/docker-compose.yml",
+      "imageRepo": "ghcr.io/dataart/artisyn-log-hub",
+      "safeUpdate": true
+    },
+    "note": "Try update rule 6: a kit-like compose in another folder, one image line, a db service -> plan with Safe update."
+  },
+  {
+    "id": "VX-T07",
+    "input": {
+      "fn": "tryUpdatePlan",
+      "args": {
+        "container": {
+          "image": "registry.local:5000/mirror/artisyn-log-hub:latest",
+          "project": "loghub",
+          "workingDir": "/srv/loghub",
+          "configFiles": [
+            "/srv/loghub/compose.yml",
+            "/srv/loghub/compose.override.yml"
+          ],
+          "service": "app"
+        },
+        "composeTexts": [
+          "services:\n  app:\n    build: .\n",
+          "services:\n  app:\n    image: \"registry.local:5000/mirror/artisyn-log-hub:latest\"  # pinned by ops\n"
+        ],
+        "projectServices": [
+          "app"
+        ]
+      }
+    },
+    "expected": {
+      "kind": "ok",
+      "project": "loghub",
+      "service": "app",
+      "workingDir": "/srv/loghub",
+      "configFiles": [
+        "/srv/loghub/compose.yml",
+        "/srv/loghub/compose.override.yml"
+      ],
+      "file": "/srv/loghub/compose.override.yml",
+      "imageRepo": "registry.local:5000/mirror/artisyn-log-hub",
+      "safeUpdate": false
+    },
+    "note": "Try update rule 6: a mirror registry with a port, the line in an override file, quoted with a comment; no db service -> plan without Safe update."
+  },
+  {
+    "id": "VX-T08",
+    "input": {
+      "fn": "tryUpdatePlan",
+      "args": {
+        "container": {
+          "image": "ghcr.io/dataart/artisyn-log-hub:1.6.10",
+          "project": "loghub",
+          "workingDir": "/srv/loghub",
+          "configFiles": [
+            "/srv/loghub/docker-compose.yml"
+          ],
+          "service": "app"
+        },
+        "composeTexts": [
+          "services:\n  db:\n    image: postgres:18.7-alpine\n  app:\n    image: ghcr.io/dataart/artisyn-log-hub:1.6.10\n    container_name: artisyn-log-hub\n  app2:\n    image: ghcr.io/dataart/artisyn-log-hub:1.6.10\n"
+        ],
+        "projectServices": [
+          "app",
+          "app2",
+          "db"
+        ]
+      }
+    },
+    "expected": {
+      "kind": "no",
+      "reason": "image-line"
+    },
+    "note": "Try update rule 5: two lines name the image -> ambiguous, no Try update."
+  },
+  {
+    "id": "VX-T09",
+    "input": {
+      "fn": "retagImage",
+      "args": {
+        "text": "services:\n  db:\n    image: postgres:18.7-alpine\n  app:\n    image: ghcr.io/dataart/artisyn-log-hub:1.6.10\n    container_name: artisyn-log-hub\n",
+        "imageRepo": "ghcr.io/dataart/artisyn-log-hub",
+        "tag": "1.6.12"
+      }
+    },
+    "expected": "services:\n  db:\n    image: postgres:18.7-alpine\n  app:\n    image: ghcr.io/dataart/artisyn-log-hub:1.6.12\n    container_name: artisyn-log-hub\n",
+    "note": "Retag rule: only the app image line changes; the db image is untouched."
+  },
+  {
+    "id": "VX-T10",
+    "input": {
+      "fn": "retagImage",
+      "args": {
+        "text": "services:\r\n  app:\r\n    image: 'ghcr.io/dataart/artisyn-log-hub@sha256:abc123' # digest\r\n",
+        "imageRepo": "ghcr.io/dataart/artisyn-log-hub",
+        "tag": "1.6.12"
+      }
+    },
+    "expected": "services:\r\n  app:\r\n    image: 'ghcr.io/dataart/artisyn-log-hub:1.6.12' # digest\r\n",
+    "note": "Retag rule: a digest reference becomes the tag; quotes, comment and CRLF are kept."
+  },
+  {
+    "id": "VX-T11",
+    "input": {
+      "fn": "retagImage",
+      "args": {
+        "text": "services:\n  app:\n    image: ${LOGHUB_IMAGE}\n",
+        "imageRepo": "ghcr.io/dataart/artisyn-log-hub",
+        "tag": "1.6.12"
+      }
+    },
+    "expected": null,
+    "note": "Retag rule: no literal line names the image -> null, nothing is written."
+  },
+  {
+    "id": "VX-L01",
+    "input": {
+      "fn": "windowLiveTree",
+      "args": {
+        "nodes": [
+          {
+            "key": "home",
+            "type": "home",
+            "parentKey": null,
+            "repoId": null
+          },
+          {
+            "key": "t:1",
+            "type": "team",
+            "parentKey": "home",
+            "repoId": null
+          },
+          {
+            "key": "r:1:7",
+            "type": "repo",
+            "parentKey": "t:1",
+            "repoId": 7
+          },
+          {
+            "key": "s:a",
+            "type": "session",
+            "parentKey": "r:1:7",
+            "repoId": 7
+          },
+          {
+            "key": "g:a1",
+            "type": "agent",
+            "parentKey": "s:a",
+            "repoId": 7
+          },
+          {
+            "key": "r:1:8",
+            "type": "repo",
+            "parentKey": "t:1",
+            "repoId": 8
+          },
+          {
+            "key": "s:b",
+            "type": "session",
+            "parentKey": "r:1:8",
+            "repoId": 8
+          },
+          {
+            "key": "t:none",
+            "type": "team",
+            "parentKey": "home",
+            "repoId": null
+          },
+          {
+            "key": "r:0:7",
+            "type": "repo",
+            "parentKey": "t:none",
+            "repoId": 7
+          },
+          {
+            "key": "s:c",
+            "type": "session",
+            "parentKey": "r:0:7",
+            "repoId": 7
+          }
+        ],
+        "repoIds": [
+          7
+        ]
+      }
+    },
+    "expected": {
+      "roots": [
+        "r:1:7"
+      ],
+      "children": {
+        "r:1:7": [
+          "s:a"
+        ],
+        "s:a": [
+          "g:a1"
+        ],
+        "g:a1": []
+      }
+    },
+    "note": "Window tree: only this window's repository and everything below it; home and team levels go. The same repository under a second team is shown once (first wins)."
+  },
+  {
+    "id": "VX-L02",
+    "input": {
+      "fn": "windowLiveTree",
+      "args": {
+        "nodes": [
+          {
+            "key": "home",
+            "type": "home",
+            "parentKey": null,
+            "repoId": null
+          },
+          {
+            "key": "t:1",
+            "type": "team",
+            "parentKey": "home",
+            "repoId": null
+          },
+          {
+            "key": "r:1:7",
+            "type": "repo",
+            "parentKey": "t:1",
+            "repoId": 7
+          },
+          {
+            "key": "s:a",
+            "type": "session",
+            "parentKey": "r:1:7",
+            "repoId": 7
+          },
+          {
+            "key": "g:a1",
+            "type": "agent",
+            "parentKey": "s:a",
+            "repoId": 7
+          },
+          {
+            "key": "r:1:8",
+            "type": "repo",
+            "parentKey": "t:1",
+            "repoId": 8
+          },
+          {
+            "key": "s:b",
+            "type": "session",
+            "parentKey": "r:1:8",
+            "repoId": 8
+          },
+          {
+            "key": "t:none",
+            "type": "team",
+            "parentKey": "home",
+            "repoId": null
+          },
+          {
+            "key": "r:0:7",
+            "type": "repo",
+            "parentKey": "t:none",
+            "repoId": 7
+          },
+          {
+            "key": "s:c",
+            "type": "session",
+            "parentKey": "r:0:7",
+            "repoId": 7
+          }
+        ],
+        "repoIds": [
+          8,
+          7
+        ]
+      }
+    },
+    "expected": {
+      "roots": [
+        "r:1:7",
+        "r:1:8"
+      ],
+      "children": {
+        "r:1:7": [
+          "s:a"
+        ],
+        "s:a": [
+          "g:a1"
+        ],
+        "g:a1": [],
+        "r:1:8": [
+          "s:b"
+        ],
+        "s:b": []
+      }
+    },
+    "note": "Window tree: two connected folders -> both repositories, in the server's order, not the folders' order."
+  },
+  {
+    "id": "VX-L03",
+    "input": {
+      "fn": "windowLiveTree",
+      "args": {
+        "nodes": [
+          {
+            "key": "home",
+            "type": "home",
+            "parentKey": null,
+            "repoId": null
+          },
+          {
+            "key": "t:1",
+            "type": "team",
+            "parentKey": "home",
+            "repoId": null
+          },
+          {
+            "key": "r:1:7",
+            "type": "repo",
+            "parentKey": "t:1",
+            "repoId": 7
+          },
+          {
+            "key": "s:a",
+            "type": "session",
+            "parentKey": "r:1:7",
+            "repoId": 7
+          },
+          {
+            "key": "g:a1",
+            "type": "agent",
+            "parentKey": "s:a",
+            "repoId": 7
+          },
+          {
+            "key": "r:1:8",
+            "type": "repo",
+            "parentKey": "t:1",
+            "repoId": 8
+          },
+          {
+            "key": "s:b",
+            "type": "session",
+            "parentKey": "r:1:8",
+            "repoId": 8
+          },
+          {
+            "key": "t:none",
+            "type": "team",
+            "parentKey": "home",
+            "repoId": null
+          },
+          {
+            "key": "r:0:7",
+            "type": "repo",
+            "parentKey": "t:none",
+            "repoId": 7
+          },
+          {
+            "key": "s:c",
+            "type": "session",
+            "parentKey": "r:0:7",
+            "repoId": 7
+          }
+        ],
+        "repoIds": []
+      }
+    },
+    "expected": {
+      "roots": [],
+      "children": {}
+    },
+    "note": "Window tree: no connected folder in the window -> empty (the view says so and offers the browser)."
+  },
+  {
+    "id": "VX-L04",
+    "input": {
+      "fn": "windowLiveTree",
+      "args": {
+        "nodes": [
+          {
+            "key": "home",
+            "type": "home",
+            "parentKey": null,
+            "repoId": null
+          },
+          {
+            "key": "t:1",
+            "type": "team",
+            "parentKey": "home",
+            "repoId": null
+          },
+          {
+            "key": "r:1:7",
+            "type": "repo",
+            "parentKey": "t:1",
+            "repoId": 7
+          },
+          {
+            "key": "s:a",
+            "type": "session",
+            "parentKey": "r:1:7",
+            "repoId": 7
+          },
+          {
+            "key": "g:a1",
+            "type": "agent",
+            "parentKey": "s:a",
+            "repoId": 7
+          },
+          {
+            "key": "r:1:8",
+            "type": "repo",
+            "parentKey": "t:1",
+            "repoId": 8
+          },
+          {
+            "key": "s:b",
+            "type": "session",
+            "parentKey": "r:1:8",
+            "repoId": 8
+          },
+          {
+            "key": "t:none",
+            "type": "team",
+            "parentKey": "home",
+            "repoId": null
+          },
+          {
+            "key": "r:0:7",
+            "type": "repo",
+            "parentKey": "t:none",
+            "repoId": 7
+          },
+          {
+            "key": "s:c",
+            "type": "session",
+            "parentKey": "r:0:7",
+            "repoId": 7
+          }
+        ],
+        "repoIds": [
+          9
+        ]
+      }
+    },
+    "expected": {
+      "roots": [],
+      "children": {}
+    },
+    "note": "Window tree: the window's repository has nothing live -> empty."
+  },
+  {
+    "id": "VX-W01",
+    "input": {
+      "fn": "activeServer",
+      "args": {
+        "pinned": null,
+        "projectServers": [],
+        "settings": "http://localhost:5003"
+      }
+    },
+    "expected": {
+      "url": "http://localhost:5003",
+      "source": "settings"
+    },
+    "note": "No pick, no project: the setting."
+  },
+  {
+    "id": "VX-W02",
+    "input": {
+      "fn": "activeServer",
+      "args": {
+        "pinned": null,
+        "projectServers": [
+          null,
+          "http://10.0.0.5:5003/"
+        ],
+        "settings": "http://localhost:5003"
+      }
+    },
+    "expected": {
+      "url": "http://10.0.0.5:5003",
+      "source": "project"
+    },
+    "note": "Opening a repository picks the Log Hub its hook uploads to: the first folder that has one, as its origin."
+  },
+  {
+    "id": "VX-W03",
+    "input": {
+      "fn": "activeServer",
+      "args": {
+        "pinned": "https://loghub.example.com",
+        "projectServers": [
+          "http://10.0.0.5:5003"
+        ],
+        "settings": "http://localhost:5003"
+      }
+    },
+    "expected": {
+      "url": "https://loghub.example.com",
+      "source": "pinned"
+    },
+    "note": "A Log Hub switched to by hand in this workspace wins over the project."
+  },
+  {
+    "id": "VX-W04",
+    "input": {
+      "fn": "activeServer",
+      "args": {
+        "pinned": "not a url",
+        "projectServers": [
+          "ftp://x",
+          "http://10.0.0.5:5003/api/v1"
+        ],
+        "settings": "http://localhost:5003"
+      }
+    },
+    "expected": {
+      "url": "http://10.0.0.5:5003",
+      "source": "project"
+    },
+    "note": "Values that are not http(s) URLs are skipped; a path is dropped (origin only)."
+  },
+  {
+    "id": "VX-W05",
+    "input": {
+      "fn": "activeServer",
+      "args": {
+        "pinned": null,
+        "projectServers": [],
+        "settings": "http://10.0.0.5:5003//"
+      }
+    },
+    "expected": {
+      "url": "http://10.0.0.5:5003",
+      "source": "settings"
+    },
+    "note": "The setting without trailing slashes."
+  },
+  {
+    "id": "VX-W06",
+    "input": {
+      "fn": "knownServers",
+      "args": {
+        "local": "http://localhost:5003",
+        "added": [
+          "http://10.0.0.5:5003",
+          "https://loghub.example.com/",
+          "http://10.0.0.5:5003"
+        ],
+        "active": "http://10.0.0.5:5003"
+      }
+    },
+    "expected": [
+      "http://localhost:5003",
+      "http://10.0.0.5:5003",
+      "https://loghub.example.com"
+    ],
+    "note": "Local first, added ones in order, each once."
+  },
+  {
+    "id": "VX-W07",
+    "input": {
+      "fn": "knownServers",
+      "args": {
+        "local": "http://localhost:5003",
+        "added": [],
+        "active": "http://10.0.0.5:5003"
+      }
+    },
+    "expected": [
+      "http://localhost:5003",
+      "http://10.0.0.5:5003"
+    ],
+    "note": "The active Log Hub is listed even when it came from a project and was never added."
+  },
+  {
+    "id": "VX-W08",
+    "input": {
+      "fn": "serverOrigin",
+      "args": {
+        "url": " HTTPS://LogHub.Example.com:443/x?y "
+      }
+    },
+    "expected": "https://loghub.example.com",
+    "note": "Origin: lower-case host, default port and path dropped."
+  },
+  {
+    "id": "VX-V01",
+    "input": {
+      "fn": "serverApiVersion",
+      "args": {
+        "vscodeApi": 3,
+        "capabilities": [
+          "vscode-embed-1"
+        ]
+      }
+    },
+    "expected": 3,
+    "note": "A server that announces vscodeApi is taken at its word, whatever its capability list."
+  },
+  {
+    "id": "VX-V02",
+    "input": {
+      "fn": "serverApiVersion",
+      "args": {
+        "capabilities": [
+          "vscode-embed-1",
+          "vscode-remote-1",
+          "vscode-sessions-1"
+        ]
+      }
+    },
+    "expected": 3,
+    "note": "An older server without vscodeApi: the highest level all of whose capabilities it lists."
+  },
+  {
+    "id": "VX-V03",
+    "input": {
+      "fn": "serverApiVersion",
+      "args": {
+        "capabilities": [
+          "vscode-embed-1",
+          "vscode-sessions-1"
+        ]
+      }
+    },
+    "expected": 1,
+    "note": "Levels are cumulative: a gap (no vscode-remote-1) stops the count at level 1."
+  },
+  {
+    "id": "VX-V04",
+    "input": {
+      "fn": "serverApiVersion",
+      "args": {
+        "capabilities": []
+      }
+    },
+    "expected": 0,
+    "note": "A server from before the extension: level 0, the extension still detects it and offers the browser."
+  },
+  {
+    "id": "VX-V05",
+    "input": {
+      "fn": "serverApiVersion",
+      "args": {
+        "vscodeApi": 7,
+        "capabilities": [
+          "vscode-embed-1"
+        ]
+      }
+    },
+    "expected": 7,
+    "note": "A newer server than the extension knows: its number is kept; the extension uses only the levels it knows."
+  },
+  {
+    "id": "VX-V06",
+    "input": {
+      "fn": "serverApiVersion",
+      "args": {
+        "vscodeApi": "3",
+        "capabilities": [
+          "vscode-embed-1",
+          "vscode-remote-1"
+        ]
+      }
+    },
+    "expected": 2,
+    "note": "A malformed vscodeApi (string, negative, fraction) is ignored: fall back to the capabilities."
+  }
+]

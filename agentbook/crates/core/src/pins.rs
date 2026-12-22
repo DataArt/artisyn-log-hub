@@ -4,19 +4,19 @@
 //! that names it.
 
 /// Node.js release used on the host (devcontainer CLI runtime) and in the standard Equipment.
-pub const NODE_VERSION: &str = "v24.22.3";
+pub const NODE_VERSION: &str = "v24.24.0";
 
 /// sha256 of `node-<NODE_VERSION>-win-x64.zip` (nodejs.org `SHASUMS256.txt`).
 pub const NODE_WIN_X64_SHA256: &str =
-    "e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f";
+    "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc";
 
 /// sha256 of `node-<NODE_VERSION>-linux-x64.tar.xz`.
 pub const NODE_LINUX_X64_SHA256: &str =
-    "4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb";
+    "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17";
 
 /// sha256 of `node-<NODE_VERSION>-linux-arm64.tar.xz`.
 pub const NODE_LINUX_ARM64_SHA256: &str =
-    "6e51a2ada00f0011cc266f65d98922b403d7ad88f809ca2aa615a5fe1ce6e86c";
+    "1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31";
 
 /// The Linux Node archive for the Docker engine's architecture (`x64` or `arm64`), as
 /// (file name, sha256). `None` for an architecture the standard Equipment does not support.
@@ -30,27 +30,27 @@ pub fn node_linux_archive(arch: &str) -> Option<(String, &'static str)> {
 }
 
 /// Size in bytes of `node-<NODE_VERSION>-win-x64.zip` (shown before the download).
-pub const NODE_WIN_X64_SIZE: u64 = 37_762_649;
+pub const NODE_WIN_X64_SIZE: u64 = 37_858_374;
 
 /// Size in bytes of `node-<NODE_VERSION>-linux-x64.tar.xz`.
-pub const NODE_LINUX_X64_SIZE: u64 = 32_064_292;
+pub const NODE_LINUX_X64_SIZE: u64 = 32_331_820;
 
 /// Size in bytes of `node-<NODE_VERSION>-linux-arm64.tar.xz`.
-pub const NODE_LINUX_ARM64_SIZE: u64 = 30_991_864;
+pub const NODE_LINUX_ARM64_SIZE: u64 = 31_173_808;
 
 /// sha256 of `node-<NODE_VERSION>-darwin-arm64.tar.gz`.
 pub const NODE_DARWIN_ARM64_SHA256: &str =
-    "ff6e17d4874b76d272212b908cc020d6e815fba5a6c7eaaa06add725840307fd";
+    "a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14";
 
 /// sha256 of `node-<NODE_VERSION>-darwin-x64.tar.gz`.
 pub const NODE_DARWIN_X64_SHA256: &str =
-    "977614af0504c81045e7fd85596dbca0e5f951b96681516dadafedcca8c447f7";
+    "584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272";
 
 /// Size in bytes of `node-<NODE_VERSION>-darwin-arm64.tar.gz`.
-pub const NODE_DARWIN_ARM64_SIZE: u64 = 53_084_299;
+pub const NODE_DARWIN_ARM64_SIZE: u64 = 53_188_409;
 
 /// Size in bytes of `node-<NODE_VERSION>-darwin-x64.tar.gz`.
-pub const NODE_DARWIN_X64_SIZE: u64 = 54_395_976;
+pub const NODE_DARWIN_X64_SIZE: u64 = 54_598_457;
 
 /// How a host Node archive is packed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
