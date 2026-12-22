@@ -2,14 +2,23 @@
   "name": "artisyn-log-hub",
   "displayName": "Artisyn Log Hub",
   "description": "Run a local Artisyn Log Hub, connect your projects to it and watch live Claude Code telemetry without leaving VS Code.",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "publisher": "tsyplakov-labs",
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#2238a3",
+    "theme": "dark"
+  },
   "license": "MIT",
   "private": true,
   "repository": {
     "type": "git",
     "url": "https://github.com/DataArt/artisyn-log-hub.git",
     "directory": "vscode-extension"
+  },
+  "homepage": "https://dataart.github.io/artisyn-log-hub/",
+  "bugs": {
+    "url": "https://github.com/DataArt/artisyn-log-hub/issues"
   },
   "engines": {
     "vscode": "^1.100.0"

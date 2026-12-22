@@ -104,7 +104,7 @@ table-tested in `algorithms/release-version.md`.
 | `kit` | Secret-free: `npm ci --prefix hook --ignore-scripts` (the hook's locked esbuild and parser packages, for the source-maps zip — the job is no longer built-ins only), then the VS Code extension: `npm ci`, `node scripts/build.mjs --production` and `@vscode/vsce package` in `vscode-extension/` into `$RUNNER_TEMP/vsix/extension.vsix`; then `node scripts/release-kit.js --version <version> --commit <sha> --out … --vsix <that file>`, which names it `artisyn-log-hub-vscode-<extension version>.vsix`; uploaded as artifact `release-kit` (the `.vsix` is in it). |
 | `vt-scan` | VirusTotal on the zip, the `.vsix`, `install.sh`, `install.ps1` (scopes `release-zip`, `release-vsix`, `install-sh`, `install-ps1`). Report-only: no `VIRUS_TOTAL_KEY` → `skipped` rows; a failure or the 40 min timeout never blocks `publish`. |
 | `publish` | Runs when `plan`, `checks` and `kit` succeeded and either the mode is `resume` or `manifest` succeeded. Steps below. |
-| `vscode-extension` | Runs only when `publish` succeeded, never for a pre-release version, and only when the repository variable `VSCODE_MARKETPLACE` is `publish` (shadow by default). Publishes the kit's `.vsix` to the marketplaces — see [VS Code extension publishing](#vs-code-extension-publishing). |
+| `vscode-extension` | Runs only when `publish` succeeded, never for a pre-release version. Publishes the kit's `.vsix` to the marketplaces — see [VS Code extension publishing](#vs-code-extension-publishing). |
 
 `publish` steps:
 
@@ -134,11 +134,6 @@ version again.
 The `vscode-extension` job publishes `vscode-extension/` (Marketplace id `tsyplakov-labs.artisyn-log-hub`)
 to the **VS Code Marketplace** and **Open VSX** (which VSCodium, Cursor and other forks use).
 
-- **Shadow by default.** The job runs only when the repository variable `VSCODE_MARKETPLACE`
-  (Settings → Secrets and variables → Actions → Variables) is `publish`. Unset, a release still
-  builds, scans, attests and attaches the `.vsix`, but nothing reaches the marketplaces — the
-  extension can ship as an unannounced release asset first and be listed later by setting the
-  variable and re-running the job (or the next release).
 - **When.** `needs: [plan, publish]` and `publish` must have succeeded. A marketplace publish
   cannot be taken back, so it never runs before the GitHub Release is public. It is skipped when the
   version contains `-` (a semver pre-release), because the Marketplace takes no pre-release versions.
@@ -156,8 +151,8 @@ to the **VS Code Marketplace** and **Open VSX** (which VSCodium, Cursor and othe
   `artisyn-log-hub-vscode-<extension version>.vsix`. So the
   `.vsix` is a **release asset** (listed in `SHA256SUMS`, attested with the kit, scanned by
   `vt-scan`): an offline install takes it from the release page (Extensions → Install from
-  VSIX…). While the extension is unannounced it has no row in the kit README's "Release files"
-  table and no page in the user docs (`user-docs/vscode-extension.md` is kept out of `nav.json`). The `vscode-extension` job downloads the
+  VSIX…), and a VS Code fork that uses Open VSX takes it while the extension is not published
+  there; the kit README's "Release files" table has a row for it. The `vscode-extension` job downloads the
   `release-kit` artifact and publishes that same file, so the marketplaces and the release carry the
   same bytes.
 - **Publish.** `@vscode/vsce publish --packagePath <vsix> --skip-duplicate` (token `VSCE_PAT`) and
@@ -192,12 +187,14 @@ One-time setup of the publisher accounts (owner, see the rollout checklist below
    (`npx ovsx create-namespace tsyplakov-labs -p <token>`), create an access token and save it as
    `OVSX_PAT`. Optionally claim namespace ownership (an issue in `EclipseFdn/open-vsx.org`) so
    the extension shows as verified.
-3. Set the repository variable `VSCODE_MARKETPLACE` to `publish`, run a release, or re-run the
-   `vscode-extension` job of the last release, and check both listings show the extension version.
-4. Before the first listing the package needs: a PNG `icon` of at least 128×128 in
-   `vscode-extension/package.json` (the Marketplace refuses SVG), a `README.md` with screenshots
-   (absolute `https` image URLs), `repository` / `homepage` / `bugs`, a `LICENSE` and a
-   `CHANGELOG.md`; add the kit README row and the user-docs page back to `nav.json` in the same change.
+3. Run a release, or re-run the `vscode-extension` job of the last release, and check both listings show the extension version.
+4. The listing: the PNG `icon` (`media/icon.png`, 256×256, rendered from `media/icon.svg` — the
+   Marketplace refuses SVG), `galleryBanner`, `repository` / `homepage` / `bugs`, `LICENSE`,
+   `CHANGELOG.md` (one section per extension version) and `README.md`, whose screenshots
+   (`vscode-extension/media/screenshots/`, kept out of the `.vsix`) are absolute
+   `https://raw.githubusercontent.com/<org>/artisyn-log-hub/main/…` URLs, so they show once merged to
+   `main`. Screenshots come from the `@S-VSC-01` run's attachments (synthetic stand data only,
+   never a real install).
 
 ## GHCR tags
 

@@ -1,7 +1,9 @@
 **
 !package.json
 !README.md
+!CHANGELOG.md
 !LICENSE
-!media/**
+!media/icon.png
+!media/log-hub.svg
 !out/extension.js
 !out/webview/**

@@ -332,10 +332,13 @@ None.
     Hub…". Rule rows VX-W01..W08 in `vscode-extension-decisions.json`.
   - The release builds the `.vsix` as a release asset (`artisyn-log-hub-vscode-<extension
     version>.vsix`, in SHA256SUMS, VirusTotal-scanned, attested); the Marketplace job publishes
-    that same file, only when the repository variable `VSCODE_MARKETPLACE` is `publish`.
+    that same file.
   - 2026-12-22, owner: an intermediate release 1.7.0 ships the extension as an unannounced
     ("shadow") release asset — not in the user docs' navigation, not in the kit README, not in the
     marketplaces. The extension has its own semver, starting at 0.0.1.
+  - 2026-12-22, owner: from 0.0.2 every release publishes the extension to the VS Code Marketplace
+    (publisher `tsyplakov-labs`, secret `VSCE_PAT`); the shadow gate (repository variable) is
+    gone. Open VSX is not set up for now (no `OVSX_PAT`, that step is skipped with a warning).
   - 2026-12-22, owner: the extension is updated almost always, the server often is not. The server
     announces a VS Code API version (`vscodeApi` in `/health/version`, one capability per level);
     the extension supports every level down to 0. Contract and checks:
