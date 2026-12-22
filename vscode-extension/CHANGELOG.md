@@ -3,6 +3,12 @@
 The extension has its own version, independent of the Log Hub version. It works with every Log Hub
 release: features a Log Hub does not offer yet show a notice with **Open in browser**.
 
+## 0.0.4
+
+- Renamed to **Log Hub Companion (unofficial)**: an unofficial companion to Artisyn Log Hub, not
+  Log Hub itself. The extension id stays `tsyplakov-labs.artisyn-log-hub`, so installs update as
+  usual.
+
 ## 0.0.3
 
 - The Marketplace page explains how to connect to an existing Log Hub (a local one is optional)
