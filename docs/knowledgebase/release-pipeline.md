@@ -131,7 +131,7 @@ version again.
 
 ## VS Code extension publishing
 
-The `vscode-extension` job publishes `vscode-extension/` (Marketplace id `artisyn.artisyn-log-hub`)
+The `vscode-extension` job publishes `vscode-extension/` (Marketplace id `tsyplakov-labs.artisyn-log-hub`)
 to the **VS Code Marketplace** and **Open VSX** (which VSCodium, Cursor and other forks use).
 
 - **Shadow by default.** The job runs only when the repository variable `VSCODE_MARKETPLACE`
@@ -182,14 +182,14 @@ Secrets (repository → Settings → Secrets and variables → Actions), both op
 One-time setup of the publisher accounts (owner, see the rollout checklist below):
 
 1. **VS Code Marketplace.** Sign in at `marketplace.visualstudio.com/manage` with a Microsoft
-   account and create the publisher with ID **`artisyn`** (the `publisher` field of
+   account and create the publisher with ID **`tsyplakov-labs`** (display name "Tsyplakov Labs"; the `publisher` field of
    `vscode-extension/package.json`; changing either one later breaks the extension's identity).
    In Azure DevOps (`dev.azure.com`, same account) create a personal access token with
    organization "All accessible organizations" and scope Marketplace → Manage. Save it as `VSCE_PAT`.
    Tokens expire (at most one year), so note the date and renew it before then.
 2. **Open VSX.** Sign in at `open-vsx.org` with GitHub, link an Eclipse account and sign the
    Eclipse Foundation Open VSX Publisher Agreement in the profile. Create the namespace once
-   (`npx ovsx create-namespace artisyn -p <token>`), create an access token and save it as
+   (`npx ovsx create-namespace tsyplakov-labs -p <token>`), create an access token and save it as
    `OVSX_PAT`. Optionally claim namespace ownership (an issue in `EclipseFdn/open-vsx.org`) so
    the extension shows as verified.
 3. Set the repository variable `VSCODE_MARKETPLACE` to `publish`, run a release, or re-run the
@@ -348,7 +348,7 @@ Settings, not files — do these once:
 3. Enable immutable releases in the repository settings.
 4. Set Actions → "Require approval for all outside collaborators" (first-time and outside
    contributors).
-5. Create the VS Code Marketplace publisher `artisyn` and the Open VSX namespace `artisyn`, and add
+5. Create the VS Code Marketplace publisher `tsyplakov-labs` (done) and the Open VSX namespace `tsyplakov-labs`, and add
    the secrets `VSCE_PAT` / `OVSX_PAT` (steps in
    [VS Code extension publishing](#vs-code-extension-publishing)). Until then every release logs
    "publish skipped" warnings and publishes no extension.

@@ -39,7 +39,7 @@ const VSCODE_TMP = path.join(ROOT, 'tmp', 'scenarios', 'vscode');
 /** `npm run package` of the extension writes this file (gitignored). */
 export const VSIX_PATH = path.join(EXTENSION_DIR, 'artisyn-log-hub.vsix');
 /** The extension id (`<publisher>.<name>` of `vscode-extension/package.json`). */
-export const EXTENSION_ID = 'artisyn.artisyn-log-hub';
+export const EXTENSION_ID = 'tsyplakov-labs.artisyn-log-hub';
 
 /** The process env without a parent VS Code's variables (its CLI hook would reach that instance). */
 function isolatedEnv(): Record<string, string> {

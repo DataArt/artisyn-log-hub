@@ -13,7 +13,7 @@ generated: { by: "claude-code", at: "2026-12-22T16:30:00+04:00" }
 # VS Code Extension
 
 `vscode-extension/` is a separate package: the **Artisyn Log Hub** extension (Marketplace id
-`artisyn.artisyn-log-hub`). It runs a local Log Hub through the release kit, connects workspace
+`tsyplakov-labs.artisyn-log-hub`). It runs a local Log Hub through the release kit, connects workspace
 folders with the hook installer and frames the web UI in VS Code. It is not part of the root
 `npm run build` or `dist/`; it ships as its own `.vsix` (publishing:
 [release-pipeline.md § VS Code extension publishing](release-pipeline.md#vs-code-extension-publishing)).

@@ -15,7 +15,7 @@ import {
 /** Twin of the server's `PASTE_REDIRECT` (`server/src/vscode-auth/vscode-auth.util.ts`). */
 const PASTE_REDIRECT = 'urn:loghub:paste';
 /** Twins of the server's `EXTENSION_AUTHORITY` / `EDITOR_SCHEMES`. */
-const EXTENSION_AUTHORITY = 'artisyn.artisyn-log-hub';
+const EXTENSION_AUTHORITY = 'tsyplakov-labs.artisyn-log-hub';
 const EDITOR_SCHEMES = [
   'vscode',
   'vscode-insiders',
@@ -48,7 +48,7 @@ function isAllowedRedirect(redirect: string): boolean {
   }
   return (
     EDITOR_SCHEMES.includes(url.protocol.slice(0, -1)) &&
-    url.host === EXTENSION_AUTHORITY
+    url.host.toLowerCase() === EXTENSION_AUTHORITY
   );
 }
 

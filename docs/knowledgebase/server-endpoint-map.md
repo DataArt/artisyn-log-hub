@@ -379,7 +379,7 @@ grep the controller.
   never removed or renamed.
 - `POST /api/v1/vscode/auth/code` — `SessionAuthGuard`, a browser session only (a VS Code token →
   403). Body `{codeChallenge (S256, 43 chars), redirectUri, clientName?}`; `redirectUri` must be
-  `http://127.0.0.1|localhost|[::1]:<port>/…`, `vscode://artisyn.artisyn-log-hub/…` (and the forks'
+  `http://127.0.0.1|localhost|[::1]:<port>/…`, `vscode://tsyplakov-labs.artisyn-log-hub/…` (and the forks'
   schemes) or `urn:loghub:paste` → 400 otherwise. Answers `{code, expiresInSeconds: 300}`. The code
   is stateless: `v1.<payload>.<HMAC-SHA256 with SESSION_SECRET>` (user, challenge, redirect, client
   name, nonce, expiry), so any worker checks it; no DB write.

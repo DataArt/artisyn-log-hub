@@ -22,8 +22,8 @@ export const CODE_TTL_MS = 5 * 60 * 1000;
 /** The redirect for the copy-and-paste fallback: the page shows the code instead of redirecting. */
 export const PASTE_REDIRECT = 'urn:loghub:paste';
 
-/** The extension id the `vscode://` style redirects must name. */
-const EXTENSION_AUTHORITY = 'artisyn.artisyn-log-hub';
+/** The extension id the `vscode://` style redirects must name (lower case; compared case-insensitively, as VS Code does). */
+const EXTENSION_AUTHORITY = 'tsyplakov-labs.artisyn-log-hub';
 
 /** URI schemes of VS Code and its forks that open an extension's URI handler. */
 const EDITOR_SCHEMES = [
@@ -70,7 +70,7 @@ export function challengeMatches(verifier: string, challenge: string): boolean {
 /**
  * Only redirects that end on the user's own machine: a loopback HTTP listener
  * (`http://127.0.0.1:<port>/…`, `localhost`, `[::1]`), the extension's URI handler
- * (`vscode://artisyn.artisyn-log-hub/…` and the forks' schemes) or the paste fallback. A page on
+ * (`vscode://tsyplakov-labs.artisyn-log-hub/…` and the forks' schemes) or the paste fallback. A page on
  * the internet can never receive a code.
  */
 export function isAllowedRedirect(redirect: unknown): redirect is string {
@@ -91,7 +91,10 @@ export function isAllowedRedirect(redirect: unknown): redirect is string {
     );
   }
   const scheme = url.protocol.slice(0, -1);
-  return EDITOR_SCHEMES.includes(scheme) && url.host === EXTENSION_AUTHORITY;
+  return (
+    EDITOR_SCHEMES.includes(scheme) &&
+    url.host.toLowerCase() === EXTENSION_AUTHORITY
+  );
 }
 
 /** A client name safe for a key name: printable, collapsed spaces, at most 60 characters. */
