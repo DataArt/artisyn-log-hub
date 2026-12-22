@@ -127,5 +127,36 @@ test('@TOUR-03 owner: repo tour @mode-a', async ({ stand, api, db, users, page }
     },
   });
 
+  // The bare Live page the VS Code extension frames: no top nav (S-OTEL-02 walks the rest).
+  await walker.screen(page, 'embed.live', {
+    check: async () => {
+      await expect(page.getByTestId('live-tree-pane')).toBeVisible();
+      await expect(page.getByTestId('nav-home')).toHaveCount(0);
+    },
+  });
+
+  // The bare session list of the VS Code Sessions view: the web list's own controls, no top nav.
+  await walker.screen(page, 'embed.sessions', {
+    check: async () => {
+      await expect(page.getByTestId('session-list-view-mode')).toBeVisible();
+      await expect(page.getByTestId('session-item').first()).toBeVisible();
+      await expect(page.getByTestId('nav-home')).toHaveCount(0);
+    },
+  });
+
+  // VS Code remote sign-in (FR-12): the question, under the signed-in owner, no app shell.
+  // S-AUTH-07 step 6 runs the code → token → Bearer flow behind Allow.
+  await walker.screen(page, 'vscode.authorize', {
+    check: async () => {
+      await expect(page.getByTestId('vscode-authorize-email')).toContainText('@');
+      await expect(page.getByTestId('nav-home')).toHaveCount(0);
+      // A link whose redirect leaves the user's machine is refused on the page itself: no Allow,
+      // no Cancel (Cancel would navigate there without asking the server — an open redirect).
+      await page.goto(page.url().replace(/redirect=[^&]*/, `redirect=${encodeURIComponent('https://example.com/login')}`));
+      await expect(page.getByTestId('vscode-authorize-invalid')).toBeVisible();
+      await expect(page.getByTestId('vscode-authorize-allow')).toHaveCount(0);
+    },
+  });
+
   walker.finish();
 });

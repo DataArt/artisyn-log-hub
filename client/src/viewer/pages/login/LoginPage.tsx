@@ -52,6 +52,24 @@ function TemporaryIssueMessage({
   );
 }
 
+/**
+ * Where a login returns: the guarded page the user came from, with its query (e.g. the PKCE
+ * parameters of `/vscode/authorize`), or `/main`.
+ */
+function returnPath(state: unknown): string {
+  if (typeof state !== 'object' || state === null || !('from' in state))
+    return '/main';
+  const from: unknown = state.from;
+  if (typeof from !== 'object' || from === null) return '/main';
+  const pathname =
+    'pathname' in from && typeof from.pathname === 'string'
+      ? from.pathname
+      : '/main';
+  const search =
+    'search' in from && typeof from.search === 'string' ? from.search : '';
+  return pathname + search;
+}
+
 function IdentifyForm() {
   const { setUser } = useAuth();
   const navigate = useNavigate();
@@ -59,8 +77,7 @@ function IdentifyForm() {
   const [email, setEmail] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const from =
-    (location.state as { from?: Location } | null)?.from?.pathname ?? '/main';
+  const from = returnPath(location.state);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -153,8 +170,7 @@ function PasswordLoginForm({
   // submit button stays disabled and the amber banner names the wait.
   const [delaySeconds, setDelaySeconds] = useState(0);
 
-  const from =
-    (location.state as { from?: Location } | null)?.from?.pathname ?? '/main';
+  const from = returnPath(location.state);
 
   useEffect(() => {
     if (delaySeconds <= 0) return;
@@ -165,7 +181,7 @@ function PasswordLoginForm({
     return () => clearTimeout(timer);
   }, [delaySeconds]);
 
-  if (user != null) return <Navigate to="/main" replace />;
+  if (user != null) return <Navigate to={from} replace />;
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -311,11 +327,12 @@ function PasswordLoginForm({
 
 export function LoginPage() {
   const { user } = useAuth();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const oauthError = searchParams.get('oauthError');
   const { data: config, isLoading, isError } = useAuthConfig();
 
-  if (user != null) return <Navigate to="/main" replace />;
+  if (user != null) return <Navigate to={returnPath(location.state)} replace />;
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-background">

@@ -26,6 +26,7 @@ import { useNewSessionPoll } from './useNewSessionPoll';
 import { useSessionListRefreshing } from './useSessionListRefresh';
 import { NotificationDot } from '../../ui/notification-dot';
 import { LazyFallback } from '../../components/LazyFallback';
+import { embedPanesHidden } from '../../lib/embed-mode';
 
 export type { AnalyticsState };
 
@@ -354,16 +355,22 @@ export function RepositoryView() {
       ? mainTab
       : 'sessions';
 
+  // A session framed by the VS Code extension (`panes=0`): no repository header and no tab bar,
+  // the session fills the panel (the extension's own views list repositories and sessions).
+  const panesHidden = embedPanesHidden(searchParams);
+
   return (
     <div className="flex flex-col h-full">
-      <RepositoryHeader
-        repoUrl={repoUrl}
-        sessionCountDisplay={sessionCountDisplay}
-        userCountDisplay={userCountDisplay}
-        repoTagValues={repoTagValuesQuery.data}
-        repoId={repoId}
-        teamId={teamId}
-      />
+      {!panesHidden && (
+        <RepositoryHeader
+          repoUrl={repoUrl}
+          sessionCountDisplay={sessionCountDisplay}
+          userCountDisplay={userCountDisplay}
+          repoTagValues={repoTagValuesQuery.data}
+          repoId={repoId}
+          teamId={teamId}
+        />
+      )}
 
       {showRestrictedNotice && (
         <div
@@ -385,6 +392,7 @@ export function RepositoryView() {
         onValueChange={(v) => setMainTab(v as MainTab)}
         className="flex flex-col flex-1 min-h-0"
         testIdGroup="repo"
+        hideBar={panesHidden}
         leftActions={
           <div className="relative">
             <button

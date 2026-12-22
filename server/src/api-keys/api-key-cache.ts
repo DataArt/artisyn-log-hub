@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto';
 import { resolveLimit } from '../common/secure-config';
+import type { ApiKeyKind } from '../database/schema';
 
 /** What a cache hit needs to authorize a request without re-running argon2. */
 export interface ApiKeyCacheEntry {
   keyId: number;
   userId: number;
+  /** `api_keys.kind`: only a `vscode` key signs a request in as its owner (Bearer). */
+  kind: ApiKeyKind;
   expiresAt: Date | null;
   /** Epoch ms of the last DB check of the key row (full validation or FR-16 re-check). */
   checkedAt: number;

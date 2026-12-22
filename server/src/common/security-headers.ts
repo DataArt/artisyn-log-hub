@@ -1,14 +1,30 @@
 import helmet from 'helmet';
 import type { RequestHandler } from 'express';
 
+/**
+ * Who may frame the app: itself and desktop VS Code webviews (`vscode-webview:` /
+ * `vscode-file:`, the Log Hub VS Code extension). One source for both places that send the
+ * header: helmet below and the early middleware in main.ts.
+ */
+export const FRAME_ANCESTORS: readonly string[] = [
+  "'self'",
+  'vscode-webview:',
+  'vscode-file:',
+];
+
+/** `FRAME_ANCESTORS` as a standalone CSP header value. */
+export const FRAME_ANCESTORS_CSP = `frame-ancestors ${FRAME_ANCESTORS.join(' ')}`;
+
 // WHY these choices:
 // - style-src allows 'unsafe-inline' (scripts do NOT): the built client sets inline
 //   style *attributes*; script-src stays strict since the bundle has no inline scripts.
 // - img-src/font-src allow data:: Vite inlines small images and fonts as data: URIs.
 // - useDefaults: false omits helmet's default upgrade-insecure-requests directive,
 //   which would break plain-HTTP internal deployments (no TLS on the LAN).
-// - frame-ancestors 'none' + X-Frame-Options: DENY (frameguard): both anti-framing
-//   mechanisms so old browsers that ignore CSP still refuse to embed the app.
+// - frame-ancestors FRAME_ANCESTORS + X-Frame-Options: DENY (frameguard): CSP admits only the
+//   app itself and desktop VS Code webviews (the Log Hub extension); browsers that honour CSP
+//   ignore XFO when frame-ancestors is present, while old browsers that ignore CSP still refuse
+//   to embed the app at all. No website can use these schemes, so no web page can frame it.
 // Explicit RequestHandler type: helmet's own return type is not assignable enough for
 // @typescript-eslint/no-unsafe-argument at the consumer.apply() call site.
 export const securityHeaders: RequestHandler = helmet({
@@ -24,7 +40,7 @@ export const securityHeaders: RequestHandler = helmet({
       'object-src': ["'none'"],
       'base-uri': ["'self'"],
       'form-action': ["'self'"],
-      'frame-ancestors': ["'none'"],
+      'frame-ancestors': [...FRAME_ANCESTORS],
     },
   },
   frameguard: { action: 'deny' },

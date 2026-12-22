@@ -25,6 +25,7 @@
 //   artisyn-hooks-installer.tgz -> installer-tgz -> <out>/row-virustotal-installer-tgz.json
 //   hooks.tar.gz                -> hooks-tgz     -> <out>/row-virustotal-hooks-tgz.json
 //   artisyn-log-hub-X.Y.Z.zip   -> release-zip   -> <out>/row-virustotal-release-zip.json
+//   artisyn-log-hub-vscode-X.Y.Z.vsix -> release-vsix  -> <out>/row-virustotal-release-vsix.json
 //   install.sh                  -> install-sh    -> <out>/row-virustotal-install-sh.json
 //   install.ps1                 -> install-ps1   -> <out>/row-virustotal-install-ps1.json
 //   any other name              -> usage error (e.g. log-hub-hook-<v>-sourcemaps.zip: JSON source
@@ -57,11 +58,13 @@ const EXACT_SCOPES = {
   'install.ps1': 'install-ps1',
 };
 const RELEASE_ZIP_RE = /^artisyn-log-hub-\d+\.\d+\.\d+\.zip$/;
+const RELEASE_VSIX_RE = /^artisyn-log-hub-vscode-\d+\.\d+\.\d+\.vsix$/;
 
 /** Row scope of a scanned file from its base name; null when the name is not scannable. */
 function scopeFor(name) {
   if (Object.prototype.hasOwnProperty.call(EXACT_SCOPES, name)) return EXACT_SCOPES[name];
   if (RELEASE_ZIP_RE.test(name)) return 'release-zip';
+  if (RELEASE_VSIX_RE.test(name)) return 'release-vsix';
   return null;
 }
 

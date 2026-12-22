@@ -15,7 +15,8 @@
 //                     SHA256SUMS, and the commands to verify checksums and attestations
 //
 // VirusTotal cell per file (scope from scopeFor of scripts/ci/virustotal-scan.js):
-//   artisyn-log-hub-X.Y.Z.zip -> release-zip, install.sh -> install-sh, install.ps1 -> install-ps1
+//   artisyn-log-hub-X.Y.Z.zip -> release-zip, artisyn-log-hub-vscode-X.Y.Z.vsix -> release-vsix,
+//   install.sh -> install-sh, install.ps1 -> install-ps1
 //   row status pass            -> `<note> [permalink](<link>)`
 //   any other row status       -> `<status>: <note>`
 //   file without a scope       -> `not scanned` (README.md, docker-compose.yml, env.example and

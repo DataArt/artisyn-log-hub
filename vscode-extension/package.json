@@ -1,0 +1,361 @@
+{
+  "name": "artisyn-log-hub",
+  "displayName": "Artisyn Log Hub",
+  "description": "Run a local Artisyn Log Hub, connect your projects to it and watch live Claude Code telemetry without leaving VS Code.",
+  "version": "0.0.1",
+  "publisher": "artisyn",
+  "license": "MIT",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/DataArt/artisyn-log-hub.git",
+    "directory": "vscode-extension"
+  },
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "claude code",
+    "telemetry",
+    "log hub"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "logHub",
+          "title": "Log Hub",
+          "icon": "media/log-hub.svg"
+        }
+      ]
+    },
+    "views": {
+      "logHub": [
+        {
+          "id": "logHub.live",
+          "name": "Live"
+        },
+        {
+          "id": "logHub.sessions",
+          "name": "Sessions",
+          "type": "webview"
+        },
+        {
+          "id": "logHub.server",
+          "name": "Servers"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Log Hub",
+      "properties": {
+        "logHub.url": {
+          "type": "string",
+          "default": "http://localhost:5003",
+          "description": "URL of the local Log Hub. Used to detect an existing instance; a fresh install always uses http://localhost:5003."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "logHub.setEmail",
+        "title": "Set email",
+        "category": "Log Hub"
+      },
+      {
+        "command": "logHub.status",
+        "title": "Status",
+        "category": "Log Hub"
+      },
+      {
+        "command": "logHub.install",
+        "title": "Install local Log Hub",
+        "category": "Log Hub"
+      },
+      {
+        "command": "logHub.update",
+        "title": "Update local Log Hub",
+        "category": "Log Hub",
+        "icon": "$(arrow-circle-up)"
+      },
+      {
+        "command": "logHub.tryUpdate",
+        "title": "Try update local Log Hub (not installed by the extension)",
+        "category": "Log Hub"
+      },
+      {
+        "command": "logHub.stop",
+        "title": "Stop local Log Hub",
+        "category": "Log Hub"
+      },
+      {
+        "command": "logHub.openPanel",
+        "title": "Open Log Hub panel",
+        "category": "Log Hub",
+        "icon": "$(window)"
+      },
+      {
+        "command": "logHub.openInBrowser",
+        "title": "Open Log Hub in browser",
+        "category": "Log Hub",
+        "icon": "$(globe)"
+      },
+      {
+        "command": "logHub.panel.openInBrowser",
+        "title": "Open this page in browser",
+        "category": "Log Hub",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "logHub.connectProject",
+        "title": "Connect project",
+        "category": "Log Hub"
+      },
+      {
+        "command": "logHub.upgradeHook",
+        "title": "Upgrade hook",
+        "category": "Log Hub"
+      },
+      {
+        "command": "logHub.viewClaudeSessions",
+        "title": "View Claude Sessions",
+        "category": "Log Hub",
+        "icon": "$(list-unordered)"
+      },
+      {
+        "command": "logHub.live.refresh",
+        "title": "Refresh Live",
+        "category": "Log Hub",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "logHub.live.togglePause",
+        "title": "Pause / resume Live",
+        "category": "Log Hub",
+        "icon": "$(debug-pause)"
+      },
+      {
+        "command": "logHub.live.openNode",
+        "title": "Open live node in the panel",
+        "category": "Log Hub"
+      },
+      {
+        "category": "Log Hub",
+        "command": "logHub.sessions.refresh",
+        "title": "Refresh sessions",
+        "icon": "$(refresh)"
+      },
+      {
+        "category": "Log Hub",
+        "command": "logHub.server.refresh",
+        "title": "Check again",
+        "icon": "$(refresh)"
+      },
+      {
+        "category": "Log Hub",
+        "command": "logHub.server.reconnect",
+        "title": "Reconnect"
+      },
+      {
+        "category": "Log Hub",
+        "command": "logHub.connectExisting",
+        "title": "Connect to another Log Hub…"
+      },
+      {
+        "command": "logHub.signIn",
+        "title": "Sign in to this Log Hub…",
+        "category": "Log Hub",
+        "icon": "$(sign-in)"
+      },
+      {
+        "command": "logHub.signOut",
+        "title": "Sign out of this Log Hub",
+        "category": "Log Hub",
+        "icon": "$(sign-out)"
+      },
+      {
+        "command": "logHub.switchServer",
+        "title": "Switch Log Hub…",
+        "category": "Log Hub",
+        "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "logHub.removeServer",
+        "title": "Remove from list",
+        "category": "Log Hub"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "logHub.panel.openInBrowser",
+          "when": "activeWebviewPanelId == 'logHub.panel'",
+          "group": "navigation"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "logHub.openInBrowser",
+          "when": "view == logHub.live",
+          "group": "navigation@0"
+        },
+        {
+          "command": "logHub.live.refresh",
+          "when": "view == logHub.live",
+          "group": "navigation@2"
+        },
+        {
+          "command": "logHub.live.togglePause",
+          "when": "view == logHub.live",
+          "group": "navigation@3"
+        },
+        {
+          "command": "logHub.openPanel",
+          "when": "view == logHub.server && logHub.hasEmail",
+          "group": "navigation@0"
+        },
+        {
+          "command": "logHub.openInBrowser",
+          "when": "view == logHub.server && logHub.hasEmail",
+          "group": "navigation@1"
+        },
+        {
+          "command": "logHub.server.refresh",
+          "when": "view == logHub.server && logHub.hasEmail",
+          "group": "navigation@2"
+        },
+        {
+          "command": "logHub.status",
+          "when": "view == logHub.server",
+          "group": "more@0"
+        },
+        {
+          "command": "logHub.setEmail",
+          "when": "view == logHub.server",
+          "group": "more@1"
+        },
+        {
+          "command": "logHub.connectExisting",
+          "when": "view == logHub.server",
+          "group": "more@2"
+        },
+        {
+          "command": "logHub.sessions.refresh",
+          "when": "view == logHub.sessions",
+          "group": "navigation@3"
+        },
+        {
+          "command": "logHub.viewClaudeSessions",
+          "when": "view == logHub.sessions",
+          "group": "more@0"
+        },
+        {
+          "command": "logHub.switchServer",
+          "when": "view == logHub.server && logHub.hasEmail",
+          "group": "more@3"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "logHub.panel.openInBrowser",
+          "when": "activeWebviewPanelId == 'logHub.panel'"
+        },
+        {
+          "command": "logHub.live.openNode",
+          "when": "false"
+        },
+        {
+          "command": "logHub.server.reconnect",
+          "when": "false"
+        },
+        {
+          "command": "logHub.removeServer",
+          "when": "false"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "logHub.openInBrowser",
+          "when": "view == logHub.server && viewItem =~ /\\bcanBrowser\\b/",
+          "group": "inline@1"
+        },
+        {
+          "command": "logHub.openPanel",
+          "when": "view == logHub.server && viewItem =~ /\\bcanPanel\\b/",
+          "group": "1_open@0"
+        },
+        {
+          "command": "logHub.openInBrowser",
+          "when": "view == logHub.server && viewItem =~ /\\bcanBrowser\\b/",
+          "group": "1_open@1"
+        },
+        {
+          "command": "logHub.update",
+          "when": "view == logHub.server && viewItem =~ /\\bcanUpdate\\b/",
+          "group": "2_manage@0"
+        },
+        {
+          "command": "logHub.tryUpdate",
+          "when": "view == logHub.server && viewItem =~ /\\bcanTryUpdate\\b/",
+          "group": "2_manage@0"
+        },
+        {
+          "command": "logHub.stop",
+          "when": "view == logHub.server && viewItem =~ /\\bcanStop\\b/",
+          "group": "2_manage@1"
+        },
+        {
+          "command": "logHub.status",
+          "when": "view == logHub.server && viewItem =~ /^logHub\\.server/",
+          "group": "3_info@0"
+        },
+        {
+          "command": "logHub.server.reconnect",
+          "when": "view == logHub.server && viewItem =~ /\\bcanReconnect\\b/",
+          "group": "1_project@0"
+        },
+        {
+          "command": "logHub.signOut",
+          "when": "view == logHub.server && viewItem =~ /\\bcanSignOut\\b/",
+          "group": "2_signin@1"
+        },
+        {
+          "command": "logHub.switchServer",
+          "when": "view == logHub.server && viewItem =~ /^logHub\\.otherServer/",
+          "group": "0_switch@0"
+        },
+        {
+          "command": "logHub.removeServer",
+          "when": "view == logHub.server && viewItem =~ /\\bcanRemove\\b/",
+          "group": "9_remove@0"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "logHub.server",
+        "contents": "Log Hub records your Claude Code sessions and shows their cost, context and live telemetry.\nStart with the email you use for Log Hub.\n[Set your email](command:logHub.setEmail)",
+        "when": "!logHub.hasEmail"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test \"src/__tests__/*.algo.test.ts\"",
+    "package": "node scripts/build.mjs --production && npx --yes @vscode/vsce package --no-dependencies --out artisyn-log-hub.vsix"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@types/vscode": "1.100.0",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  }
+}

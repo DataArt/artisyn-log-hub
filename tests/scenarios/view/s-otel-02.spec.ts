@@ -714,4 +714,44 @@ test('@S-OTEL-02 Live view: header entry, user-wide tree, node view, live update
     await advancePoll(page, livePolls, OTEL_SESSION_POLL_MS);
     await expect(banner).toHaveCount(0, { timeout: 5_000 });
   });
+
+  await test.step('vscode-extension. #/embed/live?embed=vscode is the bare Live page: tree and KPIs with no top nav; with as=<email> and no cookie it signs in by the hint header and shows «Nothing is live right now» for a user with nothing live; an unknown email shows the could-not-sign-in message', async () => {
+    await keepLive();
+    const origin = new URL(page.url()).origin;
+    // The owner, signed in by cookie: the tree and the home KPIs, no top nav, no Dialog.
+    const ownerCtx = await browser.newContext({ baseURL: origin });
+    const embed = await ownerCtx.newPage();
+    await owner.user.signIn(embed);
+    await embed.goto('/#/embed/live?embed=vscode');
+    await expect(embed.getByTestId('embed-live')).toBeVisible({ timeout: 20_000 });
+    await expect(treeNode(embed, 'home')).toBeVisible({ timeout: 20_000 });
+    await expect(treeNode(embed, `session:${root.personal}@noteam`)).toBeVisible();
+    await expect(embed.getByTestId('live-view')).toBeVisible();
+    await expect(embed.getByTestId('nav-live')).toHaveCount(0);
+    await expect(embed.getByTestId('nav-home')).toHaveCount(0);
+    await expect(embed.getByTestId('live-modal')).toHaveCount(0);
+    await expect(embed.getByTestId('live-close')).toHaveCount(0);
+    await ownerCtx.close();
+
+    // No cookie at all: the identity comes only from `as=` (X-LogHub-Identify-As on every fetch).
+    const idle = await users.user('user', { label: 'otel02-idle' });
+    const hintCtx = await browser.newContext({ baseURL: origin });
+    const hinted = await hintCtx.newPage();
+    const me = hinted.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/auth/me');
+    await hinted.goto(`/#/embed/live?embed=vscode&as=${encodeURIComponent(idle.email)}`);
+    expect((await me).request().headers()['x-loghub-identify-as']).toBe(idle.email);
+    await expect(hinted.getByTestId('embed-live')).toBeVisible({ timeout: 20_000 });
+    await expect(hinted.getByTestId('live-empty')).toContainText('Nothing is live right now', { timeout: 20_000 });
+    await expect(hinted.getByTestId('nav-live')).toHaveCount(0);
+    // The hint authenticates each request without writing a session.
+    expect((await hintCtx.cookies()).filter((c) => c.name.endsWith('.sid'))).toHaveLength(0);
+
+    const unknown = `nobody-${run}@example.com`;
+    await hinted.goto(`/#/embed/live?embed=vscode&as=${encodeURIComponent(unknown)}`);
+    await hinted.reload();
+    await expect(hinted.getByTestId('embed-signin-failed')).toContainText(`Log Hub could not sign you in as ${unknown}`, { timeout: 20_000 });
+    await expect(hinted.getByText('Edit email')).toHaveCount(0);
+    await expect(hinted.locator('input[type="email"]')).toHaveCount(0);
+    await hintCtx.close();
+  });
 });

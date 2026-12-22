@@ -157,6 +157,9 @@ export const emailConfirmationTokens = pgTable(
   ],
 );
 
+/** `api_keys.kind` (migration 0115). */
+export type ApiKeyKind = 'hook' | 'vscode';
+
 export const apiKeys = pgTable(
   'api_keys',
   {
@@ -177,6 +180,11 @@ export const apiKeys = pgTable(
     partBHash: text('part_b_hash'),
     /** Migration 0101, format 2 only: salt of `partBHash`. */
     partBSalt: text('part_b_salt'),
+    /**
+     * Migration 0115: `hook` = an upload key; `vscode` = a VS Code sign-in token (PKCE), the only
+     * kind accepted as `Authorization: Bearer`.
+     */
+    kind: text('kind').$type<ApiKeyKind>().notNull().default('hook'),
   },
   (table) => [
     unique().on(table.userId, table.name),

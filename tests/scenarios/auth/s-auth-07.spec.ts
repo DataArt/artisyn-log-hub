@@ -19,11 +19,14 @@
 //   - server/test/admin-auth.e2e-spec.ts, «returns the config without secrets» (2)
 //   Closes F.1 #2 (identify/azure = 404) and #10 (comparison with the real secret values).
 import { request as pwRequest, type APIRequestContext } from '@playwright/test';
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import { test, expect } from '../fixtures';
 import { DEFAULT_ADMIN_CONTACT_EMAIL, DEFAULT_DATABASE_URL, SCENARIO_EMAIL_DOMAIN, type AuthMode } from '../modes';
 
 type Call = { method: 'GET' | 'POST'; path: string };
+
+/** Mode 1 identity hint header (server/src/auth/identify-hint.middleware.ts, a registered twin). */
+const IDENTIFY_AS_HEADER = 'X-LogHub-Identify-As';
 
 const MODE_ROUTES: Record<string, Call> = {
   identify: { method: 'POST', path: '/api/v1/auth/identify' },
@@ -223,6 +226,64 @@ test('@S-AUTH-07 mode matrix: what exists in this mode and what answers 404 @mod
       expect(body.local).toBe(true);
       expect(['127.0.0.1', '::1']).toContain(body.peer);
     });
+
+    await test.step('2d. mode none: X-LogHub-Identify-As signs a cookie-less request in as that user, for that request only', async () => {
+      // The VS Code extension's frames (2026-12-19 vscode-extension): the cookie never sticks in a
+      // webview, so every request names its user. B gets B's own /auth/me and B's repository list
+      // (a normal SessionAuthGuard route) and the folder lookup, and no session cookie is written.
+      const repoUrl = `https://github.com/scenario/identify-hint-${randomBytes(4).toString('hex')}`;
+      const { rows } = await db.query<{ id: number }>(
+        'INSERT INTO repositories (repo_url, user_id) VALUES ($1, $2) RETURNING id',
+        [repoUrl, member.id],
+      );
+      const repoId = rows[0].id;
+      const ctx = await pwRequest.newContext({ baseURL: stand.url });
+      try {
+        const headers = { [IDENTIFY_AS_HEADER]: member.email };
+        const me = await ctx.get('/api/v1/auth/me', { headers });
+        expect(me.status()).toBe(200);
+        expect(((await me.json()) as { email: string }).email).toBe(member.email);
+        expect(me.headers()['set-cookie'], 'the hint writes no session').toBeUndefined();
+
+        const repos = await ctx.get('/api/v1/repositories', { headers });
+        expect(repos.status()).toBe(200);
+        expect((await repos.json()) as Array<{ id: number }>).toEqual([expect.objectContaining({ id: repoId, repoUrl })]);
+
+        const lookup = await ctx.get('/api/v1/repositories/lookup', {
+          headers,
+          params: { repo: `git@github.com:${repoUrl.slice('https://github.com/'.length)}.git` },
+        });
+        expect(lookup.status()).toBe(200);
+        expect(await lookup.json()).toEqual({ repoId });
+
+        // The next request without the header is not signed in by the previous one.
+        expect((await ctx.get('/api/v1/repositories')).status()).toBe(401);
+      } finally {
+        await ctx.dispose();
+      }
+    });
+
+    await test.step('2e. mode none: a hint naming no user → 401, with no auto-identify fallback', async () => {
+      const ctx = await pwRequest.newContext({ baseURL: stand.url });
+      try {
+        const headers = { [IDENTIFY_AS_HEADER]: `nobody-${randomBytes(4).toString('hex')}@${SCENARIO_EMAIL_DOMAIN}` };
+        expect((await ctx.get('/api/v1/auth/me', { headers })).status()).toBe(401);
+        expect((await ctx.get('/api/v1/repositories', { headers })).status()).toBe(401);
+      } finally {
+        await ctx.dispose();
+      }
+    });
+  } else {
+    await test.step('2d. other modes: X-LogHub-Identify-As is ignored', async () => {
+      const ctx = await pwRequest.newContext({ baseURL: stand.url });
+      try {
+        const headers = { [IDENTIFY_AS_HEADER]: member.email };
+        expect((await ctx.get('/api/v1/auth/me', { headers })).status()).toBe(401);
+        expect((await ctx.get('/api/v1/repositories', { headers })).status()).toBe(401);
+      } finally {
+        await ctx.dispose();
+      }
+    });
   }
 
   await test.step('3–4. ADMIN: GET /admin/auth → the mode and only non-secret fields', async () => {
@@ -289,5 +350,62 @@ test('@S-AUTH-07 mode matrix: what exists in this mode and what answers 404 @mod
       await anonymous.dispose();
     }
     expect((await member.api.get('/api/v1/ping')).status()).toBe(204);
+  });
+
+  await test.step('6. VS Code sign-in (2026-12-19 vscode-extension FR-12), every mode: a signed-in browser gets a one-time code for a PKCE challenge, the verifier turns it into a vscode token, Bearer signs requests in, a hook key never does, revoking ends it', async () => {
+    const verifier = randomBytes(32).toString('base64url');
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+    const redirectUri = 'http://127.0.0.1:43219/callback';
+    const anonymous = await pwRequest.newContext({ baseURL: stand.url });
+    try {
+      // Only redirects on the user's own machine; only a signed-in browser.
+      expect(
+        (await member.api.post('/api/v1/vscode/auth/code', { data: { codeChallenge: challenge, redirectUri: 'https://example.com/cb' } })).status(),
+      ).toBe(400);
+      expect(
+        (await anonymous.post('/api/v1/vscode/auth/code', { data: { codeChallenge: challenge, redirectUri } })).status(),
+      ).toBe(401);
+      const codeRes = await member.api.post('/api/v1/vscode/auth/code', {
+        data: { codeChallenge: challenge, redirectUri, clientName: 'S-AUTH-07' },
+      });
+      expect(codeRes.status()).toBe(201);
+      const { code } = (await codeRes.json()) as { code: string };
+
+      const exchange = (codeVerifier: string) =>
+        anonymous.post('/api/v1/vscode/auth/token', { data: { code, codeVerifier, redirectUri } });
+      expect((await exchange(randomBytes(32).toString('base64url'))).status(), 'a wrong verifier').toBe(400);
+      const tokenRes = await exchange(verifier);
+      expect(tokenRes.status()).toBe(201);
+      const token = (await tokenRes.json()) as { token: string; keyId: number; keyName: string; email: string };
+      expect(token.email).toBe(member.email);
+      expect(token.keyName).toMatch(/^VS Code · S-AUTH-07 · /);
+      expect((await exchange(verifier)).status(), 'the code works once').toBe(400);
+
+      const { rows } = await db.query<{ kind: string; user_id: number }>('SELECT kind, user_id FROM api_keys WHERE id = $1', [token.keyId]);
+      expect(rows[0]).toEqual({ kind: 'vscode', user_id: member.id });
+
+      const bearer = { Authorization: `Bearer ${token.token}` };
+      const me = await anonymous.get('/api/v1/auth/me', { headers: bearer });
+      expect(me.status()).toBe(200);
+      expect(((await me.json()) as { email: string }).email).toBe(member.email);
+      expect(me.headers()['set-cookie'], 'a Bearer request opens no session').toBeUndefined();
+      expect(
+        (await anonymous.post('/api/v1/vscode/auth/code', { headers: bearer, data: { codeChallenge: challenge, redirectUri } })).status(),
+        'a token cannot mint more tokens',
+      ).toBe(403);
+
+      // A hook key lives in plain files inside repositories: it never signs anyone in.
+      const hookRes = await member.api.post('/api/v1/api-keys', { data: { name: `s-auth-07-hook-${randomBytes(3).toString('hex')}` } });
+      const hook = (await hookRes.json()) as { id: number; key: string; kind: string };
+      expect(hook.kind).toBe('hook');
+      expect((await anonymous.get('/api/v1/auth/me', { headers: { Authorization: `Bearer ${hook.key}` } })).status()).toBe(401);
+      expect((await member.api.delete(`/api/v1/api-keys/${hook.id}`)).status()).toBe(204);
+
+      // Sign-out: the extension revokes its own token with it.
+      expect((await anonymous.delete(`/api/v1/api-keys/${token.keyId}`, { headers: bearer })).status()).toBe(204);
+      expect((await anonymous.get('/api/v1/auth/me', { headers: bearer })).status(), 'a revoked token').toBe(401);
+    } finally {
+      await anonymous.dispose();
+    }
   });
 });

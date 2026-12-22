@@ -4,19 +4,24 @@
 #
 # Triggers: push to `release`, and manual "Run workflow" (workflow_dispatch, no inputs) — the
 # `plan` job refuses any ref other than refs/heads/release. Not a required check.
-# Jobs: plan -> checks (checks.yml) -> build (amd64 + arm64) -> manifest -> kit -> vt-scan -> publish.
+# Jobs: plan -> checks (checks.yml) -> build (amd64 + arm64) -> manifest -> kit -> vt-scan -> publish
+#       -> vscode-extension.
 #   plan      scripts/ci/release-version.js: mode full (new version), resume (a strict tag already
 #             points at HEAD and its release is missing or still a draft) or fail.
 #   build     per-arch image pushed by digest only; manifest joins both as IMAGE:sha-<commit>
 #             (the staging image). Skipped in resume mode — the staging image already exists.
 #   kit       scripts/release-kit.js, secret-free (also builds the hook source-maps zip, after
-#             npm ci --prefix hook); vt-scan scans the kit with VIRUS_TOTAL_KEY
+#             npm ci --prefix hook, and carries the VS Code extension .vsix packaged with vsce
+#             just before); vt-scan scans the kit with VIRUS_TOTAL_KEY
 #             (report-only: no key -> `skipped` rows, a failure or timeout never blocks publish).
 #   publish   attests the image and the kit, creates the tag (REST API), the draft release, the
 #             X.Y.Z / X.Y / latest image tags and finally publishes the release.
+#   vscode-extension  publishes the kit's .vsix (also a release asset) to the VS Code Marketplace
+#             and Open VSX (only after publish, never a pre-release).
 #
 # Image: IMAGE below, hardcoded lowercase (never derived from github.repository). Pushed with
-# GITHUB_TOKEN. Secret: VIRUS_TOTAL_KEY (vt-scan only, optional).
+# GITHUB_TOKEN. Secrets: VIRUS_TOTAL_KEY (vt-scan only, optional), VSCE_PAT / OVSX_PAT
+# (vscode-extension only, optional: a missing one skips that marketplace with a warning).
 # Runs are serialised (concurrency group `release`, never cancelled): a second push waits.
 # Rules: docs/tasks/todo/2026-10-20-github-release-pipeline/impl-plan.md (Design Decisions 3-8).
 name: release
@@ -220,6 +225,23 @@ jobs:
       - name: Install the hook's dependencies
         run: npm ci --prefix hook --ignore-scripts
 
+      # The VS Code extension as a release asset (offline install: Extensions -> Install from VSIX),
+      # and the very file the vscode-extension job publishes to the marketplaces. Its version is the
+      # extension's own (vscode-extension/package.json), independent of the Log Hub version.
+      # Locked dev dependencies only (esbuild, typescript, types); no install scripts.
+      - name: Package the VS Code extension
+        timeout-minutes: 5
+        working-directory: vscode-extension
+        env:
+          VSCE_VERSION: 4.1.1
+        run: |
+          set -eu
+          npm ci --ignore-scripts
+          node scripts/build.mjs --production
+          mkdir -p "$RUNNER_TEMP/vsix"
+          npx --yes "@vscode/vsce@$VSCE_VERSION" package --no-dependencies \
+            --out "$RUNNER_TEMP/vsix/extension.vsix"
+
       # Writes the loose kit files, both zips and SHA256SUMS. The output goes to a file and is
       # printed afterwards: a child the kit leaves behind (the esbuild service of the hook build -
       # release-kit.js now stops it) then cannot hold the step's stdout/stderr open, which kept the
@@ -233,6 +255,7 @@ jobs:
         run: |
           rc=0
           node scripts/release-kit.js --version "$VERSION" --commit "$SHA" --out "$RUNNER_TEMP/kit" \
+            --vsix "$RUNNER_TEMP/vsix/extension.vsix" \
             > "$RUNNER_TEMP/release-kit.log" 2>&1 < /dev/null || rc=$?
           cat "$RUNNER_TEMP/release-kit.log"
           exit "$rc"
@@ -279,7 +302,7 @@ jobs:
           fi
           echo "run=false" >> "$GITHUB_OUTPUT"
           reason="VIRUS_TOTAL_KEY not set"
-          for scope in release-zip install-sh install-ps1; do
+          for scope in release-zip release-vsix install-sh install-ps1; do
             node scripts/ci/scan-rows.js skipped --tool virustotal --scope "$scope" \
               --link "$RUN_URL" --out "$RUNNER_TEMP/rows" --note "$reason"
           done
@@ -305,7 +328,7 @@ jobs:
           set -eu
           mkdir -p "$RUNNER_TEMP/raw"
           node scripts/ci/virustotal-scan.js --out "$RUNNER_TEMP/rows" --raw "$RUNNER_TEMP/raw" \
-            "$RUNNER_TEMP/kit/artisyn-log-hub-$VERSION.zip" \
+            "$RUNNER_TEMP/kit/artisyn-log-hub-$VERSION.zip" "$RUNNER_TEMP"/kit/artisyn-log-hub-vscode-*.vsix \
             "$RUNNER_TEMP/kit/install.sh" "$RUNNER_TEMP/kit/install.ps1"
 
       - name: Summary
@@ -316,7 +339,7 @@ jobs:
             echo ""
             echo "$SUMMARY_HEADER"
             echo "|---|---|---|---|---|---|---|---|"
-            for scope in release-zip install-sh install-ps1; do
+            for scope in release-zip release-vsix install-sh install-ps1; do
               row="$RUNNER_TEMP/rows/row-virustotal-$scope.json"
               if [ -f "$row" ]; then
                 jq -r "$SUMMARY_ROW_JQ" "$row"
@@ -464,6 +487,7 @@ jobs:
           subject-path: |
             ${{ runner.temp }}/kit/artisyn-log-hub-${{ needs.plan.outputs.version }}.zip
             ${{ runner.temp }}/kit/log-hub-hook-*-sourcemaps.zip
+            ${{ runner.temp }}/kit/artisyn-log-hub-vscode-*.vsix
             ${{ runner.temp }}/kit/README.md
             ${{ runner.temp }}/kit/docker-compose.yml
             ${{ runner.temp }}/kit/env.example
@@ -493,3 +517,100 @@ jobs:
 
       - name: Publish the release
         run: gh release edit "$TAG" --draft=false --latest
+
+  # The VS Code extension (vscode-extension/) on the VS Code Marketplace (vsce, VSCE_PAT) and Open
+  # VSX (ovsx, OVSX_PAT). Only after publish succeeded, because a marketplace publish cannot be
+  # taken back, and never for a pre-release version (the Marketplace takes no semver pre-release).
+  # Shadow by default: it publishes only when the repository variable VSCODE_MARKETPLACE is
+  # `publish`, so a release can ship the .vsix as an asset without the extension appearing in the
+  # marketplaces. The extension has its own version (vscode-extension/package.json): a release that
+  # did not bump it re-publishes the same version, which --skip-duplicate turns into a no-op.
+  # It publishes the kit's .vsix (built by the kit job, attested and
+  # attached to the release), so the marketplaces and the release carry the same bytes. A missing
+  # secret skips that target with a warning; the release itself is already public and never fails
+  # because of this job's gates.
+  # --skip-duplicate makes a re-run (resume mode) of an already published version a no-op.
+  vscode-extension:
+    needs: [plan, publish]
+    if: >-
+      always()
+      && needs.publish.result == 'success'
+      && needs.plan.outputs.version != ''
+      && !contains(needs.plan.outputs.version, '-')
+      && vars.VSCODE_MARKETPLACE == 'publish'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      VSCE_VERSION: 4.1.1
+      OVSX_VERSION: 1.5.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          check-latest: true
+          package-manager-cache: false
+
+      # The extension's own version (the kit names the .vsix by it): only a strict X.Y.Z is published.
+      - name: Check the version and the tokens
+        id: gate
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          set -eu
+          VERSION=$(node -p "require('./vscode-extension/package.json').version")
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "VSIX=$GITHUB_WORKSPACE/release-kit/artisyn-log-hub-vscode-$VERSION.vsix" >> "$GITHUB_ENV"
+          if ! printf '%s' "$VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+            echo "::error::not a strict X.Y.Z release version: $VERSION"
+            exit 1
+          fi
+          for target in vsce ovsx; do
+            if [ "$target" = vsce ]; then token="$VSCE_PAT"; name=VSCE_PAT; market="VS Code Marketplace"
+            else token="$OVSX_PAT"; name=OVSX_PAT; market="Open VSX"; fi
+            if [ -n "$token" ]; then
+              echo "$target=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "$target=false" >> "$GITHUB_OUTPUT"
+              echo "::warning::$market publish skipped: $name not set"
+              echo "$market publish skipped: $name not set" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+
+      - name: Download release-kit
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-kit
+          path: ${{ github.workspace }}/release-kit
+
+      - name: Check the .vsix
+        run: |
+          set -eu
+          test -f "$VSIX" || { echo "::error::the kit has no $(basename "$VSIX")"; exit 1; }
+          echo "publishing $(basename "$VSIX") from the release kit" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish to the VS Code Marketplace
+        if: steps.gate.outputs.vsce == 'true'
+        working-directory: vscode-extension
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          set -eu
+          npx --yes "@vscode/vsce@$VSCE_VERSION" publish --packagePath "$VSIX" --skip-duplicate
+          echo "VS Code Marketplace: published $VERSION" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish to Open VSX
+        if: steps.gate.outputs.ovsx == 'true'
+        working-directory: vscode-extension
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          set -eu
+          npx --yes "ovsx@$OVSX_VERSION" publish --packagePath "$VSIX" --skip-duplicate
+          echo "Open VSX: published $VERSION" >> "$GITHUB_STEP_SUMMARY"

@@ -27,6 +27,7 @@ const PUBLIC_COLUMNS = {
   createdAt: schema.apiKeys.createdAt,
   expiresAt: schema.apiKeys.expiresAt,
   formatVersion: schema.apiKeys.formatVersion,
+  kind: schema.apiKeys.kind,
 };
 
 function toPublic(row: {
@@ -36,6 +37,7 @@ function toPublic(row: {
   createdAt: Date;
   expiresAt: Date | null;
   formatVersion: number;
+  kind: schema.ApiKeyKind;
 }) {
   return {
     id: row.id,
@@ -44,6 +46,7 @@ function toPublic(row: {
     created_at: row.createdAt,
     expires_at: row.expiresAt ?? null,
     formatVersion: row.formatVersion === 2 ? (2 as const) : (1 as const),
+    kind: row.kind,
   };
 }
 
@@ -65,7 +68,12 @@ export class ApiKeysService {
     return rows.map(toPublic);
   }
 
-  async create(userId: number, name: string, expiresAt?: string) {
+  async create(
+    userId: number,
+    name: string,
+    expiresAt?: string,
+    kind: schema.ApiKeyKind = 'hook',
+  ) {
     const existing = await this.db
       .select({ id: schema.apiKeys.id })
       .from(schema.apiKeys)
@@ -78,6 +86,8 @@ export class ApiKeysService {
 
     const issued = await issueApiKey();
 
+    // Two creates with one name can both pass the check above: the unique (user_id, name)
+    // index then refuses the second, answered as the same conflict, not a 500.
     const rows = await this.db
       .insert(schema.apiKeys)
       .values({
@@ -89,8 +99,15 @@ export class ApiKeysService {
         partBHash: issued.partBHash,
         partBSalt: issued.partBSalt,
         expiresAt: expiresAt ? new Date(expiresAt) : null,
+        kind,
       })
-      .returning(PUBLIC_COLUMNS);
+      .returning(PUBLIC_COLUMNS)
+      .catch((err: unknown) => {
+        if (isUniqueViolation(err)) {
+          throw new ConflictException('API key name already exists');
+        }
+        throw err;
+      });
 
     return { ...toPublic(rows[0]), key: issued.key };
   }
@@ -214,6 +231,26 @@ export class ApiKeysService {
    * - Anything else: the unchanged format-1 check (argon2 of the whole key) against format-1 rows.
    */
   async validateApiKey(rawKey: string): Promise<number> {
+    return (await this.validateKey(rawKey)).userId;
+  }
+
+  /**
+   * A VS Code sign-in token (`Authorization: Bearer`, FR-12 of 2026-12-19-vscode-extension): the
+   * same validation as any key, and then only a `vscode` key passes — a hook key, which lives in
+   * plain files inside repositories, never signs anyone in to the web UI. Returns the owner's id
+   * and the key's id (the extension revokes its own token by it on sign-out).
+   */
+  async validateVscodeToken(
+    rawKey: string,
+  ): Promise<{ userId: number; keyId: number }> {
+    const key = await this.validateKey(rawKey);
+    if (key.kind !== 'vscode') throw new UnauthorizedException();
+    return { userId: key.userId, keyId: key.keyId };
+  }
+
+  private async validateKey(
+    rawKey: string,
+  ): Promise<{ userId: number; keyId: number; kind: schema.ApiKeyKind }> {
     if (!rawKey || rawKey.length < 6) {
       throw new UnauthorizedException();
     }
@@ -226,7 +263,7 @@ export class ApiKeysService {
       if (isExpired(cached.expiresAt)) {
         throw new UnauthorizedException();
       }
-      return cached.userId;
+      return cached;
     }
 
     const parsed = parseApiKey(rawKey);
@@ -238,6 +275,7 @@ export class ApiKeysService {
         expiresAt: schema.apiKeys.expiresAt,
         partBHash: schema.apiKeys.partBHash,
         partBSalt: schema.apiKeys.partBSalt,
+        kind: schema.apiKeys.kind,
         disabledAt: schema.users.disabledAt,
       })
       .from(schema.apiKeys)
@@ -269,13 +307,15 @@ export class ApiKeysService {
         throw new UnauthorizedException();
       }
 
-      apiKeyCache.set(rawKey, {
+      const entry = {
         keyId: candidate.id,
         userId: candidate.userId,
+        kind: candidate.kind,
         expiresAt: candidate.expiresAt ?? null,
         checkedAt: Date.now(),
-      });
-      return candidate.userId;
+      };
+      apiKeyCache.set(rawKey, entry);
+      return entry;
     }
 
     throw new UnauthorizedException();
@@ -285,10 +325,11 @@ export class ApiKeysService {
   private async recheckCachedKey(
     rawKey: string,
     cached: ApiKeyCacheEntry,
-  ): Promise<number> {
+  ): Promise<ApiKeyCacheEntry> {
     const [row] = await this.db
       .select({
         userId: schema.apiKeys.userId,
+        kind: schema.apiKeys.kind,
         expiresAt: schema.apiKeys.expiresAt,
         disabledAt: schema.users.disabledAt,
       })
@@ -306,12 +347,21 @@ export class ApiKeysService {
       throw new UnauthorizedException();
     }
 
-    apiKeyCache.set(rawKey, {
+    const entry = {
       keyId: cached.keyId,
       userId: row.userId,
+      kind: row.kind,
       expiresAt: row.expiresAt ?? null,
       checkedAt: Date.now(),
-    });
-    return row.userId;
+    };
+    apiKeyCache.set(rawKey, entry);
+    return entry;
   }
+}
+
+/** True for a Postgres unique violation, also when Drizzle wraps it (`cause`). */
+function isUniqueViolation(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false;
+  if ('code' in err && err.code === '23505') return true;
+  return 'cause' in err && isUniqueViolation(err.cause);
 }

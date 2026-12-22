@@ -1,11 +1,11 @@
 ---
 type: "Architecture Guide"
 title: "Client Component Hierarchy"
-description: "React SPA routing, layout, provider hierarchy, major page components, the All views map route and Ctrl+K door, per-user browser storage keys, cross-component window events, location.state tab seeding and data-fetching patterns."
+description: "React SPA routing, layout, provider hierarchy, major page components, the All views map route and Ctrl+K door, per-user browser storage keys, cross-component window events, location.state tab seeding, data-fetching patterns, and embed mode (embed=vscode&as=<email>, the X-LogHub-Identify-As fetch wrapper, frame messages) with the bare #/embed/live page the VS Code extension frames."
 tags:
   - client
   - routing
-generated: { by: "claude-code", at: "2026-11-25T15:45:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-22T12:00:00+04:00" }
 ---
 
 # Client Component Hierarchy
@@ -27,7 +27,73 @@ QueryClientProvider (react-query)
               AdminGuard — wraps admin-only routes; redirects non-admins to /main
 ```
 
-`Bootstrap` resolves auth state before rendering routes. `AuthGuard` redirects to `/login` (with saved `from` location). `AdminGuard` redirects non-admins to `/main`.
+`Bootstrap` resolves auth state before rendering routes. `AuthGuard` redirects to `/login` (with saved `from` location) — except in embed mode, where it shows `EmbedSignInFailed` instead (see [Embed mode and `/embed/live`](#embed-mode-and-embedlive)). `AdminGuard` redirects non-admins to `/main`.
+
+Before any of this, the first statement of `main.tsx` is `installEmbedMode()` (`viewer/lib/embed-mode.ts`), which reads the embed hash parameters once and, with an identity hint, wraps `window.fetch`.
+
+### Embed mode and `/embed/live`
+
+The Log Hub VS Code extension frames the SPA in a webview with `embed=vscode&as=<email>` in the hash
+query (`#/embed/live?embed=vscode&as=a@b.c`, or `#/<any route>?embed=vscode&as=…` in its panel).
+Contract and extension side: [vscode-extension.md](vscode-extension.md#frames-live-and-the-embed-contract).
+
+- **Boot.** `installEmbedMode()` reads both parameters once (`parseEmbedParams`) and keeps them for
+  the life of the page: in-app navigation drops them from the URL, embed mode stays
+  (`isEmbedMode()`, `embedParams()`). Without `embed=vscode` nothing changes.
+- **Identity.** With `as=<email>`, every same-origin `fetch` carries `X-LogHub-Identify-As: <email>`
+  (the server's Mode 1 hint, [authorization § identity hint](authorization-and-authentificaiton.md#mode-1-identity-hint-x-loghub-identify-as)),
+  because the session cookie never sticks in the frame.
+- **Token (FR-12).** With `auth=bearer` instead of `as` (VS Code signed in to a Log Hub on
+  another machine) the frame posts `auth-request` to its parent and every same-origin `fetch`
+  waits (at most `BEARER_WAIT_MS`, 15 s) for the parent's `{source: 'loghub-host', type: 'auth',
+  token}`, accepted only from `window.parent`, then carries `Authorization: Bearer <token>`.
+  The token is never in the URL.
+- **`panes=0`** in a route's query (embed mode only, `embedPanesHidden`): `AppShell` drops the
+  top nav and the left nav, `RepositoryView` the repository header and its tab bar (`PageTabs`
+  `hideBar`), and `RepositorySessionsPanel` the session list column — the extension lists sessions
+  in its own Sessions view and frames one session, which fills the panel from its own header down.
+  The page is a dead end (`useEmbedPanesLock` in `AppShell`): the first `panes=0` URL of a frame
+  locks its pathname; a navigation to another pathname, or one that drops `panes=0`, is replaced
+  by the last allowed URL. In-page changes (session tabs, another `?session=`) stay free; anything
+  else is opened in the browser from the panel's title bar.
+- **Sign-in failure.** A 401 from `/auth/me` in embed mode does not navigate to `/login`:
+  `AuthGuard` renders `EmbedSignInFailed` (`viewer/components/EmbedSignInFailed.tsx`, "Log Hub could
+  not sign you in as … — check the email in Servers"). `MainNav` hides "Edit email" and
+  logout in embed mode and shows only the email.
+- **`#/vscode/authorize`** (`ROUTE.vscodeAuthorize`, `'auth'`, outside every layout, Auth chunk):
+  `VscodeAuthorizePage` asks the signed-in user to allow VS Code (`client`, `challenge`,
+  `redirect`, `state` from the query), gets a code (`issueVscodeCode`) and sends the browser to
+  the extension's redirect, or shows the code for `urn:loghub:paste`. A login on the way keeps the
+  query: `LoginPage` returns to `from.pathname + from.search`. The page checks `redirect` with the
+  client twin of the server's allow-list and refuses to run inside a frame: a foreign redirect or a
+  frame shows `vscode-authorize-invalid` with neither Allow nor Cancel (Cancel navigates without
+  asking the server, so it would be an open redirect). The paste screen warns never to send the code.
+- **`#/embed/live`** (`ROUTE.embedLive`, `ROUTE_ACCESS` `'auth'`, screen-registry row) renders inside
+  `EmbedLayout`: the same consent and disclosure gates as `AppLayout`, but no `AppShell` — no top
+  nav, no left nav. `EmbedLivePage` (`viewer/live/EmbedLivePage.tsx`) renders `LiveWorkspace` —
+  the Live modal's tree, KPIs, details and polling, shared with `LiveModal` — without the Dialog.
+  It fills the frame and stacks the tree above the details below `LIVE_EMBED_STACK_WIDTH_PX`.
+  Its empty state is the workspace's own "Nothing is live right now". With `tree=0`
+  (`EMBED_LIVE_TREE_PARAM`; `#/embed/live?live=<key>&tree=0`) `LiveWorkspace` gets `hideTree`: no
+  tree pane and no tree splitter, only the node's view and details at full width. The extension
+  uses that for a node clicked in its native Live tree, in its editor panel.
+- **`#/embed/sessions`** (`ROUTE.embedSessions`, `'auth'`, screen-registry row `embed.sessions`)
+  renders `EmbedSessionsPage` (`viewer/pages/repository/EmbedSessionsPage.tsx`, lazy through
+  `repository-tabs-lazy-group.ts`) inside `EmbedLayout`: the web `SessionListPanel` of one repository
+  (`?repo=<id>&name=<label>`, repeated per repository; a select picks one when there are several)
+  with its own view modes, tag filters and prefs. A click posts `{type: 'open', path:
+  '/repos/<id>?session=<sid>&panes=0'}` (`embedSessionPath`); picking a repository posts
+  `{type: 'selection', repoId}`. The VS Code extension's Sessions view frames it.
+- **Frame → parent messages** (`postEmbedMessage`, a no-op outside embed mode or a frame):
+  `window.parent.postMessage({source: 'loghub', type, …}, '*')`, paths and ids only. On
+  `/embed/live` a link click (`useOpenLiveTarget` in `viewer/live/live-links.ts`) posts
+  `{type: 'open', path}` (with `panes=0` added, so the target opens alone) instead of navigating; a change of the selected node posts
+  `{type: 'selection', repoId}` (`null` for home, a team or a node without a repository). Every
+  other route — the extension's panel — keeps normal in-app navigation. On every route `main.tsx`
+  posts `{type: 'ready'}` once after the first render, so the extension can tell a booted page
+  from a blank frame.
+- Scenario: `@S-OTEL-02` (`#/embed/live?embed=vscode` renders without the top nav and shows the
+  empty state).
 
 ### The data-collection consent gate
 
@@ -61,6 +127,8 @@ Routing uses `react-router-dom`'s `createHashRouter`. Path helpers are in `viewe
 | `#/repos/:repoId/hook-state` | `HookStatePage` |
 | `#/api-keys` | `ApiKeysPage` |
 | `#/admin` | `AdminPage` (admin only — `AdminGuard` redirects non-admins to `/main`) |
+| `#/embed/live` | `EmbedLivePage` — the bare Live page the VS Code extension frames; under `AuthGuard` but in `EmbedLayout` (no `AppShell`), see [Embed mode and `/embed/live`](#embed-mode-and-embedlive) |
+| `#/embed/sessions` | `EmbedSessionsPage` — the bare session list the VS Code extension's Sessions view frames; under `AuthGuard` in `EmbedLayout` |
 
 > Any unmatched route redirects to `/main`. `RepositoryView` reads `repoId` and optional `teamId` via `useParams()`, not props.
 
@@ -99,7 +167,7 @@ into two barrels:
 
 | Chunk | Contents | Barrel |
 |---|---|---|
-| Repository tabs | `RepositoryAnalytics`, `RepoToolsTab`, `RepoOkfTab`, `RepoOtelTab` (`RepositoryTeamWideTabs`; `RepoToolsTab` is also the session Tools/MCP tab), `SpendTab` (repository and team Spend tab; no own chunk), and `LiveModal` (the OTEL Live view, lazy in `LiveNavItem` — it shares the OTEL chart code and Recharts, so no own chunk) | `pages/repository/repository-tabs-lazy-group.ts` |
+| Repository tabs | `RepositoryAnalytics`, `RepoToolsTab`, `RepoOkfTab`, `RepoOtelTab` (`RepositoryTeamWideTabs`; `RepoToolsTab` is also the session Tools/MCP tab), `SpendTab` (repository and team Spend tab; no own chunk), `LiveModal` (the OTEL Live view, lazy in `LiveNavItem` — it shares the OTEL chart code and Recharts, so no own chunk) and `EmbedLivePage` (the `#/embed/live` route, lazy in `main.tsx`; same reason) | `pages/repository/repository-tabs-lazy-group.ts` |
 | Reports | `ReportsPanel` — kept apart because it carries the PDF and zip export libraries (~1.4 MB), which the light tabs above must not download | own `import()` in `RepositoryTeamWideTabs` |
 | Session tabs | `SessionChartsTab`, `SessionChangeSurfaceTab`, `SessionHarnessUsageTab`, `SessionOkfTab`, `SessionSysctxAnatomyTab`, `SessionOtelTab`, `SessionBashTab` (`SessionTabContent`, through `session-lazy-tabs.ts`) | `pages/repository/session-tabs-lazy-group.ts` |
 

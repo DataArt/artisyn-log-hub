@@ -62,9 +62,13 @@ order:
 per file (two spaces, the `sha256sum -c` text format), sorted by `name` in plain code-unit order
 (uppercase before lowercase). An empty list gives `''`.
 
-**`kitAssetNames({version, hookVersion})`** is the list of files `SHA256SUMS` covers, in kit
+**`kitAssetNames({version, hookVersion, vsixVersion})`** is the list of files `SHA256SUMS` covers, in kit
 order: the five loose kit files (`name` column above), `artisyn-log-hub-<version>.zip`, then
-`sourceMapsZipName(hookVersion)` = `log-hub-hook-<hookVersion>-sourcemaps.zip`. The hook version
+`sourceMapsZipName(hookVersion)` = `log-hub-hook-<hookVersion>-sourcemaps.zip`, then, with
+`vsixVersion` set (the release job passes `--vsix <file>`; `release-kit.js` reads the version from
+`vscode-extension/package.json`), `vsixFileName(vsixVersion)` =
+`artisyn-log-hub-vscode-<extension version>.vsix`, the VS Code extension packaged by the `kit` job
+and only copied by `release-kit.js`. The extension has its own semver, like the hook. The hook version
 (`hook/.claude/telemetry_tool/version.json`) is its own number, not the release version.
 `SHA256SUMS` itself and `CHANGES.md` (written later by the `publish` job) are not listed.
 
@@ -87,7 +91,8 @@ blank and malformed lines are skipped.
 - `artisyn-hooks-installer.tgz` -> `installer-tgz`
 - `hooks.tar.gz` -> `hooks-tgz`
 - `artisyn-log-hub-X.Y.Z.zip` with three integer fields (`^artisyn-log-hub-\d+\.\d+\.\d+\.zip$`)
-  -> `release-zip`
+  -> `release-zip`; `artisyn-log-hub-vscode-X.Y.Z.vsix` -> `release-vsix` (RA-38; the old
+  `artisyn-log-hub-X.Y.Z.vsix` has no scope, RA-39)
 - `install.sh` -> `install-sh`
 - `install.ps1` -> `install-ps1`
 - anything else -> `null` (the CLI turns it into a usage error). This includes
@@ -157,8 +162,8 @@ joined with `\n`:
   an unknown placeholder: RA-02; `LOCAL-BUNDLE.md` not shipped: RA-03; a missing template: RA-04.
 - `sha256sums`: format and code-unit sort: RA-05; empty list: RA-06; the source-maps zip's own
   line: RA-31.
-- `kitAssetNames`: the covered files, both zips named by their own versions: RA-29;
-  `sourceMapsZipName`: RA-30.
+- `kitAssetNames`: the covered files, both zips named by their own versions: RA-29; with the
+  `.vsix`: RA-36; `sourceMapsZipName`: RA-30; `vsixFileName`: RA-37.
 - `repoRelativeMapSources`: real sources, a stub and a package source: RA-34; a source outside
   the repository: RA-35.
 - `parseSums`: CRLF, blank, malformed lines, binary marker and uppercase hex: RA-07; empty text:
@@ -188,7 +193,7 @@ In `args`, an object of the exact shape `{"$commits": <n>}` stands for `n` commi
 `{sha: "c<i>", subject: "s<i>"}` for `i` = 1 … n (newest first). Digests and checksums in the
 `renderNotes` rows are shortened: the function prints them as given.
 
-Rows (35): [`docs/algorithm-examples/release-assets.json`](../../algorithm-examples/release-assets.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (39): [`docs/algorithm-examples/release-assets.json`](../../algorithm-examples/release-assets.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 
