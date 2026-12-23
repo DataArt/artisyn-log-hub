@@ -14,6 +14,7 @@ import {
   numeric,
   pgEnum,
   pgTable,
+  pgView,
   primaryKey,
   serial,
   smallint,
@@ -552,7 +553,12 @@ export const logs = pgTable(
       .notNull()
       .references(() => sessions.id),
     logType: varchar('log_type', { length: 50 }).notNull(),
-    body: jsonb('body').notNull(),
+    // NULL = the body is stored in `log_blocks` (migration 0118); read it through the view
+    // `log_body_blocks`, which covers both places.
+    legacyBody: jsonb('body'),
+    // Number of `log_blocks` rows; NULL = the body has not moved to blocks yet. 0 with a
+    // non-NULL `body` = an old body that is not a JSON array and stays in `body`.
+    bodyBlockCount: integer('body_block_count'),
     userId: integer('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -573,6 +579,8 @@ export const logs = pgTable(
     // equality or order); NULL on legacy rows until the gzip builder assigns one. The same
     // trigger clears `bodySha256` on a body UPDATE that changes neither `bodySha256` nor
     // `bodyReceivedAt`, so a writer that does not know the hash never leaves a stale one.
+    // An UPDATE that sets `body` to NULL changes neither (migration 0118): the writer of the
+    // blocks takes a new `bodyRev` from the sequence itself.
     bodyRev: bigint('body_rev', { mode: 'bigint' }),
     // sha256 hex of the raw uploaded body (UTF-8) + the INGEST_VERSION that processed it:
     // together they let an identical re-upload be skipped. NULL = unknown.
@@ -581,7 +589,8 @@ export const logs = pgTable(
     // upload_queue.received_at of the upload that wrote the body (now() for zip import); an
     // older upload never overwrites a newer one. NULL = legacy, always overwritable.
     bodyReceivedAt: timestamp('body_received_at', { withTimezone: true }),
-    // gzip (level 6) of body::text; valid only when bodyGzRev = bodyRev. Storage EXTERNAL.
+    // Legacy gzip (level 6) of body::text; valid only when bodyGzRev = bodyRev. Storage
+    // EXTERNAL. Blocks keep their own compressed parts (`log_blocks.gz`).
     bodyGz: bytea('body_gz'),
     bodyGzRev: bigint('body_gz_rev', { mode: 'bigint' }),
     // artisyn rows: sha256 of the extracted edit-result records. claude / claude-subagent
@@ -592,14 +601,55 @@ export const logs = pgTable(
   (table) => [
     unique().on(table.sessionId, table.logType),
     index('idx_logs_log_type').on(table.logType),
-    // Migration 0096: rows whose gzip copy is missing or stale (the gzip builder's queue).
-    index('idx_logs_body_gz_pending')
-      .on(table.id)
-      .where(
-        sql`${table.logType} IN ('artisyn', 'claude', 'claude-subagent') AND ${table.body} IS NOT NULL AND (${table.bodyRev} IS NULL OR ${table.bodyGzRev} IS DISTINCT FROM ${table.bodyRev})`,
-      ),
+    // Migration 0118: bodies not yet moved to `log_blocks`, newest first (the move job's queue).
+    index('idx_logs_body_blocks_pending')
+      .on(table.bodyRev.desc().nullsLast(), table.id)
+      .where(sql`${table.bodyBlockCount} IS NULL`),
   ],
 );
+
+// Migration 0118: one block (about 4 MB of whole lines) of a log body. Only the body-blocks
+// module reads or writes these rows; everything else reads the view `logBodyBlocks`.
+export const logBlocks = pgTable(
+  'log_blocks',
+  {
+    logId: integer('log_id')
+      .notNull()
+      .references(() => logs.id, { onDelete: 'cascade' }),
+    // From 0 without gaps.
+    blockNo: integer('block_no').notNull(),
+    // 0-based index in the whole body of the block's first line.
+    firstLine: integer('first_line').notNull(),
+    lineCount: integer('line_count').notNull(),
+    // UTF-8 size of the block's canonical JSON array.
+    bytes: integer('bytes').notNull(),
+    // sha256 hex of the block's canonical JSON array.
+    checksum: varchar('checksum', { length: 64 }).notNull(),
+    body: jsonb('body').notNull(),
+    // Raw deflate part of the block, its CRC-32 and the UTF-8 size of its text: all three are
+    // set together, NULL = not compressed yet. Storage EXTERNAL.
+    gz: bytea('gz'),
+    gzCrc32: bigint('gz_crc32', { mode: 'number' }),
+    gzTextBytes: integer('gz_text_bytes'),
+  },
+  (table) => [
+    primaryKey({ columns: [table.logId, table.blockNo] }),
+    // Blocks without their compressed part (the gzip builder's queue).
+    index('idx_log_blocks_gz_pending')
+      .on(table.logId, table.blockNo)
+      .where(sql`${table.gz} IS NULL`),
+  ],
+);
+
+// Migration 0118: every body as blocks, whether it moved to `log_blocks` or is still a JSON
+// array in `logs.body` (then a single block 0).
+export const logBodyBlocks = pgView('log_body_blocks', {
+  logId: integer('log_id').notNull(),
+  blockNo: integer('block_no').notNull(),
+  firstLine: integer('first_line').notNull(),
+  lineCount: integer('line_count').notNull(),
+  body: jsonb('body').notNull(),
+}).existing();
 
 // Raw OTEL chunks: one inbound OTLP HTTP request = one receiver file = one row here. The
 // normalized per-session result derived from these lives in `logs` with logType 'claude-otel'.
@@ -2628,8 +2678,8 @@ export const uploadQueue = pgTable(
     // Migration 0083: processing attempts so far. A transient database error (deadlock,
     // serialization failure, …) sends the row back to `pending` until UPLOAD_QUEUE_MAX_ATTEMPTS.
     attempts: integer('attempts').notNull().default(0),
-    // Migration 0083: `server` (Log Hub could not process a good file) or `file` (the body is
-    // broken), set with `failed`; NULL on rows written before it (see upload-error.ts).
+    // Migration 0083: `server` (Log Hub could not process a good file), `refused` (a good file this
+    // server cannot process now; kept for a retry by an admin) or `file` (the body is broken), set with `failed`; NULL on rows written before it (see upload-error.ts).
     errorKind: varchar('error_kind', { length: 16 }),
     // Migration 0096: sha256 hex the hook declared for the whole body (`contentSha256` query
     // param, single upload or chunk 0); a mismatch fails the row with content-hash-mismatch.

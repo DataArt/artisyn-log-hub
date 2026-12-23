@@ -55,6 +55,7 @@ import {
 } from './logs/gzip-sniff.middleware';
 import { ApiKeyPrecheckMiddleware } from './api-keys/api-key-precheck.middleware';
 import { LogsModule } from './logs/logs.module';
+import { BodyBlocksModule } from './logs/body-blocks/body-blocks.module';
 import { PartCacheModule } from './logs/part-cache/part-cache.module';
 import { PostTurnAnalysisModule } from './logs/post-turn-analysis/post-turn-analysis.module';
 import { M2M_ROUTES, M2mAuthMiddleware } from './m2m/m2m-auth.middleware';
@@ -137,6 +138,7 @@ function requireSessionSecret(): string {
     LoadGovernorModule,
     SecretScanModule,
     PartCacheModule,
+    BodyBlocksModule,
     HealthModule,
     UsersModule,
     AuthModule,

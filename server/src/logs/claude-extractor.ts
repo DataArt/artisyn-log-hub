@@ -31,6 +31,8 @@ import {
   type PatchLineCounts,
   type ToolStatRow,
 } from './tool-stats';
+import type { LineSource } from './body-blocks/line-source';
+import { ownString } from './own-string';
 import { inferToolIsInitial, walkDeferredToolsDelta } from './turn-walk';
 import {
   collectBackgroundTaskNotifications,
@@ -68,12 +70,12 @@ export function shellInvocationsOf(
  * dedupe). Used by the shell-figures backfill so it agrees with ingest.
  */
 export function countShellInvocations(
-  lines: readonly object[],
+  lines: LineSource,
   isSubagentLog: boolean,
 ): { commits: number; prs: number } {
   let commits = 0;
   let prs = 0;
-  for (const line of lines) {
+  for (const line of lines.only(['assistant'])) {
     const rec = line as AnyRecord;
     if (rec['type'] !== 'assistant') continue;
     if (!isSubagentLog && rec['isSidechain'] === true) continue;
@@ -508,12 +510,23 @@ export interface HookEditRecord {
   filePath: string | null;
 }
 
-/** The matching `tool_result` block plus the carrying user event's `toolUseResult`. */
+/**
+ * What the join needs of the matching `tool_result` block and the carrying user event's
+ * `toolUseResult`. Only small values: a result can hold whole files.
+ */
 interface ToolResultRecord {
   isError: boolean | null;
-  text: string;
+  /** Start of an error result's text, for rejection detection; `''` for any other result. */
+  errorText: string;
   resultTs: number | null;
-  toolUseResult: AnyRecord | null;
+  /** `toolUseResult.interrupted === true`. */
+  interrupted: boolean;
+  /** The fields of `toolUseResult` that `resolveToolDuration` reads. */
+  durations: { durationMs: unknown; totalDurationMs: unknown } | null;
+  /** `countPatchLines` of `toolUseResult`. */
+  patchCounts: PatchLineCounts | null;
+  /** `toolUseResult.type === 'create'`. */
+  createdFile: boolean;
   /** The result line's top-level `toolDenialKind`, when Claude Code recorded one. */
   denialKind: string | null;
   /**
@@ -644,7 +657,7 @@ interface PendingHarnessToolUseBlock {
  * separately billed, so no `tool_result` matching is needed for tokens.
  */
 export function extractHarnessUsage(
-  lines: object[],
+  lines: LineSource,
   isSubagentLog: boolean = false,
 ): HarnessToolUsageRow[] {
   const { firstDeferredLineIndexByName } = walkDeferredToolsDelta(lines);
@@ -658,7 +671,7 @@ export function extractHarnessUsage(
     string,
     { inputTokens: number; outputTokens: number }
   >();
-  lines.forEach((line, lineIndex) => {
+  lines.only(['assistant']).forEach((line, lineIndex) => {
     const rec = line as AnyRecord;
     if (rec['type'] !== 'assistant') return;
     if (!isSubagentLog && rec['isSidechain'] === true) return;
@@ -805,6 +818,19 @@ function normalizeInjectedRuleName(rawPath: string): string {
   return filename;
 }
 
+/** UTF-8 bytes of the text of a `message.content`: a string, or its `text` blocks. */
+function contentTextBytes(content: unknown): number {
+  if (typeof content === 'string') return bytesOfUtf8(content);
+  let total = 0;
+  for (const block of asArray(content) ?? []) {
+    const b = asRecord(block);
+    if (b !== null && b['type'] === 'text' && typeof b['text'] === 'string') {
+      total += bytesOfUtf8(b['text']);
+    }
+  }
+  return total;
+}
+
 /**
  * Builds `skill`/`rule`-kind `session_harness_usage` rows from real transcript trigger
  * events. A `Skill` `tool_use` block with no resolvable `input.skill` name is dropped
@@ -812,36 +838,34 @@ function normalizeInjectedRuleName(rawPath: string): string {
  * {@link extractHarnessUsage}) still records that the invocation mechanism itself ran.
  */
 export function extractHarnessSkillAndRuleUsage(
-  lines: object[],
+  lines: LineSource,
   isSubagentLog: boolean = false,
 ): HarnessSkillRuleUsageRow[] {
-  const records: AnyRecord[] = [];
-  for (const line of lines) {
-    const rec = asRecord(line);
-    if (rec !== null) records.push(rec);
-  }
-
-  // Index every tool_result's carrying-event uuid by the tool_use_id it resolves, and every
-  // event's immediate children — both needed to measure a Skill invocation's actual
-  // injected content size (client parity: `extractSkillContentBytes` in `log-parser.ts`:
-  // the content lands as a child `isMeta=true` user event following the tool_result).
+  const skillCalls: { name: string; toolId: string | null }[] = [];
+  const ruleUses: { name: string; bytes: number }[] = [];
+  // Index every tool_result's carrying-event uuid by the tool_use_id it resolves, and the
+  // text size of every event's immediate `isMeta` user children — both needed to measure a
+  // Skill invocation's actual injected content size (client parity:
+  // `extractSkillContentBytes` in `log-parser.ts`: the content lands as a child `isMeta=true`
+  // user event following the tool_result).
   const toolResultUuidByCallId = new Map<string, string>();
   const childrenByParent = new Map<string, string[]>();
-  const byUuid = new Map<string, AnyRecord>();
-  for (const rec of records) {
-    const uuid = asString(rec['uuid']);
-    if (uuid !== null) {
-      byUuid.set(uuid, rec);
-      const parentUuid = asString(rec['parentUuid']);
-      if (parentUuid !== null) {
-        const list = childrenByParent.get(parentUuid);
-        if (list) list.push(uuid);
-        else childrenByParent.set(parentUuid, [uuid]);
-      }
+  const metaBytesByUuid = new Map<string, number>();
+
+  const collectSkillCalls = (rec: AnyRecord): void => {
+    if (!isSubagentLog && rec['isSidechain'] === true) return;
+    const content = asArray(asRecord(rec['message'])?.['content']) ?? [];
+    for (const block of content) {
+      const b = asRecord(block);
+      if (b === null || b['type'] !== 'tool_use') continue;
+      if (asString(b['name']) !== 'Skill') continue;
+      const name = asString(asRecord(b['input'])?.['skill']);
+      if (name === null || name === '') continue;
+      skillCalls.push({ name, toolId: asString(b['id']) });
     }
-    if (rec['type'] !== 'user' || uuid === null) continue;
-    const content = asArray(asRecord(rec['message'])?.['content']);
-    if (content === null) continue;
+  };
+  const collectToolResults = (rec: AnyRecord, uuid: string): void => {
+    const content = asArray(asRecord(rec['message'])?.['content']) ?? [];
     for (const block of content) {
       const b = asRecord(block);
       if (b === null || b['type'] !== 'tool_result') continue;
@@ -850,34 +874,50 @@ export function extractHarnessSkillAndRuleUsage(
         toolResultUuidByCallId.set(toolUseId, uuid);
       }
     }
+  };
+  const collectRuleUse = (rec: AnyRecord): void => {
+    const attachment = asRecord(rec['attachment']);
+    if (attachment === null || attachment['type'] !== 'nested_memory') return;
+    const rawPath =
+      asString(attachment['displayPath']) ?? asString(attachment['path']);
+    if (rawPath === null || rawPath === '') return;
+    const name = normalizeInjectedRuleName(rawPath);
+    if (name === '') return;
+    const text = asString(asRecord(attachment['content'])?.['content']) ?? '';
+    ruleUses.push({ name, bytes: bytesOfUtf8(text) });
+  };
+
+  const relevant = lines.only(['assistant', 'user', 'user-text', 'attachment']);
+  for (const line of relevant) {
+    const rec = asRecord(line);
+    if (rec === null) continue;
+    const type = rec['type'];
+    const uuid = asString(rec['uuid']);
+    if (uuid !== null) {
+      if (type === 'user' && rec['isMeta'] === true) {
+        const content = asRecord(rec['message'])?.['content'];
+        metaBytesByUuid.set(uuid, contentTextBytes(content));
+      } else {
+        metaBytesByUuid.delete(uuid);
+      }
+      const parentUuid = asString(rec['parentUuid']);
+      if (parentUuid !== null) {
+        const list = childrenByParent.get(parentUuid);
+        if (list) list.push(uuid);
+        else childrenByParent.set(parentUuid, [uuid]);
+      }
+    }
+    if (type === 'assistant') collectSkillCalls(rec);
+    else if (type === 'user' && uuid !== null) collectToolResults(rec, uuid);
+    else if (type === 'attachment') collectRuleUse(rec);
   }
 
   function injectedContentBytes(toolCallId: string): number {
     const toolResultUuid = toolResultUuidByCallId.get(toolCallId);
     if (toolResultUuid === undefined) return 0;
-    const children = childrenByParent.get(toolResultUuid) ?? [];
     let total = 0;
-    for (const childUuid of children) {
-      const child = byUuid.get(childUuid);
-      if (child === undefined || child['type'] !== 'user') continue;
-      if (child['isMeta'] !== true) continue;
-      const content = asRecord(child['message'])?.['content'];
-      if (typeof content === 'string') {
-        total += bytesOfUtf8(content);
-        continue;
-      }
-      const blocks = asArray(content);
-      if (blocks === null) continue;
-      for (const block of blocks) {
-        const b = asRecord(block);
-        if (
-          b !== null &&
-          b['type'] === 'text' &&
-          typeof b['text'] === 'string'
-        ) {
-          total += bytesOfUtf8(b['text']);
-        }
-      }
+    for (const childUuid of childrenByParent.get(toolResultUuid) ?? []) {
+      total += metaBytesByUuid.get(childUuid) ?? 0;
     }
     return total;
   }
@@ -903,39 +943,10 @@ export function extractHarnessSkillAndRuleUsage(
     }
   }
 
-  for (const rec of records) {
-    if (rec['type'] !== 'assistant') continue;
-    if (!isSubagentLog && rec['isSidechain'] === true) continue;
-    const content = asArray(asRecord(rec['message'])?.['content']);
-    if (content === null) continue;
-    for (const block of content) {
-      const b = asRecord(block);
-      if (b === null || b['type'] !== 'tool_use') continue;
-      if (asString(b['name']) !== 'Skill') continue;
-      const input = asRecord(b['input']);
-      const skillName = asString(input?.['skill']);
-      if (skillName === null || skillName === '') continue;
-      const toolId = asString(b['id']);
-      const bytes = toolId !== null ? injectedContentBytes(toolId) : 0;
-      addUse('skill', skillName, bytes);
-    }
+  for (const { name, toolId } of skillCalls) {
+    addUse('skill', name, toolId !== null ? injectedContentBytes(toolId) : 0);
   }
-
-  for (const rec of records) {
-    if (rec['type'] !== 'attachment') continue;
-    const attachment = asRecord(rec['attachment']);
-    if (attachment === null || attachment['type'] !== 'nested_memory') continue;
-    const rawPath =
-      asString(attachment['displayPath']) ?? asString(attachment['path']);
-    if (rawPath === null || rawPath === '') continue;
-    const name = normalizeInjectedRuleName(rawPath);
-    if (name === '') continue;
-
-    const contentObj = asRecord(attachment['content']);
-    const text = asString(contentObj?.['content']) ?? '';
-    const bytes = text !== '' ? bytesOfUtf8(text) : 0;
-    addUse('rule', name, bytes);
-  }
+  for (const { name, bytes } of ruleUses) addUse('rule', name, bytes);
 
   return [...rows.values()].map((row) => ({
     kind: row.kind,
@@ -978,7 +989,7 @@ function hookRecordCounts(
  * apply, and a call neither covers stays uncovered.
  */
 export function extractClaudeStats(
-  lines: object[],
+  lines: LineSource,
   repoRoot: string = '',
   isSubagentLog: boolean = false,
   hookEditRecords?: ReadonlyMap<string, HookEditRecord> | null,
@@ -1043,7 +1054,7 @@ export function extractClaudeStats(
   const lastEffortByMessageId = new Map<string, string | null>();
 
   // Every line's string `version` counts towards the session's Claude Code version.
-  const versions: string[] = [];
+  const versions = new Set<string>();
 
   // Distinct transcript request ids, sidechain lines included.
   const requestIds = new Set<string>();
@@ -1059,7 +1070,7 @@ export function extractClaudeStats(
   for (const line of lines) {
     const rec = line as AnyRecord;
     const lineVersion = rec['version'];
-    if (typeof lineVersion === 'string') versions.push(lineVersion);
+    if (typeof lineVersion === 'string') versions.add(lineVersion);
     const type = rec['type'];
     const message = asRecord(rec['message']);
 
@@ -1281,12 +1292,24 @@ export function extractClaudeStats(
           // block, and the earliest is the real one.
           if (toolUseId !== null && !toolResults.has(toolUseId)) {
             const resultTs = parseTs(rec['timestamp']);
+            const isError = b['is_error'];
             toolResults.set(toolUseId, {
-              isError:
-                typeof b['is_error'] === 'boolean' ? b['is_error'] : null,
-              text: flattenToolResultText(b['content']),
+              isError: typeof isError === 'boolean' ? isError : null,
+              errorText:
+                isError === true
+                  ? ownString(flattenToolResultText(b['content']))
+                  : '',
               resultTs: isNaN(resultTs) ? null : resultTs,
-              toolUseResult,
+              interrupted: toolUseResult?.['interrupted'] === true,
+              durations:
+                toolUseResult === null
+                  ? null
+                  : {
+                      durationMs: toolUseResult['durationMs'],
+                      totalDurationMs: toolUseResult['totalDurationMs'],
+                    },
+              patchCounts: countPatchLines(toolUseResult),
+              createdFile: toolUseResult?.['type'] === 'create',
               denialKind,
               backgroundTaskId: matchBackgroundAckInContent(b['content']),
             });
@@ -1441,8 +1464,8 @@ export function extractClaudeStats(
         ? null
         : {
             isError: result.isError,
-            text: result.text,
-            interrupted: result.toolUseResult?.['interrupted'] === true,
+            text: result.errorText,
+            interrupted: result.interrupted,
             denialKind: result.denialKind ?? undefined,
             ...(backgroundTaskId !== null
               ? { background: { status: notification?.status ?? null } }
@@ -1450,7 +1473,7 @@ export function extractClaudeStats(
           },
     );
     const duration = resolveToolDuration({
-      toolUseResult: result?.toolUseResult ?? null,
+      toolUseResult: result?.durations ?? null,
       assistantTs: call.assistantTs,
       resultTs: result?.resultTs ?? null,
       backgroundEndTs: notification?.ts ?? null,
@@ -1486,7 +1509,7 @@ export function extractClaudeStats(
       const hookRecord =
         call.id !== null ? (hookEditRecords?.get(call.id) ?? null) : null;
       const counts =
-        countPatchLines(result?.toolUseResult ?? null) ??
+        result?.patchCounts ??
         hookRecordCounts(hookRecord) ??
         (outcome === 'success' ? call.editInputPatch : null);
       if (counts !== null) {
@@ -1518,10 +1541,10 @@ export function extractClaudeStats(
           entry.linesRemoved += counts.removed;
         }
         // Three change-kind sources, in precedence order. Source 1 is
-        // reachable only for an object-shaped `toolUseResult` — `toolResults` stores it
-        // through `asRecord()`, so a string-form one is already `null` here.
+        // reachable only for an object-shaped `toolUseResult`: a string-form one goes
+        // through `asRecord()` when the result is collected and never says `create`.
         if (
-          result?.toolUseResult?.['type'] === 'create' ||
+          result?.createdFile === true ||
           hookRecord?.changeKind === 'added' ||
           call.createsFile
         ) {
@@ -1588,7 +1611,7 @@ export function extractClaudeStats(
       ...extractHarnessUsage(lines, isSubagentLog),
       ...extractHarnessSkillAndRuleUsage(lines, isSubagentLog),
     ],
-    claudeVersion: maxVersion(versions),
+    claudeVersion: maxVersion([...versions]),
     requestIds: [...requestIds],
     requestCalls,
     callTokens,
@@ -1608,7 +1631,7 @@ export function extractClaudeStats(
  * stays absolute, so repo-relative patterns never match it.
  */
 export function extractFileStatsByCategory(
-  lines: object[],
+  lines: LineSource,
   repoRoots: readonly string[],
   categories: FileCategory[],
 ): Record<string, { fileCount: number; byteCount: number }> {
@@ -1617,7 +1640,7 @@ export function extractFileStatsByCategory(
   // tool_use_id → category name for Read calls
   const readToolCalls = new Map<string, { category: string }>();
 
-  for (const line of lines) {
+  for (const line of lines.only(['assistant', 'user'])) {
     const rec = line as AnyRecord;
     const type = rec['type'];
     const message = asRecord(rec['message']);

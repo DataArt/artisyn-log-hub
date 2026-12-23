@@ -133,6 +133,20 @@ test('@S-ANLT-01 analytics: timeline, cost, work time on the golden repository @
     }
   });
 
+  await test.step('3a2. work-time with a branches / users filter: one and several values, a value with a quote, an unknown one', async () => {
+    const minutes = async (filter: Record<string, string>) =>
+      (await repoGet<WorkTimeRow[]>(owner, gold.repoId, '/analytics/work-time', { ...gold.range, ...filter })).map((r) => r.workTimeMinutes);
+    const byBranch = await repoGet<WorkTimeRow[]>(owner, gold.repoId, '/analytics/work-time', { ...gold.range, groupBy: 'branch' });
+    const all = await minutes({});
+    const none = all.map(() => 0);
+    expect(await minutes({ branches: 'main' })).toEqual(byBranch.filter((r) => r.group === 'main').map((r) => r.workTimeMinutes));
+    expect(await minutes({ branches: Object.keys(t.costByBranch).join(',') })).toEqual(all);
+    expect(await minutes({ branches: `it's {"odd"}` })).toEqual(none);
+    expect(await minutes({ users: owner.email })).toEqual(all);
+    expect(await minutes({ users: `nobody@example.com,${owner.email}` })).toEqual(all);
+    expect(await minutes({ users: 'nobody@example.com' })).toEqual(none);
+  });
+
   await test.step('3b. one day (startDate == endDate, GS-01’s day) widens to the whole UTC day: GS-01 only', async () => {
     const day = gold.day('2026-01-05');
     const rows = await repoGet<TimelineRow[]>(owner, gold.repoId, '/analytics/timeline', { startDate: day, endDate: day });

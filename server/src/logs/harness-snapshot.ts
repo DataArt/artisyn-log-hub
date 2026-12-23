@@ -11,6 +11,7 @@ import {
   sessions,
   uploadQueue,
 } from '../database/schema/index';
+import type { LineSource } from './body-blocks/line-source';
 
 const logger = new Logger('HarnessSnapshot');
 
@@ -239,9 +240,9 @@ export interface HarnessSnapshotBody {
  * stripped for non-owner viewers on read (`harness-viewer-projection.ts`).
  */
 export function extractHarnessSnapshot(
-  lines: object[],
+  lines: LineSource,
 ): HarnessSnapshotBody | null {
-  for (const line of lines) {
+  for (const line of lines.only(['harness-snapshot'])) {
     const rec = line as AnyRecord;
     if (rec['type'] !== 'harness-snapshot') continue;
 
@@ -295,8 +296,8 @@ export function extractHarnessSnapshot(
 }
 
 /** Extracts the first valid `harness-snapshot-ref` id of an artisyn upload (DD-1). */
-export function extractHarnessSnapshotRef(lines: object[]): string | null {
-  for (const line of lines) {
+export function extractHarnessSnapshotRef(lines: LineSource): string | null {
+  for (const line of lines.only(['harness-snapshot-ref'])) {
     const rec = line as AnyRecord;
     if (rec['type'] !== 'harness-snapshot-ref') continue;
     const snapshotId = rec['snapshotId'];

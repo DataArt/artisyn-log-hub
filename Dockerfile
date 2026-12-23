@@ -50,7 +50,10 @@ RUN npm install -g @vercel/ncc@0.38.4
 # ncc type-checks every file in server/tsconfig.json, including the *.algo.spec.ts tests that
 # import this loader (only its .d.cts is needed; nothing from it reaches the bundle).
 COPY scripts/algo-docs/ /app/scripts/algo-docs/
-RUN ncc build src/main.ts -o /app/dist
+# The extraction thread's entry goes next to the bundle (scripts/build-extract-worker.js).
+RUN ncc build src/main.ts -o /app/dist \
+ && ncc build src/logs/extraction/extract-worker.ts -o /tmp/extract-worker --transpile-only \
+ && cp /tmp/extract-worker/index.js /app/dist/extract-worker.js
 WORKDIR /app
 # dist/wasm: the tree-sitter WASM the server's Bash/PowerShell analysis loads (scripts/copy-wasm.js).
 RUN mkdir -p /app/dist/drizzle /app/dist/prebuilds /app/dist/wasm \

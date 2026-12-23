@@ -12,6 +12,7 @@ import {
   rewritePersonalRepoUrl,
   rewriteTeamRepoUrl,
 } from './budgets/budgets-cleanup';
+import { logBlocksText } from './body-blocks/log-body.sql';
 import { isRawLocalPath, toLocalRepoIdentity } from './local-repo-identity';
 import { normalizeRepoUrl } from './repo-url-normalizer';
 
@@ -148,9 +149,8 @@ export class RepoBackfillService implements OnApplicationBootstrap {
           JOIN users u ON u.id = r.user_id
           JOIN sample s ON s.repo_id = r.id
           JOIN logs l ON l.id = s.log_id
-          CROSS JOIN LATERAL jsonb_array_elements(
-            CASE WHEN jsonb_typeof(l.body) = 'array' THEN l.body ELSE '[]'::jsonb END
-          ) AS evt
+          CROSS JOIN LATERAL ${sql.raw(logBlocksText('l'))} AS b
+          CROSS JOIN LATERAL jsonb_array_elements(b.body) AS evt
           CROSS JOIN LATERAL (
             SELECT CASE
               WHEN jsonb_typeof(evt->'git') = 'object'

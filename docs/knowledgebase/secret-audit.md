@@ -7,7 +7,7 @@ tags:
   - security
   - background-jobs
   - ingest
-generated: { by: "claude-code", at: "2026-12-09T12:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-23T23:55:00+04:00" }
 ---
 
 # Secret Audit
@@ -43,7 +43,7 @@ covers everything around it: the background job, its data flow and its triggers.
 ## Data flow
 
 ```
-upload / import ──(ingest tx)──► logs.body written
+upload / import ──(ingest tx)──► log body written
                     └─► secret_scan_state: pending = true, lease cleared,
                         lines_scanned = 0 (full replace) or kept (append)
          after commit ──► SecretScanService.notify()
@@ -51,13 +51,14 @@ upload / import ──(ingest tx)──► logs.body written
 SecretScanService.drain()
   1. backfill passes (first drains after start only)
   2. admit() → claim batch (SKIP LOCKED + lease) → per transcript:
-       load config → config_key → full or append read of the body
-       → scanTranscriptLines → tx: lease still ours? delete (full) + insert findings,
-         state (pending = false, config_key, scanned_body_rev, lines_scanned, …)
+       load config → config_key → full or append scan, per block of the body:
+       scanTranscriptLines → tx: lease still ours? delete (first block of a full scan) +
+         insert findings, state (pending = false after the last block, config_key,
+         scanned_body_rev, lines_scanned, …), lease renewed
   3. empty claim → governor.reportIdle()
 
 reads (report / session / team routes) ──► secret_findings, secret_ok_marks, secret_scan_state
-                                          (never logs.body)
+                                          (never a log body)
 ```
 
 Nothing is scanned on the request path: ingest pays one `INSERT … ON CONFLICT` per transcript.
@@ -73,27 +74,29 @@ a drain schedules one more drain. The first drain starts at module init (it neve
   (an in-memory cursor) and, for that id range: inserts state rows that are missing (live
   sessions only); marks pending the non-pending rows scanned with another `rule_set_version` or
   `fp_key_id`; marks pending, with `lines_scanned = 0`, the non-pending rows whose
-  `logs.body_rev IS DISTINCT FROM scanned_body_rev` (a body written by a path other than ingest;
-  note a legacy row whose `body_rev` the gzip builder fills in later is re-scanned once). Every
-  worker runs it; it is idempotent.
+  `logs.body_rev IS DISTINCT FROM scanned_body_rev` (a body written by a path other than ingest).
+  Every worker runs it; it is idempotent.
 - **Claim** — `UPDATE … SET lease_until = now() + 600 s WHERE log_id IN (SELECT … WHERE pending
   AND (lease_until IS NULL OR lease_until < now()) … FOR UPDATE SKIP LOCKED)`, up to
   `SECRET_SCAN_BATCH` (default 20) rows. The returned `lease_until` is the claim token.
   Order: free rows before expired retries, then already-scanned transcripts with new lines
   (`config_key IS NOT NULL`, live sessions) before never-scanned ones, then newest `log_id`
   first — a fresh upload is not stuck behind the start-up backfill of old transcripts.
-- **One transcript at a time.** The config is loaded first (below). A **full** scan runs when the
+- **One transcript at a time, one block at a time.** The config is loaded first (below). A **full** scan runs when the
   stored `config_key` differs, `lines_scanned = 0`, or the body has fewer elements than
-  `lines_scanned`; it reads the whole body. Otherwise an **append** scan reads only the elements
-  after `lines_scanned` (`jsonb_array_elements … WITH ORDINALITY`) and resumes attribution from the
-  stored `open_tool_uses`. Body and `body_rev` come from one statement.
-- **Write** — one transaction: `SELECT … FOR UPDATE` of the state row **with the claimed lease**.
+  `lines_scanned`; it starts at line 0. Otherwise an **append** scan reads only the blocks from
+  `lines_scanned` on and resumes attribution from the stored `open_tool_uses`. The blocks come
+  from `LogBodyReader`, in one read-only `REPEATABLE READ` transaction together with `body_rev`;
+  each block hands its open tool calls to the next, so the findings do not depend on where the
+  blocks are cut.
+- **Write** — one transaction per block: `SELECT … FOR UPDATE` of the state row **with the claimed lease**.
   If the lease is gone (an ingest or an invalidation cleared it during the scan) the result is
-  dropped and the row, still pending, is claimed again. Otherwise: a full scan deletes the
-  transcript's findings, findings are inserted in chunks (`ON CONFLICT (log_id, occurrence_key)
-  DO NOTHING`), and the state gets `pending = false`, `config_key`, `scanned_body_rev`,
+  dropped, the scan stops, and the row, still pending, is claimed again. Otherwise: the first block
+  of a full scan deletes the transcript's findings, findings are inserted in chunks (`ON CONFLICT (log_id, occurrence_key)
+  DO NOTHING`), and the state gets `pending = false` (only after the last block), `config_key`, `scanned_body_rev`,
   `rule_set_version`, `fp_key_id`, `lines_scanned`, `open_tool_uses`, `has_git_status` (sticky
-  across appends), `attempts = 0`, `scanned_at`.
+  across appends), `attempts = 0`, `scanned_at`. Before the last block the lease is renewed for
+  another 600 s. A scan cut off by a stop or a crash therefore goes on from `lines_scanned`.
 - **Failure** — the row stays pending, `attempts + 1`, `last_error` = the error **class** only, and
   `lease_until = now() + backoff` (30 s doubling, capped at 6 h). Retried forever, never dropped.
 - **Passes** repeat while a claim returns a full batch; an empty claim calls `reportIdle()`.

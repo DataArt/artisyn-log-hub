@@ -11,6 +11,8 @@
  * Also the task context's KB-read rule ({@link isTaskContextKbPath}): which read paths are KB
  * articles (in-repo or external KB) and which are other reads.
  */
+import type { LineSource } from '../body-blocks/line-source';
+import { ownString } from '../own-string';
 import {
   isExternalAccessKey,
   isExternalKbPath,
@@ -94,11 +96,11 @@ export interface FilterUserPromptsOptions {
  * not tool results and not `isMeta`, each through {@link cleanTaskText}; dropped ones are omitted.
  */
 export function filterUserPrompts(
-  entries: readonly unknown[],
+  entries: LineSource,
   options: FilterUserPromptsOptions = {},
 ): string[] {
   const out: string[] = [];
-  for (const entry of entries) {
+  for (const entry of entries.only(['user-text'])) {
     const rec = asRecord(entry);
     if (rec === null || rec['type'] !== 'user') continue;
     if (rec['isMeta'] === true) continue;
@@ -108,7 +110,7 @@ export function filterUserPrompts(
     const content = asRecord(rec['message'])?.['content'];
     if (typeof content !== 'string') continue;
     const cleaned = cleanTaskText(content);
-    if (cleaned !== null) out.push(cleaned);
+    if (cleaned !== null) out.push(ownString(cleaned));
   }
   return out;
 }

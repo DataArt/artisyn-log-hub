@@ -7,6 +7,7 @@
  * importing this file.
  */
 import type { BuildInfo } from '../common/build-info';
+import type { LogBlocksMigrationView } from '../logs/body-blocks/log-blocks-migration-status';
 import type {
   PartCacheCounters,
   PartCacheView,
@@ -68,6 +69,11 @@ export interface SystemInfoResponse {
    * `removedByDataDeletion` is per answering worker process since its start.
    */
   partCache: PartCacheView;
+  /**
+   * Move of the log bodies of earlier versions to blocks. `moved` counts all bodies in blocks,
+   * `remaining` includes the failed ones, `finishedAt` (ISO) is null while bodies remain.
+   */
+  logBlocksMigration: LogBlocksMigrationView;
 }
 
 export interface SupervisorInfo {

@@ -1,5 +1,4 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { createHash } from 'crypto';
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
@@ -15,18 +14,9 @@ import {
   users,
 } from '../database/schema/index';
 import {
-  extractCodeInventory,
-  extractEditResultRecords,
-  extractFirstPrompt,
-  extractGitBranch,
-  extractGitRoots,
   extractHarnessMcpInventory,
   extractHarnessRuleInventory,
   extractHarnessSkillInventory,
-  extractHookStatus,
-  extractOtelStatus,
-  extractRepoUrls,
-  extractTimestampRange,
 } from './artisyn-extractor';
 import {
   bindSessionSnapshot,
@@ -46,12 +36,27 @@ import { registerUnpricedModels } from '../model-pricing/unpriced-model-registry
 import { upsertRepoCodeInventory } from './change-surface/repo-code-inventory';
 import { normalizeRepoUrl } from './repo-url-normalizer';
 import { isRawLocalPath, toLocalRepoIdentity } from './local-repo-identity';
+import { canonicalJson } from './body-blocks/canonical-json';
+import {
+  ArrayLineSource,
+  type LineFile,
+  lineKind,
+} from './body-blocks/line-source';
+import type { TempScope } from './body-blocks/ingest-temp-files.service';
+import { type DrizzleTx, LogBodyReader } from './body-blocks/log-body-reader';
+import { LogBodyWriter } from './body-blocks/log-body-writer';
+import { splitBlocks } from './body-blocks/split-blocks';
+import { copyLines, isTranscriptType, type SpooledUpload } from './ingest-body';
+import type { IngestProgress } from './ingest-progress';
+import { lightTranscriptLine } from './light-line';
 import { writeClaudeDerived } from './claude-derived-writer';
+import { ExtractionThread } from './extraction/extraction-thread.service';
+import type { ExtractionResult } from './extraction/extraction-ops';
 import { decideIngestSkip, isIngestSkippableType } from './ingest-skip';
 import { decideIngestAppend } from './ingest-append';
 import { INGEST_VERSION, type UpsertIngestMeta } from './ingest-version';
-import { stripBinaryPayloads } from '@loghub/binary-stub';
 import { rewriteSessionTreeFileStats } from './session-file-stats-writer';
+import { TranscriptExtraction } from './transcript-extraction';
 import { LogBodyGzService } from './log-body-gz.service';
 import { SessionReextractService } from './session-reextract.service';
 import { readTreeEditSha } from './tree-edit-sha';
@@ -76,9 +81,8 @@ import {
 } from './harness-elements-writer';
 import {
   buildOtelSessionSummary,
-  computeChunkKey,
   type OtelApiCall,
-  summarizeOtelChunk,
+  type OtelChunkSummary,
 } from './otel-chunk';
 
 /** Rows per `otel_api_calls` insert statement — well under Postgres' 65535 bind-parameter cap. */
@@ -138,38 +142,22 @@ export interface IngestUploadParams {
 /** Outcome of `LogsService.checkUnchanged` (DD-20). `foreign` = another user owns the session. */
 export type CheckUnchangedResult = 'skip' | 'process' | 'deleted' | 'foreign';
 
-/** Log types whose stats depend on the tree's artisyn edit records (DD-21). */
-function isTranscriptType(logType: string): boolean {
-  return logType === 'claude' || logType === 'claude-subagent';
+/** One upload as the queue worker hands it to `upsert`. */
+export interface IngestJob {
+  upload: SpooledUpload;
+  /** For more temporary files of this ingest; the caller disposes it. */
+  scope: TempScope;
+  /** Size of the upload for `repositories.max_upload_bytes`. */
+  bodyBytes: number;
+  ingest: UpsertIngestMeta;
+  progress: IngestProgress;
 }
 
-/**
- * Replaces every base64 binary payload of incoming lines with a stub
- * (docs/knowledgebase/algorithms/transcript-binary-stub.md). Runs on every namespace — the rule
- * is shape-gated, so non-transcript lines come back as the same references. Only incoming lines
- * go through it: a stored body (the `previous` part of an append) is never rewritten.
- */
-function stripIncomingLines(lines: object[]): object[] {
-  return lines.map((line) => stripBinaryPayloads(line).record);
-}
-
-/**
- * sha256 of an artisyn body's edit records (DD-21): the `extractEditResultRecords` index,
- * serialised deterministically. The index holds `Map`s, which plain `JSON.stringify` writes as
- * `{}`, so they are serialised as their entry arrays (insertion order = the order of the lines).
- */
-export function editRecordsSha256(lines: object[]): {
-  sha256: string;
-  total: number;
-} {
-  const index = extractEditResultRecords(lines);
-  const json = JSON.stringify(index, (_key, value: unknown) =>
-    value instanceof Map ? [...value.entries()] : value,
-  );
-  return {
-    sha256: createHash('sha256').update(json, 'utf8').digest('hex'),
-    total: index.total,
-  };
+/** What one ingest writes as the body of its log: a new body or the end of the stored one. */
+interface BodyToStore {
+  canonical: LineFile;
+  /** See `WriteBodyOptions.fromBlock`. */
+  fromBlock: number;
 }
 
 /** The tree's edit revision (DD-21) — see `tree-edit-sha.ts`. */
@@ -338,9 +326,12 @@ export type ImportSessionInput = {
   endTime: string | null;
   logs: Array<{
     logType: 'claude' | 'claude-subagent' | 'artisyn';
-    lines: object[];
+    /** The parsed lines, in files of `scope`. */
+    upload: SpooledUpload;
     resolvedUserId: number;
   }>;
+  /** Owns the files of `logs`; the caller disposes it. */
+  scope: TempScope;
   targetRepoUrl: string;
   targetUserId: number;
   /** Mode 1 (`AUTH_MODE=none`): every log of the session is reassigned to the importer. */
@@ -358,6 +349,9 @@ export class LogsService {
     private readonly sessionReextract: SessionReextractService,
     private readonly tombstones: SessionTombstoneService,
     private readonly secretScan: SecretScanService,
+    private readonly extractionThread: ExtractionThread,
+    private readonly bodyReader: LogBodyReader,
+    private readonly bodyWriter: LogBodyWriter,
   ) {}
 
   /** Lock-free `findSessionOwnerId` for callers outside this service (zip import). */
@@ -513,26 +507,26 @@ export class LogsService {
     });
   }
 
+  /**
+   * Stores one parsed upload: its lines as blocks and every row derived from them, in one
+   * transaction. Holds one line, block or batch of rows in memory at a time. What does not depend
+   * on the database is extracted before the transaction opens.
+   */
   async upsert(
-    sessionId: string,
-    logType: string,
-    inputLines: object[],
-    userId: number,
-    bodyBytes: number,
-    parentSessionId?: string,
-    workflowRunId?: string,
-    agentMeta?: {
-      agentDescription: string | null;
-      workflowPhase: string | null;
-    },
-    ingest?: UpsertIngestMeta,
+    params: IngestUploadParams,
+    job: IngestJob,
   ): Promise<UpsertResult> {
-    // The body this upload writes: the uploaded lines, or — for an append row — the stored
-    // body followed by the uploaded delta (Step 1a below). Incoming lines (a full body or an
-    // append delta) are stored with their binary payloads stubbed; `body_sha256` was computed
-    // by the caller over the raw staged body, so the identical-upload skip is unaffected.
-    const strippedInput = stripIncomingLines(inputLines);
-    let lines = strippedInput;
+    const { sessionId, logType, userId } = params;
+    const { upload, scope, bodyBytes, ingest, progress } = job;
+    const artisyn =
+      logType === 'artisyn'
+        ? await this.extractUpload('artisyn-derived', upload, progress)
+        : null;
+    const otelChunk =
+      logType === 'claude-otel'
+        ? await this.extractUpload('otel-chunk', upload, progress)
+        : null;
+
     let foreignSession = false;
     // DD-27: set when the tombstone check (inside the transaction, after the tree lock)
     // rejected the upload. Nothing is written.
@@ -544,15 +538,11 @@ export class LogsService {
     let reextractQueued = false;
     try {
       await this.db.transaction(async (tx) => {
-        // Steps 0–1 — ownership, tree lock, session upsert.
-        const lockedSessionRowId = await this.lockAndUpsertSession(tx, {
-          sessionId,
-          logType,
-          userId,
-          parentSessionId,
-          workflowRunId,
-          agentMeta,
-        });
+        // Steps 0–1 — ownership, tree lock, session upsert. The ingest of another session of the
+        // tree can hold the lock for long.
+        const lockedSessionRowId = await progress.waitFor(
+          this.lockAndUpsertSession(tx, params),
+        );
         if (lockedSessionRowId === 'foreign') {
           foreignSession = true;
           return;
@@ -563,19 +553,27 @@ export class LogsService {
         }
         const sessionRowId = lockedSessionRowId;
 
+        // The body this upload writes: the uploaded lines, or — for an append row — the end of the
+        // stored body followed by the uploaded delta.
+        let body: BodyToStore | null =
+          upload.canonical === null
+            ? null
+            : { canonical: upload.canonical, fromBlock: 0 };
+        // The lines of the whole transcript for its extractors.
+        let transcript = upload.extraction;
+
         // Step 1a — append row (DD-7 of 2026-11-24-traffic-optimization): the uploaded lines are a
         // delta starting at record `appendStartLine`. Read the stored body's receive time and
         // record count under the tree lock and decide: an older row is superseded, a delta that
         // does not continue the stored body rolls the transaction back (`upload-full`), and a
         // matching one is applied as stored body + delta — everything below then sees the full
         // body. `body_sha256` is written NULL (the queue row's hash covers only the delta).
-        if (ingest?.appendStartLine !== undefined) {
-          const [storedAppend] = await tx
+        if (ingest.appendStartLine !== undefined) {
+          const [stored] = await tx
             .select({
+              id: logs.id,
               receivedAt: logs.bodyReceivedAt,
-              lineCount: sql<
-                number | null
-              >`CASE WHEN jsonb_typeof(${logs.body}) = 'array' THEN jsonb_array_length(${logs.body}) END`,
+              blockCount: logs.bodyBlockCount,
             })
             .from(logs)
             .where(
@@ -583,13 +581,10 @@ export class LogsService {
             )
             .limit(1);
           const decision = decideIngestAppend({
-            stored: storedAppend
+            stored: stored
               ? {
-                  receivedAt: storedAppend.receivedAt,
-                  lineCount:
-                    storedAppend.lineCount === null
-                      ? null
-                      : Number(storedAppend.lineCount),
+                  receivedAt: stored.receivedAt,
+                  lineCount: await this.bodyReader.lineCount(tx, stored.id),
                 }
               : null,
             rowReceivedAt: ingest.receivedAt,
@@ -599,25 +594,13 @@ export class LogsService {
             superseded = true;
             return;
           }
-          if (decision === 'upload-full') throw new AppendMismatch();
-          const [storedBody] = await tx
-            .select({ body: logs.body })
-            .from(logs)
-            .where(
-              and(eq(logs.sessionId, sessionRowId), eq(logs.logType, logType)),
-            )
-            .limit(1);
-          const storedLines: unknown = storedBody?.body;
-          // A stored transcript body is a JSON array of record objects (the line count above
-          // matched, so it is an array).
-          const previous = Array.isArray(storedLines)
-            ? storedLines.filter(
-                (line: unknown): line is object =>
-                  typeof line === 'object' && line !== null,
-              )
-            : [];
-          // `previous` is kept as stored (a body stored before stubbing keeps its payloads).
-          lines = [...previous, ...strippedInput];
+          // Only transcripts are appended to; the route refuses other log types.
+          if (decision === 'upload-full' || !isTranscriptType(logType)) {
+            throw new AppendMismatch();
+          }
+          const whole = await this.spoolAppended(tx, stored, job);
+          body = whole.body;
+          transcript = whole.transcript;
         }
 
         // Step 1b — artisyn only: the roots this session already knew before this upload. The
@@ -646,32 +629,23 @@ export class LogsService {
           worktreeRoot: priorArtisynRoots?.worktreeRoot ?? null,
         };
 
-        // Step 2 — Log upsert (detect insert vs update)
-        const firstPrompt =
-          logType === 'artisyn' ? extractFirstPrompt(lines) : null;
-        const { startTime, endTime } =
-          logType === 'artisyn'
-            ? extractTimestampRange(lines)
-            : { startTime: null, endTime: null };
-        const gitBranch =
-          logType === 'artisyn' ? extractGitBranch(lines) : null;
-        // The two repo roots ride the same `artisyn` upload as the branch and are
-        // stored exactly like it. They are what makes a changed path resolvable at all;
-        // both stay NULL for an older hook that does not send them.
-        const gitRoots =
-          logType === 'artisyn'
-            ? extractGitRoots(lines)
-            : { root: null, worktreeRoot: null };
-
         // Step 2a — `claude-otel` is chunk-shaped, not whole-file shaped. Every upload is ONE
         // receiver chunk, so writing it straight into the `logs` row would overwrite the previous
         // chunk: `logs` is unique on (session_id, log_type), and a fragment is not a replacement.
         // Chunks accumulate in `logs_otel` instead, and the `logs` row below carries only the
         // normalized summary recomputed from all of them.
-        const otelBody =
-          logType === 'claude-otel'
-            ? await this.ingestOtelChunk(tx, sessionRowId, userId, lines)
-            : null;
+        if (otelChunk !== null) {
+          body = {
+            canonical: await this.ingestOtelChunk(
+              tx,
+              sessionRowId,
+              userId,
+              otelChunk,
+              job,
+            ),
+            fromBlock: 0,
+          };
+        }
 
         // Ingest bookkeeping written with the body (DD-18 to DD-22):
         // - `body_sha256` + `body_received_at` from the upload queue row. `claude-otel` writes
@@ -684,9 +658,17 @@ export class LogsService {
         const statsEditSha256 = isTranscriptType(logType)
           ? await readTreeEditSha(tx, sessionRowId)
           : null;
-        const editRecords =
-          logType === 'artisyn' ? editRecordsSha256(lines) : null;
+        const editRecords = artisyn?.editRecords ?? null;
+        // The two repo roots ride the same `artisyn` upload as the branch and are
+        // stored exactly like it. They are what makes a changed path resolvable at all;
+        // both stay NULL for an older hook that does not send them.
+        const gitRoots = artisyn?.gitRoots ?? {
+          root: null,
+          worktreeRoot: null,
+        };
 
+        // Step 2 — Log upsert (detect insert vs update). The row first, then its blocks, all in
+        // this transaction: a reader sees the previous version until the commit.
         // DD-19 — newer upload wins: the DO UPDATE arm runs only when this upload is not older
         // than the stored body. An empty RETURNING means the stored body is newer.
         const [writtenLog] = await tx
@@ -694,12 +676,11 @@ export class LogsService {
           .values({
             sessionId: sessionRowId,
             logType,
-            body: otelBody ?? lines,
             userId,
-            firstPrompt,
-            startTime: startTime ? new Date(startTime) : null,
-            endTime: endTime ? new Date(endTime) : null,
-            gitBranch,
+            firstPrompt: artisyn?.firstPrompt ?? null,
+            startTime: artisyn?.startTime ? new Date(artisyn.startTime) : null,
+            endTime: artisyn?.endTime ? new Date(artisyn.endTime) : null,
+            gitBranch: artisyn?.gitBranch ?? null,
             gitRepoRoot: gitRoots.root,
             gitWorktreeRoot: gitRoots.worktreeRoot,
             bodySha256: ingestMeta?.bodySha256 ?? null,
@@ -711,7 +692,6 @@ export class LogsService {
           .onConflictDoUpdate({
             target: [logs.sessionId, logs.logType],
             set: {
-              body: sql`excluded.body`,
               updatedAt: sql`now()`,
               firstPrompt: sql`COALESCE(excluded.first_prompt, ${logs.firstPrompt})`,
               startTime: sql`excluded.start_time`,
@@ -722,8 +702,8 @@ export class LogsService {
               // already-learned root would un-normalise every changed path of the session.
               gitRepoRoot: sql`COALESCE(excluded.git_repo_root, ${logs.gitRepoRoot})`,
               gitWorktreeRoot: sql`COALESCE(excluded.git_worktree_root, ${logs.gitWorktreeRoot})`,
-              // Written together with the body; the `logs_body_guard` trigger keeps the hash
-              // only because `body_received_at` changes with it (DD-8).
+              // The hash of the body that the block writer stores below; clearing the old
+              // `body` column there does not touch it.
               bodySha256: sql`excluded.body_sha256`,
               bodyReceivedAt: sql`excluded.body_received_at`,
               ingestVersion: sql`excluded.ingest_version`,
@@ -765,6 +745,13 @@ export class LogsService {
           logResult = { id: existing.id, isNewInsert: false };
         }
 
+        if (writtenLog && body !== null) {
+          await this.bodyWriter.write(tx, writtenLog.id, body.canonical, {
+            fromBlock: body.fromBlock,
+            onBlock: () => progress.advance(),
+          });
+        }
+
         // DD-22 — the tree's edit records changed: its transcripts' stats were extracted against
         // the old ones, so queue the tree root for re-extraction. A first artisyn body with no
         // edit records changes nothing the transcripts saw (they were extracted with none).
@@ -781,13 +768,14 @@ export class LogsService {
         }
 
         // Step 3 — every row derived from a claude / claude-subagent transcript (DD-23).
-        if (logType === 'claude' || logType === 'claude-subagent') {
-          await writeClaudeDerived(tx, {
+        if (isTranscriptType(logType) && transcript !== null) {
+          await writeClaudeDerived(tx, this.extractionThread, {
             sessionRowId,
             sessionId,
             logType,
-            lines,
+            file: transcript,
             userId,
+            progress,
           });
           // Step 3c — secret audit: the transcript is pending for the background scan. A full
           // replace restarts it at line 0; an append keeps the lines already scanned.
@@ -795,7 +783,7 @@ export class LogsService {
             tx,
             logResult.id,
             sessionRowId,
-            ingest?.appendStartLine !== undefined,
+            ingest.appendStartLine !== undefined,
           );
         }
 
@@ -810,7 +798,7 @@ export class LogsService {
         }
 
         // Step 4 — Early exit for non-artisyn
-        if (logType !== 'artisyn') return;
+        if (artisyn === null) return;
 
         // Step 5 — Repository upsert + link. Fires for new inserts and re-uploads.
         // Deliberately NOT gated on isNewInsert: with chunked uploads the first chunk of a
@@ -819,7 +807,7 @@ export class LogsService {
         // on re-upload but never joined its repository, so the session stayed invisible on every
         // repo page. Both inserts below are onConflictDoNothing, so re-running is idempotent
         // (same reasoning as 5b/5c below).
-        const rawRepoUrls = extractRepoUrls(lines);
+        const rawRepoUrls = artisyn.repoUrls;
         // A local path (repo without a remote) is scoped by the uploader's email — loaded once,
         // and only when a local path is actually present.
         let uploaderEmail: string | null = null;
@@ -902,7 +890,7 @@ export class LogsService {
         // 5b's numeric bodyBytes) to avoid SQL injection.
         // Skipped for a superseded artisyn body (DD-19): the stored body is newer, and so is
         // the hook status it already wrote.
-        const hookStatus = writtenLog ? extractHookStatus(lines) : null;
+        const hookStatus = writtenLog ? artisyn.hookStatus : null;
         if (hookStatus !== null) {
           const activityTime = new Date(hookStatus.timestamp);
           const hookLastActivity = isNaN(activityTime.getTime())
@@ -926,7 +914,7 @@ export class LogsService {
         // when this upload carries an `otel-status` event: an older hook (no event) or an
         // earlier artisyn body must not clear the stored status. The writer keeps the latest
         // event by its timestamp, so a re-upload of an older body never moves it back.
-        const otelStatus = extractOtelStatus(lines);
+        const { otelStatus } = artisyn;
         if (otelStatus !== null) {
           await upsertSessionOtelStatus(tx, sessionRowId, otelStatus);
         }
@@ -955,13 +943,17 @@ export class LogsService {
         //    inventory upsert; `harness_mcp_per_tool_supported` only flips to `true` when
         //    *this* upload's own full snapshot explicitly carries `perToolDetailSupported:
         //    true` (an old/incapable hook, or a ref-only upload, leaves it untouched).
-        const harnessSnapshotLine = extractHarnessSnapshot(lines);
+        const snapshots =
+          upload.snapshots === null
+            ? new ArrayLineSource([])
+            : scope.open(upload.snapshots);
+        const harnessSnapshotLine = extractHarnessSnapshot(snapshots);
         if (harnessSnapshotLine !== null) {
           await storeHarnessSnapshot(tx, userId, harnessSnapshotLine);
         }
 
         const harnessSnapshotRef =
-          extractHarnessSnapshotRef(lines) ??
+          extractHarnessSnapshotRef(snapshots) ??
           harnessSnapshotLine?.snapshotId ??
           null;
         if (harnessSnapshotRef !== null) {
@@ -1056,7 +1048,7 @@ export class LogsService {
           tx,
           userId,
           sessionRowId,
-          lines,
+          snapshots,
         );
         // Step 5d3 — external OKF snapshots (2026-12-11 okf-external-kb-bundles, FR-8): every
         // valid `okf-external-snapshot` line is stored and bound to the ROOT session per bundle
@@ -1066,7 +1058,7 @@ export class LogsService {
           tx,
           userId,
           sessionRowId,
-          lines,
+          snapshots,
         );
 
         // Step 5e — change surface. Two independent pieces, both artisyn-only:
@@ -1080,7 +1072,7 @@ export class LogsService {
         //    made `git_repo_root` known, and the agent transcripts almost always arrived
         //    first — this is the step that turns their stored raw paths into normalised rows
         //    and flips `cs_computed_at` on.
-        const codeInventory = extractCodeInventory(lines);
+        const { codeInventory } = artisyn;
         if (codeInventory !== null) {
           const inventoryRepoRows = await tx
             .select({ repoId: logRepositories.repoId })
@@ -1092,6 +1084,7 @@ export class LogsService {
         }
 
         await renormaliseSessionChangedPaths(tx, sessionRowId);
+        progress.advance();
 
         // Step 5f — file-stats heal. The tree's claude/claude-subagent transcripts usually
         // landed before this artisyn log, so their `session_file_stats` were written with no
@@ -1116,7 +1109,16 @@ export class LogsService {
           okfBound ||
           okfExternalKeyBound
         ) {
-          await rewriteSessionTreeFileStats(tx, sessionRowId, userId);
+          await rewriteSessionTreeFileStats(
+            tx,
+            new TranscriptExtraction(
+              this.bodyReader,
+              this.extractionThread,
+              progress,
+            ),
+            sessionRowId,
+            userId,
+          );
         }
       });
     } catch (error) {
@@ -1135,6 +1137,55 @@ export class LogsService {
     this.secretScan.notify();
     if (reextractQueued) this.sessionReextract.notify();
     return { status: 'ok' };
+  }
+
+  /** Values that depend on the uploaded lines only, from the extraction thread. */
+  private extractUpload<K extends 'artisyn-derived' | 'otel-chunk'>(
+    op: K,
+    { extraction }: SpooledUpload,
+    progress: IngestProgress,
+  ): Promise<ExtractionResult<K>> {
+    if (extraction === null) {
+      throw new Error(`The upload has no lines for ${op}`);
+    }
+    return progress.track((onProgress, signal) =>
+      this.extractionThread.run(op, extraction, null, onProgress, signal),
+    );
+  }
+
+  /**
+   * The files of an applied append, read block by block from the stored body. The transcript for
+   * the extractors gets all lines; the body to store starts at the last stored block, because the
+   * blocks before it do not change. A body that has not moved to blocks yet is stored whole.
+   * Stored lines are kept as they are: only the delta had its binary payloads replaced. Runs under
+   * the tree lock.
+   */
+  private async spoolAppended(
+    tx: DrizzleTx,
+    stored: { id: number; blockCount: number | null },
+    { upload, scope, progress }: IngestJob,
+  ): Promise<{ body: BodyToStore; transcript: LineFile }> {
+    if (upload.canonical === null || upload.extraction === null) {
+      throw new AppendMismatch();
+    }
+    const fromBlock = Math.max(0, (stored.blockCount ?? 0) - 1);
+    const canonical = await scope.newSpool();
+    const transcript = await scope.newSpool();
+    for await (const block of this.bodyReader.blocks(tx, stored.id)) {
+      const isRewritten = block.blockNo >= fromBlock;
+      for (const line of JSON.parse(block.text) as object[]) {
+        const kind = lineKind(line);
+        if (isRewritten) await canonical.push(canonicalJson(line), kind);
+        await transcript.push(JSON.stringify(lightTranscriptLine(line)), kind);
+        progress.advance();
+      }
+    }
+    await copyLines(scope.open(upload.canonical), canonical, progress);
+    await copyLines(scope.open(upload.extraction), transcript, progress);
+    return {
+      body: { canonical: await canonical.finish(), fromBlock },
+      transcript: await transcript.finish(),
+    };
   }
 
   /**
@@ -1223,13 +1274,13 @@ export class LogsService {
    *    `logs_otel` row of the session to `targetUserId`.
    *
    * Each log applies the keep-longer merge: an existing `(sessionId, logType)`
-   * row is overwritten only when the incoming `lines` array is strictly longer
-   * than the existing row's `body` array — otherwise the existing row is left
-   * entirely untouched and the incoming data is discarded.
+   * row is overwritten only when the incoming body has strictly more lines than
+   * the stored one — otherwise the existing row is left entirely untouched and
+   * the incoming data is discarded.
    *
    * For `claude` logs that were actually written (new insert or merge win),
    * re-derives `session_stats`/`session_file_stats` via the same
-   * `extractClaudeStats`/`writeSessionFileStats` used by `upsert()` rather than
+   * `extractClaudeStats`/`replaceSessionFileStats` used by `upsert()` rather than
    * trusting the export's frozen stats snapshot.
    *
    * For `artisyn` logs, always links the log to the *current*
@@ -1371,15 +1422,15 @@ export class LogsService {
    * `effectiveUserId`.
    */
   private async writeImportedLog(
-    tx: DrizzleDb,
+    tx: DrizzleTx,
     sessionRowId: number,
     log: ImportSessionInput['logs'][number],
     input: ImportSessionInput,
     effectiveUserId: number,
   ): Promise<void> {
     const { logType } = log;
-    // Imported lines are stored with their binary payloads stubbed, like a hook upload.
-    const lines = stripIncomingLines(log.lines);
+    const { canonical, extraction, snapshots } = log.upload;
+    if (canonical === null) throw new Error('The imported log has no lines');
     const {
       firstPrompt,
       gitBranch,
@@ -1389,16 +1440,14 @@ export class LogsService {
       targetUserId,
     } = input;
 
-    // Keep-longer merge. Compares array lengths via jsonb_array_length() so
-    // the existing (potentially large) body never has to be fetched just to
-    // measure it.
+    // Keep-longer merge: the stored body is only measured, not fetched.
     const [existing] = await tx
-      .select({
-        id: logs.id,
-        lineCount: sql<number | null>`jsonb_array_length(${logs.body})`,
-      })
+      .select({ id: logs.id })
       .from(logs)
       .where(and(eq(logs.sessionId, sessionRowId), eq(logs.logType, logType)));
+    const existingLines = existing
+      ? ((await this.bodyReader.lineCount(tx, existing.id)) ?? 0)
+      : 0;
 
     let logId: number;
     let wrote: boolean;
@@ -1409,7 +1458,6 @@ export class LogsService {
         .values({
           sessionId: sessionRowId,
           logType,
-          body: lines,
           userId: effectiveUserId,
           firstPrompt,
           startTime: startTime ? new Date(startTime) : null,
@@ -1422,19 +1470,17 @@ export class LogsService {
         .returning({ id: logs.id });
       logId = inserted.id;
       wrote = true;
-    } else if (lines.length > (existing.lineCount ?? 0)) {
+    } else if (canonical.ends.length > existingLines) {
       await tx
         .update(logs)
         .set({
-          body: lines,
           userId: effectiveUserId,
           firstPrompt,
           startTime: startTime ? new Date(startTime) : null,
           endTime: endTime ? new Date(endTime) : null,
           gitBranch,
           updatedAt: sql`now()`,
-          // DD-19: see the insert above. The hash is cleared explicitly: a changed
-          // body_received_at would otherwise make the DD-8 trigger keep the stale one.
+          // DD-19: see the insert above. The hash of the replaced body must not stay.
           bodyReceivedAt: sql`now()`,
           bodySha256: null,
         })
@@ -1448,6 +1494,8 @@ export class LogsService {
       wrote = false;
     }
 
+    if (wrote) await this.bodyWriter.write(tx, logId, canonical);
+
     // Tools/MCP tab (DD-7, DD-23): a written transcript or wrapper-records body, or an artisyn
     // log (whose repo link below makes the owner known), marks the tree for the background drain.
     if (wrote || logType === 'artisyn') {
@@ -1459,12 +1507,12 @@ export class LogsService {
     // the merge, its stats are already correct for that body. Import adds the claude log before
     // the artisyn log and gets no heal, so an imported session lands on the no-root fallback
     // until a settings save recomputes it (known limitation).
-    if (wrote && (logType === 'claude' || logType === 'claude-subagent')) {
-      await writeClaudeDerived(tx, {
+    if (wrote && isTranscriptType(logType) && extraction !== null) {
+      await writeClaudeDerived(tx, this.extractionThread, {
         sessionRowId,
         sessionId: input.sessionId,
         logType,
-        lines,
+        file: extraction,
         userId: effectiveUserId,
       });
     }
@@ -1476,7 +1524,8 @@ export class LogsService {
     // Repo-link mechanics (artisyn logs only), targeting the fixed importing
     // user + current repo's repoUrl rather than extracting git.repo from body
     // content. Runs regardless of `wrote` (see importSession()).
-    if (logType !== 'artisyn') return;
+    if (logType !== 'artisyn' || snapshots === null) return;
+    const source = input.scope.open(snapshots);
 
     // DD-14: import runs DD-9 steps 1-2 (store + bind) for artisyn logs, scoped to the
     // archive's resolved author (`log.resolvedUserId`) — not `effectiveUserId`, though the
@@ -1484,24 +1533,24 @@ export class LogsService {
     // collapses to `targetUserId` whenever `effectiveUserId` would). Step 3 (inventory
     // upsert) is intentionally not run here: an imported session's inventory is populated
     // lazily, the same read path (DD-12) every other session uses.
-    const snap = extractHarnessSnapshot(lines);
+    const snap = extractHarnessSnapshot(source);
     if (snap !== null) {
       await storeHarnessSnapshot(tx, log.resolvedUserId, snap);
     }
-    const ref = extractHarnessSnapshotRef(lines) ?? snap?.snapshotId ?? null;
+    const ref = extractHarnessSnapshotRef(source) ?? snap?.snapshotId ?? null;
     if (ref !== null) {
       await bindSessionSnapshot(tx, sessionRowId, ref);
     }
     // OKF snapshot: same store-then-bind as upsert() Step 5d2, scoped to the archive's
     // resolved author. An old zip without OKF lines leaves the session unbound.
-    await storeAndBindOkfSnapshot(tx, log.resolvedUserId, sessionRowId, lines);
+    await storeAndBindOkfSnapshot(tx, log.resolvedUserId, sessionRowId, source);
     // External OKF snapshots: same store-then-bind as upsert() Step 5d3. An old zip carries no
     // `okf-external-snapshot` line and imports with no external rows.
     await storeAndBindOkfExternalSnapshots(
       tx,
       log.resolvedUserId,
       sessionRowId,
-      lines,
+      source,
     );
 
     await tx
@@ -1533,7 +1582,8 @@ export class LogsService {
   }
 
   /**
-   * Store one OTEL chunk and return the session's recomputed normalized record.
+   * Store one OTEL chunk and return a file with the session's recomputed normalized record, the
+   * only line of its `claude-otel` log.
    *
    * The chunk is keyed by a hash of its own content, which makes ingest idempotent without any
    * chunk identifier on the wire: the uploader re-ships a chunk whenever its manifest entry is
@@ -1553,12 +1603,12 @@ export class LogsService {
     tx: DrizzleDb,
     sessionRowId: number,
     userId: number,
-    lines: object[],
-  ): Promise<object[]> {
-    // Computed once: it keys both the logs_otel row and the per-call fallback keys.
-    const chunkKey = computeChunkKey(lines);
-    const summary = summarizeOtelChunk(lines, chunkKey);
-
+    { chunkKey, summary }: { chunkKey: string; summary: OtelChunkSummary },
+    { upload, scope, progress }: IngestJob,
+  ): Promise<LineFile> {
+    if (upload.extraction === null) {
+      throw new Error('The OTEL chunk has no lines');
+    }
     // Locks the session row for the rest of this transaction, so two chunk
     // uploads landing near-simultaneously for the same session serialize instead of
     // each recomputing `telemetry_cost` from a snapshot that excludes the other's
@@ -1570,30 +1620,46 @@ export class LogsService {
       .where(eq(sessions.id, sessionRowId))
       .for('update');
 
-    await tx
-      .insert(logsOtel)
-      .values({
-        sessionId: sessionRowId,
-        userId,
-        chunkKey,
-        receivedAt: summary.receivedAt,
-        body: lines,
-        costUsdMicros: summary.costUsdMicros,
-        recordCount: summary.recordCount,
-        processedAt: new Date(),
-      })
-      .onConflictDoUpdate({
-        target: [logsOtel.sessionId, logsOtel.chunkKey],
-        set: {
-          body: sql`excluded.body`,
-          receivedAt: sql`excluded.received_at`,
-          costUsdMicros: sql`excluded.cost_usd_micros`,
-          recordCount: sql`excluded.record_count`,
-          processedAt: sql`excluded.processed_at`,
-          // A changed chunk is projected into the OTEL facts again (DD-16).
-          otelProjectionVersion: null,
-        },
-      });
+    // A chunk is one value of `logs_otel`. One larger than a block, far above what a receiver
+    // writes, is sent in parts.
+    let chunkRowId: number | null = null;
+    for (const part of splitBlocks(scope.open(upload.extraction).texts())) {
+      const json = sql`${part.json}::jsonb`;
+      if (chunkRowId === null) {
+        const [chunkRow] = await tx
+          .insert(logsOtel)
+          .values({
+            sessionId: sessionRowId,
+            userId,
+            chunkKey,
+            receivedAt: summary.receivedAt,
+            body: json,
+            costUsdMicros: summary.costUsdMicros,
+            recordCount: summary.recordCount,
+            processedAt: new Date(),
+          })
+          .onConflictDoUpdate({
+            target: [logsOtel.sessionId, logsOtel.chunkKey],
+            set: {
+              body: sql`excluded.body`,
+              receivedAt: sql`excluded.received_at`,
+              costUsdMicros: sql`excluded.cost_usd_micros`,
+              recordCount: sql`excluded.record_count`,
+              processedAt: sql`excluded.processed_at`,
+              // A changed chunk is projected into the OTEL facts again (DD-16).
+              otelProjectionVersion: null,
+            },
+          })
+          .returning({ id: logsOtel.id });
+        chunkRowId = chunkRow.id;
+      } else {
+        await tx
+          .update(logsOtel)
+          .set({ body: sql`${logsOtel.body} || ${json}` })
+          .where(eq(logsOtel.id, chunkRowId));
+      }
+      progress.advance();
+    }
 
     await this.upsertOtelApiCalls(tx, sessionRowId, summary.calls);
 
@@ -1630,13 +1696,14 @@ export class LogsService {
     // as unpriced in the admin Model Pricing tab. Same transaction, no lock.
     await registerUnpricedModels(tx, summary.models);
 
-    return [
-      buildOtelSessionSummary({
-        costUsdMicros: totalCostUsdMicros,
-        chunkCount: Number(totals?.chunkCount ?? 0),
-        recordCount: Number(totals?.recordCount ?? 0),
-      }),
-    ];
+    const summaryLine = buildOtelSessionSummary({
+      costUsdMicros: totalCostUsdMicros,
+      chunkCount: Number(totals?.chunkCount ?? 0),
+      recordCount: Number(totals?.recordCount ?? 0),
+    });
+    const body = await scope.newSpool();
+    await body.push(canonicalJson(summaryLine), lineKind(summaryLine));
+    return body.finish();
   }
 
   /**

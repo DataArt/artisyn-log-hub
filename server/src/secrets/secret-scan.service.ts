@@ -11,12 +11,16 @@ import { RebuildGovernor } from '../common/load-governor/rebuild-governor';
 import { afterCommit } from '../database/ambient-transaction';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
+import { LogBodyReader } from '../logs/body-blocks/log-body-reader';
 import { secretFindings } from '../database/schema';
 import {
   computeScanConfigKey,
   loadTranscriptScanConfig,
 } from './secret-scan-config';
-import { scanTranscriptLines } from './secret-scan-findings';
+import {
+  scanTranscriptLines,
+  type ScanTranscriptResult,
+} from './secret-scan-findings';
 import {
   SECRET_FINDINGS_INSERT_CHUNK,
   SECRET_SCAN_BACKFILL_FACTOR,
@@ -53,6 +57,26 @@ interface ClaimedRow {
 }
 
 type ScanOutcome = 'scanned' | 'lost-lease' | 'gone';
+
+/** What a scan of one or more blocks adds to the stored findings and state. */
+interface ScannedPart {
+  result: ScanTranscriptResult;
+  /** The part starts a full scan: the stored findings and state are replaced. */
+  isFirstOfFull: boolean;
+  /** Lines of the body scanned so far. */
+  linesScanned: number;
+  /** The body has no more lines: the transcript is done. */
+  isLast: boolean;
+  bodyRev: string | null;
+  configKey: string;
+  fpKeyId: string;
+  /** Patterns that hit the time limit in this part. */
+  timedOutTeamPatterns: ReadonlySet<number>;
+  timedOutRepoPatterns: ReadonlySet<number>;
+}
+
+/** `restarted`: a pattern was disabled, so the transcript is scanned again without it. */
+type WriteOutcome = 'written' | 'restarted' | 'lost-lease';
 
 /** The error class only: a message may echo query parameters or text near a value. */
 export function errorClassOf(err: unknown): string {
@@ -103,13 +127,15 @@ export function asOpenToolUseMap(value: unknown): OpenToolUseMap {
  *    rule-set version / fingerprint key or whose `logs.body_rev` differs from `scanned_body_rev`
  *    (a body written by a path other than ingest; those restart from line 0);
  * 2. scan passes: `admit()`, then claim up to `SECRET_SCAN_BATCH` pending rows with
- *    `FOR UPDATE SKIP LOCKED` and a lease, then scan them one body at a time. A transcript whose
- *    `config_key` changed or whose `lines_scanned` is 0 is scanned in full (its findings are
- *    deleted and inserted again); otherwise only the lines from `lines_scanned` on are read.
- *    Findings and state are written in one transaction, and only while the claimed lease is
- *    still in place: an ingest or an invalidation during the scan clears it, and the result is
- *    dropped so the transcript is scanned again. Passes repeat while a pass claims a full batch;
- *    an empty claim reports idle to the governor.
+ *    `FOR UPDATE SKIP LOCKED` and a lease, then scan them one body at a time and each body block
+ *    by block. A transcript whose `config_key` changed or whose `lines_scanned` is 0 is scanned
+ *    in full (its findings are deleted and inserted again); otherwise only the lines from
+ *    `lines_scanned` on are scanned. The findings and the state after each block are written in one
+ *    transaction, and only while the claimed lease is still in place: an ingest or an
+ *    invalidation during the scan clears it, the block's result is dropped and the transcript is
+ *    claimed again. Every written block renews the lease; the row stays `pending` until its last
+ *    block, so a scan that was cut off goes on after the last written block. Passes repeat while a
+ *    pass claims a full batch; an empty claim reports idle to the governor.
  *
  * A failing transcript keeps `pending`, gets `attempts + 1`, its error class in `last_error` and a
  * lease that doubles as the retry backoff; it is retried forever, never dropped. No network
@@ -128,6 +154,7 @@ export class SecretScanService implements OnModuleInit, OnModuleDestroy {
     @Inject(DRIZZLE) private readonly db: DrizzleDb,
     private readonly schedulerRegistry: SchedulerRegistry,
     private readonly governor: RebuildGovernor,
+    private readonly bodyReader: LogBodyReader,
   ) {}
 
   onModuleInit(): void {
@@ -348,7 +375,7 @@ export class SecretScanService implements OnModuleInit, OnModuleDestroy {
     }));
   }
 
-  /** Scans one claimed transcript and writes its findings and state. */
+  /** Scans one claimed transcript block by block and writes findings and state after each. */
   private async scanOne(
     row: ClaimedRow,
     fpKey: SecretFpKey,
@@ -390,119 +417,174 @@ export class SecretScanService implements OnModuleInit, OnModuleDestroy {
       repoPatterns: config.repoPatterns,
     });
 
-    let full = row.configKey !== configKey || row.linesScanned <= 0;
-    let startIndex = 0;
-    let lines: unknown[] = [];
-    let bodyRev: string | null = null;
-    if (!full) {
-      const appended = (
-        await this.db.execute(sql`
-          SELECT l.body_rev::text AS body_rev,
-                 jsonb_array_length(l.body) AS line_count,
-                 COALESCE((
-                   SELECT jsonb_agg(e.value ORDER BY e.ord)
-                     FROM jsonb_array_elements(l.body) WITH ORDINALITY e(value, ord)
-                    WHERE e.ord > ${row.linesScanned}
-                 ), '[]'::jsonb) AS lines
-            FROM logs l
-           WHERE l.id = ${row.logId} AND jsonb_typeof(l.body) = 'array'
-        `)
-      ).rows[0] as
-        | {
-            body_rev: string | null;
-            line_count: number | string;
-            lines: unknown;
+    const meta = {
+      logId: row.logId,
+      sessionRowId: row.sessionRowId,
+      userId,
+      subAgentId: ctxRow.log_type === 'claude-subagent' ? ctxRow.sid : null,
+    };
+    const scanPart = async (
+      lines: readonly unknown[],
+      startIndex: number,
+      openToolUses: OpenToolUseMap,
+      part: Pick<ScannedPart, 'isFirstOfFull' | 'isLast' | 'bodyRev'>,
+    ): Promise<{ part: ScannedPart; outcome: WriteOutcome }> => {
+      const timedOutTeamPatterns = new Set<number>();
+      const timedOutRepoPatterns = new Set<number>();
+      const result = await scanTranscriptLines(
+        lines,
+        startIndex,
+        openToolUses,
+        {
+          fpKey: fpKey.key,
+          teamPatterns: [...config.teamPatterns, ...config.repoPatterns],
+          secretFileGlobs: config.secretFileGlobs,
+          onTeamPatternTimeout: (id) => timedOutTeamPatterns.add(id),
+          onRepoPatternTimeout: (id) => timedOutRepoPatterns.add(id),
+        },
+        meta,
+      );
+      const scanned: ScannedPart = {
+        ...part,
+        result,
+        linesScanned: startIndex + lines.length,
+        configKey,
+        fpKeyId: fpKey.keyId,
+        timedOutTeamPatterns,
+        timedOutRepoPatterns,
+      };
+      return { part: scanned, outcome: await this.writePart(row, scanned) };
+    };
+
+    // One snapshot for all reads, so the blocks and `body_rev` are of one version.
+    return this.db.transaction(
+      async (snapshot) => {
+        const [log] = (
+          await snapshot.execute(sql`
+            SELECT body_rev::text AS body_rev FROM logs WHERE id = ${row.logId}
+          `)
+        ).rows as { body_rev: string | null }[];
+        const bodyRev = log?.body_rev ?? null;
+        const lineCount =
+          (await this.bodyReader.lineCount(snapshot, row.logId)) ?? 0;
+
+        // Another config, a first scan, or a body that shrank: start over.
+        let isFirstOfFull =
+          row.configKey !== configKey ||
+          row.linesScanned <= 0 ||
+          lineCount < row.linesScanned;
+        let next = isFirstOfFull ? 0 : row.linesScanned;
+        let openToolUses = isFirstOfFull ? {} : row.openToolUses;
+        if (next === lineCount) {
+          const { outcome } = await scanPart([], next, openToolUses, {
+            isFirstOfFull,
+            isLast: true,
+            bodyRev,
+          });
+          return outcome === 'lost-lease' ? 'lost-lease' : 'scanned';
+        }
+
+        for await (const block of this.bodyReader.blocks(snapshot, row.logId, {
+          fromLine: next,
+        })) {
+          const lines = (JSON.parse(block.text) as unknown[]).slice(
+            next - block.firstLine,
+          );
+          const { part, outcome } = await scanPart(lines, next, openToolUses, {
+            isFirstOfFull,
+            isLast: next + lines.length === lineCount,
+            bodyRev,
+          });
+          if (outcome === 'lost-lease') return 'lost-lease';
+          if (outcome === 'restarted') return 'scanned';
+          isFirstOfFull = false;
+          next = part.linesScanned;
+          openToolUses = part.result.openToolUses;
+          if (this.stopped && !part.isLast) {
+            // The next start goes on from here; do not make it wait for the lease.
+            await this.releaseClaim(row);
+            return 'scanned';
           }
-        | undefined;
-      if (!appended || Number(appended.line_count) < row.linesScanned) {
-        full = true; // the body shrank or is no array: start over
-      } else {
-        startIndex = row.linesScanned;
-        lines = Array.isArray(appended.lines) ? appended.lines : [];
-        bodyRev = appended.body_rev;
-      }
-    }
-    if (full) {
-      const whole = (
-        await this.db.execute(sql`
-          SELECT body, body_rev::text AS body_rev FROM logs WHERE id = ${row.logId}
-        `)
-      ).rows[0] as { body: unknown; body_rev: string | null } | undefined;
-      lines = Array.isArray(whole?.body) ? whole.body : [];
-      bodyRev = whole?.body_rev ?? null;
-      startIndex = 0;
-    }
-
-    const timedOut = new Set<number>();
-    const repoTimedOut = new Set<number>();
-    const result = await scanTranscriptLines(
-      lines,
-      startIndex,
-      full ? {} : row.openToolUses,
-      {
-        fpKey: fpKey.key,
-        teamPatterns: [...config.teamPatterns, ...config.repoPatterns],
-        secretFileGlobs: config.secretFileGlobs,
-        onTeamPatternTimeout: (id) => timedOut.add(id),
-        onRepoPatternTimeout: (id) => repoTimedOut.add(id),
+        }
+        return 'scanned';
       },
-      {
-        logId: row.logId,
-        sessionRowId: row.sessionRowId,
-        userId,
-        subAgentId: ctxRow.log_type === 'claude-subagent' ? ctxRow.sid : null,
-      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
+  }
 
+  /** Gives a claimed row back; it stays pending. */
+  private async releaseClaim(row: ClaimedRow): Promise<void> {
+    await this.db.execute(sql`
+      UPDATE secret_scan_state SET lease_until = NULL
+       WHERE log_id = ${row.logId} AND lease_until = ${row.lease}::timestamptz
+    `);
+  }
+
+  /**
+   * Writes the findings and the state after one part of a transcript, if the lease is still ours.
+   * Renews the lease (and `row.lease`) unless it was the last part.
+   */
+  private async writePart(
+    row: ClaimedRow,
+    part: ScannedPart,
+  ): Promise<WriteOutcome> {
+    const { findings, openToolUses, hasGitStatus } = part.result;
     const disabledTeams: number[] = [];
-    const disabledRepos: string[] = [];
-    const written = await this.db.transaction(async (tx) => {
+    let disabledRepos = 0;
+    const lease = await this.db.transaction(async (tx) => {
       const locked = await tx.execute(sql`
         SELECT log_id FROM secret_scan_state
          WHERE log_id = ${row.logId} AND lease_until = ${row.lease}::timestamptz
          FOR UPDATE
       `);
-      if (locked.rows.length === 0) return false;
-      if (full) {
+      if (locked.rows.length === 0) return undefined;
+      if (part.isFirstOfFull) {
         await tx.execute(
           sql`DELETE FROM secret_findings WHERE log_id = ${row.logId}`,
         );
       }
-      for (
-        let i = 0;
-        i < result.findings.length;
-        i += SECRET_FINDINGS_INSERT_CHUNK
-      ) {
+      for (let i = 0; i < findings.length; i += SECRET_FINDINGS_INSERT_CHUNK) {
         await tx
           .insert(secretFindings)
-          .values(result.findings.slice(i, i + SECRET_FINDINGS_INSERT_CHUNK))
+          .values(findings.slice(i, i + SECRET_FINDINGS_INSERT_CHUNK))
           .onConflictDoNothing();
       }
-      await tx.execute(sql`
-        UPDATE secret_scan_state SET
-          pending = false,
-          config_key = ${configKey},
-          scanned_body_rev = ${bodyRev}::bigint,
-          rule_set_version = ${SECRET_RULE_SET_VERSION},
-          fp_key_id = ${fpKey.keyId},
-          lines_scanned = ${startIndex + lines.length},
-          open_tool_uses = ${JSON.stringify(result.openToolUses)}::jsonb,
-          has_git_status = ${full ? result.hasGitStatus : row.hasGitStatus || result.hasGitStatus},
-          lease_until = NULL,
-          attempts = 0,
-          last_error = NULL,
-          scanned_at = now()
-        WHERE log_id = ${row.logId}
-      `);
+      const [state] = (
+        await tx.execute(sql`
+          UPDATE secret_scan_state SET
+            pending = ${!part.isLast},
+            config_key = ${part.configKey},
+            scanned_body_rev = ${part.bodyRev}::bigint,
+            rule_set_version = ${SECRET_RULE_SET_VERSION},
+            fp_key_id = ${part.fpKeyId},
+            lines_scanned = ${part.linesScanned},
+            open_tool_uses = ${JSON.stringify(openToolUses)}::jsonb,
+            has_git_status = ${
+              part.isFirstOfFull
+                ? sql`${hasGitStatus}`
+                : sql`has_git_status OR ${hasGitStatus}`
+            },
+            lease_until = ${
+              part.isLast
+                ? sql`NULL`
+                : sql`now() + make_interval(secs => ${SECRET_SCAN_LEASE_SECONDS})`
+            },
+            attempts = 0,
+            last_error = NULL,
+            scanned_at = now()
+          WHERE log_id = ${row.logId}
+          RETURNING lease_until::text AS lease
+        `)
+      ).rows as { lease: string | null }[];
 
       // A team pattern that hit the time limit is disabled; its team's version moves on and
       // the team's transcripts (this one included) are re-scanned without it.
-      if (timedOut.size > 0) {
+      if (part.timedOutTeamPatterns.size > 0) {
         const teams = (
           await tx.execute(sql`
             UPDATE team_secret_patterns
                SET disabled_reason = ${TEAM_PATTERN_TIME_LIMIT_REASON}, updated_at = now()
-             WHERE id = ANY(${`{${[...timedOut].join(',')}}`}::int[])
+             WHERE id = ANY(${`{${[...part.timedOutTeamPatterns].join(',')}}`}::int[])
                AND disabled_reason IS NULL
             RETURNING team_id
           `)
@@ -514,12 +596,12 @@ export class SecretScanService implements OnModuleInit, OnModuleDestroy {
         }
       }
       // The same for a repository pattern: disabled, and its repository's transcripts re-scanned.
-      if (repoTimedOut.size > 0) {
+      if (part.timedOutRepoPatterns.size > 0) {
         const repos = (
           await tx.execute(sql`
             UPDATE repo_secret_patterns
                SET disabled_reason = ${TEAM_PATTERN_TIME_LIMIT_REASON}, updated_at = now()
-             WHERE id = ANY(${`{${[...repoTimedOut].join(',')}}`}::int[])
+             WHERE id = ANY(${`{${[...part.timedOutRepoPatterns].join(',')}}`}::int[])
                AND disabled_reason IS NULL
             RETURNING user_id, repo_url
           `)
@@ -530,25 +612,28 @@ export class SecretScanService implements OnModuleInit, OnModuleDestroy {
             Number(r.user_id),
             r.repo_url,
           );
-          disabledRepos.push(r.repo_url);
         }
+        disabledRepos = repos.length;
       }
-      return true;
+      return state?.lease ?? null;
     });
-    if (!written) return 'lost-lease';
-    if (disabledRepos.length > 0) {
+    if (lease === undefined) return 'lost-lease';
+    row.attempts = 0;
+    if (lease !== null) row.lease = lease;
+    if (disabledRepos === 0 && disabledTeams.length === 0) return 'written';
+
+    if (disabledRepos > 0) {
       this.logger.warn(
-        `${disabledRepos.length} repository secret pattern(s) hit the time limit and were disabled`,
+        `${disabledRepos} repository secret pattern(s) hit the time limit and were disabled`,
       );
     }
-    if (disabledRepos.length > 0) this.rerunRequested = true;
     for (const teamId of disabledTeams) {
       this.logger.warn(
         `Team ${teamId}: a secret pattern hit the time limit and was disabled`,
       );
     }
-    if (disabledTeams.length > 0) this.rerunRequested = true;
-    return 'scanned';
+    this.rerunRequested = true;
+    return 'restarted';
   }
 
   /** Keeps the row pending with one more attempt and a backoff lease; never drops it. */

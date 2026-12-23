@@ -6,8 +6,10 @@ import type { HookEditRecord } from './claude-extractor';
 // already-validated `HarnessSnapshotBody` (DD-9/DD-10); they never read artisyn lines
 // themselves for this purpose any more.
 import type { HarnessSnapshotBody } from './harness-snapshot';
+import type { LineSource } from './body-blocks/line-source';
 import { OTEL_REASON_KEYS, OTEL_STATES } from './otel/otel-facts.constants';
 import type { OtelStatusDto } from './otel/otel-facts.types';
+import { ownString } from './own-string';
 
 type AnyRecord = Record<string, unknown>;
 
@@ -18,7 +20,7 @@ function asRecord(v: unknown): AnyRecord | null {
   return null;
 }
 
-export function extractRepoUrls(lines: object[]): string[] {
+export function extractRepoUrls(lines: LineSource): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
   for (const line of lines) {
@@ -49,7 +51,7 @@ function extractFilenameFromIdeTag(text: string): string | null {
   return fullPath.split(/[/\\]/).pop() ?? fullPath;
 }
 
-export function extractFirstPrompt(lines: object[]): string | null {
+export function extractFirstPrompt(lines: LineSource): string | null {
   for (const line of lines) {
     const rec = line as AnyRecord;
     let raw: string | null = null;
@@ -70,11 +72,11 @@ export function extractFirstPrompt(lines: object[]): string | null {
     if (raw === null) continue;
 
     const stripped = stripIdeOpenedFiles(raw);
-    if (stripped !== '') return stripped;
+    if (stripped !== '') return ownString(stripped);
 
     // Prompt contained only <ide_opened_file> — fall back to the filename
     const filename = extractFilenameFromIdeTag(raw);
-    return filename ?? raw;
+    return ownString(filename ?? raw);
   }
   return null;
 }
@@ -126,7 +128,7 @@ const NON_ACTIVITY_LINE_TYPES = new Set([
  * "Smallest"/"largest" are by parsed value, not file order. Both are `null` when no activity
  * line has a usable timestamp.
  */
-export function extractTimestampRange(lines: object[]): {
+export function extractTimestampRange(lines: LineSource): {
   startTime: string | null;
   endTime: string | null;
 } {
@@ -157,7 +159,7 @@ export function extractTimestampRange(lines: object[]): {
   };
 }
 
-export function extractGitBranch(lines: object[]): string | null {
+export function extractGitBranch(lines: LineSource): string | null {
   for (const line of lines) {
     const git = asRecord((line as AnyRecord).git);
     const branch = git?.branch;
@@ -179,7 +181,7 @@ export function extractGitBranch(lines: object[]): string | null {
  * session simply stays un-normalised until an upload from an updated hook arrives, and
  * `renormaliseSessionChangedPaths()` then heals it from the stored raw paths.
  */
-export function extractGitRoots(lines: object[]): {
+export function extractGitRoots(lines: LineSource): {
   root: string | null;
   worktreeRoot: string | null;
 } {
@@ -230,12 +232,12 @@ export interface CodeInventoryEvent {
  * previous run's prefix was never committed, and the later measurement is the true one.
  */
 export function extractCodeInventory(
-  lines: object[],
+  lines: LineSource,
 ): CodeInventoryEvent | null {
   let best: CodeInventoryEvent | null = null;
   let bestMs = -Infinity;
 
-  for (const line of lines) {
+  for (const line of lines.only(['code-inventory'])) {
     const rec = line as AnyRecord;
     if (rec['type'] !== 'code-inventory') continue;
 
@@ -289,8 +291,8 @@ export interface HookStatusEvent {
   recommendations: { rule: string; message: string; detectedAt: string }[];
 }
 
-export function extractHookStatus(lines: object[]): HookStatusEvent | null {
-  for (const line of lines) {
+export function extractHookStatus(lines: LineSource): HookStatusEvent | null {
+  for (const line of lines.only(['hook-status'])) {
     const rec = line as AnyRecord;
     if (rec['type'] !== 'hook-status') continue;
 
@@ -373,7 +375,9 @@ function nonNegativeInt(v: unknown): number {
 }
 
 function stringOrNull(v: unknown, maxChars: number): string | null {
-  return typeof v === 'string' && v !== '' ? v.slice(0, maxChars) : null;
+  return typeof v === 'string' && v !== ''
+    ? ownString(v.slice(0, maxChars))
+    : null;
 }
 
 /** Longest `detail` / version string kept from an `otel-status` event. */
@@ -387,10 +391,10 @@ const OTEL_STATUS_TEXT_MAX = 255;
  * `ok` / `degraded` / `off` becomes null. An artisyn log can carry one line per Stop plus one
  * at SessionEnd, so the newest one wins.
  */
-export function extractOtelStatus(lines: object[]): OtelStatusEvent | null {
+export function extractOtelStatus(lines: LineSource): OtelStatusEvent | null {
   let best: OtelStatusEvent | null = null;
   let bestMs = -Infinity;
-  for (const line of lines) {
+  for (const line of lines.only(['otel-status'])) {
     const rec = line as AnyRecord;
     if (rec['type'] !== 'otel-status') continue;
     const timestamp = rec['timestamp'];
@@ -685,7 +689,9 @@ function readEditResultPayload(rec: AnyRecord): {
  * no DTO, so every field is checked rather than trusted. The first record for a given
  * `tool_use_id` wins — an upload can repeat an event, and the earliest is the real one.
  */
-export function extractEditResultRecords(lines: object[]): HookEditRecordIndex {
+export function extractEditResultRecords(
+  lines: LineSource,
+): HookEditRecordIndex {
   const index: HookEditRecordIndex = {
     root: new Map(),
     byAgentId: new Map(),

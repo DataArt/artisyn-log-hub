@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { and, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
+import { logStoredBytesText } from '../logs/body-blocks/log-body.sql';
 import { loadTreeCostRows, readTreeCost } from '../logs/session-tree-cost.sql';
 import {
   deletedSessionLog,
@@ -724,13 +725,9 @@ export class SessionsService {
    * session counts + total log payload size. Session "age" is
    * `MIN(logs.created_at)` per session
    * — identical semantics to what `SessionRetentionService` uses
-   * to judge purge-eligibility. Size is `SUM(pg_column_size(logs.body))`
-   * across all of a session's log rows, matching the
-   * metric already used at `admin.service.ts`'s `getRepos()`. `pg_column_size`
-   * reads the on-disk (TOASTed) representation directly, whereas
-   * `octet_length(body::text)` forces a full JSON re-serialization of every
-   * row first — negligible for small payloads but multi-seconds once
-   * individual log bodies reach multi-MB size.
+   * to judge purge-eligibility. Size is the stored size of the bodies
+   * (`logStoredBytesText`) across all of a session's log rows, the same metric as in
+   * `admin.service.ts`'s `getRepos()`.
    *
    * Returns the zero-value shape when there are no non-deleted sessions with
    * log rows, since `generate_series` with NULL bounds yields zero rows and
@@ -743,7 +740,7 @@ export class SessionsService {
         SELECT
           l.session_id,
           MIN(l.created_at) AS session_ts,
-          SUM(pg_column_size(l.body)) AS total_size_bytes
+          SUM(${sql.raw(logStoredBytesText('l'))}) AS total_size_bytes
         FROM logs l
         INNER JOIN sessions s ON s.id = l.session_id
         WHERE s.deleted = false

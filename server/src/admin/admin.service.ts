@@ -36,6 +36,7 @@ import { TooManyRequestsException } from '../auth/exceptions/too-many-requests.e
 import { SET_PASSWORD_LINK_TTL_MS } from '../auth/password-link-ttl';
 import { buildResetUrl } from '../auth/password-link-url';
 import { PasswordResetTokensService } from '../auth/password-reset-tokens.service';
+import { logStoredBytesText } from '../logs/body-blocks/log-body.sql';
 import { PLACEHOLDER_IMPORT_USER_PASSWORD_HASH } from '../logs/logs.service';
 import { UsersService } from '../users/users.service';
 import { TeamsService } from '../teams/teams.service';
@@ -652,11 +653,8 @@ export class AdminService {
                 AND cl.log_type = 'claude'
             )
         )`,
-        // pg_column_size() reads the on-disk (TOASTed) representation directly;
-        // octet_length(body::text) forces a full JSON re-serialization of every
-        // row before summing, which is fine for small payloads but turns into a
-        // multi-second scan once individual log bodies reach multi-MB size.
-        logSize: sql<number>`COALESCE(SUM(pg_column_size(${logs.body})), 0)`,
+        // The size on disk; the length of the JSON text would need every body read whole.
+        logSize: sql<number>`COALESCE(SUM(${sql.raw(logStoredBytesText('logs'))}), 0)`,
         maxUploadBytes: max(repositories.maxUploadBytes),
         lastSession: max(logs.endTime),
         firstSeen: min(logs.startTime),

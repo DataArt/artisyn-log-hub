@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type { DrizzleDb } from '../database/database.module';
+import { logBodyMissingText } from './body-blocks/log-body.sql';
 import { getDescendantSessionIds } from './session-tree.sql';
 
 /** The log types a session tree's log rows carry (the `/logs` rule). */
@@ -20,13 +21,12 @@ export interface TreeLogRowMeta {
   logType: TreeLogType;
   /** True for the root session's `claude` / `artisyn` rows. */
   isRoot: boolean;
+  /** The row has no body at all, neither in blocks nor in the old column. */
   bodyIsNull: boolean;
-  /** `logs.body_rev` as text (bigint); null for a legacy row the gzip builder has not reached. */
+  /** `logs.body_rev` as text (bigint); null for a legacy row that has none. */
   bodyRev: string | null;
   /** `(extract(epoch from updated_at)*1e6)::bigint` as text. */
   updatedAtMicros: string;
-  /** The stored gzip copy is valid (DD-9): `body_rev IS NOT NULL AND body_gz_rev = body_rev`. */
-  gzReady: boolean;
   parentSessionId: string | null;
   agentDescription: string | null;
   workflowPhase: string | null;
@@ -44,7 +44,6 @@ interface RawTreeLogRow {
   body_is_null: boolean;
   body_rev: DbScalar;
   updated_at_micros: DbScalar;
-  gz_ready: boolean;
   parent_session_id: string | null;
   agent_description: string | null;
   workflow_phase: string | null;
@@ -81,10 +80,9 @@ export async function readTreeLogsMeta(
            s.session_id,
            l.log_type,
            (s.id = ${rootRowId}) AS is_root,
-           (l.body IS NULL) AS body_is_null,
+           ${sql.raw(logBodyMissingText('l'))} AS body_is_null,
            l.body_rev::text AS body_rev,
            (extract(epoch from l.updated_at) * 1e6)::bigint::text AS updated_at_micros,
-           (l.body_rev IS NOT NULL AND l.body_gz_rev = l.body_rev) AS gz_ready,
            s.parent_session_id,
            s.agent_description,
            s.workflow_phase,
@@ -111,7 +109,6 @@ export async function readTreeLogsMeta(
       bodyIsNull: r.body_is_null === true,
       bodyRev: r.body_rev === null ? null : String(r.body_rev),
       updatedAtMicros: String(r.updated_at_micros ?? '0'),
-      gzReady: r.gz_ready === true,
       parentSessionId: r.parent_session_id ?? null,
       agentDescription: r.agent_description ?? null,
       workflowPhase: r.workflow_phase ?? null,

@@ -1,3 +1,4 @@
+import type { LineSource } from './body-blocks/line-source';
 import { splitCacheCreationTokens } from './claude-extractor';
 
 /**
@@ -126,13 +127,14 @@ function isQualifyingUserEvent(
 
 /**
  * Client parity: `log-parser.ts`'s `collectTurnUuids`. BFS over parent -> child, stopping at
- * the *other* turn roots so tokens stay attributed to a single turn. Note a stop uuid is
- * itself added to the set (it just isn't traversed through), exactly as on the client.
+ * the *other* turn roots so tokens stay attributed to a single turn (`startUuid` itself may be
+ * in `stopUuids`). Note a stop uuid is itself added to the set (it just isn't traversed
+ * through), exactly as on the client.
  */
 function collectTurnUuids(
   startUuid: string,
-  childrenByParent: Map<string, string[]>,
-  stopUuids: Set<string>,
+  childrenByParent: ReadonlyMap<string, string[]>,
+  stopUuids: ReadonlySet<string>,
 ): Set<string> {
   const visited = new Set<string>();
   const queue: string[] = [startUuid];
@@ -151,27 +153,12 @@ function collectTurnUuids(
   return visited;
 }
 
-/**
- * Is a `compact_boundary` the last *real* transcript line before `lineIndex`?
- *
- * A compaction boundary is emitted just before the prompt that continues the conversation on
- * the compacted context, but the raw body is not purely a transcript: the hook interleaves
- * uuid-less bookkeeping lines (`mode`, `last-prompt`, `file-history-delta`, …) and `isMeta`
- * notices between real events. Comparing raw line indices alone would therefore miss the
- * boundary whenever one of those happened to be written in between, so they are skipped.
- */
-function isPrecededByCompactBoundary(
-  records: AnyRecord[],
-  lineIndex: number,
-  compactBoundaryLineIndices: Set<number>,
-): boolean {
-  for (let i = lineIndex - 1; i >= 0; i--) {
-    if (compactBoundaryLineIndices.has(i)) return true;
-    const rec = records[i];
-    if (asString(rec['uuid']) === null || rec['isMeta'] === true) continue;
-    return false;
-  }
-  return false;
+function isCompactBoundary(rec: AnyRecord): boolean {
+  return (
+    rec['type'] === 'system' &&
+    rec['subtype'] === 'compact_boundary' &&
+    asRecord(rec['compactMetadata']) !== null
+  );
 }
 
 function extractFilePath(toolName: string, input: AnyRecord): string | null {
@@ -182,104 +169,122 @@ function extractFilePath(toolName: string, input: AnyRecord): string | null {
   return raw !== null && raw !== '' ? raw : null;
 }
 
+/** Paths of a record's file-tool calls, in call order. */
+function filePathsOf(rec: AnyRecord): string[] {
+  const paths: string[] = [];
+  for (const block of asArray(asRecord(rec['message'])?.['content']) ?? []) {
+    const b = asRecord(block);
+    if (b === null || b['type'] !== 'tool_use') continue;
+    const name = asString(b['name']);
+    if (name === null || !FILE_TOOL_NAMES.has(name)) continue;
+    const input = asRecord(b['input']);
+    if (input === null) continue;
+    const filePath = extractFilePath(name, input);
+    if (filePath !== null) paths.push(filePath);
+  }
+  return paths;
+}
+
 /**
  * Parses a raw Claude transcript into prompt turns carrying their own cache-creation
  * tokens, file paths and compaction flag. Threshold-free — see {@link classifyTurnCauses}.
  *
- * @param lines raw `logs.body` array (one transcript event per entry)
+ * Reads the lines once and keeps only uuids, token counts and file paths of them.
+ *
+ * @param lines the lines of the log body (one transcript event per line)
  * @param isSubagentLog `true` for a `claude-subagent` log, where every event legitimately
  *   carries `isSidechain: true`; on a main-session log those events are sub-agent proxies
  *   already counted in the sub-agent's own log and are skipped, matching `extractClaudeStats`.
  */
 export function walkTurns(
-  lines: object[],
+  lines: LineSource,
   isSubagentLog: boolean = false,
 ): TurnWalkResult {
-  const records: AnyRecord[] = [];
-  for (const line of lines) {
-    const rec = asRecord(line);
-    if (rec !== null) records.push(rec);
-  }
-
-  const recordByUuid = new Map<string, AnyRecord>();
+  // File paths of the last record of each uuid; no entry when it is no assistant event or
+  // touched no file.
+  const pathsByUuid = new Map<string, string[]>();
   const childrenByParent = new Map<string, string[]>();
-  for (const rec of records) {
-    const uuid = asString(rec['uuid']);
-    if (uuid === null) continue;
-    recordByUuid.set(uuid, rec);
-    const parentUuid = asString(rec['parentUuid']);
-    if (parentUuid === null) continue;
-    const siblings = childrenByParent.get(parentUuid);
-    if (siblings) siblings.push(uuid);
-    else childrenByParent.set(parentUuid, [uuid]);
-  }
-
-  // Pass 1 — per-event cache creation, de-duplicated by message.id across the WHOLE session
-  // (not per turn), so the per-turn sums add up to the same total `extractClaudeStats()` reports.
+  // Per-event cache creation, de-duplicated by message.id across the WHOLE session (not per
+  // turn), so the per-turn sums add up to the same total `extractClaudeStats()` reports.
   const creationByUuid = new Map<string, number>();
   let totalCreationTokens = 0;
   const countedUsageKeys = new Set<string>();
-  for (const rec of records) {
-    if (rec['type'] !== 'assistant') continue;
-    if (!isSubagentLog && rec['isSidechain'] === true) continue;
+  const compactBoundaryUuids = new Set<string>();
+  // Qualifying user events, with the client's 1-based index over ALL user events.
+  const qualifying: Array<{
+    uuid: string | null;
+    index: number;
+    afterBoundary: boolean;
+  }> = [];
+  const qualifyingUuids = new Set<string>();
+  let userEventCounter = 0;
+  // Is a `compact_boundary` the last *real* transcript line so far?
+  //
+  // A compaction boundary is emitted just before the prompt that continues the conversation on
+  // the compacted context, but the raw body is not purely a transcript: the hook interleaves
+  // uuid-less bookkeeping lines (`mode`, `last-prompt`, `file-history-delta`, …) and `isMeta`
+  // notices between real events. They do not end the "right after a boundary" state.
+  let afterBoundary = false;
+
+  const addCreation = (rec: AnyRecord, uuid: string | null): void => {
+    if (!isSubagentLog && rec['isSidechain'] === true) return;
     const message = asRecord(rec['message']);
-    if (message === null) continue;
-    const usage = asRecord(message['usage']);
-    if (usage === null) continue;
-    const uuid = asString(rec['uuid']);
-    const usageKey = asString(message['id']) ?? uuid;
+    const usage = asRecord(message?.['usage']);
+    if (usage === null) return;
+    const usageKey = asString(message?.['id']) ?? uuid;
     if (usageKey !== null) {
-      if (countedUsageKeys.has(usageKey)) continue;
+      if (countedUsageKeys.has(usageKey)) return;
       countedUsageKeys.add(usageKey);
     }
     const { write5m, write1h } = splitCacheCreationTokens(usage);
     const created = write5m + write1h;
-    if (created === 0) continue;
+    if (created === 0) return;
     totalCreationTokens += created;
     if (uuid !== null) {
       creationByUuid.set(uuid, (creationByUuid.get(uuid) ?? 0) + created);
     }
-  }
+  };
 
-  // Pass 2 — compaction boundaries, by uuid (inside a turn) and by line position
-  // (immediately before a turn's root, which is where a post-compaction prompt lands).
-  const compactBoundaryUuids = new Set<string>();
-  const compactBoundaryLineIndices = new Set<number>();
-  records.forEach((rec, lineIndex) => {
-    if (rec['type'] !== 'system') return;
-    if (rec['subtype'] !== 'compact_boundary') return;
-    if (asRecord(rec['compactMetadata']) === null) return;
-    compactBoundaryLineIndices.add(lineIndex);
+  for (const line of lines) {
+    const rec = asRecord(line);
+    if (rec === null) continue;
     const uuid = asString(rec['uuid']);
-    if (uuid !== null) compactBoundaryUuids.add(uuid);
-  });
+    const isAssistant = rec['type'] === 'assistant';
 
-  // Pass 3 — qualifying user events, with the client's 1-based index over ALL user events.
-  const qualifying: Array<{
-    rec: AnyRecord;
-    index: number;
-    lineIndex: number;
-  }> = [];
-  let userEventCounter = 0;
-  records.forEach((rec, lineIndex) => {
-    if (rec['type'] !== 'user') return;
-    userEventCounter++;
-    if (isQualifyingUserEvent(rec, isSubagentLog)) {
-      qualifying.push({ rec, index: userEventCounter, lineIndex });
+    if (uuid !== null) {
+      const paths = isAssistant ? filePathsOf(rec) : [];
+      if (paths.length > 0) pathsByUuid.set(uuid, paths);
+      else pathsByUuid.delete(uuid);
+      const parentUuid = asString(rec['parentUuid']);
+      if (parentUuid !== null) {
+        const siblings = childrenByParent.get(parentUuid);
+        if (siblings) siblings.push(uuid);
+        else childrenByParent.set(parentUuid, [uuid]);
+      }
     }
-  });
 
-  const allQualifyingUuids = new Set<string>();
-  for (const q of qualifying) {
-    const uuid = asString(q.rec['uuid']);
-    if (uuid !== null) allQualifyingUuids.add(uuid);
+    if (isAssistant) addCreation(rec, uuid);
+
+    if (rec['type'] === 'user') {
+      userEventCounter++;
+      if (isQualifyingUserEvent(rec, isSubagentLog)) {
+        qualifying.push({ uuid, index: userEventCounter, afterBoundary });
+        if (uuid !== null) qualifyingUuids.add(uuid);
+      }
+    }
+
+    if (isCompactBoundary(rec)) {
+      afterBoundary = true;
+      if (uuid !== null) compactBoundaryUuids.add(uuid);
+    } else if (uuid !== null && rec['isMeta'] !== true) {
+      afterBoundary = false;
+    }
   }
 
   const turns: WalkedTurn[] = [];
   const attributedUuids = new Set<string>();
 
-  for (const { rec, index, lineIndex } of qualifying) {
-    const uuid = asString(rec['uuid']);
+  for (const { uuid, index, afterBoundary } of qualifying) {
     if (uuid === null) {
       // Mirrors the client, which still emits a turn (with empty metrics) for a uuid-less
       // qualifying user event — keeping the two turn lists index-for-index comparable.
@@ -293,17 +298,11 @@ export function walkTurns(
       continue;
     }
 
-    const stopUuids = new Set(allQualifyingUuids);
-    stopUuids.delete(uuid);
-    const uuidSet = collectTurnUuids(uuid, childrenByParent, stopUuids);
+    const uuidSet = collectTurnUuids(uuid, childrenByParent, qualifyingUuids);
 
     let creationTokens = 0;
     const paths: string[] = [];
-    let hasCompactBoundary = isPrecededByCompactBoundary(
-      records,
-      lineIndex,
-      compactBoundaryLineIndices,
-    );
+    let hasCompactBoundary = afterBoundary;
 
     for (const memberUuid of uuidSet) {
       if (compactBoundaryUuids.has(memberUuid)) hasCompactBoundary = true;
@@ -314,20 +313,8 @@ export function walkTurns(
         creationTokens += created;
       }
 
-      const memberRec = recordByUuid.get(memberUuid);
-      if (memberRec === undefined || memberRec['type'] !== 'assistant')
-        continue;
-      const content = asArray(asRecord(memberRec['message'])?.['content']);
-      if (content === null) continue;
-      for (const block of content) {
-        const b = asRecord(block);
-        if (b === null || b['type'] !== 'tool_use') continue;
-        const name = asString(b['name']);
-        if (name === null || !FILE_TOOL_NAMES.has(name)) continue;
-        const input = asRecord(b['input']);
-        if (input === null) continue;
-        const filePath = extractFilePath(name, input);
-        if (filePath !== null) paths.push(filePath);
+      for (const filePath of pathsByUuid.get(memberUuid) ?? []) {
+        paths.push(filePath);
       }
     }
 
@@ -436,12 +423,12 @@ export interface DeferredToolsWalkResult {
  * index the `is_initial` inference needs on top of it.
  */
 export function walkDeferredToolsDelta(
-  lines: object[],
+  lines: LineSource,
 ): DeferredToolsWalkResult {
   const deferredSet = new Set<string>();
   const firstDeferredLineIndexByName = new Map<string, number>();
 
-  lines.forEach((line, lineIndex) => {
+  lines.only(['attachment']).forEach((line, lineIndex) => {
     const rec = asRecord(line);
     if (rec === null || rec['type'] !== 'attachment') return;
     const attachment = asRecord(rec['attachment']);

@@ -1,5 +1,9 @@
 import { LoggerService } from '@nestjs/common';
 import { PoolClient } from 'pg';
+import {
+  logBlocksText,
+  logLineCountText,
+} from '../logs/body-blocks/log-body.sql';
 import { SESSION_LIST_FLAGS_VERSION } from '../logs/session-list-flags';
 
 const CONTEXT = 'DatabaseInit';
@@ -26,17 +30,17 @@ function buildBackfillSql(pendingFilter: string): string {
     assistant_lines AS (
       SELECT DISTINCT ON (cl.session_id, COALESCE(evt->'message'->>'id', evt->>'uuid'))
         cl.session_id AS session_row_id,
-        ord,
+        b.first_line + t.no AS ord,
         evt
       FROM logs cl
-      CROSS JOIN LATERAL jsonb_array_elements(
-        CASE WHEN jsonb_typeof(cl.body) = 'array' THEN cl.body ELSE '[]'::jsonb END
-      ) WITH ORDINALITY AS t(evt, ord)
+      CROSS JOIN LATERAL ${logBlocksText('cl')} AS b
+      CROSS JOIN LATERAL jsonb_array_elements(b.body) WITH ORDINALITY AS t(evt, no)
       WHERE cl.log_type = 'claude'
         AND cl.session_id IN (SELECT session_id FROM pending)
         AND (evt->>'type') = 'assistant'
         AND (evt->>'isSidechain') IS DISTINCT FROM 'true'
-      ORDER BY cl.session_id, COALESCE(evt->'message'->>'id', evt->>'uuid'), ord DESC
+      ORDER BY cl.session_id, COALESCE(evt->'message'->>'id', evt->>'uuid'),
+        b.first_line + t.no DESC
     ),
     main AS (
       SELECT
@@ -50,14 +54,13 @@ function buildBackfillSql(pendingFilter: string): string {
     wf AS (
       SELECT DISTINCT cl.session_id AS session_row_id
       FROM logs cl
+      CROSS JOIN LATERAL ${logBlocksText('cl')} AS b
       WHERE cl.log_type = 'claude'
         AND cl.session_id IN (SELECT session_id FROM pending)
-        AND cl.body @> '[{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Workflow"}]}}]'::jsonb
+        AND b.body @> '[{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Workflow"}]}}]'::jsonb
         AND EXISTS (
           SELECT 1
-          FROM jsonb_array_elements(
-                 CASE WHEN jsonb_typeof(cl.body) = 'array' THEN cl.body ELSE '[]'::jsonb END
-               ) AS ev(e),
+          FROM jsonb_array_elements(b.body) AS ev(e),
                jsonb_array_elements(
                  CASE WHEN jsonb_typeof(ev.e -> 'message' -> 'content') = 'array'
                       THEN ev.e -> 'message' -> 'content' ELSE '[]'::jsonb END
@@ -71,11 +74,10 @@ function buildBackfillSql(pendingFilter: string): string {
     ),
     line_counts AS (
       -- Version 2: the claude log's line count, as the analytics timeline counted it.
-      SELECT cl.session_id AS session_row_id, jsonb_array_length(cl.body) AS line_count
+      SELECT cl.session_id AS session_row_id, ${logLineCountText('cl')} AS line_count
       FROM logs cl
       WHERE cl.log_type = 'claude'
         AND cl.session_id IN (SELECT session_id FROM pending)
-        AND jsonb_typeof(cl.body) = 'array'
     )
     UPDATE session_stats ss
     SET main_model = m.model,

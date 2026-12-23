@@ -17,7 +17,7 @@
     "record:demo": "node scripts/site/record-demo.mjs",
     "db:state": "node scripts/db-state.mjs",
     "build:client": "cd client && bun run build",
-    "build:server": "ncc build server/src/main.ts -o dist",
+    "build:server": "ncc build server/src/main.ts -o dist && node scripts/build-extract-worker.js",
     "build:copy:client": "copyfiles -u 2 \"client/dist/**/*\" dist/public",
     "build:copy:static": "copyfiles -u 2 \"server/src/public/**/*\" dist/public",
     "build:copy:env": "node -e \"require('fs').copyFileSync('.env.defaults', 'dist/.env')\"",

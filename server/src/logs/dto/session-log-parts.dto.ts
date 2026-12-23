@@ -131,6 +131,25 @@ export interface SessionLogPart {
   workflowPhase: string | null;
   /** Id of the workflow run that started the sub-agent. Null outside a workflow. */
   workflowRunId: string | null;
+  // Absent while the body is still in the old column `logs.body`.
+  /**
+   * The blocks of the log in their order, for reading it in pieces with `block`. The lines of all
+   * blocks together are the log. Absent for a log that can only be read as a whole.
+   */
+  blocks?: SessionLogBlock[];
+}
+
+/** One block of a stored log: some of its lines, normally up to 4 MB. */
+export interface SessionLogBlock {
+  /**
+   * Revision of the block, also the `ETag` of its answer. When a log grows, its earlier blocks keep
+   * their `rev` and need not be read again.
+   */
+  rev: string;
+  /** Number of log lines in the block. */
+  lines: number;
+  /** Size of the block as JSON text without compression, in bytes. The answer can differ a little. */
+  bytes: number;
 }
 
 // Response of `GET /api/v1/repositories/:repoId/sessions/:sessionId/logs/parts`.

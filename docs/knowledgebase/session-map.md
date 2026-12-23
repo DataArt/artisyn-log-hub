@@ -7,7 +7,7 @@ tags:
   - server
   - session-view
   - realtime
-generated: { by: "claude-code", at: "2026-11-24T12:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-23T20:01:56Z" }
 ---
 
 # Session Map Tab
@@ -77,14 +77,15 @@ Algorithm and examples: [`algorithms/session-logs-delta.md`](algorithms/session-
   is plain JSON. Any other answer is streamed by `writeDelta` under the same per-worker
   `LogStreamLimiter` as `/logs`, in the former key order (`reload, rootArtisynLines,
   rootClaudeLines, subagentAppends, newSubagents, subagentStats, workflows, liveness, serverTime,
-  cursor`). Each `lines` / `logs` value is one row's raw `jsonb_agg(…)::text` slice
-  (`readSliceText`, lines `(prevN, len]` bounded by the metadata's length so the cursor stays
-  exact), never parsed by the server. A row rewritten between the two reads aborts the response;
+  cursor`). Each `lines` / `logs` value is raw JSON text read block by block
+  (`writeSlice`: lines `(prevN, len]`, bounded by the metadata's length so the cursor stays exact;
+  the database cuts the first and last block, so a poll reads only the new lines), never parsed by
+  the server. All of them are read in one snapshot. A row rewritten between the two reads aborts the response;
   the next poll recovers.
 - **`subagentStats`** entries carry the same keys as `/logs`, ending with `cacheWrite5mTokens` /
   `cacheWrite1hTokens`.
-- **Workflows** are re-read — stored `session_stats.workflows` (`readStoredWorkflows`), else parsed from
-  the root claude body — and re-linked (`resolveWorkflowAgentLinkage`, `server/src/logs/workflow-linkage.ts`)
+- **Workflows** are re-read — stored `session_stats.workflows` (`TranscriptWorkflows.read`), else
+  extracted from the root claude body — and re-linked (`resolveWorkflowAgentLinkage`, `server/src/logs/workflow-linkage.ts`)
   only when the root `claude` row or the agent set changed; otherwise `workflows: null` (keep the old
   list).
 - **Liveness** is `computeOtelLiveness(otel_session_state, now)` from

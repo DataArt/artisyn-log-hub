@@ -24,7 +24,7 @@ class PartCacheCounterStore {
     this.counters.hits++;
   }
 
-  /** A cacheable part (numeric revision, valid gzip copy) was served from the database. */
+  /** A cacheable part (numeric revision) was served from the database. */
   miss(): void {
     this.counters.misses++;
   }

@@ -6,7 +6,7 @@ tags:
   - server
   - client
   - export
-generated: { by: "human:denistsyplakov", at: "2026-11-20T00:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-24T00:10:00+04:00" }
 ---
 
 # Session Export, Import and Statistics Export
@@ -73,6 +73,18 @@ sessions/<sessionId>/artisyn.jsonl
 Scope is `all`, a date range or a list of session ids. `GET …/export-import/scope` previews the
 session count and approximate size before a job starts. Sessions are processed in batches of
 `EXPORT_IMPORT_CHUNK_SIZE` (25), yielding the event loop between batches.
+
+**Memory.** The size of a transcript does not matter for either job:
+
+- **Export** reads a session in one read-only `REPEATABLE READ` transaction and streams each log
+  into its entry block by block (`LogBodyReader.blocks`), the next log only after the archive has
+  taken the previous one. The lines of other owners are stripped per block. The snapshot lines below
+  depend on the stored lines, so an `artisyn` body is walked once before it is written. A log
+  without lines gets no `.jsonl` entry, because the import refuses an empty one.
+- **Import** parses a `.jsonl` entry line by line into temporary files in
+  `<UPLOAD_QUEUE_DIR>/ingest-tmp/` (`spoolUpload`, the second pass of the
+  [upload queue](upload-queue.md), with a strict tolerance). `LogBodyWriter` stores them as blocks,
+  and the extraction thread reads the same files. Only `.json` entries are read whole.
 
 ### Harness snapshot in the exported archive
 
@@ -157,11 +169,14 @@ The import job aborts with an error status on the first problem:
 - a limit from `import-limits.ts` is exceeded, measured on the real decompressed bytes rather than
   the sizes the zip headers declare: `IMPORT_MAX_UPLOAD_BYTES` (default 5 GiB),
   `IMPORT_MAX_ENTRIES` (20000), `IMPORT_MAX_UNCOMPRESSED_BYTES` (20 GiB), `IMPORT_MAX_ENTRY_BYTES`
-  (400 MiB — below the V8 maximum string length, since one entry is read into one string);
+  (2,500 MiB). The message names the setting to raise;
+- a fixed limit is exceeded: 400 MiB for a `.json` entry (it is read into one string, and V8 limits
+  its length) or 200 MiB for one line of a `.jsonl` entry (below the `jsonb` limit).
+  `LOGS_MAX_LINE_MB` does not apply to imports;
 - an entry path is absolute or escapes the extraction root (`isSafeZipEntryPath`, the zip-slip
   guard), checked before anything is read or written;
 - `meta.formatVersion` differs from the importing server's `EXPORT_FORMAT_VERSION`;
-- a `.jsonl` entry has a malformed line. Import parsing is strict (`parseNdjsonLines`), unlike the
+- a `.jsonl` entry has a malformed line. Import parsing is strict (`NdjsonTolerance` with the ratio 0), unlike the
   upload queue, which tolerates a small share of torn lines (see
   [upload-queue.md](upload-queue.md) § "Malformed lines").
 

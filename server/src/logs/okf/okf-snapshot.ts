@@ -14,6 +14,7 @@ import {
   sessions,
   uploadQueue,
 } from '../../database/schema/index';
+import type { LineSource } from '../body-blocks/line-source';
 import { PENDING_QUEUE_STATUSES, SNAPSHOT_ID_RE } from '../harness-snapshot';
 import { topAncestorIdsSql } from '../session-tree.sql';
 import { isDotPathUnderRoot } from './okf-paths';
@@ -189,8 +190,8 @@ export function normaliseSnapshot(body: unknown): OkfSnapshotBody | null {
  * that validates wins; every rejected line is logged, and the upload is still processed
  * otherwise unchanged.
  */
-export function extractOkfSnapshot(lines: object[]): OkfSnapshotBody | null {
-  for (const line of lines) {
+export function extractOkfSnapshot(lines: LineSource): OkfSnapshotBody | null {
+  for (const line of lines.only(['okf-snapshot'])) {
     const rec = line as AnyRecord;
     if (rec['type'] !== 'okf-snapshot') continue;
 
@@ -232,8 +233,8 @@ export function extractOkfSnapshot(lines: object[]): OkfSnapshotBody | null {
 }
 
 /** Extracts the first valid `okf-snapshot-ref` id of an artisyn upload (DD-13). */
-export function extractOkfSnapshotRef(lines: object[]): string | null {
-  for (const line of lines) {
+export function extractOkfSnapshotRef(lines: LineSource): string | null {
+  for (const line of lines.only(['okf-snapshot-ref'])) {
     const rec = line as AnyRecord;
     if (rec['type'] !== 'okf-snapshot-ref') continue;
     const id = rec['okfSnapshotId'];
@@ -402,7 +403,7 @@ export async function storeAndBindOkfSnapshot(
   tx: DrizzleDb,
   userId: number,
   sessionRowId: number,
-  lines: object[],
+  lines: LineSource,
 ): Promise<boolean> {
   const full = extractOkfSnapshot(lines);
   if (full !== null) {

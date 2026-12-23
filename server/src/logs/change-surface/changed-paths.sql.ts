@@ -13,6 +13,8 @@ import {
   extractEditResultRecords,
   type HookEditRecordIndex,
 } from '../artisyn-extractor';
+import { ArrayLineSource } from '../body-blocks/line-source';
+import { logBlocksText } from '../body-blocks/log-body.sql';
 import { descendantSessionsCte } from '../session-tree.sql';
 import {
   CHANGE_SURFACE_MAX_SCOPE_ROWS,
@@ -163,12 +165,11 @@ export async function loadSessionTreeEditRecords(
       evt->>'agent_id' AS agent_id,
       evt->'edit_result' AS edit_result
     FROM artisyn_log al
-    JOIN logs l ON l.id = al.id
-    CROSS JOIN LATERAL jsonb_array_elements(
-      CASE WHEN jsonb_typeof(l.body) = 'array' THEN l.body ELSE '[]'::jsonb END
-    ) AS evt
+    CROSS JOIN LATERAL ${sql.raw(logBlocksText('al'))} AS b
+    CROSS JOIN LATERAL jsonb_array_elements(b.body) WITH ORDINALITY AS t(evt, no)
     WHERE evt->>'hook_event_name' = 'PostToolUse'
       AND evt->'edit_result' IS NOT NULL
+    ORDER BY b.first_line + t.no
   `);
 
   const rows = result.rows as unknown as {
@@ -178,12 +179,14 @@ export async function loadSessionTreeEditRecords(
   }[];
 
   return extractEditResultRecords(
-    rows.map((row) => ({
-      hook_event_name: 'PostToolUse',
-      tool_use_id: row.tool_use_id,
-      agent_id: row.agent_id,
-      edit_result: row.edit_result,
-    })),
+    new ArrayLineSource(
+      rows.map((row) => ({
+        hook_event_name: 'PostToolUse',
+        tool_use_id: row.tool_use_id,
+        agent_id: row.agent_id,
+        edit_result: row.edit_result,
+      })),
+    ),
   );
 }
 

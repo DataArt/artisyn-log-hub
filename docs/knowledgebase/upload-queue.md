@@ -27,7 +27,9 @@ parsed on the request path. Column-level detail lives in
 | Route | `server/src/logs/logs-v2.controller.ts` |
 | Staging and chunk assembly | `server/src/logs/upload-queue.service.ts` (`UploadQueueService`) |
 | Worker | `server/src/logs/upload-queue-scheduler.service.ts` (`UploadQueueSchedulerService`) |
-| Tolerant NDJSON parse | `server/src/logs/ndjson-parser.ts` (`parseNdjsonLinesTolerant`) |
+| Two passes over a staged body | `server/src/logs/ingest-body.ts` (`digestStagedBody`, `spoolUpload`) |
+| Tolerant NDJSON parse | `server/src/logs/ndjson-parser.ts` (`NdjsonTolerance`) |
+| Lease renewal | `server/src/logs/upload-lease.ts` (`UploadLease`), `ingest-progress.ts` (`IngestProgress`) |
 | Stats config | `server/src/logs/upload-queue-stats.constants.ts` |
 | Admin API | `server/src/admin/admin-panel.controller.ts` (`upload-queue*` routes), `server/src/admin/upload-queue-stats.service.ts` |
 | Admin UI | `client/src/viewer/pages/admin/tabs/AdminUploadQueueTab.tsx`, `UploadQueueStatsPanel.tsx` |
@@ -73,27 +75,43 @@ unlinks named files, and the admin disk-usage figure sizes only `logs/`. A new s
    the lock the two deadlocked (`40P01`).
 5. **Fail or retry.** A read, parse or DB error is classified by `classifyUploadError`
    (`upload-error.ts`, rules in
-   [algorithms/upload-error-classify.md](algorithms/upload-error-classify.md)). A **transient** DB
-   error (deadlock, serialization failure, lock not available, lost connection) sends the row back
+   [algorithms/upload-error-classify.md](algorithms/upload-error-classify.md)). A **temporary**
+   error (deadlock, serialization failure, lock not available, lost connection, full disk, a crash of
+   the extraction thread) sends the row back
    to `pending` with `attempts + 1`; the claim skips it for `attempts × 2` s, and after
    `UPLOAD_QUEUE_MAX_ATTEMPTS` (default 5) it fails. Any other error fails the row at once. A failed
    row gets `status = 'failed'`, a short one-line `error_message` (never Drizzle's raw SQL and
-   parameters) and `error_kind` = `server` (Log Hub could not process a good file) or `file` (the
-   body is broken). The log line (`Logger.error`, which is how it reaches the admin Error Logs tab)
+   parameters) and `error_kind` = `server` (Log Hub could not process a good file), `refused` (see
+   "Refused uploads") or `file` (the body is broken). The log line (`Logger.error`, which is how it reaches the admin Error Logs tab)
    carries the attempt number, the kind and the Postgres `code` / `detail` / `constraint` / `table`.
    The hook sees the row as a warning on its next upload: `Hook uploaded broken file: …` for a
-   `file` row, `Log Hub could not process upload … (server-side error, not a hook problem; …)` for a
-   `server` row (and for a pre-0083 row whose message is a raw `Failed query:`). An upload into a
+   `file` row, ``Session `…`: transcript of … MB could not be processed (…). The file is kept, an
+   admin can retry it.`` for a `server` or `refused` row (and for a pre-0083 row whose message is a
+   raw `Failed query:`). The admin list shows the same text. An upload into a
    session owned by another user is marked `rejected_foreign_session` instead, and its file is
    deleted.
 6. **Recover.** A `processing` row whose `updated_at` is older than
    `UPLOAD_QUEUE_LEASE_TIMEOUT_MS` (default 3 min) goes back to `pending` with `attempts + 1`
    (`reclaimExpiredLeases`): a lost lease counts as an attempt (FR-10). A row that reaches
    `UPLOAD_QUEUE_MAX_ATTEMPTS` this way is **quarantined** instead — `status = 'failed'`,
-   `error_kind = 'file'`, `error_message = 'quarantined: lease lost N times'`, one error log line —
+   `error_kind = 'refused'`, `error_message = 'worker stopped N times'`, one error log line —
    so a body that keeps killing or stalling its worker is never claimed again (no new column or
    status: `attempts` is the retry budget). This runs at bootstrap and at the start of every tick,
    and only touches lapsed leases, so a row another worker is still processing is never disturbed.
+
+**Refused uploads** (2026-12-23-large-transcript-ingest, FR-14). `error_kind = 'refused'` marks a good
+file that this server cannot process now: a quarantined row, a line over `LOGS_MAX_LINE_MB` (at the
+first attempt), a crashed extraction thread or a full disk (after all attempts). Rows quarantined by
+earlier versions (`file` + `quarantined: lease lost …`) are treated the same (`refusedRowSql`).
+
+- The hook is never asked to send such a file again: `failedUploads` lists only `server` rows, and an
+  `upload-full` request is held back while the same `(user, session, log type)` has a refused row or
+  its retry is still queued. After a successful retry the held row is delivered. Only the newest
+  `upload-full` row of a file is kept.
+- The staged file stays until an admin clears it, a retry (`reprocess-failed`) succeeds or a later
+  **whole-file** upload of the same log completes. A completed append or OTEL chunk does not remove
+  it, because it does not have the refused lines; for the same reason it does not remove an
+  `upload-full` row.
 
 **Failed OTEL chunk records** (`otel_failed_chunks`, migration 0110, 2026-12-10-otel-loss-waf-heal
 FR-4). Every `claude-otel` row that becomes `failed` leaves one record keyed by its
@@ -195,8 +213,8 @@ and clean up what they just wrote); `part-cache/` is never touched.
   ([algorithms/ingest-body-inflate.md](algorithms/ingest-body-inflate.md)) under the ingest limits
   (`LOGS_MAX_BODY_MB`, `LOGS_MAX_GZIP_RATIO` past 16 MiB, zstd window 2^23); a chunked upload has
   no total cap. A plain file is read as is (it was bounded on receipt, or is a legacy reassembled
-  body). The stale-pointer recovery (above) lives here. `readStagedBody` reads the whole body as
-  UTF-8 text for the worker.
+  body). The stale-pointer recovery (above) lives here. The worker opens the stream twice, see
+  [Bounded-memory ingest](#bounded-memory-ingest).
 - **`unlinkStagedBody(row)`** removes the row's whole file set, best effort, at both locations: the
   named file, and for a row with an `upload_id` every `<uploadId>.chunk<N>…` slice in any encoding
   plus `<uploadId>.raw`. It serves scheduler complete, `failUploadFull`, `rejectForeignSession`
@@ -308,15 +326,42 @@ Hook `2.31.0`+ sends the optional query params `agentDescription` / `workflowPha
 They are staged on the `upload_queue` row as `agent_description` / `workflow_phase`
 (`varchar(255)`, nullable) — on the plain-upload insert and on the insert that creates a chunked
 upload's row (later chunks only update the counters). The scheduler reads them from the claimed
-row (`UploadQueueRawRow`) and passes `{ agentDescription, workflowPhase }` as the trailing
-`agentMeta` argument of `LogsService.upsert`, which copies only non-null values onto `sessions`
+row (`UploadQueueRawRow`) and passes `{ agentDescription, workflowPhase }` as
+`agentMeta` of the upload params of `LogsService.upsert`, which copies only non-null values onto `sessions`
 (never clearing a stored value). An invalid or empty value is stored as `NULL`, never a `400`.
+
+## Bounded-memory ingest
+
+The worker never holds a whole body: not as a buffer, a string or an array of lines, for any log
+type. `ingestRow` works in steps:
+
+1. **Pass 1** (`digestStagedBody`) hashes the staged stream line by line and stops at a line over
+   `LOGS_MAX_LINE_MB`. The content-hash check, the tombstone check and the hash skip follow.
+2. **Pass 2** (`spoolUpload`) parses each line, replaces binary payloads and writes temporary files in
+   `<UPLOAD_QUEUE_DIR>/ingest-tmp/`: canonical lines for the blocks and lines for the extractors. For a
+   transcript the latter leave out the parts of `toolUseResult` that no extractor reads
+   (`light-line.ts`). `TempScope` removes the files after success and failure.
+3. **`LogsService.upsert`** extracts what depends only on the lines (`artisyn-derived`, `otel-chunk`) in
+   the extraction thread, then opens one transaction: `logs` row, changed blocks
+   ([algorithms/log-body-blocks.md](algorithms/log-body-blocks.md)), derived rows
+   (`writeClaudeDerived`, extraction in the thread again). A failure or a killed worker rolls all of it
+   back, so the previous version stays complete.
+
+An OTEL chunk stays one `jsonb` value in `logs_otel`; one of more than about 4 MB is sent in parts.
+
+**Lease.** `UploadLease` checks four times per `UPLOAD_QUEUE_LEASE_TIMEOUT_MS` and sets `updated_at`
+when the ingest moved (lines, blocks, batches of rows, progress reports of the thread) or waits: for
+the extraction thread, or for the locks that the ingest of another session of the tree holds. The
+`UPDATE` also compares `attempts`, so a worker never extends a row that was reclaimed. An ingest that did
+not move for a whole timeout, or whose row is gone, loses the lease: `IngestProgress.stop` ends its
+job in the extraction thread and its next step, the transaction rolls back, and the worker leaves the
+row alone. The reclaim then counts the attempt.
 
 ## Malformed lines
 
 Concurrent hook appends to one session `.jsonl` can tear a few lines on filesystems where
 cross-process `O_APPEND` is not atomic (for example WSL with the repository on a Windows drive).
-The worker therefore uses `parseNdjsonLinesTolerant()`: up to `MAX_DROPPED_LINE_RATIO` (10%) of the
+The worker therefore uses `NdjsonTolerance`: up to `MAX_DROPPED_LINE_RATIO` (10%) of the
 non-blank lines may be malformed. Those lines are dropped and logged as one `warn` line with the
 first few line numbers, and the rest of the session is ingested. Above that ratio the body is
 treated as garbage and the row fails with the strict parser's error. Null characters are stripped
@@ -376,7 +421,8 @@ after the reboot.
 
 **Healing failed rows.** Whenever a row of a file `(user_id, session_id, log_type)` completes
 (processed, skipped or superseded), `deleteHealedFailedRows()` deletes that file's OLDER `failed`
-rows and unlinks their staged files — the stored log has moved past them. Without it a failed row
+rows and unlinks their staged files — the stored log has moved past them (for refused and
+`upload-full` rows only a whole-file upload counts, see "Refused uploads"). Without it a failed row
 stayed forever, every upload answer repeated its warning and the hook's `broken-upload-file`
 recommendation never cleared. The usual healing upload is the hook's whole-file re-send after
 `failedUploads`; for an old hook, its next upload of the same file. `rejected_foreign_session` rows
@@ -399,7 +445,8 @@ code-inventory and OTEL-status steps.
 `takeFailedUploadsForFeedback()` returns up to `FAILED_UPLOADS_MAX` (20) of the caller's `failed`
 rows with `error_kind = 'server'` not reported yet, as `{sessionId, type}`, and flags them
 `failure_delivered` in the same `UPDATE … RETURNING`, so each is reported once. The hook re-sends
-those files. The `warnings` list is unchanged.
+those files. The `warnings` list is unchanged. An `upload-full` request can be held back, see
+"Refused uploads".
 
 **Re-extract on edit-record change (DD-22).** Transcript stats depend on the tree's `artisyn`
 edit records. When an `artisyn` upload changes them (`edit_records_sha256`), `upsert` queues the
@@ -434,15 +481,17 @@ Hook `3.3.0`+ sends only the new complete lines of a `claude` / `claude-subagent
   full rows (`AND start_line IS NULL`), so an append row is never dropped unprocessed and never
   gets a `superseded` measurement that way.
 - **Worker branch.** The staged-file read, the `content_sha256` check and the tombstone pre-check
-  run as for a full row; `checkUnchanged` (hash skip) is skipped. The body is parsed with
-  `parseNdjsonLinesTolerant` and passed to `upsert` with `{ bodySha256: null, receivedAt,
+  run as for a full row; `checkUnchanged` (hash skip) is skipped. The body is parsed by
+  `spoolUpload` and passed to `upsert` with `{ bodySha256: null, receivedAt,
   appendStartLine: start_line }`. Inside the ingest transaction `decideIngestAppend`
   ([algorithms/ingest-append.md](algorithms/ingest-append.md)) compares the row with the stored
-  `logs` row (`body_received_at`, `jsonb_array_length(body)`):
-  - `append` — the stored body ends exactly at `start_line`: `upsert` stores body + delta and the
-    rest of the ingest (derived rows, `markTreeStale`) runs on the full body. `body_sha256` is
+  `logs` row (`body_received_at`, `LogBodyReader.lineCount`):
+  - `append` — the stored body ends exactly at `start_line`: `upsert` writes the last stored
+    block again with the delta after it, plus new blocks, and the
+    rest of the ingest (derived rows, `markTreeStale`) runs on the full body, read from the blocks
+    into a temporary file. `body_sha256` is
     written NULL, so the next full upload of the file is processed, not hash-skipped; the
-    `logs_body_guard` trigger advances `body_rev`.
+    block writer advances `body_rev`.
   - `stale` — the row is older than the stored body: `superseded`, completed with a `superseded`
     measurement, nothing written.
   - `upload-full` — no stored log, a NULL record count or a different one: the transaction rolls
@@ -521,20 +570,43 @@ Drains it covers and their unit of work:
 | `SessionCostRecomputeService` | each stale-cost batch claim (not under `SESSION_COST_RECOMPUTE_INLINE=true`, where a pricing write awaits the drain) |
 | `ShellFiguresBackfillService` | each pass (one claimed batch) |
 | `WorkflowsBackfillService` | each `session_stats` row |
-| `LogBodyGzService` | each `logs` row whose gzip copy is missing or stale |
+| `LogBodyGzService` | each block of `log_blocks` without its gzip part |
+| `LogBlocksMigrationService` | each old body still in `logs.body` |
 | `SessionReextractService` | each queued tree in `session_reextract_queue` |
 
 Admission always happens before a claim, never between a claim and its work, so a paused drain
 never holds rows it has already stamped as done.
 
-`LogBodyGzService` (`server/src/logs/log-body-gz.service.ts`) builds `logs.body_gz`, the gzip
-(level `LOG_BODY_GZIP_LEVEL` = 6) of `body::text` for `artisyn`, `claude` and `claude-subagent`
-rows. It runs a first pass on module init, then every `LOG_BODY_GZ_INTERVAL_MS` (default 15000),
-and `LogsService.upsert` / `importSession` nudge it after their commit. Per row, in one
-transaction: claim one row of the `idx_logs_body_gz_pending` predicate (newest first,
-`FOR UPDATE SKIP LOCKED`), read the body and `body_rev`, gzip it, and store the copy with its
-revision (assigning one from `logs_body_rev_seq` to a row written before migration 0096), guarded
-by the `body_rev` it read. A row whose build fails is skipped for the rest of the pass.
+`LogBodyGzService` (`server/src/logs/log-body-gz.service.ts`) fills the gzip part (`gz`,
+`gz_crc32`, `gz_text_bytes`) of the blocks that lack one, for every log type; the parts of a body
+join into one gzip stream ([algorithms/log-body-blocks.md](algorithms/log-body-blocks.md)). It runs a first pass on module init, then every `LOG_BODY_GZ_INTERVAL_MS` (default 15000),
+and `LogsService.upsert` / `importSession` nudge it after their commit. Per block, in one
+transaction: lock one block of the `idx_log_blocks_gz_pending` predicate (newest log first,
+`FOR UPDATE SKIP LOCKED`), compress its text and store the part, so one block is in memory at a
+time. A block that fails is skipped for the rest of the pass. A body still in `logs.body` gets its
+parts after it has moved to blocks; the drain never writes `body_gz` or `body_rev`.
+
+`LogBlocksMigrationService` (`server/src/logs/log-blocks-migration.service.ts`) moves the bodies of
+earlier versions from `logs.body` to `log_blocks`, newest `body_rev` first. It runs on module init
+and every `LOG_BLOCKS_MIGRATION_INTERVAL_MS` (default 300000); a pass goes on until no old body is
+left, and later ticks only look at the empty partial index `idx_logs_body_blocks_pending`.
+
+- One worker of the cluster runs it: a session-level advisory lock on a connection of its own, freed
+  when that worker dies. The queue is in `logs`, so the job continues after a restart.
+- One transaction per body: the tree's ingest lock, the `logs` row, a copy in a temporary file, then
+  `LogBodyWriter.write` with `keepRevision`. `body`, `body_gz` and `body_gz_rev` are cleared;
+  `body_rev`, `body_sha256` and `updated_at` stay, so ETags, the skip of unchanged uploads and the
+  secret-scan progress do too. An old body that is not a JSON array stays, with block count 0.
+- `VACUUM logs` runs after every 200 bodies or 256 MB of text and at the end, so the freed space is
+  used again. A failed `VACUUM` is only logged. It frees nothing newer than the oldest open snapshot.
+- A body that fails is skipped until the next pass. The failed count, the last error and the finish
+  time are in `server_settings` under `log_blocks_migration` (`LogBlocksMigrationStatus`), and
+  `GET /api/v1/admin/system` returns them with the counts as `logBlocksMigration`.
+
+**How the drains read bodies.** `SessionReextractService`, `ToolUsageRebuildService`,
+`WorkflowsBackfillService` and `ShellFiguresBackfillService` read through `LogBodyReader`: the
+transcript of one tree node at a time goes block by block into a temporary line file, and the
+extractors run over that file in the extraction thread (`transcript-extraction.ts`).
 
 ## Rejected alternatives
 

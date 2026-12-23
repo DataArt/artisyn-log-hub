@@ -728,6 +728,9 @@ grep the controller.
   state file (the request never scans the folder) and `removedByDataDeletion`, which counts only
   the answering worker since its start. The contract row `F01-admin-system` pins only the status;
   the shape is asserted in `@S-ADM-01`. See [session-part-cache.md](session-part-cache.md).
+- The same answer carries `logBlocksMigration` (additive): `moved` (all bodies in blocks, new uploads
+  included), `remaining` (the failed ones included), `failed`, `lastError`, `finishedAt` (null while
+  bodies remain). See `LogBlocksMigrationService` in [upload-queue.md](upload-queue.md).
 - Model pricing: model ids contain `/`, so `PUT …/model-pricing/price` and `…/override` carry the
   id in the body; `fetch-anthropic` never answers an HTTP error (`{ result }`), while
   `import-openrouter` answers 502 on a fetch failure; an override over a future row → 409.

@@ -8,9 +8,15 @@
 // v8.takeCoverage() — which writes the profile into NODE_V8_COVERAGE right away — and answers with
 // `<flush file>.done`. No IPC channel is used: the server treats a process with `process.send` as a
 // cluster worker.
+//
+// The server's extraction thread inherits the preload and has a profile of its own: it writes it on
+// the same signal, and the main thread gives it a moment before it answers.
 
 const fs = require('fs');
 const v8 = require('v8');
+const { isMainThread } = require('worker_threads');
+
+const THREAD_FLUSH_MS = 1000;
 
 const flushFile = process.env.STAND_COVERAGE_FLUSH_FILE;
 
@@ -18,9 +24,13 @@ if (flushFile && process.env.NODE_V8_COVERAGE) {
   const timer = setInterval(() => {
     if (!fs.existsSync(flushFile)) return;
     clearInterval(timer);
+    if (!isMainThread) {
+      v8.takeCoverage();
+      return;
+    }
     try {
       v8.takeCoverage();
-      fs.writeFileSync(`${flushFile}.done`, 'ok\n', 'utf8');
+      setTimeout(() => fs.writeFileSync(`${flushFile}.done`, 'ok\n', 'utf8'), THREAD_FLUSH_MS);
     } catch (err) {
       fs.writeFileSync(`${flushFile}.done`, `error: ${err && err.message}\n`, 'utf8');
     }

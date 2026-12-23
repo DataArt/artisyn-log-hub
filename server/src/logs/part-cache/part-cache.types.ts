@@ -51,7 +51,7 @@ export interface PartCacheCurrentState {
 export interface PartCacheCounters {
   /** Cacheable parts served from a cache file. */
   hits: number;
-  /** Cacheable parts (numeric revision with a valid gzip copy) served from the database. */
+  /** Cacheable parts (numeric revision) served from the database. */
   misses: number;
   /** Cache files written. */
   fills: number;

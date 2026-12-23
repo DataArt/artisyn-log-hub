@@ -1190,6 +1190,16 @@
         "645c4398d74c9e41407103b12c8ede5da6c804dc3c05a34d93211bf917d345a7",
         "b6e106801a1508c8c8ef11c973f2e1aafd1a3cfae17d41c1c4c9c7fc8419026b"
       ]
+    },
+    {
+      "idx": 118,
+      "tag": "0118_log_blocks",
+      "when": 1797940800000,
+      "sha256": "d682598c69f2cb5d4bedd90386e02f5410e2179a615bfaf9631d0c9a2b605f5f",
+      "acceptedHashes": [
+        "8412d3e2cfb00cee09e45d16b431e7a049eca705be845404aad03ee8987a326d",
+        "d682598c69f2cb5d4bedd90386e02f5410e2179a615bfaf9631d0c9a2b605f5f"
+      ]
     }
   ]
 }

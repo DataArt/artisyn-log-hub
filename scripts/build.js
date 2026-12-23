@@ -3,8 +3,8 @@
 //
 // Measured breakdown of the old serial chain (30.4s total):
 //   build:client 14.5s | build:server 8.2s | hooks-installer 3.5s | the other 8 steps 4.2s
-// build:client (vite → client/dist), build:server (ncc → dist) and the hooks-installer branch
-// (→ server/src/public/static) write to three disjoint trees, so they are run concurrently here.
+// build:client (vite → client/dist), build:server (ncc → dist, then the extraction thread entry)
+// and the hooks-installer branch (→ server/src/public/static) write to three disjoint trees, so they are run concurrently here.
 // Everything that consumes their output runs afterwards, in one process (scripts/build-assets.js).
 // Before the parallel block, build:help generates client/public/help/*.md from user-docs/ and
 // build:openapi generates client/public/openapi/v1.json from the server's sources.

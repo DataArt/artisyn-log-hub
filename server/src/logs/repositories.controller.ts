@@ -55,7 +55,8 @@ import type {
   HookStateDetail,
 } from './hook-state.service';
 import { SetSessionFavoriteDto } from './dto/set-session-favorite.dto';
-import { extractWorkflows, type WorkflowRun } from './workflow-extractor';
+import { logBlocksText, logLineCountText } from './body-blocks/log-body.sql';
+import { TranscriptWorkflows } from './transcript-workflows';
 import { resolveWorkflowAgentLinkage } from './workflow-linkage';
 import { resolveSessionLogsAccess } from './session-logs-access';
 import { SessionLogsStreamService } from './session-logs-stream.service';
@@ -64,7 +65,8 @@ import {
   type TreeLogRowMeta,
 } from './session-tree-logs-meta';
 import {
-  partNotModified,
+  etagMatches,
+  partETag,
   SessionLogPartsService,
   setPartHeaders,
 } from './session-log-parts.service';
@@ -73,7 +75,6 @@ import type {
   SessionRootStats,
   SubagentStats,
 } from './dto/session-log-parts.dto';
-import { readStoredWorkflows } from './stored-workflows';
 import {
   SessionLogsDeltaService,
   selectSubagentStats,
@@ -545,9 +546,24 @@ const CHANGE_SURFACE_GROUP_BY_VALUES: readonly ChangeSurfaceGroupBy[] = [
   'user',
 ];
 
+/** Of a query over `logs` (without an alias): the `artisyn` log is one of the hook service. */
+const isHookServiceSql = sql<boolean>`EXISTS (
+  SELECT 1 FROM ${sql.raw(logBlocksText('logs'))} AS b
+  WHERE b.body @> '[{"event":"hook_service"}]'::jsonb
+)`;
+
 /** The bucket sizes the timeline may be rendered at; `none` is not one of them. */
 const CHANGE_SURFACE_TIMELINE_BUCKETS: readonly ChangeSurfaceTimelineBucket[] =
   ['hour', 'day', 'week'];
+
+/** `?block=` of a log part; 400 unless it is a non-negative integer. */
+function parseBlockNo(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) {
+    throw new BadRequestException('block must be a non-negative integer');
+  }
+  return Number(value);
+}
 
 function isChangeSurfaceTimelineBucket(
   value: string,
@@ -569,6 +585,7 @@ export class RepositoriesController {
     private readonly sessionLogsDeltaService: SessionLogsDeltaService,
     private readonly sessionLogsStreamService: SessionLogsStreamService,
     private readonly sessionLogPartsService: SessionLogPartsService,
+    private readonly transcriptWorkflows: TranscriptWorkflows,
     private readonly repositoryRemoval: RepositoryRemovalService,
     private readonly sessionEffortService: SessionEffortService,
   ) {}
@@ -966,7 +983,7 @@ export class RepositoriesController {
         userEmail: schema.users.email,
         updatedAt: schema.logs.updatedAt,
         sortTime: sql<Date>`COALESCE(${schema.logs.endTime}, ${schema.logs.updatedAt})`,
-        isHookService: sql<boolean>`${schema.logs.body} @> '[{"event":"hook_service"}]'::jsonb`,
+        isHookService: isHookServiceSql,
       })
       .from(schema.sessions)
       .innerJoin(schema.logs, eq(schema.logs.sessionId, schema.sessions.id))
@@ -1450,10 +1467,9 @@ export class RepositoriesController {
         branchParam,
       );
 
-    const isHookServiceExpr = sql<boolean>`${schema.logs.body} @> '[{"event":"hook_service"}]'::jsonb`;
     const hideHookSessionsCondition =
       hideHookSessionsParam === 'true'
-        ? sql`NOT (${isHookServiceExpr})`
+        ? sql`NOT (${isHookServiceSql})`
         : undefined;
     const filterByUserEmailCondition = filterByUserEmail
       ? eq(schema.users.email, filterByUserEmail)
@@ -2540,25 +2556,22 @@ export class RepositoriesController {
     @Query('teamId', new ParseIntPipe({ optional: true })) teamId?: number,
   ): Promise<SessionLogPartsManifest> {
     const user = req.user as AuthUser;
-    const { sessionRowId, treeRows, extras } = await this.gatherSessionLogsMeta(
-      user,
-      repoId,
-      sessionId,
-      teamId,
-    );
+    const { sessionRowId, treeRows, extras, viewerIsOwner } =
+      await this.gatherSessionLogsMeta(user, repoId, sessionId, teamId);
     return this.sessionLogPartsService.buildManifest(
       sessionRowId,
       treeRows,
       extras,
+      viewerIsOwner,
     );
   }
 
-  // One part's body — a JSON array of log lines (DD-12). Served from the stored gzip copy when
-  // it is valid and the client accepts gzip, decompressed on the fly when it does not, and from
-  // `body::text` while the copy is not built yet. `ETag` is the part's revision; a matching
-  // `If-None-Match` answers 304 without reading the body or taking a stream permit. `?rev=` is
-  // only a cache-buster. A part outside the tree, or a `logType` not stored for that node, is
-  // 404 `Session log part not found`; a `logType` outside the three part types is 400.
+  // One part's body — a JSON array of log lines (DD-12), or one block of it (`?block=`). Read
+  // block by block; a gzip answer is joined from the compressed parts of the blocks. `ETag` is the
+  // revision of the part, or the block's `rev` in the manifest; a matching `If-None-Match` answers
+  // 304 without reading the body or taking a stream permit. `?rev=` is only a cache-buster. A part
+  // outside the tree, or a `logType` not stored for that node, is 404 `Session log part not
+  // found`; a `logType` outside the three part types is 400.
   /**
    * Returns one stored log of a session as a JSON array with one object per log line, in the order
    * they were written. The fields of a line are those that Claude Code or the Log Hub hook wrote
@@ -2566,7 +2579,8 @@ export class RepositoriesController {
    * personal skills, agents and instruction files and the commands, arguments and URLs of their own
    * MCP servers are removed. A log that is not in the list of stored logs is a 404, an unknown
    * `logType` a 400. Send the `ETag` of an earlier answer in `If-None-Match` to get a 304 when the
-   * log has not changed.
+   * log has not changed. A large log can be read in pieces with `block`: a block that is not in
+   * `blocks` of the list is a 404, and the `ETag` of the answer is the `rev` of the block.
    */
   @Get(':repoId/sessions/:sessionId/logs/parts/:partSessionId/:logType')
   @PatReadable({
@@ -2580,6 +2594,13 @@ export class RepositoriesController {
       contentType: 'application/json',
       schema: { type: 'array', items: { type: 'object' } },
     },
+    query: {
+      block: {
+        description:
+          'Position of a block in `blocks` of the log, from 0. The answer then holds only the lines of this block. When its `ETag` is not the `rev` you expect, the log has changed: read the list of logs again.',
+        schema: { type: 'integer', minimum: 0 },
+      },
+    },
     example: SESSION_LOG_PART_EXAMPLE,
   })
   async getSessionLogPart(
@@ -2590,6 +2611,7 @@ export class RepositoriesController {
     @Param('partSessionId') partSessionId: string,
     @Param('logType') logType: string,
     @Query('teamId', new ParseIntPipe({ optional: true })) teamId?: number,
+    @Query('block') blockParam?: string,
   ): Promise<void> {
     const user = req.user as AuthUser;
     const { sessionRowId, ownerUserId } = await resolveSessionLogsAccess(
@@ -2609,6 +2631,7 @@ export class RepositoriesController {
         'logType must be one of claude, artisyn, claude-subagent',
       );
     }
+    const blockNo = parseBlockNo(blockParam);
     const treeRows = await readTreeLogsMeta(this.db, sessionRowId);
     const part = treeRows.find(
       (r) =>
@@ -2621,8 +2644,32 @@ export class RepositoriesController {
     const stripped =
       logType === 'artisyn' && !viewerIsSessionOwner(user.id, ownerUserId);
 
-    if (partNotModified(req, part, stripped)) {
-      setPartHeaders(res, part, stripped);
+    if (blockNo !== undefined) {
+      const etag = await this.sessionLogPartsService.blockETag(
+        part.logId,
+        blockNo,
+        stripped,
+      );
+      if (etagMatches(req, etag)) {
+        setPartHeaders(res, etag);
+        res.status(304).end();
+        return;
+      }
+      await this.sessionLogsStreamService.runLimited(res, () =>
+        this.sessionLogPartsService.sendBlock(
+          req,
+          res,
+          part.logId,
+          blockNo,
+          stripped,
+        ),
+      );
+      return;
+    }
+
+    const etag = partETag(part, stripped);
+    if (etagMatches(req, etag)) {
+      setPartHeaders(res, etag);
       res.status(304).end();
       return;
     }
@@ -2694,52 +2741,35 @@ export class RepositoriesController {
     if (rootClaude.bodyIsNull)
       throw new UnprocessableEntityException('Log body is null');
 
-    const [subagentStatsRows, rootStatsRows, storedWorkflows] =
-      await Promise.all([
-        selectSubagentStats(this.db, descendantIds, sessionRowId),
-        // The root session's own productivity counters (`rootStats`), read from the
-        // same `session_stats` row the server-side tree rollup sums for the root node,
-        // with the same transcript guard as the descendant select above.
-        this.db
-          .select({
-            linesChanged: schema.sessionStats.linesChanged,
-            filesEditedWritten: schema.sessionStats.filesEditedWritten,
-            linesAdded: schema.sessionStats.linesAdded,
-            linesRemoved: schema.sessionStats.linesRemoved,
-            diffLinesCoveredCalls: schema.sessionStats.diffLinesCoveredCalls,
-            diffLinesTotalCalls: schema.sessionStats.diffLinesTotalCalls,
-          })
-          .from(schema.sessionStats)
-          .where(
-            and(
-              eq(schema.sessionStats.sessionId, sessionRowId),
-              sql`EXISTS (
+    const [subagentStatsRows, rootStatsRows, workflows] = await Promise.all([
+      selectSubagentStats(this.db, descendantIds, sessionRowId),
+      // The root session's own productivity counters (`rootStats`), read from the
+      // same `session_stats` row the server-side tree rollup sums for the root node,
+      // with the same transcript guard as the descendant select above.
+      this.db
+        .select({
+          linesChanged: schema.sessionStats.linesChanged,
+          filesEditedWritten: schema.sessionStats.filesEditedWritten,
+          linesAdded: schema.sessionStats.linesAdded,
+          linesRemoved: schema.sessionStats.linesRemoved,
+          diffLinesCoveredCalls: schema.sessionStats.diffLinesCoveredCalls,
+          diffLinesTotalCalls: schema.sessionStats.diffLinesTotalCalls,
+        })
+        .from(schema.sessionStats)
+        .where(
+          and(
+            eq(schema.sessionStats.sessionId, sessionRowId),
+            sql`EXISTS (
                 SELECT 1 FROM logs tl
                 WHERE tl.session_id = ${schema.sessionStats.sessionId}
                   AND tl.log_type IN ('claude', 'claude-subagent')
               )`,
-            ),
-          )
-          .limit(1),
-        readStoredWorkflows(this.db, sessionRowId),
-      ]);
-
-    // Workflow runs: stored at ingest (DD-6); until the backfill reaches an older session they
-    // are parsed from the root claude body, as before — that one row only.
-    let workflows: WorkflowRun[] = storedWorkflows ?? [];
-    if (storedWorkflows === null) {
-      const rootClaudeText = await this.sessionLogsStreamService.readBodyText(
-        rootClaude.logId,
-      );
-      try {
-        workflows =
-          rootClaudeText === null
-            ? []
-            : extractWorkflows(JSON.parse(rootClaudeText) as unknown[]);
-      } catch {
-        // malformed body — return empty workflows
-      }
-    }
+          ),
+        )
+        .limit(1),
+      // Stored at ingest (DD-6); extracted from the transcript until the backfill gets there.
+      this.transcriptWorkflows.read(sessionRowId),
+    ]);
 
     // Each WorkflowRun's full multi-level agent linkage, from every descendant session (with or
     // without a log row) — scoped to `descendantIds`, so no cross-session leakage is possible.
@@ -3428,7 +3458,8 @@ export class RepositoriesController {
             LEAD((evt->>'timestamp')::timestamptz)
               OVER (PARTITION BY al.session_id ORDER BY (evt->>'timestamp')::timestamptz) AS next_ts
           FROM logs al
-          CROSS JOIN LATERAL jsonb_array_elements(al.body) AS evt
+          CROSS JOIN LATERAL ${sql.raw(logBlocksText('al'))} AS b
+          CROSS JOIN LATERAL jsonb_array_elements(b.body) AS evt
           WHERE al.log_type = 'artisyn'
             AND al.session_id IN (SELECT session_row_id FROM raw_sessions)
             AND (evt->>'event') IN ('prompt_start', 'prompt_stop')
@@ -3451,7 +3482,7 @@ export class RepositoriesController {
             -- alphabetically-smallest model string instead, which is wrong whenever a session
             -- used more than one model. This is only a fallback here (session_stats.model wins
             -- via COALESCE below when present), but keep it consistent with the primary path.
-            (ARRAY_AGG(evt->'message'->>'model' ORDER BY ord) FILTER (
+            (ARRAY_AGG(evt->'message'->>'model' ORDER BY b.first_line + t.no) FILTER (
               WHERE (evt->>'type') = 'assistant' AND (evt->'message'->>'model') IS NOT NULL
             ))[1] AS model,
             SUM(CASE WHEN (evt->>'type') = 'assistant'
@@ -3470,7 +3501,8 @@ export class RepositoriesController {
                 sql`CASE WHEN (evt->>'type') = 'assistant' THEN ${value} ELSE 0 END`,
             )}
           FROM logs cl
-          CROSS JOIN LATERAL jsonb_array_elements(cl.body) WITH ORDINALITY AS t(evt, ord)
+          CROSS JOIN LATERAL ${sql.raw(logBlocksText('cl'))} AS b
+          CROSS JOIN LATERAL jsonb_array_elements(b.body) WITH ORDINALITY AS t(evt, no)
           WHERE cl.log_type = 'claude'
             AND cl.session_id IN (SELECT session_row_id FROM raw_sessions)
           GROUP BY cl.session_id
@@ -3505,7 +3537,8 @@ export class RepositoriesController {
                  CASE WHEN jsonb_typeof(tu->'input'->'edits') = 'array'
                       THEN tu->'input'->'edits' ELSE '[]'::jsonb END) e) AS multiedit_lines
           FROM logs cl
-          CROSS JOIN LATERAL jsonb_array_elements(cl.body) AS evt
+          CROSS JOIN LATERAL ${sql.raw(logBlocksText('cl'))} AS b
+          CROSS JOIN LATERAL jsonb_array_elements(b.body) AS evt
           CROSS JOIN LATERAL jsonb_array_elements(
             CASE WHEN jsonb_typeof(evt->'message'->'content') = 'array'
                  THEN evt->'message'->'content'
@@ -3545,7 +3578,8 @@ export class RepositoriesController {
                    ELSE 0 END
             ), 0) AS image_total_bytes
           FROM logs cl
-          CROSS JOIN LATERAL jsonb_array_elements(cl.body) AS evt
+          CROSS JOIN LATERAL ${sql.raw(logBlocksText('cl'))} AS b
+          CROSS JOIN LATERAL jsonb_array_elements(b.body) AS evt
           CROSS JOIN LATERAL jsonb_array_elements(
             CASE WHEN jsonb_typeof(evt->'message'->'content') = 'array'
                  THEN evt->'message'->'content'
@@ -3565,10 +3599,10 @@ export class RepositoriesController {
           GROUP BY cl.session_id
         ),
         log_lines_cte AS (
-          SELECT session_id, jsonb_array_length(body) AS log_line_count
-          FROM logs
-          WHERE log_type = 'claude'
-            AND session_id IN (SELECT session_row_id FROM raw_sessions)
+          SELECT cl.session_id, ${sql.raw(logLineCountText('cl'))} AS log_line_count
+          FROM logs cl
+          WHERE cl.log_type = 'claude'
+            AND cl.session_id IN (SELECT session_row_id FROM raw_sessions)
         )
         SELECT
           cs.session_row_id,
@@ -4082,8 +4116,12 @@ export class RepositoriesController {
 
   /**
    * Returns the minutes Claude Code worked in a repository on every day (UTC) of the period,
-   * ordered by day. Sessions that ran at the same time are counted once. A day without work has a
-   * row with 0. With `groupBy`, every group that has sessions in the period has a row for every
+   * ordered by day. Work is the time from a prompt to the last answer to it; the time a session
+   * waited for the user is left out, so this is much less than `endTime` minus `startTime` of the
+   * sessions. Sessions of this repository that ran at the same time are counted once. That overlap,
+   * and the day the work falls on, are approximate: the work of a session is taken as one block from
+   * its start. Work in several repositories at the same time is not merged: the sum over
+   * repositories counts it more than once. A day without work has a row with 0. With `groupBy`, every group that has sessions in the period has a row for every
    * day; without any sessions the list is empty. In a team with restricted access only the owner
    * and the managers may call it with `teamId`; anyone else gets a 403.
    *
@@ -4274,11 +4312,11 @@ export class RepositoriesController {
 
     const branchFilter =
       branches.length > 0
-        ? sql`COALESCE(l.git_branch, 'no branch') = ANY(${branches}::text[])`
+        ? inArray(sql`COALESCE(l.git_branch, 'no branch')`, branches)
         : sql`TRUE`;
 
     const userFilter =
-      users.length > 0 ? sql`u.email = ANY(${users}::text[])` : sql`TRUE`;
+      users.length > 0 ? inArray(sql`u.email`, users) : sql`TRUE`;
 
     /**
      * The `groupBy=attr:<key>` bucket label(s), fanning a session into one `timeline_sessions`
@@ -4432,7 +4470,8 @@ export class RepositoriesController {
             LEAD((evt->>'timestamp')::timestamptz)
               OVER (PARTITION BY l.id ORDER BY (evt->>'timestamp')::timestamptz) AS next_ts
           FROM logs l
-          CROSS JOIN LATERAL jsonb_array_elements(l.body) AS evt
+          CROSS JOIN LATERAL ${sql.raw(logBlocksText('l'))} AS b
+          CROSS JOIN LATERAL jsonb_array_elements(b.body) AS evt
           WHERE l.log_type = 'artisyn'
             AND l.session_id IN (SELECT session_id FROM timeline_sessions)
             AND (evt->>'event') IN ('prompt_start', 'prompt_stop')

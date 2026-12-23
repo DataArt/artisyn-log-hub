@@ -18,10 +18,16 @@
  *   (DD-9; `encoding` describes `stdin` / `stdout` / `stderr`, while `input` and `agentSaw` are
  *   always UTF-8 text).
  *
+ * Two steps, so that one transcript is read at a time: {@link scanToolUsageNode} takes what the
+ * rows need from one node's lines (in the extraction thread, so its result survives a structured
+ * clone), then {@link buildTreeToolUsage} joins the scans of all nodes with the wrapper records.
+ *
  * Pure: no DB, no Nest.
  */
 import type { BashParser } from '@loghub/bash-view';
 import { normalizeToolName } from '@loghub/tool-monitor';
+import type { LineSource } from '../body-blocks/line-source';
+import { ownString } from '../own-string';
 import type {
   ToolCallAgentKind,
   ToolCallHint,
@@ -40,14 +46,21 @@ import {
   type RecognizedCliCall,
 } from './cli-command-recognition';
 import {
-  collectToolUses,
+  type ExtractedMcpCall,
   extractMcpCalls,
   parseMcpToolName,
   transcriptCallDurationMs,
   transcriptCallStatus,
+  walkToolUses,
+  type ToolUseNodeMeta,
   type TranscriptToolUse,
 } from './mcp-call-extractor';
-import { computeSignals, type SignalToolUse } from './tool-call-signals';
+import {
+  computeSignals,
+  outputFacts,
+  type OutputFacts,
+  type SignalToolUse,
+} from './tool-call-signals';
 import {
   clampUtf8,
   type ParsedToolCallsLog,
@@ -59,7 +72,7 @@ import {
   type TranscriptCliCall,
 } from './wrapper-record-matching';
 
-/** One node of the tree with its transcript lines. */
+/** One node of the tree. */
 export interface ToolUsageTreeNode {
   /** `sessions.id` of the node. */
   sessionRowId: number;
@@ -68,10 +81,8 @@ export interface ToolUsageTreeNode {
   /** Sub-agent / workflow agent id of the node; null for the root. */
   agentId: string | null;
   agentKind: ToolCallAgentKind;
-  /** The node's transcript is a `claude-subagent` log (every line is a sidechain line). */
-  isSubagentLog: boolean;
-  /** The node's transcript lines (empty when it has none yet). */
-  entries: readonly object[];
+  /** What its transcript holds; null when it has none yet. */
+  scan: ToolUsageScan | null;
 }
 
 /** One `session_tool_usage` row to insert. */
@@ -88,9 +99,10 @@ export interface ToolUsageRow {
   outputs: ToolCallOutputs | null;
 }
 
-export interface BuildTreeToolUsageOptions {
-  /** The tree-sitter bash parser (`getServerBashParser()`); null falls back to the tokenizer. */
-  parser?: BashParser | null;
+export interface ToolUsageScanInputs {
+  node: ToolUseNodeMeta;
+  /** The CLI tools to recognise ({@link recognizedToolNames}). */
+  toolNames: readonly string[];
 }
 
 const SHELL_TOOL_NAMES: Record<string, ToolCallShell> = {
@@ -107,12 +119,39 @@ interface BuiltCall {
   output: ToolCallOutput | null;
 }
 
-/** Per node: its tool_uses, the signal view of them and the use index by `tool_use` id. */
-interface NodeScan {
-  node: ToolUsageTreeNode;
-  uses: TranscriptToolUse[];
+/** A Bash / PowerShell `tool_use` with recognised calls, as the rows need it. */
+interface ShellUse {
+  id: string | null;
+  ts: number | null;
+  cwd: string | null;
+  shell: ToolCallShell;
+  /** The command, clamped as the outputs store it. */
+  command: string;
+  inputPreview: string;
+  recognized: RecognizedCliCall[];
+  result: ShellUseResult | null;
+}
+
+/** What the rows need of a {@link ShellUse}'s result: at most the clamped text of it. */
+interface ShellUseResult {
+  resultTs: number | null;
+  durationMs: number | null;
+  status: ToolCallStatus;
+  agentSaw: { text: string; clamped: boolean };
+  /** UTF-8 bytes of the whole text. */
+  agentSawBytes: number;
+  isBlank: boolean;
+  facts: OutputFacts;
+}
+
+/** What the rows need of one node's transcript. */
+export interface ToolUsageScan {
+  /** The signal view of its `tool_use`s. */
   signalUses: SignalToolUse[];
-  indexById: Map<string, number>;
+  /** Its MCP calls, with their signals. */
+  mcpCalls: ExtractedMcpCall[];
+  /** Its shell calls, by the index of the `tool_use`. */
+  shellUses: Map<number, ShellUse>;
 }
 
 function asString(v: unknown): string | null {
@@ -178,44 +217,128 @@ function wrapperHints(
   return hints;
 }
 
-function scanNode(
-  node: ToolUsageTreeNode,
+/**
+ * Scans the transcript of one node. `parser` is the tree-sitter bash parser
+ * (`getServerBashParser()`); null falls back to the tokenizer.
+ */
+export function scanToolUsageNode(
+  entries: LineSource,
   parser: BashParser | null,
-  toolNames: readonly string[],
-): NodeScan & { recognizedByIndex: Map<number, RecognizedCliCall[]> } {
-  const uses = collectToolUses(node.entries, {
-    isSubagentLog: node.isSubagentLog,
-  });
-  const indexById = new Map<string, number>();
-  const recognizedByIndex = new Map<number, RecognizedCliCall[]>();
-  const signalUses: SignalToolUse[] = uses.map((use, i) => {
-    if (use.id !== null) indexById.set(use.id, i);
-    const shell = shellOf(use);
-    const output = use.result === null ? null : use.result.text;
-    if (shell !== null) {
+  { node, toolNames }: ToolUsageScanInputs,
+): ToolUsageScan {
+  const signalUses: SignalToolUse[] = [];
+  const shellUses = new Map<number, ShellUse>();
+  /** Output facts of the MCP calls, by the index of the `tool_use`. */
+  const mcpFacts = new Map<number, OutputFacts>();
+  const mcpIndexById = new Map<string, number>();
+
+  walkToolUses(entries, node.isSubagentLog, {
+    use(use) {
+      const shell = shellOf(use);
+      if (shell === null) {
+        const mcp = parseMcpToolName(use.name);
+        signalUses.push({
+          name: use.name,
+          calls:
+            mcp === null
+              ? []
+              : [{ tool: mcp.server, operation: mcp.operation }],
+          filePath: asString(use.input['file_path']),
+        });
+        if (mcp !== null && use.id !== null) mcpIndexById.set(use.id, use.seq);
+        return mcp !== null;
+      }
+
       const command = commandOf(use);
-      const recognized = recognizeCliCalls(parser, command, shell, toolNames);
-      if (recognized.length > 0) recognizedByIndex.set(i, recognized);
-      return {
+      // Copies: the arguments are parts of the whole command.
+      const recognized = recognizeCliCalls(
+        parser,
+        command,
+        shell,
+        toolNames,
+      ).map((r) => ({
+        tool: ownString(r.tool),
+        operation: ownString(r.operation),
+        args: r.args.map(ownString),
+      }));
+      signalUses.push({
         name: use.name,
         calls: recognized.map((r) => ({
           tool: r.tool,
           operation: r.operation,
         })),
         filePath: null,
-        output,
+      });
+      if (recognized.length === 0) return false;
+      shellUses.set(use.seq, {
+        id: use.id,
+        ts: use.ts,
+        cwd: use.cwd,
+        shell,
+        command: clampUtf8(command).text,
+        inputPreview: ownString(command.slice(0, INPUT_PREVIEW_CHARS)),
+        recognized,
+        result: null,
+      });
+      return true;
+    },
+    result(seq, result) {
+      const facts = outputFacts(signalUses, seq, result.text);
+      const use = shellUses.get(seq);
+      if (use === undefined) {
+        mcpFacts.set(seq, facts);
+        return;
+      }
+      use.result = {
+        resultTs: result.resultTs,
+        durationMs: transcriptCallDurationMs(use.ts, result),
+        status: transcriptCallStatus(result),
+        agentSaw: clampUtf8(result.text),
+        agentSawBytes: utf8Bytes(result.text),
+        isBlank: result.text.trim() === '',
+        facts,
       };
-    }
-    const mcp = parseMcpToolName(use.name);
-    return {
-      name: use.name,
-      calls:
-        mcp === null ? [] : [{ tool: mcp.server, operation: mcp.operation }],
-      filePath: asString(use.input['file_path']),
-      output,
-    };
+    },
   });
-  return { node, uses, signalUses, indexById, recognizedByIndex };
+
+  const mcpCalls = extractMcpCalls(entries, node).map(({ call, output }) => {
+    const index =
+      call.toolUseId !== null
+        ? mcpIndexById.get(call.toolUseId)
+        : Number(call.callId.slice('mcp-'.length));
+    const signals =
+      index === undefined || !Number.isInteger(index)
+        ? []
+        : computeSignals(signalUses, index, {
+            tool: call.tool,
+            operation: call.operation,
+            output: mcpFacts.get(index) ?? null,
+          });
+    return { call: { ...call, signals }, output };
+  });
+  return { signalUses, mcpCalls, shellUses };
+}
+
+/** The first spelling of each tool name wins, by its normalised form. */
+function toolNamesByKey(names: Iterable<string>): Map<string, string> {
+  const byKey = new Map<string, string>();
+  for (const name of names) {
+    const key = normalizeToolName(name);
+    if (key !== '' && !byKey.has(key)) byKey.set(key, name);
+  }
+  return byKey;
+}
+
+/**
+ * The CLI tool names to recognise: the owner's enabled monitored tools (none when the tree has no
+ * linked repository yet), then the tools of the wrapper records.
+ */
+export function recognizedToolNames(
+  monitored: Iterable<string>,
+  toolCallsLog: ParsedToolCallsLog | null,
+): string[] {
+  const recorded = toolCallsLog?.calls.map((record) => record.tool) ?? [];
+  return [...toolNamesByKey([...monitored, ...recorded]).values()];
 }
 
 function emptyOperationAggregate(): ToolUsageOperationAggregate {
@@ -306,70 +429,53 @@ function groupRows(built: readonly BuiltCall[]): ToolUsageRow[] {
 }
 
 /**
- * The `session_tool_usage` rows of one tree (rules above). `monitored` are the owner's enabled
- * monitored CLI tool names (an empty list when the tree has no linked repository yet).
+ * The `session_tool_usage` rows of one tree (rules above). `toolNames` are the names its nodes
+ * were scanned with.
  */
 export function buildTreeToolUsage(
   nodes: readonly ToolUsageTreeNode[],
   toolCallsLog: ParsedToolCallsLog | null,
-  monitored: readonly string[],
-  options: BuildTreeToolUsageOptions = {},
+  toolNames: readonly string[],
 ): ToolUsageRow[] {
-  const parser = options.parser ?? null;
   const records = toolCallsLog?.calls ?? [];
-
-  // Recognised CLI tool names, first spelling wins (monitored names before record names).
-  const toolNameByKey = new Map<string, string>();
-  for (const name of [...monitored, ...records.map((r) => r.tool)]) {
-    const key = normalizeToolName(name);
-    if (key !== '' && !toolNameByKey.has(key)) toolNameByKey.set(key, name);
-  }
-  const toolNames = [...toolNameByKey.values()];
+  const toolNameByKey = toolNamesByKey(toolNames);
   const canonicalTool = (name: string) =>
     toolNameByKey.get(normalizeToolName(name)) ?? name;
 
   const built: BuiltCall[] = [];
-  const scans = nodes.map((node) => scanNode(node, parser, toolNames));
+  const scanned = nodes.flatMap((node) =>
+    node.scan === null ? [] : [{ node, scan: node.scan }],
+  );
   const root = nodes.find((n) => n.isRoot) ?? nodes[0];
 
-  // MCP calls, per node.
-  for (const scan of scans) {
-    const { node } = scan;
-    for (const { call, output } of extractMcpCalls(node.entries, node)) {
-      const index =
-        call.toolUseId !== null
-          ? scan.indexById.get(call.toolUseId)
-          : Number(call.callId.slice('mcp-'.length));
-      const signals =
-        index === undefined || !Number.isInteger(index)
-          ? []
-          : computeSignals(scan.signalUses, index);
-      built.push({
-        nodeRowId: node.sessionRowId,
-        call: { ...call, signals },
-        output,
-      });
+  for (const { node, scan } of scanned) {
+    for (const { call, output } of scan.mcpCalls) {
+      built.push({ nodeRowId: node.sessionRowId, call, output });
     }
   }
 
   // CLI invocations of every node, joined to the wrapper records.
   const owners = new Map<
     TranscriptCliCall,
-    { scan: NodeScan; index: number }
+    {
+      node: ToolUsageTreeNode;
+      scan: ToolUsageScan;
+      index: number;
+      use: ShellUse;
+    }
   >();
   const transcriptCliCalls: TranscriptCliCall[] = [];
-  for (const scan of scans) {
-    for (const [index, recognized] of scan.recognizedByIndex) {
-      const use = scan.uses[index];
+  for (const { node, scan } of scanned) {
+    for (const [index, use] of scan.shellUses) {
       if (use.id === null) continue;
       const cliCall: TranscriptCliCall = {
         toolUseId: use.id,
         ts: use.ts,
         resultTs: use.result?.resultTs ?? null,
-        recognized,
-        agentSawBytes: use.result === null ? null : utf8Bytes(use.result.text),
+        recognized: use.recognized,
+        agentSawBytes: use.result?.agentSawBytes ?? null,
       };
-      owners.set(cliCall, { scan, index });
+      owners.set(cliCall, { node, scan, index, use });
       transcriptCliCalls.push(cliCall);
     }
   }
@@ -378,44 +484,45 @@ export function buildTreeToolUsage(
   for (const m of match.matched) {
     const owner = owners.get(m.call);
     if (owner === undefined) continue;
-    const { scan, index } = owner;
-    const use = scan.uses[index];
+    const { node, scan, index, use } = owner;
     const record = m.record;
     const tool = canonicalTool(m.call.recognized[m.slot].tool);
     const operation = operationOfArgs(record.args);
-    const command = commandOf(use);
-    const agentSaw = use.result === null ? null : use.result.text;
     built.push({
-      nodeRowId: scan.node.sessionRowId,
+      nodeRowId: node.sessionRowId,
       call: {
         callId: record.callId,
         channel: 'cli',
         tool,
         operation,
         ts: record.startedAt,
-        durationMs: record.durationMs ?? transcriptCallDurationMs(use),
+        durationMs: record.durationMs ?? use.result?.durationMs ?? null,
         status: wrapperCallStatus(record),
         hints: wrapperHints(record, m.cut, []),
         source: 'both',
-        shell: record.shell ?? shellOf(use),
+        shell: record.shell ?? use.shell,
         exitCode: record.exitCode,
         inBytes: record.bytes.stdin + utf8Bytes(record.args.join(' ')),
         outBytes: record.bytes.stdout + record.bytes.stderr,
         agentSawBytes: m.call.agentSawBytes,
         toolUseId: m.call.toolUseId,
-        agentId: scan.node.agentId,
-        agentKind: scan.node.agentKind,
-        inputPreview: command.slice(0, INPUT_PREVIEW_CHARS),
+        agentId: node.agentId,
+        agentKind: node.agentKind,
+        inputPreview: use.inputPreview,
         real: record.real,
         cwd: record.cwd ?? use.cwd,
         args: record.args,
         signals: computeSignals(scan.signalUses, index, {
           tool,
           operation,
-          output: wrapperText(record) ?? agentSaw,
+          output: wrapperText(record) ?? use.result?.facts ?? null,
         }),
       },
-      output: wrapperOutput(record, command, agentSaw),
+      output: wrapperOutput(
+        record,
+        use.command,
+        use.result?.agentSaw.text ?? null,
+      ),
     });
   }
 
@@ -459,50 +566,44 @@ export function buildTreeToolUsage(
   for (const t of match.transcriptOnly) {
     const owner = owners.get(t.call);
     if (owner === undefined) continue;
-    const { scan, index } = owner;
-    const use = scan.uses[index];
+    const { node, scan, index, use } = owner;
     const tool = canonicalTool(t.recognized.tool);
-    const command = commandOf(use);
     const result = use.result;
     const hints: ToolCallHint[] = ['no_wrapper'];
-    if (result !== null && result.text.trim() === '') hints.push('empty');
-    const output: ToolCallOutput = {
-      input: clampUtf8(command).text,
-      encoding: 'utf8',
-    };
+    const output: ToolCallOutput = { input: use.command, encoding: 'utf8' };
     if (result !== null) {
-      const saw = clampUtf8(result.text);
-      output.agentSaw = saw.text;
-      if (saw.clamped) hints.push('truncated');
+      if (result.isBlank) hints.push('empty');
+      output.agentSaw = result.agentSaw.text;
+      if (result.agentSaw.clamped) hints.push('truncated');
     }
     built.push({
-      nodeRowId: scan.node.sessionRowId,
+      nodeRowId: node.sessionRowId,
       call: {
         callId: `${t.call.toolUseId}:${t.slot}`,
         channel: 'cli',
         tool,
         operation: t.recognized.operation,
         ts: new Date(use.ts ?? 0).toISOString(),
-        durationMs: transcriptCallDurationMs(use),
-        status: transcriptCallStatus(result),
+        durationMs: result?.durationMs ?? null,
+        status: result?.status ?? 'no_result',
         hints,
         source: 'transcript',
-        shell: shellOf(use),
+        shell: use.shell,
         exitCode: null,
         inBytes: utf8Bytes(t.recognized.args.join(' ')),
         outBytes: t.call.agentSawBytes ?? 0,
         agentSawBytes: t.call.agentSawBytes,
         toolUseId: t.call.toolUseId,
-        agentId: scan.node.agentId,
-        agentKind: scan.node.agentKind,
-        inputPreview: command.slice(0, INPUT_PREVIEW_CHARS),
+        agentId: node.agentId,
+        agentKind: node.agentKind,
+        inputPreview: use.inputPreview,
         real: null,
         cwd: use.cwd,
         args: t.recognized.args,
         signals: computeSignals(scan.signalUses, index, {
           tool,
           operation: t.recognized.operation,
-          output: result === null ? null : result.text,
+          output: result?.facts ?? null,
         }),
       },
       output,

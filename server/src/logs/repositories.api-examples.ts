@@ -412,6 +412,18 @@ export const SESSION_LOG_PARTS_EXAMPLE: SessionLogPartsManifest = {
       agentDescription: null,
       workflowPhase: null,
       workflowRunId: null,
+      blocks: [
+        {
+          rev: '5d2c8e1fa4b07936c1e85d2fa9b374065d2c8e1fa4b07936c1e85d2fa9b37406',
+          lines: 1840,
+          bytes: 4182733,
+        },
+        {
+          rev: 'e07b3a9d6c51f248b7d09e3a5c61f824e07b3a9d6c51f248b7d09e3a5c61f824',
+          lines: 212,
+          bytes: 503918,
+        },
+      ],
     },
     {
       sessionId: SESSION_ID,
@@ -421,6 +433,13 @@ export const SESSION_LOG_PARTS_EXAMPLE: SessionLogPartsManifest = {
       agentDescription: null,
       workflowPhase: null,
       workflowRunId: null,
+      blocks: [
+        {
+          rev: '91c4f7ab3e6d2058f1a7c94b6e3d805291c4f7ab3e6d2058f1a7c94b6e3d8052',
+          lines: 96,
+          bytes: 71204,
+        },
+      ],
     },
     {
       sessionId: SUBAGENT_ID,
@@ -430,6 +449,13 @@ export const SESSION_LOG_PARTS_EXAMPLE: SessionLogPartsManifest = {
       agentDescription: 'Find the checkout tests',
       workflowPhase: null,
       workflowRunId: null,
+      blocks: [
+        {
+          rev: '2ab86f0d4e93c715a08d6b2f4e97c1532ab86f0d4e93c715a08d6b2f4e97c153',
+          lines: 58,
+          bytes: 90412,
+        },
+      ],
     },
   ],
   subagentStats: {

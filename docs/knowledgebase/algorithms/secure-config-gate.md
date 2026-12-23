@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "Secure config gate: public mode and its limits"
 description: "Under REQUIRE_SECURE_CONFIG=true the server refuses to start on an unsafe public setup (no sign-in, non-Secure cookie, weak secret, non-https base URL, Cognito without an IdP allow-list), naming every failed rule at once; and every hardening limit resolves from one table: explicit value, else the public value under the flag, else the default, then clamp."
 tags: [algorithm, security, config, startup]
-generated: { by: "ai:claude", at: "2026-12-05T02:00:00+04:00" }
+generated: { by: "ai:claude", at: "2026-12-23T22:00:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -69,6 +69,7 @@ Limits (rows `SL-*`). Each limit in `LIMITS` has `default`, `public`, `min`, `ma
 |---|---|---|---|
 | `LOGS_MAX_BODY_MB` | 2500 | 128 | 1…2500 |
 | `LOGS_MAX_GZIP_RATIO` | 100 | 100 | 20…1032 |
+| `LOGS_MAX_LINE_MB` | 16 | 16 | 1…200 |
 | `API_KEY_FAIL_LIMIT` | 30 | 30 | 5…10000 |
 | `API_KEY_CACHE_TTL_SECONDS` | 60 | 60 | 5…600 |
 | `RATE_TRACKER_MAX_SOURCES` | 10000 | 10000 | 100…1000000 |
@@ -95,16 +96,17 @@ At startup `limitWarnings` logs one `config:` warning per limit var that is set 
 - Base URL http, http loopback, not a URL: SG-14, SG-15, SG-16.
 - Cognito list unset, only commas, set: SG-17, SG-18, SG-19; other mode needs none: SG-20.
 - All failures reported in order: SG-21, SG-22.
-- Explicit beats public: SL-03; clamp above / below: SL-04, SL-07, SL-08, SL-10, SL-11, SL-16;
+- Explicit beats public: SL-03; clamp above / below: SL-04, SL-07, SL-08, SL-10, SL-11, SL-16,
+  SL-18;
   the lowest value itself: SL-15; ignored
   values: SL-05 (`0`), SL-06 (`1e3`), SL-13 (`-5`); trimmed: SL-09; defaults and public values:
-  SL-01, SL-02, SL-14.
+  SL-01, SL-02, SL-14, SL-17.
 
 ## Examples
 
 Each row's `input.check` is `gate` (`input.env`, expected `{errors: [...]}`, compared exactly) or
 `limit` (`input.name`, `input.env`, expected `{value}`).
-Rows (38): [`docs/algorithm-examples/secure-config-gate.json`](../../algorithm-examples/secure-config-gate.json) — test data for the table test.
+Rows (40): [`docs/algorithm-examples/secure-config-gate.json`](../../algorithm-examples/secure-config-gate.json) — test data for the table test.
 
 ## Mutations
 

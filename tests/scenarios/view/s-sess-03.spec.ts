@@ -81,7 +81,7 @@ import { standMode } from '../helpers/auth-mode';
 import { loadExpected, materializeGolden } from '../helpers/golden';
 import { ownRepoId, promptSessionBodies, uploadPromptSession, uploadSubagent, type PromptSession } from '../helpers/prompt-session';
 import { COUNTED_IMAGES, imageTranscript, JPEG_B64, PAYLOADS, payloadsIn, PNG_B64, visionTokens } from '../fixtures/binary/binary-payloads';
-import { holdSessionTreeLock } from '../helpers/ingest';
+import { holdSessionTreeLock, storeOldBody } from '../helpers/ingest';
 import { waitForQueueIdle } from '../helpers/queue';
 import { expectJsonGzipPair, rawGet } from '../helpers/raw-http';
 import { hms, infoValue, int, logTurns, num, openSession, turnMetric, uploadGoldenRepo, usd4 } from '../helpers/session-view';
@@ -437,11 +437,7 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     }
     await waitForQueueIdle(db, owner.id);
     // A body stored before the change: the payloads written straight into the row (ingest would stub them).
-    await db.query(
-      `UPDATE logs l SET body = $2::jsonb FROM sessions s
-        WHERE s.id = l.session_id AND s.session_id = $1 AND l.log_type = 'claude'`,
-      [seeded, JSON.stringify(rowsOf.get(seeded))],
-    );
+    await storeOldBody(db, seeded, 'claude', rowsOf.get(seeded) ?? []);
     const repoId = await ownRepoId(owner.api, repoUrl);
     const partOf = (sessionId: string) =>
       `/api/v1/repositories/${repoId}/sessions/${encodeURIComponent(sessionId)}/logs/parts/${encodeURIComponent(sessionId)}/claude`;
@@ -1467,24 +1463,23 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
   expect(stand.runDir, 'STAND_RUN_DIR (the cache lives under it)').not.toBe('');
   const cacheDir = path.join(stand.runDir, 'upload-queue', 'part-cache');
   const cacheFile = (logId: number, rev: string) => path.join(cacheDir, String(logId), `${rev}.json.gz`);
-  /** The stored row of one part; `bodyGz` is null until the gzip copy matches the revision. */
-  const logRow = async (sessionId: string, logType: string): Promise<{ id: number; rev: string; bodyGz: Buffer | null }> => {
-    const { rows } = await db.query<{ id: string; rev: string; body_gz: Buffer | null }>(
+  /** The stored row of one part; `gzReady` once every block has its gzip part. */
+  const logRow = async (sessionId: string, logType: string): Promise<{ id: number; rev: string; gzReady: boolean }> => {
+    const { rows } = await db.query<{ id: string; rev: string; gz_ready: boolean }>(
       `SELECT l.id::text AS id, l.body_rev::text AS rev,
-              CASE WHEN l.body_rev IS NOT NULL AND l.body_gz_rev = l.body_rev THEN l.body_gz END AS body_gz
+              l.body_block_count IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM log_blocks b WHERE b.log_id = l.id AND b.gz IS NULL) AS gz_ready
          FROM logs l JOIN sessions s ON s.id = l.session_id
         WHERE s.session_id = $1 AND l.log_type = $2`,
       [sessionId, logType],
     );
     expect(rows, `one ${logType} row of ${sessionId}`).toHaveLength(1);
-    return { id: Number(rows[0].id), rev: rows[0].rev, bodyGz: rows[0].body_gz };
+    return { id: Number(rows[0].id), rev: rows[0].rev, gzReady: rows[0].gz_ready };
   };
-  /** A cached row whose gzip copy is built (LOG_BODY_GZ_INTERVAL_MS, 1 s on the stand). */
+  /** A row whose gzip parts are built (LOG_BODY_GZ_INTERVAL_MS, 1 s on the stand). */
   const gzReadyRow = async (sessionId: string, logType: string) => {
-    await expect.poll(async () => (await logRow(sessionId, logType)).bodyGz !== null, { timeout: 30_000 }).toBe(true);
-    const row = await logRow(sessionId, logType);
-    if (row.bodyGz === null) throw new Error(`${sessionId}/${logType} has no current gzip copy`);
-    return { ...row, bodyGz: row.bodyGz };
+    await expect.poll(async () => (await logRow(sessionId, logType)).gzReady, { timeout: 30_000 }).toBe(true);
+    return logRow(sessionId, logType);
   };
   const mtimeOf = (file: string): number | null => {
     try {
@@ -1549,13 +1544,15 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     }
   };
 
-  await test.step('16. a part read fills the cache: <logId>/<rev>.json.gz = body_gz, no temp file left; with body_gz overwritten in Postgres the reads still answer the original bytes (served from the file)', async () => {
+  await test.step('16. a part read fills the cache: <logId>/<rev>.json.gz is one gzip of the part, no temp file left; with the blocks overwritten in Postgres the reads still answer the original bytes (served from the file)', async () => {
     // Nothing in the browser may read parts behind the steps' backs from here on.
     await page.goto('about:blank');
     const row = await gzReadyRow(sid5, 'claude');
     const file = cacheFile(row.id, row.rev);
     const lines = await fetchPart(sid5, 'claude');
-    await readUntil(sid5, 'claude', () => readCacheFile(file)?.equals(row.bodyGz) ?? false, 'cache file = body_gz');
+    await readUntil(sid5, 'claude', () => readCacheFile(file) !== null, 'cache file written');
+    const cachedGz = readCacheFile(file) ?? Buffer.alloc(0);
+    expect(JSON.parse(zlib.gunzipSync(cachedGz).toString('utf8')) as unknown[], 'the cache file holds the lines').toEqual(lines);
     await expect.poll(() => tempFiles(path.dirname(file)), { message: 'no temp file left', timeout: 5_000 }).toEqual([]);
 
     // Admin view: the live scan sees the file and the cluster-summed counters see the fill and a
@@ -1572,29 +1569,35 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
         return (
           pc.current !== null &&
           pc.current.fileCount >= 1 &&
-          pc.current.sizeBytes >= row.bodyGz.length &&
+          pc.current.sizeBytes >= cachedGz.length &&
           pc.counters.hits >= 1 &&
           pc.counters.fills >= 1
         );
       }, { message: 'admin partCache: live size counts the file, counters show a fill and a hit', timeout: 30_000, intervals: [1_000] })
       .toBe(true);
 
-    // DD-16: the body guard fires only on UPDATE OF body, so body_gz can change under the same revision.
-    await db.query('UPDATE logs SET body_gz = $1 WHERE id = $2', [zlib.gzipSync('[]'), row.id]);
+    // The revision is on the logs row, so the blocks can change under the same revision.
+    const { rows: kept } = await db.query<{ block_no: number; body: string; gz: Buffer }>(
+      'SELECT block_no, body::text AS body, gz FROM log_blocks WHERE log_id = $1',
+      [row.id],
+    );
+    await db.query("UPDATE log_blocks SET body = '[]', gz = '' WHERE log_id = $1", [row.id]);
     try {
       const gz = await owner.api.get(partUrl(sid5, 'claude'), { headers: { 'Accept-Encoding': 'gzip' } });
       expect(gz.status()).toBe(200);
       expect(gz.headers()['etag']).toBe(`"${row.rev}"`);
       expect(gz.headers()['content-encoding']).toBe('gzip');
-      expect(gz.headers()['content-length'], 'the cached copy\'s length').toBe(String(row.bodyGz.length));
-      expect((await gz.json()) as unknown[], 'gzip read: the original lines, not the overwritten []').toEqual(lines);
+      expect(gz.headers()['content-length'], 'the cached copy\'s length').toBe(String(cachedGz.length));
+      expect((await gz.json()) as unknown[], 'gzip read: the original lines, not the overwritten blocks').toEqual(lines);
       const plain = await owner.api.get(partUrl(sid5, 'claude'), { headers: { 'Accept-Encoding': 'identity' } });
       expect(plain.status()).toBe(200);
       expect(plain.headers()['etag']).toBe(`"${row.rev}"`);
       expect(plain.headers()['content-encoding']).toBeUndefined();
       expect((await plain.json()) as unknown[], 'identity read: the original lines').toEqual(lines);
     } finally {
-      await db.query('UPDATE logs SET body_gz = $1 WHERE id = $2', [row.bodyGz, row.id]);
+      for (const block of kept) {
+        await db.query('UPDATE log_blocks SET body = $1::jsonb, gz = $2 WHERE log_id = $3 AND block_no = $4', [block.body, block.gz, row.id, block.block_no]);
+      }
     }
   });
 
@@ -1823,7 +1826,8 @@ test('@S-SESS-03b Logs parts cache: the 1 MB size cap evicts the least recently 
       (
         await db.query<{ id: string; rev: string; gz_len: number | null }>(
           `SELECT l.id::text AS id, l.body_rev::text AS rev,
-                  CASE WHEN l.body_rev IS NOT NULL AND l.body_gz_rev = l.body_rev THEN length(l.body_gz) END AS gz_len
+                  (SELECT CASE WHEN bool_and(b.gz IS NOT NULL) THEN sum(length(b.gz))::int END
+                     FROM log_blocks b WHERE b.log_id = l.id) AS gz_len
              FROM logs l JOIN sessions se ON se.id = l.session_id
             WHERE se.session_id = $1 AND l.log_type = 'claude'`,
           [s.sessionId],

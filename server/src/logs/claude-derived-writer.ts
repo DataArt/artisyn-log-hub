@@ -7,14 +7,23 @@ import {
   repositories,
 } from '../database/schema/index';
 import { selectEditResultRecordsForSession } from './artisyn-extractor';
+import type { LineFile } from './body-blocks/line-source';
 import { DEFAULT_HIGH_CACHE_CREATION_THRESHOLD } from './cache-ratio.sql';
 import {
   loadSessionTreeEditRecords,
   resolveSessionRepoRoots,
 } from './change-surface/changed-paths.sql';
 import { upsertSessionChangedPaths } from './change-surface/session-changed-paths-writer';
-import { extractClaudeStats } from './claude-extractor';
-import { rebuildSessionOkfAccess } from './okf/okf-access-writer';
+import type {
+  ClaudeDerivedInputs,
+  ClaudeDerivedValues,
+} from './claude-derived-extract';
+import type { ExtractionThread } from './extraction/extraction-thread.service';
+import { IngestProgress } from './ingest-progress';
+import {
+  loadOkfExtractOptions,
+  writeOkfNodeAccess,
+} from './okf/okf-access-writer';
 import { enqueueOtelReclass } from './otel/otel-facts-writer';
 import {
   type CauseStatsScope,
@@ -22,9 +31,10 @@ import {
 } from './session-cause-stats-writer';
 import { recomputeSessionCosts } from './session-cost/session-cost-writer';
 import {
+  type FileStatsScopeEntry,
+  replaceSessionFileStats,
   resolveFileStatsScopes,
   resolveSessionTreeRepoUrls,
-  writeSessionFileStats,
 } from './session-file-stats-writer';
 import { upsertSessionHarnessUsageRows } from './session-harness-usage-writer';
 import {
@@ -34,31 +44,63 @@ import {
 } from './session-stats-writer';
 import { upsertSessionToolStatsRows } from './session-tool-stats-writer';
 import { listTeamScopesForUrls, readConfigThreshold } from './team-repo-config';
-import { classifyTurnCauses, walkTurns } from './turn-walk';
 
 /** Input of {@link writeClaudeDerived}: one stored `claude` / `claude-subagent` transcript. */
 export interface ClaudeDerivedInput {
   sessionRowId: number;
   sessionId: string;
   logType: 'claude' | 'claude-subagent';
-  lines: object[];
+  /** The transcript's lines; the caller removes the file. */
+  file: LineFile;
   userId: number;
+  progress?: IngestProgress;
+}
+
+interface CauseStatsScopeEntry {
+  scope: CauseStatsScope;
+  threshold: number;
+}
+
+interface LoadedInputs {
+  extraction: ClaudeDerivedInputs;
+  fileStatsScopes: FileStatsScopeEntry[];
+  causeStatsScopes: CauseStatsScopeEntry[];
 }
 
 /**
  * Writes every row derived from one `claude` / `claude-subagent` transcript (impl-plan DD-23 of
  * 2026-11-23-session-logs-streaming): `session_stats` (with the stored workflows), request ids,
  * call tokens and costs, changed paths, tool stats, harness usage, file stats, OKF accesses and
- * cause stats. This is the former Step 3 of `LogsService.upsert()`, moved unchanged so the
- * upload, the zip import and the re-extract drain share one extraction.
+ * cause stats. The upload, the zip import and the re-extract drain share it.
  *
- * Runs on the caller's transaction handle. Any change to it means bumping `INGEST_VERSION`.
+ * Three steps: load the inputs, extract in the extraction thread, write the rows. Loading and
+ * writing run on the caller's transaction handle. Any change to the values means bumping
+ * `INGEST_VERSION`.
  */
 export async function writeClaudeDerived(
   tx: DrizzleDb,
+  thread: ExtractionThread,
   input: ClaudeDerivedInput,
 ): Promise<void> {
-  const { sessionRowId, sessionId, logType, lines, userId } = input;
+  const progress = input.progress ?? new IngestProgress();
+  const inputs = await loadInputs(tx, input);
+  const values = await progress.track((onProgress, signal) =>
+    thread.run(
+      'claude-derived',
+      input.file,
+      inputs.extraction,
+      onProgress,
+      signal,
+    ),
+  );
+  await writeRows(tx, input.sessionRowId, inputs, values, progress);
+}
+
+async function loadInputs(
+  tx: DrizzleDb,
+  { sessionRowId, sessionId, logType, userId }: ClaudeDerivedInput,
+): Promise<LoadedInputs> {
+  const isSubagentLog = logType === 'claude-subagent';
   // The hook's per-call records are an INPUT to extraction, never a patch
   // applied afterwards: both this path and
   // `recomputeAllSessionStats` rebuild `session_stats` and `session_changed_paths`
@@ -68,128 +110,102 @@ export async function writeClaudeDerived(
   const hookEditRecords = selectEditResultRecordsForSession(
     await loadSessionTreeEditRecords(tx, sessionRowId),
     sessionId,
-    logType === 'claude-subagent',
+    isSubagentLog,
   );
-  const stats = extractClaudeStats(
-    lines,
-    '',
-    logType === 'claude-subagent',
-    hookEditRecords,
+  // One root rule for changed paths, file stats and OKF accesses. The root comes from the
+  // tree's artisyn log and is routinely still unknown here (separate uploads, either order).
+  const repoRoots = await resolveSessionRepoRoots(tx, sessionRowId);
+  // One file-stats row set per config scope of the session tree's repo URLs: every team row,
+  // every user's personal row, plus the uploader's.
+  const fileStatsScopes = await resolveFileStatsScopes(
+    tx,
+    await resolveSessionTreeRepoUrls(tx, sessionRowId),
+    userId,
   );
+  const causeStatsScopes = await resolveCauseStatsScopes(
+    tx,
+    await getSessionRepoUrls(tx, sessionRowId),
+    userId,
+  );
+  return {
+    extraction: {
+      isSubagentLog,
+      hookEditRecords,
+      repoRoots,
+      fileCategories: fileStatsScopes.map(({ categories }) => categories),
+      okf: await loadOkfExtractOptions(tx, sessionRowId),
+      causeThresholds: causeStatsScopes.map(({ threshold }) => threshold),
+    },
+    fileStatsScopes,
+    causeStatsScopes,
+  };
+}
+
+async function writeRows(
+  tx: DrizzleDb,
+  sessionRowId: number,
+  { extraction, fileStatsScopes, causeStatsScopes }: LoadedInputs,
+  { stats, fileStats, okf, causes }: ClaudeDerivedValues,
+  progress: IngestProgress,
+): Promise<void> {
   await upsertSessionStatsRow(tx, sessionRowId, stats);
+  progress.advance();
   await replaceSessionRequestIds(
     tx,
     sessionRowId,
     stats.requestIds,
     stats.requestCalls,
+    () => progress.advance(),
   );
+  progress.advance();
   await enqueueOtelReclass(tx, sessionRowId);
   await replaceSessionCallTokens(tx, sessionRowId, stats.callTokens);
+  progress.advance();
   await recomputeSessionCosts(tx, [sessionRowId]);
+  progress.advance();
 
-  // Step 3a — changed paths. The repo root comes from the tree's artisyn log and
-  // is routinely still unknown here (separate uploads, either order); the raw paths are
-  // stored regardless and the artisyn branch of `upsert()` renormalises them once it lands.
-  // The same roots drive the file-category stats in Step 3b (one root rule).
-  const repoRoots = await resolveSessionRepoRoots(tx, sessionRowId);
+  // The raw paths are stored also without a repo root; the artisyn branch of `upsert()`
+  // renormalises them once the root lands.
   await upsertSessionChangedPaths(
     tx,
     sessionRowId,
     stats.changedPaths,
-    repoRoots,
+    extraction.repoRoots,
   );
   await upsertSessionToolStatsRows(tx, sessionRowId, stats.toolStats);
   await upsertSessionHarnessUsageRows(tx, sessionRowId, stats.harnessUsage);
+  progress.advance();
 
-  // Step 3b — populate session_file_stats: one row set per config scope of the session
-  // tree's repo URLs (every team row, every user's personal row, plus the uploader's).
-  // Read paths are made repo-relative against `repoRoots`; while the artisyn log has not
-  // landed yet they fall back to the KNOWN_TOP_LEVEL_DIRS heuristic and the artisyn
-  // branch of `upsert()` heals them (`rewriteSessionTreeFileStats`).
-  await writeSessionFileStats(
+  // Without a root the read paths fall back to the KNOWN_TOP_LEVEL_DIRS heuristic and no OKF
+  // access is found; the artisyn branch of `upsert()` heals both (`rewriteSessionTreeFileStats`).
+  await replaceSessionFileStats(
     tx,
     sessionRowId,
-    lines,
-    repoRoots,
-    await resolveFileStatsScopes(
-      tx,
-      await resolveSessionTreeRepoUrls(tx, sessionRowId),
-      userId,
-    ),
+    fileStatsScopes.map(({ scope }, i) => ({ scope, stats: fileStats[i] })),
   );
-  // Step 3b' — OKF access rows of this node (FR-3), same roots as the file stats. With
-  // no root yet nothing is stored; the heal rebuilds them once the artisyn log lands.
-  await rebuildSessionOkfAccess(
-    tx,
-    sessionRowId,
-    lines,
-    repoRoots,
-    logType === 'claude-subagent',
-  );
+  await writeOkfNodeAccess(tx, sessionRowId, okf);
+  progress.advance();
 
-  // Step 3c — populate session_cause_stats (one row per applicable config scope)
-  const sessionRepoUrls = await getSessionRepoUrls(tx, sessionRowId);
-  await upsertSessionCauseStats(
-    tx,
-    sessionRowId,
-    lines,
-    logType === 'claude-subagent',
-    userId,
-    sessionRepoUrls,
-  );
-}
-
-/**
- * Populates `session_cause_stats` — the cache-creation cause decomposition — for
- * every config scope the session is visible under.
- *
- * The decomposition depends on the high-cache-creation threshold, and that threshold is a
- * *scoped* config field: a team-wide value (`team_repo_config`) and a personal override
- * (`repo_config`) can be in force for the same session simultaneously. So, much like
- * `writeSessionFileStats`, one row is written per applicable scope — one per team linking
- * the session's URL (whether or not it has a config), plus the uploader's personal row.
- * Each scope's threshold comes from its own config, falling back to
- * {@link DEFAULT_HIGH_CACHE_CREATION_THRESHOLD}.
- *
- * The transcript is walked ONCE; only the (cheap) threshold classification is repeated per
- * scope — that is the entire reason `walkTurns` is threshold-free.
- */
-async function upsertSessionCauseStats(
-  tx: DrizzleDb,
-  sessionRowId: number,
-  lines: object[],
-  isSubagentLog: boolean,
-  userId: number,
-  sessionRepoUrls: string[],
-): Promise<void> {
-  const scopes = await resolveCauseStatsScopes(tx, sessionRepoUrls, userId);
-  if (scopes.length === 0) return;
-
-  const walk = walkTurns(lines, isSubagentLog);
-  const totalsByThreshold = new Map<
-    number,
-    ReturnType<typeof classifyTurnCauses>
-  >();
-
-  for (const { scope, threshold } of scopes) {
-    let totals = totalsByThreshold.get(threshold);
-    if (totals === undefined) {
-      totals = classifyTurnCauses(walk, threshold);
-      totalsByThreshold.set(threshold, totals);
-    }
+  for (const [i, { scope, threshold }] of causeStatsScopes.entries()) {
     await upsertSessionCauseStatsRow(
       tx,
       sessionRowId,
       scope,
       threshold,
-      totals,
+      causes[i],
     );
   }
 }
 
 /**
  * Resolves which `session_cause_stats` scopes to write for a session, with each scope's
- * own threshold. The threshold is read straight out of the config jsonb blob, and
+ * own threshold.
+ *
+ * The cause decomposition depends on the high-cache-creation threshold, a *scoped* config
+ * field: a team-wide value (`team_repo_config`) and a personal override (`repo_config`) can be
+ * in force for the same session simultaneously. So one row is written per applicable scope: one
+ * per team linking the session's URL (whether or not it has a config), plus the uploader's
+ * personal one. A scope without a threshold uses {@link DEFAULT_HIGH_CACHE_CREATION_THRESHOLD}. The threshold is read straight out of the config jsonb blob, and
  * only when it really is a JSON number — a malformed blob falls back to the default rather
  * than failing the whole upload.
  */
@@ -197,7 +213,7 @@ async function resolveCauseStatsScopes(
   tx: DrizzleDb,
   sessionRepoUrls: string[],
   userId: number,
-): Promise<Array<{ scope: CauseStatsScope; threshold: number }>> {
+): Promise<CauseStatsScopeEntry[]> {
   if (sessionRepoUrls.length === 0) {
     // Not linked to any repository yet (the claude log can arrive before its artisyn
     // sibling): there is no team config to consult, so the uploader's own scope with the
@@ -212,7 +228,7 @@ async function resolveCauseStatsScopes(
 
   // Every team linking the URL gets its row set: its own team config's threshold, else
   // the default — team-view readers always read `team_id = T`.
-  const scopes: Array<{ scope: CauseStatsScope; threshold: number }> = (
+  const scopes: CauseStatsScopeEntry[] = (
     await listTeamScopesForUrls(tx, sessionRepoUrls)
   ).map(({ teamId, config }) => ({
     scope: { teamId },
@@ -250,7 +266,7 @@ async function resolveCauseStatsScopes(
 
 /**
  * Repo URLs this session's logs are linked to — the input to every scoped per-session
- * stats write. Used by `upsertSessionCauseStats` only — file stats resolve
+ * stats write. Used for the cause stats only — file stats resolve
  * their scopes tree-wide via `resolveSessionTreeRepoUrls`.
  */
 async function getSessionRepoUrls(

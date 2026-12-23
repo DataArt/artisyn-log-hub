@@ -14,6 +14,8 @@ import {
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { Readable } from 'stream';
+import { pipeline } from 'stream/promises';
 import * as yauzl from 'yauzl';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
@@ -33,13 +35,23 @@ import {
   type ExportMetaJson,
   type SessionJson,
   isSafeZipEntryPath,
-  parseJsonlToArray,
+  readZipEntry,
   resolveExportImportStagingDir,
   serializeArrayToJsonl,
 } from './export-import-zip';
 import { sanitizeAgentMeta } from './agent-meta-param';
+import {
+  IngestTempFiles,
+  type TempScope,
+} from './body-blocks/ingest-temp-files.service';
+import { LineTooLongError } from './body-blocks/line-reader';
+import { type DrizzleTx, LogBodyReader } from './body-blocks/log-body-reader';
+import { logTextBytesText } from './body-blocks/log-body.sql';
 import { ExportImportJobsService } from './export-import-jobs.service';
-import { getImportLimits, ImportLimitError } from './import-limits';
+import { IMPORT_LINE_LIMIT, ImportLimitError } from './import-limits';
+import { type SpooledUpload, spoolUpload } from './ingest-body';
+import { IngestProgress } from './ingest-progress';
+import { NdjsonTolerance } from './ndjson-parser';
 import { loadHarnessSnapshot } from './harness-snapshot';
 import {
   projectHarnessSnapshotForViewer,
@@ -110,6 +122,35 @@ export class ImportArchiveInvalidError extends Error {
   }
 }
 
+/** What the lines added to an exported `artisyn.jsonl` depend on, from the stored lines. */
+interface ArtisynBodyMarks {
+  hasHarnessSnapshotRef: boolean;
+  /** `okfSnapshotId` of the first line of each type. */
+  firstOkfIdByType: Map<unknown, unknown>;
+  /** Snapshot id of the last external OKF line of each key (`externalKeyCompareForm`). */
+  lastExternalIdByKey: Map<string, unknown>;
+}
+
+/** One log as it goes to its `.jsonl` entry. */
+interface ExportedLog {
+  logId: number;
+  /** Lines before and after the stored ones. */
+  before?: object[];
+  after?: object[];
+  /** Applied to each stored line. */
+  project?: (line: unknown) => unknown;
+}
+
+/** The entries of one session folder that the import has read so far. */
+interface ImportedFolder {
+  name: string;
+  /** Owns the files of `claude` and `artisyn`. */
+  scope: TempScope;
+  meta: SessionJson | null;
+  claude: SpooledUpload | null;
+  artisyn: SpooledUpload | null;
+}
+
 /** `sessions.session_id` is `varchar(255)`. */
 const MAX_SESSION_ID_LENGTH = 255;
 
@@ -148,6 +189,8 @@ export class RepositoryExportImportService {
     private readonly logsService: LogsService,
     private readonly teamsService: TeamsService,
     private readonly configService: ConfigService,
+    private readonly bodyReader: LogBodyReader,
+    private readonly tempFiles: IngestTempFiles,
   ) {}
 
   /** `AUTH_MODE=none` — one effective user, so no ownership checks apply. */
@@ -479,8 +522,8 @@ export class RepositoryExportImportService {
    * staged zip. Sessions are grouped and written
    * one at a time as their three files (`session.json`, `claude.jsonl`,
    * `artisyn.jsonl`) are encountered — `runExportJob` always appends them
-   * together in that order, so at most one session's data is held in memory
-   * at a time, never the whole archive. Every entry path is zip-slip-checked
+   * together in that order. A transcript goes line by line to temporary files,
+   * so one line of it is held in memory at a time. Every entry path is zip-slip-checked
    * before it is ever read; the whole job aborts with an
    * error status on the first unsafe entry or unsupported `formatVersion`.
    * Never throws — every failure path reports `fail()` on the job row
@@ -494,38 +537,26 @@ export class RepositoryExportImportService {
     teamId?: number,
   ): Promise<void> {
     let processed = 0;
-    let currentSessionId: string | null = null;
-    let currentMeta: SessionJson | null = null;
-    let currentClaudeLines: object[] | null = null;
-    let currentArtisynLines: object[] | null = null;
+    let current: ImportedFolder | null = null;
     const processedAuthorIds = new Set<number>();
 
-    const flushCurrent = async (): Promise<void> => {
-      if (currentSessionId === null) return;
-      if (currentMeta === null) {
+    const finishFolder = async (folder: ImportedFolder): Promise<void> => {
+      try {
         // session.json was never seen for this folder — nothing to import.
-        currentSessionId = null;
-        currentClaudeLines = null;
-        currentArtisynLines = null;
-        return;
+        if (folder.meta === null) return;
+        await this.importOneSession(
+          folder,
+          folder.meta,
+          targetRepoUrl,
+          targetUserId,
+          teamId,
+          processedAuthorIds,
+        );
+      } finally {
+        await folder.scope.dispose();
       }
 
-      await this.importOneSession(
-        currentMeta,
-        currentClaudeLines,
-        currentArtisynLines,
-        targetRepoUrl,
-        targetUserId,
-        teamId,
-        processedAuthorIds,
-      );
-
       processed += 1;
-      currentSessionId = null;
-      currentMeta = null;
-      currentClaudeLines = null;
-      currentArtisynLines = null;
-
       if (processed % EXPORT_IMPORT_CHUNK_SIZE === 0) {
         await this.exportImportJobsService.updateProgress(jobId, processed);
         await new Promise<void>((resolve) => setImmediate(resolve));
@@ -565,25 +596,37 @@ export class RepositoryExportImportService {
             );
           if (!match) continue; // ignore unknown entries
 
-          const [, sessionId, kind] = match;
+          const [, name, kind] = match;
 
-          if (sessionId !== currentSessionId) {
-            await flushCurrent();
-            currentSessionId = sessionId;
+          if (current !== null && current.name !== name) {
+            await finishFolder(current);
+            current = null;
           }
+          current ??= {
+            name,
+            scope: this.tempFiles.scope(),
+            meta: null,
+            claude: null,
+            artisyn: null,
+          };
 
-          const raw = await this.readZipEntryToString(zipfile, entry);
           if (kind === 'session.json') {
-            currentMeta = JSON.parse(raw) as SessionJson;
-          } else if (kind === 'claude.jsonl') {
-            currentClaudeLines = parseJsonlToArray(raw);
-          } else if (kind === 'artisyn.jsonl') {
-            currentArtisynLines = parseJsonlToArray(raw);
+            const raw = await this.readZipEntryToString(zipfile, entry);
+            current.meta = JSON.parse(raw) as SessionJson;
+          } else {
+            const logType = kind === 'claude.jsonl' ? 'claude' : 'artisyn';
+            current[logType] = await this.spoolZipTranscript(
+              zipfile,
+              entry,
+              logType,
+              current.scope,
+            );
           }
         }
-        await flushCurrent();
+        if (current !== null) await finishFolder(current);
       } finally {
         zipfile.close();
+        await current?.scope.dispose();
       }
 
       await this.exportImportJobsService.updateProgress(jobId, processed);
@@ -621,9 +664,8 @@ export class RepositoryExportImportService {
    * already written stay. `deleted` is a silent skip.
    */
   private async importOneSession(
+    { claude, artisyn, scope }: ImportedFolder,
     meta: SessionJson,
-    claudeLines: object[] | null,
-    artisynLines: object[] | null,
     targetRepoUrl: string,
     targetUserId: number,
     teamId?: number,
@@ -631,20 +673,20 @@ export class RepositoryExportImportService {
   ): Promise<void> {
     const present: Array<{
       logType: 'claude' | 'artisyn';
-      lines: object[];
+      upload: SpooledUpload;
       userEmail: string;
     }> = [];
-    if (claudeLines && meta.logs.claude) {
+    if (claude && meta.logs.claude) {
       present.push({
         logType: 'claude',
-        lines: claudeLines,
+        upload: claude,
         userEmail: meta.logs.claude.userEmail,
       });
     }
-    if (artisynLines && meta.logs.artisyn) {
+    if (artisyn && meta.logs.artisyn) {
       present.push({
         logType: 'artisyn',
-        lines: artisynLines,
+        upload: artisyn,
         userEmail: meta.logs.artisyn.userEmail,
       });
     }
@@ -668,7 +710,7 @@ export class RepositoryExportImportService {
       }
       inputLogs.push({
         logType: log.logType,
-        lines: log.lines,
+        upload: log.upload,
         resolvedUserId,
       });
     }
@@ -691,6 +733,7 @@ export class RepositoryExportImportService {
       startTime: meta.startTime ?? null,
       endTime: meta.endTime ?? null,
       logs: inputLogs,
+      scope,
       targetRepoUrl,
       targetUserId,
       reassignToImporter: singleUser,
@@ -730,39 +773,36 @@ export class RepositoryExportImportService {
     zipfile: yauzl.ZipFile,
     entry: yauzl.Entry,
   ): Promise<string> {
-    // Bounded by IMPORT_MAX_ENTRY_BYTES: an entry is buffered into a
-    // single string, so it must stay well below the V8 max string length.
-    const { maxEntryBytes } = getImportLimits();
-    const stream = await zipfile.openReadStreamPromise(entry);
     const chunks: Buffer[] = [];
-    let size = 0;
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      stream.on('data', (chunk: Buffer) => {
-        if (settled) return;
-        size += chunk.length;
-        if (size > maxEntryBytes) {
-          settled = true;
-          stream.destroy();
-          reject(
-            ImportLimitError.exceeded('maxEntryBytes', size, maxEntryBytes),
-          );
-          return;
-        }
-        chunks.push(chunk);
-      });
-      stream.on('end', () => {
-        if (settled) return;
-        settled = true;
-        resolve();
-      });
-      stream.on('error', (err: Error) => {
-        if (settled) return;
-        settled = true;
-        reject(err);
-      });
-    });
-    return Buffer.concat(chunks, size).toString('utf8');
+    for await (const chunk of readZipEntry(zipfile, entry)) chunks.push(chunk);
+    return Buffer.concat(chunks).toString('utf8');
+  }
+
+  /**
+   * Parses a `.jsonl` entry into files of `scope`, the way the upload queue reads a staged body,
+   * except that one malformed line fails the import.
+   */
+  private async spoolZipTranscript(
+    zipfile: yauzl.ZipFile,
+    entry: yauzl.Entry,
+    logType: 'claude' | 'artisyn',
+    scope: TempScope,
+  ): Promise<SpooledUpload> {
+    try {
+      return await spoolUpload(
+        readZipEntry(zipfile, entry),
+        IMPORT_LINE_LIMIT,
+        logType,
+        scope,
+        new IngestProgress(),
+        new NdjsonTolerance(0),
+      );
+    } catch (err) {
+      if (err instanceof LineTooLongError) {
+        throw ImportLimitError.line(entry.fileName, err.message);
+      }
+      throw err;
+    }
   }
 
   private async writeExportZip(
@@ -773,48 +813,51 @@ export class RepositoryExportImportService {
     total: number,
     exportingUserId: number,
   ): Promise<void> {
-    await new Promise<void>((resolve, reject) => {
-      const output = fs.createWriteStream(filePath);
-      const archive = archiver('zip', { zlib: { level: 9 } });
-      let settled = false;
-      const settleResolve = () => {
-        if (settled) return;
-        settled = true;
-        resolve();
-      };
-      const settleReject = (err: Error) => {
-        if (settled) return;
-        settled = true;
-        reject(err);
-      };
+    const archive = archiver('zip', { zlib: { level: 9 } });
+    const failure = new AbortController();
+    const written = pipeline(archive, fs.createWriteStream(filePath));
+    // Ends the entry that is being read when the file cannot be written, e.g. on a full disk.
+    written.catch((err: unknown) => failure.abort(err));
 
-      output.on('close', settleResolve);
-      output.on('error', settleReject);
-      archive.on('error', settleReject);
-      archive.pipe(output);
-
+    try {
       archive.append(JSON.stringify(meta, null, 2), { name: 'meta.json' });
-
-      void (async () => {
-        try {
-          let processed = 0;
-          for (let i = 0; i < matching.length; i += EXPORT_IMPORT_CHUNK_SIZE) {
-            const chunk = matching.slice(i, i + EXPORT_IMPORT_CHUNK_SIZE);
-            await this.appendSessionChunk(archive, chunk, exportingUserId);
-            processed += chunk.length;
-            await this.exportImportJobsService.updateProgress(
-              jobId,
-              processed,
-              total,
-            );
-            await new Promise<void>((r) => setImmediate(r));
-          }
-          await archive.finalize();
-        } catch (err) {
-          settleReject(err instanceof Error ? err : new Error(String(err)));
+      for (let i = 0; i < matching.length; i += EXPORT_IMPORT_CHUNK_SIZE) {
+        const chunk = matching.slice(i, i + EXPORT_IMPORT_CHUNK_SIZE);
+        for (const session of chunk) {
+          // One version of the session for its values and all blocks of its logs.
+          await this.db.transaction(
+            (tx) =>
+              this.appendSession(
+                tx,
+                archive,
+                session,
+                exportingUserId,
+                failure.signal,
+              ),
+            { isolationLevel: 'repeatable read', accessMode: 'read only' },
+          );
         }
-      })();
-    });
+        await this.exportImportJobsService.updateProgress(
+          jobId,
+          i + chunk.length,
+          total,
+        );
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+    } catch (err) {
+      // An entry ended by `failure` only says that it was aborted.
+      const cause: unknown = failure.signal.aborted
+        ? failure.signal.reason
+        : err;
+      archive.destroy(
+        cause instanceof Error ? cause : new Error(String(cause)),
+      );
+      await written.catch(() => undefined);
+      throw cause;
+    }
+    // `written` reports its errors, and ends also when this promise never does.
+    archive.finalize().catch(() => undefined);
+    await written;
   }
 
   /**
@@ -822,18 +865,17 @@ export class RepositoryExportImportService {
    * covers every member's sessions) gets the owner's personal harness bodies stripped from its
    * `artisyn.jsonl` — both the prepended snapshot line and the body's own snapshot / legacy lines.
    */
-  private async appendSessionChunk(
+  private async appendSession(
+    tx: DrizzleTx,
     archive: archiver.Archiver,
-    chunk: MatchingSessionRow[],
+    session: MatchingSessionRow,
     exportingUserId: number,
+    signal: AbortSignal,
   ): Promise<void> {
-    const chunkRowIds = chunk.map((c) => c.sessionRowId);
-
-    const logRows = await this.db
+    const sessionLogs = await tx
       .select({
-        sessionRowId: logs.sessionId,
+        logId: logs.id,
         logType: logs.logType,
-        body: logs.body,
         userId: logs.userId,
         userEmail: users.email,
         firstPrompt: logs.firstPrompt,
@@ -846,24 +888,26 @@ export class RepositoryExportImportService {
       .innerJoin(users, eq(users.id, logs.userId))
       .where(
         and(
-          inArray(logs.sessionId, chunkRowIds),
+          eq(logs.sessionId, session.sessionRowId),
           inArray(logs.logType, ['claude', 'artisyn']),
         ),
       );
+    const claudeLog = sessionLogs.find((l) => l.logType === 'claude');
+    const artisynLog = sessionLogs.find((l) => l.logType === 'artisyn');
 
-    const statsRows = await this.db
+    const [statsRow] = await tx
       .select()
       .from(sessionStats)
       .where(
         and(
-          inArray(sessionStats.sessionId, chunkRowIds),
+          eq(sessionStats.sessionId, session.sessionRowId),
           // Excludes an OTEL-only session_stats row (no transcript ever
           // uploaded for it) from the export — repository export/import is out of
           // scope for telemetry_cost (it stays NULL until OTEL data is re-ingested
           // after import), and such a row has no transcript-derived data worth
           // exporting either.
           exists(
-            this.db
+            tx
               .select({ id: logs.id })
               .from(logs)
               .where(
@@ -876,143 +920,183 @@ export class RepositoryExportImportService {
         ),
       );
 
-    const fileStatsRows = await this.db
+    const fileStatsRows = await tx
       .select()
       .from(sessionFileStats)
-      .where(inArray(sessionFileStats.sessionId, chunkRowIds));
+      .where(eq(sessionFileStats.sessionId, session.sessionRowId));
 
-    const logsBySession = new Map<number, typeof logRows>();
-    for (const row of logRows) {
-      const list = logsBySession.get(row.sessionRowId) ?? [];
-      list.push(row);
-      logsBySession.set(row.sessionRowId, list);
+    const stats: Record<string, unknown> | null = statsRow
+      ? {
+          model: statsRow.model,
+          inputTokens: statsRow.inputTokens,
+          outputTokens: statsRow.outputTokens,
+          cacheReadTokens: statsRow.cacheReadTokens,
+          cacheWriteTokens: statsRow.cacheWriteTokens,
+          // Cache-write TTL split (subsets of cacheWriteTokens).
+          cacheWrite5mTokens: statsRow.cacheWrite5mTokens,
+          cacheWrite1hTokens: statsRow.cacheWrite1hTokens,
+          // Billable server-tool usage and fast-mode subsets of the
+          // input/output totals above.
+          webSearchRequests: statsRow.webSearchRequests,
+          inputTokensFast: statsRow.inputTokensFast,
+          outputTokensFast: statsRow.outputTokensFast,
+          workTimeMs: statsRow.workTimeMs,
+          filesEditedWritten: statsRow.filesEditedWritten,
+          linesChanged: statsRow.linesChanged,
+          imageCount: statsRow.imageCount,
+          imageTotalBytes: statsRow.imageTotalBytes,
+          mcpCallsTotal: statsRow.mcpCallsTotal,
+          mcpCallsByServer: statsRow.mcpCallsByServer,
+          // productivity/usage counters. Import re-derives every session_stats value
+          // through extractClaudeStats() on the imported body, so these are carried for
+          // completeness and inspectability rather than being read back on import.
+          linesAdded: statsRow.linesAdded,
+          linesRemoved: statsRow.linesRemoved,
+          commitCount: statsRow.commitCount,
+          prCount: statsRow.prCount,
+          turnCount: statsRow.turnCount,
+          diffLinesCoveredCalls: statsRow.diffLinesCoveredCalls,
+          diffLinesTotalCalls: statsRow.diffLinesTotalCalls,
+          tokenByServiceTier: statsRow.tokenByServiceTier,
+          fileStats: fileStatsRows.map((f) => ({
+            categoryName: f.categoryName,
+            fileCount: f.fileCount,
+            byteCount: f.byteCount,
+          })),
+        }
+      : null;
+
+    const sessionJson: SessionJson = {
+      sessionId: session.sessionId,
+      parentSessionId: session.parentSessionId,
+      workflowRunId: session.workflowRunId,
+      firstPrompt: artisynLog?.firstPrompt ?? null,
+      startTime: (
+        artisynLog?.startTime ??
+        artisynLog?.updatedAt ??
+        new Date(0)
+      ).toISOString(),
+      endTime: (
+        artisynLog?.endTime ??
+        artisynLog?.updatedAt ??
+        new Date(0)
+      ).toISOString(),
+      gitBranch: artisynLog?.gitBranch ?? null,
+      okfSnapshotId: session.okfSnapshotId,
+      agentDescription: session.agentDescription,
+      workflowPhase: session.workflowPhase,
+      stats,
+      logs: {
+        ...(claudeLog ? { claude: { userEmail: claudeLog.userEmail } } : {}),
+        ...(artisynLog ? { artisyn: { userEmail: artisynLog.userEmail } } : {}),
+      },
+    };
+
+    const baseDir = `sessions/${session.sessionId}`;
+    archive.append(JSON.stringify(sessionJson, null, 2), {
+      name: `${baseDir}/session.json`,
+    });
+    if (claudeLog) {
+      await this.appendLog(
+        tx,
+        archive,
+        `${baseDir}/claude.jsonl`,
+        { logId: claudeLog.logId },
+        signal,
+      );
     }
-
-    for (const session of chunk) {
-      const sessionLogs = logsBySession.get(session.sessionRowId) ?? [];
-      const claudeLog = sessionLogs.find((l) => l.logType === 'claude');
-      const artisynLog = sessionLogs.find((l) => l.logType === 'artisyn');
-
-      const statsRow = statsRows.find(
-        (s) => s.sessionId === session.sessionRowId,
-      );
-      const sessionFileStatsRows = fileStatsRows.filter(
-        (f) => f.sessionId === session.sessionRowId,
-      );
-
-      const stats: Record<string, unknown> | null = statsRow
-        ? {
-            model: statsRow.model,
-            inputTokens: statsRow.inputTokens,
-            outputTokens: statsRow.outputTokens,
-            cacheReadTokens: statsRow.cacheReadTokens,
-            cacheWriteTokens: statsRow.cacheWriteTokens,
-            // Cache-write TTL split (subsets of cacheWriteTokens).
-            cacheWrite5mTokens: statsRow.cacheWrite5mTokens,
-            cacheWrite1hTokens: statsRow.cacheWrite1hTokens,
-            // Billable server-tool usage and fast-mode subsets of the
-            // input/output totals above.
-            webSearchRequests: statsRow.webSearchRequests,
-            inputTokensFast: statsRow.inputTokensFast,
-            outputTokensFast: statsRow.outputTokensFast,
-            workTimeMs: statsRow.workTimeMs,
-            filesEditedWritten: statsRow.filesEditedWritten,
-            linesChanged: statsRow.linesChanged,
-            imageCount: statsRow.imageCount,
-            imageTotalBytes: statsRow.imageTotalBytes,
-            mcpCallsTotal: statsRow.mcpCallsTotal,
-            mcpCallsByServer: statsRow.mcpCallsByServer,
-            // productivity/usage counters. Import re-derives every session_stats value
-            // through extractClaudeStats() on the imported body, so these are carried for
-            // completeness and inspectability rather than being read back on import.
-            linesAdded: statsRow.linesAdded,
-            linesRemoved: statsRow.linesRemoved,
-            commitCount: statsRow.commitCount,
-            prCount: statsRow.prCount,
-            turnCount: statsRow.turnCount,
-            diffLinesCoveredCalls: statsRow.diffLinesCoveredCalls,
-            diffLinesTotalCalls: statsRow.diffLinesTotalCalls,
-            tokenByServiceTier: statsRow.tokenByServiceTier,
-            fileStats: sessionFileStatsRows.map((f) => ({
-              categoryName: f.categoryName,
-              fileCount: f.fileCount,
-              byteCount: f.byteCount,
-            })),
-          }
-        : null;
-
-      const sessionJson: SessionJson = {
-        sessionId: session.sessionId,
-        parentSessionId: session.parentSessionId,
-        workflowRunId: session.workflowRunId,
-        firstPrompt: artisynLog?.firstPrompt ?? null,
-        startTime: (
-          artisynLog?.startTime ??
-          artisynLog?.updatedAt ??
-          new Date(0)
-        ).toISOString(),
-        endTime: (
-          artisynLog?.endTime ??
-          artisynLog?.updatedAt ??
-          new Date(0)
-        ).toISOString(),
-        gitBranch: artisynLog?.gitBranch ?? null,
-        okfSnapshotId: session.okfSnapshotId,
-        agentDescription: session.agentDescription,
-        workflowPhase: session.workflowPhase,
-        stats,
-        logs: {
-          ...(claudeLog ? { claude: { userEmail: claudeLog.userEmail } } : {}),
-          ...(artisynLog
-            ? { artisyn: { userEmail: artisynLog.userEmail } }
-            : {}),
-        },
-      };
-
-      const baseDir = `sessions/${session.sessionId}`;
-      archive.append(JSON.stringify(sessionJson, null, 2), {
-        name: `${baseDir}/session.json`,
-      });
-      if (claudeLog) {
-        archive.append(serializeArrayToJsonl(claudeLog.body as unknown[]), {
-          name: `${baseDir}/claude.jsonl`,
-        });
-      }
-      if (artisynLog) {
-        const exporterIsOwner = viewerIsSessionOwner(
-          exportingUserId,
-          artisynLog.userId,
-        );
-        const storedLines = artisynLog.body as unknown[];
-        const artisynBodyLines = exporterIsOwner
-          ? storedLines
-          : storedLines.map(stripArtisynLine);
-        const snapshotLines = await this.buildExportHarnessSnapshotLines(
+    if (artisynLog) {
+      const { logId, userId: ownerId } = artisynLog;
+      const exporterIsOwner = viewerIsSessionOwner(exportingUserId, ownerId);
+      const marks = await this.readArtisynMarks(tx, logId);
+      const before = [
+        ...(await this.buildExportHarnessSnapshotLines(
+          tx,
           session.harnessSnapshotId,
-          artisynLog.userId,
-          artisynBodyLines,
+          ownerId,
+          marks,
           exporterIsOwner,
-        );
-        const okfSnapshotLines = await this.buildExportOkfSnapshotLines(
+        )),
+        ...(await this.buildExportOkfSnapshotLines(
+          tx,
           session.okfSnapshotId,
-          artisynLog.userId,
-          artisynBodyLines,
-        );
-        const okfExternalLines = await this.buildExportOkfExternalLines(
-          session.sessionRowId,
-          artisynBodyLines,
-        );
-        archive.append(
-          serializeArrayToJsonl([
-            ...snapshotLines,
-            ...okfSnapshotLines,
-            ...artisynBodyLines,
-            ...okfExternalLines,
-          ]),
-          { name: `${baseDir}/artisyn.jsonl` },
-        );
-      }
+          ownerId,
+          marks,
+        )),
+      ];
+      const after = await this.buildExportOkfExternalLines(
+        tx,
+        session.sessionRowId,
+        marks,
+      );
+      await this.appendLog(
+        tx,
+        archive,
+        `${baseDir}/artisyn.jsonl`,
+        {
+          logId,
+          before,
+          after,
+          project: exporterIsOwner ? undefined : stripArtisynLine,
+        },
+        signal,
+      );
     }
+  }
+
+  /**
+   * Streams one log into its entry and waits until the archive has taken it, so that the blocks
+   * of one body at a time are read. A log without lines gets no entry: the import refuses an
+   * empty one.
+   */
+  private async appendLog(
+    tx: DrizzleTx,
+    archive: archiver.Archiver,
+    name: string,
+    log: ExportedLog,
+    signal: AbortSignal,
+  ): Promise<void> {
+    signal.throwIfAborted();
+    if (
+      !log.before?.length &&
+      !log.after?.length &&
+      !(await this.bodyReader.lineCount(tx, log.logId))
+    ) {
+      return;
+    }
+    const source = Readable.from(this.exportedJsonl(tx, log), {
+      objectMode: false,
+      signal,
+    });
+    await new Promise<void>((resolve, reject) => {
+      const onEntry = (entry: archiver.EntryData): void => {
+        if (entry.name !== name) return;
+        archive.off('entry', onEntry);
+        resolve();
+      };
+      archive.on('entry', onEntry);
+      source.once('error', reject);
+      archive.append(source, { name });
+    });
+  }
+
+  /** The text of a `.jsonl` entry, one block at a time. */
+  private async *exportedJsonl(
+    tx: DrizzleTx,
+    { logId, before = [], after = [], project }: ExportedLog,
+  ): AsyncGenerator<string> {
+    let separator = '';
+    const toText = (lines: unknown[]): string => {
+      const text = separator + serializeArrayToJsonl(lines);
+      separator = '\n';
+      return text;
+    };
+    if (before.length > 0) yield toText(before);
+    for await (const block of this.bodyReader.blocks(tx, logId)) {
+      const lines = JSON.parse(block.text) as unknown[];
+      yield toText(project === undefined ? lines : lines.map(project));
+    }
+    if (after.length > 0) yield toText(after);
   }
 
   /**
@@ -1027,24 +1111,21 @@ export class RepositoryExportImportService {
    * snapshot, or the row no longer exists (DD-21's accepted race).
    */
   private async buildExportHarnessSnapshotLines(
+    tx: DrizzleTx,
     harnessSnapshotId: string | null,
     ownerUserId: number,
-    bodyLines: unknown[],
+    marks: ArtisynBodyMarks,
     exporterIsOwner: boolean,
   ): Promise<object[]> {
     if (harnessSnapshotId === null) return [];
     const body = projectHarnessSnapshotForViewer(
-      await loadHarnessSnapshot(this.db, ownerUserId, harnessSnapshotId),
+      await loadHarnessSnapshot(tx, ownerUserId, harnessSnapshotId),
       exporterIsOwner,
     );
     if (body === null) return [];
 
     const lines: object[] = [{ type: 'harness-snapshot', ...body }];
-    const hasRef = bodyLines.some(
-      (line) =>
-        (line as { type?: unknown } | null)?.type === 'harness-snapshot-ref',
-    );
-    if (!hasRef) {
+    if (!marks.hasHarnessSnapshotRef) {
       lines.push({
         type: 'harness-snapshot-ref',
         snapshotId: harnessSnapshotId,
@@ -1064,26 +1145,20 @@ export class RepositoryExportImportService {
    * snapshot or the row no longer exists. Older Log Hub versions skip both unknown line types.
    */
   private async buildExportOkfSnapshotLines(
+    tx: DrizzleTx,
     okfSnapshotId: string | null,
     ownerUserId: number,
-    bodyLines: unknown[],
+    { firstOkfIdByType }: ArtisynBodyMarks,
   ): Promise<object[]> {
     if (okfSnapshotId === null) return [];
-    const body = await loadOkfSnapshot(this.db, ownerUserId, okfSnapshotId);
+    const body = await loadOkfSnapshot(tx, ownerUserId, okfSnapshotId);
     if (body === null) return [];
 
-    const firstIdOfType = (type: string): unknown => {
-      const line = bodyLines.find(
-        (l) => (l as { type?: unknown } | null)?.type === type,
-      ) as { okfSnapshotId?: unknown } | undefined;
-      return line?.okfSnapshotId;
-    };
-
     const lines: object[] = [];
-    if (firstIdOfType('okf-snapshot') !== okfSnapshotId) {
+    if (firstOkfIdByType.get('okf-snapshot') !== okfSnapshotId) {
       lines.push({ type: 'okf-snapshot', ...body });
     }
-    if (firstIdOfType('okf-snapshot-ref') !== okfSnapshotId) {
+    if (firstOkfIdByType.get('okf-snapshot-ref') !== okfSnapshotId) {
       lines.push({ type: 'okf-snapshot-ref', okfSnapshotId });
     }
     return lines;
@@ -1100,49 +1175,70 @@ export class RepositoryExportImportService {
    * type.
    */
   private async buildExportOkfExternalLines(
+    tx: DrizzleTx,
     sessionRowId: number,
-    bodyLines: unknown[],
+    { lastExternalIdByKey }: ArtisynBodyMarks,
   ): Promise<object[]> {
-    const bound = await loadBoundOkfExternalSnapshots(this.db, sessionRowId);
-    if (bound.length === 0) return [];
-
-    const lastIdByKey = new Map<string, unknown>();
-    for (const line of bodyLines) {
-      const rec = line as {
-        type?: unknown;
-        key?: unknown;
-        okfExternalSnapshotId?: unknown;
-      } | null;
-      if (rec?.type !== OKF_EXTERNAL_SNAPSHOT_LINE_TYPE) continue;
-      if (typeof rec.key !== 'string') continue;
-      lastIdByKey.set(
-        externalKeyCompareForm(rec.key),
-        rec.okfExternalSnapshotId,
-      );
-    }
+    const bound = await loadBoundOkfExternalSnapshots(tx, sessionRowId);
     return bound
       .filter(
         (body) =>
-          lastIdByKey.get(externalKeyCompareForm(body.key)) !==
+          lastExternalIdByKey.get(externalKeyCompareForm(body.key)) !==
           body.okfExternalSnapshotId,
       )
       .map((body) => ({ type: OKF_EXTERNAL_SNAPSHOT_LINE_TYPE, ...body }));
   }
 
+  private async readArtisynMarks(
+    tx: DrizzleTx,
+    logId: number,
+  ): Promise<ArtisynBodyMarks> {
+    const marks: ArtisynBodyMarks = {
+      hasHarnessSnapshotRef: false,
+      firstOkfIdByType: new Map(),
+      lastExternalIdByKey: new Map(),
+    };
+    for await (const block of this.bodyReader.blocks(tx, logId)) {
+      for (const line of JSON.parse(block.text) as unknown[]) {
+        const rec = line as {
+          type?: unknown;
+          okfSnapshotId?: unknown;
+          key?: unknown;
+          okfExternalSnapshotId?: unknown;
+        } | null;
+        switch (rec?.type) {
+          case 'harness-snapshot-ref':
+            marks.hasHarnessSnapshotRef = true;
+            break;
+          case 'okf-snapshot':
+          case 'okf-snapshot-ref':
+            if (!marks.firstOkfIdByType.has(rec.type)) {
+              marks.firstOkfIdByType.set(rec.type, rec.okfSnapshotId);
+            }
+            break;
+          case OKF_EXTERNAL_SNAPSHOT_LINE_TYPE:
+            if (typeof rec.key === 'string') {
+              marks.lastExternalIdByKey.set(
+                externalKeyCompareForm(rec.key),
+                rec.okfExternalSnapshotId,
+              );
+            }
+            break;
+        }
+      }
+    }
+    return marks;
+  }
+
   private async sumLogBytes(sessionRowIds: number[]): Promise<number> {
     if (sessionRowIds.length === 0) return 0;
-    const [row] = await this.db
-      .select({
-        approxUncompressedBytes: sql<number>`COALESCE(SUM(octet_length(${logs.body}::text)), 0)`,
-      })
-      .from(logs)
-      .where(
-        and(
-          inArray(logs.sessionId, sessionRowIds),
-          inArray(logs.logType, ['claude', 'artisyn']),
-        ),
-      );
-    return Number(row?.approxUncompressedBytes ?? 0);
+    const { rows } = await this.db.execute(sql`
+      SELECT COALESCE(SUM(${sql.raw(logTextBytesText('l'))}), 0) AS bytes
+      FROM logs l
+      WHERE l.session_id = ANY(${`{${sessionRowIds.join(',')}}`}::int[])
+        AND l.log_type IN ('claude', 'artisyn')
+    `);
+    return Number((rows[0] as { bytes: string }).bytes);
   }
 
   private async resolveMatchingSessions(

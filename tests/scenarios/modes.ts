@@ -207,6 +207,8 @@ export function standEnv(input: StandEnvInput): Record<string, string> {
     // transcript re-extract drain tick every second (default 15 s), so S-INGEST-02 / S-SESS-03
     // see them converge within a step.
     LOG_BODY_GZ_INTERVAL_MS: '1000',
+    // The move of old log bodies to blocks looks for work every second (default 5 min).
+    LOG_BLOCKS_MIGRATION_INTERVAL_MS: '1000',
     WORKFLOWS_BACKFILL_INTERVAL_MS: '1000',
     SESSION_REEXTRACT_INTERVAL_MS: '1000',
     // The deleted-session cleanup drain (DD-28) runs every second (default 60 s), so S-SLIFE-07

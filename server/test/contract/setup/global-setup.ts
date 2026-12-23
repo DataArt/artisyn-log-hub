@@ -12,7 +12,9 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { Pool } from 'pg';
 import { AppModule } from '../../../src/app.module';
 import { initializeDatabase } from '../../../src/database/database-init';
+import { ExtractionThread } from '../../../src/logs/extraction/extraction-thread.service';
 import { createTestApp } from '../../helpers/create-app.helper';
+import { SourceExtractionThread } from '../../helpers/source-extraction-thread.helper';
 import {
   CONTRACT_KEY_FAIL_LIMIT,
   CONTRACT_M2M_TOKEN_HASH,
@@ -140,12 +142,14 @@ export default async function globalSetup(): Promise<void> {
   // contract app never reaches the internet.
   process.env.SECRET_REPO_VISIBILITY_CHECK = 'off';
   // The drains of 2026-11-23 session-logs-streaming (DD-10, DD-6, DD-22, DD-28) are parked for
-  // the same reason: the gzip builder writes `logs.body_rev` / `body_gz` for every world log,
+  // the same reason: the gzip builder writes the gzip parts of every world log's blocks,
   // the workflows backfill writes `session_stats.workflows`, the re-extract drain rewrites
-  // per-session stats and the deleted-session cleanup purges survivor rows — none of them a
+  // per-session stats, the deleted-session cleanup purges survivor rows and the move of old log
+  // bodies (2026-12-23 large-transcript-ingest) rewrites every world log — none of them a
   // write a row made. Their start-up pass still runs once at boot; `settleStartupDrains` below
   // waits it out and reloads the world afterwards.
   process.env.LOG_BODY_GZ_INTERVAL_MS = '3600000';
+  process.env.LOG_BLOCKS_MIGRATION_INTERVAL_MS = '3600000';
   process.env.WORKFLOWS_BACKFILL_INTERVAL_MS = '3600000';
   process.env.SESSION_REEXTRACT_INTERVAL_MS = '3600000';
   process.env.DELETED_SESSION_CLEANUP_INTERVAL_MS = '3600000';
@@ -248,7 +252,10 @@ export default async function globalSetup(): Promise<void> {
 
   const moduleFixture: TestingModule = await Test.createTestingModule({
     imports: [AppModule],
-  }).compile();
+  })
+    .overrideProvider(ExtractionThread)
+    .useClass(SourceExtractionThread)
+    .compile();
   const app: INestApplication = await createTestApp(moduleFixture);
   const server: Server = await app.listen(0, '127.0.0.1');
   // The usage of personal access tokens is written every 30 s, not by the request itself: a flush

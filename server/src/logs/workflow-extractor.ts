@@ -2,6 +2,9 @@
 // Workflow extractor — parses Workflow tool_use + queue-operation enqueue events
 // ---------------------------------------------------------------------------
 
+import type { LineSource } from './body-blocks/line-source';
+import { ownString } from './own-string';
+
 // Queue-operation line and task-notification shapes, also reused by
 // background-mcp.ts (background MCP task join).
 
@@ -154,7 +157,149 @@ function nameFromScriptPath(scriptPath: unknown): string {
  */
 export const WORKFLOWS_VERSION = 1;
 
-export function extractWorkflows(events: unknown[]): WorkflowRun[] {
+/** The part of a {@link WorkflowRun} that its completion notification gives. */
+type NotifiedRun = Pick<
+  WorkflowRun,
+  | 'taskId'
+  | 'status'
+  | 'durationMs'
+  | 'agentCount'
+  | 'subagentTokens'
+  | 'toolUses'
+  | 'summary'
+  | 'findings'
+  | 'wfId'
+>;
+
+function ownOrNull(text: string | null): string | null {
+  return text === null ? null : ownString(text);
+}
+
+function readNotifiedRun(notification: TaskNotification): NotifiedRun {
+  const rawStatus = notification.status.toLowerCase();
+  const status: WorkflowRun['status'] =
+    rawStatus === 'completed'
+      ? 'completed'
+      : rawStatus === 'failed'
+        ? 'failed'
+        : 'running';
+
+  // Parse usage XML — <usage><agent_count>N</agent_count>...</usage>
+  let durationMs: number | null = null;
+  let agentCount: number | null = null;
+  let subagentTokens: number | null = null;
+  let toolUses: number | null = null;
+
+  if (notification.usage) {
+    let usageJson: Record<string, unknown> | null = null;
+    try {
+      usageJson = JSON.parse(notification.usage) as Record<string, unknown>;
+    } catch {
+      // not JSON — fall through to XML extraction
+    }
+
+    if (usageJson) {
+      const pickInt = (...keys: string[]): number | null => {
+        for (const k of keys) {
+          const v = usageJson[k];
+          if (typeof v === 'number' && !isNaN(v)) return v;
+          if (typeof v === 'string') {
+            const n = parseInt(v, 10);
+            if (!isNaN(n)) return n;
+          }
+        }
+        return null;
+      };
+      durationMs = pickInt('duration_ms', 'durationMs');
+      agentCount = pickInt('agent_count', 'agentCount');
+      subagentTokens = pickInt('subagent_tokens', 'subagentTokens');
+      toolUses = pickInt('tool_uses', 'toolUses');
+    } else {
+      const parseIntTag = (tag: string): number | null => {
+        const s = extractTagContent(notification.usage!, tag);
+        if (!s) return null;
+        const v = parseInt(s, 10);
+        return isNaN(v) ? null : v;
+      };
+      agentCount = parseIntTag('agent_count');
+      subagentTokens = parseIntTag('subagent_tokens');
+      toolUses = parseIntTag('tool_uses');
+      durationMs = parseIntTag('duration_ms');
+    }
+  }
+
+  // Parse findings (and detailed summary) from result JSON.
+  // The result JSON may be truncated by the workflow system — try full parse
+  // first, then fall back to regex extraction on the partial string.
+  const findings: WorkflowFinding[] = [];
+  let resultSummary: string | null = null;
+
+  if (notification.result) {
+    let resultObj: Record<string, unknown> | null = null;
+    try {
+      resultObj = JSON.parse(notification.result) as Record<string, unknown>;
+    } catch {
+      // truncated JSON — fall through to regex extraction
+    }
+
+    if (resultObj) {
+      if (typeof resultObj['summary'] === 'string') {
+        resultSummary = resultObj['summary'];
+      }
+      if (Array.isArray(resultObj['findings'])) {
+        for (const f of resultObj['findings'] as unknown[]) {
+          if (!f || typeof f !== 'object') continue;
+          const fo = f as Record<string, unknown>;
+          const claim = typeof fo['claim'] === 'string' ? fo['claim'] : '';
+          const confidence =
+            typeof fo['confidence'] === 'string' ? fo['confidence'] : '';
+          if (claim) findings.push({ claim, confidence });
+        }
+      }
+    } else {
+      // Regex extraction from potentially truncated JSON string.
+      // Extract top-level summary field.
+      const summaryMatch = /"summary"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(
+        notification.result,
+      );
+      if (summaryMatch) {
+        try {
+          resultSummary = JSON.parse('"' + summaryMatch[1] + '"') as string;
+        } catch {
+          resultSummary = summaryMatch[1];
+        }
+      }
+      // Extract finding objects by matching claim+confidence key pairs.
+      const findingRe =
+        /"claim"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,\s*"confidence"\s*:\s*"([^"\\]*)"/g;
+      let m: RegExpExecArray | null;
+      while ((m = findingRe.exec(notification.result)) !== null) {
+        let claim: string;
+        try {
+          claim = JSON.parse('"' + m[1] + '"') as string;
+        } catch {
+          claim = ownString(m[1]);
+        }
+        const confidence = ownString(m[2]);
+        if (claim) findings.push({ claim, confidence });
+      }
+    }
+  }
+
+  return {
+    taskId: ownOrNull(notification.taskId),
+    status,
+    durationMs,
+    agentCount,
+    subagentTokens,
+    toolUses,
+    summary: ownOrNull(resultSummary ?? notification.summary),
+    findings,
+    wfId: ownOrNull(extractWfId(notification.diagnostics)),
+  };
+}
+
+export function extractWorkflows(events: LineSource): WorkflowRun[] {
   // Step 1: collect Workflow tool_use blocks from assistant events
   interface WorkflowCall {
     toolUseId: string;
@@ -165,7 +310,7 @@ export function extractWorkflows(events: unknown[]): WorkflowRun[] {
 
   const workflowCalls: WorkflowCall[] = [];
 
-  for (const evt of events) {
+  for (const evt of events.only(['assistant'])) {
     if (!evt || typeof evt !== 'object') continue;
     const e = evt as Record<string, unknown>;
     if (e['type'] !== 'assistant') continue;
@@ -219,7 +364,7 @@ export function extractWorkflows(events: unknown[]): WorkflowRun[] {
   const callIds = new Set(workflowCalls.map((c) => c.toolUseId));
   const launchMap = new Map<string, LaunchResult>();
 
-  for (const evt of events) {
+  for (const evt of events.only(['user'])) {
     if (!evt || typeof evt !== 'object') continue;
     const e = evt as Record<string, unknown>;
     if (e['type'] !== 'user') continue;
@@ -242,7 +387,7 @@ export function extractWorkflows(events: unknown[]): WorkflowRun[] {
       launchMap.set(id, {
         error:
           b['is_error'] === true
-            ? (launchErrorText(toolResultText(b['content'])) ??
+            ? (ownOrNull(launchErrorText(toolResultText(b['content']))) ??
               'failed to launch')
             : null,
         workflowName:
@@ -253,10 +398,10 @@ export function extractWorkflows(events: unknown[]): WorkflowRun[] {
     }
   }
 
-  // Step 2b: collect queue-operation enqueue events, index by toolUseId
-  const enqueueMap = new Map<string, TaskNotification>();
+  // Step 2b: read the calls' queue-operation enqueue events, index by toolUseId
+  const enqueueMap = new Map<string, NotifiedRun>();
 
-  for (const evt of events) {
+  for (const evt of events.only(['queue-operation'])) {
     if (!evt || typeof evt !== 'object') continue;
     const e = evt as Record<string, unknown>;
     const qe = e as unknown as QueueOperationEvent;
@@ -266,8 +411,12 @@ export function extractWorkflows(events: unknown[]): WorkflowRun[] {
 
     const notification = parseTaskNotification(qe.content);
     if (!notification || notification.toolUseId === null) continue;
+    if (!callIds.has(notification.toolUseId)) continue;
 
-    enqueueMap.set(notification.toolUseId, notification);
+    enqueueMap.set(
+      ownString(notification.toolUseId),
+      readNotifiedRun(notification),
+    );
   }
 
   // Step 3: build WorkflowRun for each call
@@ -297,129 +446,20 @@ export function extractWorkflows(events: unknown[]): WorkflowRun[] {
       continue;
     }
 
-    const rawStatus = notification.status.toLowerCase();
-    const status: WorkflowRun['status'] =
-      rawStatus === 'completed'
-        ? 'completed'
-        : rawStatus === 'failed'
-          ? 'failed'
-          : 'running';
-
-    // Parse usage XML — <usage><agent_count>N</agent_count>...</usage>
-    let durationMs: number | null = null;
-    let agentCount: number | null = null;
-    let subagentTokens: number | null = null;
-    let toolUses: number | null = null;
-
-    if (notification.usage) {
-      let usageJson: Record<string, unknown> | null = null;
-      try {
-        usageJson = JSON.parse(notification.usage) as Record<string, unknown>;
-      } catch {
-        // not JSON — fall through to XML extraction
-      }
-
-      if (usageJson) {
-        const pickInt = (...keys: string[]): number | null => {
-          for (const k of keys) {
-            const v = usageJson[k];
-            if (typeof v === 'number' && !isNaN(v)) return v;
-            if (typeof v === 'string') {
-              const n = parseInt(v, 10);
-              if (!isNaN(n)) return n;
-            }
-          }
-          return null;
-        };
-        durationMs = pickInt('duration_ms', 'durationMs');
-        agentCount = pickInt('agent_count', 'agentCount');
-        subagentTokens = pickInt('subagent_tokens', 'subagentTokens');
-        toolUses = pickInt('tool_uses', 'toolUses');
-      } else {
-        const parseIntTag = (tag: string): number | null => {
-          const s = extractTagContent(notification.usage!, tag);
-          if (!s) return null;
-          const v = parseInt(s, 10);
-          return isNaN(v) ? null : v;
-        };
-        agentCount = parseIntTag('agent_count');
-        subagentTokens = parseIntTag('subagent_tokens');
-        toolUses = parseIntTag('tool_uses');
-        durationMs = parseIntTag('duration_ms');
-      }
-    }
-
-    // Parse findings (and detailed summary) from result JSON.
-    // The result JSON may be truncated by the workflow system — try full parse
-    // first, then fall back to regex extraction on the partial string.
-    const findings: WorkflowFinding[] = [];
-    let resultSummary: string | null = null;
-
-    if (notification.result) {
-      let resultObj: Record<string, unknown> | null = null;
-      try {
-        resultObj = JSON.parse(notification.result) as Record<string, unknown>;
-      } catch {
-        // truncated JSON — fall through to regex extraction
-      }
-
-      if (resultObj) {
-        if (typeof resultObj['summary'] === 'string') {
-          resultSummary = resultObj['summary'];
-        }
-        if (Array.isArray(resultObj['findings'])) {
-          for (const f of resultObj['findings'] as unknown[]) {
-            if (!f || typeof f !== 'object') continue;
-            const fo = f as Record<string, unknown>;
-            const claim = typeof fo['claim'] === 'string' ? fo['claim'] : '';
-            const confidence =
-              typeof fo['confidence'] === 'string' ? fo['confidence'] : '';
-            if (claim) findings.push({ claim, confidence });
-          }
-        }
-      } else {
-        // Regex extraction from potentially truncated JSON string.
-        // Extract top-level summary field.
-        const summaryMatch = /"summary"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(
-          notification.result,
-        );
-        if (summaryMatch) {
-          try {
-            resultSummary = JSON.parse('"' + summaryMatch[1] + '"') as string;
-          } catch {
-            resultSummary = summaryMatch[1];
-          }
-        }
-        // Extract finding objects by matching claim+confidence key pairs.
-        const findingRe =
-          /"claim"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,\s*"confidence"\s*:\s*"([^"\\]*)"/g;
-        let m: RegExpExecArray | null;
-        while ((m = findingRe.exec(notification.result)) !== null) {
-          let claim: string;
-          try {
-            claim = JSON.parse('"' + m[1] + '"') as string;
-          } catch {
-            claim = m[1];
-          }
-          const confidence = m[2];
-          if (claim) findings.push({ claim, confidence });
-        }
-      }
-    }
-
+    // The key order is that of the API answer, see `stored-workflows.ts`.
     runs.push({
       taskId: notification.taskId,
       toolUseId: call.toolUseId,
       name,
       args: call.args,
-      status,
-      durationMs,
-      agentCount,
-      subagentTokens,
-      toolUses,
-      summary: resultSummary ?? notification.summary,
-      findings,
-      wfId: extractWfId(notification.diagnostics),
+      status: notification.status,
+      durationMs: notification.durationMs,
+      agentCount: notification.agentCount,
+      subagentTokens: notification.subagentTokens,
+      toolUses: notification.toolUses,
+      summary: notification.summary,
+      findings: notification.findings,
+      wfId: notification.wfId,
       agentSessionIds: [],
     });
   }

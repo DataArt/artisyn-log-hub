@@ -827,6 +827,13 @@
       "when": 1797854400000,
       "tag": "0117_personal_access_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 118,
+      "version": "7",
+      "when": 1797940800000,
+      "tag": "0118_log_blocks",
+      "breakpoints": true
     }
   ]
 }

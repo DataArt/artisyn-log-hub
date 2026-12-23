@@ -46,24 +46,19 @@ import {
 } from './cache-ratio.sql';
 import {
   EMPTY_HOOK_EDIT_RECORDS,
-  extractEditResultRecords,
-  extractGitRoots,
-  extractTimestampRange,
   selectEditResultRecordsForSession,
   type HookEditRecordIndex,
 } from './artisyn-extractor';
+import { LogBodyReader } from './body-blocks/log-body-reader';
 import { loadArtisynRootsBySessionIds } from './change-surface/changed-paths.sql';
 import { upsertSessionChangedPaths } from './change-surface/session-changed-paths-writer';
-import {
-  DEFAULT_FILE_CATEGORIES,
-  extractClaudeStats,
-  type FileCategory,
-} from './claude-extractor';
+import { DEFAULT_FILE_CATEGORIES, type FileCategory } from './claude-extractor';
+import { ExtractionThread } from './extraction/extraction-thread.service';
 import {
   upsertSessionCauseStatsRow,
   type CauseStatsScope,
 } from './session-cause-stats-writer';
-import { writeSessionFileStats } from './session-file-stats-writer';
+import { replaceSessionFileStats } from './session-file-stats-writer';
 import { getDescendantSessionIds, topAncestorIdsSql } from './session-tree.sql';
 import {
   teamLogsCondition,
@@ -79,7 +74,7 @@ import {
 import { upsertSessionToolStatsRows } from './session-tool-stats-writer';
 import { recomputeSessionCosts } from './session-cost/session-cost-writer';
 import { upsertSessionHarnessUsageRows } from './session-harness-usage-writer';
-import { rebuildOkfAccessForNodes } from './okf/okf-access-writer';
+import { rebuildNodeOkfAccess } from './okf/okf-access-writer';
 import type { TeamScope } from './team-scope';
 import {
   DEFAULT_TEAM_VIEW_CONFIG,
@@ -90,7 +85,7 @@ import {
   resolveUserTeamForUrl,
   upsertTeamRepoConfig,
 } from './team-repo-config';
-import { classifyTurnCauses, walkTurns } from './turn-walk';
+import { TranscriptExtraction } from './transcript-extraction';
 import { markTreesStale } from './tool-monitoring/tool-usage-writer';
 
 export interface RepoSettingsResponse {
@@ -224,7 +219,16 @@ const SESSION_ATTRIBUTION_TYPES = [
 
 @Injectable()
 export class RepositoriesService {
-  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDb) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DrizzleDb,
+    private readonly bodyReader: LogBodyReader,
+    private readonly extractionThread: ExtractionThread,
+  ) {}
+
+  /** Reads one stored log at a time and extracts from it in the extraction thread. */
+  private extraction(): TranscriptExtraction {
+    return new TranscriptExtraction(this.bodyReader, this.extractionThread);
+  }
 
   /** True when `userId` is the owner of `teamId`. */
   async isTeamOwner(userId: number, teamId: number): Promise<boolean> {
@@ -1567,12 +1571,7 @@ export class RepositoriesService {
       ]),
     ];
 
-    type SessionLogRow = {
-      sessionId: number;
-      sessionKey: string;
-      logType: string;
-      body: object[];
-    };
+    const extraction = this.extraction();
 
     // Backfill: extractTimestampRange's non-activity-line skip only runs at
     // upload time, so pre-existing `artisyn` logs still carry the old (unfiltered)
@@ -1582,38 +1581,30 @@ export class RepositoriesService {
     // Moved this block AHEAD of the per-node extraction below, because the same
     // bodies carry two more things the extraction now depends on: the repo roots (which
     // must be on the `logs` row before a changed path can be normalised against them) and
-    // the hook-derived per-call records. Reading them here costs nothing extra —
-    // the bodies are fetched either way.
-    const artisynRows = (await this.db
-      .select({
-        sessionId: sessions.id,
-        body: logs.body,
-      })
-      .from(sessions)
-      .innerJoin(logs, eq(logs.sessionId, sessions.id))
-      .where(
-        // Roots only: a descendant has no artisyn log by construction (that is exactly why
-        // it has no repo link), so widening this list would only grow the IN clause.
-        and(inArray(sessions.id, rootSessionIds), eq(logs.logType, 'artisyn')),
-      )) as { sessionId: number; body: object[] }[];
+    // the hook-derived per-call records.
+    //
+    // Roots only: a descendant has no artisyn log by construction (that is exactly why
+    // it has no repo link).
+    const artisynLogs = await this.bodyReader.logsOf(this.db, rootSessionIds, [
+      'artisyn',
+    ]);
 
     const rootsByRootId = new Map<number, string[]>();
     const hookRecordsByRootId = new Map<number, HookEditRecordIndex>();
 
-    for (const row of artisynRows) {
-      const { startTime, endTime } = extractTimestampRange(row.body);
-      const gitRoots = extractGitRoots(row.body);
+    for (const { logId, sessionRowId } of artisynLogs) {
+      const { startTime, endTime, gitRoots, editRecords } =
+        await extraction.withLog(this.db, [logId], (file) =>
+          extraction.run('artisyn-recompute', file, null),
+        );
 
       rootsByRootId.set(
-        row.sessionId,
+        sessionRowId,
         [gitRoots.root, gitRoots.worktreeRoot].filter(
           (root): root is string => root !== null,
         ),
       );
-      hookRecordsByRootId.set(
-        row.sessionId,
-        extractEditResultRecords(row.body),
-      );
+      hookRecordsByRootId.set(sessionRowId, editRecords);
 
       // Each group of columns is written only when this body actually carried it. The
       // timestamp pair keeps its original all-or-nothing rule; the roots are additive on
@@ -1633,12 +1624,7 @@ export class RepositoriesService {
       };
       if (Object.keys(columns).length === 0) continue;
 
-      await this.db
-        .update(logs)
-        .set(columns)
-        .where(
-          and(eq(logs.sessionId, row.sessionId), eq(logs.logType, 'artisyn')),
-        );
+      await this.db.update(logs).set(columns).where(eq(logs.id, logId));
     }
 
     // Every node of a tree resolves its roots and its hook records from the tree ROOT's
@@ -1649,134 +1635,91 @@ export class RepositoriesService {
       for (const nodeId of descendantIds) rootByNodeId.set(nodeId, rootId);
     }
 
-    const sessionRows = (await this.db
-      .select({
-        sessionId: sessions.id,
-        sessionKey: sessions.sessionId,
-        logType: logs.logType,
-        body: logs.body,
-      })
-      .from(sessions)
-      .innerJoin(logs, eq(logs.sessionId, sessions.id))
-      .where(
-        and(
-          inArray(sessions.id, sessionIdValues),
-          inArray(logs.logType, ['claude', 'claude-subagent']),
-        ),
-      )) as SessionLogRow[];
+    // After the loop above: it has refreshed the root columns of `logs`.
+    const okfRootsBySessionId = await loadArtisynRootsBySessionIds(
+      this.db,
+      sessionIdValues,
+    );
+    const transcripts = await extraction.transcriptsOf(
+      this.db,
+      sessionIdValues,
+    );
 
-    for (const row of sessionRows) {
-      const rootId = rootByNodeId.get(row.sessionId);
-      const isSubagent = row.logType === 'claude-subagent';
+    for (const node of transcripts) {
+      const { sessionRowId, sessionId, isSubagentLog } = node;
+      const rootId = rootByNodeId.get(sessionRowId);
       // Feeding the hook records back INTO extraction is what makes a
       // recompute reproduce the coverage instead of erasing it. A row merged into
       // `session_stats` after the fact would be wiped by this very loop.
       const hookEditRecords = selectEditResultRecordsForSession(
         (rootId === undefined ? undefined : hookRecordsByRootId.get(rootId)) ??
           EMPTY_HOOK_EDIT_RECORDS,
-        row.sessionKey,
-        isSubagent,
+        sessionId,
+        isSubagentLog,
       );
-      const stats = extractClaudeStats(
-        row.body,
-        '',
-        isSubagent,
-        hookEditRecords,
-      );
-      // One transaction, so a reader never sees the session's request ids deleted but not
-      // yet re-inserted.
-      await this.db.transaction(async (tx) => {
-        await upsertSessionStatsRow(tx, row.sessionId, stats);
-        await replaceSessionRequestIds(
-          tx,
-          row.sessionId,
-          stats.requestIds,
-          stats.requestCalls,
+      await extraction.withTranscript(this.db, node.logIds, async (file) => {
+        const stats = await extraction.run('claude-stats', file, {
+          isSubagentLog,
+          hookEditRecords,
+        });
+        // One transaction, so a reader never sees the session's request ids deleted but not
+        // yet re-inserted.
+        await this.db.transaction(async (tx) => {
+          await upsertSessionStatsRow(tx, sessionRowId, stats);
+          await replaceSessionRequestIds(
+            tx,
+            sessionRowId,
+            stats.requestIds,
+            stats.requestCalls,
+          );
+          await enqueueOtelReclass(tx, sessionRowId);
+          await replaceSessionCallTokens(tx, sessionRowId, stats.callTokens);
+          await recomputeSessionCosts(tx, [sessionRowId]);
+        });
+        // The changed paths and the `cs_*` counters are rebuilt on the same pass, so
+        // this endpoint is also the change-surface backfill for every session that predates the feature.
+        await upsertSessionChangedPaths(
+          this.db,
+          sessionRowId,
+          stats.changedPaths,
+          (rootId === undefined ? undefined : rootsByRootId.get(rootId)) ?? [],
         );
-        await enqueueOtelReclass(tx, row.sessionId);
-        await replaceSessionCallTokens(tx, row.sessionId, stats.callTokens);
-        await recomputeSessionCosts(tx, [row.sessionId]);
+        // The backfill path must populate the new per-tool table too, otherwise
+        // POST :repoId/recompute-all-sessions leaves tool analytics empty for old sessions.
+        await upsertSessionToolStatsRows(
+          this.db,
+          sessionRowId,
+          stats.toolStats,
+        );
+        // Same reasoning — without this, a pre-existing session's
+        // `session_harness_usage` rows stay stuck on whatever counting logic wrote them at
+        // upload time (e.g. the original self-report-based skill/rule counting), even after
+        // the extraction logic is fixed, until its `claude` log happens to be re-uploaded.
+        await upsertSessionHarnessUsageRows(
+          this.db,
+          sessionRowId,
+          stats.harnessUsage,
+        );
+        // FR-5: the same endpoint backfills the OKF access rows (scope-independent, so once per
+        // node here, not in the per-scope `writeFileStatsForTree`). Roots follow the one root
+        // rule: the node's own artisyn roots, else its tree root's.
+        await rebuildNodeOkfAccess(
+          this.db,
+          extraction,
+          node,
+          file,
+          okfRootsBySessionId.get(sessionRowId) ??
+            okfRootsBySessionId.get(rootId ?? sessionRowId) ??
+            [],
+        );
       });
-      // The changed paths and the `cs_*` counters are rebuilt on the same pass, so
-      // this endpoint is also the change-surface backfill for every session that predates the feature.
-      await upsertSessionChangedPaths(
-        this.db,
-        row.sessionId,
-        stats.changedPaths,
-        (rootId === undefined ? undefined : rootsByRootId.get(rootId)) ?? [],
-      );
-      // The backfill path must populate the new per-tool table too, otherwise
-      // POST :repoId/recompute-all-sessions leaves tool analytics empty for old sessions.
-      await upsertSessionToolStatsRows(this.db, row.sessionId, stats.toolStats);
-      // Same reasoning — without this, a pre-existing session's
-      // `session_harness_usage` rows stay stuck on whatever counting logic wrote them at
-      // upload time (e.g. the original self-report-based skill/rule counting), even after
-      // the extraction logic is fixed, until its `claude` log happens to be re-uploaded.
-      await upsertSessionHarnessUsageRows(
-        this.db,
-        row.sessionId,
-        stats.harnessUsage,
-      );
     }
-
-    // FR-5: the same endpoint backfills the OKF access rows of every node of the gathered trees
-    // (scope-independent, so once per tree here — not in the per-scope `writeFileStatsForTree`).
-    await this.recomputeOkfAccess(sessionIdValues, rootByNodeId);
 
     // Tools/MCP tab (DD-7): the same endpoint re-extracts the tool usage of every gathered tree,
     // through the background drain (which picks the marked trees up on its next tick).
     await markTreesStale(this.db, sessionIdValues);
 
-    return { recomputed: sessionRows.length };
-  }
-
-  /**
-   * Rebuilds `session_okf_access` for every node of the given trees from its stored
-   * `claude` / `claude-subagent` body (impl-plan DD-9). Roots follow the one root rule: the
-   * node's own artisyn roots, else its tree root's — the same lookup as `writeFileStatsForTree`.
-   * Runs after the artisyn bodies above have refreshed the `logs` root columns.
-   */
-  private async recomputeOkfAccess(
-    treeSessionIds: number[],
-    rootByNodeId: Map<number, number>,
-  ): Promise<void> {
-    if (treeSessionIds.length === 0) return;
-    const rootsBySessionId = await loadArtisynRootsBySessionIds(
-      this.db,
-      treeSessionIds,
-    );
-    // One tree at a time, so only that tree's bodies are held in memory.
-    const nodesByTreeRoot = new Map<number, number[]>();
-    for (const nodeId of treeSessionIds) {
-      const treeRootId = rootByNodeId.get(nodeId) ?? nodeId;
-      const nodes = nodesByTreeRoot.get(treeRootId) ?? [];
-      nodes.push(nodeId);
-      nodesByTreeRoot.set(treeRootId, nodes);
-    }
-    for (const [treeRootId, nodeIds] of nodesByTreeRoot) {
-      const bodyRows = await this.db
-        .select({
-          sessionId: logs.sessionId,
-          logType: logs.logType,
-          body: logs.body,
-        })
-        .from(logs)
-        .where(
-          and(
-            inArray(logs.sessionId, nodeIds),
-            inArray(logs.logType, ['claude', 'claude-subagent']),
-          ),
-        )
-        .orderBy(asc(logs.id));
-      await rebuildOkfAccessForNodes(
-        this.db,
-        bodyRows,
-        (nodeId) =>
-          rootsBySessionId.get(nodeId) ??
-          rootsBySessionId.get(treeRootId) ??
-          [],
-      );
-    }
+    return { recomputed: transcripts.length };
   }
 
   async setSessionFavorite(
@@ -1912,33 +1855,26 @@ export class RepositoriesService {
     // Sub-agent transcripts are fetched too: `session_cause_stats` is written for them on
     // upload (`logs.service.ts` step 3c), so a recompute that skipped them would leave
     // their cause rows pinned to an old threshold.
-    const logRows = (await this.db
-      .select({
-        sessionId: sessions.id,
-        logType: logs.logType,
-        body: logs.body,
-      })
-      .from(sessions)
-      .innerJoin(logs, eq(logs.sessionId, sessions.id))
-      .where(
-        and(
-          inArray(sessions.id, sessionIds),
-          inArray(logs.logType, ['claude', 'claude-subagent']),
-        ),
-      )) as { sessionId: number; logType: string; body: object[] }[];
-
     const threshold =
       readConfigThreshold(config) ?? DEFAULT_HIGH_CACHE_CREATION_THRESHOLD;
 
-    // `walkTurns` is threshold-free, so the transcript is parsed once per session.
-    for (const row of logRows) {
-      const walk = walkTurns(row.body, row.logType === 'claude-subagent');
+    const extraction = this.extraction();
+    for (const node of await extraction.transcriptsOf(this.db, sessionIds)) {
+      const [totals] = await extraction.withTranscript(
+        this.db,
+        node.logIds,
+        (file) =>
+          extraction.run('turn-causes', file, {
+            isSubagentLog: node.isSubagentLog,
+            causeThresholds: [threshold],
+          }),
+      );
       await upsertSessionCauseStatsRow(
         this.db,
-        row.sessionId,
+        node.sessionRowId,
         causeScope,
         threshold,
-        classifyTurnCauses(walk, threshold),
+        totals,
       );
     }
   }
@@ -2024,39 +1960,30 @@ export class RepositoriesService {
     scope: CauseStatsScope,
   ): Promise<void> {
     const { treeSessionIds, rootByNodeId } = tree;
-    const logRows = (await this.db
-      .select({ sessionId: logs.sessionId, body: logs.body })
-      .from(logs)
-      .where(
-        and(
-          inArray(logs.sessionId, treeSessionIds),
-          inArray(logs.logType, ['claude', 'claude-subagent']),
-        ),
-      )) as { sessionId: number; body: object[] }[];
-
-    if (logRows.length === 0) return;
+    const extraction = this.extraction();
+    const transcripts = await extraction.transcriptsOf(this.db, treeSessionIds);
+    if (transcripts.length === 0) return;
 
     const rootsBySessionId = await loadArtisynRootsBySessionIds(
       this.db,
       treeSessionIds,
     );
-    const scopes = [{ scope, categories }];
 
-    for (const row of logRows) {
-      const treeRootId = rootByNodeId.get(row.sessionId);
-      const roots =
-        rootsBySessionId.get(row.sessionId) ??
+    for (const { sessionRowId, logIds } of transcripts) {
+      const treeRootId = rootByNodeId.get(sessionRowId);
+      const repoRoots =
+        rootsBySessionId.get(sessionRowId) ??
         (treeRootId === undefined
           ? undefined
           : rootsBySessionId.get(treeRootId)) ??
         [];
-      await writeSessionFileStats(
-        this.db,
-        row.sessionId,
-        row.body,
-        roots,
-        scopes,
+      const [stats] = await extraction.withTranscript(this.db, logIds, (file) =>
+        extraction.run('file-stats', file, {
+          repoRoots,
+          fileCategories: [categories],
+        }),
       );
+      await replaceSessionFileStats(this.db, sessionRowId, [{ scope, stats }]);
     }
   }
 }

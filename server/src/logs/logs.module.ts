@@ -39,6 +39,7 @@ import { HookStateService } from './hook-state.service';
 import { LogsController } from './logs.controller';
 import { LogsV2Controller } from './logs-v2.controller';
 import { LogsService } from './logs.service';
+import { LogBlocksMigrationService } from './log-blocks-migration.service';
 import { LogBodyGzService } from './log-body-gz.service';
 import { ModelPricingController } from './model-pricing.controller';
 import { OkfFactsController } from './okf/okf-facts.controller';
@@ -62,6 +63,7 @@ import { AttributionBreakdownService } from './reports/attribution-breakdown.ser
 import { AttributionUsageService } from './reports/attribution-usage.service';
 import { CacheReadRatioService } from './reports/cache-read-ratio.service';
 import { ChangeSurfaceReportService } from './reports/change-surface-report.service';
+import { ExtractionThread } from './extraction/extraction-thread.service';
 import { ExecutiveSummaryService } from './reports/executive-summary.service';
 import { HarnessUsageService } from './reports/harness-usage.service';
 import { ReportsController } from './reports/reports.controller';
@@ -80,6 +82,7 @@ import { ShellFiguresBackfillService } from './okf/shell-figures-backfill.servic
 import { UploadQueueSchedulerService } from './upload-queue-scheduler.service';
 import { UploadQueueService } from './upload-queue.service';
 import { RepositoryRemovalService } from './repository-removal.service';
+import { TranscriptWorkflows } from './transcript-workflows';
 import { WorkflowsBackfillService } from './workflows-backfill.service';
 
 @Module({
@@ -189,7 +192,7 @@ import { WorkflowsBackfillService } from './workflows-backfill.service';
     // Per-worker FIFO limit on concurrent session-log body streams (2026-11-23
     // session-logs-streaming DD-3).
     LogStreamLimiter,
-    // Streams legacy /logs and /logs/delta one log row at a time (2026-11-23
+    // Streams legacy /logs and /logs/delta one block at a time (2026-11-23
     // session-logs-streaming DD-1, DD-4, DD-7).
     SessionLogsStreamService,
     // The session-log parts API: manifest and one part's (pre-compressed) body (2026-11-23
@@ -198,12 +201,17 @@ import { WorkflowsBackfillService } from './workflows-backfill.service';
     // Fills session_stats.workflows of sessions stored before migration 0096 (2026-11-23
     // session-logs-streaming DD-6), governed by RebuildGovernor.
     WorkflowsBackfillService,
-    // Builds logs.body_gz, the gzip copy served by the parts API, after each body write and for
-    // rows stored before migration 0096 (2026-11-23 session-logs-streaming DD-10), governed.
+    TranscriptWorkflows,
+    // Fills the gzip parts of the log body blocks that lack them, one block at a time (2026-11-23
+    // session-logs-streaming DD-10), governed.
     LogBodyGzService,
+    // Moves the log bodies of earlier versions to blocks, in one worker of the cluster. Governed.
+    LogBlocksMigrationService,
     // Re-extracts a tree's transcript stats after its artisyn edit records changed (2026-11-23
     // session-logs-streaming DD-22); LogsService nudges it after the ingest commit. Governed.
     SessionReextractService,
+    // One worker thread per process for the synchronous transcript extractors.
+    ExtractionThread,
     // Budgets: scope access (DD-2), CRUD + event log, the caller-independent spend read model
     // shared by Spend / report / burn / job, the notices, and the threshold job (DD-14).
     BudgetAccessService,

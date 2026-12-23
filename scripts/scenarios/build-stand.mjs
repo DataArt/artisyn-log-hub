@@ -2,6 +2,7 @@
 // Builds the isolated scenario stand into tmp/scenarios/stand/ (impl-plan DD C1):
 //
 //   tmp/scenarios/stand/index.js               ncc bundle of server/src/main.ts (-s)
+//   tmp/scenarios/stand/extract-worker.js      extraction thread entry (scripts/build-extract-worker.js)
 //   tmp/scenarios/stand/public/                vite build --outDir + precompress (the SPA)
 //   tmp/scenarios/stand/public/static/         installer tarballs + installer-version.json
 //   tmp/scenarios/stand/drizzle/migrations/    copy of server/drizzle/migrations
@@ -42,6 +43,7 @@ export const INPUT_DIRS = ['client', 'server/src', 'server/drizzle', 'hook', 'ar
 export const BUILDER_FILES = [
   'scripts/scenarios/build-stand.mjs',
   'scripts/build-hooks-installer.js',
+  'scripts/build-extract-worker.js',
   'scripts/copy-native.js',
   'scripts/copy-wasm.js',
   'm2m/README.md',
@@ -159,6 +161,10 @@ export function buildStandFresh(standDir = STAND_DIR) {
   for (const leftover of ['src', 'test', 'drizzle.config.d.ts']) {
     fs.rmSync(path.join(standDir, leftover), { recursive: true, force: true });
   }
+
+  // 1b. The extraction thread's entry next to it (ExtractionThread).
+  process.stderr.write('[build-stand] build the extraction thread entry\n');
+  require(path.join(ROOT, 'scripts', 'build-extract-worker.js')).buildExtractWorker(standDir, { sourceMap: true });
   rebaseStandSourceMaps(standDir);
 
   // 2. Client SPA into <stand>/public, then precompressed in place.

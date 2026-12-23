@@ -19,6 +19,9 @@
 // Step 10 (2026-11-24-traffic-optimization): the 400s of `POST /api/v2/logs/append`, in the
 // controller's check order (type, startLine, body).
 //
+// Steps 11 and 11b (2026-12-23-large-transcript-ingest, FR-14): a good file that this server cannot
+// process is «refused»: kept, named in the warning and the admin list, never asked for again.
+//
 // Steps 12–14 (2026-12-10-otel-loss-waf-heal, FR-10 / FR-11): zstd is accepted and advertised
 // (`X-LogHub-Accept-Encoding`); a body is staged as received and inflated by the worker, so the
 // request path answers only from the declaration (magic bytes → 400, declared size → 413) and a
@@ -144,14 +147,14 @@ test('@S-INGEST-03 hostile and huge bodies: empty, malformed, NUL, four gzip sha
       [sid('bad')],
     );
     expect(await warningAfter('after-server')).toMatch(
-      /^Log Hub could not process upload \S+\.raw \(server-side error, not a hook problem; .*\) — database error 40P01: deadlock detected \(after 5 attempts\)$/,
+      new RegExp(`^Session \`${sid('bad')}\`: transcript of 0\\.1 MB could not be processed \\(database error 40P01: deadlock detected \\(after 5 attempts\\)\\)\\. The file is kept, an admin can retry it\\.$`),
     );
     await db.query(
       `UPDATE upload_queue SET error_kind = NULL, error_message = $2 WHERE session_id = $1`,
       [sid('bad'), 'Failed query: insert into "session_changed_paths" ("session_id") values ($1)\nparams: 1,D:\\work\\repo\\x.ts'],
     );
     const legacy = await warningAfter('after-legacy');
-    expect(legacy).toMatch(/^Log Hub could not process upload \S+\.raw .* — database query failed$/);
+    expect(legacy).toMatch(/could not be processed \(database query failed\)\. The file is kept/);
     expect(legacy).not.toContain('params');
     expect(legacy).not.toContain('D:\\');
     const cleared = await owner.api.delete('/api/v1/admin/upload-queue/failed');
@@ -348,7 +351,7 @@ test('@S-INGEST-03 hostile and huge bodies: empty, malformed, NUL, four gzip sha
     await nothingStored('ap');
   });
 
-  await test.step('11. FR-10 quarantine: a row one attempt below the limit whose lease expired is reclaimed as failed «quarantined: lease lost 5 times», never processed again', async () => {
+  await test.step('11. FR-10 quarantine: a row one attempt below the limit whose lease expired is reclaimed as refused «worker stopped 5 times», never processed again', async () => {
     // The stand's DB stands in for a worker that died mid-row four times already (attempts 4 of
     // UPLOAD_QUEUE_MAX_ATTEMPTS 5) and whose lease is long gone; the next reclaim counts the
     // lost lease as the fifth attempt.
@@ -364,9 +367,105 @@ test('@S-INGEST-03 hostile and huge bodies: empty, malformed, NUL, four gzip sha
         'SELECT status, error_message, error_kind, attempts FROM upload_queue WHERE id = $1',
         [id],
       )).rows[0], { message: 'the poison row is quarantined', timeout: 15_000 })
-      .toEqual({ status: 'failed', error_message: 'quarantined: lease lost 5 times', error_kind: 'file', attempts: 5 });
+      .toEqual({ status: 'failed', error_message: 'worker stopped 5 times', error_kind: 'refused', attempts: 5 });
     expect(await logRowCount(db, sid('poison'))).toBe(0);
     await db.query('DELETE FROM upload_queue WHERE id = $1', [id]);
+  });
+
+  await test.step('11b. FR-14: a refused transcript stays with its file and is not asked for again, neither by itself nor through appends; the whole file is asked for after its successful retry; a line over LOGS_MAX_LINE_MB is refused at the first attempt', async () => {
+    const uploader = await users.user('user', { label: 'ing03-refused' });
+    const uploaderKey = (await createApiKey(uploader.api)).key;
+    const S = sid('refused');
+    const line = (i: number, pad = '') => ({
+      type: 'user',
+      uuid: `${S}-${i}`,
+      sessionId: S,
+      timestamp: new Date(Date.now() - 3_600_000 + i * 1000).toISOString(),
+      message: { role: 'user', content: `line ${i}${pad}` },
+    });
+    const idle = () => waitForQueueIdle(db, uploader.id, { allowFailed: true, timeoutMs: 60_000 });
+    const append = async (startLine: number) => {
+      const res = await postLogsAppend(api, { key: uploaderKey, sessionId: S, type: 'claude', startLine, body: ndjson([line(startLine)]) });
+      expect(res.status()).toBe(201);
+      await idle();
+    };
+    const feedback = async () => {
+      const res = await postLogs(api, uploaderKey, { sessionId: sid('refused-other'), type: 'artisyn', uploadFeedback: 1 }, T);
+      expect(res.status()).toBe(201);
+      await idle();
+      return (await res.json()) as { warnings: string[]; failedUploads: Array<{ sessionId: string; type: string }> };
+    };
+    const failedRows = async () =>
+      (await db.query<{ error_message: string; error_kind: string; attempts: number }>(
+        "SELECT error_message, error_kind, attempts FROM upload_queue WHERE session_id = $1 AND status = 'failed' ORDER BY id",
+        [S],
+      )).rows;
+    const listed = async () => {
+      const res = await owner.api.get('/api/v1/admin/upload-queue');
+      expect(res.status()).toBe(200);
+      const rows = (await res.json()) as Array<Record<string, unknown> & { sessionId: string }>;
+      return rows.filter((r) => r.sessionId === S);
+    };
+
+    const full = (count: number) => ndjson(Array.from({ length: count }, (_, i) => line(i)));
+    expect((await postLogs(api, uploaderKey, { sessionId: S, type: 'claude' }, full(2))).status()).toBe(201);
+    await idle();
+    // A good staged file in the state an earlier version left after a quarantine.
+    expect((await postLogs(api, uploaderKey, { sessionId: S, type: 'claude', contentSha256: '0'.repeat(64) }, full(4))).status()).toBe(201);
+    await idle();
+    await db.query(
+      `UPDATE upload_queue SET content_sha256 = NULL, attempts = 5, error_kind = 'file', error_message = 'quarantined: lease lost 5 times'
+       WHERE session_id = $1 AND status = 'failed'`,
+      [S],
+    );
+    const text = `Session \`${S}\`: transcript of 0.1 MB could not be processed (worker stopped 5 times). The file is kept, an admin can retry it.`;
+    // The hook believes that the server has 4 lines; the second request replaces the first one.
+    await append(4);
+    await append(5);
+    expect((await failedRows()).map((r) => r.error_message)).toEqual(['quarantined: lease lost 5 times', 'upload-full']);
+    // A delta that fits is stored and leaves the refused row alone.
+    await append(2);
+    expect(await storedBody(db, S, 'claude')).toHaveLength(3);
+    const held = await feedback();
+    expect(held.warnings).toEqual([text]);
+    expect(held.failedUploads, 'the whole file is not asked for').toEqual([]);
+    const [row] = await listed();
+    expect(row).toMatchObject({ errorMessage: text, userEmail: uploader.email, attempts: 5, maxAttempts: 5, fileKept: true });
+
+    // An upload received before the stored body loses to it, so the retried one is made the newest.
+    await db.query("UPDATE upload_queue SET received_at = now() WHERE session_id = $1 AND error_kind = 'file'", [S]);
+    await db.query("UPDATE upload_queue SET received_at = now() + interval '1 second' WHERE session_id = $1 AND error_message = 'upload-full'", [S]);
+    expect((await owner.api.post('/api/v1/admin/upload-queue/reprocess-failed')).status()).toBe(200);
+    await idle();
+    expect(await storedBody(db, S, 'claude')).toHaveLength(4);
+    const delivered = await feedback();
+    expect(delivered.warnings).toEqual([]);
+    expect(delivered.failedUploads).toEqual([{ sessionId: S, type: 'claude' }]);
+    expect(await failedRows()).toEqual([]);
+
+    // One line of 17 MB, in slices under the stand's body limit.
+    const long = Buffer.from(ndjson([line(0), line(1, 'x'.repeat(17 * MB))]));
+    const sliceBytes = 1.5 * MB;
+    const totalChunks = Math.ceil(long.length / sliceBytes);
+    const uploadId = randomUUID();
+    for (let i = 0; i < totalChunks; i += 1) {
+      const res = await postLogs(
+        api,
+        uploaderKey,
+        { sessionId: S, type: 'claude', uploadId, chunkIndex: i, totalChunks, ...(i === 0 ? { totalSize: long.length } : {}) },
+        long.subarray(i * sliceBytes, (i + 1) * sliceBytes),
+      );
+      expect(res.status()).toBe(201);
+    }
+    await idle();
+    expect(await failedRows()).toEqual([{ error_message: 'line 2 is 17.1 MB, over LOGS_MAX_LINE_MB=16', error_kind: 'refused', attempts: 1 }]);
+    const refused = await feedback();
+    expect(refused.warnings).toEqual([
+      `Session \`${S}\`: transcript of 17 MB could not be processed (line 2 is 17.1 MB, over LOGS_MAX_LINE_MB=16). The file is kept, an admin can retry it.`,
+    ]);
+    expect(refused.failedUploads).toEqual([]);
+    expect(await storedBody(db, S, 'claude'), 'the stored log is untouched').toHaveLength(4);
+    expect((await owner.api.delete('/api/v1/admin/upload-queue/failed')).status()).toBe(200);
   });
 
   await test.step('12. FR-10 / FR-11: zstd with Content-Encoding and with the header stripped → 201, staged as received and ingested exactly like T; an honest gzip or zstd bomb (declared size over the limit) → synchronous 413; X-LogHub-Accept-Encoding on 2xx and 4xx', async () => {
