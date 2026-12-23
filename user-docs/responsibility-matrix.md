@@ -77,6 +77,9 @@ supply the software and documentation, and the operator runs it on its own infra
 | Choosing a team's access mode (`restricted` / `transparent`) | – | – | C | I | **A/R** | I |
 | Acknowledging the team disclosure notice | – | – | – | – | I | **A/R** |
 | Creating, rotating and revoking own API keys | – | – | C | I | – | **A/R** |
+| Deciding whether [access tokens](access-tokens-admin.md) are used, their maximum lifetime and who may have one | – | C | **A** | R | – | I |
+| Creating, protecting and revoking own access tokens | – | – | C | I | – | **A/R** |
+| Watching the use of access tokens | – | I | **A** | R | – | – |
 | Generating, storing and replacing the token of the [M2M API](m2m-api.md), if a platform uses it | – | R | **A** | I | – | – |
 | Watching the M2M log and using the M2M switch | – | I | **A** | R | – | – |
 | Keeping `log-hub.local.json` (API key) out of version control | – | – | C | – | – | **A/R** |
@@ -103,7 +106,7 @@ supply the software and documentation, and the operator runs it on its own infra
 | Analysing and fixing product vulnerabilities, publishing a fixed release | **A/R** | I | C | I | – | – |
 | Deploying security fixes | I | **A/R** | C | I | – | – |
 | Incident response on the operator installation | C | R | **A** | R | I | I |
-| Revoking compromised API keys or sessions | – | C | **A** | R | – | R |
+| Revoking compromised API keys, access tokens or sessions | – | C | **A** | R | – | R |
 | Rotating compromised infrastructure secrets | – | **A/R** | C | I | – | – |
 
 ## 7. Hook on developer machines

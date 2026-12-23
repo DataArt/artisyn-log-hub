@@ -43,17 +43,19 @@ test('@S-PLAT-01 health, build version and security headers everywhere @mode-a @
     expect(await res.json()).toMatchObject({ status: 'ok', info: { database: { status: 'up' } } });
   });
 
-  await test.step('2. GET /health/version without a session → exactly {version, gitCommit, origin, capabilities, vscodeApi}, none empty; origin is the stand\'s official build.origin.json; capabilities names vscode-embed-1, vscode-remote-1 and vscode-sessions-1', async () => {
+  await test.step('2. GET /health/version without a session → exactly {version, gitCommit, origin, capabilities, vscodeApi, pat}, none empty; origin is the stand\'s official build.origin.json; capabilities names vscode-embed-1, vscode-remote-1, vscode-sessions-1 and pat-1', async () => {
     const res = await api.get('/health/version');
     expect(res.status()).toBe(200);
     const info = (await res.json()) as Record<string, unknown>;
     // Exactly these keys: an old extra field (the removed release stamp) fails here. `origin` is
     // present because the stand ships build.origin.json (build-stand.mjs step 7).
-    expect(Object.keys(info).sort()).toEqual(['capabilities', 'gitCommit', 'origin', 'version', 'vscodeApi']);
+    expect(Object.keys(info).sort()).toEqual(['capabilities', 'gitCommit', 'origin', 'pat', 'version', 'vscodeApi']);
     // The VS Code extension detects embed support, remote sign-in and the framed session list by
     // these entries, not by version; `vscodeApi` is their version number (API contract article).
-    expect(info.capabilities).toEqual(['vscode-embed-1', 'vscode-remote-1', 'vscode-sessions-1']);
+    expect(info.capabilities).toEqual(['vscode-embed-1', 'vscode-remote-1', 'vscode-sessions-1', 'pat-1']);
     expect(info.vscodeApi).toBe(3);
+    // Another scenario of the stand may have turned access tokens on.
+    expect(info.pat).toEqual({ enabled: expect.any(Boolean) });
     for (const field of ['version', 'gitCommit']) {
       expect(typeof info[field], field).toBe('string');
       expect((info[field] as string).length, field).toBeGreaterThan(0);
@@ -204,6 +206,40 @@ test('@S-PLAT-01 health, build version and security headers everywhere @mode-a @
       await expect(page.getByRole('heading', { name: 'Teams', exact: true })).toBeVisible();
       await expect(page.getByText('Unexpected Application Error')).toHaveCount(0);
       expect(hits, 'the chunk was requested again after the failed load').toBeGreaterThanOrEqual(2);
+    } finally {
+      await context.close();
+    }
+  });
+
+  await test.step('11. AC-5, AC-6 (2026-12-22 pat-api-access-skill): signed out, #/api-reference shows version 1.0 and every route of /openapi/v1.json, and loads nothing from another host', async () => {
+    const res = await api.get('/openapi/v1.json');
+    expect(res.status()).toBe(200);
+    const doc: { info: { version: string }; paths: Record<string, { get: { operationId: string } }> } = await res.json();
+    expect(doc.info.version).toBe('1.0');
+    const routes = Object.entries(doc.paths);
+    expect(routes.length).toBeGreaterThan(50);
+
+    const context = await browser.newContext({ baseURL: stand.url });
+    try {
+      const elsewhere: string[] = [];
+      await context.route((url) => url.origin !== new URL(stand.url).origin, async (route) => {
+        elsewhere.push(route.request().url());
+        await route.abort();
+      });
+      const page = await context.newPage();
+      await page.goto('/#/api-reference');
+      const reference = page.getByTestId('api-reference');
+      await expect(reference).toContainText('version 1.0', { timeout: 15_000 });
+      for (const [routePath, { get }] of routes) {
+        await expect(page.getByTestId(`api-route-${get.operationId}`), routePath).toContainText(routePath);
+      }
+      const retention = page.getByTestId('api-route-getRetentionDays');
+      await page.getByTestId('api-reference-search').fill('retention-days');
+      await expect(page.getByTestId('api-route-getMe')).toHaveCount(0);
+      await retention.getByRole('button', { name: '/api/v1/sessions/retention-days' }).click();
+      await expect(retention.getByTestId('api-route-curl')).toContainText('Authorization: Bearer');
+      await expect(retention.getByTestId('api-route-fields').first()).toContainText('retentionDays');
+      expect(elsewhere, 'requests to other hosts').toEqual([]);
     } finally {
       await context.close();
     }

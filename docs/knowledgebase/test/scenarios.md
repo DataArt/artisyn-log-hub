@@ -72,7 +72,16 @@ fails `probeStandHealth` between two of them makes the rest `stand-failed`:
 | Invocation | Projects | Workers |
 |---|---|---|
 | `a` (`corpus` in an `--only corpus` pass) / `c` | `mode-a` + `corpus` / `mode-c` (`grepInvert: /@serial\b/`) | N |
-| `a-serial` / `corpus-serial` / `c-serial` | `mode-a-serial` + `corpus-serial` / `mode-c-serial` (only `@serial`) | 1, `skipWhenEmpty` |
+| `a-serial` / `corpus-serial` / `c-serial` | `mode-a-serial` + `corpus-serial` / `mode-c-serial` (only `@serial`; in mode A without the `@S-HOOK-` ones) | 1, `skipWhenEmpty` |
+| `a-serial-hook` (mode A) | `mode-a-serial-hook` (`@serial` and `@S-HOOK-`) | 1, `skipWhenEmpty` |
+
+- `a-serial-hook` has a stand of its own since 2026-12-23: the hook tests were more than half of
+  the serial time. With 2 workers or fewer (a sandbox, the nightly runners) its project joins
+  `a-serial` instead, so a small machine runs no third mode-A stand.
+- Product intervals are shortened where a step does not check the interval itself:
+  `PAT_USAGE_FLUSH_INTERVAL_MS=500` on every stand (`modes.ts`; product 30 s) and
+  `realtimeMinIntervalMs: FAST_REALTIME_MS` for a receiver a hook scenario starts
+  (`helpers/hook-process.ts`; product 5 s, checked by S-HOOK-07 step 14).
 
 - N (`resolveWorkers`): `SCENARIOS_WORKERS` (positive integer, else a usage error) → 2 when
   `LOG_HUB_TEST_TIMEOUT_SCALE` > 1 → 6. Passed as `--workers N` and printed in the run log.
@@ -80,6 +89,9 @@ fails `probeStandHealth` between two of them makes the rest `stand-failed`:
 - The serial half is isolated by its own schema, not by time. Every invocation is a summary row
   and a report folder (`tmp/scenarios/report/a`, `a-serial`, `c`, `c-serial`, …); coverage is
   reported once per stand.
+- Measured 2026-12-23 on a 32-CPU host, all modes at once, build included: 4.3 min (`a` 3.2 min,
+  `a-serial` 3.4, `a-serial-hook` 3.6). Before the hook split and the shortened intervals the same
+  tests took 14 min, 12.6 of them in one serial queue.
 - Measured 2026-12-08 on a 32-CPU host, all modes at once: ~5 min (`a` 5.0 min, `a-serial` 3.4,
   `c` 2.5, `c-serial` 2.2, `b-main` 1.9); one mode after another with 4 workers it was ~17 min.
 - Stand resources: `UV_THREADPOOL_SIZE=8` (`modes.ts`), `--max-old-space-size=4096` per process.
@@ -96,7 +108,7 @@ fails `probeStandHealth` between two of them makes the rest `stand-failed`:
   (`planInvocations`, `countTests` = `playwright --list`).
 - **`@serial`** (title tag, matched as `/@serial\b/`): admin, instance or global pricing writes;
   reads across all users; or a host-level resource that is not unique per test. Tagged today:
-  S-M2M-01 (server starts of its own and an `npx` run), S-ADM-01 (release-check singleton), S-ADM-02 and S-AUTH-09 (demote every other admin for a
+  S-M2M-01 (server starts of its own and an `npx` run), S-ADM-01 (release-check singleton; its access-token test starts a server of its own), S-ADM-02 and S-AUTH-09 (demote every other admin for a
   moment), S-INGEST-03 and S-HOOK-09 (global `clearFailed`), S-REPO-11 (renames the stand's
   `export-import` dir), S-SECRETS-01 (instance-wide scan backlog, unscoped counts), plus S-HOOK-04
   and S-HOOK-01 (they spawn dozens of hook processes; in the 6-worker pass they slowed every worker until the suite went red, 2026-12-08). They restore
@@ -262,7 +274,8 @@ Every spec imports `test`/`expect` from here.
 | `export-import.ts` | repository export/import jobs through the API: `exportRepo(api, repoId, body)` → `{ jobId, zip }` (start, poll, download), `startExport` / `stageImport` (raw responses for refusal checks), `importZip(api, repoId, zip)` (stage, confirm, poll to `done`), `stageBootstrap` / `confirmBootstrap` / `bootstrapImport` (the no-target-repo import), `waitForJob(api, statusPath)` |
 | `hook-process.ts` | the hook as child processes, for the S-HOOK scenarios (ported from `hook/.claude/telemetry_tool/__tests__/test-helpers.js`): `tempDirs()` (every sandbox under `os.tmpdir()`, never in this repo — a non-git cwd under the repo would resolve its git root), `copyToolDir`, `makeFakeGitRepo({ remote, branch, userName })`, `makeFakeHome`, `writeConfig` / `writeStandConfig` (the `ARTISYN` config: `serverUrl` in `log-hub.json`, the key only in `log-hub.local.json`, OTEL and prompt uploads off by default — `QUIET_HOOK_CONFIG`), `runScript` / `runHook` / `runPromptUpload` / `runNodeScript` (exit code, stdout, elapsed ms), `startFakeLogHub` (records method, path, query, headers, raw body; answers 201 `{warnings: []}`, a scripted status, `hang` or `drop`), readers `readHookLog`, `readManifest`, `readRecommendations`; the OTEL receiver: `freeLoopbackPort`, `spawnReceiver`, `startReceiver`, `waitForExit`, `stopReceiver`, `rawRequest` (one fresh connection per request); `writeFakeMcpServer`, `writeFakeClaude(behavior)` + `pathWith(dir)`; the built plugin: `installBuiltPlugin(standUrl, repo)` (the plugin archive from the stand's own installer tarball), `runPluginEvent` (every command `hooks/hooks.json` registers for an event); `[win]` process probes; `normalizePath` (DD SC6: `realpathSync.native` + forward slashes) |
 | `installer.ts` | the hooks installer CLI for the S-INST scenarios: `unpackInstaller(standUrl, dirs)` unpacks the stand's own `GET /static/artisyn-hooks-installer.tgz` (what `npx <server>/static/…tgz` runs), `runInstaller(cli, cwd, args, { home, fakeClaudeDir, stdin, env })` runs `node package/dist/index.js` with a fake HOME, a PATH stripped of every real `claude` (optionally a fake one first), `CLAUDECODE` blanked and stdin a pipe (never a TTY); `patchedPluginArchive(cli, dirs, { entry: content })` → a modified `hooks.tar.gz` for `ARTISYN_HOOKS_ARCHIVE_PATH`; `treeHashes(root)`, `filesContaining(root, needle)`, `fakeClaudeCalls(callsLog)`, `readJson`, `writeClaudeSettings`, `USER_SETTINGS` (the design's user `.claude/settings.json`) |
-| `own-stand.ts` | `startOwnStand(mode, env)` → `{ url, schema, runDir, readLog, restart, stop }`: a stand a scenario starts and restarts itself (see "A stand of the scenario's own" above). Override the `stand` fixture with it, as `s-m2m-01.spec.ts` does, and `db` / `api` / `users` / `page` use it too |
+| `own-stand.ts` | `startOwnStand(mode, env)` → `{ url, schema, runDir, readLog, restart, stop }`: a stand a scenario starts and restarts itself (see "A stand of the scenario's own" above). `ownStandTest(mode, env)` → a `test` whose `db` / `api` / `users` / `page` use such a stand, as in `s-m2m-01.spec.ts` |
+| `pat.ts` | personal access tokens: `allowPats(admin, user)`, `savePatSettings`, `setPatAllowed`, `createPat`, `ownPats`, `bearer(token)`, `readWith`, `expectRefused(pending, status, code)`. On a shared stand only turn tokens on; the scenario that turns them off (second test of S-ADM-01) has a stand of its own |
 | `m2m.ts` | the M2M API as a platform's server calls it: `m2mClient(url, token)` with `call` / `expectCall(status, …)` / `expectError(status, code, …)`, `createOrGet` (the function of `m2m/README.md`), `createM2mUser` |
 | `secrets.ts` | the secret audit for S-SECRETS-01: fake values generated at run time (`fakeAwsKeyId`, `fakeGithubToken` with a valid CRC32 checksum, `fakeTeamToken(prefix)`) so no literal key is in the repo; transcript line builders (`promptLine`, `toolUseLine`, `toolResultLine`, `answerLine`, `transcriptClock`); `sessionSecrets`, `secretReport`, `keyFiles`, `okMarks` and `waitForSessionSecrets(api, sessionId, until)` (polls until the background scan reports `scanned`); `leakedValues(text, values)` for the no-value checks |
 

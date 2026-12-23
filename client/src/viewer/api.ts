@@ -10,6 +10,15 @@ import type {
   LogHubReleaseState,
   PendingRegistration,
 } from '../models/admin';
+import type { OpenApiDocument } from '../models/openapi';
+import type {
+  AdminPatPage,
+  CreatedPersonalAccessToken,
+  PatAdminSettings,
+  PatStatus,
+  PatUsageReport,
+  PersonalAccessTokensResponse,
+} from '../models/personal-access-tokens';
 import type { UserSetting } from '../models/user-settings';
 import type {
   Team,
@@ -494,6 +503,43 @@ export async function updateApiKey(
 export async function deleteApiKey(id: number): Promise<void> {
   const res = await apiFetch(`/api/v1/api-keys/${id}`, { method: 'DELETE' });
   if (!res.ok && res.status !== 204) throw new ApiError(res.status);
+}
+
+// Personal access tokens
+
+export async function fetchPersonalAccessTokens(): Promise<PersonalAccessTokensResponse> {
+  const res = await apiFetch('/api/v1/personal-access-tokens');
+  if (!res.ok) throw await readApiError(res);
+  return res.json() as Promise<PersonalAccessTokensResponse>;
+}
+
+export async function createPersonalAccessToken(
+  name: string,
+  expiresAt: string | null,
+): Promise<CreatedPersonalAccessToken> {
+  const res = await apiFetch('/api/v1/personal-access-tokens', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, expiresAt }),
+  });
+  if (!res.ok) throw await readApiError(res);
+  return res.json() as Promise<CreatedPersonalAccessToken>;
+}
+
+export async function revokePersonalAccessToken(id: number): Promise<void> {
+  const res = await apiFetch(`/api/v1/personal-access-tokens/${id}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) throw await readApiError(res);
+}
+
+/** The OpenAPI document, a static file of the client build. */
+export const API_REFERENCE_URL = '/openapi/v1.json';
+
+export async function fetchApiReference(): Promise<OpenApiDocument> {
+  const res = await fetch(API_REFERENCE_URL);
+  if (!res.ok) throw new ApiError(res.status);
+  return res.json() as Promise<OpenApiDocument>;
 }
 
 // Repositories (from logs)
@@ -2688,6 +2734,71 @@ export async function setM2mEnabled(enabled: boolean): Promise<M2mAdminState> {
 export function fetchM2mLog(before?: number): Promise<M2mLogPage> {
   const query = before === undefined ? '' : `?before=${before}`;
   return getJson(`/api/v1/admin/m2m/log${query}`);
+}
+
+export function fetchPatSettings(): Promise<PatAdminSettings> {
+  return getJson('/api/v1/admin/pat/settings');
+}
+
+export async function updatePatSettings(
+  settings: Pick<PatAdminSettings, 'enabled' | 'maxLifetimeDays'>,
+): Promise<PatAdminSettings> {
+  const res = await apiFetch('/api/v1/admin/pat/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(settings),
+  });
+  if (!res.ok) throw await readApiError(res);
+  return res.json() as Promise<PatAdminSettings>;
+}
+
+/** One page of all users' tokens; `cursor` is the `nextCursor` of the page before it. */
+export function fetchAdminPatTokens(params: {
+  userId?: number;
+  status?: PatStatus;
+  limit?: number;
+  cursor?: string;
+}): Promise<AdminPatPage> {
+  const query = new URLSearchParams();
+  for (const [name, value] of Object.entries(params)) {
+    if (value !== undefined) query.set(name, String(value));
+  }
+  return getJson(`/api/v1/admin/pat/tokens?${query}`);
+}
+
+export async function adminRevokePatToken(id: number): Promise<void> {
+  const res = await apiFetch(`/api/v1/admin/pat/tokens/${id}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) throw await readApiError(res);
+}
+
+export async function setUserPatAllowed(
+  userId: number,
+  allowed: boolean,
+): Promise<void> {
+  const res = await apiFetch(`/api/v1/admin/users/${userId}/pat-allowed`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ allowed }),
+  });
+  if (!res.ok) throw await readApiError(res);
+}
+
+export function fetchPatUsage(params: {
+  from: Date;
+  to: Date;
+  userId?: number;
+  tokenId?: number;
+}): Promise<PatUsageReport> {
+  const query = new URLSearchParams({
+    from: params.from.toISOString(),
+    to: params.to.toISOString(),
+  });
+  if (params.userId !== undefined) query.set('userId', String(params.userId));
+  if (params.tokenId !== undefined)
+    query.set('tokenId', String(params.tokenId));
+  return getJson(`/api/v1/admin/pat/usage?${query}`);
 }
 
 export async function fetchDataRetention(): Promise<DataRetentionStats> {

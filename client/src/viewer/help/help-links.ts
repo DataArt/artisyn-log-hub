@@ -5,6 +5,7 @@
  */
 export type HelpHref =
   | { kind: 'external' }
+  | { kind: 'app-route' }
   | { kind: 'anchor'; anchor: string }
   | { kind: 'page'; slug: string; anchor?: string }
   | { kind: 'unknown' };
@@ -17,6 +18,8 @@ export function parseHelpHref(
   knownSlugs: ReadonlySet<string>,
 ): HelpHref {
   if (EXTERNAL_RE.test(href)) return { kind: 'external' };
+  // A page of the app itself, e.g. `#/api-reference`; no heading id starts with a slash.
+  if (href.startsWith('#/')) return { kind: 'app-route' };
   if (href.startsWith('#')) return { kind: 'anchor', anchor: href.slice(1) };
   const match = PAGE_RE.exec(href);
   if (match && knownSlugs.has(match[1])) {

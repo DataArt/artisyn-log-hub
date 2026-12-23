@@ -820,6 +820,13 @@
       "when": 1797768000000,
       "tag": "0116_m2m_log_server_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 117,
+      "version": "7",
+      "when": 1797854400000,
+      "tag": "0117_personal_access_tokens",
+      "breakpoints": true
     }
   ]
 }

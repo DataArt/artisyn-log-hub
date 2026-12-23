@@ -29,6 +29,15 @@ import type {
   SessionOtelResponse,
   SessionOtelStackBy,
 } from './otel-facts.types';
+import {
+  REPO_OTEL_FACTS_EXAMPLE,
+  SESSION_OTEL_EXAMPLE,
+  SESSION_OTEL_COVERAGE_EXAMPLE,
+} from './otel.api-examples';
+import {
+  PatReadable,
+  type PatReadableQueryParameter,
+} from '../../pat/pat-readable.decorator';
 
 const DAY_MS = 86_400_000;
 const CALLS_FILTERS: readonly OtelCallsFilter[] = [
@@ -76,6 +85,58 @@ const CURSOR_MAX_CHARS = 64;
 const FILTER_MAX_VALUES = 100;
 
 export type RawQuery = Record<string, unknown>;
+
+/** The `tz` of the OTEL routes, for the API reference. */
+export const OTEL_TZ_PARAMETER: PatReadableQueryParameter = {
+  description:
+    'IANA time zone, such as `Europe/Berlin`, in which chart buckets start.',
+  schema: { type: 'string', default: 'UTC', maxLength: TZ_MAX_CHARS },
+};
+
+const OTEL_TEAM_ID_PARAMETER: PatReadableQueryParameter = {
+  schema: { type: 'integer', minimum: 1 },
+};
+
+/** The query that the facts of a repository and of a team share, for the API reference. */
+export const OTEL_FACTS_QUERY: Record<string, PatReadableQueryParameter> = {
+  from: {
+    description: 'Start of the period, ISO 8601, inclusive.',
+    schema: { type: 'string' },
+    required: true,
+  },
+  to: {
+    description:
+      'End of the period, ISO 8601; must be after `from` and at most 93 days later. A date without a time means midnight UTC, so that day is not included.',
+    schema: { type: 'string' },
+    required: true,
+  },
+  model: {
+    description:
+      'Keeps the calls of this model, by exact name. Can be repeated, up to 100 values: any of them matches. Without it: all models.',
+    schema: { type: 'array', items: { type: 'string' } },
+  },
+  ccVersion: {
+    description:
+      'Keeps the calls made by this version of Claude Code. Can be repeated, up to 100 values: any of them matches. Without it: all versions.',
+    schema: { type: 'array', items: { type: 'string' } },
+  },
+  calls: {
+    description:
+      '`transcript` keeps the calls of the main thread and of sub-agents, `hidden` the utility calls that Claude Code makes beside them, such as for a session title.',
+    schema: { type: 'string', enum: CALLS_FILTERS, default: 'all' },
+  },
+  interval: {
+    description:
+      'Length of one chart bucket. `auto` follows from the period: `5m` up to one day, `1h` up to 14 days, else `1d`.',
+    schema: { type: 'string', enum: REPO_INTERVALS, default: 'auto' },
+  },
+  tz: OTEL_TZ_PARAMETER,
+  split: {
+    description:
+      '`effort` splits the rows of `flows` by effort level. Without it: not split.',
+    schema: { type: 'string', enum: SPLITS },
+  },
+};
 
 /** A single-valued query parameter (a repeated one is a 400). */
 export function single(raw: RawQuery, name: string): string | undefined {
@@ -256,7 +317,37 @@ export class OtelFactsController {
     return { scope: { repoIds, teamScope }, teamScope };
   }
 
+  /**
+   * What Claude Code itself reported about its API calls through OpenTelemetry in a period: cost
+   * and tokens as a chart, totals compared with the period before, and the same calls by model,
+   * user, branch, source and session. Costs are those that Claude Code reported, so they can differ
+   * from the costs Log Hub computes from transcripts. Only sessions with OpenTelemetry data are in
+   * the numbers; `coverage` tells how many have none. Deleted sessions are left out.
+   *
+   * Calls are assigned to the period by their own time, not by the start of the session, in steps
+   * of 5 minutes. Calls of sub-agents count for the session that started them.
+   *
+   * Without `teamId`: your own sessions in the repository, which must be yours. With `teamId`: the
+   * sessions of the team's members in it; in a team with restricted access only its owner and
+   * managers may read them, other members get a 403, and the sessions of members who have not yet
+   * acknowledged that the team can see them are left out. A repository or team you have no access
+   * to is a 404.
+   */
   @Get(':repoId/otel/facts')
+  @PatReadable({
+    summary: 'OpenTelemetry facts of a repository',
+    tag: 'OpenTelemetry',
+    query: {
+      ...OTEL_FACTS_QUERY,
+      stackBy: {
+        description:
+          'What the chart buckets are split by; `structure` is main thread, sub-agent or hidden utility call, `model_effort` is the model together with the effort level.',
+        schema: { type: 'string', enum: REPO_STACK_BY, default: 'structure' },
+      },
+      teamId: OTEL_TEAM_ID_PARAMETER,
+    },
+    example: REPO_OTEL_FACTS_EXAMPLE,
+  })
   async getRepoOtelFacts(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -280,7 +371,45 @@ export class OtelFactsController {
     });
   }
 
+  /**
+   * Every API call and every trace span that Claude Code reported for one session and its
+   * sub-agents through OpenTelemetry, with totals and a chart. For a running session, ask again
+   * with `since` to get only what has changed.
+   *
+   * The id of a sub-agent session gives the data of the whole session it belongs to. A session that
+   * is unknown, that you may not see or that has no OpenTelemetry data is not an error: the answer
+   * is empty and `status.hasOtel` is false. Only a repository or team you have no access to is a
+   * 404.
+   */
   @Get(':repoId/sessions/:sessionId/otel')
+  @PatReadable({
+    summary: 'OpenTelemetry data of a session',
+    tag: 'OpenTelemetry',
+    query: {
+      interval: {
+        description:
+          'Length of one chart bucket. `auto` is `5m` for a session of up to one day, else `1h`.',
+        schema: { type: 'string', enum: SESSION_INTERVALS, default: 'auto' },
+      },
+      stackBy: {
+        description:
+          'What the chart buckets are split by; `structure` is main thread, sub-agent or hidden utility call, `model_effort` is the model together with the effort level.',
+        schema: {
+          type: 'string',
+          enum: SESSION_STACK_BY,
+          default: 'structure',
+        },
+      },
+      tz: OTEL_TZ_PARAMETER,
+      since: {
+        description:
+          'The `cursor` of an earlier answer: returns only what has changed since then, with `full: false`. Without it, or with a cursor the server does not know: everything.',
+        schema: { type: 'string', maxLength: CURSOR_MAX_CHARS },
+      },
+      teamId: OTEL_TEAM_ID_PARAMETER,
+    },
+    example: SESSION_OTEL_EXAMPLE,
+  })
   async getSessionOtel(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -305,7 +434,20 @@ export class OtelFactsController {
     });
   }
 
+  /**
+   * Compares the transcripts of a session and its sub-agents with its OpenTelemetry data: how many
+   * API calls the transcripts hold that the telemetry does not, and what they cost. It explains why
+   * the cost computed by Log Hub is higher than the one Claude Code reported.
+   *
+   * A session that is unknown, or that you may not see, is a 404.
+   */
   @Get(':repoId/sessions/:sessionId/otel-coverage')
+  @PatReadable({
+    summary: 'How much OpenTelemetry data a session has',
+    tag: 'OpenTelemetry',
+    query: { teamId: OTEL_TEAM_ID_PARAMETER },
+    example: SESSION_OTEL_COVERAGE_EXAMPLE,
+  })
   async getSessionOtelCoverage(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,

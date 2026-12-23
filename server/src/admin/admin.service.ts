@@ -142,6 +142,8 @@ export interface UserRow {
   disabledBy: { id: number; email: string } | null;
   /** FR-11: the account is bound to an IdP subject (Cognito `iss`+`sub`). */
   idpBound: boolean;
+  /** An admin allows the user personal access tokens; no effect while they are off for the server. */
+  patAllowed: boolean;
 }
 
 /** One account without any activity data. */
@@ -1047,6 +1049,7 @@ export class AdminService {
         disabledById: disabler.id,
         disabledByEmail: disabler.email,
         idpBound: sql<boolean>`(${users.idpSubject} IS NOT NULL)`,
+        patAllowed: users.patAllowed,
       })
       .from(users)
       .leftJoin(disabler, eq(disabler.id, users.disabledBy))
@@ -1080,6 +1083,7 @@ export class AdminService {
           ? { id: r.disabledById, email: r.disabledByEmail }
           : null,
       idpBound: r.idpBound === true,
+      patAllowed: r.patAllowed,
     }));
   }
 }

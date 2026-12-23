@@ -5,7 +5,7 @@ description: "Folder-level index of client/src: what each folder holds, its entr
 tags:
   - client
   - ui
-generated: { by: "ai:claude", at: "2026-11-25T15:45:00+04:00" }
+generated: { by: "ai:claude", at: "2026-12-23T19:50:00+04:00" }
 ---
 
 # Client Components Structure
@@ -66,7 +66,8 @@ chunks ([code splitting](client-routing-and-layout.md#code-splitting)): a new pa
 | `teams/` | `#/teams`, `#/teams/:id` | `TeamsPage.tsx`, `TeamDetailPage.tsx` (URL tab `ttab`); `tabs/` (members, repositories, invitations), `otel/` (team OTEL tab), `secret-patterns/` (team Settings › Secret patterns; its form is reused for repository patterns); the team Secrets tab reuses `repository/secrets/TeamSecretAggregates.tsx`; the team Spend and Settings tabs reuse `spend/` and `budgets/` | [`otel-tabs.md`](otel-tabs.md), [`budgets.md`](budgets.md), [`secret-audit.md`](secret-audit.md) |
 | `spend/` | — (repository and team **Spend** tab) | `SpendTab.tsx` (budget card, daily chart, slices, costly sessions, sessions modal; URL `sp` / `so` in `useSpendUrlState.ts`) | [`budgets.md`](budgets.md) |
 | `budgets/` | — (Settings › Budgets, team Settings tab) | `BudgetsSection.tsx` (table, inline `BudgetForm`, `BudgetEventLog`); `budget-format.ts` = money / band / notice-link helpers shared with Spend, bell and banner | [`budgets.md`](budgets.md) |
-| `api-keys/` | `#/api-keys` | `ApiKeysPage.tsx` (Install + API Keys tabs) | [`hook-installation.md`](hook-installation.md) |
+| `api-keys/` | `#/api-keys` | `ApiKeysPage.tsx` (Install, API Keys and Access Tokens tabs) | [`hook-installation.md`](hook-installation.md), [`client-routing-and-layout.md`](client-routing-and-layout.md#teamdetailpage-and-apikeyspage) |
+| `api-reference/` | `#/api-reference` (public) | `ApiReferencePage.tsx`; pure `openapi-schema.ts` | [`client-routing-and-layout.md`](client-routing-and-layout.md) |
 | `hook-state/` | `#/repos/:id/hook-state` | `HookStatePage.tsx` | [`hook-installation.md`](hook-installation.md) |
 | `admin/` | `#/admin` | `AdminPage.tsx`, one file per tab in `tabs/`, model pricing in `tabs/model-pricing/` | [`system-info-and-cluster.md`](system-info-and-cluster.md), [`upload-queue.md`](upload-queue.md), [`data-retention.md`](data-retention.md) |
 

@@ -10,8 +10,8 @@
  * Loaded by Playwright and, per DD C13, directly by Node's type stripping (the doc-audit script),
  * so this module imports nothing and uses erasable syntax only.
  *
- * Tabs kept in component state (team detail, API keys) have no URL: their rows are reached by a
- * click, so their `route` is the page that holds them.
+ * Tabs kept in component state (team detail) have no URL: their rows are reached by a click, so
+ * their `route` is the page that holds them.
  *
  * Templates: `route` is an app route pattern from `client/src/app-routes.ts` (`:repoId`,
  * `:teamId` are filled from the tour's params); `query`, `expectText`, `forbidText` and
@@ -329,6 +329,14 @@ const ADMIN_ROWS: ScreenRow[] = (
       },
     },
     {
+      id: 'admin.access-tokens',
+      tab: { group: 'admin', id: 'access-tokens' },
+      title: 'Admin: Access Tokens',
+      expectText: 'Allow personal access tokens on this server',
+      docRef: { file: `${HELP}/access-tokens-admin.md`, heading: 'Turn tokens on' },
+      screenshot: true,
+    },
+    {
       id: 'admin.m2m',
       tab: { group: 'admin', id: 'm2m' },
       title: 'Admin: M2M',
@@ -513,6 +521,27 @@ const OWNER_REPO_ROWS: ScreenRow[] = (
         file: `${HELP}/security-hardening.md`,
         heading: '3.6 API keys (hook authentication)',
       },
+    },
+    {
+      // Whether tokens are on depends on the other scenarios of the stand; S-KEY-01 walks both states.
+      id: 'api-keys.access-tokens',
+      route: '/api-keys',
+      query: '?tab=access-tokens',
+      tab: { group: 'apikeys', id: 'access-tokens' },
+      title: 'API keys: Access tokens',
+      expectTestId: 'access-tokens-tab',
+      docRef: { file: `${HELP}/access-tokens.md`, heading: 'Create a token' },
+      screenshot: true,
+    },
+    {
+      // Public, without the app shell; S-PLAT-01 opens it signed out.
+      id: 'api-reference',
+      route: '/api-reference',
+      title: 'API reference',
+      expectTestId: 'api-reference',
+      expectText: '/api/v1/sessions/retention-days',
+      docRef: { file: `${HELP}/access-tokens.md`, heading: 'API reference' },
+      screenshot: true,
     },
     {
       id: 'map',
@@ -1172,12 +1201,14 @@ const HELP_ARTICLES: Array<[string, string]> = [
   ['session-log', 'Session Log'],
   ['analytics-reports', 'Analytics & Reports'],
   ['budgets', 'Budgets'],
+  ['access-tokens', 'Access tokens and the API'],
   ['okf-tab', 'OKF tab'],
   ['otel-tab', 'OTEL tab'],
   ['otel-architecture', 'OTEL collection architecture'],
   ['cost-and-context', 'Understanding Cost & Context'],
   ['tuning-your-setup', 'Tuning Your Setup'],
   ['otel-admin-guide', 'OTEL for organization admins'],
+  ['access-tokens-admin', 'Manage access tokens'],
   ['data-collection', 'Data Collection & Upload'],
   ['component-reference', 'Artisyn Log Hub — Component Reference'],
   ['security-hardening', 'Artisyn Log Hub — Security Hardening & Configuration Guide'],

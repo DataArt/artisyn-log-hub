@@ -284,6 +284,9 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
       expect(marketplace).toEqual({ ...build.buildMarketplaceJson(), name: EXPECTED_MARKETPLACE });
       expect(build.MARKETPLACE_NAME, 'the archive ships the legacy shared name').toBe('artisyn');
       expect(pluginJson.name).toBe(build.PLUGIN_NAME);
+      // 2026-12-22 pat-api-access-skill AC-7: the skill comes with the plugin.
+      const skill = (root: string) => fs.readFileSync(path.join(root, 'skills', 'loghub-api', 'SKILL.md'), 'utf8').replaceAll('\r\n', '\n');
+      expect(skill(plugin), 'the loghub-api skill').toBe(skill(path.join(REPO_ROOT, 'hook')));
 
       const base = readJson(path.join(configDir, 'log-hub.json'));
       expect(base.serverUrl, 'the tracked file keeps the template value').toBe('');
@@ -579,7 +582,7 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
       }
     });
 
-    await test.step('6i, FR-6 (hook 4.1.0). .claude/settings.local.json holds the two Read deny rules once — the registry and this repo’s log-hub.local.json — after the install and the reinstalls of 5 and 6g; settings.json got none; rules and allows the user adds to the local file survive a reinstall in place, ours appended once after them', async () => {
+    await test.step('6i, FR-6 (hook 4.1.0). .claude/settings.local.json holds the Read deny rules once — the registry, this repo’s log-hub.local.json and both token files — after the install and the reinstalls of 5 and 6g; settings.json got none; rules and allows the user adds to the local file survive a reinstall in place, ours appended once after them', async () => {
       const rules = denyRulesOf(repo);
       const local = readJson<Record<string, unknown>>(localSettingsFile);
       expect(local.permissions, 'once, after three installs').toEqual({ deny: rules });
@@ -1006,6 +1009,9 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
       fs.writeFileSync(path.join(ppScripts, 'version.json'), JSON.stringify({ version: '5.1.0' }, null, 2));
       fs.writeFileSync(path.join(ppScripts, 'send-logs-hook.js.map'), '{"version":3,"sources":[],"mappings":""}');
       fs.writeFileSync(path.join(ppScripts, 'okf-state.js'), "'use strict'; // a stray source module\n");
+      const ppSkills = path.join(pluginRoot(perProject), 'skills');
+      fs.mkdirSync(path.join(ppSkills, 'retired-skill'), { recursive: true });
+      fs.writeFileSync(path.join(ppSkills, 'retired-skill', 'SKILL.md'), 'a skill the archive no longer ships\n');
 
       const up = await runInstaller(cli, perProject, ['upgrade'], { home, fakeClaudeDir: fakeClaude.dir });
       expect(up.code, up.output).toBe(0);
@@ -1013,8 +1019,9 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
         new Map([...shipped].map(([name, data]) => [name, crypto.createHash('sha256').update(data).digest('hex')])),
       );
       const hookVersion = readJson<{ version: string }>(path.join(ppScripts, 'version.json')).version;
+      expect(fs.readdirSync(ppSkills), 'skills/ too holds only what the archive ships').toEqual(['loghub-api']);
       const entries = [...shipped.keys()].filter((f) => !f.includes('/') && f.endsWith('.js') && f !== 'core.js');
-      expect(entries.length, 'the 11 thin entries').toBe(11);
+      expect(entries.length, 'the 12 thin entries').toBe(12);
       for (const entry of entries) {
         const res = await runNodeScript(path.join(ppScripts, entry), perProject, null, { home, argv: ['--self-check'] });
         expect(res.code, `${entry} --self-check: ${res.stderr}`).toBe(0);

@@ -65,7 +65,9 @@ export interface BudgetEventsQuery {
 }
 
 export interface BudgetEventsPage {
+  /** The events of this page, newest first. */
   items: BudgetEventDto[];
+  /** Pass it as `before` to get the next, older page. Null when there are no older events. */
   nextBefore: number | null;
 }
 

@@ -264,4 +264,37 @@ test('@S-SLIFE-08 retention removes an old session tree and leaves young, empty 
     for (const s of [OLD, OLD2, SOFT]) await expect(page.getByTestId('session-item').filter({ hasText: s.prompt })).toHaveCount(0);
     await expect(page.getByText('Sessions: 1', { exact: false })).toBeVisible();
   });
+
+  await test.step('8. AC-11, AC-19 (2026-12-22 pat-api-access-skill): access tokens revoked, or seen expired, more than 30 days ago and usage hours older than that are removed, with no session to purge; newer ones stay', async () => {
+    const ago = (days: number) => new Date(Date.now() - days * 86_400_000);
+    const pat = async (name: string, dates: { expires_at?: Date; revoked_at?: Date; expired_seen_at?: Date }) => {
+      const slug = randomBytes(3).toString('hex');
+      const { id } = await insertRow<{ id: number }>(db, 'personal_access_tokens', {
+        user_id: owner.id, name, slug, part_a_hash: 'x', part_b_hash: 'x', part_b_salt: 'x', created_at: ago(60), ...dates,
+      });
+      return id;
+    };
+    const live = await pat('live', {});
+    await insertRow(db, 'pat_usage_hourly', { hour: ago(29), token_id: live, user_id: owner.id, request_count: 2 });
+    await insertRow(db, 'pat_usage_hourly', { hour: ago(31), token_id: live, user_id: owner.id, request_count: 3 });
+    await pat('revoked 29 days ago', { revoked_at: ago(29) });
+    await pat('seen expired 29 days ago', { expires_at: ago(40), expired_seen_at: ago(29) });
+    // Expired long ago but first seen now: its 30 days begin now.
+    await pat('just seen expired', { expires_at: ago(40) });
+    await pat('revoked 31 days ago', { revoked_at: ago(31) });
+    await pat('seen expired 31 days ago', { expires_at: ago(40), expired_seen_at: ago(31) });
+
+    const names = async () =>
+      (await db.query<{ name: string }>('SELECT name FROM personal_access_tokens WHERE user_id = $1 ORDER BY id', [owner.id])).rows.map((r) => r.name);
+    const usage = async () =>
+      (await db.query<{ n: number }>('SELECT request_count AS n FROM pat_usage_hourly WHERE token_id = $1', [live])).rows.map((r) => r.n);
+    const kept = ['live', 'revoked 29 days ago', 'seen expired 29 days ago', 'just seen expired'];
+    await expect.poll(names, { timeout: 15_000 }).toEqual(kept);
+    await expect.poll(usage, { timeout: 15_000 }).toEqual([2]);
+    await new Promise((resolve) => setTimeout(resolve, TICKS_MS));
+    expect(await names()).toEqual(kept);
+    expect(await usage()).toEqual([2]);
+    const { rows } = await db.query(`SELECT 1 FROM personal_access_tokens WHERE user_id = $1 AND name = 'just seen expired' AND expired_seen_at IS NOT NULL`, [owner.id]);
+    expect(rows, 'stamped by the job').toHaveLength(1);
+  });
 });

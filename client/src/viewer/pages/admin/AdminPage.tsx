@@ -12,6 +12,7 @@ import { AdminUploadQueueTab } from './tabs/AdminUploadQueueTab';
 import { AdminDataRetentionTab } from './tabs/AdminDataRetentionTab';
 import { AdminAuthTab } from './tabs/AdminAuthTab';
 import { AdminModelPricingTab } from './tabs/AdminModelPricingTab';
+import { AdminAccessTokensTab } from './tabs/access-tokens/AdminAccessTokensTab';
 import { AdminM2mTab } from './tabs/AdminM2mTab';
 import { visibleTabs } from '../../tab-ids';
 import { NewReleaseBanner } from './NewReleaseBanner';
@@ -121,6 +122,14 @@ export function AdminPage() {
               className="flex-1 overflow-y-auto"
             >
               <AdminModelPricingTab />
+            </PageTabsContent>
+          )}
+          {shownTabs.some((t) => t.value === 'access-tokens') && (
+            <PageTabsContent
+              value="access-tokens"
+              className="flex-1 overflow-y-auto"
+            >
+              <AdminAccessTokensTab />
             </PageTabsContent>
           )}
           {m2mPending && <PageState message="Loading…" />}

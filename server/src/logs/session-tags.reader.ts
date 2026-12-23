@@ -13,24 +13,57 @@ import { tagGroupLabels } from './tag-filter.sql';
  * `contexts` reads. Tags live on the ROOT session; a sub-agent reads its root's tags.
  */
 
-/** One tag of a session, as returned on session rows and the session detail. */
+// One tag of a session, as returned on session rows and the session detail.
+/** One tag of a session. */
 export interface SessionTag {
+  /** Key of the tag. */
   key: string;
+  /** Value of the tag. A key can have several values, each in its own entry. */
   value: string;
+  /**
+   * Where the tag was set: `otel` in the OpenTelemetry resource attributes of Claude Code, `config`
+   * in the settings of the Log Hub hook. A tag set in both is `otel`.
+   */
   source: 'otel' | 'config';
 }
 
-/** FR-10: the junk-tag verdict of one session, derived at read time (never stored). */
+// FR-10: the junk-tag verdict of one session, derived at read time (never stored).
+/** Tells whether the session has too many tags to be useful for filtering. */
 export interface SessionTagNoise {
-  /** Keys with more than `TAG_NOISY_VALUES_PER_SESSION` distinct values in the session. */
-  noisyKeys: { key: string; values: number }[];
-  /** The session holds `OTEL_TAG_MAX_PAIRS` `otel` pairs — later pairs were not stored. */
+  /**
+   * Keys with more than 10 different values in this session, usually a value that changes on every
+   * call. Empty when there are none.
+   */
+  noisyKeys: {
+    /** Key of the tag. */
+    key: string;
+    /** Number of different values the session has for it. */
+    values: number;
+  }[];
+  /**
+   * Whether the session reached the limit of 500 tags from OpenTelemetry, so that later ones were
+   * dropped. Tags from the settings of the hook do not count towards it.
+   */
   atLimit: boolean;
 }
 
-/** The discovery response of `GET :repoId/session-tags/values`. */
+// The discovery response of `GET :repoId/session-tags/values`.
+/** The tags used by the sessions of a repository. */
 export interface SessionTagValuesResponse {
-  tags: Record<string, { value: string; sessionCount: number }[]>;
+  /** Values by tag key, the most frequent value first. Empty when no session has a tag. */
+  tags: Record<
+    string,
+    {
+      /** Value of the tag. */
+      value: string;
+      /** Number of sessions with this value. */
+      sessionCount: number;
+    }[]
+  >;
+  /**
+   * Keys that have more than 10 different values within one session, usually a value that changes
+   * on every call. Such a key is of little use as a filter.
+   */
   noisyKeys: string[];
 }
 
@@ -242,7 +275,14 @@ export async function loadSessionTagValues(
 export async function loadScopedTagPairs(
   db: DrizzleDb,
   scope: RepoTagScope,
-): Promise<{ key: string; value: string }[]> {
+): Promise<
+  {
+    /** Key of the tag. */
+    key: string;
+    /** Value of the tag. */
+    value: string;
+  }[]
+> {
   if (scope.repoIds.length === 0) return [];
   const result = await db.execute(sql`
     WITH scoped AS (${scopedRootIdsSql(scope)})

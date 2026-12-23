@@ -341,6 +341,26 @@ With `M2M_TOKEN_HASHES` set, a platform's server can manage the installation thr
   set-password emails. It can also record that a member acknowledged the team disclosure; proving
   that the person agreed is the platform's responsibility.
 
+### 3.9 Personal access tokens
+
+Users can read their data over the API with a personal access token (`Authorization: Bearer lhp_…`).
+Tokens are off until an admin turns them on for the server **and** for the user. Switches, limits and
+the usage view are in [Manage access tokens](access-tokens-admin.md).
+
+- **A token only reads, but it reads everything its owner can see**, raw transcripts and secret-audit
+  reports included, and for a team owner or manager also members' sessions. It cannot create tokens or
+  API keys, change an account or open an admin route, even when its owner is an admin.
+- Tokens are stored as hashes, like API keys (§3.6), and shown once. They are accepted only in the
+  `Authorization` header, never in a URL.
+- **A token works in every `AUTH_MODE`, from every address that reaches the server.** In `none`,
+  where signing in works only from the server's own machine, a token also works from another one.
+- Revoking a token, turning a switch off or disabling the user works from the next request.
+- Prefer a short maximum lifetime. `PAT_MAX_LIFETIME_DAYS` sets an upper bound that admins cannot
+  exceed, and `PAT_ENABLED=false` turns tokens off whatever the admin panel says.
+- Failed tokens are throttled like failed API keys, with the same `API_KEY_FAIL_LIMIT` but a counter
+  of their own. `PAT_MAX_CONCURRENT_REQUESTS` limits the token requests that run at the same time.
+- Every request with a known token is written to the server log (§8).
+
 ## 4. Network exposure and TLS
 
 ### 4.1 Reverse proxy
@@ -478,7 +498,7 @@ Users are informed of this by a data-collection notice they must accept on first
 
 | Setting | Default | Effect |
 |---|---|---|
-| `SESSION_RETENTION_DAYS` | `30` | Sessions whose earliest log is older than this are permanently deleted. |
+| `SESSION_RETENTION_DAYS` | `30` | Sessions whose earliest log is older than this are permanently deleted. Revoked and expired access tokens and the hourly figures of their use are kept as long (§3.9). |
 | `SESSION_RETENTION_CHECK_INTERVAL_MS` | `1800000` | Purge job interval. |
 | `SESSION_RETENTION_PURGE_BATCH_SIZE` | `200` | Sessions purged per run. |
 | `M2M_LOG_RETENTION_DAYS` | `365` | Days the records of the M2M log are kept (§3.8). They contain email addresses and client addresses. |
@@ -574,6 +594,9 @@ A value that is not a positive integer falls back to the default.
   They are not stored in the database; search the log for `security event`. An event caused by an
   M2M call has `actor=-`.
 - Calls of the M2M API are recorded in the database and shown in Admin panel → **M2M** (§3.8).
+- Every request with a known personal access token is one log line: token id, user id, method, path
+  without its query, and status, never the token. Admin panel → **Access Tokens** shows the number of
+  requests per hour (§3.9).
 - Requests without a session that end in `401` or `404` are counted and logged as one summary line
   per minute, not one line per request, so scanning traffic cannot flood the log. Every URL written
   to the log is cut at 512 characters, with control characters escaped.
@@ -618,10 +641,13 @@ Protect backups with the same controls as the live data (§6.1) and apply the sa
 | `SESSION_RETENTION_DAYS` | `30` | Data retention (§6.2). |
 | `M2M_TOKEN_HASHES` | unset (the M2M API is off) | Hash values of the tokens a platform may use to manage the installation (§3.8). |
 | `M2M_LOG_RETENTION_DAYS` | `365` | Retention of the M2M log (§6.2). |
+| `PAT_ENABLED` | unset (the admin panel decides; off by default) | `false` forces personal access tokens off (§3.9). |
+| `PAT_MAX_LIFETIME_DAYS` | unset | Upper bound, in days, for the maximum lifetime of access tokens (§3.9). An invalid value stops the server at startup. |
+| `PAT_MAX_CONCURRENT_REQUESTS` | `1000` | Access-token requests served at the same time per worker; more get `429` (§3.9). |
 | `LOGS_MAX_BODY_MB` | `2500` (`128` in public mode) | Maximum unpacked log upload size (`POST /api/v2/logs`), §4.1. |
 | `REQUIRE_SECURE_CONFIG` | `false` | Public mode: refuses unsafe settings at startup and switches the limits below to their public values. |
 | `LOGS_MAX_GZIP_RATIO` | `100` | Largest unpacked/packed ratio of a gzip upload, checked past 16 MiB unpacked (§4.1). |
-| `API_KEY_FAIL_LIMIT` | `30` | Failed API-key attempts per client address per 10 minutes before `429` (§3.6). Failed M2M tokens have the same limit and a counter of their own (§3.8). |
+| `API_KEY_FAIL_LIMIT` | `30` | Failed API-key attempts per client address per 10 minutes before `429` (§3.6). Failed M2M tokens (§3.8) and access tokens (§3.9) have the same limit and a counter of their own. |
 | `API_KEY_CACHE_TTL_SECONDS` | `60` | How long a validated key is trusted before its row is checked again (§3.6). |
 | `RATE_TRACKER_MAX_SOURCES` | `10000` | Client addresses each worker tracks in its rate counters; bounds their memory. IPv6 addresses are grouped by /64. |
 | `LOG_FILE_MAX_MB` | `50` | Size at which the daily app log file rotates (§8). |

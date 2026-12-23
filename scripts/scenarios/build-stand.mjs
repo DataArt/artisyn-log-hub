@@ -47,6 +47,9 @@ export const BUILDER_FILES = [
   'm2m/README.md',
   'scripts/user-docs/generate-help.js',
   'scripts/user-docs/links.js',
+  'scripts/openapi/generate-openapi.js',
+  'scripts/openapi/static-value.js',
+  'scripts/openapi/type-schema.js',
   'scripts/build-origin.js',
   // build-origin.js reads the stand's version from here.
   'package.json',
@@ -162,8 +165,10 @@ export function buildStandFresh(standDir = STAND_DIR) {
   const publicDir = path.join(standDir, 'public');
   const clientDir = path.join(ROOT, 'client');
   const viteCli = path.join(clientDir, 'node_modules', 'vite', 'bin', 'vite.js');
-  // vite build is called directly (no bun prebuild), so generate client/public/help/*.md first.
+  // vite build is called directly (no bun prebuild), so generate the help pages and the OpenAPI
+  // document in client/public/ first.
   step('generate help', node, [path.join(ROOT, 'scripts', 'user-docs', 'generate-help.js')], ROOT);
+  step('generate openapi', node, [path.join(ROOT, 'scripts', 'openapi', 'generate-openapi.js')], ROOT);
   step('vite build', node, [viteCli, 'build', '--outDir', publicDir, '--emptyOutDir'], clientDir);
   step('precompress', node, [path.join(clientDir, 'scripts', 'precompress.cjs'), publicDir], ROOT);
 

@@ -165,12 +165,22 @@ function jsonDeepEqual(a: unknown, b: unknown): boolean {
   );
 }
 
+/** A session that can be exported. */
 export interface ExportSessionRow {
+  /** Id that Claude Code gave the session. */
   sessionId: string;
+  /** Text of the first prompt. Sessions without one are left out, so it is never null here. */
   firstPrompt: string | null;
+  /** When the session started, ISO 8601. */
   startTime: string;
+  /**
+   * Time of the last recorded activity, ISO 8601. If that is unknown: when the session was last
+   * updated in Log Hub.
+   */
   endTime: string;
+  /** Id of the user who recorded the session. */
   userId: number;
+  /** Email address of that user. */
   userEmail: string;
 }
 

@@ -7,7 +7,8 @@
 //     dev server's server/dist, so every `__dirname`-relative path the server resolves
 //     (../../drizzle/migrations, ../../hook, ../public/static) works exactly as in `start:dev`;
 //   - client: `vite build --watch` into server/dist-scn/public (served by ServeStaticModule), then
-//     precompress after every build; the in-app help is generated once at start;
+//     precompress after every build; the in-app help is generated once at start, the OpenAPI
+//     document at start and after every server build;
 //   - installer: build-hooks-installer.js --static-dir server/dist-scn/public/static at start and
 //     again whenever hook/.claude/telemetry_tool, hook/scripts, packages/ or
 //     artisyn-hooks-installer/src changes; it also rebuilds the hook bundles in hook/build/, which
@@ -42,14 +43,15 @@ export const DEV_PART_INPUTS = {
   server: [path.join(ROOT, 'server', 'src')],
   client: [path.join(ROOT, 'client', 'src'), path.join(ROOT, 'client', 'index.html')],
   // Hook 5.0.0+: the installer build also rebuilds the hook bundles (hook/build/), which take in the
-  // hook sources, the hook build script and the repo-local packages. hook/build/ itself is not
-  // watched (it is the output).
+  // hook sources, the hook build script and the repo-local packages, and packs the skills.
+  // hook/build/ itself is not watched (it is the output).
   installer: [
     path.join(ROOT, 'hook', '.claude', 'telemetry_tool'),
     path.join(ROOT, 'hook', 'scripts'),
+    path.join(ROOT, 'hook', 'skills'),
     path.join(ROOT, 'packages'),
     path.join(ROOT, 'artisyn-hooks-installer', 'src'),
-  ],
+  ].filter((dir) => fs.existsSync(dir)),
 };
 
 const PUBLIC_DIR = path.join(DEV_OUT_DIR, 'public');
@@ -142,6 +144,25 @@ function runOnce(label, args, cwd) {
   if (res.status !== 0) throw new Error(`${label}: exited with ${res.status ?? res.signal}`);
 }
 
+/**
+ * The API reference follows the server sources. Vite copies client/public/ only when it builds, so
+ * the document is also put into the served folder. A failure keeps the previous document.
+ */
+function refreshOpenApi() {
+  try {
+    generateOpenApi();
+    const served = path.join(PUBLIC_DIR, 'openapi');
+    fs.cpSync(path.join(ROOT, 'client', 'public', 'openapi'), served, { recursive: true });
+    runOnce('precompress openapi', [path.join(ROOT, 'client', 'scripts', 'precompress.cjs'), served], ROOT);
+  } catch (err) {
+    log(`openapi: ${err.message}`);
+  }
+}
+
+function generateOpenApi() {
+  runOnce('generate openapi', [path.join(ROOT, 'scripts', 'openapi', 'generate-openapi.js')], ROOT);
+}
+
 function startServerWatch() {
   const tsc = path.join(ROOT, 'server', 'node_modules', 'typescript', 'bin', 'tsc');
   const args = [
@@ -158,6 +179,7 @@ function startServerWatch() {
     const found = /Found (\d+) errors?\. Watching for file changes/.exec(line);
     if (found) {
       const errors = Number(found[1]);
+      refreshOpenApi();
       setPart('server', {
         state: 'ready',
         builtAt: new Date().toISOString(),
@@ -170,6 +192,7 @@ function startServerWatch() {
 
 function startClientWatch() {
   runOnce('generate help', [path.join(ROOT, 'scripts', 'user-docs', 'generate-help.js')], ROOT);
+  generateOpenApi();
   // Clean the client output once, keeping the installer's static/. client/vite.config sets
   // `emptyOutDir: true`, which would wipe static/ (the installer tarball) on every rebuild, so the
   // watch passes `--emptyOutDir=false` and this one-time clean replaces it.

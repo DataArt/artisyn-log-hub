@@ -1,7 +1,7 @@
 /**
  * Home's Get started widget, shown instead of the empty sections when the viewer has no
- * repositories and no teams: install the hook (API keys › Install, seeded through router state
- * `apiKeysTab`), and the offline help articles "Your first session" and "Connecting a
+ * repositories and no teams: install the hook (API keys › Install),
+ * and the offline help articles "Your first session" and "Connecting a
  * Repository" (in-app help, lazy-loaded on the first click).
  */
 import { Suspense, useState } from 'react';
@@ -37,8 +37,7 @@ export function HomeGetStarted() {
       <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-sm">
         <li>
           <Link
-            to={routes.apiKeys}
-            state={{ apiKeysTab: 'install' }}
+            to={routes.apiKeysTab('install')}
             data-testid="home-get-started-install"
             className="text-primary hover:underline"
           >

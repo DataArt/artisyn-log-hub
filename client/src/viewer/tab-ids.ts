@@ -86,6 +86,8 @@ export const ADMIN_TABS = [
   'data-retention',
   'auth',
   'model-pricing',
+  // Personal access tokens: server settings, all users' tokens and their usage.
+  'access-tokens',
   // The M2M API: switch, tokens and log; only on a server started with an M2M token.
   'm2m',
 ] as const;
@@ -123,8 +125,8 @@ export const TEAM_TABS = [
   'settings',
 ] as const;
 
-/** API keys page tabs (group `apikeys`). */
-export const API_KEYS_TABS = ['install', 'keys'] as const;
+/** API keys page tabs, mirrored into the `tab` URL param (group `apikeys`). */
+export const API_KEYS_TABS = ['install', 'keys', 'access-tokens'] as const;
 
 /**
  * The session tabs that are charts, in bar order — a subset of `SESSION_TABS` (they used to be
@@ -616,6 +618,16 @@ export const TAB_REGISTRY: readonly TabRow[] = [
   },
   {
     scope: 'admin',
+    id: 'access-tokens',
+    label: 'Access Tokens',
+    description:
+      'Personal access tokens: server settings, tokens of all users and usage.',
+    synonyms: ['pat', 'personal access token', 'api', 'lifetime', 'usage'],
+    visible: isAdmin,
+    gate: 'permission',
+  },
+  {
+    scope: 'admin',
     id: 'm2m',
     label: 'M2M',
     description:
@@ -769,6 +781,13 @@ export const TAB_REGISTRY: readonly TabRow[] = [
     label: 'API Keys',
     description: 'Your API keys for uploading sessions.',
     synonyms: ['token', 'key', 'secret'],
+  },
+  {
+    scope: 'apikeys',
+    id: 'access-tokens',
+    label: 'Access Tokens',
+    description: 'Read-only tokens for scripts and agents that call the API.',
+    synonyms: ['pat', 'personal access token', 'api', 'script', 'agent'],
   },
 ];
 

@@ -87,6 +87,25 @@ import {
   parseTagFilters,
 } from '../tag-filter.sql';
 import type { OkfUsageResponse } from '../okf/okf-usage.types';
+import { REQUIRED_PERIOD } from '../../pat/api-parameters';
+import { PatReadable } from '../../pat/pat-readable.decorator';
+import {
+  ATTRIBUTION_BREAKDOWN_EXAMPLE,
+  ATTRIBUTION_USAGE_EXAMPLE,
+  BUDGET_REPORT_EXAMPLE,
+  CACHE_READ_RATIO_EXAMPLE,
+  CHANGE_SURFACE_REPORT_EXAMPLE,
+  EXECUTIVE_SUMMARY_EXAMPLE,
+  HARNESS_USAGE_EXAMPLE,
+  OKF_USAGE_REPORT_EXAMPLE,
+} from './reports.api-examples';
+import {
+  ACTIVE_SESSIONS_EXAMPLE,
+  CLAUDE_VERSION_USAGE_EXAMPLE,
+  PRODUCTIVITY_ANALYTICS_EXAMPLE,
+  TOKEN_ANALYTICS_EXAMPLE,
+  TOOL_ANALYTICS_EXAMPLE,
+} from '../analytics/usage-analytics.api-examples';
 
 // Whitelist for the cache-read-ratio report's fixed (non-`attr:`) `groupBy` values.
 // `groupBy=attr:<key>` is validated separately,
@@ -137,7 +156,20 @@ export class ReportsController {
     private readonly spendService: SpendService,
   ) {}
 
+  /**
+   * Returns the cost, sessions, users and lines of code of a repository in a period, compared with
+   * the period of the same length before it, with breakdowns by week, model and user. Counts the
+   * sessions that started in the period, sub-agents included; deleted sessions and those without a
+   * prompt or a transcript are left out. In a team with restricted access only the owner and the
+   * managers may call it with `teamId`; anyone else gets a 403.
+   */
   @Get(':repoId/reports/executive-summary')
+  @PatReadable({
+    summary: 'Executive summary report',
+    tag: 'Reports',
+    query: REQUIRED_PERIOD,
+    example: EXECUTIVE_SUMMARY_EXAMPLE,
+  })
   async getExecutiveSummary(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -215,7 +247,20 @@ export class ReportsController {
     });
   }
 
+  /**
+   * Returns how much of the prompt cache traffic was cheap reads rather than expensive writes, by
+   * day and by group, and what caused large writes. Counts the sessions that started in the period;
+   * deleted sessions and those without a prompt or a transcript are left out. Every figure is given
+   * twice: for the sessions alone and together with their sub-agents. In a team with restricted
+   * access only the owner and the managers may call it with `teamId`; anyone else gets a 403.
+   */
   @Get(':repoId/reports/cache-read-ratio')
+  @PatReadable({
+    summary: 'Cache read ratio report',
+    tag: 'Reports',
+    query: REQUIRED_PERIOD,
+    example: CACHE_READ_RATIO_EXAMPLE,
+  })
   async getCacheReadRatio(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -325,7 +370,20 @@ export class ReportsController {
     });
   }
 
+  /**
+   * Returns how often the skills, rules, MCP servers and tools of a repository were used in a
+   * period, and which of them never were. Counts the sessions that started in the period,
+   * sub-agents included; deleted sessions and those without a prompt or a transcript are left out.
+   * In a team with restricted access only the owner and the managers may call it with `teamId`;
+   * anyone else gets a 403.
+   */
   @Get(':repoId/reports/harness-usage')
+  @PatReadable({
+    summary: 'Harness usage report',
+    tag: 'Reports',
+    query: REQUIRED_PERIOD,
+    example: HARNESS_USAGE_EXAMPLE,
+  })
   async getHarnessUsageReport(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -377,13 +435,26 @@ export class ReportsController {
     });
   }
 
+  // The repo OKF usage tab: how the repo's knowledge bases were read over the root sessions
+  // of the scope. Same scope and 403 rules as `harness-usage`; with `teamId` the service
+  // applies the fail-closed team filter. `bundle` narrows to one bundle root of the reference
+  // snapshot — an unknown or empty value means all bundles. Read-only — performs no writes.
   /**
-   * The repo OKF usage tab: how the repo's knowledge bases were read over the root sessions
-   * of the scope. Same scope and 403 rules as `harness-usage`; with `teamId` the service
-   * applies the fail-closed team filter. `bundle` narrows to one bundle root of the reference
-   * snapshot — an unknown or empty value means all bundles. Read-only — performs no writes.
+   * Returns which files of the knowledge bases of a repository its sessions read, with the tokens
+   * and an estimated cost. Counts the sessions that started in the period, sub-agents included;
+   * deleted sessions and those without a prompt or a transcript are left out. Covers knowledge
+   * bases in the Open Knowledge Format: folders whose `index.md` declares it. With `teamId`, files
+   * that git ignores are left out. When the hook reported no knowledge base, `snapshot` is null and
+   * the rest is empty. In a team with restricted access only the owner and the managers may call it
+   * with `teamId`; anyone else gets a 403.
    */
   @Get(':repoId/reports/okf-usage')
+  @PatReadable({
+    summary: 'Knowledge base usage report',
+    tag: 'Reports',
+    query: REQUIRED_PERIOD,
+    example: OKF_USAGE_REPORT_EXAMPLE,
+  })
   async getOkfUsageReport(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -410,16 +481,28 @@ export class ReportsController {
     return this.okfUsageService.getRepoOkfUsage(repoIds, scope, bundleRoot);
   }
 
+  // The Change Surface report.
+  //
+  // Same `groupBy` split as `harness-usage` above: the fixed values against the whitelist
+  // here, `attr:<key>` validated below against this repo's resolved definitions. The report
+  // itself computes nothing — it delegates to the same `ChangeSurfaceAggregateService.build()`
+  // the analytics chart calls, pinned to `bucket: 'week'`, which is what makes the report and
+  // the chart incapable of disagreeing.
   /**
-   * The Change Surface report.
-   *
-   * Same `groupBy` split as `harness-usage` above: the fixed values against the whitelist
-   * here, `attr:<key>` validated below against this repo's resolved definitions. The report
-   * itself computes nothing — it delegates to the same `ChangeSurfaceAggregateService.build()`
-   * the analytics chart calls, pinned to `bucket: 'week'`, which is what makes the report and
-   * the chart incapable of disagreeing.
+   * Returns how many files, folders and lines the sessions of a period changed, how concentrated
+   * the changes were, and what share of the repository they touched. Only edits made with the file
+   * tools of Claude Code are known. Counts the sessions that started in the period, sub-agents
+   * included; deleted sessions and those without a prompt or a transcript are left out. In a team
+   * with restricted access only the owner and the managers may call it with `teamId`; anyone else
+   * gets a 403.
    */
   @Get(':repoId/reports/change-surface')
+  @PatReadable({
+    summary: 'Change surface report',
+    tag: 'Reports',
+    query: REQUIRED_PERIOD,
+    example: CHANGE_SURFACE_REPORT_EXAMPLE,
+  })
   async getChangeSurfaceReport(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -473,7 +556,21 @@ export class ReportsController {
   // but not one of the 5 `supportsGroupBy: true` reports —
   // it already breaks every attribute down into its own section, so a `groupBy` would be
   // redundant.
+  /**
+   * Returns the number and the cost of sessions for every value of every attribute defined for the
+   * repository. Attributes are values that Log Hub assigns to the sessions of a team; without any,
+   * `sections` is empty. Counts the sessions that started in the period, sub-agents included;
+   * deleted sessions and those without a prompt or a transcript are left out. In a team with
+   * restricted access only the owner and the managers may call it with `teamId`; anyone else gets a
+   * 403.
+   */
   @Get(':repoId/reports/attribution-breakdown')
+  @PatReadable({
+    summary: 'Sessions broken down by attribute',
+    tag: 'Reports',
+    query: REQUIRED_PERIOD,
+    example: ATTRIBUTION_BREAKDOWN_EXAMPLE,
+  })
   async getAttributionBreakdownReport(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -553,7 +650,26 @@ export class ReportsController {
   // including `failed` ones with no `values`), not sessions carrying resolved attribute
   // values — an `attr=` filter has nothing to apply to. Accepts the shared date/repo scope
   // plus its own repeatable `outcome=` narrowing.
+  /**
+   * Returns how often Log Hub evaluated the attributes of sessions, how the evaluations ended and
+   * what they cost. Counts the evaluations that started in the period, whenever their session
+   * started. A session is evaluated again when it has new prompts. Deleted sessions are left out.
+   * In a team with restricted access only the owner and the managers may call it with `teamId`;
+   * anyone else gets a 403.
+   *
+   * @param startDateParam Start of the period, ISO 8601, inclusive. An evaluation belongs to the
+   *   period in which it started. A date without a time means midnight UTC.
+   * @param endDateParam End of the period, ISO 8601, inclusive. An evaluation belongs to the
+   *   period in which it started. A date without a time means midnight UTC, so give a time to
+   *   include that day.
+   */
   @Get(':repoId/reports/attribution-usage')
+  @PatReadable({
+    summary: 'Session attribution runs report',
+    tag: 'Reports',
+    query: REQUIRED_PERIOD,
+    example: ATTRIBUTION_USAGE_EXAMPLE,
+  })
   async getAttributionUsageReport(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -632,7 +748,20 @@ export class ReportsController {
   // its analytics view can never disagree. Validation, guard and ownership assertion are
   // shared through `parseAnalyticsQuery()` / `resolveUsageScope()`.
 
+  /**
+   * Returns how often each tool was called, how often it failed and how long it took. Counts the
+   * sessions that started in the period, sub-agents included; deleted sessions and those without a
+   * prompt or a transcript are left out. In a team with restricted access only the owner and the
+   * managers may call it with `teamId`; anyone else gets a 403. The same data as `GET
+   * /api/v1/repositories/{repoId}/analytics/tools`.
+   */
   @Get(':repoId/reports/tool-analytics')
+  @PatReadable({
+    summary: 'Tool usage report',
+    tag: 'Reports',
+    query: REQUIRED_PERIOD,
+    example: TOOL_ANALYTICS_EXAMPLE,
+  })
   async getToolAnalyticsReport(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -656,7 +785,20 @@ export class ReportsController {
     return this.toolAnalyticsService.build(repoIds, scope);
   }
 
+  /**
+   * Returns the tokens used, in total, by service tier and by day. Counts the sessions that started
+   * in the period, sub-agents included; deleted sessions and those without a prompt or a transcript
+   * are left out. In a team with restricted access only the owner and the managers may call it with
+   * `teamId`; anyone else gets a 403. The same data as `GET
+   * /api/v1/repositories/{repoId}/analytics/tokens`.
+   */
   @Get(':repoId/reports/token-usage')
+  @PatReadable({
+    summary: 'Token usage report',
+    tag: 'Reports',
+    query: REQUIRED_PERIOD,
+    example: TOKEN_ANALYTICS_EXAMPLE,
+  })
   async getTokenUsageReport(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -680,7 +822,20 @@ export class ReportsController {
     return this.tokenAnalyticsService.build(repoIds, scope);
   }
 
+  /**
+   * Returns lines added and removed, commits and pull requests, in total and by day. Counts the
+   * sessions that started in the period, sub-agents included; deleted sessions and those without a
+   * prompt or a transcript are left out. In a team with restricted access only the owner and the
+   * managers may call it with `teamId`; anyone else gets a 403. The same data as `GET
+   * /api/v1/repositories/{repoId}/analytics/productivity`.
+   */
   @Get(':repoId/reports/productivity-counters')
+  @PatReadable({
+    summary: 'Productivity counters report',
+    tag: 'Reports',
+    query: REQUIRED_PERIOD,
+    example: PRODUCTIVITY_ANALYTICS_EXAMPLE,
+  })
   async getProductivityCountersReport(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -704,7 +859,22 @@ export class ReportsController {
     return this.productivityAnalyticsService.build(repoIds, scope);
   }
 
+  /**
+   * Returns the sessions of the period with their main figures, the last active first. "Active"
+   * means that the session started in the period, not that it is running now. Deleted sessions and
+   * those without a prompt or a transcript are left out. In a team with restricted access only the
+   * owner and the managers may call it with `teamId`; anyone else gets a 403. The same data as `GET
+   * /api/v1/repositories/{repoId}/analytics/active-sessions`.
+   *
+   * @param limit Most sessions to return, 1 to 500; another number is a 400. Default: 100.
+   */
   @Get(':repoId/reports/active-sessions')
+  @PatReadable({
+    summary: 'Active sessions report',
+    tag: 'Reports',
+    query: REQUIRED_PERIOD,
+    example: ACTIVE_SESSIONS_EXAMPLE,
+  })
   async getActiveSessionsReport(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -733,7 +903,21 @@ export class ReportsController {
     );
   }
 
+  /**
+   * Returns, for each user, how many sessions ran a version of Claude Code older than the stable
+   * release of that moment. Counts the sessions that started in the period, without sub-agents;
+   * deleted sessions and those without a prompt or a transcript are left out. Users without a
+   * session that could be checked are left out. In a team with restricted access only the owner and
+   * the managers may call it with `teamId`; anyone else gets a 403. The same data as `GET
+   * /api/v1/repositories/{repoId}/analytics/claude-versions`.
+   */
   @Get(':repoId/reports/claude-versions')
+  @PatReadable({
+    summary: 'Claude Code versions report',
+    tag: 'Reports',
+    query: REQUIRED_PERIOD,
+    example: CLAUDE_VERSION_USAGE_EXAMPLE,
+  })
   async getClaudeVersionUsageReport(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -757,12 +941,30 @@ export class ReportsController {
     return this.claudeVersionUsageService.build(repoIds, scope);
   }
 
+  // Budget report (2026-11-05 budgets-threshold-alerts, DD-19): every budget period of the
+  // scope overlapping `[startDate, endDate]`, built by `SpendService` only. Same date
+  // validation and analytics gate as `reports/executive-summary`.
   /**
-   * Budget report (2026-11-05 budgets-threshold-alerts, DD-19): every budget period of the
-   * scope overlapping `[startDate, endDate]`, built by `SpendService` only. Same date
-   * validation and analytics gate as `reports/executive-summary`.
+   * Returns the budget periods that overlap the given one, the running one and up to 400 before it,
+   * each with its spend and its limit. Without a budget: the calendar months with their spend. In a
+   * team with restricted access only the owner and the managers may call it with `teamId`; anyone
+   * else gets a 403.
+   *
+   * @param startDateParam Start of the period, ISO 8601. The report covers every budget period that
+   *   overlaps the given one.
+   * @param endDateParam End of the period, ISO 8601. The report covers every budget period that
+   *   overlaps the given one.
+   * @param tz IANA time zone, such as `Europe/Berlin`, in which months start and end when the
+   *   repository has no budget. Always needed: a missing or unknown zone is a 400. A budget is
+   *   always computed in its own time zone.
    */
   @Get(':repoId/reports/budget')
+  @PatReadable({
+    summary: 'Budget periods report',
+    tag: 'Reports',
+    query: { ...REQUIRED_PERIOD, tz: { required: true } },
+    example: BUDGET_REPORT_EXAMPLE,
+  })
   async getBudgetReport(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,

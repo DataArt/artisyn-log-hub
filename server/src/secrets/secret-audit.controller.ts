@@ -36,6 +36,17 @@ import type {
 import { SecretPatternOwnerGuard } from './secret-pattern-owner.guard';
 import { SecretRepoPatternsService } from './secret-repo-patterns.service';
 import { SecretTeamService, testSecretPattern } from './secret-team.service';
+import {
+  SECRET_REPORT_EXAMPLE,
+  SECRET_KEY_FILES_EXAMPLE,
+  SECRET_OK_MARKS_EXAMPLE,
+  SECRET_FILES_EXAMPLE,
+  REPO_SECRET_PATTERNS_EXAMPLE,
+  SESSION_SECRETS_EXAMPLE,
+  TEAM_SECRET_AGGREGATES_EXAMPLE,
+  TEAM_SECRET_PATTERNS_EXAMPLE,
+} from './secret-audit.api-examples';
+import { PatReadable } from '../pat/pat-readable.decorator';
 
 type TeamRow = typeof teams.$inferSelect;
 
@@ -60,7 +71,28 @@ export class SecretRepoController {
     private readonly repoPatterns: SecretRepoPatternsService,
   ) {}
 
+  /**
+   * Passwords, keys and tokens that were found in the transcripts of your sessions in a repository,
+   * sub-agents included, each with every place it was found. Only secrets with at least one finding
+   * that is not marked as OK are listed. Key files in git are not part of this report, they have
+   * their own route.
+   *
+   * The answer never holds a found value, only a mask of it. Only your own sessions are searched,
+   * also when you name the repository of another member with `teamId`. A repository or team you
+   * have no access to is a 404.
+   *
+   * @param teamId Team id, from `GET /api/v1/teams`. Needed when `repoId` is that of another
+   * member. The team must have this repository, and you and that member must both be in the team,
+   * otherwise the answer is a 404. The answer still covers only your own sessions in this
+   * repository. Without it `repoId` must be one of yours.
+   */
   @Get(':repoId/secrets/report')
+  @PatReadable({
+    summary: 'Secret audit report of a repository',
+    tag: 'Secret audit',
+    operationId: 'getSecretReport',
+    example: SECRET_REPORT_EXAMPLE,
+  })
   async report(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -76,7 +108,27 @@ export class SecretRepoController {
     return this.secretAudit.report(user.id, repo);
   }
 
+  /**
+   * Files with the name of a private key or certificate that `git status` showed as added, modified
+   * or renamed during your sessions in a repository, so that they were about to be committed. Only
+   * names are checked, never the content of a file. Files marked as OK are listed too, with
+   * `ok: true`.
+   *
+   * Only your own sessions are searched, also when you name the repository of another member with
+   * `teamId`. A repository or team you have no access to is a 404.
+   *
+   * @param teamId Team id, from `GET /api/v1/teams`. Needed when `repoId` is that of another
+   * member. The team must have this repository, and you and that member must both be in the team,
+   * otherwise the answer is a 404. The answer still covers only your own sessions in this
+   * repository. Without it `repoId` must be one of yours.
+   */
   @Get(':repoId/secrets/key-files')
+  @PatReadable({
+    summary: 'Key files found by the secret audit of a repository',
+    tag: 'Secret audit',
+    operationId: 'getSecretKeyFiles',
+    example: SECRET_KEY_FILES_EXAMPLE,
+  })
   async keyFiles(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -92,7 +144,25 @@ export class SecretRepoController {
     return this.secretAudit.keyFiles(user.id, repo);
   }
 
+  /**
+   * The marks with which you declared findings to be harmless, newest first: those that cover a
+   * finding of yours in this repository, and those that match no finding any more. Your marks for
+   * other repositories are left out. Marks are personal, nobody else's are shown.
+   *
+   * A repository or team you have no access to is a 404.
+   *
+   * @param teamId Team id, from `GET /api/v1/teams`. Needed when `repoId` is that of another
+   * member. The team must have this repository, and you and that member must both be in the team,
+   * otherwise the answer is a 404. The answer still covers only your own sessions in this
+   * repository. Without it `repoId` must be one of yours.
+   */
   @Get(':repoId/secrets/ok-marks')
+  @PatReadable({
+    summary: 'Findings of a repository marked as OK',
+    tag: 'Secret audit',
+    operationId: 'listSecretOkMarks',
+    example: SECRET_OK_MARKS_EXAMPLE,
+  })
   async listOkMarks(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -140,7 +210,25 @@ export class SecretRepoController {
     await this.secretAudit.deleteOkMark(user.id, markId);
   }
 
+  /**
+   * Which files of a repository are known to hold secrets, and whether the repository is public.
+   * When a session reads such a file, the secret audit reports it even if no value is recognised in
+   * it.
+   *
+   * The settings belong to the owner of the repository entry; with `teamId` members of the team can
+   * read them too. A repository or team you have no access to is a 404.
+   *
+   * @param teamId Team id, from `GET /api/v1/teams`. Needed to read the settings of another member,
+   * whose repository id is in `repoId`. The team must have this repository, and you and that member
+   * must both be in the team, otherwise the answer is a 404. Without it `repoId` must be one of
+   * yours.
+   */
   @Get(':repoId/secret-files')
+  @PatReadable({
+    summary: 'Secret files settings of a repository',
+    tag: 'Secret audit',
+    example: SECRET_FILES_EXAMPLE,
+  })
   async getSecretFiles(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -194,7 +282,26 @@ export class SecretRepoController {
   // GET: anyone with repository access (team members read-only); writes: the owner only.
   // `secret-patterns/test` is declared before `:patternId`.
 
+  /**
+   * Regular expressions with which the secret audit finds the owner's own key formats in the
+   * sessions of a repository, besides its built-in rules: the patterns of the repository and those
+   * of its owner's teams. They hold no secret values.
+   *
+   * With `teamId` members of the team can read the patterns of a member's repository. A repository
+   * or team you have no access to is a 404.
+   *
+   * @param teamId Team id, from `GET /api/v1/teams`. Needed to read the settings of another member,
+   * whose repository id is in `repoId`. The team must have this repository, and you and that member
+   * must both be in the team, otherwise the answer is a 404. Without it `repoId` must be one of
+   * yours.
+   */
   @Get(':repoId/secret-patterns')
+  @PatReadable({
+    summary: 'Secret patterns of a repository',
+    tag: 'Secret audit',
+    operationId: 'listRepositorySecretPatterns',
+    example: REPO_SECRET_PATTERNS_EXAMPLE,
+  })
   async listRepoPatterns(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -265,7 +372,20 @@ export class SecretRepoController {
 export class SecretSessionController {
   constructor(private readonly secretAudit: SecretAuditService) {}
 
+  /**
+   * Every finding of the secret audit in one session and its sub-agents, oldest first, also those
+   * marked as OK and key files in git. The answer never holds a found value, only a mask of it.
+   *
+   * Only for sessions you ran yourself: that of another user is a 404, also for the owner of a
+   * team.
+   */
   @Get(':sessionId/secrets')
+  @PatReadable({
+    summary: 'Secrets found in one of your sessions',
+    tag: 'Secret audit',
+    operationId: 'getSessionSecrets',
+    example: SESSION_SECRETS_EXAMPLE,
+  })
   sessionSecrets(
     @Req() req: Request,
     @Param('sessionId') sessionId: string,
@@ -289,7 +409,24 @@ export class SecretTeamController {
     private readonly repositoriesService: RepositoriesService,
   ) {}
 
+  /**
+   * How many secrets the audit found in the sessions of a team's members in its repositories, by
+   * rule and source. Numbers only: it tells nothing about single findings, their values or
+   * sessions.
+   *
+   * In a team with restricted access only for its owner and managers; for other members, and for a
+   * team you are not a member of, it is a 404. The numbers by person are only for the owner and
+   * managers.
+   *
+   * @param teamId Team id, from `GET /api/v1/teams`. You must be a member of the team.
+   */
   @Get(':teamId/secrets/aggregates')
+  @PatReadable({
+    summary: 'Secret audit numbers of a team',
+    tag: 'Secret audit',
+    operationId: 'getTeamSecretAggregates',
+    example: TEAM_SECRET_AGGREGATES_EXAMPLE,
+  })
   @UseGuards(TeamAccessGuard)
   async aggregates(
     @Req() req: Request,
@@ -303,7 +440,20 @@ export class SecretTeamController {
     return this.secretTeam.aggregates(teamId, team.accessMode, canSeeTeam);
   }
 
+  /**
+   * Regular expressions with which the secret audit finds a team's own key formats in the sessions
+   * of its members, besides its built-in rules. They hold no secret values. Every member of the
+   * team can read them; a team you are not a member of is a 404.
+   *
+   * @param teamId Team id, from `GET /api/v1/teams`. You must be a member of the team.
+   */
   @Get(':teamId/secret-patterns')
+  @PatReadable({
+    summary: 'Secret patterns of a team',
+    tag: 'Secret audit',
+    operationId: 'listTeamSecretPatterns',
+    example: TEAM_SECRET_PATTERNS_EXAMPLE,
+  })
   @UseGuards(TeamAccessGuard)
   listPatterns(
     @Param('teamId', ParseIntPipe) teamId: number,

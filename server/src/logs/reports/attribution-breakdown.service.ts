@@ -34,38 +34,67 @@ import type { TeamScope } from '../team-scope';
 /** Ranked-table cutoff — the 16th+ distinct value collapses into "Other". */
 export const ATTRIBUTION_BREAKDOWN_TOP_N = 15;
 
+/** Sessions with one value of an attribute. */
 export interface AttributionBreakdownRow {
-  /** The stringified attribute value, or one of the fixed labels `'Other'` / `'Not determined'` / `'Unattributed'`. */
-  value: string;
-  sessionCount: number;
   /**
-   * Against the report's total in-scope session count (never this one attribute's own
-   * total) — so a `string[]` section's rows can legitimately sum above 1 (the
-   * fan-out caveat, surfaced via {@link AttributionBreakdownSection.fanOut}).
+   * The value as text. `Other` stands for all values after the 15 most frequent, `Not determined`
+   * for sessions whose evaluation found no value, `Unattributed` for sessions that were never
+   * evaluated.
    */
+  value: string;
+  /** Number of sessions. */
+  sessionCount: number;
+  // Against the report's total in-scope session count (never this one attribute's own
+  // total) — so a `string[]` section's rows can legitimately sum above 1 (the
+  // fan-out caveat, surfaced via {@link AttributionBreakdownSection.fanOut}).
+  /** `sessionCount` divided by all sessions of the report, 0 to 1. */
   share: number;
+  /**
+   * Cost of these sessions in US dollars, sub-agents and calls outside the transcripts included. A
+   * session adds nothing when the cost of any part of it is unknown.
+   */
   costUsd: number;
 }
 
+/** The sessions by the values of one attribute. */
 export interface AttributionBreakdownSection {
+  /** Key of the attribute, as used in filters. */
   key: string;
+  /** Name of the attribute. */
   label: string;
+  /** Type of the values: a text, a list of texts, true or false, or a number. */
   type: SessionAttributionAttributeType;
-  /** `true` only for `string[]` — one session can land in several rows at once. */
+  /**
+   * Whether a session can be in several rows, because the attribute holds a list. The rows then add
+   * up to more than all sessions.
+   */
   fanOut: boolean;
+  /**
+   * The values, the most frequent first, followed by `Other`, `Not determined` and `Unattributed`.
+   * An attribute that is true or false always has the rows `true` and `false`.
+   */
   rows: AttributionBreakdownRow[];
 }
 
+/** The sessions of a repository by attribute. */
 export interface AttributionBreakdownReportData {
+  /** Number of all sessions of the period, sub-agents not counted. */
   totalSessionCount: number;
-  totalCostUsd: number;
   /**
-   * Sessions in scope carrying at least one orphaned attribute value
-   * (`isOrphanedValue()`) — a report-level disclosure count, computed independently of the
-   * per-section rows (an orphaned value already folds into that key's own "Not determined"
-   * row; this count is "how many sessions were affected by that fold at all").
+   * Their cost in US dollars, sub-agents and calls outside the transcripts included. A session adds
+   * nothing when the cost of any part of it is unknown.
+   */
+  totalCostUsd: number;
+  // Sessions in scope carrying at least one orphaned attribute value
+  // (`isOrphanedValue()`) — a report-level disclosure count, computed independently of the
+  // per-section rows (an orphaned value already folds into that key's own "Not determined"
+  // row; this count is "how many sessions were affected by that fold at all").
+  /**
+   * Number of sessions with a value of an attribute that is no longer defined or has another type
+   * now. Such values are not shown.
    */
   orphanedSessionCount: number;
+  /** One entry for each attribute defined now. */
   sections: AttributionBreakdownSection[];
 }
 

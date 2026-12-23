@@ -36,8 +36,8 @@
 // attached); a loading frame shows «Loading Log Hub…» and one that never boots «Log Hub did not
 // load in this view» instead of a blank box; «Open this page in browser» is an editor title button; the «too old» notice offers Update only when a newer release could help; the FR-5a note says why a non-Docker Log Hub gets no Try update; a server
 // without `vscode-embed-1` gets «Update Log Hub to see Live here» and the panel's «too old» notice.
-import type { APIRequestContext, Locator, Page } from '@playwright/test';
-import { randomBytes } from 'crypto';
+import { request as pwRequest, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { createHash, randomBytes } from 'crypto';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import * as path from 'path';
 import { test, expect } from '../fixtures';
@@ -54,6 +54,7 @@ import {
   type HookInput,
 } from '../helpers/hook-process';
 import { uploadOtelChunk, uploadTranscript, waitForOtelProjected } from '../helpers/otel';
+import { bearer, expectRefused, OWN_PATS } from '../helpers/pat';
 import { ownRepoId } from '../helpers/prompt-session';
 import { waitForQueueIdle } from '../helpers/queue';
 import {
@@ -203,6 +204,28 @@ test('@S-VSC-01 VS Code extension: FR-0 email, detection, Connect and re-connect
     const keepLive = () => db.query(`UPDATE otel_session_state SET chunk_last_at = now() WHERE session_id IN (SELECT id FROM sessions WHERE session_id = ANY($1))`, [[sid, `vsc01-other-${run}`]]);
     const sessionKey = `session:${rootId}@noteam`;
     const repoKey = `repo:${repoId}@noteam`;
+
+    await test.step('AC-15 (2026-12-22 pat-api-access-skill): the extension’s own token works as before — it reads and writes — but cannot manage personal access tokens', async () => {
+      const verifier = randomBytes(32).toString('base64url');
+      const codeChallenge = createHash('sha256').update(verifier).digest('base64url');
+      const redirectUri = 'http://127.0.0.1:43219/callback';
+      const issued = await owner.api.post('/api/v1/vscode/auth/code', { data: { codeChallenge, redirectUri, clientName: 'S-VSC-01' } });
+      expect(issued.status()).toBe(201);
+      const { code }: { code: string } = await issued.json();
+      const extension = await pwRequest.newContext({ baseURL: stand.url });
+      try {
+        const exchanged = await extension.post('/api/v1/vscode/auth/token', { data: { code, codeVerifier: verifier, redirectUri } });
+        expect(exchanged.status()).toBe(201);
+        const { token, keyId }: { token: string; keyId: number } = await exchanged.json();
+        const headers = bearer(token);
+        expect((await extension.get('/api/v1/repositories', { headers })).status()).toBe(200);
+        await expectRefused(extension.get(OWN_PATS, { headers }), 403, 'cookie_session_required');
+        await expectRefused(extension.post(OWN_PATS, { headers, data: { name: 'x', expiresAt: null } }), 403, 'cookie_session_required');
+        expect((await extension.delete(`/api/v1/api-keys/${keyId}`, { headers })).status(), 'a write: it revokes itself').toBe(204);
+      } finally {
+        await extension.dispose();
+      }
+    });
 
     const sandbox = await test.step('setup: two fixture git repositories (one per window), a fake HOME and a fake claude for VS Code and the hook installer it runs', async () => {
       const dirs = vscodeRunDirs(run);

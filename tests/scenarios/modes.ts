@@ -201,6 +201,8 @@ export function standEnv(input: StandEnvInput): Record<string, string> {
     // The OTEL projection drain (DD-16) ticks every 500 ms (production default 5 s), so a scenario
     // sees the projected otel_* rows within a step; the tick is guarded against overlap (inFlight).
     OTEL_PROJECTION_INTERVAL_MS: '500',
+    // Counts of personal-access-token requests reach the DB every 500 ms (production default 30 s).
+    PAT_USAGE_FLUSH_INTERVAL_MS: '500',
     // 2026-11-23 session-logs-streaming: the gzip-copy builder, the workflows backfill and the
     // transcript re-extract drain tick every second (default 15 s), so S-INGEST-02 / S-SESS-03
     // see them converge within a step.

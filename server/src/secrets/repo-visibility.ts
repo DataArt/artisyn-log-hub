@@ -116,22 +116,32 @@ export function visibilityFromResponse(
   return { visibility: 'unknown', reason: 'unexpected' };
 }
 
-/** What Log Hub knows about a repository, for the key-file levels and the settings page. */
+/** Whether others can see a repository. */
 export interface RepoExposure {
-  /** `local`: the repo_url is a local-path identity (no remote). */
+  /** `local`: a repository without a remote, known by its path. `remote`: one with a git remote. */
   kind: 'local' | 'remote';
-  /** `host/owner/repo` of a remote, or the folder name of a local repository. */
+  /** Host, owner and name of a remote repository, or the folder name of a local one. */
   display: string;
-  /** The manual setting when there is one, else the probe; null = unknown. */
+  /** Whether anyone can read it. Null when unknown; false for a local one. */
   isPublic: boolean | null;
-  /** Where `isPublic` comes from: set by hand, or the server's check; null when it is unknown. */
+  /**
+   * Where `isPublic` comes from: `manual` was set by the owner in the UI and wins, `probe` is the
+   * server's own check. Null when it is unknown, and for a local repository.
+   */
   source: 'manual' | 'probe' | null;
-  /** The server's latest check of the repository's host; null when there was none. */
+  /**
+   * The server's latest check, an anonymous request to github.com, gitlab.com or bitbucket.org.
+   * Null for another host, for a local repository, and when none was made.
+   */
   probe: {
+    /** Result of the check. `private` also when the host says that there is no such repository. */
     visibility: RepoVisibility;
-    /** What the check saw, such as `public`, `not-found`, `rate-limited` or `timeout`. */
+    /**
+     * What the check saw: `public`, `private`, `not-found`; or why the result is unknown, such as
+     * `rate-limited`, `timeout`, `offline`, or `pending` when it has not run yet.
+     */
     reason: ProbeReason;
-    /** ISO 8601. */
+    /** Time of the check, ISO 8601. Null when it has not run yet. */
     checkedAt: string | null;
   } | null;
 }

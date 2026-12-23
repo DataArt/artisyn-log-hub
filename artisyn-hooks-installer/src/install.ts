@@ -258,16 +258,18 @@ function removeObsoletePluginFiles(cwd: string): void {
 }
 
 // Hook 5.0.0 ships bundled entry points (+ `scripts/wasm/`) instead of ~54 source modules, and
-// extraction only writes. So after extracting, every file under the plugin's `scripts/` that the
-// archive does not carry is deleted: no 4.x module stays next to a bundle, and a later upgrade drops
-// what it no longer ships. Only files inside `${PLUGIN_ROOT_REL}/scripts/` are touched; emptied
-// sub-folders are removed.
-export function staleScriptFiles(onDisk: string[], archived: string[]): string[] {
+// extraction only writes. So after extracting, every file under the plugin's `scripts/` and `skills/`
+// that the archive does not carry is deleted: no 4.x module stays next to a bundle, and an upgrade
+// drops the scripts and skills it no longer ships. Nothing else is touched; emptied folders are
+// removed.
+const SHIPPED_DIRS_REL = [`${PLUGIN_ROOT_REL}/scripts`, `${PLUGIN_ROOT_REL}/skills`];
+
+export function stalePluginFiles(onDisk: string[], archived: string[]): string[] {
   const keep = new Set(archived);
   return onDisk.filter(rel => !keep.has(rel)).sort();
 }
 
-function listPluginScriptFiles(cwd: string): string[] {
+function listShippedDirFiles(cwd: string): string[] {
   const out: string[] = [];
   const walk = (rel: string): void => {
     let items: fs.Dirent[];
@@ -282,15 +284,14 @@ function listPluginScriptFiles(cwd: string): string[] {
       else out.push(child);
     }
   };
-  walk(`${PLUGIN_ROOT_REL}/scripts`);
+  SHIPPED_DIRS_REL.forEach(walk);
   return out;
 }
 
-function removeStalePluginScripts(cwd: string, tarBuffer: Buffer): void {
+function removeStalePluginFiles(cwd: string, tarBuffer: Buffer): void {
   const archived = listTarEntryNames(tarBuffer);
-  const scriptsPrefix = `${PLUGIN_ROOT_REL}/scripts/`;
-  if (!archived.some(name => name.startsWith(scriptsPrefix))) return; // nothing to compare against
-  const stale = staleScriptFiles(listPluginScriptFiles(cwd), archived);
+  if (!archived.some(name => name.startsWith(`${PLUGIN_ROOT_REL}/scripts/`))) return; // nothing to compare against
+  const stale = stalePluginFiles(listShippedDirFiles(cwd), archived);
   for (const rel of stale) {
     try {
       fs.rmSync(relToPath(cwd, rel), { force: true });
@@ -298,15 +299,17 @@ function removeStalePluginScripts(cwd: string, tarBuffer: Buffer): void {
       console.warn(`Warning: could not remove stale ${rel}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  const dirs = new Set(stale.map(rel => path.posix.dirname(rel)).filter(dir => dir !== `${PLUGIN_ROOT_REL}/scripts`));
-  for (const dir of dirs) {
-    try {
-      fs.rmdirSync(relToPath(cwd, dir));
-    } catch {
-      // not empty or already gone
+  for (const rel of stale) {
+    // Upwards, because a skill has nested folders; stops at the first folder still in use.
+    for (let dir = path.posix.dirname(rel); dir !== PLUGIN_ROOT_REL; dir = path.posix.dirname(dir)) {
+      try {
+        fs.rmdirSync(relToPath(cwd, dir));
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') break;
+      }
     }
   }
-  if (stale.length > 0) console.log(`Removed ${stale.length} file(s) the new hook no longer ships from ${scriptsPrefix}`);
+  if (stale.length > 0) console.log(`Removed ${stale.length} file(s) the new hook no longer ships from ${PLUGIN_ROOT_REL}/`);
 }
 
 function relToPath(root: string, rel: string): string {
@@ -962,7 +965,7 @@ async function applyHooksUpdate(
   restoreForeignMarketplacePlugins(cwd, foreignMarketplacePlugins);
   writeMarketplaceName(cwd, marketplaceName);
   removeObsoletePluginFiles(cwd);
-  removeStalePluginScripts(cwd, tarBuffer);
+  removeStalePluginFiles(cwd, tarBuffer);
 
   // --- Step 1 (migration only, but the write path is shared with a plain install/upgrade): ---
   // build/merge `.artisyn/config/log-hub.json` and `log-hub.local.json`.
@@ -1474,7 +1477,7 @@ export async function runUninstall(): Promise<void> {
   }
   removePluginSettingsKeys(claudeDir, marketplaceName, ownedPorts, { keepMarketplace });
   // Unconditional — `settings.local.json` holds the OTEL keys whether or not `settings.json` exists.
-  // Also drops the two Read deny rules the hook wrote there; copies in subdirectory / worktree
+  // Also drops the Read deny rules the hook wrote there; copies in subdirectory / worktree
   // launch dirs are left (they only deny a path).
   removeOtelEnvKeys(claudeDir, 'settings.local.json', ownedPorts);
   removeStoredOtelPort(cwd);
@@ -1496,6 +1499,11 @@ export async function runUninstall(): Promise<void> {
   } else {
     console.log(`  Removed enabledPlugins["${pluginKey(marketplaceName)}"] / extraKnownMarketplaces.${marketplaceName} from .claude/settings.json`);
     console.log('  Removed .artisyn/marketplace/ and .artisyn/config/');
+  }
+
+  const homePatFile = path.join(os.homedir(), '.artisyn', PAT_FILE_NAME);
+  if (fs.existsSync(homePatFile)) {
+    console.log(`  Kept your personal access token file ${homePatFile} — other projects may use it. If you no longer need it, revoke the token in Log Hub (API Keys → Access tokens) and delete the file.`);
   }
 
   let remaining: number;
@@ -2795,16 +2803,18 @@ function stripOwnedOtelEnvKeys(
 }
 
 // The `Read` deny rules the hook's self-bootstrap writes into `.claude/settings.local.json` (hook
-// 4.1.0, FR-6): the shared receiver's registry and the repo's `log-hub.local.json` by absolute path
-// (`//<posix path>`, a Windows drive as `//d/...`). Twin: `DENY_REGISTRY_READ_RULE` /
-// `denyRuleStrings` in hook/.claude/telemetry_tool/user-state-bootstrap.js — this matcher accepts
-// exactly the two shapes those produce, for any repo path, and nothing else.
-const INSTALLER_DENY_REGISTRY_RULE = 'Read(~/.artisyn/otel/registry.json)';
-const INSTALLER_DENY_KEY_FILE_RULE_RE = /^Read\(\/\/(?:.*\/)?\.artisyn\/config\/log-hub\.local\.json\)$/;
+// 4.1.0, FR-6): the shared receiver's registry, the personal access token file in the home directory,
+// and the repo's `log-hub.local.json` and token file by absolute path (`//<posix path>`, a Windows
+// drive as `//d/...`). Twin: `denyRuleStrings` in hook/.claude/telemetry_tool/user-state-bootstrap.js
+// — this matcher accepts exactly the four shapes it produces, for any repo path, and nothing else.
+/** Twin: `PAT_FILE_NAME` in the same hook file. */
+const PAT_FILE_NAME = 'log-hub-pat.local';
+const INSTALLER_DENY_HOME_RULES = ['Read(~/.artisyn/otel/registry.json)', `Read(~/.artisyn/${PAT_FILE_NAME})`];
+const INSTALLER_DENY_REPO_RULE_RE = /^Read\(\/\/(?:.*\/)?\.artisyn\/config\/(?:log-hub\.local\.json|log-hub-pat\.local)\)$/;
 
-/** `true` for a deny rule of one of the two installer-owned shapes. */
+/** `true` for a deny rule of one of the installer-owned shapes. */
 export function isInstallerDenyRule(rule: unknown): boolean {
-  return typeof rule === 'string' && (rule === INSTALLER_DENY_REGISTRY_RULE || INSTALLER_DENY_KEY_FILE_RULE_RE.test(rule));
+  return typeof rule === 'string' && (INSTALLER_DENY_HOME_RULES.includes(rule) || INSTALLER_DENY_REPO_RULE_RE.test(rule));
 }
 
 /**
@@ -2835,7 +2845,7 @@ export function stripInstallerDenyRules(settings: Record<string, unknown>): { se
 }
 
 // Uninstall-side cleanup of the Artisyn OTEL env keys in one `.claude/<fileName>` (Design
-// Decision 6) and, in `settings.local.json`, of the two installer-owned `Read` deny rules
+// Decision 6) and, in `settings.local.json`, of the installer-owned `Read` deny rules
 // (`stripInstallerDenyRules`; an emptied `deny` / `permissions` goes like an emptied `env`). The file
 // is rewritten — after one `.bak` snapshot — only when something was removed, and is never deleted;
 // an absent file is a no-op. Same abort-on-invalid-JSON contract as every other settings mutation.

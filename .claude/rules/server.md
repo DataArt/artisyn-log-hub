@@ -97,9 +97,13 @@ documented there — keep them in the DTO / `*.types.ts` files.
 Every REST route you add or change has a good OpenAPI description, **written in the code**: JSDoc on
 the handler, on each parameter and on every field of the response type.
 
-- **Never edit the OpenAPI document.** It is generated from the code (task
-  `2026-12-22-pat-api-access-skill` adds the generator). A wrong or missing text is fixed in the
-  code, then the document is regenerated.
+- **Never edit the OpenAPI document.** `npm run build:openapi` (repo root) generates it from the code
+  into `client/public/openapi/v1.json`. A wrong or missing text is fixed in the code, then the
+  document is regenerated.
+- **The document holds only the public API:** the GET handlers marked `@PatReadable`, which are also
+  the only routes a personal access token can read. For these the command fails on a missing
+  description or example. How to mark a route and the compatibility rule within v1:
+  `docs/knowledgebase/public-api.md`. Read it before you change a marked handler or its response type.
 - **Write for someone who sees only the API reference**, not our code or UI:
   - route: what it returns, for whom, and what is left out (access, deleted or purged data, limits);
   - parameter: format, default, and what happens when it is absent;

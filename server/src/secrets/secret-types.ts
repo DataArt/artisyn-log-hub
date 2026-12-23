@@ -129,31 +129,70 @@ export type SecretCharset =
   | 'mixed';
 
 /**
- * Safe context of a found value (stored in `secret_findings.context`): never the value or a text
- * snippet.
+ * What is known about a found value without showing it. A field is missing when it does not apply.
  */
 export interface SecretValueContext {
-  /** Sanitised identifier the value is assigned to (`[A-Za-z_][\w.-]{0,63}`). */
+  /** Name the value is assigned to, such as `apiKey`. Missing when there is none. */
   key?: string;
+  /**
+   * Kind of text around the value: a JSON property, a parameter of a URL, an environment variable,
+   * a command-line option, an HTTP header, a line of YAML, or plain `text`.
+   */
   container?: SecretContainer;
-  shape?: { len: number; charset: SecretCharset };
-  /** The keyword that triggered a Group 3 keyword rule. */
+  /** What the value looks like. */
+  shape?: {
+    /** Number of characters. */
+    len: number;
+    /**
+     * Characters it consists of, the narrowest class that fits: `uuid`, `hex`, `alnum-lower`
+     * (lower-case letters and digits), `alnum` (letters and digits), `base64url`, `base64`, or
+     * `mixed` for anything else.
+     */
+    charset: SecretCharset;
+  };
+  /**
+   * Word shortly before the value that made it count, for a finding of the category `keyword`: the
+   * name of a provider or product, or of its variable, such as `mistral`, `jira` or `DD_API_KEY`.
+   */
   keyword?: string;
-  /** A JWT finding: its decoded header and short scalar claims (never the token). */
+  /** For a JSON Web Token: its readable parts, never the token. */
   jwt?: SecretJwtContext;
-  /** A key file: git status came from another repository (`cd <dir> && git status`). */
+  /**
+   * For a key file in another repository than that of the session: the name of that repository's
+   * folder.
+   */
   repoDir?: string;
-  /** A key-named `.pem` whose name says certificate / CA bundle / chain. */
+  /**
+   * True for a `.pem` file whose name says that it holds certificates; those are normally public.
+   */
   certBundle?: boolean;
-  /** A JWT that needs no action (`info`): expired at scan time, or a GitHub image-link token. */
+  /**
+   * Why a JSON Web Token needs no action: it had `expired` when it was found, or it is a
+   * short-lived one that GitHub puts into links to images.
+   */
   noAction?: 'expired' | 'github-image-link';
-  /** An AWS access key ID with no secret access key in the same text (the public half alone). */
+  /**
+   * True for the id of an AWS access key without its secret key next to it. The id alone gives no
+   * access.
+   */
   alone?: boolean;
 }
 
-/** Decoded JWT parts kept in a finding's context. */
+/** Header and claims of a JSON Web Token. */
 export interface SecretJwtContext {
-  header: { alg?: string; typ?: string; kid?: string };
+  /** Fields of the token's header. A field is missing when the token has none. */
+  header: {
+    /** Algorithm of the signature. */
+    alg?: string;
+    /** Type of the token, normally `JWT`. */
+    typ?: string;
+    /** Id of the key that signed it. */
+    kid?: string;
+  };
+  /**
+   * Claims of the token by name, such as `iss`, `sub` and `exp` (in seconds since 1970). Long texts
+   * are cut, parts that look like a credential are masked, and nested objects are left out.
+   */
   claims: Record<string, string | number | boolean | string[]>;
 }
 

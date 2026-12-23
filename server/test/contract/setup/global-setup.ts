@@ -7,6 +7,7 @@ import * as os from 'os';
 import { join } from 'path';
 import { randomUUID } from 'crypto';
 import { INestApplication } from '@nestjs/common';
+import { SchedulerRegistry } from '@nestjs/schedule';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Pool } from 'pg';
 import { AppModule } from '../../../src/app.module';
@@ -250,6 +251,14 @@ export default async function globalSetup(): Promise<void> {
   }).compile();
   const app: INestApplication = await createTestApp(moduleFixture);
   const server: Server = await app.listen(0, '127.0.0.1');
+  // The usage of personal access tokens is written every 30 s, not by the request itself: a flush
+  // inside another row's window would look like that row's write. It has no interval variable.
+  // ScheduleModule is set up twice, so the app has two registries.
+  const registries = app
+    .get(SchedulerRegistry, { strict: false, each: true })
+    .filter((r) => r.doesExist('interval', 'pat-usage-flush'));
+  if (registries.length === 0) throw new Error('no pat-usage-flush interval');
+  registries.forEach((r) => r.deleteInterval('pat-usage-flush'));
   const address = server.address();
   const port =
     typeof address === 'object' && address !== null ? address.port : 0;

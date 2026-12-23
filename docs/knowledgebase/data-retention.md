@@ -1,13 +1,13 @@
 ---
 type: "Reference"
 title: "Session Data Retention"
-description: "Automated session retention/purge job: config env vars, eligibility rules, purge mechanics, audit trail, the M2M log step, and the hook-side project-local OTEL file prune."
+description: "Automated session retention/purge job: config env vars, eligibility rules, purge mechanics, audit trail, the M2M log step, the personal access token steps, and the hook-side project-local OTEL file prune."
 tags:
   - retention
   - sessions
   - scheduler
   - hooks
-generated: { by: "claude-code", at: "2026-12-23T18:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-23T20:30:00+04:00" }
 ---
 
 # Session Data Retention
@@ -26,7 +26,7 @@ setting and session-age stats (read-only, see Related).
 
 | Env var | Default | Meaning |
 |---|---|---|
-| `SESSION_RETENTION_DAYS` | `30` | Root sessions whose earliest log row is older than this many days become eligible for purge |
+| `SESSION_RETENTION_DAYS` | `30` | Root sessions whose earliest log row is older than this many days become eligible for purge. Also the retention of dead personal access tokens and of their usage counts ([below](#personal-access-tokens)) |
 | `SESSION_RETENTION_CHECK_INTERVAL_MS` | `1800000` (30 min) | How often the scheduler ticks and checks for eligible sessions |
 | `SESSION_RETENTION_PURGE_BATCH_SIZE` | `200` | Max root sessions purged per tick, so one tick's work stays bounded even after a large backlog (e.g. first deploy) |
 | `M2M_LOG_RETENTION_DAYS` | `365` | Records of the M2M log (`m2m_log`) older than this are deleted in the same tick, by `M2mLogService.deleteExpired()`; the step has its own error handling, so it runs even when the session purge fails |
@@ -176,6 +176,27 @@ references them). Account deletion needs no explicit sweep: `harness_snapshots.u
 
 This is a genuine hard delete, distinct from user-triggered `deleteSession()`, which only
 soft-deletes (`deleted = true`): it purges the data but leaves the `sessions` row in place.
+
+## Personal access tokens
+
+The same tick ends with three steps of `PatRetentionService` (`server/src/pat/pat-retention.service.ts`).
+Each has its own error handling and also runs when the session purge failed. All use
+`SESSION_RETENTION_DAYS`; there is no setting of their own.
+
+1. **`markExpired()`** stamps `expired_seen_at` on tokens that are newly seen expired, and clears it on
+   those that are valid again.
+2. **`deleteDeadTokens(days)`** deletes tokens whose `revoked_at` or `expired_seen_at` is older than
+   `days`. Expiry is checked again here, because a stamp can be left over from before the maximum was
+   raised.
+3. **`deleteOldUsage(days)`** deletes `pat_usage_hourly` rows older than `days`.
+
+**Why a stamp and not the expiry itself:** the expiry depends on the maximum lifetime in force. Counted
+from it, a maximum lowered by mistake would delete old tokens within one tick. With the stamp the admin
+has `SESSION_RETENTION_DAYS` to raise it again.
+
+Deleted counts are logged. `GET /api/v1/admin/pat/usage` cuts `from` to the same period, and the user's
+and admin's lists show dead tokens until step 2 deletes them. Rules of the token itself:
+[public-api.md](public-api.md).
 
 ## Tests
 

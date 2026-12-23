@@ -76,6 +76,11 @@
         "description": "For admins who manage Claude Code through managed settings: which telemetry keys to set so OTEL data still reaches Log Hub, and how to verify it."
       },
       {
+        "slug": "access-tokens-admin",
+        "title": "Manage access tokens (admins)",
+        "description": "For admins: turn personal access tokens on for the server and for each user, limit their lifetime, revoke them, watch their use and know how long they stay."
+      },
+      {
         "slug": "security-hardening",
         "title": "Security hardening & configuration",
         "downloadable": true,
@@ -142,6 +147,11 @@
         "slug": "budgets",
         "title": "Budgets",
         "description": "Set a daily, weekly or monthly spend budget for a repository or a team, read the Spend tab and its forecast, and get threshold notices in the app or by email."
+      },
+      {
+        "slug": "access-tokens",
+        "title": "Access tokens and the API",
+        "description": "Create a read-only personal access token, call the Log Hub API from a script, find every route in the API reference and let Claude answer from your data."
       },
       {
         "slug": "okf-tab",

@@ -80,6 +80,8 @@ server/src/public/static/installer-version.json
 /docs/tasks/**/log-hub.key
 # In-app help pages: generated from user-docs/ by scripts/user-docs/generate-help.js.
 /client/public/help/
+# API reference: generated from the server's controllers by scripts/openapi/generate-openapi.js.
+/client/public/openapi/
 # Third-party screenshots kept in a task folder for local reference only (copyrighted, not ours to publish)
 /docs/tasks/**/screenshots/
 # Security audit reports: list open vulnerabilities, never committed to this public repo

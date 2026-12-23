@@ -26,9 +26,12 @@ The main settings are below. The full list, with the security relevance of each 
 | `REQUIRE_SECURE_CONFIG` | `false` | Public mode for an internet-facing server: refuses unsafe settings at startup and turns on the public limits. |
 | `COOKIE_SECURE` | `true` | Set `false` when served over plain HTTP. |
 | `TRUST_PROXY` | `false` | Set when running behind a reverse proxy. When enabled it overrides `COOKIE_SECURE`. |
-| `SESSION_RETENTION_DAYS` | `30` | Sessions older than this are deleted. |
+| `SESSION_RETENTION_DAYS` | `30` | Sessions older than this are deleted. Also how long revoked and expired access tokens and the figures of their use are kept. |
 | `M2M_TOKEN_HASHES` | — | Turns on the M2M API, with which a larger platform manages users, teams, API keys and repositories. Hash values of the accepted tokens, comma-separated; never a token itself. A malformed value stops the server at startup. See [Connect a larger platform](m2m-api.md). |
 | `M2M_LOG_RETENTION_DAYS` | `365` | Days the records of the M2M log (Admin panel → M2M) are kept. |
+| `PAT_ENABLED` | — | `false` forces personal access tokens off, whatever the admin panel says. Any other value has no effect. See [Manage access tokens](access-tokens-admin.md). |
+| `PAT_MAX_LIFETIME_DAYS` | — | Upper bound, in days, for the maximum lifetime of access tokens that an admin can set. A value that is not a positive whole number stops the server at startup. |
+| `PAT_MAX_CONCURRENT_REQUESTS` | `1000` | Requests with access tokens that each worker process answers at the same time; more get `429`. |
 | `LOGHUB_WORKERS` | computed | Number of server worker processes, 1-15. By default one per two CPUs (at least 3, at most 15), but never more than one per 512 MiB of memory (the container limit, or the host RAM) — so a 1 GB host runs one. See [Sizing](sizing.md). |
 | `LOG_RETENTION_DAYS` | `5` | Days of server app logs (`logs/app-*.log`) kept, today included. `0` = no age limit. |
 | `SQL_LOG_RETENTION_DAYS` | `3` | Days of server SQL logs (`logs/sql-*.log`) kept, today included. `0` = no age limit. |

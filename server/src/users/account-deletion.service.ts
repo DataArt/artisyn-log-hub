@@ -61,7 +61,8 @@ function batched<T>(items: T[], size = BIND_BATCH_SIZE): T[][] {
  *
  * The owner's decision for this task is explicit: **all** of the user's data
  * goes, logs included. Most of that happens through the FK cascades that
- * already exist on `users.id` — `api_keys`, `password_reset_tokens`,
+ * already exist on `users.id` — `api_keys`, `personal_access_tokens` (with
+ * their `pat_usage_hourly` counts), `password_reset_tokens`,
  * `email_confirmation_tokens`, `repositories`, `logs`, `logs_otel`,
  * `team_members`, `upload_queue`, `export_import_jobs`, `repo_config`
  * (personal rows only; a team's `team_repo_config` cascades from its

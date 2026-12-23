@@ -76,175 +76,350 @@ export const CHANGE_SURFACE_MAX_FILE_ROWS = 5000;
  */
 export const CHANGE_SURFACE_MAX_SCOPE_ROWS = 400_000;
 
-/**
- * Everything one scope's change surface is rendered from — a session, a session
- * tree, a report period, a chart bucket or a group inside one.
- *
- * `computed: false` is the "never recomputed / repo root unknown" state and must
- * render as *no data* on every surface, never as `0`.
- */
+// Everything one scope's change surface is rendered from — a session, a session
+// tree, a report period, a chart bucket or a group inside one.
+//
+// `computed: false` is the "never recomputed / repo root unknown" state and must
+// render as *no data* on every surface, never as `0`.
+/** Which files were changed and how far apart they are, for one session or for many together. */
 export interface ChangeSurfaceAggregate {
-  /** `cs_computed_at IS NOT NULL` for the root, `BOOL_OR` over a tree/scope. */
+  /**
+   * Whether anything is known about the changes. When false, the numbers below are 0 or null and
+   * mean "unknown", not "nothing changed".
+   */
   computed: boolean;
-  /** `false` when no repo root was ever learned, so nothing could be normalised. */
+  /**
+   * Whether the root folder of the repository is known. When false, no file could be told to be
+   * inside the repository, so all of them count as `outsideRepoFiles`.
+   */
   repoRootKnown: boolean;
-  /** Distinct in-repo changed paths (union across the scope, never a `SUM`). */
+  /** Number of different files changed inside the repository. */
   changedFiles: number;
-  /** Distinct in-repo folders touched. */
+  /** Number of different folders that hold these files. */
   foldersTouched: number;
-  /** Display names of the distinct top-level modules, sorted. */
+  /**
+   * Names of the top-level folders of these files, in alphabetical order. `.` stands for files in
+   * the root of the repository.
+   */
   topLevelModules: string[];
-  /** 0-100; `null` when `changedFiles === 0`. */
+  /**
+   * How close together the changes are, from 0 (scattered) to 100 (in one place). Computed from how
+   * evenly the files are spread over folders, the share of the largest folder, the number of
+   * top-level folders and the distance between the folders. 1 to 5 files always give at least 60.
+   * Null when no file inside the repository was changed.
+   */
   concentration: number | null;
+  /**
+   * `concentration` in words: `focused` from 60, `mixed` from 40, `scattered` below. Null when
+   * `concentration` is null.
+   */
   band: ChangeBand | null;
-  /** `F / K`. */
+  /**
+   * `changedFiles` divided by `foldersTouched`. Null when no file inside the repository was
+   * changed.
+   */
   filesPerFolder: number | null;
-  /** `max(n_i) / F`, in `[0, 1]`. */
+  /**
+   * Share of the changed files that are in the folder with the most of them, 0 to 1. Null when no
+   * file inside the repository was changed.
+   */
   largestFolderShare: number | null;
-  /** Raw normalised entropy `H / ln(K)`, in `[0, 1]`; `0` when `K === 1`. */
+  /**
+   * How evenly the files are spread over the folders, from 0 (one folder) to 1 (the same number in
+   * each). Null when no file inside the repository was changed.
+   */
   folderEntropyNorm: number | null;
-  /** Mean *raw* hop distance between touched folders, one decimal. */
+  /**
+   * Average distance between two of the touched folders, in steps up and down the folder tree. 0
+   * for one folder. Null when no file inside the repository was changed.
+   */
   meanPathDistanceHops: number | null;
-  /** `count(n_i === 1)`. */
+  /** Number of folders with exactly one changed file. */
   singleFileFolders: number;
-  /** Segment count of the common ancestor of every in-repo changed path. */
+  /**
+   * Depth of the deepest folder that contains all changed files; 0 is the root of the repository.
+   * Null when no file inside the repository was changed.
+   */
   commonAncestorDepth: number | null;
-  /** In-repo only; the outside-repo rows are reported separately below. */
+  /** Lines added in files inside the repository. */
   linesAdded: number;
+  /** Lines removed in files inside the repository. */
   linesRemoved: number;
-  /** In-repo files with at least one diff-covered edit call. */
+  /**
+   * Number of changed files for which the added and removed lines are known, at least for a part of
+   * the edits. When it is lower than `changedFiles`, the line counts are incomplete.
+   */
   diffCoveredFiles: number;
+  /** Number of changed files outside the repository. They are not in any other number here. */
   outsideRepoFiles: number;
+  /** Lines added in the files outside the repository. */
   outsideRepoLinesAdded: number;
+  /** Lines removed in the files outside the repository. */
   outsideRepoLinesRemoved: number;
+  /** Changed files by file extension, the most files first. */
   byExtension: ChangeSurfaceExtensionRow[];
+  /** Changed files by kind. */
   byFileKind: ChangeSurfaceFileKindRow[];
-  byChangeKind: { added: number; modified: number; deleted: number };
+  /** Changed files by what happened to them. */
+  byChangeKind: {
+    /** Number of new files. */
+    added: number;
+    /** Number of changed files that existed before. */
+    modified: number;
+    /** Always 0: files are deleted by shell commands, which Log Hub does not count. */
+    deleted: number;
+  };
+  /** Changed files by folder, the most files first. */
   folderDistribution: ChangeSurfaceFolderRow[];
 }
 
-/** One row of the display-only raw-extension axis. */
+// One row of the display-only raw-extension axis.
+/** Changed files with one extension. */
 export interface ChangeSurfaceExtensionRow {
-  /** Lowercased, no dot; `''` for a file with no extension. */
+  /** File extension in lower case without the dot. Empty for files without one. */
   extension: string;
+  /** Number of files. */
   files: number;
+  /** Lines added in these files. */
   linesAdded: number;
+  /** Lines removed in these files. */
   linesRemoved: number;
 }
 
-/** One row of the fixed file-kind axis. */
+// One row of the fixed file-kind axis.
+/** Changed files of one kind. */
 export interface ChangeSurfaceFileKindRow {
+  /** Kind of the files, derived from their path. */
   kind: FileKind;
+  /** Number of files. */
   files: number;
-  /** `files / changedFiles`, in `[0, 1]`. */
+  /** Share of all changed files, 0 to 1. */
   share: number;
+  /** Lines added in these files. */
   linesAdded: number;
+  /** Lines removed in these files. */
   linesRemoved: number;
 }
 
-/** One row of the touched-folder distribution. */
+// One row of the touched-folder distribution.
+/** Changed files in one folder. */
 export interface ChangeSurfaceFolderRow {
-  /** Display folder path; `'.'` for the repo root. */
+  /** Path of the folder from the root of the repository. `.` stands for the root. */
   folder: string;
+  /** Number of files. */
   files: number;
+  /** Lines added in these files. */
   linesAdded: number;
+  /** Lines removed in these files. */
   linesRemoved: number;
 }
 
-/**
- * One path in the per-file listing behind the tab's file tree.
- *
- * `relPath === null` means the row could not be normalised — it is either outside
- * the repo or was recorded before any repo root was known; the tab groups those under
- * an explicit "Outside repo / unnormalised" node rather than dropping them.
- */
+// One path in the per-file listing behind the tab's file tree.
+//
+// `relPath === null` means the row could not be normalised — it is either outside
+// the repo or was recorded before any repo root was known; the tab groups those under
+// an explicit "Outside repo / unnormalised" node rather than dropping them.
+/** One changed file. */
 export interface ChangeSurfaceFileRow {
+  /** Path as the edit gave it, usually an absolute path on the computer of the user. */
   rawPath: string;
+  /**
+   * Path from the root of the repository. Null when the file is outside of it, or when the root
+   * folder of the repository is not known.
+   */
   relPath: string | null;
-  /** `'.'` for a file that sits directly at the repo root. */
+  /**
+   * Folder of the file, from the root of the repository. `.` stands for the root. Null when the
+   * file is outside of it, or when the root folder of the repository is not known.
+   */
   folder: string | null;
+  /** Kind of the file, derived from its path. Null when `relPath` is null. */
   fileKind: FileKind | null;
+  /**
+   * File extension in lower case without the dot, empty when it has none. Null when `relPath` is
+   * null.
+   */
   extension: string | null;
+  /**
+   * What happened to the file. `deleted` does not occur, because deletions by shell commands are
+   * not counted.
+   */
   changeKind: ChangeKind;
+  /** Number of edits of the file. */
   editCalls: number;
+  /** Number of these edits whose added and removed lines are known. */
   diffCoveredCalls: number;
+  /** Lines added by the edits that `diffCoveredCalls` counts. */
   linesAdded: number;
+  /** Lines removed by the edits that `diffCoveredCalls` counts. */
   linesRemoved: number;
+  /**
+   * Whether the file is outside the repository, or the root folder of the repository is not known.
+   */
   outsideRepo: boolean;
 }
 
-/** One point of the analytics timeline / the report's weekly series. */
+// One point of the analytics timeline / the report's weekly series.
+/** The changes of the sessions that started in one time bucket. */
 export interface ChangeSurfaceBucket {
-  /** ISO timestamp of the bucket's `date_trunc` boundary. */
+  /** Start of the bucket in UTC, ISO 8601. A week starts on Monday. */
   bucketStart: string;
+  /** Number of sessions that changed files. The others are not counted. */
   sessions: number;
-  /** Drives the bar -> `SessionModal` click-through. */
+  /** Ids of these sessions. */
   sessionIds: string[];
+  /**
+   * How close together the changes are, from 0 (scattered) to 100 (in one place). Null when only
+   * files outside the repository were changed.
+   */
   concentration: number | null;
+  /** Number of different files changed inside the repository. */
   changedFiles: number;
+  /** Number of different folders that hold these files. */
   foldersTouched: number;
+  /** Number of different top-level folders of these files. */
   topLevelModules: number;
+  /** Lines added in these files. */
   linesAdded: number;
+  /** Lines removed in these files. */
   linesRemoved: number;
 }
 
-/** Response of `GET /api/v1/repositories/:repoId/analytics/change-surface`. */
+// Response of `GET /api/v1/repositories/:repoId/analytics/change-surface`.
+/** Changes of the sessions of a repository over time. */
 export interface ChangeSurfaceTimeline {
+  /** Length of a bucket: the one asked for, or the one chosen by the length of the period. */
   bucket: ChangeSurfaceTimelineBucket;
+  /** The buckets in order of time. A bucket in which no session changed files is left out. */
   buckets: ChangeSurfaceBucket[];
+  /** The same by group, the group with the most changed files first. Null without `groupBy`. */
   groups:
-    | { key: string; label: string; buckets: ChangeSurfaceBucket[] }[]
+    | {
+        /**
+         * Group: a branch (`no branch` for none), an email address, or the value of the attribute
+         * or tag. `Unattributed` stands for sessions without any attributes, `Not determined` for
+         * those without a value of this one, `__untagged__` for those without the tag.
+         */
+        key: string;
+        /** The group as text for people. Differs from `key` for sessions without the tag. */
+        label: string;
+        /** The buckets of the group in order of time, without the empty ones. */
+        buckets: ChangeSurfaceBucket[];
+      }[]
     | null;
 }
 
-/** The exact (lower) medians, over change-having sessions. */
+// The exact (lower) medians, over change-having sessions.
+/**
+ * Typical values of one session: medians over the sessions that changed files. For an even number
+ * of sessions, the lower of the two middle values.
+ */
 export interface ChangeSurfaceMedians {
+  /** Changed files. */
   changedFiles: number;
+  /** Folders with changed files. */
   foldersTouched: number;
+  /**
+   * How close together the changes are, 0 to 100. Null when no session changed a file inside the
+   * repository.
+   */
   concentration: number | null;
+  /** Changed files per folder. */
   filesPerFolder: number;
+  /** Top-level folders with changed files. */
   topLevelModules: number;
+  /** How evenly the files are spread over the folders, 0 to 1. */
   folderEntropyNorm: number;
+  /** Share of the touched folders that have exactly one changed file, 0 to 1. */
   singleFileFolderShare: number;
 }
 
-/** The `repo_code_inventory` snapshot a report's `%` indicators divide by. */
+// The `repo_code_inventory` snapshot a report's `%` indicators divide by.
+/** Size of the repository, as the hook counted the files that git tracks. */
 export interface ChangeSurfaceInventory {
+  /** When the files were counted, ISO 8601. */
   capturedAt: string;
+  /** Git branch on which they were counted. Null when unknown. */
   branch: string | null;
+  /** Number of files that git tracks. */
   trackedFiles: number;
+  /** Lines in the text files among them. */
   trackedLines: number;
+  /** Number of binary files among them, whose lines are not counted. */
   trackedBinaryFiles: number;
 }
 
-/** Response of `GET /api/v1/repositories/:repoId/reports/change-surface`. */
+// Response of `GET /api/v1/repositories/:repoId/reports/change-surface`.
+/** Changes of the sessions of a repository in a period. */
 export interface ChangeSurfaceReportData {
+  /** All changes of the period together. A file changed by several sessions counts once. */
   repo: ChangeSurfaceAggregate;
+  /** Number of sessions that changed files inside the repository. */
   sessionsWithChanges: number;
+  /**
+   * Number of sessions that changed no file inside the repository, or about which nothing is known.
+   */
   noChangeSessions: number;
+  /** Typical values of one session. Null when no session changed files. */
   perSessionMedian: ChangeSurfaceMedians | null;
+  /**
+   * Size of the repository at the end of the period, from the latest count before it. Null when it
+   * was never counted before that.
+   */
   inventory: ChangeSurfaceInventory | null;
-  /** `null` -> render "n/a - denominator unavailable", never `0%`. */
+  /**
+   * Changed files divided by the files in the repository. Can be above 1. Null when `inventory` is
+   * null or empty.
+   */
   shareOfTrackedFiles: number | null;
+  /**
+   * Added lines divided by the lines in the repository. Can be above 1. Null when `inventory` is
+   * null or empty.
+   */
   shareOfTrackedLines: number | null;
+  /** The same by group, the group with the most changed files first. Null without `groupBy`. */
   groups:
     | {
+        /**
+         * Group: a branch (`no branch` for none), an email address, or the value of the attribute
+         * or tag. `Unattributed` stands for sessions without any attributes, `Not determined` for
+         * those without a value of this one, `__untagged__` for those without the tag.
+         */
         key: string;
+        /** The group as text for people. Differs from `key` for sessions without the tag. */
         label: string;
+        /** Number of sessions of the group in the period, also those that changed no file. */
         sessions: number;
+        /** All changes of the group together. */
         aggregate: ChangeSurfaceAggregate;
+        /**
+         * Changed files of the group divided by the files in the repository. Null when `inventory`
+         * is null or empty.
+         */
         shareOfTrackedFiles: number | null;
       }[]
     | null;
+  /**
+   * The period by weeks in order of time. A session belongs to the week in which it started. A week
+   * in which no session changed files is left out.
+   */
   buckets: {
+    /** Start of the week, Monday in UTC, ISO 8601. */
     bucketStart: string;
+    /** Number of sessions that changed files. */
     sessions: number;
+    /**
+     * How close together the changes of the week are, 0 to 100. Null when only files outside the
+     * repository were changed.
+     */
     concentration: number | null;
   }[];
+  // `true` when the period hit {@link CHANGE_SURFACE_MAX_SCOPE_ROWS} and the union above is
+  // a prefix of it rather than all of it. The report then says "period too large — narrow
+  // the date range" instead of presenting a silently partial union as a whole one.
   /**
-   * `true` when the period hit {@link CHANGE_SURFACE_MAX_SCOPE_ROWS} and the union above is
-   * a prefix of it rather than all of it. The report then says "period too large — narrow
-   * the date range" instead of presenting a silently partial union as a whole one.
+   * Whether the period had more than 400,000 records of a file changed by a session or sub-agent,
+   * of which only a part is counted. Choose a shorter period then.
    */
   truncated: boolean;
 }

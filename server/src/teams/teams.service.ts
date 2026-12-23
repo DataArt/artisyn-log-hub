@@ -195,12 +195,25 @@ export class TeamsService {
   async listTeams(userId: number) {
     const rows = await this.db
       .selectDistinct({
+        /** Id of the team, for `teamId` of the other routes. */
         id: schema.teams.id,
+        /** Name of the team. No two teams have the same. */
         name: schema.teams.name,
+        /** Id of the user who owns the team. */
         ownerId: schema.teams.ownerId,
+        /** When the team was created, ISO 8601. */
         createdAt: schema.teams.createdAt,
+        /**
+         * What members see of each other: `transparent` (everybody sees all sessions) or
+         * `restricted` (only the owner, the managers and the trainers see the sessions of others).
+         */
         accessMode: schema.teams.accessMode,
+        /**
+         * Whether you have the manager role in the team. It does not tell who owns the team, see
+         * `ownerId`.
+         */
         myIsManager: schema.teamMembers.isManager,
+        /** Whether you are a trainer of the team, who can read the sessions of its members. */
         myIsAdlcTrainer: schema.teamMembers.isAdlcTrainer,
       })
       .from(schema.teams)
@@ -209,7 +222,11 @@ export class TeamsService {
         eq(schema.teamMembers.teamId, schema.teams.id),
       )
       .where(eq(schema.teamMembers.userId, userId));
-    return rows.map((t) => ({ ...t, isMember: true }));
+    return rows.map((t) => ({
+      ...t,
+      /** Always true: only your own teams are listed. */
+      isMember: true,
+    }));
   }
 
   /**
@@ -242,7 +259,12 @@ export class TeamsService {
 
     return {
       ...team,
+      /**
+       * Whether you have the manager role in the team. It does not tell who owns the team, see
+       * `ownerId`.
+       */
       myIsManager: membership[0]?.isManager ?? false,
+      /** Whether you are a trainer of the team, who can read the sessions of its members. */
       myIsAdlcTrainer: membership[0]?.isAdlcTrainer ?? false,
     };
   }
@@ -361,12 +383,20 @@ export class TeamsService {
   async getMembers(teamId: number, caller?: { id: number }) {
     const rows = await this.db
       .select({
+        /** Id of the member. */
         userId: schema.teamMembers.userId,
+        /**
+         * Whether the member may invite others. The owner and the managers may do so in any case.
+         */
         canInvite: schema.teamMembers.canInvite,
+        /** Whether the member is a manager, who runs the team together with the owner. */
         isManager: schema.teamMembers.isManager,
+        /** Whether the member is a trainer, who can read the sessions of the members. */
         isAdlcTrainer: schema.teamMembers.isAdlcTrainer,
         disclosureAcknowledgedAt: schema.teamMembers.disclosureAcknowledgedAt,
+        /** When the member joined the team, ISO 8601. */
         joinedAt: schema.teamMembers.joinedAt,
+        /** Email address of the member. */
         email: schema.users.email,
       })
       .from(schema.teamMembers)
@@ -382,9 +412,14 @@ export class TeamsService {
 
     return rows.map((r) => ({
       ...r,
+      /**
+       * When the member confirmed having read who can see their sessions, ISO 8601. Null when they
+       * have not, and always null unless you are the owner or a manager.
+       */
       disclosureAcknowledgedAt: canSeeAcknowledgement
         ? r.disclosureAcknowledgedAt
         : null,
+      /** Whether the member owns the team. */
       isOwner: r.userId === team.ownerId,
     }));
   }
@@ -583,12 +618,32 @@ export class TeamsService {
   async getTeamRepositories(teamId: number) {
     return this.db
       .select({
+        /**
+         * Id of the link between the team and the repository. It is not a repository id: use
+         * `repositoryId` for `repoId` of the other routes.
+         */
         id: schema.teamRepositories.id,
+        /** Id of the team. */
         teamId: schema.teamRepositories.teamId,
+        /** Git remote URL in a normalized form. */
         repoUrl: schema.teamRepositories.repoUrl,
+        /** When the repository was added to the team, ISO 8601. */
         addedAt: schema.teamRepositories.addedAt,
+        /**
+         * Id for `repoId` of the other routes, together with this `teamId`. Null when no member has
+         * recorded a session in the repository yet.
+         */
         repositoryId: min(schema.repositories.id),
+        /**
+         * Number of sessions that the current members recorded in the repository, also those you
+         * may not see and those without a prompt or a transcript, which the session list leaves
+         * out. Sub-agents are not counted.
+         */
         sessionCount: countDistinct(schema.logRepositories.logId),
+        /**
+         * Whether Log Hub is still computing the statistics of the repository with the settings of
+         * the team, after it was added. Until then some figures can be missing.
+         */
         recomputePending: RECOMPUTE_PENDING,
       })
       .from(schema.teamRepositories)
@@ -1057,19 +1112,35 @@ export class TeamsService {
     const inviteeUsers = alias(schema.users, 'invitee');
     return this.db
       .select({
+        /** Id of the invitation. */
         id: schema.invitations.id,
+        /** Id of the team. */
         teamId: schema.invitations.teamId,
+        /** Name of the team. */
         teamName: schema.teams.name,
+        /**
+         * What members see of each other: `transparent` (everybody sees all sessions) or
+         * `restricted` (only the owner, the managers and the trainers see the sessions of others).
+         */
         accessMode: schema.teams.accessMode,
+        /** Whether the team has a trainer, who can read the sessions of its members. */
         hasTrainer: sql<boolean>`EXISTS (
           SELECT 1 FROM team_members tm
           WHERE tm.team_id = ${schema.invitations.teamId}
             AND tm.is_adlc_trainer
         )`,
+        /** Id of the user who sent the invitation. */
         inviterId: schema.invitations.inviterId,
+        /** Id of the invited user. */
         inviteeId: schema.invitations.inviteeId,
+        /** Email address of the invited user. */
         inviteeEmail: inviteeUsers.email,
+        /**
+         * State of the invitation: `pending`, `accepted`, `declined` or `cancelled` (withdrawn, or
+         * the team was deleted). Only a `pending` one can still be answered.
+         */
         status: schema.invitations.status,
+        /** When it was sent, ISO 8601. */
         createdAt: schema.invitations.createdAt,
       })
       .from(schema.invitations)
@@ -1166,9 +1237,16 @@ export class TeamsService {
   async listPendingDisclosures(userId: number) {
     return this.db
       .select({
+        /** Id of the team. */
         teamId: schema.teamMembers.teamId,
+        /** Name of the team. */
         teamName: schema.teams.name,
+        /**
+         * What members see of each other: `transparent` (everybody sees all sessions) or
+         * `restricted` (only the owner, the managers and the trainers see the sessions of others).
+         */
         accessMode: schema.teams.accessMode,
+        /** Whether the team has a trainer, who can read the sessions of its members. */
         hasTrainer: sql<boolean>`EXISTS (
           SELECT 1 FROM team_members tm
           WHERE tm.team_id = ${schema.teamMembers.teamId}

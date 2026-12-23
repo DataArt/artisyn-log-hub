@@ -86,6 +86,8 @@ export const users = pgTable(
     disabledBy: integer('disabled_by').references((): AnyPgColumn => users.id, {
       onDelete: 'set null',
     }),
+    /** An admin allowed this user to create and use personal access tokens. */
+    patAllowed: boolean('pat_allowed').notNull().default(false),
   },
   (table) => [
     uniqueIndex('uq_users_idp_subject')
@@ -250,6 +252,57 @@ export const apiKeys = pgTable(
   (table) => [
     unique().on(table.userId, table.name),
     index('idx_api_keys_user_id').on(table.userId),
+  ],
+);
+
+/** Read-only personal access tokens (PATs), stored as hashes. */
+export const personalAccessTokens = pgTable(
+  'personal_access_tokens',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: varchar('name', { length: 255 }).notNull(),
+    slug: varchar('slug', { length: 6 }).notNull().unique(),
+    partAHash: text('part_a_hash').notNull(),
+    partBHash: text('part_b_hash').notNull(),
+    partBSalt: text('part_b_salt').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    /** The user's choice; the current maximum lifetime can end the token earlier. */
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    /** When the retention job first saw the token expired; its deletion counts from here. */
+    expiredSeenAt: timestamp('expired_seen_at', { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex('uq_personal_access_tokens_user_name')
+      .on(table.userId, table.name)
+      .where(sql`${table.revokedAt} IS NULL`),
+  ],
+);
+
+/** Requests per personal access token and hour; `requestCount` includes the refused ones. */
+export const patUsageHourly = pgTable(
+  'pat_usage_hourly',
+  {
+    hour: timestamp('hour', { withTimezone: true }).notNull(),
+    tokenId: integer('token_id')
+      .notNull()
+      .references(() => personalAccessTokens.id, { onDelete: 'cascade' }),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    requestCount: integer('request_count').notNull().default(0),
+    refusedCount: integer('refused_count').notNull().default(0),
+  },
+  (table) => [
+    primaryKey({ columns: [table.hour, table.tokenId] }),
+    index('idx_pat_usage_hourly_token_hour').on(table.tokenId, table.hour),
+    index('idx_pat_usage_hourly_user_hour').on(table.userId, table.hour),
   ],
 );
 
@@ -427,14 +480,21 @@ export const sessionOkfExternalBundles = pgTable(
   ],
 );
 
+/** A session log that the hook could not upload. */
 export interface HookNonUploadableLog {
+  /** Path of the log file on the computer of the user. */
   file: string;
+  /** Why it could not be uploaded. */
   reason: string;
 }
 
+/** One piece of advice of the hook about the setup of a repository. */
 export interface HookRecommendation {
+  /** Identifier of the check that gave the advice. It stays the same between versions. */
   rule: string;
+  /** The advice, as text for the user. */
   message: string;
+  /** When the hook found it, ISO 8601. */
   detectedAt: string;
 }
 
@@ -1157,14 +1217,22 @@ export const sessionTags = pgTable(
 export const teams = pgTable(
   'teams',
   {
+    /** Id of the team, for `teamId` of the other routes. */
     id: serial('id').primaryKey(),
+    /** Name of the team. No two teams have the same. */
     name: varchar('name').notNull().unique(),
+    /** Id of the user who owns the team. */
     ownerId: integer('owner_id')
       .notNull()
       .references(() => users.id, { onDelete: 'restrict' }),
+    /** When the team was created, ISO 8601. */
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
+    /**
+     * What members see of each other: `transparent` (everybody sees all sessions) or `restricted`
+     * (only the owner, the managers and the trainers see the sessions of others).
+     */
     accessMode: teamAccessModeEnum('access_mode')
       .notNull()
       .default('restricted'),
@@ -1842,6 +1910,7 @@ export const repoCodeInventory = pgTable(
   ],
 );
 
+/** A named group of files. */
 export interface FileCategory {
   /** Unique in the list, at most 64 characters. */
   name: string;
@@ -1852,98 +1921,137 @@ export interface FileCategory {
   patterns: string[];
 }
 
+/** Settings of a repository. */
 export interface RepoConfigJson {
   /**
    * How files are grouped in the statistics, at most 20 categories. The first one that matches a
    * file wins; a file without a match counts as `code`.
    */
   fileCategories: FileCategory[];
+  // Per-turn cache-creation token count at or above which a turn counts as
+  // "high cache creation" and is attributed to a cause (compaction / file re-read).
+  //
+  // Optional and scoped exactly like `fileCategories`: a team-wide value and a personal
+  // override can be in force for the same repository at once, resolved
+  // user row -> team row -> `DEFAULT_HIGH_CACHE_CREATION_THRESHOLD`
+  // (`server/src/logs/cache-ratio.sql.ts`). There is deliberately no DB default — absent
+  // means "use the constant", so the product value can change without a migration.
   /**
-   * Per-turn cache-creation token count at or above which a turn counts as
-   * "high cache creation" and is attributed to a cause (compaction / file re-read).
-   *
-   * Optional and scoped exactly like `fileCategories`: a team-wide value and a personal
-   * override can be in force for the same repository at once, resolved
-   * user row -> team row -> `DEFAULT_HIGH_CACHE_CREATION_THRESHOLD`
-   * (`server/src/logs/cache-ratio.sql.ts`). There is deliberately no DB default — absent
-   * means "use the constant", so the product value can change without a migration.
+   * From how many tokens written to the prompt cache in one turn Log Hub reports the turn as an
+   * expensive cache write. 1,000 to 10,000,000. Absent means 25,000.
    */
   highCacheCreationThreshold?: number;
 
+  // Turn-End Cost Advisor feature switch. Dual-scope exactly like
+  // `fileCategories`: a team-wide value (`team_repo_config`) and a personal override
+  // (`repo_config`) can be in force for the same repository at once, resolved by
+  // `resolveEffectiveConfig()` (personal view: user -> team -> default; team view:
+  // team -> default). Absent means the feature is off;
+  // there is no built-in default `minSessionCostUsd` — absent there means "gate never
+  // met" (see `turn-end-cost-advisor.service.ts`).
   /**
-   * Turn-End Cost Advisor feature switch. Dual-scope exactly like
-   * `fileCategories`: a team-wide value (`team_repo_config`) and a personal override
-   * (`repo_config`) can be in force for the same repository at once, resolved by
-   * `resolveEffectiveConfig()` (personal view: user -> team -> default; team view:
-   * team -> default). Absent means the feature is off;
-   * there is no built-in default `minSessionCostUsd` — absent there means "gate never
-   * met" (see `turn-end-cost-advisor.service.ts`).
+   * Settings of the cost review that Log Hub can run at the end of a turn. Absent means it is off.
    */
-  turnEndCostAdvisor?: { enabled: boolean; minSessionCostUsd?: number };
+  turnEndCostAdvisor?: {
+    /** Whether the review runs. */
+    enabled: boolean;
+    /** Lowest cost of a session, in US dollars, for which the review runs. Absent means 0.1. */
+    minSessionCostUsd?: number;
+  };
 
+  // AI Session Attribution definitions. Team-only scope (`team_repo_config`)
+  // resolved by `resolveTeamOnlyConfig()` — deliberately NOT merged with
+  // `fileCategories`'/`turnEndCostAdvisor`'s user-then-team resolution, and never present
+  // on a personal `repoConfig` row. Absent means "not configured" — off, no
+  // attributes — for a repo that belongs to a team; a repo resolving to `teamId: null`
+  // short-circuits to `{ enabled: false, attributes: [] }` before this field is even
+  // consulted.
   /**
-   * AI Session Attribution definitions. Team-only scope (`team_repo_config`)
-   * resolved by `resolveTeamOnlyConfig()` — deliberately NOT merged with
-   * `fileCategories`'/`turnEndCostAdvisor`'s user-then-team resolution, and never present
-   * on a personal `repoConfig` row. Absent means "not configured" — off, no
-   * attributes — for a repo that belongs to a team; a repo resolving to `teamId: null`
-   * short-circuits to `{ enabled: false, attributes: [] }` before this field is even
-   * consulted.
+   * Attributes that Log Hub assigns to the sessions of a team, by asking a model. Only the settings
+   * of a team have them. Absent means they are not set up.
    */
   sessionAttribution?: {
+    /** Whether new sessions are evaluated. */
     enabled: boolean;
+    /** The attributes, at most 12. */
     attributes: SessionAttributionAttributeDef[];
   };
 
+  // Former OKF View thresholds. No longer used since 2026-11-21 (task
+  // 2026-11-21-okf-tab-minimal): the section is not read, not validated and not returned as
+  // defaults. A stored value stays in the row as it is — the settings save paths copy it over
+  // whatever a client sends — until a follow-up task removes it.
   /**
-   * Former OKF View thresholds. No longer used since 2026-11-21 (task
-   * 2026-11-21-okf-tab-minimal): the section is not read, not validated and not returned as
-   * defaults. A stored value stays in the row as it is — the settings save paths copy it over
-   * whatever a client sends — until a follow-up task removes it.
+   * Former settings of the knowledge base view. They have no effect any more; an old stored value
+   * is returned as it is.
    */
   okf?: OkfThresholds;
 }
 
-/**
- * Shape of the stored, now unused `RepoConfigJson.okf` section (the former OKF View thresholds;
- * the per-field notes below describe what the fields meant). Nothing reads it any more.
- */
+// Shape of the stored, now unused `RepoConfigJson.okf` section (the former OKF View thresholds;
+// the per-field notes below describe what the fields meant). Nothing reads it any more.
+/** Former settings of the knowledge base view. None of them has an effect any more. */
 export interface OkfThresholds {
-  /** Bundles with fewer files are skipped by the share rules and the histogram (default 10). */
+  /** No longer used. Smallest number of files a knowledge base needed for the share checks. */
   shareMinBundleFiles?: number;
-  /** Session verdict "fix" share level (default 0.25). */
+  /**
+   * No longer used. Share of a knowledge base read in one session from which it was marked for
+   * improvement, 0 to 1.
+   */
   sessionShareFix?: number;
-  /** Session verdict "mess" share level (default 0.5). */
+  /**
+   * No longer used. Share of a knowledge base read in one session from which it was marked as bad,
+   * 0 to 1.
+   */
   sessionShareMess?: number;
-  /** Minimum KB sessions before repo rules apply (default 5). */
+  /**
+   * No longer used. Number of sessions with knowledge base reads needed for the checks of a
+   * repository.
+   */
   repoMinKbSessions?: number;
-  /** always_read share (default 0.8). */
+  /** No longer used. Share of sessions, 0 to 1, from which a file counted as always read. */
   alwaysReadShare?: number;
-  /** kb_flood bundle share (default 0.25). */
+  /**
+   * No longer used. Share of a knowledge base, 0 to 1, from which a session counted as reading too
+   * much of it.
+   */
   floodShare?: number;
-  /** kb_flood session share for the "mess" level (default 0.2). */
+  /**
+   * No longer used. Share of sessions reading too much, 0 to 1, from which the knowledge base was
+   * marked as bad.
+   */
   floodMessSessionShare?: number;
-  /** Flooded sessions needed before kb_flood changes the verdict (default 3). */
+  /** No longer used. Number of sessions reading too much that was needed to change the verdict. */
   floodMinSessions?: number;
-  /** coarse_article minimum article size in bytes (default 51200). */
+  /** No longer used. Size in bytes from which an article could count as too large. */
   coarseMinSizeBytes?: number;
-  /** coarse_article minimum sessions (default 5). */
+  /**
+   * No longer used. Number of sessions that had to read an article before it could count as too
+   * large.
+   */
   coarseMinSessions?: number;
-  /** coarse_article maximum read ratio (default 0.1). */
+  /** No longer used. Largest part of an article read, 0 to 1, at which it counted as too large. */
   coarseMaxReadRatio?: number;
-  /** "Searched after reading" minimum in-area searches (default 2). */
+  /**
+   * No longer used. Number of searches in the area of an article, after reading it, that counted as
+   * exploring anyway.
+   */
   exploredMinSearches?: number;
-  /** Routing miss: minimum in-area searches per agent (default 3). */
+  /**
+   * No longer used. Number of searches by one agent that counted as not finding the right article.
+   */
   routingMinSearches?: number;
-  /** Routing miss: minimum agents (default 3). */
+  /** No longer used. Number of agents that had to miss the right article. */
   routingMinAgents?: number;
-  /** Article area: pointers shared by more articles than this are dropped (default 3). */
+  /** No longer used. A code path mentioned by more articles than this was ignored. */
   pointerMaxArticles?: number;
-  /** catalog: an article area with more files than this (default 30). */
+  /** No longer used. Number of files above which the area of an article counted as a catalog. */
   areaMaxFiles?: number;
-  /** Dead pointers: minimum distinct nodes the pointer was shown to (default 4). */
+  /**
+   * No longer used. How often a mention had to be shown before it could count as never followed.
+   */
   deadPointerMinShown?: number;
-  /** Article area code folders, repo-relative, ending in `/`. */
+  /** No longer used. Code folders of the repository, relative to its root, each ending in `/`. */
   codeRoots?: string[];
 }
 
@@ -1960,10 +2068,24 @@ export type SessionAttributionAttributeType =
   | 'boolean'
   | 'number';
 
+/** One attribute that Log Hub assigns to sessions. */
 export interface SessionAttributionAttributeDef {
+  /**
+   * Key of the attribute, used in filters: lower-case letters, digits and underscores, starting
+   * with a letter, at most 32 characters.
+   */
   key: string;
+  /** Name shown to people, at most 60 characters. */
   label: string;
+  /**
+   * Type of the values: a text, a list of texts, true or false, or a number. It cannot be changed
+   * later.
+   */
   type: SessionAttributionAttributeType;
+  /**
+   * The instruction by which a model determines the value from the session, at most 1,000
+   * characters.
+   */
   prompt: string;
 }
 
@@ -2019,43 +2141,142 @@ export type ToolCallAgentKind = 'root' | 'subagent' | 'workflow';
 export type ToolCallSignal = 'empty' | 'retried' | 'opened_file';
 export type ToolCallShell = 'bash' | 'powershell';
 
-/**
- * One call's metadata in `session_tool_usage.calls` (DD-10) — no output text, at most an
- * `INPUT_PREVIEW_CHARS` preview. `toolUseId` is null only for an `indirect` CLI call.
- */
+// One call's metadata in `session_tool_usage.calls` (DD-10) — no output text, at most an
+// `INPUT_PREVIEW_CHARS` preview. `toolUseId` is null only for an `indirect` CLI call.
+/** One call of a monitored tool. */
 export interface ToolCallRecord {
+  /** Identifies the call together with `usageId`. */
   callId: string;
+  /** `mcp`: a tool of an MCP server. `cli`: a monitored command-line tool. */
   channel: ToolUsageChannel;
+  /** Name of the MCP server or of the command-line tool. */
   tool: string;
+  /**
+   * For an MCP server the name of its tool. For a command-line tool its first argument that is not
+   * an option, `(none)` when there is none.
+   */
   operation: string;
-  /** ISO timestamp of the call start. */
+  /**
+   * Start of the call, ISO 8601: the time the recorder saw, else that of the message in which
+   * Claude asked for the call. When that message has no time, an MCP call takes that of the tool
+   * use before it; the year 1970 when there is none.
+   */
   ts: string;
+  /** Duration in milliseconds, null when unknown. */
   durationMs: number | null;
+  /**
+   * `ok`; `error`: the tool reported an error, ended with an exit code other than 0, or the user
+   * rejected the call; `killed`: a command-line tool was started and its end was never recorded;
+   * `no_result`: the transcript holds no result of the call, or a task in the background never
+   * reported back. A tool that was stopped because nothing read its output any more, as with
+   * `| head`, is `ok`. For a call known only from the transcript it is the result of the whole
+   * command.
+   */
   status: ToolCallStatus;
+  /**
+   * Remarks about the call and its data:
+   *
+   * - `cut`: Claude saw less than the tool printed, for example because of `| head`
+   * - `empty`: the result is empty; for a call the recorder saw, the tool's own output, if its text
+   *   was kept
+   * - `truncated`: a captured text is not complete, because it was cut at 100 KiB or the tool was
+   *   stopped when nothing read its output any more
+   * - `persisted`: only for an MCP call; Claude Code saved the result to a file because of its size
+   * - `no_wrapper`: known only from the transcript, so there is no exit code and no own output of
+   *   the tool
+   * - `indirect`: the tool was started by another program, not by the command that Claude ran
+   */
   hints: ToolCallHint[];
+  /**
+   * Where the data comes from: `transcript` of the session, `wrapper` (Log Hub's recorder around
+   * the command-line tool) or `both`.
+   */
   source: ToolCallSource;
+  /** Shell of the command. Null for an MCP call and when unknown. */
   shell: ToolCallShell | null;
+  /**
+   * Exit code of the command-line tool. Null for an MCP call, and when the recorder did not see
+   * one.
+   */
   exitCode: number | null;
+  /**
+   * Bytes that went in: the input as JSON for an MCP call; the arguments, and the standard input if
+   * recorded, for a command-line tool.
+   */
   inBytes: number;
+  /**
+   * Bytes that came out: the result of an MCP call; standard and error output of a command-line
+   * tool, or, when the call is known only from the transcript, the result of the whole command.
+   */
   outBytes: number;
+  /**
+   * Bytes of the result that Claude got. For a command-line tool it is the result of the whole
+   * command, which can hold the output of other tools too. Null when there is no result, and for an
+   * `indirect` call.
+   */
   agentSawBytes: number | null;
+  /**
+   * Id of the tool use in the transcript that made the call; several calls of one command share it.
+   * Null when there is none, which only happens for an `indirect` or MCP call.
+   */
   toolUseId: string | null;
+  /**
+   * Id of the session of the sub-agent or workflow agent that made the call, null for the main
+   * thread. An `indirect` call always counts for the main thread, whoever started it.
+   */
   agentId: string | null;
+  /**
+   * `root`: the main thread. `subagent`: a sub-agent. `workflow`: an agent of a workflow. An
+   * `indirect` call always counts for the main thread, whoever started it.
+   */
   agentKind: ToolCallAgentKind;
+  /**
+   * The first 300 characters of the input: JSON for an MCP call, the command that Claude ran for a
+   * command-line tool. For an `indirect` call the tool's own name and arguments.
+   */
   inputPreview: string;
+  /**
+   * Path of the program that was run on the user's machine. Null when the recorder did not see the
+   * call.
+   */
   real: string | null;
+  /** Working directory of the call on the user's machine. Null for an MCP call and when unknown. */
   cwd: string | null;
+  /** Arguments of the command-line tool, without its name. Null for an MCP call. */
   args: string[] | null;
+  /**
+   * Guesses how useful the call was, from what the agent did next:
+   *
+   * - `empty`: the output is empty, or a line of it starts with words such as `no results` or
+   *   `not found`
+   * - `retried`: one of the next 3 tool uses called the same operation again
+   * - `opened_file`: one of the next 3 tool uses read or edited a file whose name is in the output
+   */
   signals: ToolCallSignal[];
 }
 
-/** One call's captured text in `session_tool_usage.outputs` (DD-9). */
+// One call's captured text in `session_tool_usage.outputs` (DD-9).
+/**
+ * The text captured for a call. Each text is cut at 100 KiB; one that was not captured is missing.
+ */
 export interface ToolCallOutput {
+  /** The input as JSON for an MCP call, the whole command for a command-line tool. */
   input?: string;
+  /** Standard input of the command-line tool, in the given `encoding`. */
   stdin?: string;
+  /** Standard output of the command-line tool, in the given `encoding`. */
   stdout?: string;
+  /** Error output of the command-line tool, in the given `encoding`. */
   stderr?: string;
+  /**
+   * The result as Claude got it: of the MCP call, or of the whole command that ran the tool. Always
+   * plain text.
+   */
   agentSaw?: string;
+  /**
+   * How `stdin`, `stdout` and `stderr` are written: `utf8` is plain text, `base64` is used when one
+   * of them is not valid text.
+   */
   encoding: 'utf8' | 'base64';
 }
 

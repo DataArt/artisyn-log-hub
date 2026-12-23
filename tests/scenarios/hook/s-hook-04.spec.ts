@@ -66,6 +66,7 @@ import {
   killWindowsProcessesMatching,
   windowsProcessesMatching,
   QUIET_HOOK_CONFIG,
+  FAST_REALTIME_MS,
   HOOK_SPAWN_SLACK_MS,
   type FakeLogHub,
   type FakeRequest,
@@ -513,7 +514,7 @@ const WAF_TRIGGER = "' OR '1'='1' UNION SELECT password FROM users -- <script>al
 const WAF_PAGE = '<html><head><title>403 Forbidden</title></head><body><center><h1>403 Forbidden</h1></center></body></html>';
 const WAF_403 = { status: 403, body: WAF_PAGE, headers: { 'Content-Type': 'text/html' } };
 const ADVERTISED = { 'X-LogHub-Accept-Encoding': 'zstd, gzip' };
-const RT_OK = { status: 200, body: JSON.stringify({ accepted: { calls: 0, spans: 0 }, cursor: 'v1.1', minIntervalMs: 5000 }) };
+const RT_OK = { status: 200, body: JSON.stringify({ accepted: { calls: 0, spans: 0 }, cursor: 'v1.1', minIntervalMs: FAST_REALTIME_MS }) };
 
 /** The fake hub's URL in a form the hook treats as a remote server (see the header above). */
 function remoteUrl(h: FakeLogHub): string {
@@ -644,7 +645,8 @@ function receiverLogOf(dir: string): string {
   }
 }
 
-// @serial: spawns hook processes and receivers and waits out real realtime intervals (5 s each).
+// @serial: spawns hook processes and receivers. The realtime interval is FAST_REALTIME_MS here; the
+// product default of 5 s is checked by S-HOOK-07 step 14.
 test('@S-HOOK-04 WAF-aware sends: an intermediary block is resent in the next encoding, realtime survives a WAF, blocked OTEL chunks back off @mode-a @serial', async () => {
   test.setTimeout(420_000);
   const dirs = tempDirs();
@@ -779,7 +781,7 @@ test('@S-HOOK-04 WAF-aware sends: an intermediary block is resent in the next en
       const owner = { gitRoot: makeFakeGitRepo(dirs, { remote: 'git@git.arrakis.test:scn/hook04/rt.git' }), repo: 'git@git.arrakis.test:scn/hook04/rt.git' };
       writeConfig(owner.gitRoot, { base: { serverUrl: remoteUrl(rtHub), otelEnabled: false }, local: { apiKey: 'k-rt-04' } });
       const rtDir = dirs.make('otel-rt04');
-      const { receiver, port } = await startReceiver(toolDir, { dir: rtDir, owner, idleTimeoutMs: 300_000 });
+      const { receiver, port } = await startReceiver(toolDir, { dir: rtDir, owner, idleTimeoutMs: 300_000, realtimeMinIntervalMs: FAST_REALTIME_MS });
       receivers.push(receiver);
       const batches = () => rtHub.requests.filter((r) => r.path === '/api/v2/otel-realtime');
       const decoded = (r: FakeRequest): Record<string, unknown> => {
@@ -824,8 +826,8 @@ test('@S-HOOK-04 WAF-aware sends: an intermediary block is resent in the next en
       expect(receiverLogOf(rtDir).match(/rt-intermediary .*HTTP 403/g) ?? [], 'one line per channel per status per hour').toHaveLength(1);
       const off = batches().length;
       await send();
-      // Negative window: one realtime interval (RT_MIN_INTERVAL_MS = 5 s) plus a 1 s margin.
-      await new Promise((resolve) => setTimeout(resolve, 6_000));
+      // Negative window: one realtime interval plus a 1 s margin.
+      await new Promise((resolve) => setTimeout(resolve, FAST_REALTIME_MS + 1_000));
       expect(batches().length, 'disabled: nothing more is sent').toBe(off);
       await stopReceiver(receiver);
     });
@@ -840,7 +842,7 @@ test('@S-HOOK-04 WAF-aware sends: an intermediary block is resent in the next en
         const owner = { gitRoot: makeFakeGitRepo(dirs, { remote: `git@git.arrakis.test:scn/hook04/${label}.git` }), repo: `git@git.arrakis.test:scn/hook04/${label}.git` };
         writeConfig(owner.gitRoot, { base: { serverUrl: remoteUrl(h), otelEnabled: false }, local: { apiKey: `k-${label}` } });
         const dir = dirs.make(`otel-${label}`);
-        const { receiver, port } = await startReceiver(toolDir, { dir, owner, idleTimeoutMs: 300_000 });
+        const { receiver, port } = await startReceiver(toolDir, { dir, owner, idleTimeoutMs: 300_000, realtimeMinIntervalMs: FAST_REALTIME_MS });
         receivers.push(receiver);
         const rt = () => h.requests.filter((r) => r.path === '/api/v2/otel-realtime');
         expect((await rawRequest(port, '/v1/logs', otlpLogs(`rt-${label}`, '1735689600000005001'))).status).toBe(200);

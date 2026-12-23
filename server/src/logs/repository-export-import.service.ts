@@ -75,8 +75,11 @@ export interface ScopeFilters {
   sessionIds?: string[];
 }
 
+/** Size of an export. */
 export interface ScopeSummary {
+  /** Number of sessions the export would hold, sub-agents not counted. */
   sessionCount: number;
+  /** Size of their logs in bytes before compression, without those of sub-agents. */
   approxUncompressedBytes: number;
 }
 

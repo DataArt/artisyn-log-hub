@@ -17,7 +17,7 @@ import { spawn, spawnSync } from 'child_process';
 import { randomBytes, randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { test as base, expect } from '../fixtures';
+import { expect } from '../fixtures';
 import type { ScenarioUser } from '../fixtures';
 import { SCENARIO_EMAIL_DOMAIN } from '../modes';
 import {
@@ -34,44 +34,14 @@ import {
 } from '../helpers/hook-process';
 import { killUploaderOf, pathWithoutClaude, stateFile, stopSharedReceiver } from '../helpers/installer';
 import { createM2mUser, createOrGet, idOf, keyOf, M2M_TOKEN_HEADER, m2mClient, type M2mClient } from '../helpers/m2m';
-import { startOwnStand, type OwnStand } from '../helpers/own-stand';
+import { ownStandTest } from '../helpers/own-stand';
 import { postSessionLog, promptSessionBodies, uploadPromptSession, type PromptSession } from '../helpers/prompt-session';
 import { waitForQueueIdle } from '../helpers/queue';
 import { browserAs, skipNewUserNudge } from '../helpers/teams';
 import { AWAITING_DISCLOSURE_LABEL } from '../../../client/src/viewer/lib/access-mode-copy';
 import type { M2mAdminState, M2mLogItem, M2mLogPage } from '../../../client/src/models/m2m';
 
-/** Every fixture (`db`, `api`, `users`, `page`) works on this scenario's own stand. */
-const test = base.extend<object, { ownStand: OwnStand }>({
-  ownStand: [
-    async ({}, use) => {
-      const own = await startOwnStand('a', { M2M_TOKEN_HASHES: null });
-      try {
-        await use(own);
-      } finally {
-        await own.stop();
-      }
-    },
-    { scope: 'worker', timeout: 180_000 },
-  ],
-  stand: [
-    async ({ ownStand }, use) => {
-      await use({
-        url: ownStand.url,
-        mode: 'a',
-        authMode: 'none',
-        schema: ownStand.schema,
-        runDir: ownStand.runDir,
-        adminEmail: '',
-        oidc: null,
-      });
-    },
-    { scope: 'worker' },
-  ],
-  baseURL: async ({ stand }, use) => {
-    await use(stand.url);
-  },
-});
+const test = ownStandTest('a', { M2M_TOKEN_HASHES: null });
 
 interface GeneratedToken {
   token: string;

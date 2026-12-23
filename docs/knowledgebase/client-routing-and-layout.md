@@ -5,7 +5,7 @@ description: "React SPA routing, layout, provider hierarchy, major page componen
 tags:
   - client
   - routing
-generated: { by: "claude-code", at: "2026-12-23T18:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-23T19:50:00+04:00" }
 ---
 
 # Client Component Hierarchy
@@ -27,7 +27,7 @@ QueryClientProvider (react-query)
               AdminGuard — wraps admin-only routes; redirects non-admins to /main
 ```
 
-`Bootstrap` resolves auth state before rendering routes. `AuthGuard` redirects to `/login` (with saved `from` location) — except in embed mode, where it shows `EmbedSignInFailed` instead (see [Embed mode and `/embed/live`](#embed-mode-and-embedlive)). `AdminGuard` redirects non-admins to `/main`.
+`Bootstrap` resolves auth state before rendering routes. `AuthGuard` redirects to `/login` (with saved `from` location; a single sign-on leaves the app, so its buttons keep that page in `sessionStorage` and the index route opens it, `viewer/lib/sso-return.ts`) — except in embed mode, where it shows `EmbedSignInFailed` instead (see [Embed mode and `/embed/live`](#embed-mode-and-embedlive)). `AdminGuard` redirects non-admins to `/main`.
 
 Before any of this, the first statement of `main.tsx` is `installEmbedMode()` (`viewer/lib/embed-mode.ts`), which reads the embed hash parameters once and, with an identity hint, wraps `window.fetch`.
 
@@ -118,6 +118,7 @@ Routing uses `react-router-dom`'s `createHashRouter`. Path helpers are in `viewe
 | `#/forgot-password` | `ForgotPasswordPage` (public) |
 | `#/reset-password` | `ResetPasswordPage` (public) |
 | `#/confirm-email` | `ConfirmEmailPage` (public) |
+| `#/api-reference` | `ApiReferencePage` (public, outside `Bootstrap`) |
 | `#/main` | `MainPage` (Home) |
 | `#/map` | `MapPage` (All views map; `teamId`, `repoId`, `session` prefill the context rail, `q` is the filter) |
 | `#/teams` | `TeamsPage` |
@@ -154,7 +155,7 @@ runtime both load). A new page or tab joins an existing barrel instead of adding
 
 | Chunk | Contents | How it is grouped |
 |---|---|---|
-| Auth | `LoginPage`, `SignupPage`, `ForgotPasswordPage`, `ResetPasswordPage`, `ConfirmEmailPage` | barrel `viewer/pages/auth-lazy-group.ts` |
+| Auth | `LoginPage`, `SignupPage`, `ForgotPasswordPage`, `ResetPasswordPage`, `ConfirmEmailPage`, `VscodeAuthorizePage`, `ApiReferencePage` | barrel `viewer/pages/auth-lazy-group.ts` |
 | Workspace | `MainPage`, `TeamsPage`, `TeamDetailPage`, `ApiKeysPage`, `MapPage`, `HookStatePage` | barrel `viewer/pages/workspace-lazy-group.ts` |
 | Admin | `AdminPage` and its tabs | own `import()` |
 
@@ -285,11 +286,21 @@ Standalone page (not a `RepositoryView` tab). Reads `repoId` via `useParams()`. 
 (`useTeamTabState` in `TeamDetailPage.tsx`), else the `location.state` seed, else `members`; a seed is
 written into `ttab` once with `replace`, so the tab survives a refresh, and the default tab is dropped from
 the URL. The team Spend tab uses the same `sp` / `so` params as the repository one.
-`API_KEYS_TABS` (Install, Keys) stay local `useState`, seeded once from `location.state` (see
-[location.state tab seeding](#locationstate-tab-seeding)).
+`API_KEYS_TABS` (Install, API Keys, Access Tokens) are URL-backed: `tab=<ApiKeysTab>`, the default tab
+(Install) is left out. **`#/api-keys?tab=access-tokens` and `#/api-reference` are linked from installed
+hooks, which can be old: never rename or remove them.** The Access Tokens tab (`AccessTokensTab.tsx`)
+lists, creates and revokes the user's personal access tokens; while tokens are off for the server or the
+user it hides the form and shows the tokens as rejected. The page, not the tab, holds a new token's value,
+so switching tabs does not lose it.
+
+### `ApiReferencePage` (`pages/api-reference/ApiReferencePage.tsx`)
+`#/api-reference`, the reference of the public API. The route sits outside `Bootstrap`, so it needs no
+user and calls no API: it only fetches the generated static file `/openapi/v1.json`
+(`scripts/openapi/`). Reading of the document (`$ref`, type labels, field tree, search, `curl` line) is
+in the pure `openapi-schema.ts`; the tree opens one level at a time, so recursive types are safe.
 
 ### `AdminPage` (`pages/admin/AdminPage.tsx`)
-Admin-only panel; tabs from `visibleTabs('admin', { isAdmin, m2mConfigured })` (`ADMIN_TABS`), URL-backed via `useAdminTabState`. The M2M tab (`AdminM2mTab`: switch, token ids, actions, `M2mLogTable`) exists only when `GET /api/v1/admin/m2m` answers `configured: true` (`useM2mAdminState`, also read by the All views map); without a token `?tab=m2m` opens the default tab. The Repos / Teams / Users tabs use `AdminDataTable` (TanStack Table): client-side sort, a debounced 300 ms filter on the name / URL / email column. System Info: [`system-info-and-cluster.md`](system-info-and-cluster.md).
+Admin-only panel; tabs from `visibleTabs('admin', { isAdmin, m2mConfigured })` (`ADMIN_TABS`), URL-backed via `useAdminTabState`. The M2M tab (`AdminM2mTab`: switch, token ids, actions, `M2mLogTable`) exists only when `GET /api/v1/admin/m2m` answers `configured: true` (`useM2mAdminState`, also read by the All views map); without a token `?tab=m2m` opens the default tab. The Access Tokens tab (`tabs/access-tokens/`) switches between two views (URL param `view`): Tokens (`PatSettingsCard`: server switch and maximum lifetime; `PatTokenList`: all users' tokens, paged by the server) and Usage (`PatUsageView`: requests per hour and totals for all, one user or one token); the per-user "PATs allowed" switch is on the Users tab. The Repos / Teams / Users tabs use `AdminDataTable` (TanStack Table): client-side sort, a debounced 300 ms filter on the name / URL / email column. System Info: [`system-info-and-cluster.md`](system-info-and-cluster.md).
 
 **Route guard** (`AdminGuard` in `main.tsx`): redirects to `/main` if `user.role !== 'admin'`; placed inside `AppLayout` before the `*` catch-all. `AppLeftNav` shows the `ShieldCheck` "Admin Panel" link only to admins.
 
@@ -303,7 +314,7 @@ Home: repository entries, questions, Needs attention, This week, Pinned and Rece
 ### `HelpModal` (`help/HelpModal.tsx`)
 Opened from the Help button in `MainNav`, `React.lazy()`-loaded, its own chunk (see [Code splitting](#code-splitting)). The left nav is the repo-root `user-docs/nav.json` (imported through the `@loghub/user-docs` alias as `helpNav`), the shared page set of the in-app help and the site — see [user-docs-and-site.md](user-docs-and-site.md). The right pane fetches `/help/<slug>.md` at runtime — files **generated** from `user-docs/` into `client/public/help/` (gitignored, never edit them) — and renders it with `ReactMarkdown` + `remark-gfm`, `rehype-slug` giving every heading a GitHub-style id. Default article: `DEFAULT_HELP_SLUG = 'getting-started'`.
 
-Links go through `help/HelpMarkdownLink.tsx` (parsing: the pure `parseHelpHref` in `help/help-links.ts`): `#anchor` scrolls inside the pane (missing id → no-op); `<slug>.md[#anchor]` with a known slug switches the article and then scrolls to the anchor or the top; an unknown slug only logs `console.warn('[help] unknown help page: …')`; `http(s):` / `mailto:` open in a new tab with a trailing ` ↗`.
+Links go through `help/HelpMarkdownLink.tsx` (parsing: the pure `parseHelpHref` in `help/help-links.ts`): `#anchor` scrolls inside the pane (missing id → no-op); `<slug>.md[#anchor]` with a known slug switches the article and then scrolls to the anchor or the top; `#/route` (e.g. `#/api-reference`) opens that page of the app in a new tab (only in the app: the published site shows such a link as plain text); an unknown slug only logs `console.warn('[help] unknown help page: …')`; `http(s):` / `mailto:` open in a new tab with a trailing ` ↗`.
 
 ---
 
@@ -319,10 +330,10 @@ shapes, one file per area; server code never imports them.
 
 **API fetching** — all API calls go through `src/viewer/api.ts`. The internal `apiFetch` wrapper redirects to `#/login` on 401. All data is cached via react-query (`useQuery` / `useMutation`).
 
-**Tab navigation** — `RepositoryView`, `AdminPage` and `TeamDetailPage` (`ttab`) use URL-backed tab state via `useSearchParams()` (see `useRepositoryViewState.ts`, `useAdminTabState.ts` and `useTeamTabState` in `TeamDetailPage.tsx`) so the active tab is bookmarkable/shareable and survives refresh. `ApiKeysPage.tsx` is the exception — it keeps local `useState` tab state, seeded once from `location.state` (below).
+**Tab navigation** — `RepositoryView`, `AdminPage`, `ApiKeysPage` and `TeamDetailPage` (`ttab`) use URL-backed tab state via `useSearchParams()` (see `useRepositoryViewState.ts`, `useAdminTabState.ts` and `useTeamTabState` in `TeamDetailPage.tsx`) so the active tab is bookmarkable/shareable and survives refresh.
 
 ### `location.state` tab seeding
-API-keys tabs have no URL param (team tabs have `ttab`, but a `teamTab` state seed still works and is copied into `ttab`). A link that must open a specific tab (an All views map leaf, Home's Get started "Install the hook") passes it as router state: `navigate(path, { state: { teamTab } })` / `{ state: { apiKeysTab: 'install' } }` (or `<Link state>`). `ApiKeysPage` (`initialApiKeysTab`) reads `location.state` once as the `useState` initial value and accepts it only when it is a valid `API_KEYS_TABS` id; anything else falls back to the first tab. No URL param is added, so a reload keeps the tab only while the history entry keeps its state. `TeamDetailPage` (`stateTeamTab`) accepts a valid `TEAM_TABS` id the same way, but writes it into `ttab` (see [TeamDetailPage](#teamdetailpage-and-apikeyspage)).
+Team tabs have a URL param (`ttab`), but a `teamTab` router state still works: `navigate(path, { state: { teamTab } })` (an All views map leaf, the Live view). `TeamDetailPage` (`stateTeamTab`) accepts a valid `TEAM_TABS` id and copies it into `ttab` (see [TeamDetailPage](#teamdetailpage-and-apikeyspage)). No other page is seeded this way; the API keys page is linked with `routes.apiKeysTab(tab)`.
 
 ### Per-user browser storage keys
 `lib/user-storage.ts` (`readUserItem` / `writeUserItem` / `removeUserItem`, every access in try/catch, a parse failure reads as `undefined`) stores per-user items in `localStorage` under `artisyn:<userId>:<name>`; the user id is `useAuth().user.id`, and without a user nothing is read or written.

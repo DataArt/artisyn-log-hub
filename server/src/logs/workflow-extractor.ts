@@ -26,24 +26,47 @@ export interface TaskNotification {
 // Exported types (mirrored in client/src/models/workflows.ts)
 // ---------------------------------------------------------------------------
 
+/** One result that a workflow returned. */
 export interface WorkflowFinding {
+  /** What was found. */
   claim: string;
+  /** How sure the workflow is about it, in its own words. */
   confidence: string;
 }
 
+/** One run of a workflow, a script that runs several agents. */
 export interface WorkflowRun {
+  /** Id that Claude Code gave the run. Null while it is running. */
   taskId: string | null;
+  /** Id of the tool call that started the run. */
   toolUseId: string;
+  /** Name of the workflow. */
   name: string;
+  /** Input of the workflow, as text or as JSON. Null when it had none. */
   args: string | null;
+  /** State of the run. */
   status: 'completed' | 'failed' | 'running';
+  /** How long the run took, in milliseconds. Null when it was not reported. */
   durationMs: number | null;
+  /** Number of agents the run started. Null when it was not reported. */
   agentCount: number | null;
+  /** Tokens used by these agents. Null when they were not reported. */
   subagentTokens: number | null;
+  /** Number of tool calls of these agents. Null when it was not reported. */
   toolUses: number | null;
+  /**
+   * Summary of the result, or the error with which the run could not start. Null when there is
+   * none.
+   */
   summary: string | null;
+  /** Results that the workflow returned as a list. Empty when it returned none in that form. */
   findings: WorkflowFinding[];
+  /**
+   * Id of the run on disk, the `workflowRunId` in the list of stored logs. Null while it is
+   * unknown.
+   */
   wfId: string | null;
+  /** `sessionId` of the sub-agents of the run, those they started themselves included. */
   agentSessionIds: string[];
 }
 

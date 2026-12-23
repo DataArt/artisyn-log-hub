@@ -6,7 +6,7 @@ tags:
   - server
   - api
   - auth
-generated: { by: "claude", at: "2026-12-23T14:40:00+04:00" }
+generated: { by: "claude", at: "2026-12-23T20:30:00+04:00" }
 ---
 
 # Server HTTP API map
@@ -36,6 +36,8 @@ Guard shorthands used below (class-level and method-level `@UseGuards` combined)
 | `session` | `SessionAuthGuard` | Cookie session (`__Host-loghub.sid` on a Secure request, else `connect.sid` — names only via `common/session-cookie.ts`; `sameSite: lax`, 1 h rolling; a disabled user's session is rejected). 401 otherwise. |
 | `api-key` | `ApiKeyAuthGuard` (`api-keys/api-key-auth.guard.ts`) | `X-API-Key` header; `req.user` = the key's owner. Used by the hook. On `LOG_INGEST_ROUTES` and `HOOK_API_ROUTES` the key is already checked by `ApiKeyPrecheckMiddleware` before any body middleware (401 / 429, body discarded unread, connection kept open); the guard reuses that result. |
 | `admin` | `SessionAuthGuard` + `AdminGuard` | Site admin role. |
+| `cookie-session` | `SessionAuthGuard` + `CookieSessionGuard` (`pat/cookie-session.guard.ts`) | As `session`, but a VS Code token gets 403 `cookie_session_required`. Only for managing personal access tokens. |
+| `pat-readable` | the global `PatAccessGuard` + `@PatReadable(...)` on the handler | Runs before the guards above and concerns only requests with a personal access token: a GET / HEAD handler with the marker lets them through to its own guards, any other answers 403. Rules: [public-api.md](public-api.md). |
 | `admin-or-team-owner` | `SessionAuthGuard` + `AdminOrTeamOwnerGuard` | Site admin, or owner or manager of *any* team (no `:teamId` involved). |
 | `team-member` | `SessionAuthGuard` + `TeamAccessGuard` | Member of `:teamId`. Unknown team, non-numeric id and non-member all answer the same 404 `Team not found` (FR-6). |
 | `team-manager` | `SessionAuthGuard` + `TeamManagerGuard` | Owner or manager of `:teamId` (the co-owners). A non-member gets the same 404; a member who is neither keeps 403. The default for team-management routes. |
@@ -160,6 +162,15 @@ Most repository routes are only `session`-guarded; the real check is in the hand
   in for that request only (`session: false`, no cookie). A hook key (kind `hook`) never signs in.
   A refused token counts against the failed-key throttle, leaves the request unauthenticated and,
   like a refused hint, stops `AutoIdentifyGuard`'s Mode 1 fallback.
+- **Personal access token** `Authorization: Bearer lhp_…` (`pat/pat.middleware.ts`, after the session
+  and before the VS Code token, not on the hook and M2M routes): signs in its owner for one request and
+  wins over a session cookie. It reads only the handlers marked `@PatReadable`. A bad token is answered
+  by the middleware on every route, public ones included: 401 `pat_invalid` / `pat_revoked` /
+  `pat_expired` / `pat_disabled` / `pat_user_not_allowed`, 429 `pat_throttled` /
+  `pat_too_many_requests`; the guard answers 403 `pat_read_only` / `pat_route_not_allowed`. **A marked
+  handler and its response type are public API:** no incompatible change within v1. Rules, the OpenAPI
+  document `/openapi/v1.json` (a static file, not a route) and how to mark a route:
+  [public-api.md](public-api.md).
 - **`Cache-Control: no-store`** on every `/api/*` and `/health*` answer (FR-15,
   `noStoreApiResponses` in `security-headers.ts`, set up front so 401s and parser errors carry it
   too). No route on those paths may set another `Cache-Control`.
@@ -343,6 +354,7 @@ controller itself. Several controllers share the `api/v1/repositories` prefix �
 | `auth/cognito/cognito.controller.ts` | `/api/v1/auth/cognito` | `mode:cognito-oauth`: Cognito sign-in start + callback | `auth/cognito/cognito-config.ts` · `f03` |
 | `api-keys/api-keys.controller.ts` | `/api/v1/api-keys` | Own API keys CRUD | `api-keys/dto/` · `f04` |
 | `vscode-auth/vscode-auth.controller.ts` | `/api/v1/vscode/auth` | VS Code remote sign-in: `POST code` (session), `POST token` (public) | DTOs in the controller · `f04` |
+| `pat/personal-access-tokens.controller.ts` | `/api/v1/personal-access-tokens` | `cookie-session`: list, create and revoke own personal access tokens | `pat/pat-tokens.service.ts`, `pat/dto/`, client `models/personal-access-tokens.ts` · `f29` |
 | `user-settings/user-settings.controller.ts` | `/api/v1/user-settings` | Per-user key/value store | `user-settings/dto/`, client `models/user-settings.ts` · `f05` |
 | `logs/model-pricing.controller.ts` | `/api/v1/model-pricing` | Public price table (hook-facing) | `PublicModelPricingEntry` in the controller · `f22` |
 | `ai-tool-versions/ai-tool-versions.controller.ts` | `/api/v1/ai-tool-versions` | Tool release history | `ai-tool-versions.types.ts` · `f22` |
@@ -376,6 +388,7 @@ controller itself. Several controllers share the `api/v1/repositories` prefix �
 | `admin/admin.controller.ts` | `/api/v1/users` | Role change, reset-password link (404 in `strict-managed`) | `admin/dto/` · `f06` |
 | `admin/admin-user-provisioning.controller.ts` | `/api/v1/admin/users` | `mode:strict-managed` + `admin`: create user, resend set-password link | `admin/dto/create-admin-user.dto.ts`, `CreateAdminUserResponse` in `admin/admin.service.ts`, client `models/admin.ts` · `f03`, `f06` |
 | `admin/admin-panel.controller.ts` | `/api/v1/admin` | Users, auth settings, pending registrations, repos, teams, system info, error logs, upload queue | `admin/*.service.ts`, client `models/admin.ts` · `f06`–`f09` |
+| `pat/pat-admin.controller.ts` | `/api/v1/admin` | `admin` + `CookieSessionGuard`: `pat/settings`, `pat/tokens`, `pat/usage`, `users/:id/pat-allowed` | `pat/pat-tokens.service.ts`, `pat/pat-usage-report.service.ts`, client `models/personal-access-tokens.ts` · `f29` |
 | `m2m/m2m-status.controller.ts` | `/api/m2m/v1` | M2M token: `status` | `M2mStatus` in the controller · `f28` |
 | `m2m/m2m-users.controller.ts` | `/api/m2m/v1/users` | M2M token: list, read, create, disable, enable; no password link, role or email change by design. Same `AdminService` methods as the admin panel, with an empty actor | `M2mUser` in `m2m/m2m-user.ts`, `m2m/dto/` · `f28` |
 | `m2m/m2m-api-keys.controller.ts` | `/api/m2m/v1/users/:userId/api-keys` | M2M token: list, issue, rotate (new row and id), revoke; a `vscode` key is 404 | `M2mApiKey` in the controller, `m2m/dto/` · `f28` |
@@ -416,8 +429,19 @@ grep the controller.
   in-flight probe, so polls open no connection each. `GET /health/version` and the static
   `/static/build-info.json` stay public. `/health/version` carries an additive `capabilities`
   list (`SERVER_CAPABILITIES`; `vscode-embed-1` = framing by VS Code, the identity hint and
-  `repositories/lookup`; `vscode-remote-1` = VS Code sign-in from another machine); entries are
-  never removed or renamed.
+  `repositories/lookup`; `vscode-remote-1` = VS Code sign-in from another machine; `pat-1` =
+  personal access tokens); entries are never removed or renamed. Its `pat: { enabled }` is the server
+  switch, at most 10 s old; when the DB fails or is slow, the last known value.
+- `/api/v1/personal-access-tokens` — own tokens. `GET` also says why tokens cannot be used
+  (`availability.state`). `POST` answers the value once; 403 `pat_disabled` / `pat_user_not_allowed`, 400
+  `expiry_in_past` / `pat_lifetime_exceeded` (also for `expiresAt: null` while a maximum is set), 409
+  `pat_name_taken` (names are unique among the user's tokens that are not revoked). `DELETE :id` works
+  also while tokens are off; repeating it is 204; another user's token is 404.
+- `/api/v1/admin/pat/*` — `PUT settings`: 409 `pat_forced_off` when turning on against
+  `PAT_ENABLED=false`, 400 `pat_max_lifetime_above_env`. `GET tokens`: newest first, paged by `cursor`.
+  `GET usage`: hourly buckets, hours without requests left out; `from` is moved up to the start of the
+  retention period. `PUT /api/v1/admin/users/:id/pat-allowed` sets the user's switch, which
+  `GET /api/v1/admin/users` returns as `patAllowed`.
 - `POST /api/v1/vscode/auth/code` — `SessionAuthGuard`, a browser session only (a VS Code token →
   403). Body `{codeChallenge (S256, 43 chars), redirectUri, clientName?}`; `redirectUri` must be
   `http://127.0.0.1|localhost|[::1]:<port>/…`, `vscode://tsyplakov-labs.artisyn-log-hub/…` (and the forks'

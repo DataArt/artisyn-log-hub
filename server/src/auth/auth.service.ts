@@ -508,11 +508,20 @@ export class AuthService {
     displayName: string | null;
   }) {
     return {
+      /** Your user id. */
       id: user.id,
+      /** Your email address. */
       email: user.email,
+      /**
+       * Your role in Log Hub. An `admin` manages the server; the role gives no access to the
+       * sessions of others.
+       */
       role: user.role,
+      /** When your account was created, ISO 8601. */
       created_at: user.createdAt,
+      /** Your name as shown to others. Null when you have not set one. */
       display_name: user.displayName,
+      /** Name of this Log Hub installation, set by its administrator. `local` when it has none. */
       env_name: this.configService.get<string>('ENV_NAME') ?? 'local',
     };
   }

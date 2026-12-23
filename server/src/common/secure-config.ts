@@ -69,6 +69,13 @@ export const LIMITS = {
     min: 1,
     max: 1024,
   },
+  /** Simultaneous requests with valid personal access tokens per worker; a breakage guard. */
+  PAT_MAX_CONCURRENT_REQUESTS: {
+    default: 1000,
+    public: 1000,
+    min: 1,
+    max: 100000,
+  },
 } as const satisfies Record<string, LimitSpec>;
 
 export type LimitName = keyof typeof LIMITS;

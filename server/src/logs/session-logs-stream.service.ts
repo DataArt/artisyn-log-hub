@@ -4,6 +4,7 @@ import type { Response } from 'express';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
 import { stripArtisynBodyText } from './harness-viewer-projection';
+import type { PatRequest } from '../pat/pat.middleware';
 import type { TreeLogRowMeta } from './session-tree-logs-meta';
 import { LogStreamLimiter } from './streaming/log-stream-limiter';
 import {
@@ -52,7 +53,10 @@ export class SessionLogsStreamService {
     res.on('close', onClose);
     let release: (() => void) | undefined;
     try {
-      release = await this.limiter.acquire(controller.signal);
+      const { pat } = res.req as PatRequest;
+      release = await this.limiter.acquire(controller.signal, {
+        pat: pat !== undefined,
+      });
       await write();
     } catch (err) {
       if (err instanceof StreamAbortedError) {

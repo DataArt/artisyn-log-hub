@@ -54,28 +54,51 @@ export function selectSubagentStats(
   return db
     .select({
       sessionId: schema.sessions.sessionId,
+      /** Id of the model. Null when it is unknown. */
       model: schema.sessionStats.model,
+      /** Input tokens, without the prompt cache. */
       inputTokens: schema.sessionStats.inputTokens,
+      /** Output tokens. */
       outputTokens: schema.sessionStats.outputTokens,
+      /** Tokens read from the prompt cache. */
       cacheReadTokens: schema.sessionStats.cacheReadTokens,
+      /** Tokens written to the prompt cache, the sum of the two fields below. */
       cacheWriteTokens: schema.sessionStats.cacheWriteTokens,
       // Without these the client's Workflow-agent fallback fold
       // (log-parser.ts) can only fill the new TokenBreakdown fields with 0, which
       // would under-price every web search and every fast-mode token an agent spent.
+      /** Number of web searches, which are priced per request. */
       webSearchRequests: schema.sessionStats.webSearchRequests,
+      /** The part of `inputTokens` used in fast mode, which has its own price. */
       inputTokensFast: schema.sessionStats.inputTokensFast,
+      /** The part of `outputTokens` used in fast mode. */
       outputTokensFast: schema.sessionStats.outputTokensFast,
       // The productivity counters, so the client can compute a tree-scoped
       // code-impact figure from the same `session_stats` rows the server-side
       // rollup (`session-tree-metrics.sql.ts`) sums — the Info/Summary tabs and the
       // analytics pages therefore cannot disagree. Additive: no existing field
       // changes meaning.
+      /** Lines written by these edits: the length of the new text, not a difference. */
       linesChanged: schema.sessionStats.linesChanged,
+      /** Number of edits of files; a file edited twice counts twice. */
       filesEditedWritten: schema.sessionStats.filesEditedWritten,
+      /** Lines added according to the differences recorded in the transcript. */
       linesAdded: schema.sessionStats.linesAdded,
+      /** Lines removed according to the same differences. */
       linesRemoved: schema.sessionStats.linesRemoved,
+      /**
+       * Number of edits with a recorded difference, which `linesAdded` and `linesRemoved` count.
+       */
       diffLinesCoveredCalls: schema.sessionStats.diffLinesCoveredCalls,
+      /**
+       * Number of edits that could have one. When `diffLinesCoveredCalls` is lower, the added and
+       * removed lines are incomplete.
+       */
       diffLinesTotalCalls: schema.sessionStats.diffLinesTotalCalls,
+      /**
+       * Cost in US dollars that OpenTelemetry reported for the sub-agent, given only when Log Hub
+       * uses it instead of the cost of the transcript. Null otherwise.
+       */
       otelCostUsd: sql<number | null>`(
         SELECT CASE WHEN o.v > COALESCE((
           SELECT sc_sa.cost::float FROM session_costs sc_sa
@@ -86,7 +109,9 @@ export function selectSubagentStats(
       // The TTL split of cacheWriteTokens (2026-11-23 session-logs-streaming), so the client
       // prices a sub-agent's cache writes from these stats alone, without its log part.
       // Additive and last, so every earlier key keeps its position.
+      /** The part of `cacheWriteTokens` that is kept for 5 minutes. */
       cacheWrite5mTokens: schema.sessionStats.cacheWrite5mTokens,
+      /** The part of `cacheWriteTokens` that is kept for 1 hour, which costs more. */
       cacheWrite1hTokens: schema.sessionStats.cacheWrite1hTokens,
     })
     .from(schema.sessions)

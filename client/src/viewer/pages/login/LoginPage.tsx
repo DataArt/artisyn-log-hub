@@ -363,7 +363,7 @@ export function LoginPage() {
             <CardTitle>Log in</CardTitle>
           </CardHeader>
           <CardContent>
-            <AzureSignInButton />
+            <AzureSignInButton returnPath={returnPath(location.state)} />
           </CardContent>
         </Card>
       )}
@@ -376,6 +376,7 @@ export function LoginPage() {
             <CognitoSignInButton
               signInUrl={config.cognito?.signInUrl ?? '/api/v1/auth/cognito'}
               providerLabel={config.cognito?.providerLabel ?? 'AWS Cognito'}
+              returnPath={returnPath(location.state)}
             />
           </CardContent>
         </Card>

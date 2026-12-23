@@ -5,7 +5,7 @@ description: "The server's own operational logging (not telemetry/session logs):
 tags:
   - server
   - logging
-generated: { by: "ai:claude", at: "2026-12-05T02:00:00+04:00" }
+generated: { by: "ai:claude", at: "2026-12-23T20:30:00+04:00" }
 ---
 
 # Server Log Subsystem
@@ -50,6 +50,11 @@ not logged one per request: a `bounded-counter` per worker aggregates them into 
 value only through the error-code allow-list. Account and sign-in security events are one masked
 `security event <kind> …` warn line each (`common/security-event-log.ts`; see
 [authorization-and-authentificaiton.md](authorization-and-authentificaiton.md) § "Security event logging").
+
+**Requests with a personal access token** (`PatRequest`, `server/src/pat/pat.middleware.ts`) are the only
+API requests logged one line each: token id, user id, method, path without its query, status, and
+`(client disconnected)` when the answer was not finished. A token that a caller put into the path is
+masked. Requests with an unknown token are only summed up by their throttle (`PatThrottle`).
 
 **Worker instance suffix:** in a cluster worker, `computeInstanceSuffix()` reads
 `NODE_APP_INSTANCE` (the 0-based worker slot index the cluster primary sets on `cluster.fork()`) and

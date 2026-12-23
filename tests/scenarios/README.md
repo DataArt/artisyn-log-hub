@@ -122,7 +122,8 @@ A mode A pass (and an `--only corpus` pass) and a mode C pass:
 | Invocation (report label) | Playwright projects | Workers | Runs |
 |---|---|---|---|
 | parallel (`a` / `c`, or `corpus` for a corpus-only pass) | `mode-a` + `corpus` / `mode-c` | N (see below) | every test of the mode **without** `@serial` |
-| serial (`a-serial` / `c-serial` / `corpus-serial`) | `mode-a-serial` + `corpus-serial` / `mode-c-serial` | 1 | only the `@serial` tests |
+| serial (`a-serial` / `c-serial` / `corpus-serial`) | `mode-a-serial` + `corpus-serial` / `mode-c-serial` | 1 | only the `@serial` tests (in mode A without the hook ones) |
+| serial hook (`a-serial-hook`; part of `a-serial` when N ≤ 2) | `mode-a-serial-hook` | 1 | the `@serial` tests tagged `@S-HOOK-` |
 
 - The serial half is isolated from the parallel one by its own stand and schema, not by time, so
   both run at once (`standPerInvocation` in `run.mjs`). Both are rows in the run summary with
@@ -135,7 +136,7 @@ A mode A pass (and an `--only corpus` pass) and a mode C pass:
   `@serial` out); the serial invocation gets `(?=.*@serial\b)(?=.*(?:<grep>))`. A half that matches
   nothing is skipped and logged.
 - **By hand:** `npx playwright test -c playwright.scenarios.config.ts --project mode-a` no longer
-  includes the `@serial` tests; add `--project mode-a-serial` (with `--workers 1`) for them. The
+  includes the `@serial` tests; add `--project mode-a-serial --project mode-a-serial-hook` (with `--workers 1`) for them. The
   same for `mode-c` / `mode-c-serial`.
 - **Run dirs** (`tmp/scenarios/run-<runId>/`, stand log, upload queue, export staging) older than
   6 h are deleted when a stand starts, like the orphan schemas.

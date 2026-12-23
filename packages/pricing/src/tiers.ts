@@ -3,20 +3,37 @@
  * (admin API, page parser) and the client (admin price dialog) apply.
  */
 
+// One prompt-length price tier (stored in `model_pricing.tiers` /
+// `model_pricing_meta.override_base_tiers`). A call whose prompt size
+// `P = input + cacheRead + cacheWrite5m + cacheWrite1h` is strictly greater than
+// `aboveTokens` is priced at these rates; the last matching tier wins. All rates are
+// USD per million tokens. A tier carries no web-search price — web search always uses
+// the base rate.
 /**
- * One prompt-length price tier (stored in `model_pricing.tiers` /
- * `model_pricing_meta.override_base_tiers`). A call whose prompt size
- * `P = input + cacheRead + cacheWrite5m + cacheWrite1h` is strictly greater than
- * `aboveTokens` is priced at these rates; the last matching tier wins. All rates are
- * USD per million tokens. A tier carries no web-search price — web search always uses
- * the base rate.
+ * Prices of a model for calls with a prompt above some length. Of several that match, the one with
+ * the highest `aboveTokens` applies. Used only when the tokens of every single call are known,
+ * otherwise the prices of the model apply. Web searches always keep the price of the model.
  */
 export interface PricingTier {
+  /**
+   * The prices apply when the prompt has more tokens than this, those read from and written to the
+   * prompt cache included.
+   */
   aboveTokens: number;
+  /** Price of 1 million input tokens in US dollars for such a call. */
   priceIn: number;
+  /** Price of 1 million output tokens in US dollars for such a call. */
   priceOut: number;
+  /** Price of 1 million tokens read from the prompt cache in US dollars for such a call. */
   priceCacheR: number;
+  /**
+   * Price of 1 million tokens written to the prompt cache for 5 minutes in US dollars for such a
+   * call.
+   */
   priceCacheW5m: number;
+  /**
+   * Price of 1 million tokens written to the prompt cache for 1 hour in US dollars for such a call.
+   */
   priceCacheW1h: number;
 }
 

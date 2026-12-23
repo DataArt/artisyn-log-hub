@@ -7,6 +7,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { ApiKeysService } from '../api-keys/api-keys.service';
 import { apiKeyFailThrottle } from '../api-keys/api-key-fail-throttle';
 import { requestSourceKey } from '../common/bounded-counter';
+import { presentedPat } from '../pat/pat-token';
 import { UsersService } from '../users/users.service';
 
 /** `res.locals` key holding the id of the VS Code token a request was signed in with. */
@@ -27,7 +28,8 @@ export function bearerToken(req: Request): string | null {
  * the token is a valid, unexpired `vscode` API key of an enabled user; then the user is logged in
  * for this request only (`session: false`: no session is written, no cookie is set). A hook key is
  * never accepted here. A token that fails counts against the failed-key throttle and leaves the
- * request unauthenticated (the guards answer 401). Every auth mode.
+ * request unauthenticated (the guards answer 401). Every auth mode. A personal access token
+ * (`lhp_…`) is not its business: `PatMiddleware` has already answered or signed that request in.
  *
  * Registered in `AppModule` right after session/passport, next to `IdentifyHintMiddleware`.
  */
@@ -50,6 +52,7 @@ export class VscodeBearerMiddleware implements NestMiddleware {
   private async apply(req: Request, res: Response): Promise<void> {
     const token = bearerToken(req);
     if (token === null || req.isAuthenticated()) return;
+    if (presentedPat(req) !== null) return;
     let key: { userId: number; keyId: number };
     try {
       key = await this.apiKeys.validateVscodeToken(token);

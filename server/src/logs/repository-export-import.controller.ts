@@ -41,6 +41,11 @@ import { RepositoriesService } from './repositories.service';
 import { TeamsService } from '../teams/teams.service';
 import type { ImportConflict } from './upload-warnings';
 import { importConflictMessage } from './upload-warnings';
+import { PatReadable } from '../pat/pat-readable.decorator';
+import {
+  EXPORT_SCOPE_SUMMARY_EXAMPLE,
+  EXPORT_STATUS_EXAMPLE,
+} from './repository-export-import.api-examples';
 
 interface ExportRequestBody {
   teamId?: number;
@@ -51,10 +56,18 @@ interface ExportRequestBody {
   description?: string;
 }
 
+/** State of an export. */
 interface JobStatusResponse {
+  /**
+   * State of the job: `running`, `done` (the file can be downloaded) or `error`. `staged` occurs
+   * only for imports.
+   */
   status: ExportImportJobStatus;
+  /** Number of sessions written so far. It advances in steps, not one by one. */
   processed: number;
+  /** Number of sessions to export, sub-agents not counted. 0 until the export has counted them. */
   total: number;
+  /** Why the job failed. Absent when it did not. */
   errorMessage?: string;
 }
 
@@ -228,7 +241,30 @@ export class RepositoryExportImportController {
     };
   }
 
+  /**
+   * Returns how many sessions an export would hold and how large it would be, without starting it.
+   * Deleted sessions and those without a prompt or a transcript are left out. Without `teamId`:
+   * only for your own repository. With it: only for the owner and the managers of the team, anyone
+   * else gets a 403. In a team with restricted access, members who have not acknowledged the
+   * disclosure are left out.
+   *
+   * @param from With `scope=dateRange`: start of the period, ISO 8601. The export holds every
+   *   session that was running at some time in the period; one without a known end is left out.
+   * @param to With `scope=dateRange`: end of the period, ISO 8601, inclusive. A date without a time
+   *   means midnight UTC, so give a time to include that day.
+   */
   @Get(':repoId/export-import/scope')
+  @PatReadable({
+    summary: 'What an export of a repository would contain',
+    tag: 'Export',
+    query: {
+      scope: {
+        required: true,
+        schema: { type: 'string', enum: ['all', 'dateRange', 'sessionIds'] },
+      },
+    },
+    example: EXPORT_SCOPE_SUMMARY_EXAMPLE,
+  })
   async getScopeSummary(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -302,7 +338,18 @@ export class RepositoryExportImportController {
     return { jobId };
   }
 
+  /**
+   * Returns how far an export is. Only the user who started the export can read it, and only while
+   * the repository is their own or, with `teamId`, while they are an owner or manager of the team.
+   * With `teamId`, a member who is neither gets a 403. A job that was started by someone else,
+   * belongs to another repository or was removed is a 404.
+   */
   @Get(':repoId/export/:jobId/status')
+  @PatReadable({
+    summary: 'Status of an export',
+    tag: 'Export',
+    example: EXPORT_STATUS_EXAMPLE,
+  })
   async getExportStatus(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -312,7 +359,25 @@ export class RepositoryExportImportController {
     return this.getJobStatus(req, repoId, jobId, teamId, 'export');
   }
 
+  /**
+   * Returns the zip file of an export whose status is `done`. It can be downloaded any number of
+   * times until the job is removed. Only the user who started the export can read it, and only
+   * while the repository is their own or, with `teamId`, while they are an owner or manager of the
+   * team. With `teamId`, a member who is neither gets a 403. A job that was started by someone
+   * else, belongs to another repository or was removed is a 404.
+   */
   @Get(':repoId/export/:jobId/download')
+  @PatReadable({
+    summary: 'The zip file of a finished export',
+    tag: 'Export',
+    response: {
+      description:
+        'A zip file with `meta.json` (what was exported and when) and a folder `sessions/<sessionId>/` for every session: `session.json` with its times, branch and statistics, `claude.jsonl` with the Claude Code transcript and `artisyn.jsonl` with the events of the Log Hub hook. A log that is not stored is left out. ' +
+        'Its name is in `Content-Disposition`. The answer is 409 while the export is still running or when it failed.',
+      contentType: 'application/zip',
+      schema: { type: 'string', format: 'binary' },
+    },
+  })
   async downloadExport(
     @Req() req: Request,
     @Res() res: Response,

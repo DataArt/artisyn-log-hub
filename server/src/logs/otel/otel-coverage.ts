@@ -31,28 +31,64 @@ export interface OtelCoverageInput {
   failedOtelChunks: number;
 }
 
+/** A number of API calls and their cost. */
 export interface OtelCoverageBucket {
+  /** Number of API calls, those of sub-agents included. */
   calls: number;
-  /** Integer USD micros as a decimal string. */
+  /**
+   * Cost of these calls as Log Hub computes it from the transcript, in millionths of a US dollar,
+   * as a decimal string. Calls of a model without a price count as 0.
+   */
   costUsdMicros: string;
 }
 
-/** The `facts` of `GET …/sessions/:sessionId/otel-coverage` (External surface). */
+/** What the OpenTelemetry data of a session is missing. */
 export interface OtelCoverageFacts {
+  /** Time of the first API call reported through OpenTelemetry, ISO 8601. Null when none was. */
   otelStartAt: string | null;
+  /** Time of the first API call in the transcripts of the session and its sub-agents, ISO 8601. */
   firstTranscriptCallAt: string;
+  /**
+   * API calls that are in the transcripts and not in the final upload of OpenTelemetry data. Each
+   * is in one of the two groups.
+   */
   transcriptCallsMissingFromOtel: {
+    /** Calls made before the first reported one; all missing calls when none was reported. */
     beforeOtelStart: OtelCoverageBucket;
+    /**
+     * Calls made after the first reported one, and all those that only the live channel has sent so
+     * far.
+     */
     afterOtelStart: OtelCoverageBucket;
   };
-  /** Only when `beforeOtelStart.calls > 0`, OTEL started at all and no chunk failed. */
-  otelStartedLate: { otelStartAt: string; firstCallAt: string } | null;
-  /** Realtime-only calls; a subset of `afterOtelStart`, never added to it again. */
+  /**
+   * Set when the telemetry simply started later than the session: calls are missing from its
+   * beginning and no upload failed. Null otherwise.
+   */
+  otelStartedLate: {
+    /** Time of the first API call reported through OpenTelemetry, ISO 8601. */
+    otelStartAt: string;
+    /** Time of the first API call in the transcripts, ISO 8601. */
+    firstCallAt: string;
+  } | null;
+  /**
+   * Calls that the live channel has sent and the final upload has not confirmed. They are part of
+   * `afterOtelStart`, not in addition to it.
+   */
   unconfirmedRealtimeCalls: OtelCoverageBucket;
+  /**
+   * Uploads of OpenTelemetry data of this session that Log Hub could not process. Above 0, calls
+   * may be missing for that reason.
+   */
   failedOtelChunks: number;
 }
 
+/** The comparison of the transcripts of a session with its OpenTelemetry data. */
 export interface OtelCoverageResponse {
+  /**
+   * Null when no comparison is possible: the transcripts hold no API calls, or some calls lack a
+   * time because an older version of Log Hub stored them.
+   */
   facts: OtelCoverageFacts | null;
 }
 

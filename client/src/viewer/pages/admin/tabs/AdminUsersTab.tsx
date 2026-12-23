@@ -18,6 +18,7 @@ import { Badge } from '../../../ui/badge';
 import { Button } from '../../../ui/button';
 import { ConfirmDialog } from '../../../ui/confirm-dialog';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../../ui/tooltip';
+import { UserPatSwitch } from './access-tokens/UserPatSwitch';
 import { AdminUsersNotice } from './AdminUsersNotice';
 import type { AdminUsersNoticeValue } from './AdminUsersNotice';
 import { CreateUserModal } from './CreateUserModal';
@@ -257,6 +258,18 @@ export function AdminUsersTab() {
       accessorFn: (r) => r.lastActivity ?? null,
       enableGlobalFilter: false,
       cell: ({ getValue }) => <DateTime value={getValue() as string | null} />,
+    },
+    {
+      id: 'patAllowed',
+      accessorKey: 'patAllowed',
+      header: 'PATs allowed',
+      enableGlobalFilter: false,
+      cell: ({ row }) => (
+        <UserPatSwitch
+          user={row.original}
+          onError={(text) => setNotice({ tone: 'warning', text })}
+        />
+      ),
     },
     {
       id: 'actions',

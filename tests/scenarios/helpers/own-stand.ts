@@ -10,7 +10,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
-import type { StandMode } from '../modes';
+import { test as base } from '../fixtures';
+import { MODES, type StandMode } from '../modes';
 import { REPO_ROOT } from './hook-process';
 
 /** Env values on top of those of the mode (tests/scenarios/modes.ts); null unsets a variable. */
@@ -94,4 +95,41 @@ export async function startOwnStand(mode: StandMode, env: StandEnvOverrides = {}
       if (stand.coverageDir) handOverCoverage(stand.coverageDir, runnerCoverageDir);
     },
   };
+}
+
+/**
+ * `test` with a stand of its own per worker: every fixture (`db`, `api`, `users`, `page`) works on
+ * it, and `ownStand` restarts it. For the modes without an identity provider.
+ */
+export function ownStandTest(mode: 'a' | 'b' | 'c', env: StandEnvOverrides = {}) {
+  return base.extend<object, { ownStand: OwnStand }>({
+    ownStand: [
+      async ({}, use) => {
+        const own = await startOwnStand(mode, env);
+        try {
+          await use(own);
+        } finally {
+          await own.stop();
+        }
+      },
+      { scope: 'worker', timeout: 180_000 },
+    ],
+    stand: [
+      async ({ ownStand }, use) => {
+        await use({
+          url: ownStand.url,
+          mode,
+          authMode: MODES[mode].authMode,
+          schema: ownStand.schema,
+          runDir: ownStand.runDir,
+          adminEmail: '',
+          oidc: null,
+        });
+      },
+      { scope: 'worker' },
+    ],
+    baseURL: async ({ stand }, use) => {
+      await use(stand.url);
+    },
+  });
 }

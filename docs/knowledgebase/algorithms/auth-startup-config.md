@@ -1,9 +1,9 @@
 ---
 type: "Algorithm"
 title: "Auth startup config: when the server refuses to start"
-description: "Checks the authentication environment, the M2M token hashes included, once, at startup, before anything is served. A missing or malformed setting for the chosen `AUTH_MODE` stops the server with a message naming the variable, instead of starting a server whose sign-up, e-mail links or SSO break later in front of users."
+description: "Checks the authentication environment, the M2M token hashes and the maximum lifetime of personal access tokens included, once, at startup, before anything is served. A missing or malformed setting for the chosen `AUTH_MODE` stops the server with a message naming the variable, instead of starting a server whose sign-up, e-mail links or SSO break later in front of users."
 tags: [algorithm]
-generated: { by: "ai:claude", at: "2026-12-23T22:00:00+04:00" }
+generated: { by: "ai:claude", at: "2026-12-23T23:30:00+04:00" }
 reviewed: 2026-11-16
 reviewer: ai
 ---
@@ -16,7 +16,8 @@ Checks the authentication environment once, at startup, before anything is serve
 malformed setting for the chosen `AUTH_MODE` stops the server with a message naming the variable,
 instead of starting a server whose sign-up, e-mail links or SSO break later in front of users.
 It also fills in the two documented defaults (`AUTH_MODE`, `PASSWORD_POLICY`) and refuses a malformed
-`M2M_TOKEN_HASHES`, the hash values of the machine-to-machine tokens.
+`M2M_TOKEN_HASHES`, the hash values of the machine-to-machine tokens, and an invalid
+`PAT_MAX_LIFETIME_DAYS`, the upper bound on the lifetime of personal access tokens.
 
 ## Code
 
@@ -24,13 +25,14 @@ It also fills in the two documented defaults (`AUTH_MODE`, `PASSWORD_POLICY`) an
   (`validateAuthStartupConfig`), with `parseAllowedEmailDomains`
   (`server/src/auth/config/allowed-email-domains.ts`), `isAbsoluteHttpUrl` and
   `isHttpsOrLoopbackHttpUrl` (`server/src/common/public-base-url.ts`) and `isProduction` (`server/src/common/runtime-env.ts`),
-  `parseM2mTokenHashes` (`server/src/m2m/m2m-token.ts`).
+  `parseM2mTokenHashes` (`server/src/m2m/m2m-token.ts`), `patEnvMaxLifetimeDays`
+  (`server/src/pat/pat-env.ts`).
 - Twins: Work Hub's Rust port `work-hub/server/src/auth/startup.rs`
   (`validate_auth_startup_config`). Work Hub reads `WORK_HUB_ENV` where Log Hub reads `NODE_ENV`:
   the table test maps the rows' `NODE_ENV` (default `test`) to it, and only the exact value
   `production` means production. A real Work Hub refuses any `WORK_HUB_ENV` other than
-  `production`, `development` or `test` before this validation runs. Work Hub has no M2M API, so it has
-  no rule 4 and skips the rows marked `"only": "server"`. It runs every other row in
+  `production`, `development` or `test` before this validation runs. Work Hub has no M2M API and no personal
+  access tokens, so it has no rules 4 and 5 and skips the rows marked `"only": "server"`. It runs every other row in
   `work-hub/server/tests/algo.rs` (`cargo test --test algo`, i.e. `npm run test:algo` from
   `work-hub/`).
 - Test: `server/src/auth/config/auth-startup-validation.algo.spec.ts`.
@@ -149,6 +151,10 @@ given below (`<v>` is the offending value as it was read, untrimmed, except for
 
    The entries are checked one by one, steps 2 and 3 for each, and the first failure wins. Unlike the
    other messages, these never contain any part of the value.
+5. `PAT_MAX_LIFETIME_DAYS` (every mode, Log Hub only): unset, empty or only spaces is fine, no bound.
+   Otherwise, trimmed, it must be plain decimal digits (no sign, fraction, exponent or hex), not
+   zero and at most 2^53 - 1, else `PAT_MAX_LIFETIME_DAYS environment variable must be a positive
+   integer (days), got: <v>`. Ignoring a bad value would silently lift a security limit.
 
 ## Edge cases
 
@@ -195,12 +201,14 @@ given below (`<v>` is the offending value as it was read, untrimmed, except for
 - `M2M_TOKEN_HASHES`: one value AS-147, two padded values AS-148, blank AS-149; the token instead of its
   hash AS-150, trailing comma AS-151, unknown version AS-152, cut-off second entry AS-153, other
   argon2id parameters AS-154, repeated token id AS-155; after the policy AS-156.
+- `PAT_MAX_LIFETIME_DAYS`: padded AS-157, blank AS-158, zero AS-159, a unit after the number AS-160;
+  after `M2M_TOKEN_HASHES` AS-161.
 
 ## Examples
 
 `input.env` lists the variables that are set; every other auth variable (`AUTH_MODE`,
 `PASSWORD_POLICY`, `PUBLIC_BASE_URL`, `ALLOWED_EMAIL_DOMAINS`, `ADMIN_CONTACT_EMAIL`, `SMTP_*`,
-`AZURE_*`, `COGNITO_*`, `M2M_TOKEN_HASHES`) is unset, and `NODE_ENV` is `test` unless the row sets it. A passing row expects
+`AZURE_*`, `COGNITO_*`, `M2M_TOKEN_HASHES`, `PAT_MAX_LIFETIME_DAYS`) is unset, and `NODE_ENV` is `test` unless the row sets it. A passing row expects
 `{"ok": true}` plus the values of `AUTH_MODE` and `PASSWORD_POLICY` after the call (the
 defaults are written back). A failing row expects `{"ok": false}` and a substring of the error
 message.
@@ -215,9 +223,9 @@ needs hex letters (AS-32, AS-33, AS-57, AS-62, AS-66, AS-67). Cognito block (AS-
 `COGNITO_REDIRECT_URI=https://hub.arrakis.test/api/v1/auth/cognito/callback`,
 `COGNITO_LOGOUT_URI=https://hub.arrakis.test/` and `ADMIN_CONTACT_EMAIL=admin@arrakis.test`.
 
-The M2M rows (AS-147 onward) use `AUTH_MODE=none` and hash values of throwaway test tokens.
+The M2M rows (AS-147 to AS-156) use `AUTH_MODE=none` and hash values of throwaway test tokens.
 
-Rows (156): [`docs/algorithm-examples/auth-startup-config.json`](../../algorithm-examples/auth-startup-config.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (161): [`docs/algorithm-examples/auth-startup-config.json`](../../algorithm-examples/auth-startup-config.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 
@@ -287,6 +295,8 @@ Rows (156): [`docs/algorithm-examples/auth-startup-config.json`](../../algorithm
   case-sensitively -> AS-119; malformed list ignored -> AS-140.
 - Checks reordered: URLs before the admin e-mail -> AS-141; admin e-mail before the required
   Cognito values -> AS-142; scopes before URLs -> AS-143; domain list before scopes -> AS-144.
+- `PAT_MAX_LIFETIME_DAYS` ignored when invalid, or `0` read as "no bound" -> AS-159, AS-160; blank
+  refused -> AS-158; not trimmed -> AS-157; checked before `M2M_TOKEN_HASHES` -> AS-161.
 
 ## Where the result is visible
 

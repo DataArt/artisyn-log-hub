@@ -8,6 +8,10 @@ keep them with an offline installation.
 
 ## Recent features
 
+- **Access tokens and a documented API** — read your Log Hub data from scripts with a personal access
+  token that can only read. The API reference is part of the server. A new skill of the hook lets
+  Claude Code answer questions about your data. Off until an admin turns it on. See
+  [Access tokens and the API](access-tokens.md) and [Manage access tokens](access-tokens-admin.md).
 - **M2M API** — a larger platform can manage users, teams, API keys, repositories and their settings
   with one token. It is off until you configure a token; admins get the **M2M** page with a switch
   and a log. See [Connect a larger platform](m2m-api.md).

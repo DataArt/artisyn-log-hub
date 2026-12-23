@@ -537,6 +537,7 @@ function isProjectMcpServerApproved(name, approvals) {
 module.exports = {
   resolveInstalledRoot,
   scriptInstallRoot,
+  nearestGitDir,
   resolveSessionCwd,
   logSessionMove,
   logSessionContext,

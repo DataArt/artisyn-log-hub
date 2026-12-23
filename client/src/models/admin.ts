@@ -55,6 +55,8 @@ export interface AdminUser {
   disabledBy?: { id: number; email: string } | null;
   /** FR-11: the account is bound to an identity-provider subject (Cognito). Absent from older servers. */
   idpBound?: boolean;
+  /** Whether the user may create and use personal access tokens. */
+  patAllowed: boolean;
 }
 
 /** `POST /api/v1/admin/users` (strict-managed only). */

@@ -27,8 +27,19 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { test, expect } from '../fixtures';
-import { makeFakeGitRepo, makeFakeHome, tempDirs, writeFakeClaude } from '../helpers/hook-process';
+import {
+  freeLoopbackPort,
+  makeFakeGitRepo,
+  makeFakeHome,
+  normalizePath,
+  pluginRoot,
+  runNodeScript,
+  startFakeLogHub,
+  tempDirs,
+  writeFakeClaude,
+} from '../helpers/hook-process';
 import { filesContaining, readJson, runInstaller, treeHashes, unpackInstaller, USER_SETTINGS, writeClaudeSettings } from '../helpers/installer';
+import { allowPats, createPat, OWN_PATS, setPatAllowed } from '../helpers/pat';
 
 function git(cwd: string, args: string[]): string {
   const res = spawnSync('git', args, {
@@ -44,7 +55,7 @@ function lines(file: string): string[] {
   return fs.readFileSync(file, 'utf8').split(/\r?\n/).filter((l) => l.trim() !== '');
 }
 
-test('@S-INST-02 the API key lives only in log-hub.local.json, a tracked secret file blocks, a new server warns @mode-a', async ({ stand }) => {
+test('@S-INST-02 the API key lives only in log-hub.local.json, a tracked secret file blocks, a new server warns @mode-a', async ({ stand, users }) => {
   test.setTimeout(300_000);
   const dirs = tempDirs();
   try {
@@ -215,6 +226,99 @@ test('@S-INST-02 the API key lives only in log-hub.local.json, a tracked secret 
       expect(res.code, res.output).toBe(0);
       expect(res.output).toContain('telemetryDir "\\\\\\\\evil.arrakis.test\\\\share\\\\telemetry" in .artisyn/config/log-hub.json is rejected');
       expect(res.output).toContain('the hook uses the default .artisyn/ai_work_dir/telemetry');
+    });
+
+    // --- 2026-12-22 pat-api-access-skill: the helper of the loghub-api skill (hook/skills/loghub-api) ---
+    await test.step('14. AC-7, AC-14: the installed skill helper names the server’s case and its links, prepares an ignored token file and never prints the token', async () => {
+      const p = freshRepo();
+      const installed = await p.run(['--server-url', stand.url, '--api-key', 'K-PAT']);
+      expect(installed.code, installed.output).toBe(0);
+      const script = path.join(pluginRoot(p.repo), 'scripts', 'pat-connect.js');
+      const outputs: string[] = [];
+      const helper = async (args: string[], cwd = p.repo) => {
+        const res = await runNodeScript(script, cwd, null, { home, argv: args });
+        outputs.push(res.stdout, res.stderr);
+        const answer: Record<string, unknown> = res.stdout === '' ? {} : JSON.parse(res.stdout);
+        return { code: res.code, stderr: res.stderr, answer };
+      };
+
+      const admin = await users.user('admin', { label: 'inst2-admin' });
+      const user = await users.user('user', { label: 'inst2-user' });
+      await allowPats(admin, user);
+      // The server's public answer about tokens is up to 10 s old.
+      await expect.poll(async () => (await helper(['status'])).answer, { timeout: 30_000, intervals: [1000] }).toEqual({
+        serverUrl: stand.url,
+        state: 'ok',
+        apiReferenceUrl: `${stand.url}/#/api-reference`,
+        openapiUrl: `${stand.url}/openapi/v1.json`,
+        tokenPageUrl: `${stand.url}/#/api-keys?tab=access-tokens`,
+      });
+
+      const tokenFile = path.join(p.repo, '.artisyn', 'config', 'log-hub-pat.local');
+      const scriptsDir = path.join(p.repo, '.artisyn', 'loghub-api');
+      const prepared = await helper(['prepare']);
+      expect(prepared.code, prepared.stderr).toBe(0);
+      expect(prepared.answer).toMatchObject({ created: true, ignored: true });
+      expect(normalizePath(String(prepared.answer.file))).toBe(normalizePath(tokenFile));
+      expect(normalizePath(String(prepared.answer.scriptsDir))).toBe(normalizePath(scriptsDir));
+      expect(fs.readFileSync(tokenFile, 'utf8')).toBe('');
+      expect(lines(path.join(scriptsDir, '.gitignore'))).toEqual(['*']);
+      fs.writeFileSync(path.join(scriptsDir, 'loghub.cjs'), '// a script of the agent\n');
+      const status = git(p.repo, ['status', '--porcelain', '--untracked-files=all']);
+      expect(status).not.toContain('log-hub-pat.local');
+      expect(status).not.toContain('.artisyn/loghub-api/');
+
+      expect((await helper(['check'])).answer).toEqual({ state: 'empty' });
+      const pat = await createPat(user, 'agent');
+      // As an editor saves it: a byte order mark and a line end around the value.
+      fs.writeFileSync(tokenFile, `\uFEFF${pat.token}\r\n`);
+      expect((await helper(['check'])).answer).toEqual({ state: 'ok' });
+      expect((await helper(['prepare'])).answer).toMatchObject({ created: false, ignored: true });
+      expect(fs.readFileSync(tokenFile, 'utf8'), 'an existing token is kept').toContain(pat.token);
+
+      await setPatAllowed(admin, user, false);
+      expect((await helper(['check'])).answer).toEqual({ state: 'pat_user_not_allowed' });
+      await setPatAllowed(admin, user, true);
+      expect((await user.api.delete(`${OWN_PATS}/${pat.id}`)).status()).toBe(204);
+      expect((await helper(['check'])).answer).toEqual({ state: 'pat_revoked' });
+      fs.writeFileSync(tokenFile, 'not a token');
+      expect((await helper(['check'])).answer).toEqual({ state: 'pat_invalid' });
+      fs.writeFileSync(tokenFile, pat.token);
+
+      const hub = await startFakeLogHub();
+      try {
+        const version = (body: object) => hub.respond(() => ({ status: 200, body: JSON.stringify(body) }));
+        const other = ['--server-url', hub.url];
+        version({ version: '1.0.0', capabilities: ['vscode-embed-1'] });
+        expect((await helper(['status', ...other])).answer).toMatchObject({ serverUrl: hub.url, state: 'server_too_old' });
+        version({ version: '1.0.0', capabilities: ['pat-1'], pat: { enabled: false } });
+        expect((await helper(['status', ...other])).answer).toMatchObject({ state: 'pat_off' });
+        // A server whose error text repeats the token: only the code gets through.
+        hub.respond(() => ({ status: 401, body: JSON.stringify({ error: 'pat_disabled', message: pat.token }) }));
+        expect((await helper(['check', ...other])).answer).toEqual({ state: 'pat_disabled' });
+        hub.respond(() => ({ status: 500, body: JSON.stringify({ error: pat.token, message: pat.token }) }));
+        expect((await helper(['check', ...other])).answer).toEqual({ state: 'unreachable' });
+      } finally {
+        await hub.close();
+      }
+      const closed = `http://127.0.0.1:${await freeLoopbackPort()}`;
+      expect((await helper(['status', '--server-url', closed])).answer).toMatchObject({ state: 'unreachable' });
+      expect((await helper(['status'], dirs.make('inst2-bare'))).answer).toMatchObject({ serverUrl: null, state: 'not_configured' });
+      expect((await helper(['login'])).code, 'an unknown command').toBe(2);
+
+      for (const secret of pat.token.split('-').slice(1)) expect(outputs.join('\n')).not.toContain(secret);
+    });
+
+    await test.step('15. AC-7: `prepare` refuses a token file that git tracks, and names the way out', async () => {
+      const p = freshRepo();
+      expect((await p.run(['--server-url', stand.url, '--api-key', 'K-PAT2'])).code).toBe(0);
+      const tokenFile = path.join(p.repo, '.artisyn', 'config', 'log-hub-pat.local');
+      fs.writeFileSync(tokenFile, '');
+      git(p.repo, ['add', '-f', '.artisyn/config/log-hub-pat.local']);
+      const res = await runNodeScript(path.join(pluginRoot(p.repo), 'scripts', 'pat-connect.js'), p.repo, null, { home, argv: ['prepare'] });
+      expect(res.code).toBe(1);
+      expect(JSON.parse(res.stdout)).toMatchObject({ created: false, ignored: false });
+      expect(res.stderr).toContain('git rm --cached');
     });
   } finally {
     dirs.cleanup();

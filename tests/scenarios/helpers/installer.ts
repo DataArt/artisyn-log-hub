@@ -188,9 +188,18 @@ export function denyRuleFor(file: string): string {
   return `Read(//${drive ? `${drive[1].toLowerCase()}/${drive[2]}` : slashed.replace(/^\/+/, '')})`;
 }
 
-/** The two deny rules of an installed root: the registry and the root's `log-hub.local.json`. */
+/**
+ * The deny rules of an installed root, in the order the hook writes them: the registry, the root's
+ * `log-hub.local.json`, the personal access token file in the home directory and in the root.
+ */
 export function denyRulesOf(installedRoot: string): string[] {
-  return [DENY_REGISTRY_RULE, denyRuleFor(path.join(installedRoot, '.artisyn', 'config', 'log-hub.local.json'))];
+  const config = path.join(installedRoot, '.artisyn', 'config');
+  return [
+    DENY_REGISTRY_RULE,
+    denyRuleFor(path.join(config, 'log-hub.local.json')),
+    'Read(~/.artisyn/log-hub-pat.local)',
+    denyRuleFor(path.join(config, 'log-hub-pat.local')),
+  ];
 }
 
 /** Every regular file under `root` except `.git/`, as `relative/posix/path → sha256`. */

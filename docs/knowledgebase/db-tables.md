@@ -5,7 +5,7 @@ description: "Core ER diagram and the cross-table rules the DDL cannot show: ses
 tags:
   - database
   - schema
-generated: { by: "claude-code", at: "2026-12-23T18:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-23T20:30:00+04:00" }
 ---
 
 # Database Structure — current state
@@ -13,7 +13,7 @@ generated: { by: "claude-code", at: "2026-12-23T18:00:00+04:00" }
 **Current columns, keys, indexes and per-table comments: [`db_state.sql`](db_state.sql)** (generated
 by `npm run db:state` after every migration from a freshly migrated database; every table and every
 non-obvious column carries a `COMMENT ON`, rendered there as a `-- ` line). The Drizzle mirror is
-`server/src/database/schema/index.ts` (82 tables); how it is wired and how to add a table:
+`server/src/database/schema/index.ts` (84 tables); how it is wired and how to add a table:
 [db-schema-code.md](db-schema-code.md).
 
 - **Indexes** are declared next to each table in `server/src/database/schema/index.ts`, except the
@@ -168,7 +168,7 @@ written before 0096 have no `repository_url` and are not cleared by a repository
 
 ### Other cascade rules
 
-- Deleting a **user** cascades their API keys, tokens, settings, repositories (and everything
+- Deleting a **user** cascades their API keys, tokens (personal access tokens with their usage), settings, repositories (and everything
   under them), logs, snapshots, favorites, queue rows and jobs. `teams.owner_id` is `RESTRICT`:
   `AccountDeletionService` deals with owned teams first. `invitations.inviter_id/invitee_id` have
   no cascade either; account deletion removes those rows explicitly.
@@ -502,7 +502,24 @@ a new setting needs no migration. The controller validates names against
 Installation-wide settings an admin changes at runtime, one JSON value per key, through
 `ServerSettingsService` (`get(key, fallback)` / `set(key, value, userId)`). Every read goes to the DB,
 because a cached value would live on in the other workers. A missing row means the reader's default.
-Known key: `m2m` (`{"enabled": boolean}`, default on). Not for secrets: those are in `server_secrets`.
+Known keys: `m2m` (`{"enabled": boolean}`, default on) and `pat`
+(`{"enabled": boolean, "maxLifetimeDays": number | null}`, default off and 365; read through
+`PatPolicyService`, which applies the environment limits). Not for secrets: those are in `server_secrets`.
+
+### personal_access_tokens, pat_usage_hourly
+
+Migration `0117_personal_access_tokens`, which also adds `users.pat_allowed` (default false).
+Behaviour: [public-api.md](public-api.md).
+
+- **The expiry in the row is not the real one.** A token ends at the earlier of `expires_at` and
+  `created_at` + the maximum lifetime in force. Use `effectivePatExpiry` / `isPatExpiredSql`
+  (`server/src/pat/pat-lifetime.ts`), never `expires_at` alone.
+- `expired_seen_at` is only for the retention job: when it first saw the token expired
+  ([data-retention.md](data-retention.md#personal-access-tokens)).
+- `(user_id, name)` is unique only among tokens that are not revoked, so a name can be used again.
+- `pat_usage_hourly` has one row per hour and token, and every worker adds to it (upsert).
+  `refused_count` is part of `request_count`. `user_id` repeats the owner for the per-user chart.
+  Deleting a token deletes its counts, so totals of past hours can shrink.
 
 ## Budgets
 

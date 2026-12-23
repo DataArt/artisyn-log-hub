@@ -5,12 +5,13 @@ import {
 } from '../../common/public-base-url';
 import { isProduction } from '../../common/runtime-env';
 import { M2M_TOKEN_HASHES_ENV, parseM2mTokenHashes } from '../../m2m/m2m-token';
+import { patEnvMaxLifetimeDays } from '../../pat/pat-env';
 import { parseAllowedEmailDomains } from './allowed-email-domains';
 
 /**
  * Fail-fast validation of AUTH_MODE / PASSWORD_POLICY and their per-mode required
- * env vars, and of M2M_TOKEN_HASHES. Invoked once at app startup (see app.module.ts),
- * reading directly from process.env — this runs before Nest's DI container (and
+ * env vars, and of M2M_TOKEN_HASHES and PAT_MAX_LIFETIME_DAYS. Invoked once at app startup
+ * (see app.module.ts), reading directly from process.env — this runs before Nest's DI container (and
  * ConfigService) exist.
  *
  * Throws a plain Error with a descriptive message on the first violation found.
@@ -358,4 +359,6 @@ export function validateAuthStartupConfig(): void {
   validatePasswordPolicy();
   // Throws on a malformed value; M2mTokenService keeps the parsed one.
   parseM2mTokenHashes(process.env[M2M_TOKEN_HASHES_ENV]);
+  // Throws on an invalid value; PatPolicyService reads the valid one.
+  patEnvMaxLifetimeDays();
 }

@@ -1,11 +1,11 @@
 ---
 type: "Installation Guide"
 title: "Hook Installation Guide"
-description: "Install, upgrade, or uninstall the hook as a Claude Code plugin via npx, the JSON config reference, the per-user OTEL port and state (~/.artisyn/otel, ~/.artisyn/upload, node-check.json, ARTISYN_NODE_VERSION_OVERRIDE), the user-scope OTEL keys in ~/.claude/settings.json with validation and backup, the .claude/settings.local.json mirror and resource attributes, the Read deny rules for the API key files, the install-time stop of an older shared receiver, the foreign-collector proxy/keep/replace flow, managed settings, migration from the pre-plugin install, and verification steps."
+description: "Install, upgrade, or uninstall the hook as a Claude Code plugin via npx, the JSON config reference, the per-user OTEL port and state (~/.artisyn/otel, ~/.artisyn/upload, node-check.json, ARTISYN_NODE_VERSION_OVERRIDE), the user-scope OTEL keys in ~/.claude/settings.json with validation and backup, the .claude/settings.local.json mirror and resource attributes, the Read deny rules for the API key and token files, the loghub-api skill with its token file, the install-time stop of an older shared receiver, the foreign-collector proxy/keep/replace flow, managed settings, migration from the pre-plugin install, and verification steps."
 tags:
   - hooks
   - otel
-generated: { by: "claude-code", at: "2026-12-10T18:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-23T20:30:00+04:00" }
 ---
 
 # Hook Installation Guide
@@ -231,9 +231,10 @@ loopback port outside the Artisyn range) stays, together with the exporter/proto
 `Note: .claude/<file> env.<KEY> is "<value>", which is not an Artisyn loopback receiver — leaving it untouched.`
 line names it. A file is rewritten (after its `.bak`) only when at least one key was removed and is never deleted;
 an `env` block left empty by the removal is dropped entirely. `settings.local.json` is cleaned whether or not
-`settings.json` exists. In the same pass (hook `4.1.0`+) the two installer-owned `Read` deny rules are removed
+`settings.json` exists. In the same pass (hook `4.1.0`+) the installer-owned `Read` deny rules are removed
 from the installed root's `.claude/settings.local.json` (`stripInstallerDenyRules` / `isInstallerDenyRule`:
-`Read(~/.artisyn/otel/registry.json)` and any `Read(//<anything>/.artisyn/config/log-hub.local.json)`); every
+`Read(~/.artisyn/otel/registry.json)`, any `Read(//<anything>/.artisyn/config/log-hub.local.json)` and, for hook
+`5.3.0`+, the same two for `log-hub-pat.local`); every
 other rule keeps its place, and an emptied `deny` / `permissions` is dropped like an emptied `env`. Copies a
 session wrote into a subdirectory's or a linked worktree's `.claude/settings.local.json` are left (they only deny a
 path).
@@ -254,6 +255,10 @@ Removing the **last** entry (`removeUserOtelState`):
   `otel/` **non-recursively** — a folder holding anything Log Hub did not create is kept and named.
 
 `~/.claude/settings.json.artisyn-bak` is kept: it is the user's safety copy, and the message names it.
+
+**Personal access token** (hook `5.3.0`+). The repository's token file goes with `.artisyn/config/`.
+`~/.artisyn/log-hub-pat.local` is kept, because other repositories may use it; a line names it and suggests revoking the
+token. The scripts folder `.artisyn/loghub-api/` is kept too: it holds the user's scripts and no token.
 
 If a leftover file can't be deleted (locked by an editor or a running hook), the
 settings-key removal still succeeds and is reported; a warning names the leftover path and the next
@@ -675,16 +680,18 @@ mirror also gets `OTEL_RESOURCE_ATTRIBUTES` = the user-scope value (if any) + th
 attributes are carried over. The `repoKey` tag lets the shared receiver route records to this repo before the
 session registers; it is a hash, so no local path reaches a foreign collector.
 
-#### `Read` deny rules for the key files (hook `4.1.0`+)
+#### `Read` deny rules for the key and token files (hook `4.1.0`+)
 
 So that Claude Code's own `Read` tool cannot open the Log Hub API key, the hook's self-bootstrap (every
-`SessionStart`, and the installer through its `--installer` bootstrap run) merges two rules into
+`SessionStart`, and the installer through its `--installer` bootstrap run) merges these rules into
 `permissions.deny` of `.claude/settings.local.json`:
 
 - `Read(~/.artisyn/otel/registry.json)` — `~/` is the home directory (on Windows `%USERPROFILE%`);
 - `Read(//<posix keyPath>)` — the absolute path of the installed root's `.artisyn/config/log-hub.local.json`, with
   forward slashes and a Windows drive `D:\x` written `d/x` (e.g. `Read(//d/src/repo/.artisyn/config/log-hub.local.json)`,
-  `Read(//home/u/repo/.artisyn/config/log-hub.local.json)`). Claude Code reads `//` as an absolute path.
+  `Read(//home/u/repo/.artisyn/config/log-hub.local.json)`). Claude Code reads `//` as an absolute path;
+- hook `5.3.0`+: `Read(~/.artisyn/log-hub-pat.local)` and `Read(//<…>/.artisyn/config/log-hub-pat.local)`, the two places
+  of the personal access token of the `loghub-api` skill. They are written whether or not the files exist.
 
 **Where.** The installed root's `.claude/settings.local.json` and — at `SessionStart`, when different — the launch
 directory's (`CLAUDE_PROJECT_DIR`, else the session's `cwd`), but only when that directory lies inside the
@@ -706,7 +713,8 @@ deny also covers the `Bash` file commands Claude Code recognises (such as `cat`)
 script or interpreter that opens the file itself (`node -e …`, a test that loads the config) is not stopped. They
 lower the chance of the key landing in a transcript; they are not a sandbox.
 
-**Uninstall** removes the two shapes from the installed root's file only (see "Uninstall"); copies in
+**Uninstall** removes these shapes from the installed root's file only (see "Uninstall"; an installer older than hook `5.3.0` leaves the two
+token rules, which is harmless); copies in
 subdirectory / worktree launch directories are left, since they only deny a path.
 
 #### User-scope OTEL keys: `~/.claude/settings.json` (hook `2.30.0`+)
@@ -787,6 +795,32 @@ and exporter, and names the stream changes Log Hub adds (`OTEL_LOG_TOOL_DETAILS=
 is unknown) and writes one `warn` per class: `project-only` (keys only in project scope on `≥ 2.1.282`),
 `endpoint-drift`, `port-mismatch`; `lifecycle-hook.js` also logs `claude-version=<v|unknown> source=<transcript|cache|cli|none>` at SessionStart.
 It never writes a file. Rules: algorithm [otel-status-reason](algorithms/otel-status-reason.md).
+
+### The `loghub-api` skill and its token file (hook `5.3.0`+)
+
+The plugin ships a Claude Code skill (`hook/skills/loghub-api/SKILL.md` → `skills/` in the plugin) with which an agent
+reads the user's data over the [public API](public-api.md). It adds no config key and no hook event. User text:
+`hook/INSTALL_HOOK.md` § "Direct access to Log Hub".
+
+| | In a repository | Outside one |
+|---|---|---|
+| Token file: plain text, only the token | `<installed root>/.artisyn/config/log-hub-pat.local` | `~/.artisyn/log-hub-pat.local` |
+| Scripts folder with its own `.gitignore` (`*`) | `<installed root>/.artisyn/loghub-api/` | `~/.artisyn/loghub-api/` |
+
+The helper `scripts/pat-connect.js` does the fixed steps. Each command prints one JSON object:
+
+- `status` → `ok`, `server_too_old` (no `pat-1` capability), `pat_off`, `unreachable` or `not_configured`, plus the links to
+  the token page, the API reference and the OpenAPI document;
+- `prepare` → creates the empty token file and the scripts folder. It makes sure that git ignores the token file **before**
+  it creates it, and refuses (exit 1) when git tracks it;
+- `check` → tries the token: `ok`, `empty`, `unreachable` or the server's 401 code.
+
+The server address is `--server-url`, else `serverUrl` of the hook config. Outside a repository there is no config, so the
+skill asks the user for it.
+
+**Rules to keep.** The token never appears in any output, error or command line, because the transcript is uploaded.
+Redirects are not followed, so the token never reaches another address. The deny rules above do not apply outside a
+repository, so there only the skill's text and the helper protect the file.
 
 ### Post-Turn Analysis Settings
 

@@ -59,6 +59,8 @@ import { PartCacheModule } from './logs/part-cache/part-cache.module';
 import { PostTurnAnalysisModule } from './logs/post-turn-analysis/post-turn-analysis.module';
 import { M2M_ROUTES, M2mAuthMiddleware } from './m2m/m2m-auth.middleware';
 import { M2mModule } from './m2m/m2m.module';
+import { PatMiddleware } from './pat/pat.middleware';
+import { PatModule } from './pat/pat.module';
 import { RequestMetricsMiddleware } from './system-info/request-metrics.middleware';
 import { SecretAuditModule } from './secrets/secret-audit.module';
 import { SecretScanModule } from './secrets/secret-scan.module';
@@ -154,6 +156,7 @@ function requireSessionSecret(): string {
     LogHubReleaseModule,
     LogRetentionModule,
     M2mModule,
+    PatModule,
   ],
 })
 export class AppModule implements NestModule, BeforeApplicationShutdown {
@@ -278,6 +281,13 @@ export class AppModule implements NestModule, BeforeApplicationShutdown {
     // passport, so it runs before every guard; same routes as the session middleware.
     consumer
       .apply(IdentifyHintMiddleware)
+      .exclude(...LOG_INGEST_ROUTES, ...HOOK_API_ROUTES, M2M_ROUTES)
+      .forRoutes('*');
+
+    // Personal access token (Authorization: Bearer lhp_…): after the session, because the token wins
+    // over a cookie sent with it; same routes as the session middleware.
+    consumer
+      .apply(PatMiddleware)
       .exclude(...LOG_INGEST_ROUTES, ...HOOK_API_ROUTES, M2M_ROUTES)
       .forRoutes('*');
 

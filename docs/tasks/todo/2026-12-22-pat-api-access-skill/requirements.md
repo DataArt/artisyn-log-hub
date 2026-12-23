@@ -208,10 +208,10 @@ Context:
       `SESSION_RETENTION_DAYS` and keeps a more recent one.
 - [ ] AC-20 (FR-13): with the limit set low, requests above it get 429 with `Retry-After` and appear
       in the refused count.
-- [ ] AC-21 (FR-14): with a PAT in the file, the agent answers a question about the number of sessions
+- [x] AC-21 (FR-14): with a PAT in the file, the agent answers a question about the number of sessions
       and one about tokens for a given month, neither of them named in the skill, with the numbers the
       UI shows for the same scope, using Node.js scripts without installed packages.
-- [ ] AC-22 (FR-14): asked about a period older than the data retention, the agent says the data is
+- [x] AC-22 (FR-14): asked about a period older than the data retention, the agent says the data is
       incomplete instead of giving a number as if it were complete.
 
 ## Common sense considerations

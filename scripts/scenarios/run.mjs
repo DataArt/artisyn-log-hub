@@ -113,6 +113,11 @@ export function parseSteps(list) {
 /** Title tag of the tests that run in the 1-worker serial invocation (playwright.scenarios.config.ts). */
 export const SERIAL_TAG = '@serial';
 export const SERIAL_SUFFIX = '-serial';
+/**
+ * Mode A only: its @serial tests are two projects, `mode-a-serial` and `mode-a-serial-hook` (the
+ * @S-HOOK- ones, more than half of the time). Each runs one test at a time.
+ */
+export const SERIAL_HOOK_SUFFIX = '-serial-hook';
 /** Measured 2026-12-08 on a 32-CPU host: 6 workers on a one-process stand, 3.3 min, all green. */
 export const DEFAULT_WORKERS = 6;
 /** Worker count when LOG_HUB_TEST_TIMEOUT_SCALE > 1 (a Claude sandbox: slower, shared machine). */
@@ -162,15 +167,22 @@ export function splitInvocations(label, projects, grep, workers) {
  * Playwright passes for one mode. Each pass gets its own fresh stand and runs its `invocations`
  * on it, in order. `grep` is the user's --grep (or null); the backoff pass must match both it and
  * the tag, hence the lookaheads. With `corpus`, the mode-A pass also runs the corpus projects
- * (DD C7). Mode A is split into a parallel and a serial invocation; modes B–E run one invocation
- * with 1 worker.
+ * (DD C7). Mode A is split into a parallel and two serial invocations: the @serial hook tests run on
+ * a stand of their own, except on a small machine (SCALED_WORKERS or fewer), where they share the
+ * stand and the one worker of the other @serial tests. Mode C has one serial invocation; modes B, D
+ * and E run one invocation with 1 worker.
  */
 export function modePasses(mode, grep = null, { corpus = false, workers = DEFAULT_WORKERS } = {}) {
   const project = `mode-${mode}`;
   const base = grep ? ['--grep', grep] : [];
   const single = (label, args, extra = {}) => ({ label, invocations: [{ label, projects: [project], args, workers: 1, ...extra }] });
   if (mode === 'a') {
-    return [{ label: mode, standPerInvocation: true, invocations: splitInvocations(mode, corpus ? [project, CORPUS_PROJECT] : [project], grep, workers) }];
+    const [parallel, serial] = splitInvocations(mode, corpus ? [project, CORPUS_PROJECT] : [project], grep, workers);
+    const hookProject = `${project}${SERIAL_HOOK_SUFFIX}`;
+    const invocations = workers <= SCALED_WORKERS
+      ? [parallel, { ...serial, projects: [...serial.projects, hookProject] }]
+      : [parallel, serial, { ...serial, label: `${mode}${SERIAL_HOOK_SUFFIX}`, projects: [hookProject] }];
+    return [{ label: mode, standPerInvocation: true, invocations }];
   }
   // Mode C has the same parallel + @serial split (audit 2026-12-08: S-AUTH-09 joined the serial set).
   if (mode === 'c') return [{ label: mode, standPerInvocation: true, invocations: splitInvocations(mode, [project], grep, workers) }];
@@ -661,7 +673,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (passes.some(({ mode }) => mode === 'a')) {
     process.stderr.write(`[scenarios] mode A / corpus parallel invocation: ${workers} worker(s) ` +
       `(SCENARIOS_WORKERS=${process.env.SCENARIOS_WORKERS || 'unset'}, LOG_HUB_TEST_TIMEOUT_SCALE=${process.env.LOG_HUB_TEST_TIMEOUT_SCALE || 'unset'}); ` +
-      `${SERIAL_TAG} tests then run with 1 worker on the same stand\n`);
+      `${SERIAL_TAG} tests run one at a time on stands of their own\n`);
   }
   // The contract step needs only Postgres: no Mailpit, no browser, no stand.
   await preflightOrExit({

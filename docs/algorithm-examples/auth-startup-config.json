@@ -944,5 +944,40 @@
     "input": {"env":{"AUTH_MODE":"none","PASSWORD_POLICY":"short","M2M_TOKEN_HASHES":"x"}},
     "expected": {"ok":false,"error":"PASSWORD_POLICY environment variable must be one of any, mid, long, got: short"},
     "note": "Order: PASSWORD_POLICY (step 3) is checked before M2M_TOKEN_HASHES (step 4)."
+  },
+  {
+    "id": "AS-157",
+    "only": "server",
+    "input": {"env":{"AUTH_MODE":"none","PAT_MAX_LIFETIME_DAYS":" 90 "}},
+    "expected": {"ok":true,"AUTH_MODE":"none","PASSWORD_POLICY":"long"},
+    "note": "PAT rule: a positive integer; spaces around it are ignored."
+  },
+  {
+    "id": "AS-158",
+    "only": "server",
+    "input": {"env":{"AUTH_MODE":"none","PAT_MAX_LIFETIME_DAYS":"  "}},
+    "expected": {"ok":true,"AUTH_MODE":"none","PASSWORD_POLICY":"long"},
+    "note": "PAT rule: a blank value means no bound, like an unset one."
+  },
+  {
+    "id": "AS-159",
+    "only": "server",
+    "input": {"env":{"AUTH_MODE":"none","PAT_MAX_LIFETIME_DAYS":"0"}},
+    "expected": {"ok":false,"error":"PAT_MAX_LIFETIME_DAYS environment variable must be a positive integer (days), got: 0"},
+    "note": "PAT rule: 0 is not positive; it does not mean \"no bound\"."
+  },
+  {
+    "id": "AS-160",
+    "only": "server",
+    "input": {"env":{"AUTH_MODE":"none","PAT_MAX_LIFETIME_DAYS":"30d"}},
+    "expected": {"ok":false,"error":"PAT_MAX_LIFETIME_DAYS environment variable must be a positive integer (days), got: 30d"},
+    "note": "PAT rule: only plain digits count."
+  },
+  {
+    "id": "AS-161",
+    "only": "server",
+    "input": {"env":{"AUTH_MODE":"none","M2M_TOKEN_HASHES":"x","PAT_MAX_LIFETIME_DAYS":"-1"}},
+    "expected": {"ok":false,"error":"M2M_TOKEN_HASHES environment variable is malformed: entry 1 is not a hash value printed by the M2M token generator"},
+    "note": "Order: M2M_TOKEN_HASHES (step 4) is checked before PAT_MAX_LIFETIME_DAYS (step 5)."
   }
 ]

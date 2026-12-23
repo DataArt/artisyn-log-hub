@@ -115,6 +115,48 @@ export const WORLD_V1 = {
       key: 'mmbr02-world02',
     },
   },
+  /**
+   * Personal access tokens (F29). They are on for the server, without a maximum lifetime, and
+   * allowed for the admin, the owner and the member. `token` is the value a client sends.
+   */
+  pats: {
+    ownerPat: {
+      id: 1,
+      userId: 2,
+      name: 'owner report',
+      slug: 'ownp01',
+      token: 'lhp_ownp01-ownp01parta000000000000000-ownp01partb000000000000000',
+    },
+    ownerRevokedPat: {
+      id: 2,
+      userId: 2,
+      name: 'owner old report',
+      slug: 'ownp02',
+      token: 'lhp_ownp02-ownp02parta000000000000000-ownp02partb000000000000000',
+    },
+    memberExpiredPat: {
+      id: 3,
+      userId: 3,
+      name: 'member report',
+      slug: 'mmbp01',
+      token: 'lhp_mmbp01-mmbp01parta000000000000000-mmbp01partb000000000000000',
+    },
+    adminPat: {
+      id: 4,
+      userId: 1,
+      name: 'admin report',
+      slug: 'admp01',
+      token: 'lhp_admp01-admp01parta000000000000000-admp01partb000000000000000',
+    },
+    /** The author is not allowed to use tokens. */
+    authorPat: {
+      id: 5,
+      userId: 5,
+      name: 'author report',
+      slug: 'athp01',
+      token: 'lhp_athp01-athp01parta000000000000000-athp01partb000000000000000',
+    },
+  },
   teams: {
     T1: { id: 1, name: 'T1 Fremen', ownerId: 2, accessMode: 'transparent' },
     T2: { id: 2, name: 'T2 Atreides', ownerId: 2, accessMode: 'restricted' },
@@ -317,6 +359,7 @@ export const WORLD_V1_REFS: Readonly<Record<string, string | number>> = (() => {
   const groups = [
     WORLD_V1.users,
     WORLD_V1.apiKeys,
+    WORLD_V1.pats,
     WORLD_V1.teams,
     WORLD_V1.repos,
     WORLD_V1.sessions,
@@ -1059,6 +1102,117 @@ function insert(
   };
 }
 
+/** Personal access tokens (F29): the setting, who may use them, the tokens and their usage. */
+function accessTokenStatements(): WorldStatement[] {
+  const P = WORLD_V1.pats;
+  // [token, part A argon2id, part B SHA3-256, part B salt, expires, last used, revoked]
+  const tokens = [
+    [
+      P.ownerPat,
+      '$argon2id$v=19$m=19,t=2,p=1$FuZr1CW2wG0e6mZbFJkUDQ$kOtLknnK+riryuHA1umCHBb62Nzvp4dptRR99vdnC0U',
+      '5bc5d17f248b62fd5231d055faec48c8544d1316d5b34c40e0c571c9fec124cb',
+      'f5ba86bb45a7610df11e499eef9ae975',
+      null,
+      '2026-01-10T11:30:00.000Z',
+      null,
+    ],
+    [
+      P.ownerRevokedPat,
+      '$argon2id$v=19$m=19,t=2,p=1$3NrdtMZg+oehCFsJ72JvSg$L+F6TJ8Bc/TTtxHvQWMDLxDBZuzS/fl/uO4bS1IEqEc',
+      '6ac275f435f2e3fff21332e39d62dbb1c50f68526c4110a6fdf91d6656b701af',
+      '14fb39178261474a73c7e28420a0d3df',
+      '2099-01-01T00:00:00.000Z',
+      null,
+      '2026-01-05T09:00:00.000Z',
+    ],
+    [
+      P.memberExpiredPat,
+      '$argon2id$v=19$m=19,t=2,p=1$Wt7QABZ2lnEfH3paei5/Jw$pf/4u6I5ylAQVqeZlobY1BnER7xXtMoRQw3ujoP0yrs',
+      'e8e1e7b2b7d2373aea09742263067aa4df1b1366b863fe37d983eaa47fad1f84',
+      '70d0a25ece8e7956f09c5785b7aca472',
+      '2026-02-01T00:00:00.000Z',
+      '2026-01-10T10:15:00.000Z',
+      null,
+    ],
+    [
+      P.adminPat,
+      '$argon2id$v=19$m=19,t=2,p=1$gag1jo55k60/oT63l1x2Kg$2w+jZmlRr6dGrQzs6+IGn9eoMvWVoJDOZtJAepK0SsI',
+      'c02806eef75abc069b742e7304e0dbe9c58fc6a36a52328cefb2f3f8c4511621',
+      'd993afb43525ed0e01fa02d10cc7b7a3',
+      null,
+      null,
+      null,
+    ],
+    [
+      P.authorPat,
+      '$argon2id$v=19$m=19,t=2,p=1$u6sbwOWYkhsptXV9r6A1xA$lbyj9DaqzHYwb24Kf3305fM5GflVENFtjbaK+vY5vpI',
+      '91d9ddd4e6fe15d30ec6bfb2466b7d949d308b157c497006afcd3b81b410ebe3',
+      '4ebc70bfd2dd5bfde4daaed784d0dffb',
+      null,
+      null,
+      null,
+    ],
+  ] as const;
+  return [
+    insert(
+      'server_settings',
+      ['key', 'value', 'updated_at', 'updated_by_user_id'],
+      [
+        [
+          'pat',
+          json({ enabled: true, maxLifetimeDays: null }),
+          '2026-01-02T12:00:00.000Z',
+          U.admin.id,
+        ],
+      ],
+    ),
+    {
+      sql: 'UPDATE users SET pat_allowed = true WHERE id IN ($1, $2, $3)',
+      params: [U.admin.id, U.owner.id, U.member.id],
+    },
+    insert(
+      'personal_access_tokens',
+      [
+        'id',
+        'user_id',
+        'name',
+        'slug',
+        'part_a_hash',
+        'part_b_hash',
+        'part_b_salt',
+        'created_at',
+        'expires_at',
+        'last_used_at',
+        'revoked_at',
+      ],
+      tokens.map(
+        ([t, partAHash, partBHash, partBSalt, expires, used, revoked]) => [
+          t.id,
+          t.userId,
+          t.name,
+          t.slug,
+          partAHash,
+          partBHash,
+          partBSalt,
+          '2026-01-03T08:00:00.000Z',
+          expires,
+          used,
+          revoked,
+        ],
+      ),
+    ),
+    insert(
+      'pat_usage_hourly',
+      ['hour', 'token_id', 'user_id', 'request_count', 'refused_count'],
+      [
+        ['2026-01-10T10:00:00.000Z', P.ownerPat.id, U.owner.id, 5, 1],
+        ['2026-01-10T10:00:00.000Z', P.memberExpiredPat.id, U.member.id, 3, 3],
+        ['2026-01-10T11:00:00.000Z', P.ownerPat.id, U.owner.id, 7, 0],
+      ],
+    ),
+  ];
+}
+
 function buildStatements(): WorldStatement[] {
   const out: WorldStatement[] = [];
 
@@ -1301,6 +1455,8 @@ function buildStatements(): WorldStatement[] {
       ],
     ),
   );
+
+  out.push(...accessTokenStatements());
 
   const T = WORLD_V1.teams;
   out.push(
@@ -5021,7 +5177,7 @@ function otelStatements(): WorldStatement[] {
   return out;
 }
 
-/** The world's INSERT statements, in dependency order. */
+/** The statements that write the world, in dependency order. */
 export const WORLD_V1_STATEMENTS: readonly WorldStatement[] = buildStatements();
 
 /** Tables kept by `resetWorldV1` (see `VOLATILE_TABLES` in oracle.ts for why). */

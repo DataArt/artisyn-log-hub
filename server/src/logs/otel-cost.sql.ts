@@ -150,20 +150,54 @@ export const TRANSCRIPT_QUERY_SOURCE_PREFIX = 'agent:';
  * otel-shared-receiver; added later still, so it is optional for a consumer too).
  */
 export interface CostBreakdown {
-  mainCost: number | null;
-  subagentCost: number;
-  utilityCost: number;
-  calculatedCost: number | null;
-  telemetryCost: number | null;
-  mismatch: boolean;
-  utilityPricingMissing: boolean;
-  subagentPricingMissing: boolean;
-  unpricedModels: string[];
-  costExcludesUtilityCalls: boolean;
   /**
-   * Whether some sub-agent's cost in `subagentCost` was taken from OTEL because it exceeds
-   * the transcript cost ({@link selectSubagentCost}; 2026-11-03 otel-cost-attribution FR-6).
-   * Added later, so a consumer must treat it as optional.
+   * Cost of the session itself in US dollars, without sub-agents. Null when one of its models has
+   * no price or no answer of the model is stored.
+   */
+  mainCost: number | null;
+  /**
+   * Cost of all sub-agents in US dollars. Sub-agents without a price add nothing, see
+   * `subagentPricingMissing`.
+   */
+  subagentCost: number;
+  /**
+   * Cost in US dollars of the calls that are not in any transcript, such as generating the title of
+   * the session. Known only from OpenTelemetry data; 0 without it. Calls without a price add
+   * nothing, see `utilityPricingMissing`.
+   */
+  utilityCost: number;
+  /** The three parts above added up. Null when any of them has no price. */
+  calculatedCost: number | null;
+  /**
+   * Cost of the session in US dollars that Claude Code itself reported through OpenTelemetry. Null
+   * when it reported none.
+   */
+  telemetryCost: number | null;
+  /**
+   * Whether `calculatedCost` and `telemetryCost` differ by at least $0.50 and at least 1 % of
+   * `telemetryCost`. False when one of them is null.
+   */
+  mismatch: boolean;
+  /** Whether a model of the calls outside the transcripts has no price in Log Hub. */
+  utilityPricingMissing: boolean;
+  /** Whether a model of a sub-agent has no price in Log Hub. */
+  subagentPricingMissing: boolean;
+  /**
+   * Ids of the models without a price in Log Hub, in alphabetical order. Empty when all have one.
+   */
+  unpricedModels: string[];
+  /**
+   * Whether the cost leaves out calls outside the transcripts, because the session sent no
+   * OpenTelemetry data that would show them.
+   */
+  costExcludesUtilityCalls: boolean;
+  // Whether some sub-agent's cost in `subagentCost` was taken from OTEL because it exceeds
+  // the transcript cost ({@link selectSubagentCost}; 2026-11-03 otel-cost-attribution FR-6).
+  // Added later, so a consumer must treat it as optional.
+  /**
+   * Whether the cost of some sub-agent was taken from OpenTelemetry, because it was higher than the
+   * one in the transcript. Happens with Claude Code before 2.1.307, whose sub-agent transcripts can
+   * miss calls. Absent means false.
    */
   subagentCostFromOtel?: boolean;
 }

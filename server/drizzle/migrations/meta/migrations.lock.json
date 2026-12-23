@@ -1180,6 +1180,16 @@
         "8ac13586d67779b86f6a84fe674dcd125ebe7a36d22cee6d7e6f70f6bc81aa29",
         "c29157a4452c484810faf9ff050c4316eedd11c797b03a1bea7027737eaf5377"
       ]
+    },
+    {
+      "idx": 117,
+      "tag": "0117_personal_access_tokens",
+      "when": 1797854400000,
+      "sha256": "645c4398d74c9e41407103b12c8ede5da6c804dc3c05a34d93211bf917d345a7",
+      "acceptedHashes": [
+        "645c4398d74c9e41407103b12c8ede5da6c804dc3c05a34d93211bf917d345a7",
+        "b6e106801a1508c8c8ef11c973f2e1aafd1a3cfae17d41c1c4c9c7fc8419026b"
+      ]
     }
   ]
 }

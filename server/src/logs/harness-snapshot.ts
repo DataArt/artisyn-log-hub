@@ -57,100 +57,172 @@ export type HarnessGitStatus =
   | 'outside-repo';
 export type HarnessSnapshotSkillKind = 'skill' | 'workflow' | 'command';
 
-/** DD-1: present only on a `plugin`-source skill. */
+// DD-1: present only on a `plugin`-source skill.
+/** The Claude Code plugin that a skill comes from. */
 export interface HarnessSnapshotPlugin {
+  /** Id of the plugin, as `<name>@<marketplace>`. */
   id: string;
+  /** Name of the plugin. */
   name: string;
+  /** Name of the marketplace it was installed from. */
   marketplace: string;
+  /** Installed version. */
   version: string;
+  /** Git commit of the installed version. Absent when it is unknown. */
   gitCommitSha?: string;
 }
 
+/** One skill, workflow or slash command that the session could use. */
 export interface HarnessSnapshotSkillEntry {
-  /** Plugin entries are `<pluginName>:<name>` (DD-1). */
+  /** Name of the skill. For one from a plugin: `<plugin>:<name>`. */
   name: string;
+  /** What it is: a skill, a workflow script or a slash command. */
   kind: HarnessSnapshotSkillKind;
+  /**
+   * Where it comes from: the repository (`project`), the home folder of the user (`user`), a
+   * plugin, or the organization of the user (`org-synced`).
+   */
   source: HarnessSnapshotSkillSource;
+  /** Description from the file, which tells the model when to use it. */
   description: string;
+  /** Hint about the arguments, from the file. Absent when there is none. */
   argumentHint?: string;
-  /** File text after frontmatter; a workflow's `body` is the whole `.js` text. */
+  /**
+   * Text of the file without its header; for a workflow, the whole script. Empty in the sessions of
+   * other users when it is their own or comes from a plugin or their organization, or when git
+   * reported the file as not part of the repository.
+   */
   body: string;
-  /** DD-3 path, shaped per the entry's `source`. */
+  /**
+   * Path of the file: from the root of the repository for `project`, starting with `~/.claude/` for
+   * `user`, and with `<plugin>@<version>/` for a plugin.
+   */
   path: string;
+  /** Size of the file in bytes. */
   bytes: number;
+  /** SHA-256 of the file. */
   contentHash: string;
+  /** The plugin it comes from. Absent for other sources. */
   plugin?: HarnessSnapshotPlugin;
   /**
-   * Hook 2.28.0+: the file's git status relative to the session's repository root (DD-17).
-   * Absent on older hooks.
+   * Status of the file in git: `tracked`, `untracked`, `ignored` or `outside-repo`. Absent when the
+   * hook could not tell or is an old version.
    */
   gitStatus?: HarnessGitStatus;
 }
 
+/** One agent defined in the repository. */
 export interface HarnessSnapshotAgentEntry {
+  /** Name of the agent. */
   name: string;
+  /** Description from the file, which tells the model when to use it. */
   description: string;
+  /**
+   * Text of the file without its header. Empty in the sessions of other users when it is their own
+   * or comes from a plugin or their organization, or when git reported the file as not part of the
+   * repository.
+   */
   body: string;
+  /** Path of the file from the root of the repository. */
   path: string;
+  /** Size of the file in bytes. */
   bytes: number;
+  /** SHA-256 of the file. */
   contentHash: string;
+  /** Always `project`: only agents of the repository are reported. */
   source: 'project';
   /**
-   * Hook 2.28.0+: the file's git status relative to the session's repository root (DD-17).
-   * Absent on older hooks.
+   * Status of the file in git: `tracked`, `untracked`, `ignored` or `outside-repo`. Absent when the
+   * hook could not tell or is an old version.
    */
   gitStatus?: HarnessGitStatus;
 }
 
+/** One tool of an MCP server. */
 export interface HarnessSnapshotMcpToolEntry {
+  /** Name of the tool. */
   name: string;
+  /** Estimated size of its definition in tokens, which it takes from the context of the model. */
   schemaSizeTokens: number;
 }
 
+/** One MCP server that the session could use. */
 export interface HarnessSnapshotMcpServerEntry {
+  /** Name of the server. */
   name: string;
+  /**
+   * Command that starts the server. Empty for a server reached by URL, and in the sessions of other
+   * users for a server from their own settings.
+   */
   command: string;
+  /**
+   * Arguments of the command. Some versions of the hook send them as one text instead of a list.
+   */
   args: string[];
+  /**
+   * URL of the server, without credentials. Absent for a server started by a command, and in the
+   * sessions of other users for a server from their own settings.
+   */
   url?: string;
+  /**
+   * Where the server is set up: `project` in the `.mcp.json` of the repository, `user` in the
+   * settings of the user.
+   */
   configSource: 'project' | 'user';
-  /** `undefined` — the probe never ran for this snapshot (a ref-only resend). */
+  /** Whether the hook could connect to the server. Absent when it did not try. */
   connected?: boolean;
+  /** Tools of the server. Absent when the hook could not read them. */
   tools?: HarnessSnapshotMcpToolEntry[];
 }
 
+/** One instruction file that Claude Code loads into the context. */
 export interface HarnessSnapshotContextFile {
+  /** Path of the file, such as `CLAUDE.md` or a file in `.claude/rules`. */
   path: string;
+  /** Size of the file in bytes. */
   bytes: number;
+  /** SHA-256 of the file. */
   contentHash: string;
-  /** Rule file contents only (DD-13's `claudeMd`); other files carry no `content`. */
+  /**
+   * Text of the file. Reported only for the files in `.claude/rules`, absent for others. In the
+   * sessions of other users also absent when git does not track the file.
+   */
   content?: string;
   /**
-   * Hook 2.28.0+: the file's git status relative to the session's repository root (DD-17).
-   * Absent on older hooks.
+   * Status of the file in git: `tracked`, `untracked`, `ignored` or `outside-repo`. Absent when the
+   * hook could not tell or is an old version.
    */
   gitStatus?: HarnessGitStatus;
 }
 
+/** The instruction files that Claude Code loads into the context. */
 export interface HarnessSnapshotSystemContext {
+  /** Size of all files in bytes. */
   totalBytes: number;
+  /** The files. */
   files: HarnessSnapshotContextFile[];
 }
 
-/**
- * DD-1's `harness-snapshot` event body, minus its `type` discriminant — what
- * {@link extractHarnessSnapshot} returns and what `harness_snapshots.body` stores verbatim.
- * Mirrors the hook's JSDoc `@typedef HarnessSnapshot` (`harness-snapshot.js`, DD-18) and the
- * client's `HarnessSnapshot` (`client/src/viewer/api.ts`). Kept in sync by convention — the
- * three packages are isolated (see `client.md`), so nothing imports across them.
- */
+// DD-1's `harness-snapshot` event body, minus its `type` discriminant — what
+// {@link extractHarnessSnapshot} returns and what `harness_snapshots.body` stores verbatim.
+// Mirrors the hook's JSDoc `@typedef HarnessSnapshot` (`harness-snapshot.js`, DD-18) and the
+// client's `HarnessSnapshot` (`client/src/viewer/api.ts`). Kept in sync by convention — the
+// three packages are isolated (see `client.md`), so nothing imports across them.
+/** The skills, agents, MCP servers and instruction files that a session had. */
 export interface HarnessSnapshotBody {
+  /** Hash of the content, 64 hexadecimal digits. Sessions with the same setup have the same id. */
   snapshotId: string;
+  /** Version of this format, currently 1. */
   schemaVersion: number;
-  /** Capability flag — explicitly NOT part of the DD-2 id. */
+  /** Whether the hook can report the tools of the MCP servers one by one. */
   perToolDetailSupported: boolean;
+  /** The skills, workflows and slash commands. */
   skills: HarnessSnapshotSkillEntry[];
+  /** The agents defined in the repository. */
   agents: HarnessSnapshotAgentEntry[];
+  /** The MCP servers. */
   mcpServers: HarnessSnapshotMcpServerEntry[];
+  /** The instruction files. Null when they were not reported. */
   systemContext: HarnessSnapshotSystemContext | null;
 }
 

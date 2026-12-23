@@ -140,6 +140,19 @@ Rollback: an older server ignores all of it, and the data stays for the next upg
 - **Algorithm:** rows in `secure-config-gate.json` for the new limit, and in the rows file of `hook-user-state-bootstrap.md` for the two new deny rules.
 - **Not automated:** how an agent follows the skill (AC-7, AC-21, AC-22). The helper is covered by scenarios; a manual `claude -p` run with questions the skill does not mention checks the rest.
 
+### Manual agent run, 2026-12-23
+
+`claude -p` (model alias `sonnet`) on a mode-A scenario stand with synthetic sessions in two repositories and a retention of 30 days. The plugin came from the stand's installer archive, loaded with `--plugin-dir` and without its `hooks/` folder, so only the skill was under test. The driver was a temporary spec, deleted after the run.
+
+| Prompt | Result |
+|---|---|
+| "connect to Log Hub" (AC-7) | Gave the token page and API reference links of the stand, created the ignored token file and asked not to paste the token into the chat. After the file was filled and the session resumed, `check` answered `ok`. |
+| Sessions in December 2026, all repositories (AC-21) | 7. The UI (Executive Summary, same period) shows 4 and 3. |
+| Tokens in December 2026 in one repository (AC-21) | Input 5,400, output 1,100, cache read 12,000. The UI (Analytics, tokens) shows 5.4K, 1.1K and 12.0K. |
+| Sessions in November 2026, only its last week still inside the retention (AC-22) | "2, but the server has probably deleted most November sessions", with the 30-day limit and the date before which data is gone. |
+
+The answers came from Node.js scripts without installed packages. The token's secret parts were in none of the session streams. The UI numbers were read in a second pass on a new stand with the same seeded sessions. Not tried: a period that lies wholly before the retention.
+
 ## Visual/UX notes
 
 - Follow the six wireframes; reuse the API Keys page's form, table and reveal banner, and the admin table, switch and confirmation dialog. The usage chart uses Recharts through `ChartResponsiveContainer`.

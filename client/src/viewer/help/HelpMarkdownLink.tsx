@@ -20,8 +20,9 @@ function decodeAnchor(anchor: string): string {
 
 /**
  * `<a>` renderer for help articles (DD-14): links between help pages switch the
- * article inside the modal, `#anchor` links scroll the content pane, external
- * links open in a new tab and carry a trailing ↗.
+ * article inside the modal, `#anchor` links scroll the content pane, `#/route`
+ * links open that page of the app in a new tab, external links open in a new tab
+ * and carry a trailing ↗.
  */
 export function HelpMarkdownLink({
   href,
@@ -39,6 +40,14 @@ export function HelpMarkdownLink({
       <a {...rest} href={href} target="_blank" rel="noopener noreferrer">
         {children}
         {' ↗'}
+      </a>
+    );
+  }
+
+  if (parsed.kind === 'app-route') {
+    return (
+      <a {...rest} href={href} target="_blank" rel="noopener">
+        {children}
       </a>
     );
   }

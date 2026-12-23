@@ -178,6 +178,34 @@ import {
   SessionEffortService,
   type SessionEffortResponse,
 } from './session-effort.service';
+import { REQUIRED_PERIOD } from '../pat/api-parameters';
+import { PatReadable } from '../pat/pat-readable.decorator';
+import {
+  REPOSITORIES_EXAMPLE,
+  REPOSITORY_LOOKUP_EXAMPLE,
+  HOOK_REPOSITORIES_EXAMPLE,
+  HOOK_STATE_EXAMPLE,
+  REPOSITORY_EXAMPLE,
+  REPOSITORY_SETTINGS_EXAMPLE,
+  SESSION_ATTRIBUTION_VALUES_EXAMPLE,
+  SESSION_TAG_VALUES_EXAMPLE,
+  REPOSITORY_CONTEXTS_EXAMPLE,
+  REPOSITORY_SUMMARY_EXAMPLE,
+  SESSIONS_EXAMPLE,
+  SESSION_IDS_EXAMPLE,
+  SESSION_BRANCHES_EXAMPLE,
+  SESSION_CONTEXTS_EXAMPLE,
+  CHANGE_SURFACE_EXAMPLE,
+  CHANGE_SURFACE_FILES_EXAMPLE,
+  SESSION_OKF_USAGE_EXAMPLE,
+  SESSION_EFFORT_EXAMPLE,
+  SESSION_LOG_PARTS_EXAMPLE,
+  SESSION_LOG_PART_EXAMPLE,
+  EXPORT_SCOPE_EXAMPLE,
+  TIMELINE_EXAMPLE,
+  CHANGE_SURFACE_TIMELINE_EXAMPLE,
+  WORK_TIME_EXAMPLE,
+} from './repositories.api-examples';
 
 /**
  * `costBreakdown` of a listed session that has no cost row (no assistant lines yet): nothing
@@ -289,7 +317,9 @@ function jsonbUsageCostColumnsSql(guarded: (value: SQL) => SQL): SQL {
 }
 
 type AttributeValueBucket = {
+  /** Value of the attribute. For an attribute that holds a list: one element of it. */
   value: string | boolean | number;
+  /** Number of sessions with this value. */
   sessionCount: number;
 };
 
@@ -358,72 +388,147 @@ function buildAttributeValueBuckets(
 }
 
 interface TimelineSession {
+  /** Id that Claude Code gave the session. */
   sessionId: string;
+  /** When the session started, ISO 8601. */
   startTime: string;
+  /** Time of the last recorded activity, ISO 8601. */
   endTime: string;
+  /** Text of the first prompt. Sessions without one are left out, so it is never null here. */
   firstPrompt: string | null;
+  /** Git branch of the session. Null when it is unknown. */
   gitBranch: string | null;
+  /** Email address of the user who recorded the session. */
   userEmail: string | null;
-  group: string | null;
-  workTimeMs: number;
-  totalCost: number | null;
   /**
-   * **tree-scoped** — the session plus every sub-agent session below it at
-   * any depth. `session_stats` rows are per-node, so a delegating session used to report 0
-   * here while its sub-agents did all the work. The root's own figures are still available
-   * additively as `*Own` below; never add those to these (double count — see
-   * `session-tree-metrics.sql.ts`).
+   * Group of the row: a branch (`no branch` for none), an email address, an effort level, or the
+   * value of the attribute or tag. `Not determined` and `Unattributed` stand for a missing
+   * attribute value, `__untagged__` for a missing tag. Null without `groupBy`, and for an effort
+   * level that was not reported.
+   */
+  group: string | null;
+  /** Time in milliseconds from each prompt to the end of its answer, added up. */
+  workTimeMs: number;
+  /**
+   * Cost in US dollars, sub-agents and calls outside the transcript included; with
+   * `groupBy=effort`, the part of this effort level. Null when a model has no price or no answer of
+   * the model is stored.
+   */
+  totalCost: number | null;
+  // **tree-scoped** — the session plus every sub-agent session below it at
+  // any depth. `session_stats` rows are per-node, so a delegating session used to report 0
+  // here while its sub-agents did all the work. The root's own figures are still available
+  // additively as `*Own` below; never add those to these (double count — see
+  // `session-tree-metrics.sql.ts`).
+  /**
+   * Number of edits of files (calls of the file tools, not distinct files), sub-agents included.
    */
   filesEditedWritten: number;
+  /** Lines written by these edits, sub-agents included. */
   linesChanged: number;
+  /** The part of `filesEditedWritten` made by the session itself, without sub-agents. */
   filesEditedWrittenOwn: number;
+  /** The part of `linesChanged` written by the session itself, without sub-agents. */
   linesChangedOwn: number;
+  /** Number of images in the results of tools, without sub-agents. */
   imageCount: number;
+  /** Size of these images in bytes. */
   imageTotalBytes: number;
+  /** Number of calls of MCP tools, without sub-agents. */
   mcpCallsTotal: number;
+  /** The same calls by name of the MCP server. */
   mcpCallsByServer: Record<string, number>;
-  fileStatsByCategory: Record<string, { files: number; bytes: number }>;
+  /**
+   * What the session itself read with the Read tool, without sub-agents, by file category: the
+   * categories of the team with `teamId`, else your own. A category without reads is absent.
+   */
+  fileStatsByCategory: Record<
+    string,
+    {
+      /** Number of reads; a file read twice counts twice. */
+      files: number;
+      /** Length of the text these reads returned, in characters. */
+      bytes: number;
+    }
+  >;
+  /** Number of lines in the transcript of the session, without sub-agents. */
   logLineCount: number;
   // Cache tokens for the cache-read-ratio metric. Root values are the
   // session's own tokens; the `descendant*` pair sums all recursive descendants
   // (depth > 0), never a single-level parent match.
+  /** Tokens read from the prompt cache, without sub-agents. */
   cacheReadTokens: number;
+  /** Tokens written to the prompt cache, without sub-agents. */
   cacheWriteTokens: number;
+  /** Tokens that all sub-agents read from the prompt cache. */
   descendantCacheReadTokens: number;
+  /** Tokens that all sub-agents wrote to the prompt cache. */
   descendantCacheWriteTokens: number;
   // The remaining inputs to the canonical cost formula (`cost.sql.ts`), so a client
   // recomputing a timeline session's cost lands on the server's figure. `*Fast` are
   // subsets of the session's `input`/`output` totals, not additional tokens, and
   // `webSearchRequests` is priced per request rather than per million tokens.
+  /** Number of web searches, which are priced per request, without sub-agents. */
   webSearchRequests: number;
+  /** Input tokens of calls in fast mode, which has its own price, without sub-agents. */
   inputTokensFast: number;
+  /** Output tokens of calls in fast mode, without sub-agents. */
   outputTokensFast: number;
+  // 'unknown-model' when some model of the session tree (root, sub-agent or utility call)
+  // has no `model_pricing` row, which is why `totalCost` is null; null otherwise
+  // (including "no stats extracted yet").
   /**
-   * 'unknown-model' when some model of the session tree (root, sub-agent or utility call)
-   * has no `model_pricing` row, which is why `totalCost` is null; null otherwise
-   * (including "no stats extracted yet").
+   * `unknown-model` when some model of the session, sub-agents included, has no price in Log Hub,
+   * so `totalCost` is null. Null otherwise.
    */
   costUnavailableReason: 'unknown-model' | null;
-  /** The model ids with no price in Log Hub (sorted; empty when everything is priced). */
-  unpricedModels: string[];
-  isFavorite: boolean;
   /**
-   * `groupBy=effort` only (2026-12-11 effort-level-per-call): the row's level (= `group`;
-   * null = not reported), and the per-call figures of that level — `calls`, `inputTokens` and
-   * `outputTokens` over the whole tree (lead, sub-agents, utility calls). Each session is one
-   * row per level, so session counts are not additive across rows
-   * (`sessionCountNonAdditive: true`). Absent under every other grouping.
+   * Ids of the models without a price in Log Hub, in alphabetical order. Empty when all have one.
+   */
+  unpricedModels: string[];
+  /** Whether you marked the session as a favorite. */
+  isFavorite: boolean;
+  // `groupBy=effort` only (2026-12-11 effort-level-per-call): the row's level (= `group`;
+  // null = not reported), and the per-call figures of that level — `calls`, `inputTokens` and
+  // `outputTokens` over the whole tree (lead, sub-agents, utility calls). Each session is one
+  // row per level, so session counts are not additive across rows
+  // (`sessionCountNonAdditive: true`). Absent under every other grouping.
+  /**
+   * Only with `groupBy=effort`: the effort level of the row, the same as `group`. Null when it was
+   * not reported.
    */
   groupLabel?: string | null;
+  /**
+   * Only with `groupBy=effort`: a reminder that a session has one row for each level it ran at, so
+   * counting rows does not count sessions. The figures that cannot be split by level, such as
+   * `workTimeMs`, the files and the images, are on one row of the session and 0 on its others.
+   */
   sessionCountNonAdditive?: true;
+  /**
+   * Only with `groupBy=effort`: number of calls of the model at this level, sub-agents and calls
+   * outside the transcript included.
+   */
   calls?: number;
+  /** Only with `groupBy=effort`: input tokens of these calls, without the prompt cache. */
   inputTokens?: number;
+  /** Only with `groupBy=effort`: output tokens of these calls. */
   outputTokens?: number;
 }
 
 interface WorkTimeBucket {
+  /** Start of the day in UTC, ISO 8601. */
   day: string;
+  /**
+   * Group of the row: a branch (`no branch` for none), an email address, or the value of the
+   * attribute or tag. `Not determined` and `Unattributed` stand for a missing attribute value,
+   * `__untagged__` for a missing tag. Null without `groupBy`.
+   */
   group: string | null;
+  /**
+   * Minutes of work on that day. A session counts from its start for as long as its work time,
+   * which leaves out the pauses between an answer and the next prompt; overlapping sessions of a
+   * group are counted once.
+   */
   workTimeMinutes: number;
 }
 
@@ -468,7 +573,17 @@ export class RepositoriesController {
     private readonly sessionEffortService: SessionEffortService,
   ) {}
 
+  /**
+   * Returns the repositories you own in Log Hub and those that hold sessions you recorded, ordered
+   * by `repoUrl`. Repositories of your teammates are not listed here: read `GET
+   * /api/v1/teams/{teamId}/repositories` for those.
+   */
   @Get()
+  @PatReadable({
+    summary: 'Your repositories',
+    tag: 'Repositories',
+    example: REPOSITORIES_EXAMPLE,
+  })
   async listMyRepositories(@Req() req: Request) {
     const user = req.user as AuthUser;
 
@@ -480,7 +595,16 @@ export class RepositoriesController {
     // repo) still shows up, instead of being dropped by an inner join.
     const rows = await this.db
       .selectDistinct({
+        /**
+         * Id of the repository, for `repoId` of the other routes. Another user who works in the
+         * same repository has another id for it. When another user owns the entry and it only holds
+         * sessions of yours, the other routes answer 404 for this id without `teamId`.
+         */
         id: schema.repositories.id,
+        /**
+         * Git remote URL in a normalized form. For a repository without a remote: a local identity
+         * built from its folder path and the email address of the user.
+         */
         repoUrl: schema.repositories.repoUrl,
       })
       .from(schema.repositories)
@@ -500,19 +624,35 @@ export class RepositoriesController {
     return rows;
   }
 
+  // Maps a folder's raw repo value — a git remote URL or an absolute repo-root path, the same
+  // value the hook sends — to the caller's repository id (the Log Hub VS Code extension). The
+  // ingest identity rule: a local path is scoped by the caller's email (`toLocalRepoIdentity`),
+  // anything else goes through `normalizeRepoUrl`. Visibility is the list route's (owned, or
+  // linked to the caller's logs); the caller's own row wins when both exist. `{repoId: null}`
+  // when nothing visible matches. Declared before `:repoId`.
   /**
-   * Maps a folder's raw repo value — a git remote URL or an absolute repo-root path, the same
-   * value the hook sends — to the caller's repository id (the Log Hub VS Code extension). The
-   * ingest identity rule: a local path is scoped by the caller's email (`toLocalRepoIdentity`),
-   * anything else goes through `normalizeRepoUrl`. Visibility is the list route's (owned, or
-   * linked to the caller's logs); the caller's own row wins when both exist. `{repoId: null}`
-   * when nothing visible matches. Declared before `:repoId`.
+   * Finds the id of a repository by the value that the Log Hub hook reports for its folder: the git
+   * remote URL, or the absolute path when there is no remote. Searches the same repositories as
+   * `GET /api/v1/repositories`; one you own wins over one that only holds your sessions. An empty
+   * or missing `repo` is a 400.
    */
   @Get('lookup')
+  @PatReadable({
+    summary: 'The repository id of a git remote URL or a local path',
+    tag: 'Repositories',
+    query: { repo: { required: true } },
+    example: REPOSITORY_LOOKUP_EXAMPLE,
+  })
   async lookupRepository(
     @Req() req: Request,
     @Query('repo') repo?: string,
-  ): Promise<{ repoId: number | null }> {
+  ): Promise<{
+    /**
+     * Id of the repository, as `id` in `GET /api/v1/repositories`. Null when none of your
+     * repositories matches.
+     */
+    repoId: number | null;
+  }> {
     const raw = typeof repo === 'string' ? repo.trim() : '';
     if (raw === '') {
       throw new BadRequestException('repo is required');
@@ -560,7 +700,16 @@ export class RepositoriesController {
   // Must be declared before @Get(':repoId') — Nest/Express match routes in declaration
   // order, so a literal 'hooks' segment here would otherwise be swallowed by :repoId's
   // ParseIntPipe (400 on the non-numeric string "hooks").
+  /**
+   * Returns the state of the Log Hub hook in your repositories, ordered by `repoUrl`. Lists only
+   * the repositories that hold sessions you recorded and whose hook has reported its version.
+   */
   @Get('hooks')
+  @PatReadable({
+    summary: 'Hook state of each of your repositories',
+    tag: 'Repositories',
+    example: HOOK_REPOSITORIES_EXAMPLE,
+  })
   async listHookRepositories(
     @Req() req: Request,
   ): Promise<HookRepositorySummary[]> {
@@ -568,7 +717,18 @@ export class RepositoriesController {
     return this.hookStateService.listHookRepositories(user.id);
   }
 
+  /**
+   * Returns what the Log Hub hook of one repository last reported about itself: its version, the
+   * end of its log and the problems it found. With `teamId`, every member of the team can read it,
+   * whatever their role. A 404 when you have no access to the repository or when its hook has never
+   * reported its state.
+   */
   @Get(':repoId/hook-state')
+  @PatReadable({
+    summary: 'Hook state of one repository',
+    tag: 'Repositories',
+    example: HOOK_STATE_EXAMPLE,
+  })
   async getRepositoryHookState(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -590,7 +750,16 @@ export class RepositoriesController {
     return hookState;
   }
 
+  /**
+   * Returns one repository with the settings in force for it. A repository or team you have no
+   * access to is a 404.
+   */
   @Get(':repoId')
+  @PatReadable({
+    summary: 'One repository',
+    tag: 'Repositories',
+    example: REPOSITORY_EXAMPLE,
+  })
   async getRepository(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -614,8 +783,18 @@ export class RepositoriesController {
         teamId,
       );
     return {
+      /** Id of the repository, as given in `repoId`. */
       id: repo.id,
+      /**
+       * Git remote URL in a normalized form. For a repository without a remote: a local identity
+       * built from its folder path and the email address of the user.
+       */
       repoUrl: repo.repoUrl,
+      /**
+       * The settings in force. With `teamId`: those of the team, else the defaults. Without it:
+       * your own, else those of your team that has the repository and settings for it (of several,
+       * the one with the lowest id), else the defaults.
+       */
       repoConfig: effectiveConfig.config,
     };
   }
@@ -637,7 +816,16 @@ export class RepositoriesController {
 
   // With `teamId` (team view) access is team membership and the response is resolved for
   // that team; without it, personal ownership of `repoId`.
+  /**
+   * Returns the settings in force for a repository, and the stored team and personal settings they
+   * come from. A repository or team you have no access to is a 404.
+   */
   @Get(':repoId/settings')
+  @PatReadable({
+    summary: 'Settings of a repository',
+    tag: 'Repositories',
+    example: REPOSITORY_SETTINGS_EXAMPLE,
+  })
   async getRepoSettings(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -688,7 +876,26 @@ export class RepositoriesController {
     );
   }
 
+  /**
+   * Returns the sessions of a repository, the last active first, with their cost, tags and
+   * attributes. Leaves out deleted sessions, sessions without a prompt and sessions whose
+   * transcript has not been uploaded. A sub-agent is not a session of its own here: its cost is
+   * part of the session that started it. The list is not paged. In a team with restricted access a
+   * plain member gets only their own sessions; the owner, the managers and the trainers also get
+   * those of the members who acknowledged the disclosure. A repository or team you have no access
+   * to is a 404.
+   */
   @Get(':repoId/sessions')
+  @PatReadable({
+    summary: 'Sessions of a repository',
+    tag: 'Sessions',
+    query: {
+      otelReason: {
+        schema: { type: 'string', enum: OTEL_REASON_FILTER_KEYS },
+      },
+    },
+    example: SESSIONS_EXAMPLE,
+  })
   async getRepositorySessions(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -1000,16 +1207,28 @@ export class RepositoriesController {
     const attributionMap = new Map<
       number,
       {
+        /**
+         * Value by attribute key. A null value means that the evaluation could not determine it. An
+         * attribute that is no longer defined is left out.
+         */
         values: Record<string, string | string[] | boolean | number | null>;
+        /** Number of the last prompt of the session that the evaluation covered. */
         promptWatermark: number;
+        /** When the values were stored, ISO 8601. */
         updatedAt: string;
       }
     >();
     const lastRunMap = new Map<
       number,
       {
+        /**
+         * How the evaluation ended: `applied` (the values were stored), `ignored_stale` (a newer
+         * evaluation had already been stored) or `failed`.
+         */
         outcome: string;
+        /** When the evaluation ended, ISO 8601. */
         finishedAt: string;
+        /** Why the evaluation failed. Null when it did not. */
         failureReason: string | null;
       }
     >();
@@ -1086,47 +1305,102 @@ export class RepositoriesController {
       const rowUserId = ownerMap.get(r.sessionRowId) ?? null;
       const effortMix = cost?.effortMix ?? [];
       return {
+        /** Id that Claude Code gave the session. */
         sessionId: r.sessionId,
         // A `manager` sees every visible member's session row
         // and its statistics, but never another member's prompt text. Masking happens
         // here, in the projection — never in the `WHERE`, where `first_prompt IS NOT
         // NULL` is the root-session discriminator and would delete the whole row.
         // `null` on the wire therefore always means "hidden".
+        /**
+         * Text of the first prompt. Sessions without one are not listed, so it is never null here.
+         */
         firstPrompt: r.firstPrompt,
+        /**
+         * When the session started, ISO 8601. If that is unknown: when the session was last updated
+         * in Log Hub.
+         */
         startTime: (r.startTime ?? r.updatedAt).toISOString(),
+        /**
+         * Time of the last recorded activity, ISO 8601. If that is unknown: when the session was
+         * last updated in Log Hub.
+         */
         endTime: (r.endTime ?? r.updatedAt).toISOString(),
+        /** Git branch of the session. Absent when it is unknown. */
         gitBranch: r.gitBranch ?? undefined,
+        /** Email address of the user who recorded the session. */
         userEmail: r.userEmail ?? undefined,
+        /**
+         * Cost of the session in US dollars, computed from its tokens and the model prices in Log
+         * Hub, sub-agents and calls outside the transcript included. Null when a model has no price
+         * (see `costUnavailableReason`) or when there is no answer of the model yet.
+         */
         totalCost: cost?.totalCost ?? null,
         // Always present for a listed session — a session with no cost row (no
         // assistant lines yet) gets the empty breakdown.
+        /** The parts of the cost and how it compares with the cost that Claude Code reported. */
         costBreakdown: cost?.costBreakdown ?? EMPTY_COST_BREAKDOWN,
+        /** The same number as `totalCost`, kept for older clients. */
         computedCost: cost?.computedCost ?? null,
         // computedCost here is the utility-inclusive calculatedCost.
+        /**
+         * Whether the cost that Claude Code reported through OpenTelemetry differs from the
+         * computed cost by 33 % of it or more. False when one of them is missing or the computed
+         * cost is 0.
+         */
         hasCostDiscrepancy: otelComputedDiscrepancy(
           cost?.otelCost ?? null,
           cost?.costBreakdown.calculatedCost ?? null,
         ),
         // Lets the UI say "this model has no pricing row" instead of silently
         // rendering an em dash that is indistinguishable from a genuinely free session.
+        /**
+         * `unknown-model` when some model of the session, sub-agents included, has no price in Log
+         * Hub, so `totalCost` is null. Null otherwise.
+         */
         costUnavailableReason: cost?.costUnavailableReason ?? null,
+        /** Whether you marked the session as a favorite. */
         isFavorite: favoriteIds.has(r.sessionRowId),
+        /** Id of the user who recorded the session. Null when it is unknown. */
         userId: rowUserId,
+        /**
+         * Whether the Log Hub hook started the session itself, for example to analyze another one.
+         */
         isHookService: r.isHookService ?? false,
+        /** Whether the session started a workflow, a script that runs several agents. */
         hasWorkflow: hasWorkflowSet.has(r.sessionRowId),
+        /**
+         * Whether the latest successful cost review that the owner of the session ran has advice
+         * about its skills, agents, tools or instructions.
+         */
         hasAdvisorAdvice: hasAdvisorAdviceSet.has(r.sessionRowId),
+        /** Version of Claude Code. Null when it is unknown. */
         claudeVersion: claudeVersionMap.get(r.sessionRowId) ?? null,
         // Null when the session has no attribution row / no run has ever been
         // recorded — never an empty-object placeholder (Visual/UX notes: "a session with no
         // attribution row shows no chips").
+        /**
+         * The values Log Hub assigned to the attributes of the session. Null when none are stored:
+         * the session has never been evaluated, or no evaluation succeeded (see `lastRun`).
+         */
         attribution,
+        /** The latest evaluation of the attributes. Null when there was none. */
         lastRun,
         // 2026-11-24 otel-session-tags: deduped across sources, `[]` when untagged.
+        /** Tags of the session, ordered by key, then value. Empty when it has none. */
         tags: tagsMap.get(r.sessionRowId) ?? [],
         // 2026-12-11 effort-level-per-call: the tree's (model, level) mix over transcript
         // calls (`[]` when nothing is stored) and the level with the most output tokens
         // (`dominantEffort` of @loghub/pricing; null = not reported or nothing recorded).
+        /**
+         * Calls and output tokens of the session by model and effort level, sub-agents included.
+         * Only calls in the transcripts are counted. Empty when nothing is recorded.
+         */
         effortMix,
+        /**
+         * The effort level with the most output tokens, sub-agents included. Null when it was not
+         * reported or nothing is recorded.
+         */
         dominantEffort:
           effortMix.length > 0
             ? dominantEffort(
@@ -1143,7 +1417,18 @@ export class RepositoriesController {
   // Lightweight sibling of getRepositorySessions() for badge-poll callers: same
   // access/filter scoping, but skips firstPrompt and the cost/favorite/hasWorkflow
   // enrichment queries so a 15s poll doesn't repeatedly pay for a full session list.
+  /**
+   * Returns the ids of the sessions of a repository, in no particular order: the same sessions as
+   * `GET /api/v1/repositories/{repoId}/sessions` with the same `teamId` and `branch`, narrowed by
+   * the two other filters. Use it to count sessions or to find new ones without reading their
+   * details.
+   */
   @Get(':repoId/sessions/ids')
+  @PatReadable({
+    summary: 'Session ids of a repository',
+    tag: 'Sessions',
+    example: SESSION_IDS_EXAMPLE,
+  })
   async getRepositorySessionIds(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -1216,7 +1501,22 @@ export class RepositoriesController {
     return rows.map((r) => r.sessionId);
   }
 
+  /**
+   * Returns the git branches of the sessions of a repository with the totals of each, the branch
+   * with the latest activity first. Counts the sessions you may see that are not deleted, have a
+   * prompt and have a transcript. A repository or team you have no access to is a 404.
+   *
+   * @param startDateParam Start of the period, ISO 8601, inclusive; needs `endDate` too. A session
+   *   belongs to the period in which it started. Without both: all sessions.
+   * @param endDateParam End of the period, ISO 8601, inclusive; needs `startDate` too. A date without
+   *   a time means midnight UTC. Without both: all sessions.
+   */
   @Get(':repoId/sessions/branches')
+  @PatReadable({
+    summary: 'Sessions of a repository summed up by git branch',
+    tag: 'Sessions',
+    example: SESSION_BRANCHES_EXAMPLE,
+  })
   async getRepositorySessionBranches(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -1394,25 +1694,59 @@ export class RepositoriesController {
         ).linesChanged;
       });
       return {
+        /** Name of the branch. Null for the sessions without one. */
         branch: row.branch,
+        /** Number of sessions on the branch, sub-agents not counted. */
         sessionCount: Number(row.session_count),
+        /**
+         * Time of the latest activity on the branch, as a date and time with the offset from UTC,
+         * in the text format of PostgreSQL rather than ISO 8601.
+         */
         latestEndTime: row.latest_end_time,
+        /**
+         * Sum of the work time of the sessions in milliseconds. Work time runs from a prompt to the
+         * end of the answer. Sessions that ran at the same time are both counted.
+         */
         totalWorkTimeMs: Number(row.total_work_time_ms),
+        /**
+         * Lines written by edits of files, sub-agents included. It already contains
+         * `totalLinesChangedOwn`.
+         */
         totalLinesChanged,
+        /** Lines written by edits of files in the sessions themselves, without sub-agents. */
         totalLinesChangedOwn: Number(row.total_lines_changed_own),
+        /**
+         * Cost in US dollars, sub-agents included. A session without a known cost adds nothing.
+         * Null when no session of the branch has a known cost.
+         */
         totalCost,
       };
     });
   }
 
+  // Feeds `AttributeFilterPopover.tsx`'s value lists, modeled
+  // directly on `getRepositorySessionBranches()` above: same `teamId`/`startDate`/`endDate`
+  // scope, same repo/date/owner filter fragments. Does not touch `getRepositorySessions()`'s
+  // own result set — this reads `session_attribution.values` directly so the popover can
+  // populate without first fetching the (possibly filtered) session list.
   /**
-   * Feeds `AttributeFilterPopover.tsx`'s value lists, modeled
-   * directly on `getRepositorySessionBranches()` above: same `teamId`/`startDate`/`endDate`
-   * scope, same repo/date/owner filter fragments. Does not touch `getRepositorySessions()`'s
-   * own result set — this reads `session_attribution.values` directly so the popover can
-   * populate without first fetching the (possibly filtered) session list.
+   * Returns the values that the session attributes of a repository have, with the number of
+   * sessions for each: what you can use in the `attr` filter. The result is an object keyed by
+   * attribute key. Every attribute has at most 50 values, the most frequent first. Values that were
+   * not determined, and those of attributes that are no longer defined, are left out; an attribute
+   * without a value has no key. Counts only the sessions you may see.
+   *
+   * @param startDateParam Start of the period, ISO 8601, inclusive; needs `endDate` too. A session
+   *   belongs to the period in which it started. Without both: all sessions.
+   * @param endDateParam End of the period, ISO 8601, inclusive; needs `startDate` too. A date without
+   *   a time means midnight UTC. Without both: all sessions.
    */
   @Get(':repoId/session-attribution/values')
+  @PatReadable({
+    summary: 'Attribute values found on the sessions of a repository',
+    tag: 'Repositories',
+    example: SESSION_ATTRIBUTION_VALUES_EXAMPLE,
+  })
   async getSessionAttributionValues(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -1515,14 +1849,26 @@ export class RepositoriesController {
     );
   }
 
+  // FR-8 tag discovery (2026-11-24 otel-session-tags): every tag key on the root sessions in
+  // scope — repository (team view: every linked repo row), optional period, branch (`''` = no
+  // branch) and user — that the caller may open, each value with its session count, plus the
+  // keys noisy on at least one session in scope. Same access as `session-attribution/values`:
+  // repo access, team visible-users row filter, not analytics-gated.
   /**
-   * FR-8 tag discovery (2026-11-24 otel-session-tags): every tag key on the root sessions in
-   * scope — repository (team view: every linked repo row), optional period, branch (`''` = no
-   * branch) and user — that the caller may open, each value with its session count, plus the
-   * keys noisy on at least one session in scope. Same access as `session-attribution/values`:
-   * repo access, team visible-users row filter, not analytics-gated.
+   * Returns the tags of the sessions of a repository with the number of sessions for each value:
+   * what you can use in the `tag` filter. Counts only the sessions you may see.
+   *
+   * @param startDateParam Start of the period, ISO 8601, inclusive; needs `endDate` too. A session
+   *   belongs to the period in which it started. Without both: all sessions.
+   * @param endDateParam End of the period, ISO 8601, inclusive; needs `startDate` too. A date without
+   *   a time means midnight UTC. Without both: all sessions.
    */
   @Get(':repoId/session-tags/values')
+  @PatReadable({
+    summary: 'Tag values found on the sessions of a repository',
+    tag: 'Repositories',
+    example: SESSION_TAG_VALUES_EXAMPLE,
+  })
   async getSessionTagValues(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -1544,13 +1890,26 @@ export class RepositoriesController {
     return loadSessionTagValues(this.db, scope);
   }
 
+  // Legacy tag pairs of a repository (kept with its `{ key, value }[]` shape for clients left
+  // open over the upgrade): read from `session_tags` of the root sessions the caller may open
+  // (team visible-users filter, AC-10a), optionally narrowed like the discovery route; all-time
+  // without a period.
   /**
-   * Legacy tag pairs of a repository (kept with its `{ key, value }[]` shape for clients left
-   * open over the upgrade): read from `session_tags` of the root sessions the caller may open
-   * (team visible-users filter, AC-10a), optionally narrowed like the discovery route; all-time
-   * without a period.
+   * Returns the distinct tags of the sessions of a repository, ordered by key, then value. An older
+   * form of `GET /api/v1/repositories/{repoId}/session-tags/values`, which also gives the number of
+   * sessions. Covers only the sessions you may see.
+   *
+   * @param startDateParam Start of the period, ISO 8601, inclusive; needs `endDate` too. A session
+   *   belongs to the period in which it started. Without both: all sessions.
+   * @param endDateParam End of the period, ISO 8601, inclusive; needs `startDate` too. A date without
+   *   a time means midnight UTC. Without both: all sessions.
    */
   @Get(':repoId/contexts')
+  @PatReadable({
+    summary: 'Tags used in a repository, as key and value pairs',
+    tag: 'Repositories',
+    example: REPOSITORY_CONTEXTS_EXAMPLE,
+  })
   async getRepositoryContexts(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -1633,7 +1992,17 @@ export class RepositoriesController {
     };
   }
 
+  /**
+   * Returns the tags of one session, ordered by key, then value. An empty list when it has none,
+   * and also when the repository holds no such session. With `teamId`, a session you may not see is
+   * a 404.
+   */
   @Get(':repoId/sessions/:sessionId/contexts')
+  @PatReadable({
+    summary: 'Tags of a session',
+    tag: 'Sessions',
+    example: SESSION_CONTEXTS_EXAMPLE,
+  })
   async getSessionContexts(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -1692,7 +2061,9 @@ export class RepositoriesController {
 
     const rows = await this.db
       .selectDistinct({
+        /** Key of the tag. */
         key: schema.sessionTags.key,
+        /** Value of the tag. A key with several values has one entry for each. */
         value: schema.sessionTags.value,
       })
       .from(schema.sessionTags)
@@ -1702,19 +2073,28 @@ export class RepositoriesController {
     return rows;
   }
 
+  // One session tree's change surface, the aggregate only.
+  //
+  // Split from the per-file listing below on purpose: this payload is
+  // fetched on *every* session open (the Summary tile and the three CS detectors read it),
+  // while the file rows are only needed once the Change surface tab is actually opened.
+  //
+  // An inaccessible or never-recomputed session returns a `computed: false` aggregate rather
+  // than a 404 or a zeroed one — every client surface renders that as "no data", which is
+  // both the honest answer for a session whose extractor never ran and a non-answer for a
+  // session the caller may not see.
   /**
-   * One session tree's change surface, the aggregate only.
-   *
-   * Split from the per-file listing below on purpose: this payload is
-   * fetched on *every* session open (the Summary tile and the three CS detectors read it),
-   * while the file rows are only needed once the Change surface tab is actually opened.
-   *
-   * An inaccessible or never-recomputed session returns a `computed: false` aggregate rather
-   * than a 404 or a zeroed one — every client surface renders that as "no data", which is
-   * both the honest answer for a session whose extractor never ran and a non-answer for a
-   * session the caller may not see.
+   * Returns which files a session changed and how far apart they are: files, folders, lines and a
+   * concentration score, sub-agents included. Only edits made with the file tools of Claude Code
+   * are known; files changed by a shell command are not. When nothing is known about the session,
+   * `computed` is false: do not read the zeros as "no changes".
    */
   @Get(':repoId/sessions/:sessionId/change-surface')
+  @PatReadable({
+    summary: 'Change surface of a session',
+    tag: 'Sessions',
+    example: CHANGE_SURFACE_EXAMPLE,
+  })
   async getSessionChangeSurface(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -1734,23 +2114,34 @@ export class RepositoriesController {
     );
   }
 
+  // The per-path rows behind the Change surface tab's file tree.
+  //
+  // Capped at {@link CHANGE_SURFACE_MAX_FILE_ROWS} with `total`/`truncated` reported next to
+  // the rows, so the tab says "showing first 5,000 of N paths" instead
+  // of silently cutting the tree. The aggregate route above is deliberately *never* capped —
+  // no headline number and no `sum(leaf +) === root +` identity may depend on this limit.
   /**
-   * The per-path rows behind the Change surface tab's file tree.
-   *
-   * Capped at {@link CHANGE_SURFACE_MAX_FILE_ROWS} with `total`/`truncated` reported next to
-   * the rows, so the tab says "showing first 5,000 of N paths" instead
-   * of silently cutting the tree. The aggregate route above is deliberately *never* capped —
-   * no headline number and no `sum(leaf +) === root +` identity may depend on this limit.
+   * Returns the files a session changed, sub-agents included. Files inside the repository come
+   * first, each part ordered by path. At most 5,000 files are returned. Only edits made with the
+   * file tools of Claude Code are known. An unknown session gives an empty list.
    */
   @Get(':repoId/sessions/:sessionId/change-surface/files')
+  @PatReadable({
+    summary: 'Change surface of a session by file',
+    tag: 'Sessions',
+    example: CHANGE_SURFACE_FILES_EXAMPLE,
+  })
   async getSessionChangeSurfaceFiles(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
     @Param('sessionId') sessionId: string,
     @Query('teamId', new ParseIntPipe({ optional: true })) teamId?: number,
   ): Promise<{
+    /** The changed files, at most 5,000. */
     files: ChangeSurfaceFileRow[];
+    /** Number of changed files, also those left out of `files`. */
     total: number;
+    /** Whether there are more files than `files` holds. */
     truncated: boolean;
   }> {
     const { repoIds, scope } = await this.resolveChangeSurfaceSessionScope(
@@ -1772,15 +2163,24 @@ export class RepositoriesController {
     };
   }
 
+  // One session tree's OKF (knowledge base) usage — the session OKF tab.
+  //
+  // Same scope and 403 rules as the change-surface session routes. A session the scope
+  // resolves but that has no visible row (never ingested into these repos) answers with the
+  // empty response rather than a 404, like `change-surface`'s `computed: false`. With
+  // `teamId` the fail-closed team filter applies. Read-only.
   /**
-   * One session tree's OKF (knowledge base) usage — the session OKF tab.
-   *
-   * Same scope and 403 rules as the change-surface session routes. A session the scope
-   * resolves but that has no visible row (never ingested into these repos) answers with the
-   * empty response rather than a 404, like `change-surface`'s `computed: false`. With
-   * `teamId` the fail-closed team filter applies. Read-only.
+   * Returns which files of the knowledge bases a session read, with the tokens and an estimated
+   * cost, sub-agents included. Covers knowledge bases in the Open Knowledge Format: folders whose
+   * `index.md` declares it. When the hook reported no knowledge base for the session, `snapshot` is
+   * null and the rest is empty.
    */
   @Get(':repoId/sessions/:sessionId/okf-usage')
+  @PatReadable({
+    summary: 'Knowledge base usage of a session',
+    tag: 'Sessions',
+    example: SESSION_OKF_USAGE_EXAMPLE,
+  })
   async getSessionOkfUsage(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -1805,14 +2205,22 @@ export class RepositoriesController {
     });
   }
 
+  // The session tree's cost split by model and effort level, and the above-default hint
+  // (2026-12-11 effort-level-per-call, FR-3 / FR-7). Same access as `okf-usage`. Read only from
+  // the stored split (`session_effort_costs`), `session_costs` / `session_stats` and the root's
+  // OTEL calls — no log body, no `session_call_tokens`. A session outside the scope's
+  // repositories gets the empty answer.
   /**
-   * The session tree's cost split by model and effort level, and the above-default hint
-   * (2026-12-11 effort-level-per-call, FR-3 / FR-7). Same access as `okf-usage`. Read only from
-   * the stored split (`session_effort_costs`), `session_costs` / `session_stats` and the root's
-   * OTEL calls — no log body, no `session_call_tokens`. A session outside the scope's
-   * repositories gets the empty answer.
+   * Returns the calls, tokens and cost of a session by effort level and by model, sub-agents
+   * included, and what the levels above the default of the model cost. An unknown session gives
+   * empty lists and a null cost.
    */
   @Get(':repoId/sessions/:sessionId/effort')
+  @PatReadable({
+    summary: 'Cost of a session by model and effort level',
+    tag: 'Sessions',
+    example: SESSION_EFFORT_EXAMPLE,
+  })
   async getSessionEffort(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -1953,7 +2361,17 @@ export class RepositoriesController {
     );
   }
 
+  /**
+   * Returns how many sessions and users a repository has. Counts every session recorded in it, also
+   * those without a prompt, which the session list leaves out, and those of teammates whose
+   * sessions you may not see. A repository or team you have no access to is a 404.
+   */
   @Get(':repoId/summary')
+  @PatReadable({
+    summary: 'Number of sessions and users of a repository',
+    tag: 'Repositories',
+    example: REPOSITORY_SUMMARY_EXAMPLE,
+  })
   async getRepositorySummary(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -1999,7 +2417,12 @@ export class RepositoriesController {
         ),
       );
 
-    return { sessionCount: result.sessionCount, userCount: result.userCount };
+    return {
+      /** Number of sessions, sub-agents not counted. */
+      sessionCount: result.sessionCount,
+      /** Number of users who recorded these sessions. */
+      userCount: result.userCount,
+    };
   }
 
   /**
@@ -2091,13 +2514,25 @@ export class RepositoriesController {
     });
   }
 
+  // The manifest of a session tree's stored log blobs (2026-11-23 session-logs-streaming
+  // DD-11): one entry per log row with a body, each with its revision (DD-8), plus every small
+  // figure `/logs` carries and the `derivedLagging` flag (DD-14). Same access chain and errors
+  // as `/logs` (403/404, 422 when the root claude body is NULL). No body is read here.
   /**
-   * The manifest of a session tree's stored log blobs (2026-11-23 session-logs-streaming
-   * DD-11): one entry per log row with a body, each with its revision (DD-8), plus every small
-   * figure `/logs` carries and the `derivedLagging` flag (DD-14). Same access chain and errors
-   * as `/logs` (403/404, 422 when the root claude body is NULL). No body is read here.
+   * Lists the stored logs of a session, its own and those of its sub-agents, together with what Log
+   * Hub derived from them: sub-agent statistics, workflows, attributes, tags and the skills, agents
+   * and MCP servers it had. The logs themselves are read one by one with `GET
+   * /api/v1/repositories/{repoId}/sessions/{sessionId}/logs/parts/{partSessionId}/{logType}`. A
+   * session you may not read, or one without a transcript, is a 404; a session whose transcript is
+   * empty is a 422. In a session of another user, the texts of their personal skills, agents and
+   * instruction files and the commands, arguments and URLs of their own MCP servers are removed.
    */
   @Get(':repoId/sessions/:sessionId/logs/parts')
+  @PatReadable({
+    summary: 'List of the stored logs of a session and its sub-agents',
+    tag: 'Sessions',
+    example: SESSION_LOG_PARTS_EXAMPLE,
+  })
   async getSessionLogParts(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -2118,15 +2553,35 @@ export class RepositoriesController {
     );
   }
 
+  // One part's body — a JSON array of log lines (DD-12). Served from the stored gzip copy when
+  // it is valid and the client accepts gzip, decompressed on the fly when it does not, and from
+  // `body::text` while the copy is not built yet. `ETag` is the part's revision; a matching
+  // `If-None-Match` answers 304 without reading the body or taking a stream permit. `?rev=` is
+  // only a cache-buster. A part outside the tree, or a `logType` not stored for that node, is
+  // 404 `Session log part not found`; a `logType` outside the three part types is 400.
   /**
-   * One part's body — a JSON array of log lines (DD-12). Served from the stored gzip copy when
-   * it is valid and the client accepts gzip, decompressed on the fly when it does not, and from
-   * `body::text` while the copy is not built yet. `ETag` is the part's revision; a matching
-   * `If-None-Match` answers 304 without reading the body or taking a stream permit. `?rev=` is
-   * only a cache-buster. A part outside the tree, or a `logType` not stored for that node, is
-   * 404 `Session log part not found`; a `logType` outside the three part types is 400.
+   * Returns one stored log of a session as a JSON array with one object per log line, in the order
+   * they were written. The fields of a line are those that Claude Code or the Log Hub hook wrote
+   * and differ between their versions. In the `artisyn` log of another user, the texts of their
+   * personal skills, agents and instruction files and the commands, arguments and URLs of their own
+   * MCP servers are removed. A log that is not in the list of stored logs is a 404, an unknown
+   * `logType` a 400. Send the `ETag` of an earlier answer in `If-None-Match` to get a 304 when the
+   * log has not changed.
    */
   @Get(':repoId/sessions/:sessionId/logs/parts/:partSessionId/:logType')
+  @PatReadable({
+    summary: 'One stored log of a session or sub-agent',
+    tag: 'Sessions',
+    response: {
+      description:
+        'The lines of the log in their stored order, as one JSON array. A transcript (`claude`, `claude-subagent`) holds the lines of the Claude Code session file, a hook log (`artisyn`) the events recorded by the Log Hub hook. ' +
+        'The fields of a line depend on its type and on the version of Claude Code or of the hook. In the hook log of another person, the texts of their personal skills, rules and MCP servers are left out. ' +
+        'A log can be tens of megabytes: accept gzip, and send the `ETag` of the last answer in `If-None-Match` to get an empty 304 when the log has not changed.',
+      contentType: 'application/json',
+      schema: { type: 'array', items: { type: 'object' } },
+    },
+    example: SESSION_LOG_PART_EXAMPLE,
+  })
   async getSessionLogPart(
     @Req() req: Request,
     @Res() res: Response,
@@ -2488,7 +2943,22 @@ export class RepositoriesController {
   // check in personal view — deliberately more restrictive than the plain
   // getRepositorySessions listing, since the result set it returns bypasses the
   // per-team allowMemberSessionVisibility restriction.
+  /**
+   * Returns the sessions that started in a period, for choosing what to export, the last active
+   * first. `from` and `to` are required. Without `teamId`: only for your own repository. With it:
+   * only for the owner and the managers of the team, anyone else gets a 403. In a team with
+   * restricted access, members who have not acknowledged the disclosure are left out.
+   *
+   * @param from Start of the period, ISO 8601, inclusive. A session belongs to the period in which it
+   *   started. A date without a time means midnight UTC.
+   */
   @Get(':repoId/sessions/export-scope')
+  @PatReadable({
+    summary: 'Sessions a statistics export would cover',
+    tag: 'Sessions',
+    query: { from: { required: true }, to: { required: true } },
+    example: EXPORT_SCOPE_EXAMPLE,
+  })
   async getSessionsExportScope(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -2571,7 +3041,29 @@ export class RepositoriesController {
     return this.repositoriesService.recomputeAllSessionStats(repoId);
   }
 
+  /**
+   * Returns one row for every session of the period, the earliest first, with its cost, tokens,
+   * files and tool calls. Leaves out deleted sessions and sessions without a prompt or without a
+   * start and an end time. With `groupBy`, a session has one row for each group it belongs to. In a
+   * team with restricted access only the owner and the managers may call it with `teamId`; anyone
+   * else gets a 403.
+   *
+   * @param startDateParam Start of the period, ISO 8601, inclusive. A session belongs to the period
+   *   in which it started. The same value as in `endDate` selects that whole day in UTC.
+   * @param endDateParam End of the period, ISO 8601, inclusive. The same value as in `startDate`
+   *   selects that whole day in UTC. Otherwise a date without a time means midnight UTC.
+   * @param groupBy Splits the sessions into groups: `branch`, `user`, `effort` (one row for every
+   *   effort level at which the session ran, each with its part of the figures), `attr:<key>` (by
+   *   the values of a session attribute) or `tag:<key>` (by the values of a session tag). Grouping
+   *   by a branch, user, attribute or tag that is also filtered is a 400. Without it: no groups.
+   */
   @Get(':repoId/analytics/timeline')
+  @PatReadable({
+    summary: 'Usage of a repository over time',
+    tag: 'Analytics',
+    query: REQUIRED_PERIOD,
+    example: TIMELINE_EXAMPLE,
+  })
   async getAnalyticsTimeline(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -3369,22 +3861,43 @@ export class RepositoriesController {
     });
   }
 
+  // The change-surface analytics timeline.
+  //
+  // Every number here comes out of `ChangeSurfaceAggregateService.build()` — the very same
+  // call, with the same arguments, that `reports/change-surface` makes (it just pins
+  // `bucket: 'week'`). That is what makes "all surfaces agree" structural: the chart and the report cannot
+  // disagree, because there is only one fold.
+  //
+  // Parameter parsing deliberately mirrors `getAnalyticsTimeline()` above — same required
+  // dates, same single-day UTC widening, same `branch`/`user`/`attr:<key>` grouping rules and
+  // the same "cannot combine `groupBy=branch` with a `branches` filter" guards — so the
+  // analytics view can swap between its metrics without rewriting its query string. The one
+  // addition is `bucket`, which overrides the range-derived default
+  // (`CHANGE_SURFACE_BUCKET_THRESHOLDS`) and 400s on anything outside `hour|day|week`.
   /**
-   * The change-surface analytics timeline.
+   * Returns how many files, folders and lines the sessions of a repository changed over time, and
+   * how concentrated the changes were, sub-agents included. Only edits made with the file tools of
+   * Claude Code are known. A period with more than 400,000 records of a file changed by a session
+   * or sub-agent is counted only in part, and the answer does not tell: choose a shorter period. In
+   * a team with restricted access only the owner and the managers may call it with `teamId`; anyone
+   * else gets a 403.
    *
-   * Every number here comes out of `ChangeSurfaceAggregateService.build()` — the very same
-   * call, with the same arguments, that `reports/change-surface` makes (it just pins
-   * `bucket: 'week'`). That is what makes "all surfaces agree" structural: the chart and the report cannot
-   * disagree, because there is only one fold.
-   *
-   * Parameter parsing deliberately mirrors `getAnalyticsTimeline()` above — same required
-   * dates, same single-day UTC widening, same `branch`/`user`/`attr:<key>` grouping rules and
-   * the same "cannot combine `groupBy=branch` with a `branches` filter" guards — so the
-   * analytics view can swap between its metrics without rewriting its query string. The one
-   * addition is `bucket`, which overrides the range-derived default
-   * (`CHANGE_SURFACE_BUCKET_THRESHOLDS`) and 400s on anything outside `hour|day|week`.
+   * @param startDateParam Start of the period, ISO 8601, inclusive. A session belongs to the period
+   *   in which it started. The same value as in `endDate` selects that whole day in UTC.
+   * @param endDateParam End of the period, ISO 8601, inclusive. The same value as in `startDate`
+   *   selects that whole day in UTC. Otherwise a date without a time means midnight UTC.
+   * @param groupBy Splits the result into groups: `none` (the default), `branch`, `user`,
+   *   `attr:<key>` (by the values of a session attribute) or `tag:<key>` (by the values of a
+   *   session tag). A session with several values of an attribute or tag is counted in each of
+   *   their groups. Grouping by a branch, user, attribute or tag that is also filtered is a 400.
    */
   @Get(':repoId/analytics/change-surface')
+  @PatReadable({
+    summary: 'Change surface of a repository over time',
+    tag: 'Analytics',
+    query: REQUIRED_PERIOD,
+    example: CHANGE_SURFACE_TIMELINE_EXAMPLE,
+  })
   async getAnalyticsChangeSurface(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -3567,7 +4080,28 @@ export class RepositoriesController {
     };
   }
 
+  /**
+   * Returns the minutes Claude Code worked in a repository on every day (UTC) of the period,
+   * ordered by day. Sessions that ran at the same time are counted once. A day without work has a
+   * row with 0. With `groupBy`, every group that has sessions in the period has a row for every
+   * day; without any sessions the list is empty. In a team with restricted access only the owner
+   * and the managers may call it with `teamId`; anyone else gets a 403.
+   *
+   * @param startDateParam Start of the period, ISO 8601, inclusive. A session belongs to the period
+   *   in which it started. The same value as in `endDate` selects that whole day in UTC.
+   * @param endDateParam End of the period, ISO 8601, inclusive. The same value as in `startDate`
+   *   selects that whole day in UTC. Otherwise a date without a time means midnight UTC.
+   * @param groupBy Splits the time into groups: `branch`, `user`, `attr:<key>` (by the values of a
+   *   session attribute) or `tag:<key>` (by the values of a session tag). Grouping by something that
+   *   is also filtered is a 400. Without it: no groups.
+   */
   @Get(':repoId/analytics/work-time')
+  @PatReadable({
+    summary: 'Work time in a repository over time',
+    tag: 'Analytics',
+    query: REQUIRED_PERIOD,
+    example: WORK_TIME_EXAMPLE,
+  })
   async getAnalyticsWorkTime(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,

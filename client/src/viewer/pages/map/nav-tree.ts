@@ -433,7 +433,7 @@ export function buildNavTree(input: NavTreeInput): NavNode[] {
         rowLeaf(`apikeys/tab:${r.id}`, r, 'tab', {
           kind: 'route',
           path: routes.apiKeys,
-          state: { apiKeysTab: r.id },
+          search: { tab: r.id },
         }),
       ),
     ),

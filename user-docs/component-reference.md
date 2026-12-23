@@ -64,6 +64,7 @@ A NestJS application on Node.js 26 (the image uses `node:26.15.1-alpine3.24`). I
 | **Users / Admin** | User management, roles (`admin`, `user`), admin panel APIs. In `strict-managed`: creating accounts and resending set-password links. |
 | **M2M API** | Lets a larger platform manage users, teams, API keys, repositories and settings with one admin-level token (`/api/m2m/v1`). Off unless `M2M_TOKEN_HASHES` is set. Admin → M2M has its switch and log ([Connect a larger platform](m2m-api.md)). |
 | **API keys** | Per-user keys used by the hook. Keys are shown once and stored only as an Argon2id hash. |
+| **Personal access tokens** | Read-only access to the API as a user, for scripts and agents. Off until an admin turns it on for the server and the user. The API reference is served at `/#/api-reference` ([Access tokens and the API](access-tokens.md)). |
 | **Logs ingestion** | `POST /api/v2/logs` accepts uploads from the hook, with chunked and gzip-compressed transfer and deduplication. It is the only upload route for logs: the legacy `POST /api/v1/logs` was removed and returns `404`, so hooks older than 1.7.0 must be upgraded. Hooks 2.29.0 and newer also post OTEL records to `POST /api/v2/otel-realtime` while a session runs (best effort; the regular upload stays the durable copy). |
 | **Upload queue** | Uploaded payloads are written to a disk-backed queue (`upload-queue/`) and processed by background workers with leases, retries and statistics (Admin → Upload Queue). |
 | **Repositories / Sessions** | Session list, session detail, sub-agent trees, metrics, favourites, export/import of sessions as zip archives. |
@@ -71,7 +72,7 @@ A NestJS application on Node.js 26 (the image uses `node:26.15.1-alpine3.24`). I
 | **Teams / Invitations** | Teams, membership, per-team access modes (`restricted` / `transparent`), manager and ADLC-trainer roles, disclosure acknowledgement. |
 | **Post-turn analysis** | Stores the results of the hook's optional Turn-End Cost Advisor and session attribution runs (`/api/v2/post-turn-analysis`, `/api/v2/session-attribution`, `/api/v2/turn-end-cost-advisor`). |
 | **Model pricing** | Per-model token prices used for cost calculation. Anthropic model prices are fetched from Anthropic's public pricing page once a day (`MODEL_PRICING_FETCH_ENABLED=false` turns it off). Non-Anthropic prices can be imported from OpenRouter with an admin button. Admins can set prices for models that have none and override fetched prices (Admin → Model Pricing). Models seen in telemetry without a price are added automatically and flagged as unpriced. |
-| **Session retention** | Background job that permanently purges sessions older than `SESSION_RETENTION_DAYS` (default 30), and records of the M2M log older than `M2M_LOG_RETENTION_DAYS` (default 365). |
+| **Session retention** | Background job that permanently purges sessions older than `SESSION_RETENTION_DAYS` (default 30), and records of the M2M log older than `M2M_LOG_RETENTION_DAYS` (default 365). Revoked and expired access tokens and their usage figures follow `SESSION_RETENTION_DAYS`. |
 | **Installer distribution** | Serves the hook installer package and plugin tarball under `/static/` so projects install directly from their own server. |
 | **System info / health** | `GET /health`, build information, cluster and worker status, AI tool version tracking. |
 | **Server logs** | Structured pino logs with daily rotation under `logs/`, old files deleted hourly (5 days of app logs, 3 days of SQL logs, 100 MB in total by default); error log viewer and archive download in the admin panel. |
@@ -104,9 +105,10 @@ Main areas:
   (knowledge-base use), OTEL (Claude Code's own telemetry) and Settings.
 - **Analytics & Reports** — per-repository and per-team reports, PDF and zip export.
 - **Teams** — team membership, access mode, role grants.
-- **My API Keys** — hook installation wizard and API key management.
+- **My API Keys** — hook installation wizard, API key management and personal access tokens.
+- **API reference** — every route a personal access token can read.
 - **Hook State** — per-repository hook health: version, recommendations, upload errors.
-- **Admin panel** (admins only) — Users, Teams, Repos, Auth, Model Pricing, Data Retention,
+- **Admin panel** (admins only) — Users, Teams, Repos, Auth, Access Tokens, Model Pricing, Data Retention,
   Upload Queue, Error Logs, System (build, cluster, DB space and the **Part cache** card: on or
   off, size against its cap and file count, TTL and the oldest last read, the last sweep and
   what it removed, files removed with deleted data, and the cache folder).
@@ -137,9 +139,10 @@ binaries or `.node` addons, and nothing is downloaded at run time.
 
 | Path | Purpose |
 |---|---|
-| `.artisyn/marketplace/plugins/log-hub-hooks/` | The plugin: hook scripts (minified thin entries plus the shared `scripts/core.js` since hook 5.2.0), `scripts/wasm/` (shell grammars and their licences), `hooks.json` wiring and the shipped `README.md` / `INSTALL_HOOK.md` / `HOW_HOOK_WORKS.md`. An upgrade removes every script the new version no longer ships. |
+| `.artisyn/marketplace/plugins/log-hub-hooks/` | The plugin: hook scripts (minified thin entries plus the shared `scripts/core.js` since hook 5.2.0), `scripts/wasm/` (shell grammars and their licences), `hooks.json` wiring and the shipped `README.md` / `INSTALL_HOOK.md` / `HOW_HOOK_WORKS.md`, and the skill `loghub-api` (hook 5.3.0+). An upgrade removes every script and skill the new version no longer ships. |
 | `.artisyn/config/log-hub.json` | Project configuration (server URL, context labels, upload and OTEL settings). Tracked in git. |
 | `.artisyn/config/log-hub.local.json` | The user's API key. Git-ignored. |
+| `.artisyn/config/log-hub-pat.local` | The personal access token of the `loghub-api` skill, only if you use it (hook 5.3.0+). Git-ignored. |
 | `.artisyn/ai_work_dir/` | Local telemetry files, `hook.log`, upload state. |
 | `~/.artisyn/compile-cache/` | Node.js compile cache of the hook scripts, one per OS user (hook 5.2.0+). Cache data only, safe to delete; removed by uninstall. |
 | `~/.artisyn/otel/port.json` | The shared OTEL receiver's port, one per OS user (hook 2.30.0+; older installs kept it in `.artisyn/config/otel-port.json`, which the next install or upgrade deletes). |
@@ -194,6 +197,7 @@ See **Connecting a Repository** in this help for the step-by-step procedure.
 |---|---|---|
 | Web client ↔ server | Browser → server | HTTP(S), same origin, `httpOnly` session cookie |
 | Hook → server | Developer machine → server | HTTP(S), `x-api-key` header |
+| Script or agent → server (optional) | Any machine → server | HTTP(S), read-only, `Authorization: Bearer` with a personal access token |
 | Installer download | Developer machine → server | HTTP(S), `/static/…` |
 | Claude Code → OTEL receiver | Local, loopback only | OTLP/HTTP JSON on `127.0.0.1:<port>` |
 | Server → PostgreSQL | Internal Docker network | PostgreSQL protocol, password auth |
