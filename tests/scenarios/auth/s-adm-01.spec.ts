@@ -34,6 +34,7 @@ const TAB_LABELS: Record<(typeof ADMIN_TABS)[number], string> = {
   'data-retention': 'Data Retention',
   auth: 'Auth',
   'model-pricing': 'Model Pricing',
+  m2m: 'M2M',
 };
 
 const tab = (page: Page, id: string) => page.getByTestId(`tab-admin-${id}`);
@@ -261,9 +262,12 @@ test('@S-ADM-01 admin panel only for admins, tabs and deep links work @mode-a @m
     await expect(card).toContainText('Size as of');
   });
 
-  await test.step('5. UI: all 9 tabs activate; no NaN / undefined / null on screen, no page errors', async () => {
-    await expect(page.getByRole('tab')).toHaveText(ADMIN_TABS.map((id) => TAB_LABELS[id]));
-    for (const id of ADMIN_TABS) {
+  await test.step('5. UI: all tabs activate; no NaN / undefined / null on screen, no page errors', async () => {
+    // The M2M tab exists only on a stand started with an M2M token.
+    const m2m = (await (await admin.api.get('/api/v1/admin/m2m')).json()) as { configured: boolean };
+    const shown = ADMIN_TABS.filter((id) => id !== 'm2m' || m2m.configured);
+    await expect(page.getByRole('tab')).toHaveText(shown.map((id) => TAB_LABELS[id]));
+    for (const id of shown) {
       await tab(page, id).click();
       await expect(tab(page, id), id).toHaveAttribute('data-state', 'active');
       const panel = page.getByRole('tabpanel');

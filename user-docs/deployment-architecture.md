@@ -102,6 +102,10 @@ Clients reach Log Hub through one port, HTTPS 443 on your own reverse proxy; the
 | 13 | Hook → the developer's own Claude Code (`claude -p`) | Local process; Claude Code then calls its usual AI provider | A turn summary and a sample of prompts (up to 60 KB) for the cost advisor and session attributes | Off; a team or user opts in | Leave the advisor and attributes off |
 | × | Log Hub → its vendor | — | Nothing, ever | — | — |
 
+If a larger platform manages Log Hub through the [M2M API](m2m-api.md), its server is one more client
+of the same port as rows 2 and 3, with the M2M token in a header. The API is off by default, and Log
+Hub never calls the platform.
+
 For an air-gapped install set the variables in rows 8–11 to off, use a sign-in mode without an external identity provider, and keep model prices up to date by hand. Every variable is described in [Server configuration](server-configuration.md); proxy and firewall advice is in [Security hardening](security-hardening.md).
 
 ## On the developer machine: what the hook reads and where it goes
@@ -269,6 +273,10 @@ encryption if your policy requires it ([Security hardening](security-hardening.m
 | Staging and cache files: raw uploads waiting for ingest, gzip copies of transcript parts | High | Server disk (`upload-queue/`, `upload-queue/part-cache/`); upload jobs without the API key in `~/.artisyn/upload/` on the developer machine | Staged: until ingested, partial uploads 24 h, failed ones until an admin clears them. Cache: `SESSION_PART_CACHE_TTL_DAYS` (14), `SESSION_PART_CACHE_MAX_MB` (1024) | Admin can download the staged file of a failed upload; operator |
 | Session exports (ZIP): full transcripts and session data | High | Server disk (`export-import/`) while the job runs; then the exporter's own machine | Server: `EXPORT_IMPORT_JOB_TTL_MS` (30 min). The downloaded ZIP is outside Log Hub's control | Repository owner, or the team owner or a manager for the team's members; operator while staged |
 
+With the [M2M API](m2m-api.md) turned on, PostgreSQL also holds its log: the calls with their time,
+caller address, action and target, which can be an email address, a team name or a repository URL. It
+is kept for `M2M_LOG_RETENTION_DAYS` (365) and visible to admins and the operator.
+
 "Team" means only members who accepted the disclosure notice: a transparent team shows every
 member everything, a restricted team only the team owner, managers and ADLC trainers (see
 [Team roles and access modes](team-roles.md)). The admin role grants no session data in the app. Whoever operates the server, its
@@ -297,6 +305,7 @@ access to the database or the server's disk can read everything
 | Developer in the browser | Session cookie from sign-in | Their own repositories and sessions, including raw transcripts | Other users' repositories (`404`) |
 | Team member, owner, manager or trainer | Session cookie and team membership | Sessions of current members who accepted the disclosure notice, as the access mode and role allow. In a `restricted` team a plain member sees only their own sessions, a manager sees no prompt text, and a trainer sees no analytics. In a `transparent` team every member sees everything | Members who left the team, repositories that are not linked to the team, and in a `restricted` team, members who have not accepted the notice |
 | Admin role | Session cookie and the `admin` role | Users, settings, pricing, retention, and aggregate counts, tokens and cost. For debugging: staged upload files and server logs | Session data in the app, unless the admin owns the repository or has a team role that grants it |
+| A platform's server, when the [M2M API](m2m-api.md) is on | M2M token (`X-LogHub-M2M-Token`) | Users, teams, members, repositories, API-key names and settings of the whole installation, and it can change them | Sessions, prompts, logs, analytics and spend; password links |
 | Anonymous caller | Nothing | Nothing | Everything (`401`), and "not yours" looks like "does not exist" (`404`) |
 | Server operator / DBA | Host, database or disk access | Everything that is stored, directly | Nothing. This access is outside the app, so control it with host, database and backup permissions |
 

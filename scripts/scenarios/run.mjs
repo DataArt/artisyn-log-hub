@@ -359,6 +359,10 @@ function runPlaywright(pass, stand, env, { prefixOutput = false } = {}) {
         STAND_SCHEMA: stand.schema,
         // The stand's own public/static (differs between the built stand and --dev).
         STAND_STATIC_DIR: stand.staticDir,
+        // For a scenario that starts a stand of its own (tests/scenarios/helpers/own-stand.ts): the
+        // same server build, and where its coverage goes (empty: not measured).
+        STAND_ENTRY: stand.entry,
+        STAND_COVERAGE_DIR: stand.coverageDir ?? '',
         STAND_RUN_DIR: stand.runDir,
         // Modes D and E: the bootstrap admin (ADMIN_CONTACT_EMAIL of the stand); empty elsewhere.
         STAND_ADMIN_EMAIL: stand.adminEmail ?? '',

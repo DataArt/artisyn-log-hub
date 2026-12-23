@@ -317,6 +317,31 @@ scheduled cleanup removes them after `EXPORT_IMPORT_JOB_TTL_MS` (default 30 minu
 - Old browsers that do not implement `SameSite` send the cookie on every cross-site request.
   Require a current browser for users of the web client.
 
+### 3.8 M2M API token
+
+With `M2M_TOKEN_HASHES` set, a platform's server can manage the installation through
+`/api/m2m/v1`. Without it the API is off. Setup, the admin page and the steps after a leak are in
+[Connect a larger platform](m2m-api.md).
+
+- **The token is an admin-level secret.** It manages every user and team, can make someone an admin,
+  can issue API keys for any account and can change email addresses. It cannot get a password link,
+  and no route returns sessions, prompts or analytics. A thief could still reach them indirectly,
+  through an account made admin or team manager or a changed email address. Keep the token only in
+  the secret store of the platform's server, and call Log Hub over HTTPS.
+- Log Hub is configured with a hash value (salted SHA3-256 and Argon2id), never with the token. The
+  token is accepted only in the header `X-LogHub-M2M-Token` and only by the M2M API, which in turn
+  accepts no session cookie and no API key.
+- Failed tokens are throttled like failed API keys (§3.6) with the same `API_KEY_FAIL_LIMIT`, but
+  counted separately. A valid token is never throttled.
+- If only the platform needs the API, let the reverse proxy or firewall allow `/api/m2m/` from its
+  address only.
+- **Admin panel → M2M** has a switch that stops all tokens at the next call, and a log of changes,
+  failed calls and refused calls.
+- Some limits of the web app do not apply to the token. It can link a repository to a team before a
+  member has uploaded data, add members without an invitation, and request any number of
+  set-password emails. It can also record that a member acknowledged the team disclosure; proving
+  that the person agreed is the platform's responsibility.
+
 ## 4. Network exposure and TLS
 
 ### 4.1 Reverse proxy
@@ -429,6 +454,7 @@ maintainers or any other third party. A diagram of every port and outbound call 
   - A team repository shows only sessions uploaded by **current** members of the team. When a
     member leaves or is removed, the team stops seeing their sessions.
   - A team owner or manager can link a repository URL only when a current member has uploaded data for it.
+    A platform with an M2M token can link it earlier (§3.8).
   - **Unlink** removes only the team's link (and the team's own settings and budgets for it).
     It never deletes anybody's repositories or sessions.
 - **"Not yours" looks like "does not exist".** A repository, session, team or export job that the
@@ -456,6 +482,7 @@ Users are informed of this by a data-collection notice they must accept on first
 | `SESSION_RETENTION_DAYS` | `30` | Sessions whose earliest log is older than this are permanently deleted. |
 | `SESSION_RETENTION_CHECK_INTERVAL_MS` | `1800000` | Purge job interval. |
 | `SESSION_RETENTION_PURGE_BATCH_SIZE` | `200` | Sessions purged per run. |
+| `M2M_LOG_RETENTION_DAYS` | `365` | Days the records of the M2M log are kept (§3.8). They contain email addresses and client addresses. |
 | `LOG_RETENTION_DAYS` | `5` | Days of server app log files kept, today included (`0` = no age limit). |
 | `SQL_LOG_RETENTION_DAYS` | `3` | Days of server SQL log files kept, today included (`0` = no age limit). |
 | `LOG_RETENTION_MAX_MB` | `100` | Cap on the total size of server log files; the oldest are deleted first, today's never (`0` = no cap). |
@@ -545,7 +572,9 @@ A value that is not a positive integer falls back to the default.
   Cognito subject mismatch, sign-in binding cleared. Each line has the acting and target user ids,
   the client address and a JSON `detail` with email addresses masked, for example
   `security event user_disabled actor=1 target=42 ip=203.0.113.7 detail={"email":"j***@example.com"}`.
-  They are not stored in the database; search the log for `security event`.
+  They are not stored in the database; search the log for `security event`. An event caused by an
+  M2M call has `actor=-`.
+- Calls of the M2M API are recorded in the database and shown in Admin panel → **M2M** (§3.8).
 - Requests without a session that end in `401` or `404` are counted and logged as one summary line
   per minute, not one line per request, so scanning traffic cannot flood the log. Every URL written
   to the log is cut at 512 characters, with control characters escaped.
@@ -588,10 +617,12 @@ Protect backups with the same controls as the live data (§6.1) and apply the sa
 | `COGNITO_*` | — | `cognito-oauth` settings (§3.2a). `COGNITO_CLIENT_SECRET` is a secret. |
 | `SMTP_*`, `ADMIN_CONTACT_EMAIL` | — | Email settings (§3.4): required in Mode 3 and `strict-managed` (where `ADMIN_CONTACT_EMAIL` is also the first admin), optional in Mode 2 (no password reset without `SMTP_HOST`), unused in Modes 1/4. `cognito-oauth` uses no SMTP but requires `ADMIN_CONTACT_EMAIL` as its admin account. |
 | `SESSION_RETENTION_DAYS` | `30` | Data retention (§6.2). |
+| `M2M_TOKEN_HASHES` | unset (the M2M API is off) | Hash values of the tokens a platform may use to manage the installation (§3.8). |
+| `M2M_LOG_RETENTION_DAYS` | `365` | Retention of the M2M log (§6.2). |
 | `LOGS_MAX_BODY_MB` | `2500` (`128` in public mode) | Maximum unpacked log upload size (`POST /api/v2/logs`), §4.1. |
 | `REQUIRE_SECURE_CONFIG` | `false` | Public mode: refuses unsafe settings at startup and switches the limits below to their public values. |
 | `LOGS_MAX_GZIP_RATIO` | `100` | Largest unpacked/packed ratio of a gzip upload, checked past 16 MiB unpacked (§4.1). |
-| `API_KEY_FAIL_LIMIT` | `30` | Failed API-key attempts per client address per 10 minutes before `429` (§3.6). |
+| `API_KEY_FAIL_LIMIT` | `30` | Failed API-key attempts per client address per 10 minutes before `429` (§3.6). Failed M2M tokens have the same limit and a counter of their own (§3.8). |
 | `API_KEY_CACHE_TTL_SECONDS` | `60` | How long a validated key is trusted before its row is checked again (§3.6). |
 | `RATE_TRACKER_MAX_SOURCES` | `10000` | Client addresses each worker tracks in its rate counters; bounds their memory. IPv6 addresses are grouped by /64. |
 | `LOG_FILE_MAX_MB` | `50` | Size at which the daily app log file rotates (§8). |

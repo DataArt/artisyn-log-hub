@@ -21,6 +21,7 @@ import {
   fetchTeams,
 } from '../../api';
 import { useAuth } from '../../context/AuthContext';
+import { useM2mAdminState } from '../../hooks/useM2mAdminState';
 import { helpNav } from '../../help/articles';
 import type { RepositorySession } from '../../../models/repositories';
 import type { Team } from '../../../models/teams';
@@ -121,6 +122,8 @@ export interface NavTreeInputState {
 export function useNavTreeInput(): NavTreeInputState {
   const { user } = useAuth();
   const userId = user?.id;
+  const isAdmin = user?.role === 'admin';
+  const m2mConfigured = useM2mAdminState(isAdmin).data?.configured === true;
   const queryClient = useQueryClient();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -283,7 +286,8 @@ export function useNavTreeInput(): NavTreeInputState {
       teams: navTeams,
       repos,
       context,
-      isAdmin: user?.role === 'admin',
+      isAdmin,
+      m2mConfigured,
       helpNav,
       reports: REPORT_CATEGORIES,
       analyticsViews: VIEW_OPTIONS,
@@ -291,7 +295,7 @@ export function useNavTreeInput(): NavTreeInputState {
       recentSessions: recent.sessions,
       now,
     }),
-    [userId, navTeams, repos, context, user?.role, recent, now],
+    [userId, navTeams, repos, context, isAdmin, m2mConfigured, recent, now],
   );
 
   return {

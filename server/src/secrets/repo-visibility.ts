@@ -124,10 +124,14 @@ export interface RepoExposure {
   display: string;
   /** The manual setting when there is one, else the probe; null = unknown. */
   isPublic: boolean | null;
+  /** Where `isPublic` comes from: set by hand, or the server's check; null when it is unknown. */
   source: 'manual' | 'probe' | null;
+  /** The server's latest check of the repository's host; null when there was none. */
   probe: {
     visibility: RepoVisibility;
+    /** What the check saw, such as `public`, `not-found`, `rate-limited` or `timeout`. */
     reason: ProbeReason;
+    /** ISO 8601. */
     checkedAt: string | null;
   } | null;
 }

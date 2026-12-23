@@ -8,7 +8,8 @@
 //!   `workhub-remote-url`, `workhub-git-providers`, `workhub-connection-fields`.
 //! - Log Hub's auth docs, run unchanged against the Rust ports: `password-policy`,
 //!   `login-backoff`, `auth-startup-config`, `local-request-detection`. The rows' `NODE_ENV` is
-//!   Work Hub's `WORK_HUB_ENV`.
+//!   Work Hub's `WORK_HUB_ENV`. Rows marked `"only": "server"` are about something Work Hub does
+//!   not have and are skipped.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -38,6 +39,8 @@ struct Row {
     id: String,
     input: Value,
     expected: Value,
+    /// The one side the row is for, when it is not for all of them.
+    only: Option<String>,
 }
 
 /// `docs/algorithm-examples/<name>.json`, checked for the row shape (`id`, `input`, `expected`,
@@ -77,10 +80,15 @@ fn load_rows(name: &str) -> Vec<Row> {
             let expected = obj
                 .remove("expected")
                 .unwrap_or_else(|| panic!("{name} {id}: missing expected"));
+            let only = obj.remove("only").map(|side| match side {
+                Value::String(s) => s,
+                other => panic!("{name} {id}: only must be a string, got {other}"),
+            });
             Row {
                 id,
                 input,
                 expected,
+                only,
             }
         })
         .collect()
@@ -474,6 +482,10 @@ fn login_backoff() {
 #[test]
 fn auth_startup_config() {
     run_table("auth-startup-config", |row| {
+        // The M2M token hashes: Work Hub has no M2M API.
+        if row.only.as_deref() == Some("server") {
+            return Ok(());
+        }
         let env: HashMap<String, String> = row
             .input
             .get("env")

@@ -83,6 +83,8 @@ jobs:
           (cd server && npm ci --ignore-scripts)
           (cd artisyn-hooks-installer && npm ci --ignore-scripts)
           (cd hook && npm ci --ignore-scripts)
+          # S-M2M-01 builds the M2M token generator. A branch without m2m/ has no such scenario.
+          if [ -d m2m ]; then (cd m2m && npm ci --ignore-scripts); fi
           (cd client && bun install --frozen-lockfile --ignore-scripts)
 
       - name: Install Chromium

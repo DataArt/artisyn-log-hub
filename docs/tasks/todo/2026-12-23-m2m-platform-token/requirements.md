@@ -105,13 +105,13 @@ Context:
   | `none`, `azure-oauth`, `cognito-oauth` | the normal sign-in finds the account by email |
   | `strict-managed`, `password-confirm` | the emailed set-password link, or "Forgot password?" |
   | `password` with SMTP | the same |
-  | `password` without SMTP | a set-password link the platform requests and hands to the person |
+  | `password` without SMTP | a link an admin makes in the admin panel and hands to the person |
 
   Completing an emailed link confirms the email in `password-confirm` too (today only in
   `strict-managed`). Sign-up with such an email keeps answering 409.
   - The set-password email is sent only when the request asks for it; the answer reports the
-    delivery result. The platform can get the link itself only in the modes where the admin panel
-    shows it to an admin; in `strict-managed` it is only emailed.
+    delivery result. The token can **never** get the link itself, in any mode (owner, 2026-12-23, after
+    the security audit): whoever has it signs in as that person.
   - The request can set the application role (`user` by default, or `admin`), so the platform can
     create the first admin of an empty installation. While there is no admin, creating a `user`
     answers 409 `no_admin_yet`, so nobody becomes admin by accident of being first.
@@ -218,7 +218,6 @@ Context:
 | List, read users | `GET /users`, `GET /users/:userId` | |
 | Create user | `POST /users` | `email`, `role?`, `sendSetPasswordEmail?` (default false) |
 | Change role, email | `PATCH /users/:userId` | `role?`, `email?` |
-| Get a set-password link | `POST /users/:userId/password-link` | |
 | Disable, enable user | `POST /users/:userId/disable`, `POST /users/:userId/enable` | |
 | List API keys | `GET /users/:userId/api-keys` | |
 | Issue API key | `POST /users/:userId/api-keys` | `name`, `expiresAt?` |
@@ -335,3 +334,6 @@ None.
 ## Notes
 
 <!-- Append timestamped notes here as work progresses -->
+
+- 2026-12-23: `POST /users/:userId/password-link` was built and then removed on the owner's decision: with it a
+  token could sign in as any user and read their sessions. The plan and the wireframes were updated.

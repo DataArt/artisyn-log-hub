@@ -113,6 +113,7 @@ import type {
   HookRepositorySummary,
   HookStateDetail,
 } from '../models/hook-state';
+import type { M2mAdminState, M2mLogPage } from '../models/m2m';
 import type {
   BootstrapImportJobStatus,
   ExportImportJobStatus,
@@ -2667,6 +2668,26 @@ export async function fetchLogHubRelease(): Promise<LogHubReleaseState> {
   const res = await apiFetch('/api/v1/admin/log-hub-release');
   if (!res.ok) throw new ApiError(res.status);
   return res.json() as Promise<LogHubReleaseState>;
+}
+
+export function fetchM2mAdminState(): Promise<M2mAdminState> {
+  return getJson('/api/v1/admin/m2m');
+}
+
+export async function setM2mEnabled(enabled: boolean): Promise<M2mAdminState> {
+  const res = await apiFetch('/api/v1/admin/m2m/enabled', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  });
+  if (!res.ok) throw await readApiError(res);
+  return res.json() as Promise<M2mAdminState>;
+}
+
+/** One page of the M2M log; `before` is the `nextBefore` of the page above it. */
+export function fetchM2mLog(before?: number): Promise<M2mLogPage> {
+  const query = before === undefined ? '' : `?before=${before}`;
+  return getJson(`/api/v1/admin/m2m/log${query}`);
 }
 
 export async function fetchDataRetention(): Promise<DataRetentionStats> {

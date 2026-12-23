@@ -11,6 +11,7 @@ import {
   desc,
   eq,
   exists,
+  gt,
   gte,
   inArray,
   isNotNull,
@@ -19,6 +20,7 @@ import {
   or,
   sql,
 } from 'drizzle-orm';
+import { afterCommit } from '../database/ambient-transaction';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
 import type {
@@ -92,10 +94,22 @@ import { classifyTurnCauses, walkTurns } from './turn-walk';
 import { markTreesStale } from './tool-monitoring/tool-usage-writer';
 
 export interface RepoSettingsResponse {
+  /**
+   * The settings in force. In a team: the team's, else the defaults. For a user's own repository:
+   * the user's, else those of the user's team with the lowest id that links it, else the defaults;
+   * `sessionAttribution` always comes from that team.
+   */
   effectiveConfig: RepoConfigJson;
+  /** The settings stored for the team in `teamId`; null when it has none or there is no team. */
   teamConfig: RepoConfigJson | null;
+  /** The user's own stored settings of this repository; null when there are none. */
   userConfig: RepoConfigJson | null;
+  /**
+   * The team the answer is about: the requested one, or for a user's own repository the user's team
+   * with the lowest id that links it. Null when no team of the user links it.
+   */
   teamId: number | null;
+  /** Whether the user may change `teamConfig`, as the owner or a manager of the team. */
   canEditTeamConfig: boolean;
 }
 
@@ -348,12 +362,25 @@ export class RepositoriesService {
     userId: number,
     repoUrl: string,
   ): Promise<RepositoryRow> {
-    await this.db
+    return (await this.addPersonalRepo(userId, repoUrl)).repo;
+  }
+
+  /**
+   * The user's repository row for a normalized URL, created when it is missing. An upload finds
+   * the same row by user and URL.
+   */
+  async addPersonalRepo(
+    userId: number,
+    repoUrl: string,
+  ): Promise<{ repo: RepositoryRow; created: boolean }> {
+    const [inserted] = await this.db
       .insert(repositories)
       .values({ repoUrl, userId })
       .onConflictDoNothing({
         target: [repositories.userId, repositories.repoUrl],
-      });
+      })
+      .returning();
+    if (inserted) return { repo: inserted, created: true };
 
     const [repo] = await this.db
       .select()
@@ -367,7 +394,43 @@ export class RepositoriesService {
         `Failed to resolve or create a repository for ${repoUrl}`,
       );
     }
-    return repo;
+    return { repo, created: false };
+  }
+
+  /**
+   * The user's own repository row, or null; with `lock`, locked until the transaction ends. The
+   * lock lets an upload link logs to the row meanwhile.
+   */
+  async findPersonalRepo(
+    userId: number,
+    repoId: number,
+    options: { lock: boolean },
+  ): Promise<RepositoryRow | null> {
+    const query = this.db
+      .select()
+      .from(repositories)
+      .where(and(eq(repositories.id, repoId), eq(repositories.userId, userId)));
+    const [repo] = await (options.lock ? query.for('no key update') : query);
+    return repo ?? null;
+  }
+
+  /** The user's own repository rows in ascending id order, for the M2M API only. */
+  async listPersonalRepos(
+    userId: number,
+    options: { afterId?: number; limit: number },
+  ): Promise<{ id: number; repoUrl: string }[]> {
+    const { afterId, limit } = options;
+    return this.db
+      .select({ id: repositories.id, repoUrl: repositories.repoUrl })
+      .from(repositories)
+      .where(
+        and(
+          eq(repositories.userId, userId),
+          afterId === undefined ? undefined : gt(repositories.id, afterId),
+        ),
+      )
+      .orderBy(asc(repositories.id))
+      .limit(limit);
   }
 
   /**
@@ -744,6 +807,25 @@ export class RepositoriesService {
   }
 
   /**
+   * The settings of a team's link, found by team and URL, without anyone's personal config: the
+   * link may be configured before a `repositories` row for the URL exists.
+   */
+  async getTeamRepoSettings(
+    teamId: number,
+    repoUrl: string,
+  ): Promise<RepoSettingsResponse> {
+    const teamConfig =
+      (await findTeamRepoConfig(this.db, teamId, repoUrl))?.config ?? null;
+    return {
+      effectiveConfig: teamConfig ?? DEFAULT_TEAM_VIEW_CONFIG,
+      teamConfig,
+      userConfig: null,
+      teamId,
+      canEditTeamConfig: true,
+    };
+  }
+
+  /**
    * The config in force for `userId` on `repoUrl`.
    *
    * - Team view (`teamId` given): team `teamId`'s config → `DEFAULT_TEAM_VIEW_CONFIG`; the
@@ -841,6 +923,9 @@ export class RepositoriesService {
 
     const names = new Set<string>();
     for (const category of fileCategories) {
+      if (!isJsonRecord(category)) {
+        throw new BadRequestException('Each category must be an object');
+      }
       const { name, patterns } = category;
 
       if (typeof name !== 'string' || name.trim() === '') {
@@ -906,6 +991,9 @@ export class RepositoriesService {
     // `minSessionCostUsd` here (that lives in
     // turn-end-cost-advisor.service.ts's own gate resolution).
     if (config.turnEndCostAdvisor !== undefined) {
+      if (!isJsonRecord(config.turnEndCostAdvisor)) {
+        throw new BadRequestException('turnEndCostAdvisor must be an object');
+      }
       const { enabled, minSessionCostUsd } = config.turnEndCostAdvisor;
 
       if (typeof enabled !== 'boolean') {
@@ -931,6 +1019,9 @@ export class RepositoriesService {
     // user-scoped config row. Follows fileCategories' own validation shape exactly:
     // array, length cap, per-item required fields, name/key uniqueness.
     if (config.sessionAttribution !== undefined) {
+      if (!isJsonRecord(config.sessionAttribution)) {
+        throw new BadRequestException('sessionAttribution must be an object');
+      }
       const { enabled, attributes } = config.sessionAttribution;
 
       if (typeof enabled !== 'boolean') {
@@ -963,6 +1054,9 @@ export class RepositoriesService {
 
       const seenKeys = new Set<string>();
       for (const attribute of attributes) {
+        if (!isJsonRecord(attribute)) {
+          throw new BadRequestException('Each attribute must be an object');
+        }
         const { key, label, type, prompt } = attribute;
 
         if (
@@ -1116,24 +1210,39 @@ export class RepositoriesService {
       throw new ForbiddenException('Only the team owner can edit team config');
     }
 
-    // The stored `okf` section is kept as it is (`keepStoredOkf`), and the comparison below
-    // ignores it, so a body that differs only there skips the recompute.
-    const stored =
-      (await findTeamRepoConfig(this.db, targetTeamId, repo.repoUrl))?.config ??
-      null;
-
-    if (config === null) {
-      await deleteTeamRepoConfig(this.db, targetTeamId, repo.repoUrl);
-    } else {
-      this.validateConfig(config);
-      keepStoredOkf(config, stored);
-      await upsertTeamRepoConfig(this.db, targetTeamId, repo.repoUrl, config);
-    }
-
-    if (!sameConfigIgnoringOkf(stored, config)) {
-      await this.recomputeTeamScope(targetTeamId, repo.repoUrl);
+    if (await this.storeTeamConfig(targetTeamId, repo.repoUrl, config)) {
+      await afterCommit(() =>
+        this.recomputeTeamScope(targetTeamId, repo.repoUrl),
+      );
     }
     return this.getRepoSettings(userId, repoId, teamId);
+  }
+
+  /**
+   * Validates and stores (or, with `null`, deletes) the config of a team's link. Returns false, and
+   * writes nothing, when the stored config is already equal. Access and, after a change, the
+   * recompute of the team's derived stats are the caller's job.
+   */
+  async storeTeamConfig(
+    teamId: number,
+    repoUrl: string,
+    config: RepoConfigJson | null,
+  ): Promise<boolean> {
+    // The stored `okf` section is kept as it is (`keepStoredOkf`), and the comparison ignores it,
+    // so a body that differs only there changes nothing.
+    const stored =
+      (await findTeamRepoConfig(this.db, teamId, repoUrl))?.config ?? null;
+    if (config !== null) {
+      this.validateConfig(config);
+      keepStoredOkf(config, stored);
+    }
+    if (sameConfigIgnoringOkf(stored, config)) return false;
+    if (config === null) {
+      await deleteTeamRepoConfig(this.db, teamId, repoUrl);
+    } else {
+      await upsertTeamRepoConfig(this.db, teamId, repoUrl, config);
+    }
+    return true;
   }
 
   /** True when team `teamId` links `repoUrl` in `team_repositories`. */
@@ -1167,13 +1276,31 @@ export class RepositoriesService {
       throw new NotFoundException('Repository not found');
     }
 
-    // The stored `okf` section is kept as it is (`keepStoredOkf`), and the comparison below
-    // ignores it, so a body that differs only there skips the recompute.
+    await this.storeUserConfig(userId, repoId, config);
+    return this.getRepoSettings(userId, repoId);
+  }
+
+  /**
+   * Validates and stores (or, with `null`, deletes) the user's personal config of their repository
+   * row, then recomputes the user's derived stats. Returns false, and writes nothing, when the
+   * stored config is already equal. Access is the caller's job.
+   */
+  async storeUserConfig(
+    userId: number,
+    repoId: number,
+    config: RepoConfigJson | null,
+  ): Promise<boolean> {
+    // `okf` is treated as in `storeTeamConfig`.
     const [storedRow] = await this.db
       .select({ config: repoConfig.config })
       .from(repoConfig)
       .where(and(eq(repoConfig.repoId, repoId), eq(repoConfig.userId, userId)));
     const stored = storedRow?.config ?? null;
+    if (config !== null) {
+      this.validateConfig(config);
+      keepStoredOkf(config, stored);
+    }
+    if (sameConfigIgnoringOkf(stored, config)) return false;
 
     if (config === null) {
       await this.db
@@ -1182,8 +1309,6 @@ export class RepositoriesService {
           and(eq(repoConfig.repoId, repoId), eq(repoConfig.userId, userId)),
         );
     } else {
-      this.validateConfig(config);
-      keepStoredOkf(config, stored);
       await this.db.execute(
         sql`INSERT INTO repo_config (repo_id, user_id, config, updated_at)
             VALUES (${repoId}, ${userId}, ${JSON.stringify(config)}::jsonb, now())
@@ -1192,10 +1317,8 @@ export class RepositoriesService {
       );
     }
 
-    if (!sameConfigIgnoringOkf(stored, config)) {
-      await this.recomputeForRepo(repoId, { userId });
-    }
-    return this.getRepoSettings(userId, repoId);
+    await afterCommit(() => this.recomputeForRepo(repoId, { userId }));
+    return true;
   }
 
   /**

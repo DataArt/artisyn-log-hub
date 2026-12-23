@@ -63,22 +63,27 @@ export function parseVisibilityInput(body: unknown): boolean | null {
   throw new BadRequestException('isPublic must be true, false or null');
 }
 
-/** Stores (true / false) or clears (null) the owner's manual visibility of a repository URL. */
+/**
+ * Stores (true / false) or clears (null) the owner's manual visibility of a repository URL. Returns
+ * false, and writes nothing, when it already was so.
+ */
 export async function saveRepoVisibility(
   db: DrizzleDb,
   ownerUserId: number,
   repoUrl: string,
   isPublic: boolean | null,
-): Promise<void> {
+): Promise<boolean> {
   if (isPublic === null) {
-    await db.execute(sql`
+    const deleted = await db.execute(sql`
       DELETE FROM repo_visibility_settings
        WHERE user_id = ${ownerUserId} AND repo_url = ${repoUrl}`);
-    return;
+    return (deleted.rowCount ?? 0) > 0;
   }
-  await db.execute(sql`
+  const saved = await db.execute(sql`
     INSERT INTO repo_visibility_settings (user_id, repo_url, is_public, updated_at)
     VALUES (${ownerUserId}, ${repoUrl}, ${isPublic}, now())
     ON CONFLICT (user_id, repo_url) DO UPDATE
-      SET is_public = excluded.is_public, updated_at = now()`);
+      SET is_public = excluded.is_public, updated_at = now()
+      WHERE repo_visibility_settings.is_public IS DISTINCT FROM excluded.is_public`);
+  return (saved.rowCount ?? 0) > 0;
 }

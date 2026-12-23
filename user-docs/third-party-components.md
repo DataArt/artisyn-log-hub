@@ -129,17 +129,27 @@ minified scripts, use those sources at the release tag and the release's
 installed plugin's `README.md` names the exact release and download commands. The hook runs without
 the maps. Hooks before 5.0.0 used only Node.js built-in modules.
 
+## M2M token generator
+
+The release zip contains `m2m/generate-token.js`, a single file for administrators who connect Log
+Hub to a larger platform. It is not part of the server and is run by hand.
+
+| Package | Version | License | Role |
+|---|---|---|---|
+| `@noble/hashes` | 2.5.1 | MIT | Argon2id in plain JavaScript, bundled into the file together with its licence text. |
+
 ## Summary
 
-**606** unique packages make up the delivered product's dependency set — the server and client
+**607** unique packages make up the delivered product's dependency set — the server and client
 dependencies plus everything they pull in transitively. The telemetry hook adds the three MIT
 packages listed above (the server already ships the same three); its installer adds nothing. The
+token generator adds one MIT package. The
 full list, with the licence text of every non-MIT package, is in `THIRD_PARTY_NOTICES.md` at the
 root of the source repository.
 
 | Count | License |
 |---:|---|
-| 513 | MIT (including `jszip`, used under MIT) |
+| 514 | MIT (including `jszip`, used under MIT) |
 | 57 | ISC |
 | 16 | Apache-2.0 |
 | 6 | BSD-3-Clause |

@@ -217,6 +217,8 @@ import { WorkflowsBackfillService } from './workflows-backfill.service';
     RepositoryRemovalService,
     HookStateService,
     UploadQueueService,
+    BudgetsService,
+    ToolMonitorConfigService,
   ],
 })
 export class LogsModule implements NestModule {

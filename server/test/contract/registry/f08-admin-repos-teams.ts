@@ -9,7 +9,8 @@ export const f08AdminReposTeams: ContractFamily = {
   cases: [
     {
       // sessionCount: sessions with an artisyn log that has a first prompt, a claude log, and
-      // not soft-deleted. rawUploadCount: distinct sessions of any linked log.
+      // not soft-deleted. rawUploadCount: distinct sessions of any linked log. A team link whose
+      // URL nobody has a repository row for is a row without an id, with the link's own ids.
       id: 'F08-repos',
       route: 'GET /api/v1/admin/repos',
       actor: 'admin',
@@ -38,8 +39,13 @@ export const f08AdminReposTeams: ContractFamily = {
                        WHERE lr.repo_id = r.id) AS first_seen,
                      (SELECT string_agg(t.name, ', ' ORDER BY t.name) FROM team_repositories tr
                         JOIN teams t ON t.id = tr.team_id
-                       WHERE tr.repo_url = r.repo_url) AS team_name
-                FROM repositories r JOIN users u ON u.id = r.user_id`,
+                       WHERE tr.repo_url = r.repo_url) AS team_name,
+                     NULL::int AS team_id, NULL::int AS team_repo_id
+                FROM repositories r JOIN users u ON u.id = r.user_id
+               UNION ALL
+              SELECT NULL, tr.repo_url, NULL, NULL, 0, 0, 0, NULL, NULL, t.name, t.id, tr.id
+                FROM team_repositories tr JOIN teams t ON t.id = tr.team_id
+               WHERE tr.repo_url NOT IN (SELECT repo_url FROM repositories)`,
         shape: 'array',
         sortBy: 'id',
         fields: {
@@ -54,6 +60,8 @@ export const f08AdminReposTeams: ContractFamily = {
           firstSeen: { col: 'first_seen', as: 'iso?' },
           // Every team linking the URL, by name; null when none (metadata only).
           teamName: 'team_name',
+          teamId: { col: 'team_id', undefinedIsNull: true },
+          teamRepoId: { col: 'team_repo_id', undefinedIsNull: true },
         },
         strict: true,
       },

@@ -23,7 +23,7 @@ suites are described in [`tests/README.md`](../README.md).
 | Internet (first run) and `npm install` in `vscode-extension/` | S-VSC-01 (mode A) downloads a VS Code copy into `tmp/scenarios/vscode/cache/` once (~350 MB, reused later), packages the extension with `npm run package` and drives it in its own profile — the developer's VS Code is never touched |
 | Docker | the easiest way to get Postgres and Mailpit (`docker compose -f tests/scenarios/docker-compose.yml up`); **required by S-HOOK-10** (mode A), which runs the hook on a "laptop" container from `public.ecr.aws/docker/library/node:24-bookworm` (pulled once when missing) that reaches the stand at `host.docker.internal:<stand port>` |
 
-`npm install` in the repo root, `server/` and `artisyn-hooks-installer/`, and `bun install` in
+`npm install` in the repo root, `server/`, `artisyn-hooks-installer/` and `m2m/` (S-M2M-01 builds the M2M token generator), and `bun install` in
 `client/`, are assumed — the stand is built from the working tree.
 
 ## Environment
@@ -44,7 +44,8 @@ when something is missing: the database is unreachable, Mailpit does not answer 
 or D is selected), the Chromium browser is not installed, or a stray `tmp/scenarios/.env.local` exists
 (the stand bundle would load it as overrides).
 
-Docker is not part of the runner's preflight (only S-HOOK-10 needs it): S-HOOK-10 checks
+Docker is not part of the runner's preflight (only S-HOOK-10 needs it, and S-M2M-01 runs
+`docker compose config`, which needs the CLI but no daemon): S-HOOK-10 checks
 `docker info` itself as its first step and fails with a readable "S-HOOK-10 preflight: Docker is
 not available" message — never a silent skip. It creates exactly one container, `scn-laptop-<run>`
 (labels `artisyn.scenario=S-HOOK-10`, `artisyn.scenario.run=<run>`), and removes it at the end;
@@ -62,6 +63,7 @@ not available" message — never a silent skip. It creates exactly one container
 | `STAND_SCHEMA` | runner → Playwright | — | the stand's schema, used by the `db` fixture |
 | `STAND_RUN_DIR` | runner → Playwright | — | the stand's working dir; its `upload-queue/` and `export-import/` sub-dirs are the stand's `UPLOAD_QUEUE_DIR` and `EXPORT_IMPORT_DIR` |
 | `STAND_STATIC_DIR` | runner → Playwright | `tmp/scenarios/stand/public/static` | the `public/static` the stand serves (installer tarball, `installer-version.json`, `latest-hook-version.json`): the built stand's, or `server/dist-scn/public/static` with `--dev`; read through `STAND_STATIC_DIR` of `helpers/hook-process.ts` |
+| `STAND_ENTRY`, `STAND_COVERAGE_DIR` | runner → Playwright | — | the server build and the coverage dir of the stand, for a scenario that starts a stand of its own (`helpers/own-stand.ts`) |
 | `STAND_ADMIN_EMAIL` | runner → Playwright | empty | mode D only: the stand's `ADMIN_CONTACT_EMAIL`, the strict-managed bootstrap admin (`admin-d-<runId>@arrakis.test`); the fixture exposes it as `stand.adminEmail` |
 | `SCENARIOS_WORKERS` | you | not set (6; 2 when `LOG_HUB_TEST_TIMEOUT_SCALE` > 1) | workers of the mode A / mode C / corpus parallel invocation; a positive integer |
 | `SCENARIOS_STAND_WORKERS` | you | not set (1) | `2`…`8` starts every stand in the production cluster mode (`CLUSTER_MODE=primary`, `LOGHUB_WORKERS`). Opt-in: S-REPO-11 and S-INGEST-02 assert one-process behaviour and fail on a cluster stand |

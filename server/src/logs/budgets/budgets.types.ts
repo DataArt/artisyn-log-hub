@@ -48,22 +48,38 @@ export interface PeriodBounds {
 
 /** Create / update body, validated by `validateBudgetInput` (DD-12). */
 export interface BudgetInput {
+  /** Length of a period. A team or repository has at most one budget per length. */
   period: BudgetPeriod;
+  /** US dollars per period, greater than 0, at most 2 decimals. */
   amountUsd: number;
+  /** Percent of the amount at which people are notified, distinct, ascending. */
   thresholds: number[];
+  /** IANA time zone, such as `Europe/Berlin`, in which periods start and end. */
   timeZone: string;
 }
 
 export interface BudgetDto {
   id: number;
+  /**
+   * What the budget covers. `repo`: one user's sessions of one repository. `team-repo`: the
+   * sessions of a team's members in one repository. `team`: those in all repositories of the team.
+   */
   scopeKind: BudgetScopeKind;
+  /** Length of a period: a calendar day, a week from Monday or a calendar month. */
   period: BudgetPeriod;
+  /** Amount per period in millionths of a US dollar: 50 USD is 50000000. */
   amountMicros: number;
+  /** Percent of the amount at which people are notified, ascending. */
   thresholds: number[];
+  /** IANA time zone in which periods start and end. */
   timeZone: string;
+  /** Period and amount as the UI shows them, such as `Monthly $50.00`. */
   label: string;
+  /** The period that is running now, ISO 8601: `start` belongs to it, `end` is the next one's start. */
   currentPeriod: { start: string; end: string };
+  /** Time the budget was created, ISO 8601. */
   createdAt: string;
+  /** Time of the last change, ISO 8601; the creation time when there was none. */
   updatedAt: string;
 }
 

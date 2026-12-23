@@ -86,6 +86,8 @@ export const ADMIN_TABS = [
   'data-retention',
   'auth',
   'model-pricing',
+  // The M2M API: switch, tokens and log; only on a server started with an M2M token.
+  'm2m',
 ] as const;
 
 /** Repository settings tabs, mirrored into the `stab` URL param (group `settings`). */
@@ -189,6 +191,8 @@ export interface TabVisibilityContext {
   canSeeTeamWideTabs?: boolean;
   canSeeOtel?: boolean;
   isAdmin?: boolean;
+  /** The server was started with an M2M token (the admin M2M tab). */
+  m2mConfigured?: boolean;
   /** The viewer owns the session (the session Secrets tab). */
   isSessionOwner?: boolean;
 }
@@ -220,6 +224,8 @@ const canSeeTeamWideTabs = (ctx: TabVisibilityContext): boolean =>
 const canSeeOtel = (ctx: TabVisibilityContext): boolean =>
   ctx.canSeeOtel === true;
 const isAdmin = (ctx: TabVisibilityContext): boolean => ctx.isAdmin === true;
+const canSeeM2m = (ctx: TabVisibilityContext): boolean =>
+  isAdmin(ctx) && ctx.m2mConfigured === true;
 const isSessionOwner = (ctx: TabVisibilityContext): boolean =>
   ctx.isSessionOwner === true;
 
@@ -607,6 +613,16 @@ export const TAB_REGISTRY: readonly TabRow[] = [
     synonyms: ['price', 'cost', 'tokens'],
     visible: isAdmin,
     gate: 'permission',
+  },
+  {
+    scope: 'admin',
+    id: 'm2m',
+    label: 'M2M',
+    description:
+      'The API an external platform configures this server with: switch, token and log.',
+    synonyms: ['machine', 'platform', 'integration', 'token', 'api', 'audit'],
+    visible: canSeeM2m,
+    gate: 'data',
   },
 
   // --- settings ---

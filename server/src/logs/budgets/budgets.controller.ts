@@ -85,23 +85,25 @@ class BudgetRoutes {
     };
   }
 
-  create(
+  async create(
     access: ScopeAccess,
     user: AuthUser,
     body: unknown,
   ): Promise<BudgetDto> {
     this.access.assertCanManage(access);
-    return this.budgets.create(access, user, body);
+    const actor = await this.budgets.actorOf(user);
+    return this.budgets.create(access.scope, actor, body);
   }
 
-  update(
+  async update(
     access: ScopeAccess,
     user: AuthUser,
     budgetId: number,
     body: unknown,
   ): Promise<BudgetDto> {
     this.access.assertCanManage(access);
-    return this.budgets.update(access, user, budgetId, body);
+    const actor = await this.budgets.actorOf(user);
+    return this.budgets.update(access.scope, actor, budgetId, body);
   }
 
   async remove(
@@ -110,7 +112,8 @@ class BudgetRoutes {
     budgetId: number,
   ): Promise<void> {
     this.access.assertCanManage(access);
-    await this.budgets.delete(access, user, budgetId);
+    const actor = await this.budgets.actorOf(user);
+    await this.budgets.delete(access.scope, actor, budgetId);
   }
 
   events(

@@ -106,6 +106,14 @@ export const WORLD_V1 = {
       slug: 'athr01',
       key: 'athr01-world01',
     },
+    /** The member's VS Code sign-in token (`kind` = `vscode`): the M2M API must never touch it. */
+    memberVscodeKey: {
+      id: 5,
+      userId: 3,
+      name: 'VS Code on arrakis',
+      slug: 'mmbr02',
+      key: 'mmbr02-world02',
+    },
   },
   teams: {
     T1: { id: 1, name: 'T1 Fremen', ownerId: 2, accessMode: 'transparent' },
@@ -198,6 +206,9 @@ export const WORLD_V1 = {
   pendingConfirmationToken: 'world-v1-confirm-token-pending',
   /** An unused password-reset token of the author (05 §F02 reset-password). */
   authorResetToken: 'world-v1-reset-token-author',
+  /** Set-password tokens of the unconfirmed `pending`: one was emailed, one was handed over. */
+  pendingEmailedToken: 'world-v1-set-token-pending-emailed',
+  pendingHandedOverToken: 'world-v1-set-token-pending-handed-over',
   /** DD-2 id of the harness_snapshots row s04's owner is bound to (05 §F15/F17/F18 chunk 13). */
   harnessSnapshotId: 'b'.repeat(64),
   /** DD-2 id of the harness_snapshots row bound only to the orphan session s09 (05 §F12 chunk 13). */
@@ -261,6 +272,15 @@ export const WORLD_V1 = {
     budgetT2: { id: 3 },
   },
   /**
+   * M2M log (F28), one record per kind: a call that added a member, 14 calls with a wrong token
+   * combined, and the admin turning the API on.
+   */
+  m2mLog: {
+    call: { id: 1 },
+    refused: { id: 2 },
+    switchOn: { id: 3 },
+  },
+  /**
    * The one threshold notice (F26): `budgetOwnerR1` crossed 75 % in January 2026 (3.925 of
    * 5.00 USD), shown (not superseded), with one unread recipient row for the owner.
    */
@@ -320,6 +340,8 @@ export const WORLD_V1_REFS: Readonly<Record<string, string | number>> = (() => {
   refs['pendingConfirmationToken'] = WORLD_V1.pendingConfirmationToken;
   refs['authorResetToken'] = WORLD_V1.authorResetToken;
   refs['authorResetTokenHash'] = sha256Hex(WORLD_V1.authorResetToken);
+  refs['pendingEmailedToken'] = WORLD_V1.pendingEmailedToken;
+  refs['pendingHandedOverToken'] = WORLD_V1.pendingHandedOverToken;
   refs['harnessSnapshotId'] = WORLD_V1.harnessSnapshotId;
   refs['harnessSnapshotIdOrphan'] = WORLD_V1.harnessSnapshotIdOrphan;
   refs['okfSnapshotId'] = WORLD_V1.okfSnapshotId;
@@ -1156,7 +1178,15 @@ function buildStatements(): WorldStatement[] {
   out.push(
     insert(
       'password_reset_tokens',
-      ['id', 'user_id', 'token', 'created_at', 'expires_at', 'used_at'],
+      [
+        'id',
+        'user_id',
+        'token',
+        'created_at',
+        'expires_at',
+        'used_at',
+        'emailed',
+      ],
       [
         [
           1,
@@ -1166,6 +1196,25 @@ function buildStatements(): WorldStatement[] {
           '2026-01-09T13:00:00.000Z',
           '2099-01-01T00:00:00.000Z',
           null,
+          false,
+        ],
+        [
+          2,
+          U.pending.id,
+          sha256Hex(WORLD_V1.pendingEmailedToken),
+          '2026-01-09T13:10:00.000Z',
+          '2099-01-01T00:00:00.000Z',
+          null,
+          true,
+        ],
+        [
+          3,
+          U.pending.id,
+          sha256Hex(WORLD_V1.pendingHandedOverToken),
+          '2026-01-09T13:20:00.000Z',
+          '2099-01-01T00:00:00.000Z',
+          null,
+          false,
         ],
       ],
     ),
@@ -1187,7 +1236,16 @@ function buildStatements(): WorldStatement[] {
   out.push(
     insert(
       'api_keys',
-      ['id', 'user_id', 'name', 'slug', 'key_hash', 'created_at', 'expires_at'],
+      [
+        'id',
+        'user_id',
+        'name',
+        'slug',
+        'key_hash',
+        'created_at',
+        'expires_at',
+        'kind',
+      ],
       [
         [
           K.ownerKey.id,
@@ -1197,6 +1255,7 @@ function buildStatements(): WorldStatement[] {
           '$argon2id$v=19$m=19,t=2,p=1$PlWWrt8D9S5qiShfNzJOog$VbPZ7hUxMB9K6NJPvQJFBTbx0sQ7qKnKyUFgfOl82jQ',
           '2026-01-02T08:00:00.000Z',
           null,
+          'hook',
         ],
         [
           K.ownerCiKey.id,
@@ -1206,6 +1265,7 @@ function buildStatements(): WorldStatement[] {
           '$argon2id$v=19$m=19,t=2,p=1$fSiP+zylxxCWt3ozloM8ig$/AeONw4i8oxa188A0uEEdo+s9KD/2O7tF0By597w9wA',
           '2026-01-02T08:30:00.000Z',
           '2099-01-01T00:00:00.000Z',
+          'hook',
         ],
         [
           K.memberKey.id,
@@ -1215,6 +1275,7 @@ function buildStatements(): WorldStatement[] {
           '$argon2id$v=19$m=19,t=2,p=1$8Y83UbIX+bXxX6Oq1KWw2Q$yHdqlDrh6NzrNSmiEFz3CI6v3ZTRzWcaD422Hc+d7rY',
           '2026-01-02T09:00:00.000Z',
           null,
+          'hook',
         ],
         [
           K.authorKey.id,
@@ -1224,6 +1285,18 @@ function buildStatements(): WorldStatement[] {
           '$argon2id$v=19$m=19,t=2,p=1$eKB9vN0hIyInN9eVPukU9Q$coVlh/+c4+tIj/RrlInP9pUk5VtW0fcJ5sP5hivv7xo',
           '2026-01-02T09:30:00.000Z',
           null,
+          'hook',
+        ],
+        [
+          K.memberVscodeKey.id,
+          K.memberVscodeKey.userId,
+          K.memberVscodeKey.name,
+          K.memberVscodeKey.slug,
+          // Nobody signs in with it, so the hash is that of another key.
+          '$argon2id$v=19$m=19,t=2,p=1$8Y83UbIX+bXxX6Oq1KWw2Q$yHdqlDrh6NzrNSmiEFz3CI6v3ZTRzWcaD422Hc+d7rY',
+          '2026-01-02T10:00:00.000Z',
+          null,
+          'vscode',
         ],
       ],
     ),
@@ -1531,6 +1604,13 @@ function buildStatements(): WorldStatement[] {
         [4, T.T1.id, R.Rorphan.url, '2026-01-02T12:15:00.000Z'],
         // T2's second repository (F25, DD-29).
         [5, T.T2.id, R.Rdesert.url, '2026-01-02T12:30:00.000Z'],
+        // Nobody has a repository row for this address (F28: settings before any upload).
+        [
+          6,
+          T.T2.id,
+          'https://github.com/arrakis/unseen-sietch',
+          '2026-01-02T12:45:00.000Z',
+        ],
       ],
     ),
   );
@@ -4037,6 +4117,77 @@ function budgetStatements(): WorldStatement[] {
           U.owner.id,
           '2026-01-05T12:00:00.000Z',
           '2026-01-05T12:00:00.000Z',
+        ],
+      ],
+    ),
+  );
+  out.push(
+    insert(
+      'm2m_log',
+      [
+        'id',
+        'kind',
+        'created_at',
+        'last_at',
+        'ip',
+        'token_id',
+        'action',
+        'target',
+        'status',
+        'actor_user_id',
+        'actor_email',
+        'reason',
+        'window_start',
+        'count',
+      ],
+      [
+        [
+          WORLD_V1.m2mLog.call.id,
+          'call',
+          '2026-01-07T10:00:00.000Z',
+          '2026-01-07T10:00:00.000Z',
+          '203.0.113.10',
+          '7f3a91c2',
+          'member.add',
+          'member@arrakis.test → T1',
+          201,
+          null,
+          null,
+          null,
+          null,
+          1,
+        ],
+        [
+          WORLD_V1.m2mLog.refused.id,
+          'refused',
+          '2026-01-07T10:02:17.000Z',
+          '2026-01-07T10:08:40.000Z',
+          '198.51.100.7',
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          'wrong_token',
+          '2026-01-07T10:00:00.000Z',
+          14,
+        ],
+        [
+          WORLD_V1.m2mLog.switchOn.id,
+          'switch',
+          '2026-01-07T11:00:00.000Z',
+          '2026-01-07T11:00:00.000Z',
+          '192.0.2.25',
+          null,
+          null,
+          'on',
+          null,
+          U.admin.id,
+          U.admin.email,
+          null,
+          null,
+          1,
         ],
       ],
     ),

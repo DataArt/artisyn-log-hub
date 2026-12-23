@@ -11,14 +11,15 @@
  *  - `CLAUDECODE` / `CLAUDE_CODE_ENTRYPOINT` blanked, so the «running inside Claude Code» notice
  *    does not depend on who launched the suite;
  *  - stdin as a pipe (never a TTY): the installer's TTY-only connection check, confirmation
- *    prompt and `claude -p` smoke test never run; a `.claude/` prompt reads the given `stdin`.
+ *    prompt and `claude -p` smoke test never run; without a terminal it asks nothing (hook 5.2.3+).
  */
 import { spawn } from 'child_process';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as zlib from 'zlib';
-import { fakeHomeEnv, untar, type TempDirs } from './hook-process';
+import { expect } from '@playwright/test';
+import { authedRequest, fakeHomeEnv, untar, type TempDirs } from './hook-process';
 
 export interface InstallerCli {
   /** `<dir>/package/dist/index.js`. */
@@ -252,4 +253,45 @@ export function writeClaudeSettings(repo: string, settings: object): string {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
   return file;
+}
+
+/** `<home>/.artisyn/otel/<name>`, the per-user shared-receiver state (DD-4). */
+export const stateFile = (home: string, name: string) => path.join(home, '.artisyn', 'otel', name);
+export const sharedPortOf = (home: string) => readJson<{ port: number }>(stateFile(home, 'port.json')).port;
+
+/** Stops the shared receiver of `home` (an authenticated shutdown, DD-9) when one answers. */
+export async function shutdownSharedReceiver(home: string): Promise<void> {
+  const port = sharedPortOf(home);
+  const token = fs.readFileSync(stateFile(home, 'token'), 'utf8');
+  try {
+    await authedRequest(port, '/artisyn/shutdown', {}, { token, home });
+  } catch {
+    // Nothing listens (it never started or already exited).
+  }
+}
+
+/**
+ * Stops the shared receiver and waits until its heartbeat is gone. The shutdown request is sent
+ * again on every poll: a receiver that has just been spawned may write its heartbeat a moment
+ * before it answers on the port, and `shutdownSharedReceiver` swallows the refused connection.
+ */
+export async function stopSharedReceiver(home: string): Promise<void> {
+  const heartbeat = path.join(home, '.artisyn', 'upload', 'heartbeat.json');
+  await expect
+    .poll(async () => {
+      if (fs.existsSync(heartbeat)) await shutdownSharedReceiver(home);
+      return fs.existsSync(heartbeat);
+    }, { timeout: 15_000, intervals: [500] })
+    .toBe(false);
+}
+
+/** Best effort: kill the receiver holding `<home>/.artisyn/upload/uploader.lock` (one a hook run spawned). */
+export function killUploaderOf(home: string | undefined): void {
+  if (!home) return;
+  try {
+    const lock: unknown = JSON.parse(fs.readFileSync(path.join(home, '.artisyn', 'upload', 'uploader.lock'), 'utf8'));
+    if (typeof lock === 'object' && lock !== null && 'pid' in lock && typeof lock.pid === 'number' && lock.pid !== process.pid) process.kill(lock.pid);
+  } catch {
+    // no lock, or the process is already gone
+  }
 }

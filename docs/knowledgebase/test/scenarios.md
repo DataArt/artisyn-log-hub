@@ -4,7 +4,7 @@ title: Scenario suite (isolated stand, Playwright)
 description: npm run test:scenarios — builds an isolated stand into tmp/scenarios/stand once, runs every auth mode (A none, B password-confirm, C password, D strict-managed, E cognito-oauth) at the same time on stands of their own (port, scn_* schema; modes A and C as a 6-worker parallel and a 1-worker @serial invocation on two stands at once), drives them with Playwright through shared fixtures and helpers, and proves the dev DB and server/src/public/static stayed untouched.
 resource: scripts/scenarios/run.mjs
 tags: [testing, scenarios, playwright, stand, e2e, fixtures]
-generated: { by: "claude-code", at: "2026-12-22T01:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-23T16:00:00+04:00" }
 ---
 
 The scenario suite replaces the dev-server e2e suite ([e2e-tests.md](./e2e-tests.md)) step by
@@ -96,7 +96,7 @@ fails `probeStandHealth` between two of them makes the rest `stand-failed`:
   (`planInvocations`, `countTests` = `playwright --list`).
 - **`@serial`** (title tag, matched as `/@serial\b/`): admin, instance or global pricing writes;
   reads across all users; or a host-level resource that is not unique per test. Tagged today:
-  S-ADM-01 (release-check singleton), S-ADM-02 and S-AUTH-09 (demote every other admin for a
+  S-M2M-01 (server starts of its own and an `npx` run), S-ADM-01 (release-check singleton), S-ADM-02 and S-AUTH-09 (demote every other admin for a
   moment), S-INGEST-03 and S-HOOK-09 (global `clearFailed`), S-REPO-11 (renames the stand's
   `export-import` dir), S-SECRETS-01 (instance-wide scan backlog, unscoped counts), plus S-HOOK-04
   and S-HOOK-01 (they spawn dozens of hook processes; in the 6-worker pass they slowed every worker until the suite went red, 2026-12-08). They restore
@@ -157,6 +157,17 @@ The input hash covers every file `git ls-files -co --exclude-standard` lists und
   `GET /health` answers. A `restartOnce` mode (D) is stopped after that first health check and
   spawned again on the same schema; `startStand` returns only after the second health check, so
   the restart is over before Playwright starts.
+- Every mode accepts the fixed M2M token `STAND_M2M_TOKEN` (`M2M_TOKEN_HASHES` in `standEnv()`), so
+  scenarios can create users through the M2M API and the admin panel always has its M2M tab. The
+  on/off switch of that API belongs to the whole stand: use it only on a stand of your own.
+- **A stand of the scenario's own** (`helpers/own-stand.ts`): `startOwnStand(mode, env)` runs the same
+  build (`STAND_ENTRY`) with env values on top of the mode's (`null` unsets one), and `restart(env?)`
+  starts the server again on the same schema and port (`restartStand` in `stand.mjs`; it rejects with
+  the end of the log when the server does not start). For behaviour of the server's start; everything
+  else uses the shared stand. The runner's `stopStand` ends an own stand whose Playwright worker was
+  killed: each one is recorded in `own-stands/` of the runner stand's run dir. Its schema labels are
+  in `tmp/scenarios/schemas-own.json`, its restart port is outside the ephemeral range, and its
+  coverage goes to the runner's stand.
 - 2026-12-04 public-deploy-hardening additions to `standEnv()`: modes A and C run with `TRUST_PROXY=loopback` (a request with `X-Forwarded-Proto: https` is Secure and gets `__Host-loghub.sid`, S-PLAT-01 step 8; the browser and the hook never send it); every mode has `API_KEY_FAIL_LIMIT=1000`, and S-KEY-01 step 16 reaches it from the IPv6 loopback so 127.0.0.1 is never throttled; mode E adds `COGNITO_ALLOWED_PROVIDERS=DataArt,Partner` and `COGNITO_PROVIDER_EMAIL_DOMAINS=Partner:partner.test`, and the mock OIDC provider puts an `identities` claim naming the authorize request's `identity_provider` into every ID token unless the login overrides it (S-AUTH-10 steps 13–17).
 - Environment: only OS essentials are inherited; everything app-related comes from
   `standEnv()` in `tests/scenarios/modes.ts`. No `.env` file is ever read (the bundle would load
@@ -251,6 +262,8 @@ Every spec imports `test`/`expect` from here.
 | `export-import.ts` | repository export/import jobs through the API: `exportRepo(api, repoId, body)` → `{ jobId, zip }` (start, poll, download), `startExport` / `stageImport` (raw responses for refusal checks), `importZip(api, repoId, zip)` (stage, confirm, poll to `done`), `stageBootstrap` / `confirmBootstrap` / `bootstrapImport` (the no-target-repo import), `waitForJob(api, statusPath)` |
 | `hook-process.ts` | the hook as child processes, for the S-HOOK scenarios (ported from `hook/.claude/telemetry_tool/__tests__/test-helpers.js`): `tempDirs()` (every sandbox under `os.tmpdir()`, never in this repo — a non-git cwd under the repo would resolve its git root), `copyToolDir`, `makeFakeGitRepo({ remote, branch, userName })`, `makeFakeHome`, `writeConfig` / `writeStandConfig` (the `ARTISYN` config: `serverUrl` in `log-hub.json`, the key only in `log-hub.local.json`, OTEL and prompt uploads off by default — `QUIET_HOOK_CONFIG`), `runScript` / `runHook` / `runPromptUpload` / `runNodeScript` (exit code, stdout, elapsed ms), `startFakeLogHub` (records method, path, query, headers, raw body; answers 201 `{warnings: []}`, a scripted status, `hang` or `drop`), readers `readHookLog`, `readManifest`, `readRecommendations`; the OTEL receiver: `freeLoopbackPort`, `spawnReceiver`, `startReceiver`, `waitForExit`, `stopReceiver`, `rawRequest` (one fresh connection per request); `writeFakeMcpServer`, `writeFakeClaude(behavior)` + `pathWith(dir)`; the built plugin: `installBuiltPlugin(standUrl, repo)` (the plugin archive from the stand's own installer tarball), `runPluginEvent` (every command `hooks/hooks.json` registers for an event); `[win]` process probes; `normalizePath` (DD SC6: `realpathSync.native` + forward slashes) |
 | `installer.ts` | the hooks installer CLI for the S-INST scenarios: `unpackInstaller(standUrl, dirs)` unpacks the stand's own `GET /static/artisyn-hooks-installer.tgz` (what `npx <server>/static/…tgz` runs), `runInstaller(cli, cwd, args, { home, fakeClaudeDir, stdin, env })` runs `node package/dist/index.js` with a fake HOME, a PATH stripped of every real `claude` (optionally a fake one first), `CLAUDECODE` blanked and stdin a pipe (never a TTY); `patchedPluginArchive(cli, dirs, { entry: content })` → a modified `hooks.tar.gz` for `ARTISYN_HOOKS_ARCHIVE_PATH`; `treeHashes(root)`, `filesContaining(root, needle)`, `fakeClaudeCalls(callsLog)`, `readJson`, `writeClaudeSettings`, `USER_SETTINGS` (the design's user `.claude/settings.json`) |
+| `own-stand.ts` | `startOwnStand(mode, env)` → `{ url, schema, runDir, readLog, restart, stop }`: a stand a scenario starts and restarts itself (see "A stand of the scenario's own" above). Override the `stand` fixture with it, as `s-m2m-01.spec.ts` does, and `db` / `api` / `users` / `page` use it too |
+| `m2m.ts` | the M2M API as a platform's server calls it: `m2mClient(url, token)` with `call` / `expectCall(status, …)` / `expectError(status, code, …)`, `createOrGet` (the function of `m2m/README.md`), `createM2mUser` |
 | `secrets.ts` | the secret audit for S-SECRETS-01: fake values generated at run time (`fakeAwsKeyId`, `fakeGithubToken` with a valid CRC32 checksum, `fakeTeamToken(prefix)`) so no literal key is in the repo; transcript line builders (`promptLine`, `toolUseLine`, `toolResultLine`, `answerLine`, `transcriptClock`); `sessionSecrets`, `secretReport`, `keyFiles`, `okMarks` and `waitForSessionSecrets(api, sessionId, until)` (polls until the background scan reports `scanned`); `leakedValues(text, values)` for the no-value checks |
 
 The first four were copied from `tests/e2e/helpers/` without the hard-coded dev-server URL.
@@ -338,6 +351,16 @@ S-INGEST-04 (6000-line Cyrillic/emoji transcript in three v2 chunks: retry, out 
 parameter refusal, a foreign uploadId, byte-exact assembly, last writer wins, the Logs tab),
 S-PLAT-01 (`/health`, `/health/version`, the strict CSP / `X-Frame-Options` / `nosniff` on API,
 SPA, `/static` and `/assets` responses, error bodies without stacks or paths, no CORS).
+
+S-M2M-01 (`tests/scenarios/platform/s-m2m-01.spec.ts`, mode A, `@serial`, on a stand of its own)
+follows `m2m/README.md` as a platform's operator does: the real token generator, the `.env` line
+through `docker compose config`, the provisioning calls, the installer command taken from the
+document's text and run with `npx` in a repository without `.claude/`, and a session of the installed
+hook visible in the team. Then the rest of the M2M API: refused tokens, a missing and a malformed
+`M2M_TOKEN_HASHES`, a repeated provisioning run, keys, settings at every level, user and team
+lifecycle, rotation with two tokens, the log and the switch on Admin → M2M. The first sign-in of a
+created user is checked per auth mode in S-AUTH-07 (step 7) and S-AUTH-10 (step 18); `azure-oauth`
+has no stand. A new command or call in that document may need a change here.
 
 The hook scenarios (`tests/scenarios/hook/s-hook-0[1247].spec.ts`, `s-hook-09.spec.ts`, helper
 `helpers/hook-process.ts`) run the real hook scripts as child processes in throwaway projects under

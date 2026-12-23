@@ -1,4 +1,5 @@
 import { apiKeyCache } from '../api-keys/api-key-cache';
+import { afterCommit } from '../database/ambient-transaction';
 import {
   API_KEY_CACHE_INVALIDATE_MESSAGE,
   isApiKeyCacheInvalidateMessage,
@@ -55,12 +56,16 @@ export function stopListeningForApiKeyInvalidation(): void {
 /**
  * The single invalidation entry point for callers: drops the entries from
  * this process's cache, then asks the primary to do the same everywhere.
+ * Inside an ambient transaction it waits for the commit: until then a request
+ * would re-read the old row and cache it again.
  */
 export function invalidateApiKeyCache(target: {
   keyId?: number;
   userId?: number;
 }): void {
-  if (target.keyId !== undefined) apiKeyCache.deleteByKeyId(target.keyId);
-  if (target.userId !== undefined) apiKeyCache.deleteByUserId(target.userId);
-  sendApiKeyInvalidation(target);
+  void afterCommit(() => {
+    if (target.keyId !== undefined) apiKeyCache.deleteByKeyId(target.keyId);
+    if (target.userId !== undefined) apiKeyCache.deleteByUserId(target.userId);
+    sendApiKeyInvalidation(target);
+  });
 }

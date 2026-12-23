@@ -526,7 +526,7 @@ jobs:
 
   # npm supply chain (FR-6): lockfile-lint (every resolved URL is https on registry.npmjs.org)
   # and `npm audit signatures` (registry signatures and provenance of the installed tree) for the
-  # four npm lock files. Rows: lockfile-lint/npm, npm-signatures/npm.
+  # five npm lock files. Rows: lockfile-lint/npm, npm-signatures/npm.
   supply-chain:
     needs: changes
     runs-on: ubuntu-24.04
@@ -534,7 +534,7 @@ jobs:
     env:
       LOCKFILE_LINT_VERSION: 5.1.0
       # Directories holding the npm lock files in scope. client/ uses bun.lock (no URLs).
-      LOCK_DIRS: . server hook artisyn-hooks-installer
+      LOCK_DIRS: . server hook artisyn-hooks-installer m2m
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

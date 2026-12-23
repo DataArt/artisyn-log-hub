@@ -84,6 +84,28 @@
     ]
   },
   {
+    "section": "Part of a larger solution",
+    "articles": [
+      {
+        "slug": "larger-solution",
+        "title": "Log Hub as part of a larger solution",
+        "description": "Build Log Hub into your own platform: its server sets up users, teams, keys and repositories over the M2M API, and people start working right away."
+      },
+      {
+        "slug": "m2m-api",
+        "title": "Connect a larger platform (M2M API)",
+        "description": "Let a larger platform manage Log Hub users, teams, keys and repositories with one token: turn the M2M API on, use its switch and read its log."
+      },
+      {
+        "slug": "m2m-guide",
+        "title": "M2M integration guide and API reference",
+        "downloadable": true,
+        "source": "../m2m/README.md",
+        "description": "For developers of a platform: generate the token, set up a user from nothing, install the hooks without a terminal, and every route with its errors."
+      }
+    ]
+  },
+  {
     "section": "Using Log Hub",
     "articles": [
       {

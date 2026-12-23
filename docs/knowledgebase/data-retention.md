@@ -1,13 +1,13 @@
 ---
 type: "Reference"
 title: "Session Data Retention"
-description: "Automated session retention/purge job: config env vars, eligibility rules, purge mechanics, audit trail, and the hook-side project-local OTEL file prune."
+description: "Automated session retention/purge job: config env vars, eligibility rules, purge mechanics, audit trail, the M2M log step, and the hook-side project-local OTEL file prune."
 tags:
   - retention
   - sessions
   - scheduler
   - hooks
-generated: { by: "claude", at: "2026-11-25T18:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-23T18:00:00+04:00" }
 ---
 
 # Session Data Retention
@@ -29,8 +29,9 @@ setting and session-age stats (read-only, see Related).
 | `SESSION_RETENTION_DAYS` | `30` | Root sessions whose earliest log row is older than this many days become eligible for purge |
 | `SESSION_RETENTION_CHECK_INTERVAL_MS` | `1800000` (30 min) | How often the scheduler ticks and checks for eligible sessions |
 | `SESSION_RETENTION_PURGE_BATCH_SIZE` | `200` | Max root sessions purged per tick, so one tick's work stays bounded even after a large backlog (e.g. first deploy) |
+| `M2M_LOG_RETENTION_DAYS` | `365` | Records of the M2M log (`m2m_log`) older than this are deleted in the same tick, by `M2mLogService.deleteExpired()`; the step has its own error handling, so it runs even when the session purge fails |
 
-All three fall back to their default via `Number(process.env.X) || default` if unset, empty, or
+The three `SESSION_*` variables fall back to their default via `Number(process.env.X) || default` if unset, empty, or
 non-numeric — there is no required configuration. Renamed from `SESSION_RETENTION_INTERVAL_MS` /
 `SESSION_RETENTION_BATCH_SIZE` to the current names with no backward-compatible fallback: a
 deployment still setting the old names silently falls back to defaults instead of erroring.

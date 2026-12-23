@@ -169,7 +169,12 @@ export interface OkMarkRow {
 }
 
 export interface SecretFilesResponse {
+  /** Files that hold secrets: globs such as `config/*.pem`, or `Read(…)` rules of Claude Code. */
   patterns: string[];
+  /**
+   * `custom`: a list saved here. `deny-rules`: the `Read(…)` deny rules of the project settings in
+   * the owner's latest session that reported them. `none`: neither is known, the list is empty.
+   */
   source: SecretFilesSource;
   fromSessionId?: string;
   /** How `fromSessionId` is named (its first prompt, branch, start). */
@@ -190,17 +195,22 @@ export type RepoSecretPatternRow = TeamSecretPatternRow;
 
 /** A team pattern that also applies to the repository (read-only here). */
 export interface InheritedTeamPatternRow {
+  /** The team the pattern belongs to; it is changed there. */
   teamId: number;
   teamName: string;
   name: string;
+  /** JavaScript regular expression; the text it matches is reported as a secret. */
   regex: string;
+  /** Severity of the findings: `critical`, `high`, `medium`, `low` or `info`. */
   severity: string;
+  /** `time-limit` when the scan turned the pattern off because it ran too long, else null. */
   disabledReason: string | null;
 }
 
 export interface RepoSecretPatternsResponse {
   /** The caller owns the repository row: the write routes accept it. */
   canEdit: boolean;
+  /** The repository's own patterns, the one created first at the top. */
   patterns: RepoSecretPatternRow[];
   /** Enabled and disabled patterns of the teams that hold this repository URL and its owner. */
   teamPatterns: InheritedTeamPatternRow[];
@@ -249,19 +259,34 @@ export interface TeamSecretAggregatesResponse {
 
 export interface TeamSecretPatternRow {
   id: number;
+  /** Unique among the patterns of the team or repository, upper and lower case being different. */
   name: string;
+  /** JavaScript regular expression; the text it matches is reported as a secret. */
   regex: string;
+  /** Severity of the findings: `critical`, `high`, `medium`, `low` or `info`. */
   severity: string;
+  /** Texts in which the pattern must find a secret; checked at every save. */
   examplesMatch: string[];
+  /** Texts in which it must find none; checked at every save. */
   examplesNoMatch: string[];
+  /**
+   * `time-limit` when the scan turned the pattern off because it ran too long on a transcript;
+   * saving the pattern again turns it on. Null while the pattern is in use.
+   */
   disabledReason: string | null;
+  /** Time of the last save, ISO 8601. */
   updatedAt: string;
 }
 
-export interface TeamSecretPatternsResponse {
+export interface TeamSecretPatternSet {
+  /** Grows by one with every change of the team's patterns; 0 before the first one. */
   version: number;
-  rescan: { done: number; total: number };
+  /** The patterns, the one created first at the top. */
   patterns: TeamSecretPatternRow[];
+}
+
+export interface TeamSecretPatternsResponse extends TeamSecretPatternSet {
+  rescan: { done: number; total: number };
 }
 
 export interface TeamPatternTestResponse {

@@ -328,6 +328,14 @@ const ADMIN_ROWS: ScreenRow[] = (
         heading: 'How cost is calculated',
       },
     },
+    {
+      id: 'admin.m2m',
+      tab: { group: 'admin', id: 'm2m' },
+      title: 'Admin: M2M',
+      // Shown because every stand is started with an M2M token (modes.ts).
+      expectText: 'What the token can do',
+      docRef: { file: `${HELP}/m2m-api.md`, heading: 'The M2M page' },
+    },
   ] satisfies Array<Omit<ScreenRow, 'story' | 'route' | 'role' | 'modes'>>
 ).map((r): ScreenRow => ({
   ...r,
@@ -1148,6 +1156,9 @@ const HELP_ARTICLES: Array<[string, string]> = [
   ['getting-started', 'Your first session'],
   ['authentication-modes', 'Authentication modes'],
   ['server-configuration', 'Server settings'],
+  ['larger-solution', 'Log Hub as part of a larger solution'],
+  ['m2m-api', 'Connect a larger platform (M2M API)'],
+  ['m2m-guide', 'Log Hub as a module of a larger platform: the M2M API'],
   ['trust-model', 'Trust model'],
   ['deployment-architecture', 'Deployment architecture & data flow'],
   ['how-hook-works', 'How the Telemetry Hook Works'],
@@ -1180,6 +1191,7 @@ const HELP_ARTICLES: Array<[string, string]> = [
 const HELP_SOURCE: Record<string, string> = {
   'install-hook': 'hook/INSTALL_HOOK.md',
   'how-hook-works': 'hook/HOW_HOOK_WORKS.md',
+  'm2m-guide': 'm2m/README.md',
 };
 
 const HELP_ROWS: ScreenRow[] = HELP_ARTICLES.map(([slug, h1]): ScreenRow => ({

@@ -8,6 +8,7 @@ import {
 import { SchedulerRegistry } from '@nestjs/schedule';
 import { sql } from 'drizzle-orm';
 import { RebuildGovernor } from '../common/load-governor/rebuild-governor';
+import { afterCommit } from '../database/ambient-transaction';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
 import { secretFindings } from '../database/schema';
@@ -150,10 +151,14 @@ export class SecretScanService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Post-commit nudge: drains now, or right after the running drain. Never throws and never
-   * blocks the caller.
+   * Post-commit nudge: drains now, or right after the running drain; inside an ambient
+   * transaction, once it is committed. Never throws and never blocks the caller.
    */
   notify(): void {
+    void afterCommit(() => this.nudge());
+  }
+
+  private nudge(): void {
     if (this.stopped) return;
     if (this.inFlight !== null) {
       this.rerunRequested = true;

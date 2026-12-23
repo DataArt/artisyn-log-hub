@@ -3,7 +3,7 @@ type: reference
 title: CI Security Scans
 description: The report-only security workflows (security-scans, virustotal, security-report), their triggers, the SNYK_TOKEN/VIRUS_TOTAL_KEY secrets, fork behaviour, the unified row format and label table, the PR-description block, the ci-reports branch and badge, the .snyk policy, the config-guard allowlist, the FR-27 repository settings and the owner rollout; also lists checks.yml / release.yml and the release VirusTotal scopes
 tags: [ci, security, github-actions, snyk, virustotal, supply-chain]
-generated: { by: "human:denistsyplakov", at: "2026-11-09" }
+generated: { by: "claude-code", at: "2026-12-23T18:00:00+04:00" }
 ---
 
 # CI Security Scans
@@ -45,7 +45,7 @@ workflow that is not a required check (FR-30). `security-scans` uses no `paths-i
 | `snyk-oss` | Snyk CLI (pinned, sha256-checked) `test` prod and `--dev` over `--all-projects`, plus the extracted tarballs; `snyk monitor` only on push to `main` and nightly; SARIF category `snyk-oss` | `snyk-oss/prod`, `/dev`, `/kit` |
 | `dependency-review` | `actions/dependency-review-action` (`warn-only`, GPL/AGPL `deny-licenses`; a dual-licensed package used under its non-GPL option goes into `allow-dependencies-licenses` by purl, today `pkg:cargo/self_cell` = "Apache-2.0 OR GPL-2.0-only" for AgentBook's egui); PRs only. The action has no path filter, so `scan-rows.js` drops changes whose manifest is under `docs/pocs/` (like Snyk's `--exclude=…pocs`) and notes "N PoC manifest(s) ignored" | `dependency-review/pr` |
 | `config-guard` | `node scripts/ci/config-guard.js` (executable-config guard, FR-4) | `config-guard/repo` |
-| `supply-chain` | `lockfile-lint` (every `resolved` URL is `registry.npmjs.org`) and `npm audit signatures` | `lockfile-lint/npm`, `npm-signatures/npm` |
+| `supply-chain` | `lockfile-lint` (every `resolved` URL is `registry.npmjs.org`) and `npm audit signatures`, over the npm lock files in `LOCK_DIRS` (root, `server`, `hook`, `artisyn-hooks-installer`, `m2m`) | `lockfile-lint/npm`, `npm-signatures/npm` |
 | `workflow-lint` | actionlint and zizmor (SARIF category `zizmor`) | `actionlint/workflows`, `zizmor/workflows` |
 | `dockerfile-lint` | hadolint over the Dockerfiles (config `.hadolint.yaml`: DL3008, apt version pinning, is ignored — mirrors drop old versions), `docker compose config` over the compose files | `hadolint/dockerfiles`, `compose/config` |
 | `node-runtime` | `scripts/ci/node-runtime-check.js`: Node version of `Dockerfile` and `docker-dev/Dockerfile` vs `is-my-node-vulnerable` and the latest patch on nodejs.org | `node-runtime/dockerfile`, `/docker-dev` |

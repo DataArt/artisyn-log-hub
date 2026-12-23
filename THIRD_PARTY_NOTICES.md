@@ -4,7 +4,8 @@ Artisyn Log Hub is released under the MIT licence (see [LICENSE](./LICENSE)). It
 third-party open-source packages listed below. Each package remains under its own licence.
 
 This list was generated with `license-checker-rseidelsohn --production` over the root, `client/`,
-`server/`, `hook/` and `artisyn-hooks-installer/` packages. The telemetry hook and the installer
+`server/`, `hook/` and `artisyn-hooks-installer/` packages; the one package bundled into the M2M
+token generator (`m2m/`) is added by hand. The telemetry hook and the installer
 have no third-party runtime dependencies. Build and development tooling (compilers, bundlers,
 linters, test runners, type definitions) is not part of the distributed product and is not listed.
 
@@ -15,11 +16,11 @@ ship inside each package. The full licence text of every package under another l
 
 ## Summary
 
-606 packages.
+607 packages.
 
 | Licence | Packages |
 |---|---:|
-| MIT | 512 |
+| MIT | 513 |
 | ISC | 57 |
 | Apache-2.0 | 16 |
 | BSD-3-Clause | 6 |
@@ -59,6 +60,7 @@ ship inside each package. The full licence text of every package under another l
 | `@nestjs/terminus` | 11.1.1 | MIT | server | https://github.com/nestjs/terminus |
 | `@noble/ciphers` | 1.3.0 | MIT | client | https://github.com/paulmillr/noble-ciphers |
 | `@noble/hashes` | 1.8.0 | MIT | client | https://github.com/paulmillr/noble-hashes |
+| `@noble/hashes` | 2.5.1 | MIT | m2m (bundled into the token generator) | https://github.com/paulmillr/noble-hashes |
 | `@nuxt/opencollective` | 0.4.1 | MIT | server | https://github.com/nuxt-contrib/opencollective |
 | `@phc/format` | 1.0.0 | MIT | server | https://github.com/simonepri/phc-format |
 | `@pinojs/redact` | 0.4.0 | MIT | server | https://github.com/pinojs/redact |

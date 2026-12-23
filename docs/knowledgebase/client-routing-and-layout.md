@@ -5,7 +5,7 @@ description: "React SPA routing, layout, provider hierarchy, major page componen
 tags:
   - client
   - routing
-generated: { by: "claude-code", at: "2026-12-22T12:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-23T18:00:00+04:00" }
 ---
 
 # Client Component Hierarchy
@@ -289,7 +289,7 @@ the URL. The team Spend tab uses the same `sp` / `so` params as the repository o
 [location.state tab seeding](#locationstate-tab-seeding)).
 
 ### `AdminPage` (`pages/admin/AdminPage.tsx`)
-Admin-only panel; tabs from `visibleTabs('admin', { isAdmin })` (`ADMIN_TABS`), URL-backed via `useAdminTabState`. The Repos / Teams / Users tabs use `AdminDataTable` (TanStack Table): client-side sort, a debounced 300 ms filter on the name / URL / email column. System Info: [`system-info-and-cluster.md`](system-info-and-cluster.md).
+Admin-only panel; tabs from `visibleTabs('admin', { isAdmin, m2mConfigured })` (`ADMIN_TABS`), URL-backed via `useAdminTabState`. The M2M tab (`AdminM2mTab`: switch, token ids, actions, `M2mLogTable`) exists only when `GET /api/v1/admin/m2m` answers `configured: true` (`useM2mAdminState`, also read by the All views map); without a token `?tab=m2m` opens the default tab. The Repos / Teams / Users tabs use `AdminDataTable` (TanStack Table): client-side sort, a debounced 300 ms filter on the name / URL / email column. System Info: [`system-info-and-cluster.md`](system-info-and-cluster.md).
 
 **Route guard** (`AdminGuard` in `main.tsx`): redirects to `/main` if `user.role !== 'admin'`; placed inside `AppLayout` before the `*` catch-all. `AppLeftNav` shows the `ShieldCheck` "Admin Panel" link only to admins.
 

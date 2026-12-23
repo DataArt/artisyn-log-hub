@@ -35,11 +35,12 @@ It shares Postgres with the server tests and the e2e suites, so it runs serially
 | `setup/global-setup.ts` | fresh `contract_<uuid>` schema, migrations, world-v1, one app on a free port (`CONTRACT_BASE_URL`); temp dirs for upload queue / export-import |
 | `setup/global-teardown.ts` | closes the app, removes the temp dirs, drops the schema |
 | `fixtures/world-v1.sql.ts` | the deterministic world: raw SQL, explicit ids, fixed dates, sequences moved to 1000; `WORLD_V1` (ids) and `WORLD_V1_REFS` (`@ref` names) |
+| `fixtures/m2m-token.ts` | the server's fixed M2M token and its hash value (F28) |
 | `oracle.ts` | the independent SQL oracle: `pg.Pool` with `search_path` = the contract schema only, `q(sql, args)`, schema checksums, table snapshots |
 | `types.ts` | the registry row format (`ContractCase`, `ReadSpec`, `WriteSpec`, `FieldMap`) |
 | `run-case.ts` | `runCase(row, ctx)`, `ContractContext` (one real login per actor), `callable()`, `resetWorld()` |
 | `registry/index.ts` | collects the families: `FAMILIES`, `casesOf()`, `registryRoutes()` |
-| `registry/f<NN>-<family>.ts` | one family's rows (F01-F26) |
+| `registry/f<NN>-<family>.ts` | one family's rows (F01-F28) |
 | `registry/oracle-sql.ts` | shared hand-written SQL: session cost (own / with sub-agents), the listed root sessions of a repository, ISO timestamps for jsonb |
 | `f<NN>.contract-spec.ts` | one `it.each` per family |
 | `routes.contract-spec.ts` | the meta-test: router (Nest metadata and the Express 5 stack) vs registry |
@@ -51,7 +52,8 @@ It shares Postgres with the server tests and the e2e suites, so it runs serially
   test and the code can agree on the same mistake.
 - **Write the SQL differently from the app.** Plain `count(*)` sub-queries, one `SELECT` per
   metric, no copy of the service's CTE. Copying the service's SQL turns the row into a tautology.
-- **World data only through `world-v1.sql.ts`.** A row never seeds data through the API. When a
+- **World data only through `world-v1.sql.ts`.** A row never seeds data through the API, and
+  `arrange` is only for a state that no other row could run in. When a
   family needs more data, extend the world (new ids below 1000, keep existing ids stable) and
   re-run the whole suite: other rows may count the same tables.
 - **Ids above 1000 are the API's.** After loading, every sequence is at 1000, so anything a call
@@ -111,14 +113,20 @@ It shares Postgres with the server tests and the e2e suites, so it runs serially
      reads as delete + insert); `derived: [...]` names tables the call recomputes (per-session
      stats) — they may change, all other unwatched tables may not;
    - `noDb` — a file/env/static route: the whole schema is unchanged;
-   - nothing — only for negative rows (status >= 400), which always get the unchanged-schema check;
+   - nothing — only for negative rows (status >= 400), which then get the unchanged-schema check. A
+     negative row that does write something (a refused or failed M2M call writes `m2m_log`) has
+     `write` instead. Refused M2M calls are written up to 2 s later, so their rows also need `settle`;
+     without it the late write would hit the next row;
    - `sameExpectedAs: '<id>'` — a report twin compared answer-to-answer with another row.
 
    Row-level extras: `expect.bodyMatches` (top-level keys deep-equal, for golden values and error
    codes), `expect.bodyText` (a file download, byte for byte), `freshSession: true` (the row ends
    or opens a session — logout, login, delete-account — so the actor logs in afresh and the agent
    is dropped afterwards), `settle: { until: '<boolean SQL>' }` (wait for a background job the
-   call started, e.g. an export, before the "after" snapshot).
+   call started, e.g. an export, before the "after" snapshot), `arrange: { sql, undo? }` (a database
+   state that would break every other row, e.g. the M2M switch turned off or a table that refuses
+   inserts; `undo` takes back DDL, which a world reload does not), `repeatBefore: n` (the same request
+   n times first, for limits).
 3. A route that cannot have a contract check at all is still listed, explicitly:
    `{ id: 'F03-azure-callback', route: 'GET /api/auth/callback', kind: 'excluded', reason: 'needs real Azure' }`.
 4. Run `npm run test:contract`. A failing row prints its id, route, actor and every

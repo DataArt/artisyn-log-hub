@@ -6,7 +6,7 @@
 // For one registry row it: reloads world-v1 when the row writes; snapshots the DB; calls the route
 // on the shared app (CONTRACT_BASE_URL) as the row's actor; checks the status; then proves the
 // answer with the row's independent SQL (read), the snapshot delta (write) or an unchanged schema
-// (noDb and every negative row). All mismatches of a row are reported together, with its id,
+// (noDb and every negative row without `write`). All mismatches of a row are reported together, with its id,
 // route and a response-vs-SQL diff.
 //
 // No imports from src/** — except, through setup/world-session-costs.ts, the session-cost writer
@@ -827,19 +827,34 @@ export async function runCase(
     );
   }
 
-  if (c.resetWorld ?? (c.write !== undefined || ctx.worldDirty)) {
+  const changesDb = c.write !== undefined || c.arrange !== undefined;
+  if (c.resetWorld ?? (changesDb || ctx.worldDirty)) {
     await resetWorld();
     ctx.worldDirty = false;
   }
-  if (c.write !== undefined) ctx.worldDirty = true;
+  if (changesDb) ctx.worldDirty = true;
   if (c.freshSession) ctx.drop(c.actor);
   // Log in before any snapshot: the login itself only touches auth_sessions (volatile), but
   // keeping it out of the measured window keeps the window exactly "this one request".
   await ctx.agentFor(c.actor);
 
+  if (c.arrange) await q(c.arrange.sql);
+  try {
+    await measureCase(c, ctx, label);
+  } finally {
+    if (c.arrange?.undo !== undefined) await q(c.arrange.undo);
+  }
+}
+
+/** The measured part of `runCase`: snapshots, the request and every comparison. */
+async function measureCase(
+  c: CallCase,
+  ctx: ContractContext,
+  label: string,
+): Promise<void> {
   const failures: string[] = [];
   const negative = c.expect.status >= 400;
-  const guardSchema = c.noDb === true || negative;
+  const guardSchema = c.noDb === true || (negative && c.write === undefined);
   const tables = guardSchema || c.write ? await schemaTables() : [];
   const outside =
     c.write && c.write.unchangedElse !== false
@@ -851,9 +866,9 @@ export async function runCase(
   const beforeOutside = outside.length
     ? await schemaChecksum(outside)
     : undefined;
-  const prep =
-    c.write && !negative ? await prepareWrite(c.write, failures) : undefined;
+  const prep = c.write ? await prepareWrite(c.write, failures) : undefined;
 
+  for (let i = 0; i < (c.repeatBefore ?? 0); i += 1) await callRoute(c, ctx);
   const res = await callRoute(c, ctx);
   if (c.freshSession) ctx.drop(c.actor);
   if (c.settle && res.status === c.expect.status) {

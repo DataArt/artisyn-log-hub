@@ -12,6 +12,7 @@ import {
   count,
   countDistinct,
   eq,
+  gt,
   isNull,
   min,
   ne,
@@ -24,6 +25,7 @@ import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
 import * as schema from '../database/schema';
 import type { RepoConfigJson } from '../database/schema';
+import { isUniqueViolation } from '../database/unique-violation';
 import { deleteTeamRepo } from '../logs/budgets/budgets-cleanup';
 import { PLACEHOLDER_IMPORT_USER_PASSWORD_HASH } from '../logs/logs.service';
 import {
@@ -54,6 +56,38 @@ const OWNER_CANNOT_LEAVE_MESSAGE =
 export const LINK_WITHOUT_MEMBER_DATA_MESSAGE =
   'Cannot link this URL: no current member of the team has uploaded sessions for it.';
 
+export type TeamRow = typeof schema.teams.$inferSelect;
+export type TeamLinkRow = typeof schema.teamRepositories.$inferSelect;
+export type TeamAccessMode = TeamRow['accessMode'];
+
+export interface TeamMemberFlags {
+  canInvite?: boolean;
+  isManager?: boolean;
+  isAdlcTrainer?: boolean;
+}
+
+/** One page of a list in ascending id order: at most `limit` rows with an id above `afterId`. */
+interface PageOptions {
+  afterId?: number;
+  limit: number;
+}
+
+/**
+ * The background team-scope recompute queued when a repository is linked has not finished
+ * (a `failed` row does not count: it is not going to finish).
+ */
+const RECOMPUTE_PENDING = sql<boolean>`EXISTS (
+  SELECT 1 FROM team_repo_recompute_queue q
+   WHERE q.team_repository_id = team_repositories.id
+     AND q.status IN ('pending', 'processing'))`;
+
+function teamNameTaken(cause: unknown): ConflictException {
+  return new ConflictException('Team name already taken', {
+    description: 'Conflict',
+    cause,
+  });
+}
+
 @Injectable()
 export class TeamsService {
   constructor(
@@ -64,12 +98,13 @@ export class TeamsService {
     private readonly secretScan: SecretScanService,
   ) {}
 
-  async createTeam(ownerId: number, name: string) {
+  /** Without `accessMode` the team is `restricted` (the column default). */
+  async createTeam(ownerId: number, name: string, accessMode?: TeamAccessMode) {
     try {
       return await this.db.transaction(async (tx) => {
         const rows = await tx
           .insert(schema.teams)
-          .values({ name, ownerId })
+          .values({ name, ownerId, accessMode })
           .returning();
         const team = rows[0];
 
@@ -86,11 +121,70 @@ export class TeamsService {
         return team;
       });
     } catch (err: unknown) {
-      if (isUniqueViolation(err)) {
-        throw new ConflictException('Team name already taken');
-      }
+      if (isUniqueViolation(err)) throw teamNameTaken(err);
       throw err;
     }
+  }
+
+  /**
+   * Any teams of the installation with their owner's email, for the M2M API only: there is no
+   * membership check. `name` is an exact match.
+   */
+  async listAllTeams(
+    options: PageOptions & { teamId?: number; name?: string },
+  ) {
+    const { teamId, name, afterId, limit } = options;
+    return this.db
+      .select({
+        id: schema.teams.id,
+        name: schema.teams.name,
+        ownerId: schema.teams.ownerId,
+        ownerEmail: schema.users.email,
+        accessMode: schema.teams.accessMode,
+        createdAt: schema.teams.createdAt,
+      })
+      .from(schema.teams)
+      .innerJoin(schema.users, eq(schema.users.id, schema.teams.ownerId))
+      .where(
+        and(
+          teamId === undefined ? undefined : eq(schema.teams.id, teamId),
+          name === undefined ? undefined : eq(schema.teams.name, name),
+          afterId === undefined ? undefined : gt(schema.teams.id, afterId),
+        ),
+      )
+      .orderBy(asc(schema.teams.id))
+      .limit(limit);
+  }
+
+  /**
+   * Reads the team and locks its row until the surrounding transaction ends. Whoever adds a member
+   * on the strength of the team's access mode takes this lock, and so does the switch to
+   * `transparent`: a team must not become transparent while somebody joins it as a restricted one.
+   */
+  async lockTeam(teamId: number, db: DrizzleDb = this.db): Promise<TeamRow> {
+    const [team] = await db
+      .select()
+      .from(schema.teams)
+      .where(eq(schema.teams.id, teamId))
+      .for('update');
+    if (!team) throw new NotFoundException('Team not found');
+    return team;
+  }
+
+  async hasMembersBesidesOwner(
+    team: { id: number; ownerId: number },
+    db: DrizzleDb = this.db,
+  ): Promise<boolean> {
+    const rows = await db
+      .select({ value: count() })
+      .from(schema.teamMembers)
+      .where(
+        and(
+          eq(schema.teamMembers.teamId, team.id),
+          ne(schema.teamMembers.userId, team.ownerId),
+        ),
+      );
+    return (rows[0]?.value ?? 0) > 0;
   }
 
   /**
@@ -167,41 +261,32 @@ export class TeamsService {
       throw new BadRequestException('No fields to update');
     }
 
-    if (set.accessMode === 'transparent') {
-      // Members joined under the restricted privacy promise, and that
-      // promise cannot be revoked — so switching a team that already has
-      // members besides the owner to 'transparent' is permanently locked.
-      // The reverse direction (transparent -> restricted) only ever reduces
-      // exposure and is never blocked.
-      const team = await this.getTeam(teamId);
-      const rows = await this.db
-        .select({ value: count() })
-        .from(schema.teamMembers)
-        .where(
-          and(
-            eq(schema.teamMembers.teamId, teamId),
-            ne(schema.teamMembers.userId, team.ownerId),
-          ),
-        );
-      if ((rows[0]?.value ?? 0) > 0) {
-        throw new ConflictException(
-          'Cannot switch to transparent: the team has members besides the owner',
-        );
-      }
-    }
-
     try {
-      const rows = await this.db
-        .update(schema.teams)
-        .set(set)
-        .where(eq(schema.teams.id, teamId))
-        .returning();
-      if (!rows[0]) throw new NotFoundException('Team not found');
-      return rows[0];
+      return await this.db.transaction(async (tx) => {
+        if (set.accessMode === 'transparent') {
+          // Members joined under the restricted privacy promise, and that
+          // promise cannot be revoked — so switching a team that already has
+          // members besides the owner to 'transparent' is permanently locked.
+          // The reverse direction (transparent -> restricted) only ever reduces
+          // exposure and is never blocked.
+          const team = await this.lockTeam(teamId, tx);
+          if (await this.hasMembersBesidesOwner(team, tx)) {
+            throw new ConflictException(
+              'Cannot switch to transparent: the team has members besides the owner',
+            );
+          }
+        }
+
+        const rows = await tx
+          .update(schema.teams)
+          .set(set)
+          .where(eq(schema.teams.id, teamId))
+          .returning();
+        if (!rows[0]) throw new NotFoundException('Team not found');
+        return rows[0];
+      });
     } catch (err: unknown) {
-      if (isUniqueViolation(err)) {
-        throw new ConflictException('Team name already taken');
-      }
+      if (isUniqueViolation(err)) throw teamNameTaken(err);
       throw err;
     }
   }
@@ -305,6 +390,74 @@ export class TeamsService {
   }
 
   /**
+   * The team's members with every acknowledgement timestamp, for the M2M API only (compare
+   * {@link getMembers}). The page runs over user ids. An unknown team has no members.
+   */
+  async listMembers(
+    teamId: number,
+    options: PageOptions & { userId?: number },
+  ) {
+    const { userId, afterId, limit } = options;
+    const member = schema.teamMembers;
+    return this.db
+      .select({
+        userId: member.userId,
+        email: schema.users.email,
+        isOwner: sql<boolean>`${member.userId} = ${schema.teams.ownerId}`,
+        canInvite: member.canInvite,
+        isManager: member.isManager,
+        isAdlcTrainer: member.isAdlcTrainer,
+        disclosureAcknowledgedAt: member.disclosureAcknowledgedAt,
+        joinedAt: member.joinedAt,
+      })
+      .from(member)
+      .innerJoin(schema.users, eq(schema.users.id, member.userId))
+      .innerJoin(schema.teams, eq(schema.teams.id, member.teamId))
+      .where(
+        and(
+          eq(member.teamId, teamId),
+          userId === undefined ? undefined : eq(member.userId, userId),
+          afterId === undefined ? undefined : gt(member.userId, afterId),
+        ),
+      )
+      .orderBy(asc(member.userId))
+      .limit(limit);
+  }
+
+  /**
+   * Adds a member without an invitation. Call it in a transaction that holds {@link lockTeam}, and
+   * pass `disclosureAcknowledged` only after checking that the person was shown the team's current
+   * access mode. A pending invitation of this person is accepted with it: they could not accept it
+   * any more. An existing membership is a unique violation.
+   */
+  async addMember(
+    teamId: number,
+    userId: number,
+    flags: TeamMemberFlags,
+    disclosureAcknowledged: boolean,
+  ): Promise<void> {
+    await this.db.insert(schema.teamMembers).values({
+      teamId,
+      userId,
+      canInvite: flags.canInvite,
+      isManager: flags.isManager,
+      isAdlcTrainer: flags.isAdlcTrainer,
+      disclosureAcknowledgedAt: disclosureAcknowledged ? new Date() : null,
+    });
+    await this.db
+      .update(schema.invitations)
+      .set({ status: 'accepted' })
+      .where(
+        and(
+          eq(schema.invitations.teamId, teamId),
+          eq(schema.invitations.inviteeId, userId),
+          eq(schema.invitations.status, 'pending'),
+        ),
+      );
+    await this.secretScan.invalidateTeamMember(teamId, userId);
+  }
+
+  /**
    * `callerId` is the owner or a manager (`TeamManagerGuard`). A manager may grant and revoke
    * `canInvite`, manager and trainer on any non-owner member, other managers included; only
    * the owner may change the owner's own row (403 otherwise).
@@ -312,18 +465,10 @@ export class TeamsService {
   async updateMember(
     teamId: number,
     targetUserId: number,
-    updates: {
-      canInvite?: boolean;
-      isManager?: boolean;
-      isAdlcTrainer?: boolean;
-    },
+    updates: TeamMemberFlags,
     callerId: number,
   ) {
-    const set: {
-      canInvite?: boolean;
-      isManager?: boolean;
-      isAdlcTrainer?: boolean;
-    } = {};
+    const set: TeamMemberFlags = {};
     if (updates.canInvite !== undefined) set.canInvite = updates.canInvite;
     if (updates.isManager !== undefined) set.isManager = updates.isManager;
     if (updates.isAdlcTrainer !== undefined) {
@@ -444,12 +589,7 @@ export class TeamsService {
         addedAt: schema.teamRepositories.addedAt,
         repositoryId: min(schema.repositories.id),
         sessionCount: countDistinct(schema.logRepositories.logId),
-        // The background team-scope recompute queued by addTeamRepository has not finished
-        // (a `failed` row does not count: it is not going to finish).
-        recomputePending: sql<boolean>`EXISTS (
-          SELECT 1 FROM team_repo_recompute_queue q
-           WHERE q.team_repository_id = ${schema.teamRepositories.id}
-             AND q.status IN ('pending', 'processing'))`,
+        recomputePending: RECOMPUTE_PENDING,
       })
       .from(schema.teamRepositories)
       .leftJoin(
@@ -477,6 +617,33 @@ export class TeamsService {
       .orderBy(asc(schema.teamRepositories.repoUrl));
   }
 
+  /** The team's links without anything derived from session data. */
+  async listTeamLinks(
+    teamId: number,
+    options: PageOptions & { linkId?: number },
+  ) {
+    const { linkId, afterId, limit } = options;
+    const link = schema.teamRepositories;
+    return this.db
+      .select({
+        id: link.id,
+        teamId: link.teamId,
+        repoUrl: link.repoUrl,
+        addedAt: link.addedAt,
+        recomputePending: RECOMPUTE_PENDING,
+      })
+      .from(link)
+      .where(
+        and(
+          eq(link.teamId, teamId),
+          linkId === undefined ? undefined : eq(link.id, linkId),
+          afterId === undefined ? undefined : gt(link.id, afterId),
+        ),
+      )
+      .orderBy(asc(link.id))
+      .limit(limit);
+  }
+
   /**
    * Canonical team repo URL for a user-supplied value. A raw local path (a repo without a git
    * remote) is scoped by the acting user's email first, so it matches the `repositories.repo_url`
@@ -499,10 +666,28 @@ export class TeamsService {
     teamId: number,
     repoUrl: string,
     actingUserId?: number,
-    options: { importPath?: boolean } = {},
-  ) {
-    repoUrl = await this.toTeamRepoUrl(repoUrl, actingUserId);
-    const findExisting = async () => {
+  ): Promise<TeamLinkRow | undefined> {
+    const canonicalUrl = await this.toTeamRepoUrl(repoUrl, actingUserId);
+    const { link } = await this.linkRepository(teamId, canonicalUrl, {
+      requireMemberData: true,
+    });
+    return link;
+  }
+
+  /**
+   * Links a normalized URL to a team, or returns the link that is already there (`created: false`).
+   *
+   * FR-3: a team member may link only a URL a current member has uploaded data for
+   * (`requireMemberData`), so a team owner cannot pull a stranger's repository into their team by
+   * typing its URL. The repository import, which has just created the importer's own row, and the
+   * M2M API, which sets teams up before any upload, link without that check.
+   */
+  async linkRepository(
+    teamId: number,
+    repoUrl: string,
+    options: { requireMemberData: boolean },
+  ): Promise<{ link: TeamLinkRow | undefined; created: boolean }> {
+    const findExisting = async (): Promise<TeamLinkRow | undefined> => {
       const existing = await this.db
         .select()
         .from(schema.teamRepositories)
@@ -518,13 +703,12 @@ export class TeamsService {
     // Already linked — return the existing row. Its config (or its deliberate absence
     // after a `null` save) is left alone: re-adding neither seeds nor recomputes.
     const alreadyLinked = await findExisting();
-    if (alreadyLinked) return alreadyLinked;
+    if (alreadyLinked) return { link: alreadyLinked, created: false };
 
-    // FR-3: only a URL a current member has uploaded data for can be linked, so a team owner
-    // cannot pull a stranger's repository into their team by typing its URL.
-    // The repository import is the approved path: it links the URL the importer has just
-    // created their own repository row for.
-    if (!options.importPath && !(await this.hasMemberData(teamId, repoUrl))) {
+    if (
+      options.requireMemberData &&
+      !(await this.hasMemberData(teamId, repoUrl))
+    ) {
       throw new ConflictException(LINK_WITHOUT_MEMBER_DATA_MESSAGE);
     }
 
@@ -536,7 +720,7 @@ export class TeamsService {
 
     if (!rows[0]) {
       // Linked concurrently between the check and the insert.
-      return findExisting();
+      return { link: await findExisting(), created: false };
     }
 
     const teamRepo = rows[0];
@@ -554,7 +738,7 @@ export class TeamsService {
     await this.teamRepoRecompute.enqueue(teamRepo.id);
     await this.secretScan.invalidateTeamRepo(teamId, repoUrl);
 
-    return teamRepo;
+    return { link: teamRepo, created: true };
   }
 
   /** FR-3: a current member of `teamId` owns a `repositories` row with this (normalized) URL. */
@@ -623,9 +807,7 @@ export class TeamsService {
       teamId = team.id;
     }
 
-    await this.addTeamRepository(teamId, repoUrl, ownerId, {
-      importPath: true,
-    });
+    await this.linkRepository(teamId, repoUrl, { requireMemberData: false });
     return teamId;
   }
 
@@ -925,24 +1107,35 @@ export class TeamsService {
     }
 
     if (action === 'accept') {
-      const team = await this.getTeam(invitation.teamId);
       if (acknowledgedAccessMode === undefined) {
         throw new BadRequestException(
           'acknowledgedAccessMode is required when accepting an invitation',
         );
       }
-      if (acknowledgedAccessMode !== team.accessMode) {
-        throw new BadRequestException(
-          "This team's access mode changed — reload the invitation and read the disclosure again",
-        );
-      }
 
       const acknowledgedAt = new Date();
       await this.db.transaction(async (tx) => {
-        await tx
+        const team = await this.lockTeam(invitation.teamId, tx);
+        if (acknowledgedAccessMode !== team.accessMode) {
+          throw new BadRequestException(
+            "This team's access mode changed — reload the invitation and read the disclosure again",
+          );
+        }
+
+        const accepted = await tx
           .update(schema.invitations)
           .set({ status: 'accepted' })
-          .where(eq(schema.invitations.id, invId));
+          .where(
+            and(
+              eq(schema.invitations.id, invId),
+              eq(schema.invitations.status, 'pending'),
+            ),
+          )
+          .returning({ id: schema.invitations.id });
+        // Answered while this call waited for the team, e.g. by a direct M2M add.
+        if (accepted.length === 0) {
+          throw new BadRequestException('Invitation is no longer pending');
+        }
 
         // Accepting the invitation IS the acknowledgement: the invitee has
         // just been shown the access-mode disclosure for exactly this mode, so they
@@ -1027,13 +1220,4 @@ export class TeamsService {
 
     return { acknowledged: true as const };
   }
-}
-
-function isUniqueViolation(err: unknown): boolean {
-  if (typeof err !== 'object' || err === null) return false;
-  const e = err as Record<string, unknown>;
-  if (e['code'] === '23505') return true;
-  // Drizzle v0.45+ wraps pg errors in DrizzleQueryError — check cause
-  if (e['cause'] !== undefined) return isUniqueViolation(e['cause']);
-  return false;
 }

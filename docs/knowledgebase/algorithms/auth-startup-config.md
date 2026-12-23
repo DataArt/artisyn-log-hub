@@ -1,9 +1,9 @@
 ---
 type: "Algorithm"
 title: "Auth startup config: when the server refuses to start"
-description: "Checks the authentication environment once, at startup, before anything is served. A missing or malformed setting for the chosen `AUTH_MODE` stops the server with a message naming the variable, instead of starting a server whose sign-up, e-mail links or SSO break later in front of users."
+description: "Checks the authentication environment, the M2M token hashes included, once, at startup, before anything is served. A missing or malformed setting for the chosen `AUTH_MODE` stops the server with a message naming the variable, instead of starting a server whose sign-up, e-mail links or SSO break later in front of users."
 tags: [algorithm]
-generated: { by: "ai:claude", at: "2026-12-03T15:00:00+04:00" }
+generated: { by: "ai:claude", at: "2026-12-23T22:00:00+04:00" }
 reviewed: 2026-11-16
 reviewer: ai
 ---
@@ -15,19 +15,22 @@ reviewer: ai
 Checks the authentication environment once, at startup, before anything is served. A missing or
 malformed setting for the chosen `AUTH_MODE` stops the server with a message naming the variable,
 instead of starting a server whose sign-up, e-mail links or SSO break later in front of users.
-It also fills in the two documented defaults (`AUTH_MODE`, `PASSWORD_POLICY`).
+It also fills in the two documented defaults (`AUTH_MODE`, `PASSWORD_POLICY`) and refuses a malformed
+`M2M_TOKEN_HASHES`, the hash values of the machine-to-machine tokens.
 
 ## Code
 
 - Implementation: `server/src/auth/config/auth-startup-validation.ts`
   (`validateAuthStartupConfig`), with `parseAllowedEmailDomains`
   (`server/src/auth/config/allowed-email-domains.ts`), `isAbsoluteHttpUrl` and
-  `isHttpsOrLoopbackHttpUrl` (`server/src/common/public-base-url.ts`) and `isProduction` (`server/src/common/runtime-env.ts`).
+  `isHttpsOrLoopbackHttpUrl` (`server/src/common/public-base-url.ts`) and `isProduction` (`server/src/common/runtime-env.ts`),
+  `parseM2mTokenHashes` (`server/src/m2m/m2m-token.ts`).
 - Twins: Work Hub's Rust port `work-hub/server/src/auth/startup.rs`
   (`validate_auth_startup_config`). Work Hub reads `WORK_HUB_ENV` where Log Hub reads `NODE_ENV`:
   the table test maps the rows' `NODE_ENV` (default `test`) to it, and only the exact value
   `production` means production. A real Work Hub refuses any `WORK_HUB_ENV` other than
-  `production`, `development` or `test` before this validation runs. It runs every row in
+  `production`, `development` or `test` before this validation runs. Work Hub has no M2M API, so it has
+  no rule 4 and skips the rows marked `"only": "server"`. It runs every other row in
   `work-hub/server/tests/algo.rs` (`cargo test --test algo`, i.e. `npm run test:algo` from
   `work-hub/`).
 - Test: `server/src/auth/config/auth-startup-validation.algo.spec.ts`.
@@ -133,6 +136,19 @@ given below (`<v>` is the offending value as it was read, untrimmed, except for
 3. `PASSWORD_POLICY` empty: it becomes `long` and is written back. Otherwise it must be exactly
    one of `any`, `mid`, `long` (no trimming), else
    `PASSWORD_POLICY environment variable must be one of any, mid, long, got: <v>`.
+4. `M2M_TOKEN_HASHES` (every mode, Log Hub only), in order:
+   1. unset, empty or only spaces: fine, no token is configured;
+   2. it is split on `,`; each entry, trimmed, must be
+      `v1.<token id: 8 hex>.<salt: 32 hex>.<sha3-256: 64 hex>.<126 characters of base64url>` (hex in
+      lower case), and the last part must decode to an argon2id string
+      `$argon2id$v=19$m=19,t=2,p=1$<22 base64 characters>$<43 base64 characters>` with exactly these
+      parameters, else `M2M_TOKEN_HASHES environment variable is malformed: entry <n> is not a hash
+      value printed by the M2M token generator` (`<n>` counts from 1);
+   3. no two entries have the same token id, else `M2M_TOKEN_HASHES environment variable is malformed:
+      entries <n> and <m> have the same token id`.
+
+   The entries are checked one by one, steps 2 and 3 for each, and the first failure wins. Unlike the
+   other messages, these never contain any part of the value.
 
 ## Edge cases
 
@@ -176,12 +192,15 @@ given below (`<v>` is the offending value as it was read, untrimmed, except for
   case (AS-32, AS-33); authority on another tenant, GUID only inside a segment or in the query,
   not a URL (AS-25, AS-34, AS-35, AS-36); relative or non-http redirect (AS-26, AS-39); scopes
   empty vs spaces (AS-27, AS-38).
+- `M2M_TOKEN_HASHES`: one value AS-147, two padded values AS-148, blank AS-149; the token instead of its
+  hash AS-150, trailing comma AS-151, unknown version AS-152, cut-off second entry AS-153, other
+  argon2id parameters AS-154, repeated token id AS-155; after the policy AS-156.
 
 ## Examples
 
 `input.env` lists the variables that are set; every other auth variable (`AUTH_MODE`,
 `PASSWORD_POLICY`, `PUBLIC_BASE_URL`, `ALLOWED_EMAIL_DOMAINS`, `ADMIN_CONTACT_EMAIL`, `SMTP_*`,
-`AZURE_*`, `COGNITO_*`) is unset, and `NODE_ENV` is `test` unless the row sets it. A passing row expects
+`AZURE_*`, `COGNITO_*`, `M2M_TOKEN_HASHES`) is unset, and `NODE_ENV` is `test` unless the row sets it. A passing row expects
 `{"ok": true}` plus the values of `AUTH_MODE` and `PASSWORD_POLICY` after the call (the
 defaults are written back). A failing row expects `{"ok": false}` and a substring of the error
 message.
@@ -196,7 +215,9 @@ needs hex letters (AS-32, AS-33, AS-57, AS-62, AS-66, AS-67). Cognito block (AS-
 `COGNITO_REDIRECT_URI=https://hub.arrakis.test/api/v1/auth/cognito/callback`,
 `COGNITO_LOGOUT_URI=https://hub.arrakis.test/` and `ADMIN_CONTACT_EMAIL=admin@arrakis.test`.
 
-Rows (146): [`docs/algorithm-examples/auth-startup-config.json`](../../algorithm-examples/auth-startup-config.json) — test data for the table test; the rules above are enough to understand the algorithm.
+The M2M rows (AS-147 onward) use `AUTH_MODE=none` and hash values of throwaway test tokens.
+
+Rows (156): [`docs/algorithm-examples/auth-startup-config.json`](../../algorithm-examples/auth-startup-config.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 

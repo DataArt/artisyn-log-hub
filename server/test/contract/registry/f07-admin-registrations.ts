@@ -85,10 +85,15 @@ export const f07AdminRegistrations: ContractFamily = {
       params: { id: '@pending.id' },
       expect: { status: 204 },
       write: {
-        watch: ['users', 'email_confirmation_tokens'],
+        watch: ['users', 'email_confirmation_tokens', 'password_reset_tokens'],
         delta: {
           deleted: [
             { table: 'users', where: 'id = @pending.id' },
+            {
+              table: 'password_reset_tokens',
+              where: 'user_id = @pending.id',
+              count: 'all',
+            },
             {
               table: 'email_confirmation_tokens',
               where: 'user_id = @pending.id',

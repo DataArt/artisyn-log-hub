@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import { sql } from 'drizzle-orm';
+import { afterCommit } from '../database/ambient-transaction';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
 import { RepositoriesService } from '../logs/repositories.service';
@@ -42,7 +43,7 @@ type ClaimedRow = {
  * outside the request because it reads every transcript of the URL.
  *
  * - `enqueue()` (from `TeamsService.addTeamRepository`) upserts the link's row as `pending`
- *   and kicks a drain without awaiting it — or awaits it when
+ *   and, once that is committed, kicks a drain without awaiting it — or awaits it when
  *   `TEAM_REPO_RECOMPUTE_INLINE=true` (contract stand), so the request returns with the
  *   recompute done.
  * - An interval every `TEAM_REPO_RECOMPUTE_INTERVAL_MS` drains whatever is left (rows from a
@@ -89,14 +90,16 @@ export class TeamRepoRecomputeService implements OnModuleInit, OnModuleDestroy {
         SET status = 'pending', attempts = 0, last_error = NULL,
             enqueued_at = now(), updated_at = now()
     `);
-    if (process.env.TEAM_REPO_RECOMPUTE_INLINE === 'true') {
-      while (this.inFlight !== null) {
-        await this.inFlight.catch(() => undefined);
+    await afterCommit(async () => {
+      if (process.env.TEAM_REPO_RECOMPUTE_INLINE === 'true') {
+        while (this.inFlight !== null) {
+          await this.inFlight.catch(() => undefined);
+        }
+        await this.kick();
+        return;
       }
-      await this.kick();
-      return;
-    }
-    void this.kick();
+      void this.kick();
+    });
   }
 
   /** Starts a drain, or asks the running one to go round once more. Never throws. */

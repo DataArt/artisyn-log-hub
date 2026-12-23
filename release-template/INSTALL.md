@@ -15,7 +15,7 @@ pulls both images from their registries; there is no image file to download and 
 | `docker-compose.yml` | App + Postgres, pinned to image `{{VERSION}}`, with bind-mounted host directories for logs and DB data |
 | `env.example` | Every setting `docker-compose.yml` reads, documented. The installers save it as `.env.example` (GitHub does not allow release file names that start with a dot) |
 | `README.md` | This guide |
-| `artisyn-log-hub-{{VERSION}}.zip` | The same files in one archive, for manual installs |
+| `artisyn-log-hub-{{VERSION}}.zip` | The same files in one archive, for manual installs, plus the folder `m2m/`: the token generator and the guide for a platform that configures Log Hub through its M2M API |
 | `artisyn-log-hub-vscode-X.Y.Z.vsix` | The Log Hub VS Code extension (its own version). Without access to the VS Code Marketplace: Extensions view → `…` → **Install from VSIX…**, or `code --install-extension artisyn-log-hub-vscode-X.Y.Z.vsix` |
 | `SHA256SUMS` | SHA-256 checksums of all the files above |
 

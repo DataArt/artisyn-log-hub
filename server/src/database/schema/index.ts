@@ -4,6 +4,7 @@ import {
   bigserial,
   boolean,
   char,
+  check,
   customType,
   date,
   doublePrecision,
@@ -124,11 +125,71 @@ export const passwordResetTokens = pgTable(
       .$type<PasswordLinkPurpose>()
       .notNull()
       .default('reset'),
+    /** true = sent to the user's mailbox, so using the link confirms the email. */
+    emailed: boolean('emailed').notNull().default(false),
   },
   (table) => [index('idx_password_reset_tokens_user_id').on(table.userId)],
 );
 
 export type PasswordLinkPurpose = 'set' | 'reset';
+
+/** Installation-wide settings by key; read and written only by `ServerSettingsService`. */
+export const serverSettings = pgTable('server_settings', {
+  key: text('key').primaryKey(),
+  value: jsonb('value').$type<unknown>().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedByUserId: integer('updated_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+});
+
+export type M2mLogKind = 'call' | 'refused' | 'switch';
+
+export type M2mRefusedReason =
+  | 'wrong_token'
+  | 'missing_token'
+  | 'throttled'
+  | 'm2m_disabled';
+
+/** History of the M2M API: calls, counted refused calls and changes of the admin switch. */
+export const m2mLog = pgTable(
+  'm2m_log',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    kind: text('kind').$type<M2mLogKind>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    /** Time of the latest call counted in the row. */
+    lastAt: timestamp('last_at', { withTimezone: true }).notNull().defaultNow(),
+    ip: text('ip').notNull(),
+    tokenId: text('token_id'),
+    action: text('action'),
+    target: text('target'),
+    status: integer('status'),
+    errorCode: text('error_code'),
+    actorUserId: integer('actor_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    actorEmail: text('actor_email'),
+    /** `reason` and `windowStart` are set only for kind 'refused'. */
+    reason: text('reason').$type<M2mRefusedReason>(),
+    windowStart: timestamp('window_start', { withTimezone: true }),
+    count: integer('count').notNull().default(1),
+  },
+  (table) => [
+    check(
+      'm2m_log_kind_check',
+      sql`${table.kind} IN ('call', 'refused', 'switch')`,
+    ),
+    uniqueIndex('m2m_log_refused_unique')
+      .on(table.ip, table.reason, table.windowStart)
+      .where(sql`${table.kind} = 'refused'`),
+    index('idx_m2m_log_created_at').on(table.createdAt),
+  ],
+);
 
 /** strict-managed email limit: one fixed one-hour window per key, shared by all workers. */
 export const emailSendCounters = pgTable('email_send_counters', {
@@ -1781,13 +1842,21 @@ export const repoCodeInventory = pgTable(
   ],
 );
 
-// patterns are JavaScript regexp strings matched against repo-root-relative paths (forward slashes)
 export interface FileCategory {
+  /** Unique in the list, at most 64 characters. */
   name: string;
+  /**
+   * JavaScript regular expressions matched against the path from the repository root, with forward
+   * slashes. A file belongs to the category when any of them matches.
+   */
   patterns: string[];
 }
 
 export interface RepoConfigJson {
+  /**
+   * How files are grouped in the statistics, at most 20 categories. The first one that matches a
+   * file wins; a file without a match counts as `code`.
+   */
   fileCategories: FileCategory[];
   /**
    * Per-turn cache-creation token count at or above which a turn counts as

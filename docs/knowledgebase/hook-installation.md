@@ -77,7 +77,10 @@ npx "<server-origin>/static/artisyn-hooks-installer.tgz" install --server-url "<
 
 **What `install` does, in order:**
 1. Validates `.git/` exists — exits 1 if not.
-2. Validates `.claude/` exists — prompts `Create it now? [Y/n]` if missing.
+2. Validates `.claude/` exists — if missing, a terminal is asked `Create it now? [Y/n]`; without a terminal
+   (`process.stdin.isTTY` unset) the folder is created without a question (installer for hook `5.2.3`+; older ones
+   asked anyway and, on a closed stdin, exited 0 with nothing installed). No question of the installer is asked
+   without a terminal; the command for scripts is in `hook/INSTALL_HOOK.md` § "Install without a terminal".
 3. Extracts the `.artisyn/marketplace/` plugin tree bundled in the installer tarball (no network call here) and
    renames the marketplace to this repo's own name (see "Per-repo marketplace name" below).
 4. Before any file is touched it resolves the OTEL plan (read-only): managed settings, then the

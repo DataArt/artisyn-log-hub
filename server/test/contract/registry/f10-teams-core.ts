@@ -298,7 +298,7 @@ export const f10TeamsCore: ContractFamily = {
           deleted: [
             { table: 'teams', where: 'id = @T2.id' },
             { table: 'team_members', where: 'team_id = @T2.id', count: 6 },
-            { table: 'team_repositories', where: 'team_id = @T2.id', count: 2 },
+            { table: 'team_repositories', where: 'team_id = @T2.id', count: 3 },
             { table: 'invitations', where: 'team_id = @T2.id', count: 2 },
             { table: 'budgets', where: 'team_id = @T2.id', count: 2 },
             { table: 'budget_events', where: 'team_id = @T2.id', count: 2 },

@@ -13,6 +13,7 @@ import {
   asc,
   countDistinct,
   eq,
+  gt,
   isNotNull,
   isNull,
   max,
@@ -40,8 +41,10 @@ import { UsersService } from '../users/users.service';
 import { TeamsService } from '../teams/teams.service';
 import { RepositoryRemovalService } from '../logs/repository-removal.service';
 import { deleteTeamRepo } from '../logs/budgets/budgets-cleanup';
+import { afterCommit } from '../database/ambient-transaction';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
+import { isUniqueViolation } from '../database/unique-violation';
 import {
   emailConfirmationTokens,
   logRepositories,
@@ -142,8 +145,39 @@ export interface UserRow {
   idpBound: boolean;
 }
 
+/** One account without any activity data. */
+export interface AccountRow {
+  id: number;
+  email: string;
+  role: 'admin' | 'user';
+  displayName: string | null;
+  createdAt: Date;
+  disabledAt: Date | null;
+  /** As in `UserRow`. */
+  passwordSet: boolean;
+  /** As in `UserRow`. */
+  imported: boolean;
+}
+
 /** Auth modes where the IdP owns the email: an admin rename there was an account-takeover path. */
-const OAUTH_MODES = new Set(['azure-oauth', 'cognito-oauth']);
+export const OAUTH_MODES: ReadonlySet<string> = new Set([
+  'azure-oauth',
+  'cognito-oauth',
+]);
+
+const PASSWORD_SET = sql<boolean>`(${users.passwordHash} IS NOT NULL AND ${users.passwordHash} <> ${PLACEHOLDER_IMPORT_USER_PASSWORD_HASH})`;
+const IMPORTED = sql<boolean>`(${users.passwordHash} IS NOT DISTINCT FROM ${PLACEHOLDER_IMPORT_USER_PASSWORD_HASH})`;
+
+const ACCOUNT_COLUMNS = {
+  id: users.id,
+  email: users.email,
+  role: users.role,
+  displayName: users.displayName,
+  createdAt: users.createdAt,
+  disabledAt: users.disabledAt,
+  passwordSet: PASSWORD_SET,
+  imported: IMPORTED,
+};
 
 /** `POST /api/v1/admin/users` response (auth mode `strict-managed`). */
 export interface CreateAdminUserResponse {
@@ -158,14 +192,6 @@ export interface CreateProvisionedUserInput {
   email: string;
   role?: 'admin' | 'user';
   teamId?: number | null;
-}
-
-function isUniqueViolation(err: unknown): boolean {
-  return (
-    typeof err === 'object' &&
-    err !== null &&
-    (err as { code?: string }).code === '23505'
-  );
 }
 
 function hasRealPassword(passwordHash: string | null): boolean {
@@ -325,10 +351,6 @@ export class AdminService {
    * password through a link (the admin's "Resend link" or "Forgot
    * password?"). An admin cannot rename themselves there — a typo would lock
    * them out. Renaming to the same address changes nothing.
-   *
-   * One transaction holding the user row lock, the same lock link issuance
-   * takes (`issueWithCooldown`), so a "Forgot password?" racing the rename
-   * cannot mail a fresh link to the old address.
    */
   async renameUserEmail(
     callerId: number,
@@ -377,6 +399,30 @@ export class AdminService {
       throw new ConflictException('Email already in use');
     }
 
+    const change = await this.changeEmail(callerId, userId, email, ip);
+    if (change === 'not_found') throw new NotFoundException('User not found');
+    if (change === 'in_use') {
+      throw new ConflictException('Email already in use');
+    }
+    return change.row;
+  }
+
+  /**
+   * The rename itself, for an admin and for the M2M API (`actorId` null), which check beforehand
+   * who may rename whom, the auth mode and the email domain. `email` is lower-case.
+   *
+   * One transaction holding the user row lock, the same lock link issuance
+   * takes (`issueWithCooldown`), so a "Forgot password?" racing the rename
+   * cannot mail a fresh link to the old address.
+   */
+  async changeEmail(
+    actorId: number | null,
+    userId: number,
+    email: string,
+    ip: string | null,
+  ) {
+    const strict =
+      this.configService.get<string>('AUTH_MODE') === 'strict-managed';
     const renamed = await this.db
       .transaction(async (tx) => {
         const [current] = await tx
@@ -384,7 +430,7 @@ export class AdminService {
           .from(users)
           .where(eq(users.id, userId))
           .for('update');
-        if (!current) throw new NotFoundException('User not found');
+        if (!current) return 'not_found' as const;
 
         const previousEmail = current.email;
         const changed = current.email.toLowerCase() !== email;
@@ -428,29 +474,29 @@ export class AdminService {
         return { row, changed, previousEmail };
       })
       .catch((err: unknown) => {
-        if (isUniqueViolation(err)) {
-          throw new ConflictException('Email already in use');
-        }
+        if (isUniqueViolation(err)) return 'in_use' as const;
         throw err;
       });
 
-    if (renamed.changed) {
+    if (typeof renamed !== 'string' && renamed.changed) {
       // FR-12: the renamed user signs in again under the new address.
       await this.authSessionsService.deleteAllSessionsForUser(userId);
       logSecurityEvent({
         kind: 'email_renamed',
-        actorUserId: callerId,
+        actorUserId: actorId,
         targetUserId: userId,
         ip,
         detail: { from: renamed.previousEmail, to: email },
       });
-      this.logger.log(
-        `Admin renamed user id=${userId} to ${maskEmail(email)}; outstanding links retired${
-          strict ? ', password and confirmation cleared' : ''
-        }`,
+      await afterCommit(() =>
+        this.logger.log(
+          `${actorId === null ? 'M2M' : 'Admin'} renamed user id=${userId} to ${maskEmail(email)}; outstanding links retired${
+            strict ? ', password and confirmation cleared' : ''
+          }`,
+        ),
       );
     }
-    return renamed.row;
+    return renamed;
   }
 
   /** Issues a 24 h token (429 within the cooldown) and emails the set link. */
@@ -458,6 +504,17 @@ export class AdminService {
     userId: number,
     email: string,
   ): Promise<EmailDelivery> {
+    return this.sendSetPasswordLink(
+      email,
+      await this.issueSetPasswordLink(userId, email),
+    );
+  }
+
+  /** The 24 h link to email with {@link sendSetPasswordLink}; `null` = no public URL is known. */
+  async issueSetPasswordLink(
+    userId: number,
+    email: string,
+  ): Promise<string | null> {
     const result = await this.passwordResetTokensService.issueWithCooldown(
       userId,
       'set',
@@ -473,7 +530,13 @@ export class AdminService {
         message: "The user's email changed meanwhile — reload and try again",
       });
     }
-    const url = buildResetUrl(result.token, this.logger, 'set');
+    return buildResetUrl(result.token, this.logger, 'set');
+  }
+
+  async sendSetPasswordLink(
+    email: string,
+    url: string | null,
+  ): Promise<EmailDelivery> {
     if (url === null) return 'failed';
     return this.mailService.sendSetPasswordEmail(email, url);
   }
@@ -808,46 +871,89 @@ export class AdminService {
     if (callerId === userId) {
       throw new ConflictException('You cannot disable your own account');
     }
+    const outcome = await this.disableAccount(callerId, userId, ip);
+    if (outcome === 'not_found') throw new NotFoundException('User not found');
+    if (outcome === 'last_active_admin') {
+      throw new ConflictException('Cannot disable the last active admin');
+    }
+  }
+
+  /** The disabling itself, for an admin and for the M2M API (`actorId` null). */
+  async disableAccount(
+    actorId: number | null,
+    userId: number,
+    ip: string | null,
+  ): Promise<'disabled' | 'unchanged' | 'not_found' | 'last_active_admin'> {
     const outcome = await this.db.transaction(async (tx) => {
-      const [target] = await tx
-        .select({
-          id: users.id,
-          email: users.email,
-          role: users.role,
-          disabledAt: users.disabledAt,
-        })
-        .from(users)
-        .where(eq(users.id, userId))
-        .for('update');
-      if (!target) throw new NotFoundException('User not found');
-      if (target.disabledAt !== null) return null;
-      if (target.role === 'admin') {
-        // Lock the active admins so two concurrent disables cannot both pass the count.
-        const activeAdmins = await tx
-          .select({ id: users.id })
-          .from(users)
-          .where(and(eq(users.role, 'admin'), isNull(users.disabledAt)))
-          .for('update');
-        if (activeAdmins.length <= 1) {
-          throw new ConflictException('Cannot disable the last active admin');
-        }
-      }
+      const locked = await this.lockWithActiveAdmins(tx, userId);
+      if (locked === null) return 'not_found';
+      const { target, lastActiveAdmin } = locked;
+      if (target.disabledAt !== null) return 'unchanged';
+      if (lastActiveAdmin) return 'last_active_admin';
       await tx
         .update(users)
-        .set({ disabledAt: new Date(), disabledBy: callerId })
+        .set({ disabledAt: new Date(), disabledBy: actorId })
         .where(eq(users.id, userId));
       return target;
     });
-    if (outcome === null) return;
+    if (typeof outcome === 'string') return outcome;
     await this.authSessionsService.deleteAllSessionsForUser(userId);
     invalidateApiKeyCache({ userId });
     logSecurityEvent({
       kind: 'user_disabled',
-      actorUserId: callerId,
+      actorUserId: actorId,
       targetUserId: userId,
       ip,
       detail: { email: outcome.email },
     });
+    return 'disabled';
+  }
+
+  /** Grants or takes away the admin role for the M2M API; the UI routes have checks of their own. */
+  async changeRole(
+    userId: number,
+    role: 'admin' | 'user',
+  ): Promise<'changed' | 'unchanged' | 'not_found' | 'last_active_admin'> {
+    return this.db.transaction(async (tx) => {
+      const locked = await this.lockWithActiveAdmins(tx, userId);
+      if (locked === null) return 'not_found';
+      if (locked.target.role === role) return 'unchanged';
+      if (locked.lastActiveAdmin) return 'last_active_admin';
+      await tx.update(users).set({ role }).where(eq(users.id, userId));
+      return 'changed';
+    });
+  }
+
+  /**
+   * The one "last active admin" check. It locks all active admins and the user until the end of
+   * the transaction, so of two concurrent calls that would together remove the last admins the
+   * second one sees the result of the first. The admins come first and in id order: calls that
+   * need the same rows then wait for each other and never deadlock. `null` = no such user.
+   */
+  private async lockWithActiveAdmins(tx: DrizzleDb, userId: number) {
+    const activeAdmins = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.role, 'admin'), isNull(users.disabledAt)))
+      .orderBy(asc(users.id))
+      .for('update');
+    const [target] = await tx
+      .select({
+        email: users.email,
+        role: users.role,
+        disabledAt: users.disabledAt,
+      })
+      .from(users)
+      .where(eq(users.id, userId))
+      .for('update');
+    if (!target) return null;
+    return {
+      target,
+      lastActiveAdmin:
+        target.role === 'admin' &&
+        target.disabledAt === null &&
+        !activeAdmins.some((admin) => admin.id !== userId),
+    };
   }
 
   /** FR-13: re-enables a disabled user; their API keys work again (nothing was revoked). */
@@ -856,27 +962,71 @@ export class AdminService {
     userId: number,
     ip: string | null,
   ): Promise<void> {
-    const [target] = await this.db
-      .select({
-        id: users.id,
-        email: users.email,
-        disabledAt: users.disabledAt,
-      })
-      .from(users)
-      .where(eq(users.id, userId));
-    if (!target) throw new NotFoundException('User not found');
-    if (target.disabledAt === null) return;
-    await this.db
+    const outcome = await this.enableAccount(callerId, userId, ip);
+    if (outcome === 'not_found') throw new NotFoundException('User not found');
+  }
+
+  /** The enabling itself, for an admin and for the M2M API (`actorId` null). */
+  async enableAccount(
+    actorId: number | null,
+    userId: number,
+    ip: string | null,
+  ): Promise<'enabled' | 'unchanged' | 'not_found'> {
+    const [enabled] = await this.db
       .update(users)
       .set({ disabledAt: null, disabledBy: null })
-      .where(eq(users.id, userId));
+      .where(and(eq(users.id, userId), isNotNull(users.disabledAt)))
+      .returning({ email: users.email });
+    if (!enabled) {
+      return (await this.getAccount(userId)) ? 'unchanged' : 'not_found';
+    }
     logSecurityEvent({
       kind: 'user_enabled',
-      actorUserId: callerId,
+      actorUserId: actorId,
       targetUserId: userId,
       ip,
-      detail: { email: target.email },
+      detail: { email: enabled.email },
     });
+    return 'enabled';
+  }
+
+  async getAccount(userId: number): Promise<AccountRow | null> {
+    const [row] = await this.db
+      .select(ACCOUNT_COLUMNS)
+      .from(users)
+      .where(eq(users.id, userId));
+    return row ?? null;
+  }
+
+  /** Accounts in id order, after `afterId`; `email` is an exact match, case ignored. */
+  async listAccounts(options: {
+    email?: string;
+    afterId?: number;
+    limit: number;
+  }): Promise<AccountRow[]> {
+    const { email, afterId, limit } = options;
+    return this.db
+      .select(ACCOUNT_COLUMNS)
+      .from(users)
+      .where(
+        and(
+          email === undefined
+            ? undefined
+            : eq(users.email, email.toLowerCase()),
+          afterId === undefined ? undefined : gt(users.id, afterId),
+        ),
+      )
+      .orderBy(asc(users.id))
+      .limit(limit);
+  }
+
+  async hasActiveAdmin(): Promise<boolean> {
+    const rows = await this.db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.role, 'admin'), isNull(users.disabledAt)))
+      .limit(1);
+    return rows.length > 0;
   }
 
   /**
@@ -926,8 +1076,8 @@ export class AdminService {
         displayName: users.displayName,
         teamCount: countDistinct(teamMembers.teamId),
         lastActivity: max(logs.endTime),
-        passwordSet: sql<boolean>`(${users.passwordHash} IS NOT NULL AND ${users.passwordHash} <> ${PLACEHOLDER_IMPORT_USER_PASSWORD_HASH})`,
-        imported: sql<boolean>`(${users.passwordHash} IS NOT DISTINCT FROM ${PLACEHOLDER_IMPORT_USER_PASSWORD_HASH})`,
+        passwordSet: PASSWORD_SET,
+        imported: IMPORTED,
         passwordLinkSentAt:
           sql<Date | null>`(SELECT max(prt.created_at) FROM password_reset_tokens prt WHERE prt.user_id = ${users.id} AND prt.purpose = 'set' AND prt.used_at IS NULL)`.mapWith(
             (v: string | null) => (v === null ? null : new Date(v)),

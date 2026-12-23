@@ -12,7 +12,7 @@ const started = Date.now();
 
 const ALLOW = [/^\/api\/v1\/(repositories|teams|sessions|otel\/live|ai-tool-versions)(\/|$)/,
   /^\/api\/v1\/(model-pricing|auth\/me|budget-notices|invitations)$/];
-const DENY = [/\/bootstrap-import\//, /\/import\/:jobId\/status$/];
+const DENY = [/\/bootstrap-import\//, /\/import\/:jobId\/status$/, /\/logs(\/delta)?$/];
 
 const cfg = ts.getParsedCommandLineOfConfigFile(path.join(serverDir, 'tsconfig.json'), { noEmit: true },
   { ...ts.sys, onUnRecoverableConfigFileDiagnostic: (d) => { throw new Error(String(d.messageText)); } });
@@ -21,6 +21,7 @@ const program = ts.createProgram(files, cfg.options);
 const checker = program.getTypeChecker();
 
 const schemas = {}, names = new Map(), taken = new Set(), problems = [];
+const missing = {};
 const stat = { fields: 0, documented: 0, anonymousObjects: 0 };
 const doc = (sym) => ts.displayPartsToString(sym.getDocumentationComment(checker)).replace(/\s+/g, ' ').trim();
 const inProject = (sym) => sym.declarations?.some((d) => !/node_modules/.test(d.getSourceFile().fileName));
@@ -32,7 +33,7 @@ function objectSchema(type, where, node) {
     if (pt.getCallSignatures().length) { problems.push(`${where}.${p.name}: function`); continue; }
     const optional = !!(p.flags & ts.SymbolFlags.Optional) || (pt.isUnion() && pt.types.some((t) => t.flags & ts.TypeFlags.Undefined));
     const s = toSchema(pt, `${where}.${p.name}`, node), d = doc(p);
-    stat.fields++; if (d) stat.documented++;
+    stat.fields++; if (d) stat.documented++; else { const f = p.declarations?.[0] ? path.relative(serverDir, p.declarations[0].getSourceFile().fileName).replaceAll('\\', '/') : '(computed)'; missing[f] = (missing[f] ?? 0) + 1; }
     out.properties[p.name] = d ? (s.$ref ? { allOf: [s], description: d } : { ...s, description: d }) : s;
     if (!optional) out.required.push(p.name);
   }
@@ -130,3 +131,4 @@ console.log({ ms: Date.now() - started, operations: ops.length, withDescription:
   params: params.length, paramNames: new Set(params.map((p) => p.name)).size, paramsDocumented: params.filter((p) => p.description).length,
   rawQueryOps: ops.filter((o) => o.rawQuery).map((o) => o.route), voidOps: ops.filter((o) => o.isVoid).map((o) => o.route),
   schemas: Object.keys(schemas).length, renamed: [...taken].filter((n) => /_\d+$/.test(n)), ...stat, bytes: json.length, problems });
+console.log('undocumented fields by file', Object.entries(missing).sort((a, b) => b[1] - a[1]));

@@ -1170,6 +1170,16 @@
         "668747efb25b069336a85aa1dd1fc4075794136aae1dc6a0ef1047266bd1bc3c",
         "c23658a538c87d5e459e6213fd03f4e4d80d54a58292883c1b3d1db0058caba8"
       ]
+    },
+    {
+      "idx": 116,
+      "tag": "0116_m2m_log_server_settings",
+      "when": 1797768000000,
+      "sha256": "8ac13586d67779b86f6a84fe674dcd125ebe7a36d22cee6d7e6f70f6bc81aa29",
+      "acceptedHashes": [
+        "8ac13586d67779b86f6a84fe674dcd125ebe7a36d22cee6d7e6f70f6bc81aa29",
+        "c29157a4452c484810faf9ff050c4316eedd11c797b03a1bea7027737eaf5377"
+      ]
     }
   ]
 }

@@ -3,6 +3,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { AdminOrTeamOwnerGuard } from '../common/guards/admin-or-team-owner.guard';
 import { DatabaseModule } from '../database/database.module';
 import { LogsModule } from '../logs/logs.module';
+import { M2mLogModule } from '../m2m/m2m-log.module';
 import { DeletedSessionCleanupService } from './deleted-session-cleanup.service';
 import { SessionRetentionController } from './session-retention.controller';
 import { SessionRetentionService } from './session-retention.service';
@@ -20,6 +21,7 @@ import { SessionsService } from './sessions.service';
     DatabaseModule,
     forwardRef(() => LogsModule),
     ScheduleModule.forRoot(),
+    M2mLogModule,
   ],
   controllers: [SessionsController, SessionRetentionController],
   providers: [

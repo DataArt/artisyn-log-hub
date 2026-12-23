@@ -874,5 +874,75 @@
     "input": {"env":{"AUTH_MODE":"cognito-oauth","COGNITO_ISSUER":"https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_Arrakis1","COGNITO_DOMAIN":"https://arrakis.auth.eu-west-1.amazoncognito.com","COGNITO_CLIENT_ID":"4arrakisclientid","COGNITO_CLIENT_SECRET":"spice-secret","COGNITO_REDIRECT_URI":"https://hub.arrakis.test/api/v1/auth/cognito/callback","COGNITO_LOGOUT_URI":"https://hub.arrakis.test/","ADMIN_CONTACT_EMAIL":" admin@arrakis.test"}},
     "expected": {"ok":false,"error":"ADMIN_CONTACT_EMAIL environment variable must be a valid email address, got:  admin@arrakis.test"},
     "note": "Mode cognito-oauth: the admin e-mail is checked untrimmed."
+  },
+  {
+    "id": "AS-147",
+    "only": "server",
+    "input": {"env":{"AUTH_MODE":"none","M2M_TOKEN_HASHES":"v1.9ec3a322.c419addbbd9b4f5665aa884898f9e7cc.2a790bf01b88bef0074136d9cd2e77e58b670cbb9d132dda9b3cd13b3ee9bfaa.JGFyZ29uMmlkJHY9MTkkbT0xOSx0PTIscD0xJGUyZE16bDZrcGF5WGNzWGVLcXQyeHckTHZMclArMFNVUEdrOFptMk1Jb1U3RTErNWo3aTJueTA4cXJYNzJCUWZMYw"}},
+    "expected": {"ok":true,"AUTH_MODE":"none","PASSWORD_POLICY":"long"},
+    "note": "M2M step 2: one hash value of the format."
+  },
+  {
+    "id": "AS-148",
+    "only": "server",
+    "input": {"env":{"AUTH_MODE":"none","M2M_TOKEN_HASHES":" v1.9ec3a322.c419addbbd9b4f5665aa884898f9e7cc.2a790bf01b88bef0074136d9cd2e77e58b670cbb9d132dda9b3cd13b3ee9bfaa.JGFyZ29uMmlkJHY9MTkkbT0xOSx0PTIscD0xJGUyZE16bDZrcGF5WGNzWGVLcXQyeHckTHZMclArMFNVUEdrOFptMk1Jb1U3RTErNWo3aTJueTA4cXJYNzJCUWZMYw , v1.618229c6.c4cb2a6e8094be55df7421b4c7917121.15b7aeba716abce040702b016cd176664dff80fee4f03a0e53353fb84ab6c6ef.JGFyZ29uMmlkJHY9MTkkbT0xOSx0PTIscD0xJDlXUktSaHpDSytRMGl5NmhGV054b0EkanFqakNtZkhKNG92Uk9QODlFREVPVTJjc0hBbHFWTnlsUGRaU3hWWm5SOA "}},
+    "expected": {"ok":true,"AUTH_MODE":"none","PASSWORD_POLICY":"long"},
+    "note": "M2M step 2: two hash values with different token ids; spaces around an entry are ignored."
+  },
+  {
+    "id": "AS-149",
+    "only": "server",
+    "input": {"env":{"AUTH_MODE":"none","M2M_TOKEN_HASHES":"  "}},
+    "expected": {"ok":true,"AUTH_MODE":"none","PASSWORD_POLICY":"long"},
+    "note": "M2M step 1: a blank value means no token, like an unset one."
+  },
+  {
+    "id": "AS-150",
+    "only": "server",
+    "input": {"env":{"AUTH_MODE":"none","M2M_TOKEN_HASHES":"lhm_9ec3a322-1ga6tsyvpkqgdxy7qkh4sit5cc-yolw2wzw0mp4tq46os8jwivax8"}},
+    "expected": {"ok":false,"error":"M2M_TOKEN_HASHES environment variable is malformed: entry 1 is not a hash value printed by the M2M token generator"},
+    "note": "M2M step 2: the token itself instead of its hash value is malformed; the message has no part of it."
+  },
+  {
+    "id": "AS-151",
+    "only": "server",
+    "input": {"env":{"AUTH_MODE":"none","M2M_TOKEN_HASHES":"v1.9ec3a322.c419addbbd9b4f5665aa884898f9e7cc.2a790bf01b88bef0074136d9cd2e77e58b670cbb9d132dda9b3cd13b3ee9bfaa.JGFyZ29uMmlkJHY9MTkkbT0xOSx0PTIscD0xJGUyZE16bDZrcGF5WGNzWGVLcXQyeHckTHZMclArMFNVUEdrOFptMk1Jb1U3RTErNWo3aTJueTA4cXJYNzJCUWZMYw,"}},
+    "expected": {"ok":false,"error":"M2M_TOKEN_HASHES environment variable is malformed: entry 2 is not a hash value printed by the M2M token generator"},
+    "note": "M2M step 2: the trailing comma makes an empty second entry."
+  },
+  {
+    "id": "AS-152",
+    "only": "server",
+    "input": {"env":{"AUTH_MODE":"none","M2M_TOKEN_HASHES":"v2.9ec3a322.c419addbbd9b4f5665aa884898f9e7cc.2a790bf01b88bef0074136d9cd2e77e58b670cbb9d132dda9b3cd13b3ee9bfaa.JGFyZ29uMmlkJHY9MTkkbT0xOSx0PTIscD0xJGUyZE16bDZrcGF5WGNzWGVLcXQyeHckTHZMclArMFNVUEdrOFptMk1Jb1U3RTErNWo3aTJueTA4cXJYNzJCUWZMYw"}},
+    "expected": {"ok":false,"error":"M2M_TOKEN_HASHES environment variable is malformed: entry 1 is not a hash value printed by the M2M token generator"},
+    "note": "M2M step 2: only the version v1 exists."
+  },
+  {
+    "id": "AS-153",
+    "only": "server",
+    "input": {"env":{"AUTH_MODE":"none","M2M_TOKEN_HASHES":"v1.9ec3a322.c419addbbd9b4f5665aa884898f9e7cc.2a790bf01b88bef0074136d9cd2e77e58b670cbb9d132dda9b3cd13b3ee9bfaa.JGFyZ29uMmlkJHY9MTkkbT0xOSx0PTIscD0xJGUyZE16bDZrcGF5WGNzWGVLcXQyeHckTHZMclArMFNVUEdrOFptMk1Jb1U3RTErNWo3aTJueTA4cXJYNzJCUWZMYw,v1.618229c6.c4cb2a6e8094be55df7421b4c7917121.15b7aeba716abce040702b016cd176664dff80fee4f03a0e53353fb84ab6c6ef.JGFyZ29uMmlkJHY9MTkkbT0xOSx0PTIscD0xJDlXUktSaHpDSytRMGl5NmhGV054b0EkanFqakNtZkhKNG92Uk9QODlFREVPVTJjc0hBbHFWTnlsUGRaU3hWWm5SO"}},
+    "expected": {"ok":false,"error":"M2M_TOKEN_HASHES environment variable is malformed: entry 2 is not a hash value printed by the M2M token generator"},
+    "note": "M2M step 2: the last character of the second entry is cut off (125 instead of 126 characters in the last part)."
+  },
+  {
+    "id": "AS-154",
+    "only": "server",
+    "input": {"env":{"AUTH_MODE":"none","M2M_TOKEN_HASHES":"v1.9ec3a322.c419addbbd9b4f5665aa884898f9e7cc.2a790bf01b88bef0074136d9cd2e77e58b670cbb9d132dda9b3cd13b3ee9bfaa.JGFyZ29uMmlkJHY9MTkkbT0xOSx0PTIscD0yJGUyZE16bDZrcGF5WGNzWGVLcXQyeHckTHZMclArMFNVUEdrOFptMk1Jb1U3RTErNWo3aTJueTA4cXJYNzJCUWZMYw"}},
+    "expected": {"ok":false,"error":"M2M_TOKEN_HASHES environment variable is malformed: entry 1 is not a hash value printed by the M2M token generator"},
+    "note": "M2M step 2: the shape is right, but the decoded argon2id string has p=2 instead of p=1."
+  },
+  {
+    "id": "AS-155",
+    "only": "server",
+    "input": {"env":{"AUTH_MODE":"none","M2M_TOKEN_HASHES":"v1.9ec3a322.c419addbbd9b4f5665aa884898f9e7cc.2a790bf01b88bef0074136d9cd2e77e58b670cbb9d132dda9b3cd13b3ee9bfaa.JGFyZ29uMmlkJHY9MTkkbT0xOSx0PTIscD0xJGUyZE16bDZrcGF5WGNzWGVLcXQyeHckTHZMclArMFNVUEdrOFptMk1Jb1U3RTErNWo3aTJueTA4cXJYNzJCUWZMYw,v1.9ec3a322.c4cb2a6e8094be55df7421b4c7917121.15b7aeba716abce040702b016cd176664dff80fee4f03a0e53353fb84ab6c6ef.JGFyZ29uMmlkJHY9MTkkbT0xOSx0PTIscD0xJDlXUktSaHpDSytRMGl5NmhGV054b0EkanFqakNtZkhKNG92Uk9QODlFREVPVTJjc0hBbHFWTnlsUGRaU3hWWm5SOA"}},
+    "expected": {"ok":false,"error":"M2M_TOKEN_HASHES environment variable is malformed: entries 1 and 2 have the same token id"},
+    "note": "M2M step 3: two well-formed entries, both with the token id 9ec3a322."
+  },
+  {
+    "id": "AS-156",
+    "only": "server",
+    "input": {"env":{"AUTH_MODE":"none","PASSWORD_POLICY":"short","M2M_TOKEN_HASHES":"x"}},
+    "expected": {"ok":false,"error":"PASSWORD_POLICY environment variable must be one of any, mid, long, got: short"},
+    "note": "Order: PASSWORD_POLICY (step 3) is checked before M2M_TOKEN_HASHES (step 4)."
   }
 ]

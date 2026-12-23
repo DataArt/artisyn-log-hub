@@ -1136,10 +1136,16 @@ export async function runInstall(flags?: CliFlags): Promise<void> {
 
   const claudeDir = path.join(cwd, '.claude');
   if (!fs.existsSync(claudeDir)) {
-    const answer = await prompt('Warning: .claude/ directory not found. Create it now? [Y/n] ');
-    if (answer.toLowerCase() === 'n') {
-      console.error('Aborted.');
-      process.exit(1);
+    // Without a terminal nobody can answer: on a closed stdin the question never resolves and Node
+    // exits 0 with nothing installed, so the folder is created without asking.
+    if (process.stdin.isTTY) {
+      const answer = await prompt('Warning: .claude/ directory not found. Create it now? [Y/n] ');
+      if (answer.toLowerCase() === 'n') {
+        console.error('Aborted.');
+        process.exit(1);
+      }
+    } else {
+      console.log('.claude/ directory not found — creating it (not a terminal, nothing is asked).');
     }
     fs.mkdirSync(claudeDir);
   }

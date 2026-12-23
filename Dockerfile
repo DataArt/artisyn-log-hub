@@ -10,6 +10,7 @@ COPY packages/ /app/packages/
 # The client prebuild generates public/help/*.md from user-docs/ (scripts/user-docs/generate-help.js).
 COPY user-docs/ /app/user-docs/
 COPY hook/INSTALL_HOOK.md hook/HOW_HOOK_WORKS.md /app/hook/
+COPY m2m/README.md /app/m2m/
 COPY scripts/user-docs/ /app/scripts/user-docs/
 COPY client/ ./
 RUN bun install --frozen-lockfile && bun run build

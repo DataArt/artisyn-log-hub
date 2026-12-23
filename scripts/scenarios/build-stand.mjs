@@ -44,6 +44,7 @@ export const BUILDER_FILES = [
   'scripts/build-hooks-installer.js',
   'scripts/copy-native.js',
   'scripts/copy-wasm.js',
+  'm2m/README.md',
   'scripts/user-docs/generate-help.js',
   'scripts/user-docs/links.js',
   'scripts/build-origin.js',

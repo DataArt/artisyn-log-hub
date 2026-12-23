@@ -12,6 +12,10 @@ import { Pool } from 'pg';
 import { AppModule } from '../../../src/app.module';
 import { initializeDatabase } from '../../../src/database/database-init';
 import { createTestApp } from '../../helpers/create-app.helper';
+import {
+  CONTRACT_KEY_FAIL_LIMIT,
+  CONTRACT_M2M_TOKEN_HASH,
+} from '../fixtures/m2m-token';
 import { resetWorldV1 } from '../fixtures/world-v1.sql';
 import { recomputeWorldSessionCosts } from './world-session-costs';
 
@@ -181,6 +185,8 @@ export default async function globalSetup(): Promise<void> {
   delete process.env.SESSION_RETENTION_CHECK_INTERVAL_MS;
   delete process.env.UPLOAD_QUEUE_PARTIAL_UPLOAD_SWEEP_INTERVAL_MS;
   process.env.SESSION_RETENTION_DAYS = '36500';
+  // The same tick deletes old M2M log records.
+  process.env.M2M_LOG_RETENTION_DAYS = '36500';
 
   const tmpRoot = fs.mkdtempSync(join(os.tmpdir(), 'artisyn-contract-'));
   process.env.CONTRACT_TMP_DIR = tmpRoot;
@@ -199,6 +205,8 @@ export default async function globalSetup(): Promise<void> {
   process.env.PASSWORD_POLICY = 'long';
   process.env.AUTH_RATE_LIMIT_POINTS = '1000';
   process.env.PUBLIC_BASE_URL = 'http://localhost:5173';
+  process.env.M2M_TOKEN_HASHES = CONTRACT_M2M_TOKEN_HASH;
+  process.env.API_KEY_FAIL_LIMIT = String(CONTRACT_KEY_FAIL_LIMIT);
   process.env.ADMIN_CONTACT_EMAIL ??= 'contract-admin@arrakis.test';
   process.env.SMTP_HOST ??= 'localhost';
   process.env.SMTP_PORT ??= '1025';

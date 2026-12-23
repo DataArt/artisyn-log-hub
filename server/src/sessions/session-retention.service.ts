@@ -5,6 +5,7 @@ import {
   OnModuleDestroy,
 } from '@nestjs/common';
 import { SchedulerRegistry } from '@nestjs/schedule';
+import { M2mLogService } from '../m2m/m2m-log.service';
 import { SessionsService } from './sessions.service';
 
 const TICK_INTERVAL_NAME = 'session-retention-tick';
@@ -12,7 +13,7 @@ const TICK_INTERVAL_NAME = 'session-retention-tick';
 /**
  * Timer-driven scheduler that hard-purges root sessions (and their
  * descendants) whose earliest log row predates the configured retention
- * window. Mirrors `UploadQueueSchedulerService`'s `SchedulerRegistry` +
+ * window, and deletes expired records of the M2M log. Mirrors `UploadQueueSchedulerService`'s `SchedulerRegistry` +
  * `isTickRunning` + `inFlightTick` mechanics exactly
  * so behavior/tests stay consistent across schedulers in
  * this codebase. No `OnApplicationBootstrap` recovery step is needed — unlike
@@ -35,6 +36,7 @@ export class SessionRetentionService
 
   constructor(
     private readonly sessionsService: SessionsService,
+    private readonly m2mLog: M2mLogService,
     private readonly schedulerRegistry: SchedulerRegistry,
   ) {}
 
@@ -83,11 +85,21 @@ export class SessionRetentionService
   /**
    * `SESSION_RETENTION_DAYS`/`SESSION_RETENTION_PURGE_BATCH_SIZE` are read
    * fresh on every firing, so test overrides of the retention
-   * window take effect without a process restart.
+   * window take effect without a process restart. Each step has its own error handling, so one
+   * that fails does not stop the other.
    */
   async tick(): Promise<void> {
     if (this.isTickRunning) return;
     this.isTickRunning = true;
+    try {
+      await this.purgeSessions();
+      await this.purgeM2mLog();
+    } finally {
+      this.isTickRunning = false;
+    }
+  }
+
+  private async purgeSessions(): Promise<void> {
     try {
       const retentionDays = this.getRetentionDays();
       const batchSize = this.getBatchSize();
@@ -106,8 +118,21 @@ export class SessionRetentionService
         `Session retention tick failed: ${message}`,
         err instanceof Error ? err.stack : undefined,
       );
-    } finally {
-      this.isTickRunning = false;
+    }
+  }
+
+  private async purgeM2mLog(): Promise<void> {
+    try {
+      const deleted = await this.m2mLog.deleteExpired();
+      if (deleted > 0) {
+        this.logger.log(`M2M log retention: deleted ${deleted} old record(s)`);
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.error(
+        `M2M log retention failed: ${message}`,
+        err instanceof Error ? err.stack : undefined,
+      );
     }
   }
 }

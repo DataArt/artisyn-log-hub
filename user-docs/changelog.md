@@ -8,6 +8,9 @@ keep them with an offline installation.
 
 ## Recent features
 
+- **M2M API** — a larger platform can manage users, teams, API keys, repositories and their settings
+  with one token. It is off until you configure a token; admins get the **M2M** page with a switch
+  and a log. See [Connect a larger platform](m2m-api.md).
 - **Budgets and spend forecasts** — set a daily, weekly or monthly budget for a repository, a team
   repository or a whole team; the new **Spend** tab shows the spend against it, the forecast,
   anomaly days, cost slices and costly sessions; threshold notices arrive in the bell, a banner

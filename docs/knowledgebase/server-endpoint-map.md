@@ -6,7 +6,7 @@ tags:
   - server
   - api
   - auth
-generated: { by: "ai:claude", at: "2026-12-22T12:00:00+04:00" }
+generated: { by: "claude", at: "2026-12-23T14:40:00+04:00" }
 ---
 
 # Server HTTP API map
@@ -174,11 +174,41 @@ Most repository routes are only `session`-guarded; the real check is in the hand
 - **Validation** — global `ValidationPipe({ whitelist: true })`: DTO-decorated bodies are
   validated (400) and unknown fields are stripped, not rejected.
 - **Error body** — `common/http-exception.filter.ts` (global) always answers
-  `{ statusCode, message, error?, conflicts?, field?, code? }`; validation-pipe arrays are joined
+  `{ statusCode, message, error?, conflicts?, field?, code?, existing? }`; validation-pipe arrays are joined
   into one `message`; `retryAfterSeconds` becomes a `Retry-After` header (429s). Machine-readable
   reasons travel in `error` (e.g. `password_mismatch`, `weak_password`,
   `invalid_current_password`, `email_not_confirmed`, `user_not_registered`); `field` + `code` on
-  tool-monitoring config 400s; `conflicts[]` on import 409s.
+  tool-monitoring config 400s; `conflicts[]` on import 409s; `existing` (the object already there)
+  only on M2M 409s.
+- **M2M API** (`/api/m2m/v1`, `server/src/m2m/`) — `M2mAuthMiddleware` checks the token before the
+  body is parsed; there is no `req.user`. Every error has a stable snake_case `error`
+  (`m2m-errors.ts`). `m2m_log` gets:
+  - a change, in the transaction of the change: a changing handler goes through
+    `M2mWriteService.run()`, which writes the record only when `changed` is true;
+  - any failure of a call with a valid token, body-parser errors and unknown routes included: the
+    middleware registers an error-answer hook (`common/error-answer-hook.ts`) that
+    `HttpExceptionFilter` awaits before it answers;
+  - refused calls (no, wrong or throttled token, switched off), counted per address, reason and
+    10 minutes in memory and upserted every 2 s and at shutdown.
+
+  Every handler has `@M2mAction(id)`; the ids live in `m2m-actions.ts`. Targets lose tokens, keys and
+  password links in `m2m-log-text.ts`.
+
+  Team rules: every changing team call first locks the team row (`TeamsService.lockTeam`); the
+  switch to `transparent` and accepting an invitation take the same lock, so the access mode a
+  person acknowledged is still the team's when they join. Adding a member accepts their pending
+  invitation. Links need no uploaded data (`linkRepository` with `requireMemberData: false`), but
+  `remoteRepoUrl` (`m2m-repo-url.ts`) accepts only remote addresses and stores the form ingest uses.
+  Linking or adding a repository that is already there answers 200 instead of 201.
+
+  Settings rules: the budget, tool-monitoring and secret routes work on a level that
+  `m2m-setting-levels.service.ts` opens: a team, a team link (also one nobody has uploaded to) or a
+  user's repository. A change first locks the team row or the user's repository row. The checks and
+  writes are those of the UI services. An equal update writes nothing: no data, no `updated_at`, no
+  `m2m_log` record. A changed team configuration queues the statistics recompute of the link
+  (`team_repo_recompute_queue`); a changed user configuration recomputes before the answer. Every 400
+  uses one of the codes in `m2m-errors.ts`; the reason is in `message`. A budget event of an M2M
+  change has `M2M <token id>` as its actor.
 - **Status conventions** — 404 (not 403) for a route inactive in the current auth mode and for
   resources the caller may not know exist: unknown and "not yours" (not the owner, not a member,
   a repo outside the team's shared rows, another user's job) answer the **same** 404 body on
@@ -346,6 +376,17 @@ controller itself. Several controllers share the `api/v1/repositories` prefix �
 | `admin/admin.controller.ts` | `/api/v1/users` | Role change, reset-password link (404 in `strict-managed`) | `admin/dto/` · `f06` |
 | `admin/admin-user-provisioning.controller.ts` | `/api/v1/admin/users` | `mode:strict-managed` + `admin`: create user, resend set-password link | `admin/dto/create-admin-user.dto.ts`, `CreateAdminUserResponse` in `admin/admin.service.ts`, client `models/admin.ts` · `f03`, `f06` |
 | `admin/admin-panel.controller.ts` | `/api/v1/admin` | Users, auth settings, pending registrations, repos, teams, system info, error logs, upload queue | `admin/*.service.ts`, client `models/admin.ts` · `f06`–`f09` |
+| `m2m/m2m-status.controller.ts` | `/api/m2m/v1` | M2M token: `status` | `M2mStatus` in the controller · `f28` |
+| `m2m/m2m-users.controller.ts` | `/api/m2m/v1/users` | M2M token: list, read, create, role / email change, disable, enable; no password link by design. Same `AdminService` methods as the admin panel, with an empty actor | `M2mUser` in `m2m/m2m-user.ts`, `m2m/dto/` · `f28` |
+| `m2m/m2m-api-keys.controller.ts` | `/api/m2m/v1/users/:userId/api-keys` | M2M token: list, issue, rotate (new row and id), revoke; a `vscode` key is 404 | `M2mApiKey` in the controller, `m2m/dto/` · `f28` |
+| `m2m/m2m-user-repositories.controller.ts` | `/api/m2m/v1/users/:userId/repositories` | M2M token: list and add the user's own repositories | `M2mUserRepository` in the controller · `f28` |
+| `m2m/m2m-teams.controller.ts` | `/api/m2m/v1/teams` | M2M token: list, read, create, rename / access mode, transfer ownership, delete | `M2mTeam` in `m2m/m2m-team.ts`, `m2m/dto/` · `f28` |
+| `m2m/m2m-team-members.controller.ts` | `/api/m2m/v1/teams/:teamId/members` | M2M token: list, add (no invitation), flags / disclosure acknowledgement, remove | `M2mMember` in the controller, `m2m/dto/` · `f28` |
+| `m2m/m2m-team-repositories.controller.ts` | `/api/m2m/v1/teams/:teamId/repositories` | M2M token: list, link, unlink; no session counts | `M2mTeamRepository` in the controller · `f28` |
+| `m2m/m2m-team-settings.controller.ts` | `/api/m2m/v1/teams/:teamId` | M2M token: team budgets, team secret patterns | `m2m/dto/m2m-settings.ts` · `f28` |
+| `m2m/m2m-team-repository-settings.controller.ts` | `/api/m2m/v1/teams/:teamId/repositories/:id` | M2M token: settings, budgets and tool monitoring of a team link | `m2m/dto/m2m-settings.ts` · `f28` |
+| `m2m/m2m-user-repository-settings.controller.ts` | `/api/m2m/v1/users/:userId/repositories/:repoId` | M2M token: settings, budgets, tool monitoring, secret patterns, secret files and the public toggle of a user's repository | `m2m/dto/m2m-settings.ts` · `f28` |
+| `m2m/m2m-admin.controller.ts` | `/api/v1/admin/m2m` | `admin`: M2M state, on/off switch, paged log | `M2mAdminState` in the controller, `M2mLogPage` in `m2m/m2m-log.service.ts` · `f28` |
 | `model-pricing/model-pricing-admin.controller.ts` | `/api/v1/admin/model-pricing` | Admin price table, overrides, fetch/import | `model-pricing/model-pricing.types.ts`, `dto/` · `f22` |
 | `log-hub-release/log-hub-release.controller.ts` | `/api/v1/admin/log-hub-release` | `admin`: new Log Hub release badge state (read-only; GitHub fetch runs in the scheduler) | `log-hub-release/log-hub-release.types.ts`, client `models/admin.ts` · `f01` |
 

@@ -332,10 +332,15 @@ export class AuthService {
       result.userId,
       passwordHash,
     );
-    // strict-managed: admin-created and bootstrap accounts start unconfirmed;
-    // the emailed link proves the mailbox, so a later switch to
-    // password-confirm does not lock them out.
-    if (this.configService.get<string>('AUTH_MODE') === 'strict-managed') {
+    // An emailed link proves the mailbox: an account created by an admin or
+    // a platform needs no second confirmation in password-confirm. A link that
+    // was handed over proves nothing there. In strict-managed every link is
+    // emailed, those from before the `emailed` column included.
+    const mode = this.configService.get<string>('AUTH_MODE');
+    if (
+      mode === 'strict-managed' ||
+      (mode === 'password-confirm' && result.emailed)
+    ) {
       const full = await this.usersService.findById(user.id);
       if (full && full.emailConfirmedAt === null) {
         await this.usersService.markEmailConfirmed(user.id);
@@ -351,7 +356,9 @@ export class AuthService {
   }
 
   /** Maps a non-`ok` token status to its HTTP error (400 / 410 / 409). */
-  private assertTokenUsable(result: ConsumeResult): { userId: number } {
+  private assertTokenUsable(
+    result: ConsumeResult,
+  ): Extract<ConsumeResult, { status: 'ok' }> {
     if (result.status === 'ok') return result;
     this.logger.warn(`Password reset failed: reason=${result.status}`);
     if (result.status === 'unknown') {
@@ -457,27 +464,34 @@ export class AuthService {
     email: string,
     context: 'signup' | 'admin-create',
   ): void {
+    if (this.isEmailDomainAllowed(email)) return;
+    const allowed = this.allowedEmailDomains().join(', ');
+    throw new BadRequestException({
+      error: 'email_domain_not_allowed',
+      message:
+        context === 'admin-create'
+          ? `This server only accepts these email domains: ${allowed}`
+          : `Sign-up is limited to these email domains: ${allowed}`,
+    });
+  }
+
+  /** The rule behind {@link assertEmailDomainAllowed}. */
+  isEmailDomainAllowed(email: string): boolean {
     const mode = this.configService.get<string>('AUTH_MODE');
-    if (mode !== 'password-confirm' && mode !== 'strict-managed') {
-      return;
-    }
-    const allowed = parseAllowedEmailDomains(
-      this.configService.get<string>('ALLOWED_EMAIL_DOMAINS'),
-    );
-    if (allowed.length === 0) return;
+    if (mode !== 'password-confirm' && mode !== 'strict-managed') return true;
+    const allowed = this.allowedEmailDomains();
+    if (allowed.length === 0) return true;
     const domain = email
       .slice(email.lastIndexOf('@') + 1)
       .trim()
       .toLowerCase();
-    if (!allowed.includes(domain)) {
-      throw new BadRequestException({
-        error: 'email_domain_not_allowed',
-        message:
-          context === 'admin-create'
-            ? `This server only accepts these email domains: ${allowed.join(', ')}`
-            : `Sign-up is limited to these email domains: ${allowed.join(', ')}`,
-      });
-    }
+    return allowed.includes(domain);
+  }
+
+  private allowedEmailDomains(): string[] {
+    return parseAllowedEmailDomains(
+      this.configService.get<string>('ALLOWED_EMAIL_DOMAINS'),
+    );
   }
 
   /** Emailed link; `null` when `PUBLIC_BASE_URL` is missing (email skipped). */

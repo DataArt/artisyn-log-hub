@@ -92,6 +92,26 @@ rule or a convention changes, a controller is added, or a route gets behaviour a
 guess. It does not list every route (grep the controllers), and request/response shapes are not
 documented there — keep them in the DTO / `*.types.ts` files.
 
+# API descriptions (OpenAPI)
+
+Every REST route you add or change has a good OpenAPI description, **written in the code**: JSDoc on
+the handler, on each parameter and on every field of the response type.
+
+- **Never edit the OpenAPI document.** It is generated from the code (task
+  `2026-12-22-pat-api-access-skill` adds the generator). A wrong or missing text is fixed in the
+  code, then the document is regenerated.
+- **Write for someone who sees only the API reference**, not our code or UI:
+  - route: what it returns, for whom, and what is left out (access, deleted or purged data, limits);
+  - parameter: format, default, and what happens when it is absent;
+  - field: meaning, unit, what `null` or `0` means, and what is counted (e.g. whether sub-agent
+    sessions are included).
+- **No slop.** A text that only repeats the name is as bad as none: `totalCalls` — "The total calls"
+  is wrong; "Tool calls of the root session and its sub-agents, failed ones included" is right. No
+  filler, no guesses: read the code that computes the value first.
+- **Check the texts after writing them.** A fresh subagent that did not write them compares each new
+  or changed description with the code and reports the ones that are false, empty or vague. Fix them
+  before the work is done.
+
 # Performance tests
 
 After server code changes, run performance tests:

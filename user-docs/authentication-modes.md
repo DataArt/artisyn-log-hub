@@ -19,6 +19,10 @@
   startup.
 - Routes that belong to a different mode answer `404`.
 - The user's email is the identity in every mode, so switching modes needs no data migration.
+- A larger platform can create the accounts through the [M2M API](m2m-api.md) in every mode. The
+  person then signs in to that same account.
+- In `password-confirm`, setting a password through an emailed link also confirms the email address.
+  A link that an admin hands over does not.
 
 > **Important.** The release install ships with `AUTH_MODE=none` and publishes the app on
 > `127.0.0.1:5003` only. That loopback-only port binding is the actual security boundary of

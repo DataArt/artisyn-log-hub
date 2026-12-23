@@ -1,6 +1,8 @@
 import { PageTabs, PageTabsContent } from '../../ui/page-tabs';
 import { TooltipProvider } from '../../ui/tooltip';
+import { PageState } from '../../components/PageState';
 import { useAuth } from '../../context/AuthContext';
+import { useM2mAdminState } from '../../hooks/useM2mAdminState';
 import { AdminReposTab } from './tabs/AdminReposTab';
 import { AdminTeamsTab } from './tabs/AdminTeamsTab';
 import { AdminUsersTab } from './tabs/AdminUsersTab';
@@ -10,6 +12,7 @@ import { AdminUploadQueueTab } from './tabs/AdminUploadQueueTab';
 import { AdminDataRetentionTab } from './tabs/AdminDataRetentionTab';
 import { AdminAuthTab } from './tabs/AdminAuthTab';
 import { AdminModelPricingTab } from './tabs/AdminModelPricingTab';
+import { AdminM2mTab } from './tabs/AdminM2mTab';
 import { visibleTabs } from '../../tab-ids';
 import { NewReleaseBanner } from './NewReleaseBanner';
 import { type AdminTab, useAdminTabState } from './useAdminTabState';
@@ -19,19 +22,26 @@ export function AdminPage() {
   const { user } = useAuth();
 
   const isAdmin = user?.role === 'admin';
+  const { data: m2m, isLoading: m2mLoading } = useM2mAdminState(isAdmin);
+  const m2mConfigured = m2m?.configured === true;
   // Every non-admin — team owner or not — sees only the Data Retention tab here (the one admin
   // row without an `isAdmin` predicate in the tab registry); its endpoint is independently
   // guarded server-side (AdminOrTeamOwnerGuard), so a non-owner who reaches this page directly
   // gets a 403 error state, not extra access.
-  const shownTabs = visibleTabs('admin', { isAdmin }).map((r) => ({
-    value: r.id,
-    label: r.label,
-    description: r.description,
-  }));
+  const shownTabs = visibleTabs('admin', { isAdmin, m2mConfigured }).map(
+    (r) => ({
+      value: r.id,
+      label: r.label,
+      description: r.description,
+    }),
+  );
 
-  const activeTab = shownTabs.some((t) => t.value === tab)
-    ? tab
-    : shownTabs[0].value;
+  // A direct link to the M2M tab waits for the answer whether that tab exists.
+  const m2mPending = tab === 'm2m' && m2mLoading;
+  const activeTab =
+    m2mPending || shownTabs.some((t) => t.value === tab)
+      ? tab
+      : shownTabs[0].value;
 
   return (
     <TooltipProvider>
@@ -111,6 +121,12 @@ export function AdminPage() {
               className="flex-1 overflow-y-auto"
             >
               <AdminModelPricingTab />
+            </PageTabsContent>
+          )}
+          {m2mPending && <PageState message="Loading…" />}
+          {m2m && m2mConfigured && (
+            <PageTabsContent value="m2m" className="flex-1 overflow-y-auto">
+              <AdminM2mTab state={m2m} />
             </PageTabsContent>
           )}
         </PageTabs>

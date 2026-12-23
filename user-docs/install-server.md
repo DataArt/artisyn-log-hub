@@ -60,6 +60,8 @@ See [Authentication modes](authentication-modes.md#strict-managed-admin-provisio
 - Install the hook into a project: [Install the hook](../hook/INSTALL_HOOK.md).
 - Record and open your first session: [Your first session](getting-started.md).
 - Change the settings of the server: [Server settings](server-configuration.md).
+- Let a platform of your own create the users and teams:
+  [Connect a larger platform](m2m-api.md).
 - Before you open the server to anyone else, read
   [Security Hardening & Configuration](security-hardening.md).
 

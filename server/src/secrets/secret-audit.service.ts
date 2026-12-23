@@ -680,15 +680,23 @@ export class SecretAuditService {
     repo: RepositoryRow,
     body: unknown,
   ): Promise<SecretFilesResponse> {
-    const patterns = parseSecretFilesInput(body);
+    await this.storeSecretFiles(repo, userId, parseSecretFilesInput(body));
+    return this.getSecretFiles(userId, repo);
+  }
+
+  /** `updatedBy` is null for a change without a user behind it. */
+  async storeSecretFiles(
+    repo: RepositoryRow,
+    updatedBy: number | null,
+    patterns: string[],
+  ): Promise<void> {
     await this.db.execute(sql`
       INSERT INTO repo_secret_files (user_id, repo_url, patterns, updated_by, updated_at)
-      VALUES (${repo.userId}, ${repo.repoUrl}, ${textArraySql(patterns)}, ${userId}, now())
+      VALUES (${repo.userId}, ${repo.repoUrl}, ${textArraySql(patterns)}, ${updatedBy}, now())
       ON CONFLICT (user_id, repo_url) DO UPDATE
         SET patterns = excluded.patterns, updated_by = excluded.updated_by, updated_at = now()
     `);
     await this.secretScan.invalidateRepoSecretFiles(repo.userId, repo.repoUrl);
-    return this.getSecretFiles(userId, repo);
   }
 
   /** The owner's manual visibility (true / false), or null to fall back to the probe. */
@@ -697,22 +705,27 @@ export class SecretAuditService {
     repo: RepositoryRow,
     body: unknown,
   ): Promise<SecretFilesResponse> {
-    const isPublic = parseVisibilityInput(body);
-    await saveRepoVisibility(this.db, repo.userId, repo.repoUrl, isPublic);
+    await this.storeVisibility(repo, parseVisibilityInput(body));
     return this.getSecretFiles(userId, repo);
   }
 
-  async deleteSecretFiles(repo: RepositoryRow): Promise<void> {
+  /** Returns false when the setting already was so. */
+  storeVisibility(
+    repo: RepositoryRow,
+    isPublic: boolean | null,
+  ): Promise<boolean> {
+    return saveRepoVisibility(this.db, repo.userId, repo.repoUrl, isPublic);
+  }
+
+  /** Back to the default list. Returns false when there was no custom one. */
+  async deleteSecretFiles(repo: RepositoryRow): Promise<boolean> {
     const result = await this.db.execute(sql`
       DELETE FROM repo_secret_files
        WHERE user_id = ${repo.userId} AND repo_url = ${repo.repoUrl}
     `);
-    if ((result.rowCount ?? 0) > 0) {
-      await this.secretScan.invalidateRepoSecretFiles(
-        repo.userId,
-        repo.repoUrl,
-      );
-    }
+    if ((result.rowCount ?? 0) === 0) return false;
+    await this.secretScan.invalidateRepoSecretFiles(repo.userId, repo.repoUrl);
+    return true;
   }
 
   /** The findings of one session tree, for its owner only (404 for anyone else). */

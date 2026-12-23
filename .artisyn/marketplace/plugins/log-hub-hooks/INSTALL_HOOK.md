@@ -156,10 +156,32 @@ npx "<server-origin>/static/artisyn-hooks-installer.tgz" install --server-url "<
 > **Security note:** passing `--api-key` embeds the key in your shell history and process list. For shared machines
 > add it to `.artisyn/config/log-hub.local.json` by hand instead (see Configuration below).
 
+#### Install without a terminal
+
+A script, a CI job or another program can run the same command with no terminal attached (stdin closed, a pipe or
+`/dev/null`). Since hook `5.2.3` the installer then asks nothing at all:
+
+```sh
+npx --yes "<server-origin>/static/artisyn-hooks-installer.tgz?v=<hook version>" install --server-url "<server-origin>" --api-key "<your-api-key>" --otel-existing=proxy
+```
+
+- `--yes` answers npx's own "Ok to proceed?" question.
+- `?v=<hook version>` — the field `version` of `<server-origin>/static/installer-version.json` (public, no key
+  needed). Read it before every run: npx keeps one cached installer per command line, so without the suffix it re-runs
+  the first installer it ever downloaded from that address.
+- A missing `.claude/` folder is created without a question. Installers before hook `5.2.3` ask here even without a
+  terminal, and on a closed stdin they end with exit 0 and **nothing installed**.
+- Every other question has a fixed answer: traces on (`--otel-traces=no` turns them off), an existing OTEL collector
+  is kept unless `--otel-existing=` says otherwise, a changed telemetry destination is only a warning, and a downgrade
+  stops with exit 1 unless `--allow-downgrade` is given.
+- The connection check and the closing `claude -p` test run only in a terminal, so a wrong API key is not noticed
+  during such an install.
+
 **What `install` does:**
 1. Validates that `.git/` exists in cwd — exits 1 if not.
-2. Validates that `.claude/` exists in cwd — if missing, prompts `Create it now? [Y/n]` and creates it unless
-   declined (declining exits 1).
+2. Validates that `.claude/` exists in cwd — if missing, a terminal is asked `Create it now? [Y/n]` and the folder
+   is created unless declined (declining exits 1); without a terminal it is created without a question (installer for
+   hook `5.2.3`+, see [Install without a terminal](#install-without-a-terminal)).
 3. Decides what to do with the user-scope OTEL settings, before any file is written: managed by your organization
    (see [Admin-managed OTEL](#admin-managed-otel)), no other collector, or — when another collector is configured —
    `proxy`/`keep`/`replace` (see [An existing OTEL collector](#an-existing-otel-collector)). An unparsable or

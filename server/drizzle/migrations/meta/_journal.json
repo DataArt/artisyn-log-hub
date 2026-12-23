@@ -813,6 +813,13 @@
       "when": 1797681600000,
       "tag": "0115_api_keys_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 116,
+      "version": "7",
+      "when": 1797768000000,
+      "tag": "0116_m2m_log_server_settings",
+      "breakpoints": true
     }
   ]
 }

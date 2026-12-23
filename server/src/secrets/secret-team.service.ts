@@ -18,6 +18,8 @@ import {
 import type {
   TeamPatternTestResponse,
   TeamSecretAggregatesResponse,
+  TeamSecretPatternRow,
+  TeamSecretPatternSet,
   TeamSecretPatternsResponse,
 } from './secret-audit.types';
 import { bumpTeamSecretPatternVersion } from './secret-scan-state.sql';
@@ -132,6 +134,23 @@ export function patternRejected(
 
 export function patternNotFound(): NotFoundException {
   return new NotFoundException('Pattern not found');
+}
+
+/** Whether saving `input` would leave the pattern as it is; a save re-enables a disabled one. */
+export function isSamePattern(
+  pattern: TeamSecretPatternRow,
+  input: TeamPatternBody,
+): boolean {
+  const sameList = (a: readonly string[], b: readonly string[]) =>
+    a.length === b.length && a.every((text, i) => text === b[i]);
+  return (
+    pattern.disabledReason === null &&
+    pattern.name === input.name &&
+    pattern.regex === input.regex &&
+    pattern.severity === input.severity &&
+    sameList(pattern.examplesMatch, input.examplesMatch) &&
+    sameList(pattern.examplesNoMatch, input.examplesNoMatch)
+  );
 }
 
 /** The save check of a team or repository pattern; 400 `{ error, results }` when it fails. */
@@ -252,11 +271,6 @@ export class SecretTeamService {
   }
 
   async listPatterns(teamId: number): Promise<TeamSecretPatternsResponse> {
-    const version = (
-      await this.db.execute(sql`
-        SELECT version FROM team_secret_pattern_versions WHERE team_id = ${teamId}
-      `)
-    ).rows[0] as { version: number | string } | undefined;
     const rescan = (
       await this.db.execute(sql`
         WITH RECURSIVE ${teamTreeCte(
@@ -268,6 +282,22 @@ export class SecretTeamService {
           JOIN secret_scan_state st ON st.log_id = l.id
       `)
     ).rows[0] as { total: string | number; done: string | number } | undefined;
+    return {
+      ...(await this.loadPatternSet(teamId)),
+      rescan: {
+        done: Number(rescan?.done ?? 0),
+        total: Number(rescan?.total ?? 0),
+      },
+    };
+  }
+
+  /** The team's patterns without the scan progress, which is read from the members' sessions. */
+  async loadPatternSet(teamId: number): Promise<TeamSecretPatternSet> {
+    const version = (
+      await this.db.execute(sql`
+        SELECT version FROM team_secret_pattern_versions WHERE team_id = ${teamId}
+      `)
+    ).rows[0] as { version: number | string } | undefined;
     const patterns = (
       await this.db.execute(sql`
         SELECT id, name, regex, severity, examples_match, examples_no_match,
@@ -288,10 +318,6 @@ export class SecretTeamService {
     }[];
     return {
       version: Number(version?.version ?? 0),
-      rescan: {
-        done: Number(rescan?.done ?? 0),
-        total: Number(rescan?.total ?? 0),
-      },
       patterns: patterns.map((p) => ({
         id: Number(p.id),
         name: p.name,
@@ -332,9 +358,10 @@ export class SecretTeamService {
     }
   }
 
+  /** `userId` is null for a pattern without a human author. */
   async createPattern(
     teamId: number,
-    userId: number,
+    userId: number | null,
     body: unknown,
   ): Promise<{ id: number; version: number }> {
     const input = parseTeamPatternBody(body);

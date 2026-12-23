@@ -5,7 +5,7 @@ description: "Core ER diagram and the cross-table rules the DDL cannot show: ses
 tags:
   - database
   - schema
-generated: { by: "ai:claude", at: "2026-12-10T21:30:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-23T18:00:00+04:00" }
 ---
 
 # Database Structure — current state
@@ -13,7 +13,7 @@ generated: { by: "ai:claude", at: "2026-12-10T21:30:00+04:00" }
 **Current columns, keys, indexes and per-table comments: [`db_state.sql`](db_state.sql)** (generated
 by `npm run db:state` after every migration from a freshly migrated database; every table and every
 non-obvious column carries a `COMMENT ON`, rendered there as a `-- ` line). The Drizzle mirror is
-`server/src/database/schema/index.ts` (73 tables); how it is wired and how to add a table:
+`server/src/database/schema/index.ts` (82 tables); how it is wired and how to add a table:
 [db-schema-code.md](db-schema-code.md).
 
 - **Indexes** are declared next to each table in `server/src/database/schema/index.ts`, except the
@@ -497,6 +497,13 @@ a new setting needs no migration. The controller validates names against
 `/^[A-Za-z0-9._-]{1,100}$/`. Known name: `dataCollectionNotice`
 (`{"noticeHash","acceptedAt"}`, written by `DataCollectionConsentScreen.tsx`).
 
+### server_settings
+
+Installation-wide settings an admin changes at runtime, one JSON value per key, through
+`ServerSettingsService` (`get(key, fallback)` / `set(key, value, userId)`). Every read goes to the DB,
+because a cached value would live on in the other workers. A missing row means the reader's default.
+Known key: `m2m` (`{"enabled": boolean}`, default on). Not for secrets: those are in `server_secrets`.
+
 ## Budgets
 
 Migration `0093_budgets`: `budgets`, `budget_notices`, `budget_notice_recipients`,
@@ -635,6 +642,21 @@ superseded`: `skipped` = the server hash skip found an identical body, `supersed
 pending upload of the same `(user, session, log_type)` replaced the row (one measurement per
 dropped row). The admin stats filter on `success` / `failure`, so the two new outcomes do not
 change throughput or failure figures.
+
+### m2m_log
+
+One row per event of the M2M API; the shape depends on `kind`:
+
+- `call` — a change, inserted **in the transaction of the change**, or a failed call with a valid
+  token, inserted after the rollback (`error_code` set).
+- `refused` — a counter: one row per `(ip, reason, window_start)` (partial unique index), upserted by
+  every worker every 2 s. `ip` is `other` for addresses over the cap of 100 per reason, window and
+  worker.
+- `switch` — an admin used the switch. `actor_email` is a copy that survives deletion of the user.
+
+`token_id` has no FK: tokens live in the env var. Rows are deleted by the retention tick, see
+[data-retention.md](data-retention.md). Texts never contain a token, key or password link
+(`m2m-log-text.ts`).
 
 ### export_import_jobs
 

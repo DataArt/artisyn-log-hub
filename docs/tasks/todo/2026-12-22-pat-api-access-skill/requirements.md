@@ -56,6 +56,13 @@ Context:
   the owner's cookie session (own sessions, team visibility, roles). Every write route (POST / PUT /
   PATCH / DELETE) refuses a PAT, whatever its content. No new data routes are added in this task.
   Raw session logs, export downloads and secret-audit reports are readable with a PAT.
+  - Allowed (84 GET routes): `/api/v1/repositories/*`, `/api/v1/teams/*`, `/api/v1/sessions/*`,
+    `/api/v1/otel/live*`, `/api/v1/model-pricing`, `/api/v1/ai-tool-versions/*`, `/api/v1/auth/me`,
+    `/api/v1/budget-notices` and `/api/v1/invitations`.
+  - Not allowed inside those prefixes: the two import-status routes (a PAT cannot start an import), and
+    `…/sessions/:sessionId/logs` and `…/logs/delta` (a legacy and a UI-internal format; the same raw
+    logs are read through `…/logs/parts`).
+  - Everything else is refused. An export is started in the UI; a PAT reads its status and downloads it.
 - FR-4 (exclusions): a PAT cannot manage credentials or the account — creating / revoking PATs or
   hook API keys, changing password / auth settings, admin user management; those stay cookie-session
   only. A read route that returns secrets or credentials (e.g. API-key or PAT lists) is not
@@ -65,6 +72,10 @@ Context:
   by the Log Hub server itself (offline first), with a readable reference, linked from the PAT page
   and the in-app help. It is a good reference, not a bare route dump: every route, parameter and
   response field has a description, and routes have examples.
+  - The descriptions are written in the code, next to the routes and fields; the OpenAPI document is
+    only generated from it and never edited.
+  - The descriptions are checked against the code for being true and useful, not only present; the
+    rule for all REST routes is in `.claude/rules/server.md`, "API descriptions (OpenAPI)".
 - FR-6 (versioning and compatibility): from the release of this task the public API carries a
   version, the docs state it, and the compatibility rule applies: a documented route or field is not
   removed or changed incompatibly without a new version, because external scripts may depend on it.
@@ -77,7 +88,22 @@ Context:
   - creates a gitignored file with an empty placeholder (and makes sure it is ignored) and asks the
     user to paste the PAT into it: the agent never asks for, reads or prints the value, so it never
     appears in a tracked file, a command line or the session transcript;
-  - writes a small set of access scripts for the user's request against the documented API.
+  - writes a small set of access scripts for the user's request against the documented API; a script
+    reads the PAT from that file itself.
+- FR-14 (questions about the data): with the PAT in place, the same skill answers the user's free-form
+  questions about their Log Hub data, e.g. "how many sessions did I have in December" or "how many
+  tokens did I spend".
+  - The skill's `description` starts with this trigger: "ALWAYS when the user asks to analyze Claude
+    logs or sessions, or asks about data in Log Hub, use this skill." It also names connecting to
+    Log Hub directly (FR-7).
+  - The skill holds no list of supported questions: the agent finds the fitting routes in the API
+    reference, writes or reuses a script that fetches and aggregates the data, and answers from its
+    output.
+  - Scripts are always written in Node.js, which the hook already requires, and use only its built-in
+    modules; nothing is installed for them.
+  - The answer states what it covers (period, time zone, repositories, whose sessions) and says when
+    the data cannot answer the question, e.g. when the period is older than the server's data
+    retention.
 - FR-8 (admin page — all tokens): an admin page lists every PAT of every user (owner, name, created,
   expires, last used, status: active / expired / revoked) with filters by user and status, and lets
   the admin revoke any token. The token value is never shown.
@@ -182,6 +208,11 @@ Context:
       `SESSION_RETENTION_DAYS` and keeps a more recent one.
 - [ ] AC-20 (FR-13): with the limit set low, requests above it get 429 with `Retry-After` and appear
       in the refused count.
+- [ ] AC-21 (FR-14): with a PAT in the file, the agent answers a question about the number of sessions
+      and one about tokens for a given month, neither of them named in the skill, with the numbers the
+      UI shows for the same scope, using Node.js scripts without installed packages.
+- [ ] AC-22 (FR-14): asked about a period older than the data retention, the agent says the data is
+      incomplete instead of giving a number as if it were complete.
 
 ## Common sense considerations
 
@@ -222,12 +253,12 @@ Context:
 
 ## Open Questions
 
-- Is this the right set of GET routes for a PAT: `/api/v1/repositories/*`, `/api/v1/teams/*`,
-  `/api/v1/sessions/*`, `/api/v1/otel/live*`, `/api/v1/model-pricing`, `/api/v1/ai-tool-versions/*` and
-  `/api/v1/auth/me`, with `/api/v1/api-keys`, the PAT routes, `/api/v1/user-settings*`,
-  `/api/v1/vscode/*`, all other `/api/v1/auth/*` and `/api/v2/*` refused? (Owner: to be checked against
-  the code during planning.)
+None.
 
 ## Notes
 
 <!-- Append timestamped notes here as work progresses -->
+
+- 2026-12-23: every GET route was checked against the code: `research/get-routes-audit.md`.
+- 2026-12-23: the API reference can be generated from the existing TypeScript types; PoC and numbers:
+  [docs/pocs/2026-12-23-1341-openapi-from-ts-types](../../../pocs/2026-12-23-1341-openapi-from-ts-types/README.md).

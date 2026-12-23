@@ -23,6 +23,6 @@ import { TeamRepoRecomputeService } from './team-repo-recompute.service';
     TeamManagerGuard,
     TeamManagerOrNotFoundGuard,
   ],
-  exports: [TeamsService],
+  exports: [TeamsService, TeamRepoRecomputeService],
 })
 export class TeamsModule {}

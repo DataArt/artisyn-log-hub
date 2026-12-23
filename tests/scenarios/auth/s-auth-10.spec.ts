@@ -17,7 +17,8 @@ import { randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { test, expect, type StandOidc } from '../fixtures';
-import { MODE_E_IDENTITY_PROVIDER, SCENARIO_EMAIL_DOMAIN } from '../modes';
+import { MODE_E_IDENTITY_PROVIDER, SCENARIO_EMAIL_DOMAIN, STAND_M2M_TOKEN } from '../modes';
+import { createM2mUser, m2mClient } from '../helpers/m2m';
 import { followCognitoSignIn, type CognitoSignInResult } from '../helpers/cognito-login';
 import { MOCK_OIDC_FAULTS, queueMockLogin, readMockLog, type MockLogin } from '../helpers/mock-oidc';
 import { DATA_COLLECTION_NOTICE_SETTING, consentSettingValue } from '../helpers/notice-hash';
@@ -411,6 +412,18 @@ test('@S-AUTH-10 Cognito sign-in: tokens, email and name claims, logout, config,
         expect(res.status()).toBe(302);
       }
       expect(await sessions(), 'anonymous /cognito starts store no session').toBe(before);
+    });
+
+    await test.step('18. M2M (2026-12-23 m2m-platform-token AC-5, AC-9): a user the platform created by email signs in through the provider into the same account; the platform can neither change the address nor get a password link', async () => {
+      const m2m = m2mClient(stand.url, STAND_M2M_TOKEN);
+      const user = await createM2mUser(m2m, { email: addr('m2m'), sendSetPasswordEmail: true });
+      expect(user.emailDelivery).toBe('not_available');
+      const first = await signedIn({ claims: { 'custom:work_email': user.email.toUpperCase() } });
+      expect(first.me).toMatchObject({ id: user.id, email: user.email, role: 'user' });
+      expect(await userCount(user.email)).toBe(1);
+      await m2m.expectError(409, 'email_managed_by_idp', 'PATCH', `/users/${user.id}`, { email: addr('m2m-renamed') });
+      await m2m.expectError(404, 'route_not_found', 'POST', `/users/${user.id}/password-link`);
+      expect(await userCount(user.email)).toBe(1);
     });
   } finally {
     await Promise.all(contexts.map((c) => c.dispose()));

@@ -6,7 +6,7 @@ tags:
   - twins
   - invariants
   - backward-compatibility
-generated: { by: "claude-code", at: "2026-12-22T12:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-23T18:00:00+04:00" }
 ---
 
 # Twins Registry and Cross-Cutting Rules
@@ -99,6 +99,16 @@ All hook paths are under `hook/.claude/telemetry_tool/`; installer paths under
 | Mode 1 identity hint header name `X-LogHub-Identify-As` (2026-12-19 vscode-extension) | server `server/src/auth/identify-hint.middleware.ts` (`IDENTIFY_AS_HEADER`, honoured by `IdentifyHintMiddleware`, skipped-fallback check in `AutoIdentifyGuard`); client embed mode's boot-time `fetch` wrapper (`?embed=vscode&as=<email>`); scenario `tests/scenarios/auth/s-auth-07.spec.ts` | scenario `@S-AUTH-07` steps 2d / 2e (server side) |
 | Folder → raw repo value: the `origin` remote, else the first remote, with `user[:password]@` stripped; with no remote the main repo root from `git rev-parse --git-common-dir` (a linked worktree resolves to the main checkout). The server then applies the ingest identity rule (`isRawLocalPath` → `toLocalRepoIdentity(email, raw)`, else `normalizeRepoUrl`) in `GET /api/v1/repositories/lookup` | hook `git-context.js` (`getGitContext`: `remote \|\| root`, `stripRemoteUserinfo`); the VS Code extension's `vscode-extension/src/git.ts` (`rawRepoValue`, `stripRemoteUserinfo`; Connect and "View Claude Sessions") | contract rows `F14-lookup*` (server side); **none** pins the hook and extension copies to each other |
 
+### Log Hub server ↔ M2M token generator
+
+`m2m/` is a package of its own: its generator is bundled into one file for the release zip.
+
+| Logic / value | Copies | Test that pins them |
+|---|---|---|
+| M2M token `lhm_<id>-<partA>-<partB>` and hash value `v1.<id>.<salt>.<sha3-256>.<base64url PHC>`, incl. the argon2id parameters `m=19,t=2,p=1` (those of `API_KEY_ARGON2_OPTIONS`) and the hash input salt + part B | writer `m2m/src/generate-token.mjs`; reader `server/src/m2m/m2m-token.ts` (`TOKEN`, `HASH_VALUE`, `PART_A_PHC`), `server/src/api-keys/api-key.util.ts` (`partBMatches`). The parser accepts only these parameters, so a change needs a new version prefix: installed hash values must keep working | scenario `@S-M2M-01` (the real generator against a real server) |
+| M2M routes, fields and error codes | `server/src/m2m/`; the prose API reference in `m2m/README.md`. Within `v1` only additions are allowed | contract family `f28` for the server; **none** for the prose |
+| Disclosure texts of the two access modes | `client/src/viewer/lib/access-mode-copy.ts`; `m2m/README.md` § "Consent is the platform's responsibility" | **none** |
+
 ### Log Hub server ↔ Work Hub (Rust ports)
 
 Work Hub ([work-hub.md](work-hub.md)) shares no code with Log Hub; its auth rules are hand-ports
@@ -109,7 +119,7 @@ in Rust that must pass the Log Hub doc's rows unchanged. The rows' `NODE_ENV` is
 |---|---|---|
 | Password policy | `server/src/auth/utils/password-policy.ts`; `work-hub/server/src/auth/password_policy.rs` | Doc [password-policy](algorithms/password-policy.md); jest and `cargo test --test algo` (`npm run test:algo` from `work-hub/`) |
 | Login backoff | `server/src/auth/login-backoff.service.ts`; `work-hub/server/src/auth/backoff.rs` | Doc [login-backoff](algorithms/login-backoff.md); both |
-| Auth startup validation (incl. the `strict-managed` and `cognito-oauth` rules, which Work Hub checks and then refuses the mode with "not supported by Work Hub yet") | `server/src/auth/config/auth-startup-validation.ts`; `work-hub/server/src/auth/startup.rs` | Doc [auth-startup-config](algorithms/auth-startup-config.md); both |
+| Auth startup validation (incl. the `strict-managed` and `cognito-oauth` rules, which Work Hub checks and then refuses the mode with "not supported by Work Hub yet") | `server/src/auth/config/auth-startup-validation.ts`; `work-hub/server/src/auth/startup.rs` | Doc [auth-startup-config](algorithms/auth-startup-config.md); both, except the `M2M_TOKEN_HASHES` rows (`"only": "server"`: Work Hub has no M2M API) |
 | Local-request detection, container gateway | `server/src/auth/utils/localhost.util.ts`, `container-gateway.util.ts`; `work-hub/server/src/auth/local_request.rs` | Doc [local-request-detection](algorithms/local-request-detection.md); both |
 
 ## Cross-cutting rules

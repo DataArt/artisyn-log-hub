@@ -7,7 +7,7 @@ tags:
   - client
   - build
   - site
-generated: { by: "claude-code", at: "2026-12-09T12:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-23T18:00:00+04:00" }
 ---
 
 # User Docs and Site
@@ -44,6 +44,7 @@ the order of the help menu and of the site sidebar.
 |---|---|
 | Get started | `install-server`, `small-team-setup` ("Quick setup for a small team": VM in a company network, Modes 2/3, copy-paste `.env`, http vs https), `admin-managed-setup` ("Setup where only the admin creates accounts": a `strict-managed` install step by step, first-start log lines and errors, switching an existing server), `cognito-setup` ("Setup with AWS Cognito sign-in": a `cognito-oauth` install step by step — the app client in the console or AWS CLI, `.env`, first-start log lines and errors, switching an existing server), `install-hook` (source `../hook/INSTALL_HOOK.md`), `getting-started` ("Your first session"), `connect-repository`, `vscode-extension` ("VS Code extension": what the extension does, the email step, install / update / stop with Docker, Connect with Node.js, the Live and Sessions views, several Log Hubs, remote sign-in) |
 | Configuration | `authentication-modes`, `server-configuration`, `tuning-your-setup`, `otel-admin-guide`, `security-hardening` |
+| Part of a larger solution (top nav: "Integration") | `larger-solution` (the overview: who does what, the steps, what people notice), `m2m-api` ("Connect a larger platform (M2M API)": the admin's side — env vars, the M2M page, switch, log), `m2m-guide` (source `../m2m/README.md`: the integrator guide and API reference, the same file as in the release zip) |
 | Using Log Hub | `all-views`, `session-list`, `team-roles` ("Team roles and access modes": the four team roles, the owner-exclusive actions and the two access modes — the one place that text lives; other pages link to it), `session-log`, `cost-and-context`, `analytics-reports`, `budgets`, `okf-tab`, `otel-tab`, `otel-architecture` |
 | Data and security | `data-collection-notice`, `data-collection`, `trust-model`, `component-reference`, `responsibility-matrix`, `third-party-components`, `how-hook-works` (source `../hook/HOW_HOOK_WORKS.md`) |
 | Changelog | `changelog` |
@@ -103,7 +104,7 @@ It runs on every path that builds the client:
 | `bun run dev` / `bun run build` | client `predev` / `prebuild` scripts |
 | `npm run build` | `scripts/build.js`, the `build:help` step after `build:clean`, before the parallel block |
 | `npm run build:serial` | `npm run build:help` before `build:client` |
-| Docker image | client-build stage copies `user-docs/`, the two hook docs and `scripts/user-docs/` before `client/`; the client `prebuild` generates |
+| Docker image | client-build stage copies `user-docs/`, the two hook docs, `m2m/README.md` and `scripts/user-docs/` before `client/`; the client `prebuild` generates |
 | Scenario stand | `scripts/scenarios/build-stand.mjs` runs the generator explicitly before `vite build` |
 | CI (`checks.yml`) | `generate-help.js --check` and `npm run build:site -- --out tmp/site-check`, so a broken link or dataset fails the PR; the job `site` runs `npm run test:site` (below) on pull requests |
 
@@ -219,7 +220,7 @@ wireframes).
     180×180, and that the output favicon equals `client/public/favicon.svg` byte-for-byte.
 - `layout.mjs` exports `SITE_URL` (`https://dataart.github.io/artisyn-log-hub/`), `REPO_URL`,
   `RELEASES_URL`, filled into `{{site:url}}`, `{{site:repo}}`, `{{site:releases}}`. Top nav: Home,
-  Features, Get started, Configuration, Using Log Hub, Data & security, FAQ (`questions.html`;
+  Features, Get started, Configuration, Integration, Using Log Hub, Data & security, FAQ (`questions.html`;
   renamed from "Questions" 2026-11-06 so it does not collide with Features' "Ten questions"),
   Deck, One-pager (`log-hub-onepager/index.html`, never marked current: the page has no site nav),
   GitHub ↗; a section link opens that section's first page. Page titles are

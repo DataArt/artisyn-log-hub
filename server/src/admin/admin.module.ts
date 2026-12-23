@@ -37,5 +37,6 @@ import { UploadQueueStatsService } from './upload-queue-stats.service';
     UploadQueueAdminService,
     UploadQueueStatsService,
   ],
+  exports: [AdminService],
 })
 export class AdminModule {}
