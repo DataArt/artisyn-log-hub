@@ -462,9 +462,11 @@ test('@S-AUTH-07 mode matrix: what exists in this mode and what answers 404 @mod
       };
 
       try {
-        // A password link is a sign-in as that person: the token cannot get one in any mode.
+        // A password link is a sign-in as that person, and so is a changed address with "Forgot
+        // password?": the token can get neither in any mode.
         const victim = await createM2mUser(m2m, { email: addr('nolink') });
         await m2m.expectError(404, 'route_not_found', 'POST', `/users/${victim.id}/password-link`);
+        await m2m.expectError(404, 'route_not_found', 'PATCH', `/users/${victim.id}`, { email: addr('stolen') });
         const { rows: links } = await db.query('SELECT 1 FROM password_reset_tokens WHERE user_id = $1', [victim.id]);
         expect(links).toEqual([]);
 
@@ -513,11 +515,6 @@ test('@S-AUTH-07 mode matrix: what exists in this mode and what answers 404 @mod
           await forgotPassword(forgot.email);
           await redeem(await findLatestMessageTo(forgot.email));
           await expectSignIn(forgot);
-
-          // AC-9: the account stays, its password does not.
-          const renamed = await m2m.expectCall(200, 'PATCH', `/users/${emailed.id}`, { email: addr('renamed') });
-          expect(renamed).toMatchObject({ id: emailed.id, email: addr('renamed'), passwordSet: false });
-          expect((await login(addr('renamed'))).res.ok()).toBe(false);
         }
       } finally {
         await Promise.all(contexts.map((c) => c.dispose()));

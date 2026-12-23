@@ -421,7 +421,7 @@ test('@S-AUTH-10 Cognito sign-in: tokens, email and name claims, logout, config,
       const first = await signedIn({ claims: { 'custom:work_email': user.email.toUpperCase() } });
       expect(first.me).toMatchObject({ id: user.id, email: user.email, role: 'user' });
       expect(await userCount(user.email)).toBe(1);
-      await m2m.expectError(409, 'email_managed_by_idp', 'PATCH', `/users/${user.id}`, { email: addr('m2m-renamed') });
+      await m2m.expectError(404, 'route_not_found', 'PATCH', `/users/${user.id}`, { email: addr('m2m-renamed') });
       await m2m.expectError(404, 'route_not_found', 'POST', `/users/${user.id}/password-link`);
       expect(await userCount(user.email)).toBe(1);
     });

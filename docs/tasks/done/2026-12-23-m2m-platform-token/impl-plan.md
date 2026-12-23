@@ -2,7 +2,7 @@
 
 ## TL;DR
 
-- **External surface:** 58 new M2M routes under `/api/m2m/v1`, 3 new admin routes, 1 new table, 1 new column, a `server_settings` table shared with GH-268, 2 env vars, a token format, an `m2m/` folder in the release zip, and a hook installer that asks nothing without a terminal. All of it is additive.
+- **External surface:** 57 new M2M routes under `/api/m2m/v1`, 3 new admin routes, 1 new table, 1 new column, a `server_settings` table shared with GH-268, 2 env vars, a token format, an `m2m/` folder in the release zip, and a hook installer that asks nothing without a terminal. All of it is additive.
 - **One change applies without the env var too:** in `password-confirm`, setting a password through any emailed link now confirms the email. FR-6 asks for it, so it is a deliberate exception to "an upgraded server without the variable behaves exactly as before".
 - **Auth:** a new server module `m2m`. A middleware checks the token before the body is parsed, as the API-key precheck does. M2M routes run without session, passport or `req.user`, and no other route reads the M2M header.
 - **New mechanism: one ambient DB transaction.** The injected Drizzle handle resolves to the current transaction, so existing services and the log record commit together ([PoC](../../../pocs/2026-12-23-1349-ambient-db-transaction/README.md)). Only M2M calls open one. Rejected: a `tx` parameter through about 40 methods of 10 services, where one forgotten read or write would silently leave the transaction.
@@ -119,7 +119,7 @@ Base path `/api/m2m/v1`, header `X-LogHub-M2M-Token`. The routes, methods and re
 | 403 | `m2m_disabled`, `email_domain_not_allowed` |
 | 404 | `m2m_not_configured`, `team_not_found`, `user_not_found`, `member_not_found`, `repository_not_found`, `api_key_not_found`, `budget_not_found`, `pattern_not_found`, `route_not_found` |
 | 409 with `existing` | `team_exists`, `user_exists`, `member_exists`, `api_key_exists`, `budget_exists`, `pattern_exists` |
-| 409 | `api_key_name_reserved` (the name belongs to a `vscode` key), `no_admin_yet`, `last_active_admin`, `team_has_members`, `access_mode_mismatch`, `owner_cannot_be_removed`, `new_owner_not_member`, `email_managed_by_idp`, `email_in_use` |
+| 409 | `api_key_name_reserved` (the name belongs to a `vscode` key), `no_admin_yet`, `last_active_admin`, `team_has_members`, `access_mode_mismatch`, `owner_cannot_be_removed`, `new_owner_not_member` |
 | 429 with `Retry-After` | `m2m_throttled` |
 
 Compatibility: new routes only. Within v1, routes, fields and error codes are not removed or changed; additions are allowed. The M2M document says so.
@@ -239,9 +239,9 @@ Where: `server/src/m2m`, the exception filter, `server/src/sessions` (retention 
 The platform creates and manages accounts and their hook keys.
 Where: `server/src/m2m`, `server/src/admin`, `users`, `auth`, `api-keys`
 - [ ] The user and API-key routes behave as in External surface, including paging, filters and the 409 answers with `existing`, and have contract rows
-- [ ] While there is no admin, creating a `user` answers 409 `no_admin_yet`; the last active admin cannot be demoted or disabled, also under concurrent calls
+- [ ] While there is no admin, creating a `user` answers 409 `no_admin_yet`; the last active admin cannot be disabled, also under concurrent calls
 - [ ] A person created through M2M signs in to the same account by the path in the FR-6 table, and an emailed link confirms the email in `password-confirm`
-- [ ] An email change follows the rules of FR-11 in every auth mode
+- [ ] No M2M call changes a role or an email address (FR-11)
 - [ ] After a rotation or revocation the old key value is refused in every worker; `vscode` keys are never listed, issued, rotated or revoked
 - [ ] The admin panel's own user actions behave as before
 

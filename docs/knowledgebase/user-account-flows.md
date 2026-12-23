@@ -174,14 +174,15 @@ password, before the first sign-in. The person later signs in to this same accou
 | `strict-managed`, `password-confirm`, `password` with SMTP | the emailed set-password link (`sendSetPasswordEmail`) or "Forgot password?" |
 | `password` without SMTP | a link an admin makes in the admin panel (Reset Password) and hands over |
 
-- While there is no active admin, creating a `user` answers 409 `no_admin_yet`; otherwise the "first
+- While there is no active admin, creating a user answers 409 `no_admin_yet`; otherwise the "first
   user becomes admin" rule could make a wrong person the admin.
 - The link is issued in the transaction, the email goes out after the commit. A failed send keeps the
   account (`emailDelivery: 'failed'`).
 - The M2M API has **no** route that returns a password link (owner's decision, 2026-12-23): whoever
   holds a link signs in as that person. Do not add one; the link only goes to the person's mailbox.
-- An email change follows the [admin email rename](#admin-email-rename) (same `changeEmail`); in the
-  OAuth modes it answers 409 `email_managed_by_idp`.
+- Nor can it make someone an admin or change an email address (owner's decision, 2026-12-23): an admin
+  reads and changes more than the platform may, and a changed address plus "Forgot password?" is a
+  sign-in as that person. A `role` in the body is ignored; both stay in the admin panel.
 - An import placeholder counts as existing: 409 `user_exists` with `imported: true`.
 - A member added through M2M needs no invitation; a pending one becomes `accepted`
   (`TeamsService.addMember`). Without `acknowledgedAccessMode` the disclosure stays unacknowledged, as

@@ -670,7 +670,7 @@ Total: P0: 16, P1: 12, P2: 1. Replaces about 820 tests. (S-REL-02, the signed re
   1. The server runs without the variable; then with a malformed value; then with the value the real generator printed, passed through Docker Compose.
   2. The calls of `m2m/README.md` in its order, starting with a `user` before any admin exists.
   3. The installer command of the document in a repository without `.claude/`, without a terminal; then SessionStart, UserPromptSubmit and Stop of the installed hook.
-  4. A member without the disclosure acknowledgement; the same provisioning again; key rotation and revocation; every setting at each level; disabling, roles, a new email; team rename, transfer, deletion, unlinking.
+  4. A member without the disclosure acknowledgement; the same provisioning again; key rotation and revocation; every setting at each level; disabling; attempts to make an admin and to change an email; team rename, transfer, deletion, unlinking.
   5. Rotation with two tokens; the log and the switch on Admin → M2M, with restarts; the variable removed.
 - **Check:**
   - 404 without the variable; the malformed value stops the start with a message that names the variable and does not contain the value; a token with either secret part changed gives 401.

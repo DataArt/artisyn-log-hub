@@ -12,7 +12,7 @@ generated: { by: "claude-code", at: "2026-12-23T14:00:00+04:00" }
 
 # PoC: one ambient Drizzle transaction
 
-**Task:** [2026-12-23-m2m-platform-token](../../tasks/todo/2026-12-23-m2m-platform-token/requirements.md)
+**Task:** [2026-12-23-m2m-platform-token](../../tasks/done/2026-12-23-m2m-platform-token/requirements.md)
 (a change and its log record are committed in one transaction).
 
 **Question:** the services an M2M call uses hold the injected `this.db` and open their own

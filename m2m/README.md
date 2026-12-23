@@ -91,13 +91,13 @@ Remove the hash value of the token from `.env` and run `docker compose up -d`. W
 the M2M API is off.
 
 If a token has leaked, first turn the switch on **Admin → M2M** off: it stops every token at the next
-call, without a restart. Then replace the token and read the log. Whoever had the token could make
-someone an admin, issue API keys and change email addresses, so look for such calls and undo them.
+call, without a restart. Then replace the token and read the log. Whoever had the token could add
+team members and managers and issue API keys, so look for such calls and undo them.
 
 ## Security rules for the platform
 
 - **The token is an admin-level secret of the platform's server.** It manages every team and user of
-  the installation, not only those the platform created, and can make someone an admin.
+  the installation, not only those the platform created.
 - Never send the token to a user's machine, a browser or a CLI. Never put it into a URL, a
   repository or a log.
 - **Hand an API key only to the user it was issued for**, after your server has authenticated that
@@ -106,13 +106,12 @@ someone an admin, issue API keys and change email addresses, so look for such ca
 - Call Log Hub over HTTPS. If only the platform's server needs the M2M API, let your reverse proxy or
   firewall allow `/api/m2m/` from its address only.
 
-What the token cannot do: get a password link or sign in as someone; delete a user account or a
-repository's data; accept the data-collection notice for a person; turn the M2M switch on; call any
+What the token cannot do: get a password link or sign in as someone; make someone an admin of Log Hub;
+change the email address of an account; delete a user account or a repository's data; accept the data-collection notice for a person; turn the M2M switch on; call any
 route outside `/api/m2m/v1`. No route returns sessions, prompts, logs, analytics or spend.
 
 That does not make a stolen token harmless. It can still open the way to other people's sessions
-indirectly: make an account of the thief an admin or a team manager, or change a person's email
-address to one the thief can read. So protect it like the password of an admin.
+indirectly, by making an account of the thief a manager or the owner of a team. So protect it like the password of an admin.
 
 ## Consent is the platform's responsibility
 
@@ -162,7 +161,7 @@ The platform's server makes these calls in this order. Paths are relative to `/a
 | # | Call | Notes |
 |---|---|---|
 | 1 | `GET /status` | The token works; `authMode` tells how people will sign in |
-| 2 | `POST /users` `{ "email": "admin@example.com", "role": "admin" }` | Only for a server without an admin. Until there is one, creating a `user` answers 409 `no_admin_yet` |
+| 2 | No call: the server has an admin | On a new server the first person to sign in becomes the admin; in `strict-managed` and `cognito-oauth` it is the account of `ADMIN_CONTACT_EMAIL`. Until there is an admin, `POST /users` answers 409 `no_admin_yet` |
 | 3 | `POST /users` `{ "email": "ann@example.com" }` | Gives the `userId`. Create the team's owner the same way |
 | 4 | `POST /teams` `{ "name": "Payments", "ownerEmail": "lead@example.com" }` | Once per team. Gives the `teamId`. The owner is a member already |
 | 5 | `POST /teams/:teamId/repositories` `{ "repoUrl": "https://git.example.com/acme/api.git" }` | Once per repository. Nobody needs to have uploaded a session for it. The team sees only the sessions of linked repositories |
@@ -398,18 +397,14 @@ address.
 |---|---|---|---|
 | `GET /users` | query `email?` (exact, any case), `limit?`, `cursor?` | list of User, disabled ones included | |
 | `GET /users/:userId` | | User | 404 `user_not_found` |
-| `POST /users` | `email`, `role?` (`user` by default, or `admin`), `sendSetPasswordEmail?` (`false` by default) | User with `emailDelivery` | 403 `email_domain_not_allowed`; 409 `user_exists` + `existing`; 409 `no_admin_yet` |
-| `PATCH /users/:userId` | `role?`, `email?`; at least one | User | 403 `email_domain_not_allowed`; 404 `user_not_found`; 409 `last_active_admin`, `email_managed_by_idp`, `email_in_use` |
+| `POST /users` | `email`, `sendSetPasswordEmail?` (`false` by default) | User with `emailDelivery` | 403 `email_domain_not_allowed`; 409 `user_exists` + `existing`; 409 `no_admin_yet` |
 | `POST /users/:userId/disable` | | 204 | 404 `user_not_found`; 409 `last_active_admin` |
 | `POST /users/:userId/enable` | | 204 | 404 `user_not_found` |
 
 - `emailDelivery` is `sent`, `failed` (the account exists, but the email did not go out),
   `not_available` (this server sends no mail in its auth mode) or `null` (not requested).
-- A new email address ends the person's browser sessions and cancels password links already sent.
-  Sign-in tokens of the VS Code extension stay valid; `disable` stops them. In
-  `strict-managed` it also removes the password. Teams, repositories and API keys stay. In
-  `azure-oauth` and `cognito-oauth` the identity provider owns the address:
-  409 `email_managed_by_idp`.
+- A new user always has the role `user`. An admin of Log Hub makes someone an admin or changes an
+  email address, in **Admin → Users**; there is no M2M route for either.
 - There is no route that returns a password link: whoever has one signs in as that person. With
   `sendSetPasswordEmail` Log Hub emails it to the person's own mailbox; the platform never sees it.
 - A disabled user can neither sign in nor upload. Nothing is deleted, and `enable` restores both.

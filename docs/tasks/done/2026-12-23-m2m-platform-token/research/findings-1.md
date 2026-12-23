@@ -19,7 +19,7 @@ A machine credential for the installation, not tied to a user.
 
 # Wireframes
 
-`R/docs/tasks/todo/2026-12-23-m2m-platform-token/wireframes/m2m-admin-page.svg` and `m2m-admin-page-off.svg`. I extracted all their text but did not render them, so layout and spacing are unchecked.
+`R/docs/tasks/done/2026-12-23-m2m-platform-token/wireframes/m2m-admin-page.svg` and `m2m-admin-page-off.svg`. I extracted all their text but did not render them, so layout and spacing are unchecked.
 - **Tab:** **M2M** is last in Admin Panel, after Model Pricing. It shows only when a token is configured. Page and log stay available when switched off.
 - **"M2M API" card with switch:**
   - On: "An external platform can configure this installation with the token."

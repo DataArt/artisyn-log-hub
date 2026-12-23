@@ -12,20 +12,19 @@ It is also the file `m2m/README.md` in the release archive `artisyn-log-hub-<ver
 
 ## What the token can do
 
-The token works like an admin of the whole installation, not only for what the platform created.
+The token works for the whole installation, not only for what the platform created.
 
 | It can | It cannot |
 |---|---|
-| Create, change, disable and enable users, make someone an admin, have a set-password email sent to the person | Delete a user account, or get a password link: the link goes only to the person's own mailbox |
+| Create, disable and enable users, have a set-password email sent to the person | Make someone an admin, change an email address, delete a user account, or get a password link: the link goes only to the person's own mailbox |
 | Issue, rotate and revoke users' API keys for the hook | See or issue sign-in tokens of the VS Code extension |
 | Create, change and delete teams, manage their members and link repositories | Read sessions, prompts, logs, analytics or spend: no route returns them |
 | Change repository settings, tool monitoring, budgets, secret patterns and secret files | Accept the data-collection notice for a person |
 | | Turn the M2M API on, or call any route outside `/api/m2m/v1` |
 
 The token cannot sign in as anyone, but it is still an admin-level secret. Someone who steals it could
-make their own account an admin or a team manager, upload sessions with a key issued for another
-person, or change a person's email address, and reach other people's sessions that way. So keep it as
-safe as an admin password: only on the platform's server, never on a user's machine.
+make their own account a manager or the owner of a team and read its sessions, or upload sessions with
+a key issued for another person. So keep it as safe as an admin password: only on the platform's server, never on a user's machine.
 
 ## Turn it on
 
@@ -94,8 +93,8 @@ person's email would be.
 ## If a token has leaked
 
 1. Turn the switch off. All tokens stop working at the next call.
-2. Read the log. Look for new admins, new team members and managers, issued or rotated API keys and
-   changed email addresses that you do not expect, and undo them.
+2. Read the log. Look for new team members, managers and owners, and issued or rotated API keys
+   that you do not expect, and undo them.
 3. Remove the hash value of that token from `.env`, add the one of a new token and run
    `docker compose up -d`.
 4. Turn the switch on again.

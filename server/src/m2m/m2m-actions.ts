@@ -33,7 +33,6 @@ export const M2M_ACTIONS = [
   { id: 'user.list', group: 'Users', label: 'List users, find by email' },
   { id: 'user.read', group: 'Users', label: 'Read user' },
   { id: 'user.create', group: 'Users', label: 'Create user' },
-  { id: 'user.update', group: 'Users', label: 'Change role or email' },
   { id: 'user.disable', group: 'Users', label: 'Disable user' },
   { id: 'user.enable', group: 'Users', label: 'Enable user' },
 

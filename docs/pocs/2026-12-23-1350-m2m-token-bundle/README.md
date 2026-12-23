@@ -12,7 +12,7 @@ generated: { by: "claude-code", at: "2026-12-23T14:00:00+04:00" }
 
 # PoC: M2M token generator as one bundled file
 
-**Task:** [2026-12-23-m2m-platform-token](../../tasks/todo/2026-12-23-m2m-platform-token/requirements.md)
+**Task:** [2026-12-23-m2m-platform-token](../../tasks/done/2026-12-23-m2m-platform-token/requirements.md)
 (FR-1, FR-2, FR-4 and the offline rule).
 
 **Question:** can the generator ship without a native module and without `npm install`, does the

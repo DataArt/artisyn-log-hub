@@ -323,11 +323,10 @@ With `M2M_TOKEN_HASHES` set, a platform's server can manage the installation thr
 `/api/m2m/v1`. Without it the API is off. Setup, the admin page and the steps after a leak are in
 [Connect a larger platform](m2m-api.md).
 
-- **The token is an admin-level secret.** It manages every user and team, can make someone an admin,
-  can issue API keys for any account and can change email addresses. It cannot get a password link,
-  and no route returns sessions, prompts or analytics. A thief could still reach them indirectly,
-  through an account made admin or team manager or a changed email address. Keep the token only in
-  the secret store of the platform's server, and call Log Hub over HTTPS.
+- **The token is an admin-level secret.** It manages every user and team and can issue API keys
+  for any account. It cannot get a password link, make someone an admin or change an email address,
+  and no route returns sessions, prompts or analytics. A thief could still reach a team's sessions
+  indirectly, through an account made its manager or owner. Keep the token only in the secret store of the platform's server, and call Log Hub over HTTPS.
 - Log Hub is configured with a hash value (salted SHA3-256 and Argon2id), never with the token. The
   token is accepted only in the header `X-LogHub-M2M-Token` and only by the M2M API, which in turn
   accepts no session cookie and no API key.

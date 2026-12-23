@@ -45,7 +45,7 @@ Users create read-only personal access tokens (prefix `lhp_`, `Authorization: Be
 - **`ui-principles.md`, `client-routing-and-layout.md`**, skill `ui-components`: light-only, status colours, at most 10 lazy chunks.
 - **`technical-design-principles.md`**: upgrade forward, merge only what Log Hub owns, fail open.
 - **`test/index.md`, `test/scenarios.md`, `server/test/contract/README.md`**: only three test kinds.
-- **Sibling task `docs/tasks/todo/2026-12-23-m2m-platform-token/requirements.md`**: needs the same persistent admin-settings store (its FR-19 switch). It uses header `X-LogHub-M2M-Token`, so there is no Bearer clash.
+- **Sibling task `docs/tasks/done/2026-12-23-m2m-platform-token/requirements.md`**: needs the same persistent admin-settings store (its FR-19 switch). It uses header `X-LogHub-M2M-Token`, so there is no Bearer clash.
 
 ## Existing patterns
 

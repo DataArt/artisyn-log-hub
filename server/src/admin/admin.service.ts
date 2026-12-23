@@ -41,7 +41,6 @@ import { UsersService } from '../users/users.service';
 import { TeamsService } from '../teams/teams.service';
 import { RepositoryRemovalService } from '../logs/repository-removal.service';
 import { deleteTeamRepo } from '../logs/budgets/budgets-cleanup';
-import { afterCommit } from '../database/ambient-transaction';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
 import { isUniqueViolation } from '../database/unique-violation';
@@ -160,10 +159,7 @@ export interface AccountRow {
 }
 
 /** Auth modes where the IdP owns the email: an admin rename there was an account-takeover path. */
-export const OAUTH_MODES: ReadonlySet<string> = new Set([
-  'azure-oauth',
-  'cognito-oauth',
-]);
+const OAUTH_MODES = new Set(['azure-oauth', 'cognito-oauth']);
 
 const PASSWORD_SET = sql<boolean>`(${users.passwordHash} IS NOT NULL AND ${users.passwordHash} <> ${PLACEHOLDER_IMPORT_USER_PASSWORD_HASH})`;
 const IMPORTED = sql<boolean>`(${users.passwordHash} IS NOT DISTINCT FROM ${PLACEHOLDER_IMPORT_USER_PASSWORD_HASH})`;
@@ -351,6 +347,10 @@ export class AdminService {
    * password through a link (the admin's "Resend link" or "Forgot
    * password?"). An admin cannot rename themselves there — a typo would lock
    * them out. Renaming to the same address changes nothing.
+   *
+   * One transaction holding the user row lock, the same lock link issuance
+   * takes (`issueWithCooldown`), so a "Forgot password?" racing the rename
+   * cannot mail a fresh link to the old address.
    */
   async renameUserEmail(
     callerId: number,
@@ -399,30 +399,6 @@ export class AdminService {
       throw new ConflictException('Email already in use');
     }
 
-    const change = await this.changeEmail(callerId, userId, email, ip);
-    if (change === 'not_found') throw new NotFoundException('User not found');
-    if (change === 'in_use') {
-      throw new ConflictException('Email already in use');
-    }
-    return change.row;
-  }
-
-  /**
-   * The rename itself, for an admin and for the M2M API (`actorId` null), which check beforehand
-   * who may rename whom, the auth mode and the email domain. `email` is lower-case.
-   *
-   * One transaction holding the user row lock, the same lock link issuance
-   * takes (`issueWithCooldown`), so a "Forgot password?" racing the rename
-   * cannot mail a fresh link to the old address.
-   */
-  async changeEmail(
-    actorId: number | null,
-    userId: number,
-    email: string,
-    ip: string | null,
-  ) {
-    const strict =
-      this.configService.get<string>('AUTH_MODE') === 'strict-managed';
     const renamed = await this.db
       .transaction(async (tx) => {
         const [current] = await tx
@@ -430,7 +406,7 @@ export class AdminService {
           .from(users)
           .where(eq(users.id, userId))
           .for('update');
-        if (!current) return 'not_found' as const;
+        if (!current) throw new NotFoundException('User not found');
 
         const previousEmail = current.email;
         const changed = current.email.toLowerCase() !== email;
@@ -474,29 +450,29 @@ export class AdminService {
         return { row, changed, previousEmail };
       })
       .catch((err: unknown) => {
-        if (isUniqueViolation(err)) return 'in_use' as const;
+        if (isUniqueViolation(err)) {
+          throw new ConflictException('Email already in use');
+        }
         throw err;
       });
 
-    if (typeof renamed !== 'string' && renamed.changed) {
+    if (renamed.changed) {
       // FR-12: the renamed user signs in again under the new address.
       await this.authSessionsService.deleteAllSessionsForUser(userId);
       logSecurityEvent({
         kind: 'email_renamed',
-        actorUserId: actorId,
+        actorUserId: callerId,
         targetUserId: userId,
         ip,
         detail: { from: renamed.previousEmail, to: email },
       });
-      await afterCommit(() =>
-        this.logger.log(
-          `${actorId === null ? 'M2M' : 'Admin'} renamed user id=${userId} to ${maskEmail(email)}; outstanding links retired${
-            strict ? ', password and confirmation cleared' : ''
-          }`,
-        ),
+      this.logger.log(
+        `Admin renamed user id=${userId} to ${maskEmail(email)}; outstanding links retired${
+          strict ? ', password and confirmation cleared' : ''
+        }`,
       );
     }
-    return renamed;
+    return renamed.row;
   }
 
   /** Issues a 24 h token (429 within the cooldown) and emails the set link. */
@@ -907,21 +883,6 @@ export class AdminService {
       detail: { email: outcome.email },
     });
     return 'disabled';
-  }
-
-  /** Grants or takes away the admin role for the M2M API; the UI routes have checks of their own. */
-  async changeRole(
-    userId: number,
-    role: 'admin' | 'user',
-  ): Promise<'changed' | 'unchanged' | 'not_found' | 'last_active_admin'> {
-    return this.db.transaction(async (tx) => {
-      const locked = await this.lockWithActiveAdmins(tx, userId);
-      if (locked === null) return 'not_found';
-      if (locked.target.role === role) return 'unchanged';
-      if (locked.lastActiveAdmin) return 'last_active_admin';
-      await tx.update(users).set({ role }).where(eq(users.id, userId));
-      return 'changed';
-    });
   }
 
   /**

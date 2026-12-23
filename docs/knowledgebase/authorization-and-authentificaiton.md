@@ -296,12 +296,12 @@ A session has only the 1 h rolling idle expiry; there is no absolute lifetime (d
   answer `403 {message: 'account_disabled'}` (a 403 because the client force-logs-out on any 401); the Cognito
   callback redirects with `oauthError=disabled`, the Azure one with its generic `oauthError=1`. Data and keys are kept; enabling restores them. An admin
   cannot disable themselves or the last active admin (409). The "last active admin" check is one method,
-  `AdminService.lockWithActiveAdmins`, shared with the M2M role change: it locks all active admins in id order, then
+  `AdminService.lockWithActiveAdmins`: it locks all active admins in id order, then
   the user, so two concurrent calls cannot remove the last two.
 - **Admin email rename** (FR-12, `AdminService.renameUserEmail`): refused with 409 and a reason in `azure-oauth` and
   `cognito-oauth`; in every mode refused for the acting admin's own account and for a new email equal to the acting
-  admin's. Every rename deletes the renamed user's sessions and logs `email_renamed`. The M2M API uses the same
-  `changeEmail`, with an empty actor and so without the two checks of the acting admin.
+  admin's. Every rename deletes the renamed user's sessions and logs `email_renamed`. The M2M API has
+  no rename.
 - **Password hashing**: Argon2id with the OWASP parameters (m = 19 456 KiB, t = 2, p = 1); a hash made with other
   parameters is re-hashed on the next successful password login. API-key hashes keep their cheap parameters — see
   [server-conventions.md](server-conventions.md) § "Password Hashing Strategy".

@@ -165,7 +165,6 @@ test('@S-M2M-01 M2M API: a platform sets up users, teams, keys, settings and hoo
 
   /** "Set up a user from nothing", steps 2 to 8 of the document. */
   const provision = async (platform: M2mClient) => {
-    const admin = await createOrGet(platform, '/users', { email: addr('admin'), role: 'admin' });
     const ann = await createOrGet(platform, '/users', { email: addr('ann') });
     const lead = await createOrGet(platform, '/users', { email: addr('lead') });
     const team = await createOrGet(platform, '/teams', { name: teamName, ownerEmail: addr('lead') });
@@ -176,7 +175,7 @@ test('@S-M2M-01 M2M API: a platform sets up users, teams, keys, settings and hoo
     });
     const userRepo = await createOrGet(platform, `/users/${idOf(ann)}/repositories`, { repoUrl: `${repoUrl}.git` });
     const apiKey = await createOrGet(platform, `/users/${idOf(ann)}/api-keys`, { name: 'ann-laptop' });
-    return { admin, ann, lead, team, teamRepo, member, userRepo, apiKey };
+    return { ann, lead, team, teamRepo, member, userRepo, apiKey };
   };
 
   try {
@@ -226,8 +225,10 @@ test('@S-M2M-01 M2M API: a platform sets up users, teams, keys, settings and hoo
     const ids = await test.step('5. AC-3, AC-5, AC-8: a user before the first admin is refused; then the calls of the document create the account, team, link, membership and key', async () => {
       await m2m.expectError(409, 'no_admin_yet', 'POST', '/users', { email: addr('ann') });
       expect(await count('users')).toBe(0);
+      // The first person to sign in becomes the admin; the platform makes nobody an admin.
+      const admin = await users.user('admin', { email: addr('admin') });
       const made = await provision(m2m);
-      expect(made.admin).toMatchObject({ email: addr('admin'), role: 'admin' });
+      expect(made.ann).toMatchObject({ email: addr('ann'), role: 'user' });
       expect(made.team).toMatchObject({ name: teamName, ownerEmail: addr('lead'), accessMode: 'restricted' });
       expect(made.teamRepo.repoUrl).toBe(repoUrl);
       expect(made.member).toMatchObject({ email: addr('ann'), isOwner: false });
@@ -242,6 +243,7 @@ test('@S-M2M-01 M2M API: a platform sets up users, teams, keys, settings and hoo
         userRepo: idOf(made.userRepo),
         apiKey: idOf(made.apiKey),
         key: keyOf(made.apiKey),
+        admin: admin.id,
         first: made,
       };
     });
@@ -371,7 +373,7 @@ test('@S-M2M-01 M2M API: a platform sets up users, teams, keys, settings and hoo
       expect(await counts()).toEqual(before);
       expect(again.member.userId).toBe(ids.ann);
       expect(again.apiKey).not.toHaveProperty('key');
-      for (const name of ['admin', 'ann', 'lead', 'team', 'teamRepo', 'userRepo', 'apiKey'] as const) {
+      for (const name of ['ann', 'lead', 'team', 'teamRepo', 'userRepo', 'apiKey'] as const) {
         expect(idOf(again[name]), name).toBe(idOf(ids.first[name]));
       }
       const taken = await m2m.expectError(409, 'team_exists', 'POST', '/teams', { name: teamName, ownerEmail: addr('ann') });
@@ -505,7 +507,7 @@ test('@S-M2M-01 M2M API: a platform sets up users, teams, keys, settings and hoo
       expect((await db.query('SELECT id FROM repositories WHERE user_id = $1', [created.id])).rows).toEqual([{ id: repoId }]);
     });
 
-    await test.step('14. AC-9: disabling stops sign-in and uploads until enabled; the admin role is given and taken, but the last active admin stays; a new email keeps team and key', async () => {
+    await test.step('14. AC-9: disabling stops sign-in and uploads until enabled; the last active admin stays; the token can neither make someone an admin nor change an email address', async () => {
       const identify = async (email: string) => (await api.post('/api/v1/auth/identify', { data: { email } })).status();
       await m2m.expectCall(204, 'POST', `/users/${ben.id}/disable`);
       expect(await identify(ben.email)).toBe(403);
@@ -514,18 +516,16 @@ test('@S-M2M-01 M2M API: a platform sets up users, teams, keys, settings and hoo
       expect(await identify(ben.email)).toBe(200);
       expect(await uploadStatus(ben.key, newSession('ben-enabled'))).toBe(201);
 
-      const adminId = idOf(ids.first.admin);
-      await m2m.expectError(409, 'last_active_admin', 'POST', `/users/${adminId}/disable`);
-      await m2m.expectError(409, 'last_active_admin', 'PATCH', `/users/${adminId}`, { role: 'user' });
-      expect(await m2m.expectCall(200, 'PATCH', `/users/${ben.id}`, { role: 'admin' })).toMatchObject({ role: 'admin' });
-      expect(await m2m.expectCall(200, 'PATCH', `/users/${ben.id}`, { role: 'user' })).toMatchObject({ role: 'user' });
+      await m2m.expectError(409, 'last_active_admin', 'POST', `/users/${ids.admin}/disable`);
 
-      const renamed = addr('benjamin');
-      expect(await m2m.expectCall(200, 'PATCH', `/users/${ben.id}`, { email: renamed })).toMatchObject({ id: ben.id, email: renamed });
-      expect(await uploadStatus(ben.key, newSession('ben-renamed'))).toBe(201);
-      const members = await m2m.expectCall(200, 'GET', `/teams/${ids.team}/members`);
-      expect(members.items).toContainEqual(expect.objectContaining({ userId: ben.id, email: renamed }));
-      ben.email = renamed;
+      const account = async () => (await db.query('SELECT email, role FROM users WHERE id = $1', [ben.id])).rows;
+      const before = await account();
+      for (const change of [{ role: 'admin' }, { email: addr('benjamin') }]) {
+        await m2m.expectError(404, 'route_not_found', 'PATCH', `/users/${ben.id}`, change);
+      }
+      expect(await account()).toEqual(before);
+      const wouldBeAdmin = await m2m.expectCall(201, 'POST', '/users', { email: addr('eve'), role: 'admin' });
+      expect(wouldBeAdmin).toMatchObject({ role: 'user' });
     });
 
     await test.step('15. AC-4, AC-7, AC-8, AC-14: rename, transfer and delete a team, remove a member, unlink a repository; accounts and sessions stay, and there is no route that deletes them', async () => {

@@ -31,7 +31,7 @@ machine).
 
 ## What the platform can automate
 
-- **People:** create accounts by email before the first sign-in, set the role, disable and enable.
+- **People:** create accounts by email before the first sign-in, disable and enable them.
 - **Teams:** create teams, add members without an invitation, set roles and the access mode.
 - **Repositories:** link a repository to a team before anyone has uploaded a session.
 - **Keys:** issue, rotate and revoke the API keys of the hook.
@@ -69,9 +69,10 @@ the consent is the platform's responsibility:
 
 ## Keep it safe
 
-- The M2M token is as powerful as an admin of Log Hub. Keep it only on the platform's server, never
+- The M2M token manages every team and user of Log Hub. Keep it only on the platform's server, never
   on a user's machine, and call Log Hub over HTTPS.
-- No M2M route returns sessions, prompts, analytics or a password link.
+- No M2M route returns sessions, prompts, analytics or a password link, makes someone an admin or
+  changes an email address.
 - An admin sees every change under **Admin panel → M2M** and can turn the whole API off there with
   one switch.
 

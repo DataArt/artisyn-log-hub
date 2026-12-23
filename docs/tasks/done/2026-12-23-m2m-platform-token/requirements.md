@@ -6,7 +6,8 @@ description: "A machine-to-machine token whose hash is given to the server in an
 
 # 2026-12-23: M2M Token for Running Log Hub Inside a Larger Platform
 
-**Status:** todo
+**Status:** done
+**Archived:** 2026-12-23
 **Priority:** medium
 **Type:** feature
 **Module(s):** server | client | hooks installer | m2m (new CLI micro-project)
@@ -112,9 +113,8 @@ Context:
   - The set-password email is sent only when the request asks for it; the answer reports the
     delivery result. The token can **never** get the link itself, in any mode (owner, 2026-12-23, after
     the security audit): whoever has it signs in as that person.
-  - The request can set the application role (`user` by default, or `admin`), so the platform can
-    create the first admin of an empty installation. While there is no admin, creating a `user`
-    answers 409 `no_admin_yet`, so nobody becomes admin by accident of being first.
+  - A new user always has the role `user`. While there is no admin, creating a user answers 409
+    `no_admin_yet`, so nobody becomes admin by accident of being first.
 - FR-7 (API keys): issue an API key for a user, including one who has never signed in; the key is
   returned once. The request takes a `name` (required, unique per user) and an optional expiry (none
   by default). List a user's keys (never the values), revoke them, and rotate one: the old value
@@ -135,10 +135,9 @@ Context:
   linked before anyone has uploaded a session for it; the "a current member has uploaded data" check
   (409) stays for the UI only. A local path without a git remote is refused with 400, because its
   identity includes a user's email and the token has no user.
-- FR-11 (user lifecycle): grant and take away the `admin` role, disable and enable a user, and change
-  their email, under the admin panel's rules: the last active admin cannot be disabled or demoted;
-  an email change is refused with 409 in `azure-oauth` and `cognito-oauth`, clears the password in
-  `strict-managed` and ends the user's sessions.
+- FR-11 (user lifecycle): disable and enable a user under the admin panel's rules: the last active
+  admin cannot be disabled. The token can **not** grant or take away the `admin` role and can **not**
+  change an email address (owner, 2026-12-23, after the security audit); both stay in the admin panel.
 - FR-12 (safe repeats): creating a team, user, membership or API key that already exists changes
   nothing and answers 409 with a stable error code and the existing object's id and current
   attributes (never a key value), also when the attributes differ or a person created the object. The
@@ -216,8 +215,7 @@ Context:
 | Link repository | `POST /teams/:teamId/repositories` | `repoUrl` |
 | Unlink repository | `DELETE /teams/:teamId/repositories/:id` | |
 | List, read users | `GET /users`, `GET /users/:userId` | |
-| Create user | `POST /users` | `email`, `role?`, `sendSetPasswordEmail?` (default false) |
-| Change role, email | `PATCH /users/:userId` | `role?`, `email?` |
+| Create user | `POST /users` | `email`, `sendSetPasswordEmail?` (default false) |
 | Disable, enable user | `POST /users/:userId/disable`, `POST /users/:userId/enable` | |
 | List API keys | `GET /users/:userId/api-keys` | |
 | Issue API key | `POST /users/:userId/api-keys` | `name`, `expiresAt?` |
@@ -270,8 +268,7 @@ data. `<team>` is `/teams/:teamId`, `<repo>` is `/users/:userId/repositories/:re
       after signing in; rename, ownership transfer and delete work.
 - [ ] AC-5 (FR-6): in each auth mode a user created by email signs in for the first time by the path
       in the FR-6 table, into the same account; no second one is created. On a server without an
-      admin, creating a `user` answers 409 `no_admin_yet` and creates nothing, while creating an `admin`
-      works.
+      admin, creating a user answers 409 `no_admin_yet` and creates nothing.
 - [ ] AC-6 (FR-7): an API key issued for a user who never signed in uploads a session through the
       hook, and the session belongs to that user. After rotation the old value is refused and the new
       one works; after revocation the key is refused. A request for a `vscode` key is refused.
@@ -283,9 +280,8 @@ data. `<team>` is `/teams/:teamId`, `<repo>` is `/users/:userId/repositories/:re
       upload its sessions appear in the team, subject to FR-15. Unlinking deletes no session data. A
       local path answers 400.
 - [ ] AC-9 (FR-11): a user disabled through M2M can neither sign in nor upload with their key;
-      enabling restores both. The `admin` role is granted and taken away; the last active admin cannot
-      be demoted or disabled. After an email change the user keeps their teams and keys; in the OAuth
-      modes the change answers 409.
+      enabling restores both. The last active admin cannot be disabled. No call makes someone an
+      admin or changes an email address.
 - [ ] AC-10 (FR-12): running the same provisioning script twice gives the same teams, users,
       memberships, keys and links, without duplicates. Creating a team that exists with another owner
       answers 409 with its id and current owner and leaves it unchanged.

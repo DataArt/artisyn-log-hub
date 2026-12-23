@@ -336,14 +336,15 @@ export const f28M2m: ContractFamily = {
                 'password_hash IS NULL AND email_confirmed_at IS NULL',
               ],
             },
-            callRecord('user.create', 'new.dev@arrakis.test (user)', 201),
+            callRecord('user.create', 'new.dev@arrakis.test', 201),
           ],
         },
       },
     },
     {
+      // The token makes nobody an admin: a role in the body is ignored like any unknown field.
       // Whether the email went out depends on a running Mailpit; the link is stored either way.
-      id: 'F28-user-create-admin-emailed',
+      id: 'F28-user-create-emailed-role-ignored',
       route: 'POST /api/m2m/v1/users',
       actor: 'anon',
       headers: M2M_HEADERS,
@@ -352,7 +353,7 @@ export const f28M2m: ContractFamily = {
         role: 'admin',
         sendSetPasswordEmail: true,
       },
-      expect: { status: 201, bodyMatches: { role: 'admin' } },
+      expect: { status: 201, bodyMatches: { role: 'user' } },
       write: {
         watch: ['users', 'password_reset_tokens', 'm2m_log'],
         delta: {
@@ -360,7 +361,7 @@ export const f28M2m: ContractFamily = {
             {
               table: 'users',
               where: `email = 'new.admin@arrakis.test'`,
-              check: [`role = 'admin'`, `$emailDelivery IN ('sent', 'failed')`],
+              check: [`role = 'user'`, `$emailDelivery IN ('sent', 'failed')`],
             },
             {
               table: 'password_reset_tokens',
@@ -371,29 +372,23 @@ export const f28M2m: ContractFamily = {
                 `expires_at BETWEEN now() + interval '23 hours' AND now() + interval '24 hours'`,
               ],
             },
-            callRecord('user.create', 'new.admin@arrakis.test (admin)', 201),
+            callRecord('user.create', 'new.admin@arrakis.test', 201),
           ],
         },
       },
     },
     {
-      // The attributes differ; nothing changes.
       id: 'F28-user-create-exists',
       route: 'POST /api/m2m/v1/users',
       actor: 'anon',
       headers: M2M_HEADERS,
       body: {
         email: 'MEMBER@arrakis.test',
-        role: 'admin',
         sendSetPasswordEmail: true,
       },
-      ...failedCall(
-        'user.create',
-        'member@arrakis.test (admin)',
-        409,
-        'user_exists',
-        { existing: EXISTING_MEMBER },
-      ),
+      ...failedCall('user.create', 'member@arrakis.test', 409, 'user_exists', {
+        existing: EXISTING_MEMBER,
+      }),
     },
     {
       id: 'F28-user-create-invalid',
@@ -404,101 +399,6 @@ export const f28M2m: ContractFamily = {
       ...failedCall(
         'user.create',
         'POST /api/m2m/v1/users',
-        400,
-        'validation_failed',
-      ),
-    },
-    {
-      id: 'F28-user-update',
-      route: 'PATCH /api/m2m/v1/users/:userId',
-      actor: 'anon',
-      headers: M2M_HEADERS,
-      params: { userId: '@author.id' },
-      body: { role: 'admin', email: 'Author.Renamed@Arrakis.test' },
-      expect: {
-        status: 200,
-        bodyMatches: {
-          id: 5,
-          role: 'admin',
-          email: 'author.renamed@arrakis.test',
-        },
-      },
-      write: {
-        watch: ['users', 'password_reset_tokens', 'm2m_log'],
-        delta: {
-          inserted: [
-            callRecord(
-              'user.update',
-              'author@arrakis.test → admin, author.renamed@arrakis.test',
-              200,
-            ),
-          ],
-          updated: [
-            {
-              table: 'users',
-              where: 'id = @author.id',
-              changed: { role: 'admin', email: 'author.renamed@arrakis.test' },
-            },
-            {
-              table: 'password_reset_tokens',
-              where: 'token = @authorResetTokenHash',
-              changed: {},
-              anyChange: ['used_at'],
-            },
-          ],
-        },
-      },
-    },
-    {
-      // Equal values: nothing is stored and nothing is recorded.
-      id: 'F28-user-update-same',
-      route: 'PATCH /api/m2m/v1/users/:userId',
-      actor: 'anon',
-      headers: M2M_HEADERS,
-      params: { userId: '@member.id' },
-      body: { role: 'user', email: 'Member@arrakis.test' },
-      expect: { status: 200, bodyMatches: EXISTING_MEMBER },
-      noDb: true,
-    },
-    {
-      // The role alone could be changed; the refused email rolls it back.
-      id: 'F28-user-update-email-in-use',
-      route: 'PATCH /api/m2m/v1/users/:userId',
-      actor: 'anon',
-      headers: M2M_HEADERS,
-      params: { userId: '@author.id' },
-      body: { role: 'admin', email: '@member.email' },
-      ...failedCall(
-        'user.update',
-        'author@arrakis.test → admin, member@arrakis.test',
-        409,
-        'email_in_use',
-      ),
-    },
-    {
-      id: 'F28-user-update-last-admin',
-      route: 'PATCH /api/m2m/v1/users/:userId',
-      actor: 'anon',
-      headers: M2M_HEADERS,
-      params: { userId: '@admin.id' },
-      body: { role: 'user' },
-      ...failedCall(
-        'user.update',
-        'admin@arrakis.test → user',
-        409,
-        'last_active_admin',
-      ),
-    },
-    {
-      id: 'F28-user-update-empty',
-      route: 'PATCH /api/m2m/v1/users/:userId',
-      actor: 'anon',
-      headers: M2M_HEADERS,
-      params: { userId: '@member.id' },
-      body: {},
-      ...failedCall(
-        'user.update',
-        'PATCH /api/m2m/v1/users/3',
         400,
         'validation_failed',
       ),

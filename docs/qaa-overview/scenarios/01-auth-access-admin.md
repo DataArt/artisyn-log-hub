@@ -320,7 +320,7 @@ Convention for the text below: a "UI step" is what a person clicks by hand; an "
   10. UI (AC6): the login page has one "Sign in with DataArt" button and no email/password fields; clicking it (with a login queued on the mock) signs the person back in.
   11. UI (AC6): the `domain`, `email` and generic (`token`) banners of `/#/login?oauthError=<code>`.
   12. Domains (AC11): an unlisted domain is refused (`oauthError=domain`) for a new person (no row created) and for an existing account; a listed domain in upper case signs in.
-  18. M2M: a user the platform created by email signs in through the provider into the same account; changing the address through M2M gives 409 `email_managed_by_idp`; a password link cannot be requested (404 `route_not_found`).
+  18. M2M: a user the platform created by email signs in through the provider into the same account; the address cannot be changed and a password link cannot be requested through M2M (404 `route_not_found`).
 - **ACs covered (requirements of 2026-12-03-cognito-sso-auth):** AC1, AC3, AC4, AC5, AC6, AC11, AC12 on the stand. The stand runs one env, so AC3 "without `COGNITO_IDENTITY_PROVIDER`" and AC11 "allow-list unset → any domain" are only the default side of the same code, not staged on a second stand; AC2 and AC12's startup refusals are algorithm rows of `docs/algorithm-examples/auth-startup-config.json`; AC10 is S-AUTH-07.
 - **Replaces:** nothing (new feature).
 

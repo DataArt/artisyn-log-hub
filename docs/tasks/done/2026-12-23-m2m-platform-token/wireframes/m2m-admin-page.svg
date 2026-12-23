@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1440" height="850" viewBox="0 0 1440 850" font-family="Segoe UI, Inter, Arial, sans-serif">
-<title>Admin Panel, M2M tab, API switched off</title>
+<title>Admin Panel, M2M tab, API switched on</title>
 <rect x="0" y="0" width="1440" height="850" rx="0" fill="#ffffff" stroke="none"/>
 <rect x="0" y="0" width="1440" height="48" rx="0" fill="#fafafa" stroke="none"/>
 <line x1="0" y1="48.5" x2="1440" y2="48.5" stroke="#e5e5e5"/>
@@ -34,9 +34,9 @@
 <rect x="1101" y="84" width="50" height="2" rx="0" fill="#111111" stroke="none"/>
 <rect x="341.5" y="110.5" width="533" height="104" rx="6" fill="#ffffff" stroke="#e5e5e5"/>
 <text x="358" y="135" font-size="10" font-weight="700" fill="#737373" letter-spacing="0.6">M2M API</text>
-<rect x="358" y="150" width="28" height="16" rx="8" fill="#d4d4d4" stroke="none"/><circle cx="366" cy="158" r="6" fill="#ffffff"/>
-<text x="396" y="164" font-size="18" font-weight="700" fill="#111111">Off</text>
-<text x="358" y="194" font-size="12" font-weight="400" fill="#737373">Every M2M call is refused as "disabled by the admin" and logged.</text>
+<rect x="358" y="150" width="28" height="16" rx="8" fill="#3451d1" stroke="none"/><circle cx="378" cy="158" r="6" fill="#ffffff"/>
+<text x="396" y="164" font-size="18" font-weight="700" fill="#059669">On</text>
+<text x="358" y="194" font-size="12" font-weight="400" fill="#737373">An external platform can configure this installation with the token.</text>
 <rect x="890.5" y="110.5" width="533" height="104" rx="6" fill="#ffffff" stroke="#e5e5e5"/>
 <text x="907" y="135" font-size="10" font-weight="700" fill="#737373" letter-spacing="0.6">TOKEN</text>
 <text x="907" y="164" font-size="16" font-weight="600" fill="#111111" font-family="Consolas, monospace">id 7f3a91c2</text>
@@ -44,7 +44,7 @@
 <rect x="341.5" y="230.5" width="1082" height="262" rx="6" fill="#ffffff" stroke="#e5e5e5"/>
 <text x="358" y="255" font-size="10" font-weight="700" fill="#737373" letter-spacing="0.6">WHAT THE TOKEN CAN DO</text>
 <text x="358" y="282" font-size="13" font-weight="600" fill="#111111">Teams</text><text x="540" y="282" font-size="13" font-weight="400" fill="#404040">create, list, read, rename, delete, transfer ownership</text>
-<text x="358" y="306" font-size="13" font-weight="600" fill="#111111">Users</text><text x="540" y="306" font-size="13" font-weight="400" fill="#404040">create by email, list, find by email, change role and email, disable, enable</text>
+<text x="358" y="306" font-size="13" font-weight="600" fill="#111111">Users</text><text x="540" y="306" font-size="13" font-weight="400" fill="#404040">create by email, list, find by email, disable, enable</text>
 <text x="358" y="330" font-size="13" font-weight="600" fill="#111111">API keys</text><text x="540" y="330" font-size="13" font-weight="400" fill="#404040">issue hook keys, list (never the values), rotate, revoke</text>
 <text x="358" y="354" font-size="13" font-weight="600" fill="#111111">Members</text><text x="540" y="354" font-size="13" font-weight="400" fill="#404040">add, list, remove, pass the disclosure acknowledgement</text>
 <text x="358" y="378" font-size="13" font-weight="600" fill="#111111">Settings</text><text x="540" y="378" font-size="13" font-weight="400" fill="#404040">member flags, access mode, repository settings, tool monitor, budgets, secret patterns and files</text>
@@ -59,52 +59,52 @@
 <text x="920" y="554" font-size="13" font-weight="600" fill="#111111">Target</text>
 <text x="1215" y="554" font-size="13" font-weight="600" fill="#111111">Result</text>
 <line x1="341" y1="566.5" x2="1424" y2="566.5" stroke="#111111"/>
-<text x="349" y="589" font-size="13" font-weight="400" fill="#111111">2026.12.23 14:31:09</text>
+<text x="349" y="589" font-size="13" font-weight="400" fill="#111111">2026.12.23 12:14:45</text>
 <text x="520" y="589" font-size="12" font-weight="400" fill="#111111" font-family="Consolas, monospace">203.0.113.10</text>
 <text x="650" y="589" font-size="12" font-weight="400" fill="#111111" font-family="Consolas, monospace">7f3a91c2</text>
-<text x="750" y="589" font-size="13" font-weight="400" fill="#737373">—</text>
-<text x="920" y="589" font-size="13" font-weight="400" fill="#737373">—</text>
-<rect x="1215" y="575" width="159.2" height="20" rx="4" fill="#fffbeb" stroke="none"/>
-<text x="1222" y="589" font-size="12" font-weight="500" fill="#b45309">M2M disabled · 3 calls</text>
+<text x="750" y="589" font-size="13" font-weight="400" fill="#111111">Add member</text>
+<text x="920" y="589" font-size="13" font-weight="400" fill="#111111">dev@example.com → Payments</text>
+<rect x="1215" y="575" width="27.2" height="20" rx="4" fill="#ecfdf5" stroke="none"/>
+<text x="1222" y="589" font-size="12" font-weight="500" fill="#047857">OK</text>
 <line x1="341" y1="601.5" x2="1424" y2="601.5" stroke="#e5e5e5"/>
-<text x="349" y="623" font-size="13" font-weight="400" fill="#111111">2026.12.23 14:30:00</text>
-<text x="520" y="623" font-size="12" font-weight="400" fill="#111111" font-family="Consolas, monospace">192.0.2.25</text>
-<text x="650" y="623" font-size="12" font-weight="400" fill="#737373" font-family="Consolas, monospace">—</text>
-<text x="750" y="623" font-size="13" font-weight="400" fill="#111111">Switch M2M off</text>
-<text x="920" y="623" font-size="13" font-weight="400" fill="#111111">by admin@example.com</text>
+<text x="349" y="623" font-size="13" font-weight="400" fill="#111111">2026.12.23 12:14:44</text>
+<text x="520" y="623" font-size="12" font-weight="400" fill="#111111" font-family="Consolas, monospace">203.0.113.10</text>
+<text x="650" y="623" font-size="12" font-weight="400" fill="#111111" font-family="Consolas, monospace">7f3a91c2</text>
+<text x="750" y="623" font-size="13" font-weight="400" fill="#111111">Issue API key</text>
+<text x="920" y="623" font-size="13" font-weight="400" fill="#111111">dev@example.com · key "laptop"</text>
 <rect x="1215" y="609" width="27.2" height="20" rx="4" fill="#ecfdf5" stroke="none"/>
 <text x="1222" y="623" font-size="12" font-weight="500" fill="#047857">OK</text>
 <line x1="341" y1="635.5" x2="1424" y2="635.5" stroke="#e5e5e5"/>
-<text x="349" y="657" font-size="13" font-weight="400" fill="#111111">2026.12.23 12:14:45</text>
+<text x="349" y="657" font-size="13" font-weight="400" fill="#111111">2026.12.23 12:14:43</text>
 <text x="520" y="657" font-size="12" font-weight="400" fill="#111111" font-family="Consolas, monospace">203.0.113.10</text>
 <text x="650" y="657" font-size="12" font-weight="400" fill="#111111" font-family="Consolas, monospace">7f3a91c2</text>
-<text x="750" y="657" font-size="13" font-weight="400" fill="#111111">Add member</text>
-<text x="920" y="657" font-size="13" font-weight="400" fill="#111111">dev@example.com → Payments</text>
+<text x="750" y="657" font-size="13" font-weight="400" fill="#111111">Create user</text>
+<text x="920" y="657" font-size="13" font-weight="400" fill="#111111">dev@example.com</text>
 <rect x="1215" y="643" width="27.2" height="20" rx="4" fill="#ecfdf5" stroke="none"/>
 <text x="1222" y="657" font-size="12" font-weight="500" fill="#047857">OK</text>
 <line x1="341" y1="669.5" x2="1424" y2="669.5" stroke="#e5e5e5"/>
-<text x="349" y="691" font-size="13" font-weight="400" fill="#111111">2026.12.23 12:14:44</text>
+<text x="349" y="691" font-size="13" font-weight="400" fill="#111111">2026.12.23 12:14:41</text>
 <text x="520" y="691" font-size="12" font-weight="400" fill="#111111" font-family="Consolas, monospace">203.0.113.10</text>
 <text x="650" y="691" font-size="12" font-weight="400" fill="#111111" font-family="Consolas, monospace">7f3a91c2</text>
-<text x="750" y="691" font-size="13" font-weight="400" fill="#111111">Issue API key</text>
-<text x="920" y="691" font-size="13" font-weight="400" fill="#111111">dev@example.com · key "laptop"</text>
-<rect x="1215" y="677" width="27.2" height="20" rx="4" fill="#ecfdf5" stroke="none"/>
-<text x="1222" y="691" font-size="12" font-weight="500" fill="#047857">OK</text>
+<text x="750" y="691" font-size="13" font-weight="400" fill="#111111">Change access mode</text>
+<text x="920" y="691" font-size="13" font-weight="400" fill="#111111">Payments → transparent</text>
+<rect x="1215" y="677" width="93.19999999999999" height="20" rx="4" fill="#fef2f2" stroke="none"/>
+<text x="1222" y="691" font-size="12" font-weight="500" fill="#b91c1c">Failed · 409</text>
 <line x1="341" y1="703.5" x2="1424" y2="703.5" stroke="#e5e5e5"/>
-<text x="349" y="725" font-size="13" font-weight="400" fill="#111111">2026.12.23 12:14:43</text>
+<text x="349" y="725" font-size="13" font-weight="400" fill="#111111">2026.12.23 12:14:40</text>
 <text x="520" y="725" font-size="12" font-weight="400" fill="#111111" font-family="Consolas, monospace">203.0.113.10</text>
 <text x="650" y="725" font-size="12" font-weight="400" fill="#111111" font-family="Consolas, monospace">7f3a91c2</text>
-<text x="750" y="725" font-size="13" font-weight="400" fill="#111111">Create user</text>
-<text x="920" y="725" font-size="13" font-weight="400" fill="#111111">dev@example.com</text>
+<text x="750" y="725" font-size="13" font-weight="400" fill="#111111">Create team</text>
+<text x="920" y="725" font-size="13" font-weight="400" fill="#111111">Payments · owner lead@example.com</text>
 <rect x="1215" y="711" width="27.2" height="20" rx="4" fill="#ecfdf5" stroke="none"/>
 <text x="1222" y="725" font-size="12" font-weight="500" fill="#047857">OK</text>
 <line x1="341" y1="737.5" x2="1424" y2="737.5" stroke="#e5e5e5"/>
-<text x="349" y="759" font-size="13" font-weight="400" fill="#111111">2026.12.23 12:14:41</text>
-<text x="520" y="759" font-size="12" font-weight="400" fill="#111111" font-family="Consolas, monospace">203.0.113.10</text>
-<text x="650" y="759" font-size="12" font-weight="400" fill="#111111" font-family="Consolas, monospace">7f3a91c2</text>
-<text x="750" y="759" font-size="13" font-weight="400" fill="#111111">Change access mode</text>
-<text x="920" y="759" font-size="13" font-weight="400" fill="#111111">Payments → transparent</text>
-<rect x="1215" y="745" width="93.19999999999999" height="20" rx="4" fill="#fef2f2" stroke="none"/>
-<text x="1222" y="759" font-size="12" font-weight="500" fill="#b91c1c">Failed · 409</text>
-<rect x="341" y="786" width="1083" height="52" rx="4" fill="#eff6ff" stroke="none"/><text x="353" y="807" font-size="12" font-weight="400" fill="#1d4ed8">Wireframe notes. The page and its log stay available while M2M is off; the choice survives a server restart (FR-19).</text><text x="353" y="825" font-size="12" font-weight="400" fill="#1d4ed8">Each switch is a log row with time, IP and the admin. Calls refused while M2M is off are combined into one row with a count (FR-18).</text>
+<text x="349" y="759" font-size="13" font-weight="400" fill="#111111">2026.12.23 12:02:17</text>
+<text x="520" y="759" font-size="12" font-weight="400" fill="#111111" font-family="Consolas, monospace">198.51.100.7</text>
+<text x="650" y="759" font-size="12" font-weight="400" fill="#737373" font-family="Consolas, monospace">—</text>
+<text x="750" y="759" font-size="13" font-weight="400" fill="#111111">Token check</text>
+<text x="920" y="759" font-size="13" font-weight="400" fill="#737373">—</text>
+<rect x="1215" y="745" width="152.6" height="20" rx="4" fill="#fffbeb" stroke="none"/>
+<text x="1222" y="759" font-size="12" font-weight="500" fill="#b45309">Wrong token · 14 calls</text>
+<rect x="341" y="786" width="1083" height="52" rx="4" fill="#eff6ff" stroke="none"/><text x="353" y="807" font-size="12" font-weight="400" fill="#1d4ed8">Wireframe notes. The M2M tab is shown only when a token is configured (FR-3, FR-17). The log never holds a token or key value (FR-18).</text><text x="353" y="825" font-size="12" font-weight="400" fill="#1d4ed8">Calls with a wrong or missing token are combined: one row per source IP, reason and 10 minutes, with a count (FR-18).</text>
 </svg>
