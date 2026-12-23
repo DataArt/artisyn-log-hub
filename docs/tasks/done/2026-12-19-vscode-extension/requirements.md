@@ -5,7 +5,8 @@ description: "A VS Code extension that installs or reuses a local Log Hub, updat
 ---
 # 2026-12-19: VS Code Extension for Log Hub
 
-**Status:** todo
+**Status:** done
+**Archived:** 2026-12-23
 **Priority:** medium
 **Type:** feature
 **Module(s):**
