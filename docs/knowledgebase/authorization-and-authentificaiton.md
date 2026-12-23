@@ -460,8 +460,11 @@ The client leans on it: a 401 from any `apiFetch` call runs the handler `main.ts
 expired Mode 1 session re-identifies silently. The exception is a user who left on purpose:
 `logout()` (also behind Mode 1's «Edit email») and `deleteMyAccount()` set `signedOutByUser` in
 `client/src/viewer/api.ts`, and while it is set a 401 only clears the user — otherwise a request
-still in flight at logout would 401 and the re-ask would log the browser in as user #1. The next
-successful `login` / `identify` / `confirmEmail` / `resetPassword` clears it (a full reload resets it too).
+still in flight at logout would 401 and the re-ask would log the browser in as user #1. While it is
+set `apiFetch` also sends nothing (it throws a local 401): when the logout answer arrives while a page
+is mounting, React runs that page's query effects before it can unmount it, and they would go out
+without a session. `AuthContext`'s `setUser(user)` clears the flag on every sign-in path (a full
+reload resets it too).
 
 ## VS Code token (`Authorization: Bearer`)
 

@@ -48,6 +48,9 @@ const ROLE_NETWORK: Partial<Record<ScreenRow['role'], ExpectedResponse[]>> = {
   anon: [{ url: '/api/v1/auth/me$', status: 401 }],
 };
 
+/** The sign-out call: whatever is in flight when it is sent may come back 401. */
+const LOGOUT_URL = /\/api\/v1\/auth\/logout$/;
+
 /** Fills `{name}` placeholders; a missing param is a bug of the story, not of the app. */
 export function fill(template: string, params: TourParams): string {
   return template.replace(/\{([A-Za-z]+)\}/g, (_whole, name: string) => {
@@ -73,7 +76,12 @@ interface PageBuffers {
   consoleErrors: string[];
   apiFailures: Array<{ url: string; status: number }>;
   /** `/api/*` requests sent and not finished yet. */
-  inflight: number;
+  inflight: Set<Request>;
+  /**
+   * Requests that were in flight when the app sent its sign-out. Their 401 is the race of any
+   * sign-out and is not judged; a request sent after the sign-out is the app's fault and is.
+   */
+  sentBeforeSignOut: WeakSet<Request>;
 }
 
 const isApi = (url: string) => /\/api\//.test(url);
@@ -85,10 +93,10 @@ const isApi = (url: string) => /\/api\//.test(url);
  */
 async function settle(buf: PageBuffers, quietMs = 300, maxMs = 5_000): Promise<void> {
   const deadline = Date.now() + maxMs;
-  let quietSince = buf.inflight === 0 ? Date.now() : 0;
+  let quietSince = buf.inflight.size === 0 ? Date.now() : 0;
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 50));
-    if (buf.inflight > 0) quietSince = 0;
+    if (buf.inflight.size > 0) quietSince = 0;
     else if (quietSince === 0) quietSince = Date.now();
     else if (Date.now() - quietSince >= quietMs) return;
   }
@@ -134,22 +142,23 @@ export class TourWalker {
   private watch(page: Page): PageBuffers {
     const existing = this.buffers.get(page);
     if (existing) return existing;
-    const buf: PageBuffers = { pageErrors: [], consoleErrors: [], apiFailures: [], inflight: 0 };
+    const buf: PageBuffers = { pageErrors: [], consoleErrors: [], apiFailures: [], inflight: new Set(), sentBeforeSignOut: new WeakSet() };
     page.on('pageerror', (err: Error) => buf.pageErrors.push(err.message));
     page.on('console', (msg: ConsoleMessage) => {
       if (msg.type() === 'error') buf.consoleErrors.push(msg.text());
     });
     page.on('request', (req: Request) => {
-      if (isApi(req.url())) buf.inflight += 1;
+      if (LOGOUT_URL.test(req.url())) for (const earlier of buf.inflight) buf.sentBeforeSignOut.add(earlier);
+      if (isApi(req.url())) buf.inflight.add(req);
     });
     const done = (req: Request) => {
-      if (isApi(req.url())) buf.inflight = Math.max(0, buf.inflight - 1);
+      buf.inflight.delete(req);
     };
     page.on('requestfinished', done);
     page.on('requestfailed', done);
     page.on('response', (res: Response) => {
       const url = res.url();
-      if (res.status() >= 400 && isApi(url)) buf.apiFailures.push({ url, status: res.status() });
+      if (res.status() >= 400 && isApi(url) && !buf.sentBeforeSignOut.has(res.request())) buf.apiFailures.push({ url, status: res.status() });
     });
     this.buffers.set(page, buf);
     return buf;

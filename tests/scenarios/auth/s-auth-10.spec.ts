@@ -217,7 +217,11 @@ test('@S-AUTH-10 Cognito sign-in: tokens, email and name claims, logout, config,
 
     await test.step('8. AC5: Log out lands on the pool /logout with client_id and logout_uri, then /auth/me is 401', async () => {
       const before = (await readMockLog(oidc.url)).logout.length;
+      // The app shows #/login for a moment before it leaves for the pool, so the URL alone does
+      // not prove the round trip: wait for the pool's answer first.
+      const poolLogout = page.waitForResponse((r) => r.url().startsWith(`${oidc.url}/logout?`));
       await page.getByRole('menu').getByRole('menuitem', { name: 'Log out' }).click();
+      await poolLogout;
       await page.waitForURL((url) => url.origin === standOrigin && url.hash.startsWith('#/login'));
       const logout = (await readMockLog(oidc.url)).logout;
       expect(logout.length).toBe(before + 1);

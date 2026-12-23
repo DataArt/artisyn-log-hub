@@ -150,16 +150,18 @@ export function setUnauthorizedHandler(fn: () => void) {
 let logoutInProgress = false;
 
 // Set when the user leaves on purpose (logout / "Edit email", account deletion) and cleared by the
-// next successful sign-in. While it is set, a 401 from a request that was still in flight must not
-// re-identify: in Mode 1 a cookie-less `GET /auth/me` is logged in as user #1 by AutoIdentifyGuard,
-// which would silently swap the user who just signed out for somebody else.
+// next sign-in (AuthContext's `setUser` with a user). While it is set:
+// - a 401 from a request that was still in flight must not re-identify: in Mode 1 a cookie-less
+//   `GET /auth/me` is logged in as user #1 by AutoIdentifyGuard, which would silently swap the user
+//   who just signed out for somebody else;
+// - `apiFetch` sends nothing: a page that is mounting while the user signs out runs its query
+//   effects before React can unmount it, so its requests would go out without a session.
 let signedOutByUser = false;
 export function isSignedOutByUser(): boolean {
   return signedOutByUser;
 }
-function markSignedIn<T>(profile: T): T {
+export function markSignedIn(): void {
   signedOutByUser = false;
-  return profile;
 }
 
 export function clearLogoutGuard(): void {
@@ -221,6 +223,7 @@ async function apiFetch(
   input: RequestInfo | URL,
   init?: RequestInit,
 ): Promise<Response> {
+  if (signedOutByUser) throw new ApiError(401, 'Signed out');
   const res = await fetch(input, { ...init, credentials: 'include' });
   if (res.status === 401) {
     navigateToLogin();
@@ -245,7 +248,7 @@ export async function login(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, password }),
   });
-  if (res.ok) return markSignedIn(await (res.json() as Promise<UserProfile>));
+  if (res.ok) return res.json() as Promise<UserProfile>;
   throw await readApiError(res);
 }
 
@@ -275,7 +278,7 @@ export async function identify(email: string): Promise<UserProfile> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email }),
   });
-  if (res.ok) return markSignedIn(await (res.json() as Promise<UserProfile>));
+  if (res.ok) return res.json() as Promise<UserProfile>;
   throw await readApiError(res);
 }
 
@@ -301,7 +304,7 @@ export async function confirmEmail(token: string): Promise<UserProfile> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ token }),
   });
-  if (res.ok) return markSignedIn(await (res.json() as Promise<UserProfile>));
+  if (res.ok) return res.json() as Promise<UserProfile>;
   throw await readApiError(res);
 }
 
@@ -344,7 +347,7 @@ export async function resetPassword(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ token, password, passwordConfirm }),
   });
-  if (res.ok) return markSignedIn(await (res.json() as Promise<UserProfile>));
+  if (res.ok) return res.json() as Promise<UserProfile>;
   throw await readApiError(res);
 }
 

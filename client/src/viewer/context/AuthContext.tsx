@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { UserProfile } from '../../models/auth';
+import { markSignedIn } from '../api';
 
 export interface AuthContextValue {
   user: UserProfile | null;
@@ -28,6 +29,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     (next: UserProfile | null) => {
       const previous = userIdRef.current;
       userIdRef.current = next?.id ?? null;
+      if (next !== null) markSignedIn();
       if (previous !== null && previous !== userIdRef.current) {
         queryClient.removeQueries();
       }

@@ -37,6 +37,8 @@ import type { ScenarioUser } from '../fixtures';
 import { createApiKey } from '../helpers/api-key';
 import {
   assertDockerAvailable,
+  ensureLaptopImage,
+  LAPTOP_IMAGE_WAIT_MS,
   LAPTOP_HOME,
   laptopProjectDir,
   standUrlFromLaptop,
@@ -122,10 +124,14 @@ test('@S-HOOK-10 offline laptop: sessions queue without a network, survive a pow
   stand,
   users,
 }) => {
-  test.setTimeout(600_000);
-  await test.step('preflight: Docker is available', async () => {
+  // A slow or refused image pull must not eat the scenario's own ten minutes.
+  const startedAt = Date.now();
+  test.setTimeout(LAPTOP_IMAGE_WAIT_MS);
+  await test.step('preflight: Docker is available and the laptop image is here', async () => {
     await assertDockerAvailable();
+    await ensureLaptopImage();
   });
+  test.setTimeout(Date.now() - startedAt + 600_000);
 
   const run = runToken();
   const dirs = tempDirs();

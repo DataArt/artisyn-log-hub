@@ -416,7 +416,8 @@ Nine browser stories walk the rows by role (`tour-01-anon` … `tour-09-help-con
 opens a row in its own `test.step`, checks the anchor and the active tab trigger, then the four
 health checks of every screen — no error screen text, no `pageerror`, no `console.error` outside the
 allowlist, no `/api/*` answer ≥ 400 outside the row's `expectedNetwork` (judged after the page's API
-requests settle). Failures are collected and reported together by `finish()`, which also fails when a
+requests settle). After a sign-out (`POST /auth/logout`) only requests sent after it are judged: one
+already in flight may come back 401, one sent later is an app bug. Failures are collected and reported together by `finish()`, which also fails when a
 row of the story was never walked. `expectTabsOnScreen()` compares the rendered
 `tab-<group>-<id>` triggers with the registry (the runtime layer of the meta-test).
 
@@ -462,6 +463,16 @@ machines and is the suite's only Linux run (the developer runs it on Windows).
 
 - Matrix: branch `main` and `release` (each entry checks out its branch, so they never affect each
   other) × `ubuntu-24.04` (amd64) and `ubuntu-24.04-arm` (arm64) × 3 runs = 12 jobs, fail-fast off.
+- **Checking a fix before the merge:** "Run workflow" on the fix branch with `this_branch` ticked
+  runs all 12 jobs on that branch (2 architectures × 6 runs) and leaves the issue alone. The nightly
+  schedule never tests a fix branch, and `release` stays red until the fix is merged there too.
+- **A flake is a race: find its window first.** Read the order of requests and clicks around the
+  failure in `trace.zip` of the red job's artifact, then make the test hit that moment on purpose
+  (sweep a delay before the click) until the old code fails every time. A green repeat of the
+  unchanged test proves nothing: TOUR-01 passed 24 of 24 on a developer machine with the bug still
+  in, and failed 7 of 7 once the click was moved 160-190 ms after the page appeared.
+- S-HOOK-10 pulls its image from three registries in turn (ECR Public, Docker Hub, `mirror.gcr.io`;
+  `helpers/docker-laptop.ts`), because runners share IPs and hit the anonymous limits.
 - Each job installs the dependencies and Chromium, starts Postgres and Mailpit with
   `tests/scenarios/docker-compose.yml` (a `services:` container cannot take the Postgres flags) and
   runs with `LOG_HUB_TEST_TIMEOUT_SCALE=3` (2 mode A workers), the modes one after another. Run
