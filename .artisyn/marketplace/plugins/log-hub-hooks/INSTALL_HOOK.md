@@ -843,19 +843,33 @@ It needs a **personal access token**, which is not the API key of the hook:
 |---|---|---|
 | Token file (plain text, only the token) | `.artisyn/config/log-hub-pat.local` | `~/.artisyn/log-hub-pat.local` |
 | Claude's scripts, kept for later questions | `.artisyn/loghub-api/` | `~/.artisyn/loghub-api/` |
+| The last connection that worked: server address and path of the token file, never the token (hook `5.4.0`+) | `.artisyn/loghub-api/connection.json` | `~/.artisyn/loghub-api/connection.json` |
+
+If you already keep the token in a file of your own, tell Claude its path. The file is used where it is (hook `5.4.0`+).
+
+Claude has to be told only once: later sessions read `connection.json` when the skill loads. Git ignores the file; one that
+git tracks is not used. To forget the connection, delete the file.
+
+The skill runs one command of its own while it loads (`pat-connect.js saved`, which reads local files only) and pre-approves
+exactly this command. If your permission rules deny it or always ask for it, or your organization's managed settings set
+`allowManagedPermissionRulesOnly`, Claude Code may refuse to load the skill (`Shell command permission check failed`). Then
+allow `Bash(node *pat-connect.js* saved)` in the settings that apply.
 
 The helper `scripts/pat-connect.js` creates both and makes sure that git ignores them. It refuses to create the token
-file while git tracks a file of that name. It has three commands; each prints one JSON object and never the token:
+file while git tracks a file of that name. Each of its commands prints one JSON object and never the token:
 
 | Command | What it does |
 |---|---|
 | `status` | Asks the server whether tokens are available: `ok`, `server_too_old`, `pat_off`, `unreachable` or `not_configured`; also returns the links to the token page and the API reference |
-| `prepare` | Creates the empty token file and the scripts folder; keeps an existing token |
-| `check` | Tries the token: `ok`, `empty`, `unreachable`, or why the server refused it (`pat_expired`, `pat_revoked`, …) |
+| `prepare` | Creates the empty token file and the scripts folder with the API client `loghub-client.cjs`; keeps an existing token. With `--token-file <path>` it creates no token file, but adds yours to the `.gitignore` of its folder if git does not ignore it yet |
+| `check` | Tries the token: `ok`, `empty`, `unreachable`, or why the server refused it (`pat_expired`, `pat_revoked`, …). Also takes `--token-file <path>` |
+| `saved` | Shows the saved connection and the names of Claude's scripts, without asking the server (hook `5.4.0`+) |
+| `routes [<word>…]` | Lists the API routes of your server that contain all the words (hook `5.4.0`+) |
+| `describe <operationId>…` | Prints the parameters and the answer fields of these routes (hook `5.4.0`+) |
 
 The server address comes from the hook config. Outside a repository there is none, so Claude asks you for it and passes
 it as `--server-url <url>`. The `Read` deny rules (see [Configuration](#configuration)) cover both token files in
-projects with the hook; they stop Claude's `Read` tool, not a script or a shell command.
+projects with the hook, not a file of your own; they stop Claude's `Read` tool, not a script or a shell command.
 
 An older hook has no such skill and works as before. With a Log Hub server that has no access tokens yet, the skill says
 so and the rest of the hook is not affected.

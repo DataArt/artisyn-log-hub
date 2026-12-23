@@ -1,6 +1,9 @@
 ---
 name: loghub-api
 description: "ALWAYS when the user asks to analyze Claude logs or sessions, or asks about data in Log Hub, use this skill. Also when the user asks to connect to Log Hub directly, to query it or its API, or to set up a personal access token (PAT) for it."
+allowed-tools:
+  - 'Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/pat-connect.js" saved)'
+  - 'PowerShell(node "${CLAUDE_PLUGIN_ROOT}/scripts/pat-connect.js" saved)'
 ---
 
 # Log Hub API
@@ -20,6 +23,24 @@ The session transcript is uploaded to Log Hub, so a token that appears in it is 
 - **If the user pastes a token into the chat anyway:** do not use it and do not repeat it. Say that it
   is now in the transcript, ask them to revoke it on the token page, create a new one and paste that
   one into the file. Continue with the new token only.
+
+## What an earlier session set up
+
+!`node "${CLAUDE_PLUGIN_ROOT}/scripts/pat-connect.js" saved`
+
+The line above is the output of the helper command `saved`. If there is no JSON object, run the command
+yourself first.
+
+- **`tokenFile` is a path:** this connection worked before. Do not ask for the address, a token or a token
+  file. Run `prepare` and then `check` without options: they use the saved values. If `check` says `ok`, go
+  on with "Answer a question". Otherwise follow its table under "Connect". Give your scripts this
+  `serverUrl` and `tokenFile`.
+- **`tokenFile` is `null`:** nothing is saved yet. Start with "Connect".
+- **`scripts`** are the scripts of earlier questions in `scriptsDir`. Read those with a fitting name before
+  you write a new one.
+
+A `check` that answers `ok` saves the connection by itself. Do not edit the saved file. If the user names
+another token file or server, pass it as an option to `check`, and it replaces the saved one.
 
 ## Connect
 
@@ -44,9 +65,15 @@ and `tokenPageUrl`.
 In every state but `ok`, say which case it is and stop there.
 
 **2. `prepare`: the files.** It creates an empty token file that git ignores, and a folder for the
-scripts, and returns `file` and `scriptsDir`. It keeps an existing token, so it is safe to repeat. If
-it exits with 1, it refused, for example because git tracks the file: pass on the reason from stderr
-and do not create the file yourself.
+scripts with an API client, and returns `file`, `scriptsDir` and `clientModule`. It keeps an existing
+token, so it is safe to repeat. If it exits with 1, it refused, for example because git tracks the file:
+pass on the reason from stderr and do not create the file yourself.
+
+**The user already has the token in a file of their own?** Use that file where it is: add
+`--token-file "<path>"` to `prepare` and to `check`, and give the same path to your scripts. Do not ask
+for a new token and do not copy or move the file. `prepare` makes sure that git ignores it. If stderr
+says that git did not ignore the file, tell the user at once: which `.gitignore` was changed, and that
+the file could have been committed until now.
 
 **3. `check`: does the token work?**
 
@@ -77,11 +104,20 @@ There is no list of supported questions. Work out every answer from the API refe
 
 1. **Settle the meaning.** Which period, in which time zone, which repositories, whose sessions?
    Use the obvious reading ("I" is the owner of the token, days are in the user's time zone) and state
-   it in the answer. Ask only when two readings lead to really different answers.
-2. **Find the routes.** Download `openapiUrl` (no token needed) into `scriptsDir`, afresh in each
-   session. The document is large: search it for words of the question and read only the routes and
-   schemas that fit, never the whole file. The descriptions of a route, its parameters and its fields
-   say what is counted and what is left out. Read them before you use a number.
+   it in the answer. Ask only when two readings lead to really different answers. Common words are
+   under "What words mean" below.
+2. **Find the routes** with the helper. It reads the API document of the server, so do not download or
+   search that document yourself:
+
+   ```sh
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/pat-connect.js" routes work time
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/pat-connect.js" describe getAnalyticsWorkTime
+   ```
+
+   `routes` lists the routes that contain all the words; try other words, or none for the full list.
+   `describe` takes one or more `operationId`s and prints the parameters and every field of the answer.
+   The descriptions say what is counted and what is left out. Read them before you use a number, and
+   send only the parameters that you need.
 3. **Write or reuse a script** in `scriptsDir`. Look there first: a script from an earlier question may
    need only another parameter. Let the script fetch, count and sum; never do it by eye or in your head.
 4. **Check the result** before you report it: did every request succeed, is any list cut off, does a
@@ -89,6 +125,15 @@ There is no list of supported questions. Work out every answer from the API refe
 5. **Answer from the output of the script,** with the scope and the gaps (below).
 
 If no route has the data, say so. Do not estimate it from something else without saying that.
+
+### What words mean
+
+- **How long, session length, time spent:** the time Claude worked, without the time a session waited
+  for the user (`routes work time`). `endTime` minus `startTime` is how long a session stayed open,
+  often for days; give it only when the user asks for that, and never as work.
+- **Last, latest, recent sessions:** by last activity (`endTime`), over all repositories of the user. The
+  list of a repository is not paged, so read each one and take the newest of all.
+- **My sessions:** those whose `userEmail` is the owner of the token.
 
 ### Scripts
 
@@ -98,35 +143,33 @@ If no route has the data, say so. Do not estimate it from something else without
   enough to be used again.
 - Print sums and short tables, not raw answers. Write large data to a file in `scriptsDir`.
 - Stop on any failed request. A total without the failed part is a wrong total.
-- Send few requests at a time, and on 429 wait for the seconds in `Retry-After`. Raw logs are large:
-  read them only when no other route has the answer.
+- Send few requests at a time. Raw logs are large: read them only when no other route has the answer.
+- On a 500, repeat the request without its optional parameters. If that works, filter in the script
+  and tell the user about the server error.
 - If `check` works but a script cannot connect, the network may need a proxy: run the script with
   `NODE_USE_ENV_PROXY=1`.
 
-Start with one shared file, `loghub.cjs`, and let the other scripts use it:
+`prepare` puts the API client `loghub-client.cjs` into `scriptsDir`. Use it in every script and do not
+change it, because `prepare` writes it again:
 
 ```js
 'use strict';
-const fs = require('node:fs');
+// node <script>.cjs <serverUrl> <tokenFile>
+const [serverUrl, tokenFile] = process.argv.slice(2);
+const get = require('./loghub-client.cjs').connect(serverUrl, tokenFile);
 
-/** Returns a function that GETs an API path and throws on anything but success. */
-exports.connect = (serverUrl, tokenFile) => async function get(path, query = {}) {
-  const url = new URL(serverUrl.replace(/\/+$/, '') + path);
-  for (const [name, value] of Object.entries(query)) {
-    for (const item of [value].flat()) url.searchParams.append(name, item);
-  }
-  const headers = { Authorization: `Bearer ${fs.readFileSync(tokenFile, 'utf8').trim()}` };
-  for (let attempt = 1; ; attempt++) {
-    const res = await fetch(url, { headers, redirect: 'error' });
-    if (res.ok) return res.json();
-    const body = await res.json().catch(() => ({}));
-    if (res.status !== 429 || attempt === 5) {
-      throw new Error(`${res.status} ${body.error || ''} ${body.message || ''} for ${url.pathname}`);
-    }
-    await new Promise((done) => setTimeout(done, 1000 * (Number(res.headers.get('retry-after')) || 1)));
-  }
-};
+(async () => {
+  const repositories = await get('/api/v1/repositories');
+  // The second argument is the query: get(path, { startDate, endDate }). An array repeats the parameter.
+  // It throws on any failed request (`error.status`) and waits by itself on 429.
+})().catch((error) => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
 ```
+
+Write API paths into the script, not on the command line: Git Bash on Windows rewrites an argument that
+starts with `/`.
 
 ### What makes a number wrong
 
@@ -146,6 +189,9 @@ exports.connect = (serverUrl, tokenFile) => async function get(path, query = {})
 - **Deleted data.** The server deletes old sessions: `GET /api/v1/sessions/retention-days`. If the
   period reaches back further than that, the data is incomplete or gone. An empty result then does
   not mean that nothing happened.
+- **A stand-in for an unknown time.** When the start or the end of a session is unknown, the session
+  list gives the time of its last update in Log Hub instead. Several sessions with the same `endTime` to
+  the second are a sign of it: say that their times are uncertain.
 - **Missing values.** `null` means unknown, not 0. Count such sessions apart and mention them.
 - **Repositories you cannot read.** A 404 can also mean "no access". Name a repository that you had to
   leave out.

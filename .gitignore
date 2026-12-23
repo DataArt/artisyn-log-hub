@@ -86,3 +86,6 @@ server/src/public/static/installer-version.json
 /docs/tasks/**/screenshots/
 # Security audit reports: list open vulnerabilities, never committed to this public repo
 /docs/security-audit/
+
+# Log Hub personal access tokens
+*.pat.key

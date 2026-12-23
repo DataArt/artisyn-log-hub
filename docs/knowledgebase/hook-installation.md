@@ -813,7 +813,29 @@ The helper `scripts/pat-connect.js` does the fixed steps. Each command prints on
   the token page, the API reference and the OpenAPI document;
 - `prepare` → creates the empty token file and the scripts folder. It makes sure that git ignores the token file **before**
   it creates it, and refuses (exit 1) when git tracks it;
-- `check` → tries the token: `ok`, `empty`, `unreachable` or the server's 401 code.
+- `check` → tries the token: `ok`, `empty`, `unreachable` or the server's 401 code;
+- `routes [<word>…]` and `describe <operationId>…` (hook `5.4.0`+) → search the server's OpenAPI document and print the
+  parameters and answer fields of a route in a short form. Both work without the token. Routes are named by
+  `operationId`, because Git Bash rewrites an argument that starts with `/`.
+
+`prepare` also copies the API client `skills/loghub-api/loghub-client.cjs` into the scripts folder (hook `5.4.0`+). It is
+overwritten each time, so an upgrade reaches it; the agent's own scripts are never touched.
+
+`prepare` and `check` take `--token-file <path>` (hook `5.4.0`+): a file in which the user already has the token. It is
+never created, copied or changed. `prepare` adds it to the `.gitignore` of its folder when git does not ignore it, says so on
+stderr, and refuses when git tracks it. The `Read` deny rules do not cover such a file.
+
+**The saved connection (hook `5.4.0`+).** A `check` that answers `ok` writes `{ serverUrl, tokenFile }` to
+`connection.json` in the scripts folder; later commands use both without options. SKILL.md injects the output of
+`pat-connect.js saved` with Claude Code's `` !`command` `` syntax, so a new session knows the connection and the existing
+scripts at once.
+
+- It is not in the skill's own folder, because an upgrade deletes every file under `skills/` that is not shipped.
+- A file that git tracks is ignored: a hostile repository could otherwise point the user's token at its own server.
+- The saved token file is used only for the saved server address, and only while the file exists.
+- When an injected command fails or is not permitted, Claude Code does not load the skill at all. So `saved` always exits
+  with 0 and never uses the network, and `allowed-tools` pre-approves exactly this command. Under managed
+  `allowManagedPermissionRulesOnly` that pre-approval does not count, and an admin has to allow the command.
 
 The server address is `--server-url`, else `serverUrl` of the hook config. Outside a repository there is no config, so the
 skill asks the user for it.

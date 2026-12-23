@@ -269,12 +269,72 @@ test('@S-INST-02 the API key lives only in log-hub.local.json, a tracked secret 
       expect(status).not.toContain('.artisyn/loghub-api/');
 
       expect((await helper(['check'])).answer).toEqual({ state: 'empty' });
+      expect((await helper(['saved'])).answer, 'nothing is saved before a token works').toMatchObject({ tokenFile: null, scripts: ['loghub.cjs'] });
       const pat = await createPat(user, 'agent');
       // As an editor saves it: a byte order mark and a line end around the value.
       fs.writeFileSync(tokenFile, `\uFEFF${pat.token}\r\n`);
       expect((await helper(['check'])).answer).toEqual({ state: 'ok' });
       expect((await helper(['prepare'])).answer).toMatchObject({ created: false, ignored: true });
       expect(fs.readFileSync(tokenFile, 'utf8'), 'an existing token is kept').toContain(pat.token);
+
+      // A file in which the user already has the token: used where it is, ignored by git from now on.
+      const ownFile = path.join(p.repo, 'my token.key');
+      fs.writeFileSync(ownFile, pat.token);
+      const own = await helper(['prepare', '--token-file', 'my token.key']);
+      expect(own.answer).toMatchObject({ created: false, ignored: true });
+      expect(own.stderr).toContain('git did not ignore');
+      expect(normalizePath(String(own.answer.file))).toBe(normalizePath(ownFile));
+      expect(git(p.repo, ['status', '--porcelain', '--untracked-files=all'])).not.toContain('my token.key');
+      expect(fs.readFileSync(ownFile, 'utf8')).toBe(pat.token);
+      expect((await helper(['check', '--token-file', 'my token.key'])).answer).toEqual({ state: 'ok' });
+      const missing = await helper(['prepare', '--token-file', 'missing.key']);
+      expect(missing.code).toBe(1);
+      expect(fs.existsSync(path.join(p.repo, 'missing.key'))).toBe(false);
+
+      // The API client that `prepare` puts next to the scripts, with the token file as its argument.
+      const agentScript = path.join(scriptsDir, 'days.cjs');
+      fs.writeFileSync(
+        agentScript,
+        "const get = require('./loghub-client.cjs').connect(process.argv[2], process.argv[3]);\nget('/api/v1/sessions/retention-days').then((a) => console.log(JSON.stringify(a)));\n",
+      );
+      const ran = await runNodeScript(agentScript, p.repo, null, { home, argv: [stand.url, ownFile] });
+      outputs.push(ran.stdout, ran.stderr);
+      expect(JSON.parse(ran.stdout), ran.stderr).toHaveProperty('retentionDays');
+
+      // What the skill reads while it loads: the last connection that worked, used without options.
+      const saved = await helper(['saved']);
+      expect(saved.answer).toMatchObject({ serverUrl: stand.url, scripts: ['days.cjs', 'loghub.cjs'] });
+      expect(normalizePath(String(saved.answer.tokenFile))).toBe(normalizePath(ownFile));
+      expect((await helper(['check'])).answer).toEqual({ state: 'ok' });
+      expect((await helper(['prepare'])).answer).toMatchObject({ file: saved.answer.tokenFile, created: false, ignored: true });
+      const connection = path.join(scriptsDir, 'connection.json');
+      expect(fs.readFileSync(connection, 'utf8')).not.toContain(pat.token);
+      // One that came with the repository could send the token to another server.
+      git(p.repo, ['add', '-f', '.artisyn/loghub-api/connection.json']);
+      const tracked = await helper(['saved']);
+      expect(tracked.code).toBe(0);
+      expect(tracked.answer).toMatchObject({ tokenFile: null });
+      git(p.repo, ['rm', '--cached', '-q', '.artisyn/loghub-api/connection.json']);
+      expect((await helper(['saved'])).answer).toMatchObject({ tokenFile: saved.answer.tokenFile });
+      // The user's file is gone: back to the default file.
+      fs.rmSync(ownFile);
+      expect((await helper(['saved'])).answer).toMatchObject({ tokenFile: null });
+
+      // The API document of the server, searched by words and read by operationId.
+      const found = (await helper(['routes', 'work', 'TIME'])).answer;
+      expect(found.state).toBe('ok');
+      expect(found.routes).toContainEqual({
+        operationId: 'getAnalyticsWorkTime',
+        path: '/api/v1/repositories/{repoId}/analytics/work-time',
+        summary: 'Work time in a repository over time',
+      });
+      expect((found.routes as unknown[]).length).toBeLessThan(Number(found.total));
+      const described = (await helper(['describe', 'getAnalyticsWorkTime', 'noSuchRoute'])).answer;
+      expect(described).toMatchObject({ state: 'ok', unknown: ['noSuchRoute'], routes: [{ operationId: 'getAnalyticsWorkTime' }] });
+      const text = JSON.stringify(described);
+      expect(text, 'a parameter').toContain('startDate (query, required)');
+      expect(text, 'a field behind a $ref').toContain('[].workTimeMinutes (number)');
+      expect((await helper(['describe'])).code, 'describe without a route').toBe(2);
 
       await setPatAllowed(admin, user, false);
       expect((await helper(['check'])).answer).toEqual({ state: 'pat_user_not_allowed' });

@@ -138,5 +138,8 @@ A short version for users is in `API_INFO.description`.
 
 The plugin ships the skill `loghub-api` (`hook/skills/loghub-api/SKILL.md`) and its helper
 `pat-connect.js`. The skill lists no routes: the agent searches the OpenAPI document of the user's own
-server. So a good description is also what makes the agent's answers right. Files and commands:
+server with the helper's `routes` and `describe`. So a good description is also what makes the agent's
+answers right: it has to say what is counted, what is left out and what is approximate, because the
+reader has no server code to look at. The skill explains only words that need no route, such as "how
+long". Files and commands:
 [hook-installation.md](hook-installation.md#the-loghub-api-skill-and-its-token-file-hook-530).
