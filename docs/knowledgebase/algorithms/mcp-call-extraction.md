@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "MCP call extraction: one transcript node's `mcp__*` calls as Tools/MCP call records"
 description: "The Tools/MCP tab shows every MCP call an agent made — which server, which operation, whether it failed or never got an answer, how long it took and exactly what the agent saw back. MCP calls need no wrapper: everything is in the Claude Code transcript."
 tags: [algorithm]
-generated: { by: "human:denistsyplakov", at: "2026-11-03T17:31:26+04:00" }
+generated: { by: "claude-code", at: "2026-12-23T23:30:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -21,10 +21,9 @@ their stored outputs (DD-9).
 ## Code
 
 - Implementation: `server/src/logs/tool-monitoring/mcp-call-extractor.ts` (`extractMcpCalls`,
-  `collectToolUses`, `parseMcpToolName`, `transcriptCallStatus`, `toolResultFullText`).
-- Helpers it relies on: `server/src/logs/tool-stats.ts` — `classifyToolOutcome` (see
-  [tool-call-outcome](tool-call-outcome.md)) and `resolveToolDuration`;
-  `server/src/logs/claude-extractor.ts` — `computeToolResultBytes`, `flattenToolResultText`;
+  `walkToolUses`, `parseMcpToolName`, `transcriptCallStatus`, `toolResultFullText`).
+- Helpers it relies on: `server/src/logs/tool-stats.ts` — `resolveToolDuration`;
+  `server/src/logs/claude-extractor.ts` — `computeToolResultBytes`;
   `server/src/logs/tool-monitoring/tool-calls-log.ts` — `clampUtf8`.
 - Caller: `server/src/logs/tool-monitoring/tool-usage-builder.ts` (`buildTreeToolUsage`, the
   per-tree rebuild of DD-8), which also fills `signals` (see
@@ -34,8 +33,9 @@ their stored outputs (DD-9).
 
 ## Input and output
 
-`extractMcpCalls(entries, { agentId, agentKind, isSubagentLog })` takes the parsed NDJSON lines of
-one `claude` / `claude-subagent` log and returns `{ call, output }[]` in transcript order: `call`
+`extractMcpCalls(entries, { agentId, agentKind, isSubagentLog })` takes the lines of one `claude` /
+`claude-subagent` log as a `LineSource` (from memory or from a temporary file; the test runs every
+row over both) and returns `{ call, output }[]` in transcript order: `call`
 is the DD-10 record, `output` holds `input` (the arguments as JSON) and `agentSaw` (the result
 text). `signals` are left empty here.
 
@@ -51,7 +51,8 @@ text). `signals` are left empty here.
    `__`. Fewer than two segments, or an empty server or operation → not an MCP call (skipped).
    All other tools (`Read`, `Bash`, …) are skipped.
 4. **Status.** No `tool_result` → `no_result`. `is_error: true` → `error` (a failure, and also a
-   rejection, which `classifyToolOutcome` calls `unresolved`). Anything else → `ok`.
+   rejection, which [tool-call-outcome](tool-call-outcome.md) calls `unresolved`). Anything else →
+   `ok`.
 5. **Duration.** `resolveToolDuration`: the result line's `toolUseResult.durationMs` when
    present, else `toolUseResult.totalDurationMs`, else result-line time − assistant-line time;
    `null` without a result. Rounded to whole ms.

@@ -3,6 +3,7 @@ import type { RepositorySession } from '../../../models/repositories';
 import type { ModelPricingMap } from '../../../models/pricing';
 import type { WorkflowRun } from '../../../models/workflows';
 import {
+  fetchSessionLogBlock,
   fetchSessionLogPart,
   fetchSessionLogParts,
   fetchSessionsExportScope,
@@ -15,6 +16,7 @@ import {
   assembleSessionLogs,
   sessionLogPartKey,
 } from './session-parts/assemble-session-logs';
+import { loadSessionLogPart } from './session-parts/load-session-log-part';
 import { PART_LOAD_CONCURRENCY } from './session-parts/useSessionLogParts';
 import { computeSessionInfoDerived } from './session-log/session-info-derive';
 import { computeTreeCodeImpact } from './session-log/tree-code-impact';
@@ -76,8 +78,8 @@ export interface SessionExportMeta {
 }
 
 /**
- * Loads one session's manifest and every part (at most `PART_LOAD_CONCURRENCY` at a time), and
- * assembles them into the legacy `SessionLogsData` shape the parse below expects.
+ * Loads one session's manifest and every part (at most `PART_LOAD_CONCURRENCY` at a time, a part
+ * of several blocks block by block), and assembles them into the legacy `SessionLogsData` shape the parse below expects.
  */
 async function loadAllSessionLogs(
   repoId: number,
@@ -90,10 +92,17 @@ async function loadAllSessionLogs(
   const worker = async () => {
     while (next < manifest.parts.length) {
       const part = manifest.parts[next++];
-      bodies.set(
-        sessionLogPartKey(part),
-        await fetchSessionLogPart(repoId, sessionId, part, teamId),
-      );
+      const key = sessionLogPartKey(part);
+      const loaded = await loadSessionLogPart(part, {
+        fetchWhole: (p) => fetchSessionLogPart(repoId, sessionId, p, teamId),
+        fetchBlock: (p, blockNo) =>
+          fetchSessionLogBlock(repoId, sessionId, p, blockNo, teamId),
+        reloadPart: async () =>
+          (await fetchSessionLogParts(repoId, sessionId, teamId)).parts.find(
+            (p) => sessionLogPartKey(p) === key,
+          ),
+      });
+      bodies.set(key, loaded.lines);
     }
   };
   await Promise.all(

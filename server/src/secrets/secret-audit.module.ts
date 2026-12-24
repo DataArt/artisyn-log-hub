@@ -36,5 +36,6 @@ import { SecretTeamService } from './secret-team.service';
     TeamAccessGuard,
     SecretPatternOwnerGuard,
   ],
+  exports: [SecretAuditService, SecretTeamService, SecretRepoPatternsService],
 })
 export class SecretAuditModule {}

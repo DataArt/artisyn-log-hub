@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { afterCommit } from '../database/ambient-transaction';
 import { maskEmail } from './mask-email';
 
 /** Every kind of security event written to the app log. */
@@ -40,12 +41,12 @@ const logger = new Logger('SecurityEvents');
 /**
  * Writes one masked warn line per security event (account disable/enable, email rename, Cognito
  * refusals, identity binding cleared) to the app log. Nothing is stored in the DB.
+ * Inside an ambient transaction the line is written after the commit, and not at all on a rollback.
  */
 export function logSecurityEvent(event: SecurityEventInput): void {
   const actor = event.actorUserId ?? null;
   const target = event.targetUserId ?? null;
   const ip = event.ip ?? null;
-  logger.warn(
-    `security event ${event.kind} actor=${actor ?? '-'} target=${target ?? '-'} ip=${ip ?? '-'} detail=${JSON.stringify(maskDetailForLog(event.detail))}`,
-  );
+  const line = `security event ${event.kind} actor=${actor ?? '-'} target=${target ?? '-'} ip=${ip ?? '-'} detail=${JSON.stringify(maskDetailForLog(event.detail))}`;
+  void afterCommit(() => logger.warn(line));
 }

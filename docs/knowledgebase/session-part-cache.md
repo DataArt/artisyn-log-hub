@@ -6,14 +6,14 @@ tags:
   - server
   - logs
   - cache
-generated: { by: "claude-code", at: "2026-11-24T22:55:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-23T20:01:56Z" }
 ---
 
 # Session Log Part Disk Cache
 
 The parts route (`GET …/sessions/:sessionId/logs/parts/:partSessionId/:logType`, see
-[session-log-view.md](session-log-view.md) "The parts API") serves `logs.body_gz` from Postgres.
-Reading a large TOASTed blob for every view is expensive, so the server keeps a copy of each part
+[session-log-view.md](session-log-view.md) "The parts API") joins the gzip of a part from the
+compressed blocks in Postgres (`log_blocks.gz`). Reading them for every view is expensive, so the server keeps a copy of each part
 it has served in a **disposable file cache**. The database stays the source of truth: the folder
 can be deleted at any time (server running or stopped), is never backed up, and refills on the
 next reads. Task: `2026-11-24-session-parts-disk-cache`; file-system semantics were checked in the
@@ -24,7 +24,7 @@ PoC [docs/pocs/2026-11-24-1530-part-cache-fs-semantics/](../pocs/2026-11-24-1530
 |---|---|
 | Config + constants | `server/src/logs/part-cache/part-cache.config.ts` (`readPartCacheConfig()`) |
 | Types | `server/src/logs/part-cache/part-cache.types.ts` (`PartCacheHit`, `PartCacheSweepState`, `PartCacheView`) |
-| Service | `server/src/logs/part-cache/part-cache.service.ts` (`PartCacheService`) |
+| Service | `server/src/logs/part-cache/part-cache.service.ts` (`PartCacheService`); a file being written: `part-cache-fill.ts` (`PartCacheFill`) |
 | Module | `server/src/logs/part-cache/part-cache.module.ts` (`@Global()`, imported in `app.module.ts`) |
 | Read path | `server/src/logs/session-log-parts.service.ts` (`streamPart`) |
 | Delete paths | `sessions.service.ts` (`purgeSessionChildData`), `admin.service.ts` (`removeRepo`), `teams.service.ts` (repo delete), `users/account-deletion.service.ts` |
@@ -48,7 +48,8 @@ state file `.sweep-state.json`, and the name regexes below.
 
 ## Layout (DD-2)
 
-- Part: `<dir>/<logId>/<bodyRev>.json.gz` — the exact bytes of `logs.body_gz` for that revision.
+- Part: `<dir>/<logId>/<bodyRev>.json.gz` — the gzip stream sent for that revision. Files
+  written by versions before the blocks have other compressed bytes and the same content; they stay valid.
 - Temp: `<dir>/<logId>/.tmp-<bodyRev>-<pid>-<8 hex>.json.gz`, renamed to the final name.
 - Sweep state: `<dir>/.sweep-state.json`, written through `.sweep-state.json.tmp-<pid>-<8 hex>`.
 
@@ -66,40 +67,44 @@ import and no `forwardRef` cycle appears. The service never touches the DB.
 | `enabled` | The config switch. |
 | `openForRead(logId, bodyRev)` | `fs.promises.open` + `stat` + `createReadStream`; `null` on a miss or any error (non-`ENOENT` errors logged as a warning). |
 | `touchOnHit(hit)` | Fire-and-forget `utimes` when the file's mtime is more than 1 h old; failures are logged at debug only. |
-| `store(logId, bodyRev, gz)` | Fire-and-forget fill (below); never throws. |
+| `startFill(logId, bodyRev, size)` | Opens the temp file of a fill (below); `null` when there is nothing to write. The caller ends the `PartCacheFill` with `commit()` or `abort()`. Never throws. |
 | `removeLogFolders(ids)` | Fire-and-forget removal (below); never throws. |
 | `sweep(trigger)` | One sweep pass; `null` when disabled or skipped. |
 | `getAdminView()` | The `partCache` admin field. |
 
 ## Read path (DD-5)
 
-In `streamPart`, only when `enabled`, the row has a numeric `bodyRev` and its gzip copy is valid:
+In `streamPart`, only when `enabled` and the row has a numeric `bodyRev`. An `artisyn` part that is
+sent stripped to a viewer who is not the owner never touches the cache; neither does a `?block=`
+request:
 
 1. `openForRead`. A miss goes straight to the DB path.
-2. **Hit**: `SELECT body_rev::text, (body_rev IS NOT NULL AND body_gz_rev = body_rev AND body_gz IS NOT NULL)`
-   — `IS NOT NULL` does not detoast `body_gz`. No row → close the file and answer 404. Revision
-   changed or copy invalid → close the file and fall through to the DB path.
+2. **Hit**: `SELECT body_rev::text`. No row → close the file and answer 404. Revision changed →
+   close the file and fall through to the DB path.
 3. Pull the first chunk **before any header is set**; a read error logs a warning and falls back
    to the DB path (fail open, FR-10). The first chunk is never dropped.
 4. Same headers as the DB path (`Vary`, `ETag: "<rev>"`, `Cache-Control`, `Content-Type`). Gzip
    accepted → `Content-Encoding: gzip` + `Content-Length: <file size>` and the raw file; otherwise
    the chunks are piped through `zlib.createGunzip()`. The stream is always destroyed in a
    `finally`; `touchOnHit` runs after `res.end()`.
-5. **Miss**: today's single query unchanged. After `res.end()`, when the row had a gzip copy and a
-   numeric revision, `store()` writes it — also when the client did not accept gzip. There is no
-   pre-warm: only parts someone actually read get cached.
+5. **Miss**: the part is read block by block. A gzip answer is written to the cache chunk by chunk
+   while it is sent, so the whole copy is never in memory; `commit()` runs after `res.end()`. An
+   answer that fails or whose client leaves calls `abort()`, which removes the temp file. A client
+   without gzip gets the text of the blocks and fills nothing. There is no pre-warm: only parts
+   someone actually read get cached.
 
 Hits still take a `LogStreamLimiter` permit, and errors after the first byte abort the socket as
 before. 304s never touch the cache.
 
 ## Fill (DD-6)
 
-Detached, every error caught and logged through one `RepeatedFailureLog`
+Runs along with the answer; a failed write only ends the fill. Every error is caught and logged through one `RepeatedFailureLog`
 (`Part cache write failed for log <id>: …`):
 
-1. Skip a body larger than the whole cap.
+1. Skip a part larger than the whole cap: at once when its size is known (all blocks compressed),
+   otherwise when the file reaches the cap.
 2. `mkdir <dir>/<logId>`; skip when the final file already exists.
-3. Write the temp file with flag `wx`, then `rename`. A rename failing with `EPERM` / `EEXIST` /
+3. Write the temp file (opened with `wx`); after the answer `rename` it. A rename failing with `EPERM` / `EEXIST` /
    `EBUSY` while the final file exists counts as success (Windows, concurrent writer), and the
    temp file is unlinked.
 4. Remove `<n>.json.gz` files of **strictly older** revisions of the same log, so a concurrent
@@ -156,7 +161,7 @@ type (`client/src/models/admin.ts`, `current` / `counters` optional for an older
   tab's 10 s poll costs at most one walk per worker per poll. `null` when disabled.
 - `counters` (`PartCacheCountersView`: `hits`, `misses`, `fills`, `workers`) — module singleton
   `partCacheCounters` (`part-cache-counters.ts`, outside DI): `streamPart` counts a hit when a
-  cacheable part (numeric revision, valid gzip copy, cache enabled) is served from its file and a
+  cacheable part (numeric revision, cache enabled) is served from its file and a
   miss when it falls through to Postgres; a fill is a new file written. Each worker pushes its
   counters with its RSS in the `artisyn:worker-stats` IPC message (optional `partCache` field,
   validated by `isPartCacheCounters` in the primary); `WorkerSlotRegistry` keeps them per slot

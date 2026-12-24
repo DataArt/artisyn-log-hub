@@ -3,7 +3,7 @@ type: reference
 title: Release Pipeline
 description: How a release is published - push to the release branch runs .github/workflows/release.yml, which computes the version from the root package.json line and the git tags, builds the multi-arch GHCR image, builds and scans the install kit, attests everything and publishes the GitHub Release, then publishes the VS Code extension to the Marketplace and Open VSX (secrets VSCE_PAT / OVSX_PAT, publisher setup); plus the install scripts, verification commands, the local test bundle and the owner rollout checklist
 tags: [ci, release, github-actions, docker, ghcr, install]
-generated: { by: "claude-code", at: "2026-12-22T12:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-23T18:00:00+04:00" }
 ---
 
 # Release Pipeline
@@ -101,7 +101,7 @@ table-tested in `algorithms/release-version.md`.
 | `checks` | Calls `checks.yml`: client/server/tests typechecks, client/server/hook algorithm tests, build-script tests, and `db-state` (`npm run db:state -- --check` on a Postgres service: `docs/knowledgebase/db_state.sql` matches the migrations). A release is never built from a commit that fails them. |
 | `build` | Full mode only. One native runner per arch (`ubuntu-24.04`, `ubuntu-24.04-arm`; pinned, not `ubuntu-latest`), `docker/build-push-action` with `VERSION=<version>`, `GIT_COMMIT=<sha>`, `GIT_BRANCH=<github.ref_name>`, `OFFICIAL_RELEASE=true` (the only build that marks an image as an official release), `provenance: mode=max`, `sbom: true`, pushed **by digest only** (no tag). |
 | `manifest` | Full mode only. Joins both digests into the staging index `IMAGE:sha-<commit>`. |
-| `kit` | Secret-free: `npm ci --prefix hook --ignore-scripts` (the hook's locked esbuild and parser packages, for the source-maps zip — the job is no longer built-ins only), then the VS Code extension: `npm ci`, `node scripts/build.mjs --production` and `@vscode/vsce package` in `vscode-extension/` into `$RUNNER_TEMP/vsix/extension.vsix`; then `node scripts/release-kit.js --version <version> --commit <sha> --out … --vsix <that file>`, which names it `artisyn-log-hub-vscode-<extension version>.vsix`; uploaded as artifact `release-kit` (the `.vsix` is in it). |
+| `kit` | Secret-free: `npm ci --prefix hook --ignore-scripts` (the hook's locked esbuild and parser packages, for the source-maps zip — the job is no longer built-ins only) and `npm ci --prefix m2m --ignore-scripts` (esbuild and `@noble/hashes`, for the M2M token generator), then the VS Code extension: `npm ci`, `node scripts/build.mjs --production` and `@vscode/vsce package` in `vscode-extension/` into `$RUNNER_TEMP/vsix/extension.vsix`; then `node scripts/release-kit.js --version <version> --commit <sha> --out … --vsix <that file>`, which names it `artisyn-log-hub-vscode-<extension version>.vsix`; uploaded as artifact `release-kit` (the `.vsix` is in it). |
 | `vt-scan` | VirusTotal on the zip, the `.vsix`, `install.sh`, `install.ps1` (scopes `release-zip`, `release-vsix`, `install-sh`, `install-ps1`). Report-only: no `VIRUS_TOTAL_KEY` → `skipped` rows; a failure or the 40 min timeout never blocks `publish`. |
 | `publish` | Runs when `plan`, `checks` and `kit` succeeded and either the mode is `resume` or `manifest` succeeded. Steps below. |
 | `vscode-extension` | Runs only when `publish` succeeded, never for a pre-release version. Publishes the kit's `.vsix` to the marketplaces — see [VS Code extension publishing](#vs-code-extension-publishing). |
@@ -220,7 +220,7 @@ Assets of each GitHub Release (built by `scripts/release-kit.js` from `release-t
 | `env.example` | `.env.example` unchanged — GitHub renames assets whose names start with `.`; the installers save it as `.env.example` |
 | `install.sh` | unchanged (POSIX `sh`, LF via `.gitattributes`) |
 | `install.ps1` | unchanged (Windows PowerShell 5.1 and pwsh 7) |
-| `artisyn-log-hub-<version>.zip` | the five files above under one folder `artisyn-log-hub/`, with `.env.example` named with the dot |
+| `artisyn-log-hub-<version>.zip` | the five files above under one folder `artisyn-log-hub/`, with `.env.example` named with the dot, plus `m2m/README.md` (integrator guide) and `m2m/generate-token.js` (one file, bundled by `m2m/scripts/build.js`). The `m2m/` files are in the zip only, not loose assets |
 | `log-hub-hook-<hook version>-sourcemaps.zip` | the hook's source maps (hook `5.2.0`+): a fresh hook build (`buildSourceMapsZip`, the same deterministic build the image ships), one `.js.map` per shipped `.js` (the 11 thin entries and `core.js`) at the zip root, so it unpacks next to the installed plugin's `scripts/`; `sources` rewritten to repo-relative paths (`hook/.claude/telemetry_tool/…`, `packages/…`, `hook/node_modules/…`). Name from `sourceMapsZipName()` in `scripts/hook-release-names.js`, shared with the README the plugin ships. Attested with the kit; excluded from VirusTotal (JSON maps only, no executable content) |
 | `SHA256SUMS` | `<sha256>  <name>` for both zips and every loose file, sorted by name |
 | `CHANGES.md` | "What's new": every `docs/changelog/` entry added since the previous release tag, newest first (all entries on the first release). Written by the `publish` job, attested, but not in `SHA256SUMS` |

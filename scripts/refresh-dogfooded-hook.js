@@ -9,9 +9,9 @@
  *   node scripts/refresh-dogfooded-hook.js [--tarball <hooks.tar.gz>]
  *
  * Writes every file of the archive's `log-hub-hooks` plugin tree (plugin.json, hooks.json,
- * scripts/** including the shared `core.js`, config-template/, and since hook 5.2.0 the filled
- * README.md with INSTALL_HOOK.md and HOW_HOOK_WORKS.md at the plugin root) and deletes the files under the plugin's `scripts/` that the archive
- * no longer has (the 4.x source modules), so no stale module stays next to a bundle. Nothing outside
+ * scripts/** including the shared `core.js`, skills/**, config-template/, and since hook 5.2.0 the filled
+ * README.md with INSTALL_HOOK.md and HOW_HOOK_WORKS.md at the plugin root) and deletes the files under the plugin's `scripts/` and `skills/`
+ * that the archive no longer has, so no stale module or skill stays. Nothing outside
  * the plugin folder is touched; the marketplace.json (per-repo name) is left alone. The copy is a
  * build output: never edit it by hand.
  */
@@ -51,8 +51,11 @@ function pluginFiles(entries, pluginRoot = PLUGIN_ROOT) {
     .filter(([rel]) => rel && !rel.split('/').includes('..'));
 }
 
-/** Plugin-relative paths of every file under `<pluginDir>/scripts/`. */
-function listScripts(pluginDir) {
+/** Folders of the plugin that hold only shipped files. */
+const SHIPPED_DIRS = ['scripts', 'skills'];
+
+/** Plugin-relative paths of every file under the plugin's `SHIPPED_DIRS`. */
+function listShippedFiles(pluginDir) {
   const out = [];
   const walk = (dir, rel) => {
     let items;
@@ -67,12 +70,12 @@ function listScripts(pluginDir) {
       else out.push(childRel);
     }
   };
-  walk(path.join(pluginDir, 'scripts'), 'scripts');
+  for (const dir of SHIPPED_DIRS) walk(path.join(pluginDir, dir), dir);
   return out;
 }
 
-/** Files under `scripts/` that are on disk but not in the archive. Pure. */
-function staleScripts(onDisk, archived) {
+/** Files that are on disk but not in the archive. Pure. */
+function staleFiles(onDisk, archived) {
   const keep = new Set(archived);
   return onDisk.filter((rel) => !keep.has(rel)).sort();
 }
@@ -111,7 +114,7 @@ function main() {
       written += 1;
     }
   }
-  const stale = staleScripts(listScripts(PLUGIN_DIR), files.map(([rel]) => rel));
+  const stale = staleFiles(listShippedFiles(PLUGIN_DIR), files.map(([rel]) => rel));
   for (const rel of stale) fs.rmSync(path.join(PLUGIN_DIR, ...rel.split('/')), { force: true });
   const version = JSON.parse(files.find(([rel]) => rel === '.claude-plugin/plugin.json')[1].toString('utf8')).version;
   console.log(`Dogfooded plugin ${path.relative(ROOT, PLUGIN_DIR)} → hook ${version}: ${written} file(s) written, ${stale.length} stale removed`);
@@ -126,4 +129,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { readTarGz, pluginFiles, staleScripts, listScripts, PLUGIN_DIR };
+module.exports = { readTarGz, pluginFiles, staleFiles, listShippedFiles, PLUGIN_DIR };

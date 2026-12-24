@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "NDJSON tolerance: how torn log lines are handled"
 description: "A session's `.jsonl` log is appended by several hook processes without a lock, so a killed or interleaved write can leave a broken line in it. One broken line must not lose the whole session."
 tags: [algorithm]
-generated: { by: "human:denistsyplakov", at: "2026-11-03T17:31:26+04:00" }
+generated: { by: "claude-code", at: "2026-12-24T00:10:00+04:00" }
 reviewed: 2026-10-15
 reviewer: ai
 ---
@@ -22,8 +22,9 @@ a body that is mostly garbage.
 
 - Implementation:
   - hook: `hook/.claude/telemetry_tool/ndjson-sanitize.js` (`sanitizeNdjson`);
-  - server: `server/src/logs/ndjson-parser.ts` (`parseNdjsonLinesTolerant`,
-    `MAX_DROPPED_LINE_RATIO = 0.1`).
+  - server: `server/src/logs/ndjson-parser.ts` (`NdjsonTolerance`, one line at a time;
+    `MAX_DROPPED_LINE_RATIO = 0.1`). The upload queue and the zip import apply it to the stream of lines from `readLines` (`spoolUpload` in
+    `server/src/logs/ingest-body.ts`), so the body is never in memory as a whole.
 - Callers behind "Where the result is visible" (not part of the rule): the hook's
   `send-logs-hook.js` and `prompt-upload-hook.js` (log the drops, skip an all-dropped upload)
   and the server's `upload-queue-scheduler.service.ts` (fails the queue row or logs the drops).
@@ -54,7 +55,7 @@ if its trimmed text parses as JSON (any JSON value, including a bare number or s
 4. If nothing was dropped the very same body is returned, unchanged. Blank lines always survive,
    so the body is empty only if every line was malformed (the caller decides what to do then).
 
-**Server (`parseNdjsonLinesTolerant`)**, when the upload queue ingests a body:
+**Server (`NdjsonTolerance`)**, when the upload queue ingests a body:
 
 5. Lines are numbered from 1 over `body.split('\n')`; `totalLines` is the number of pieces, so a
    trailing `\n` adds one (empty) piece.
@@ -73,9 +74,9 @@ if its trimmed text parses as JSON (any JSON value, including a bare number or s
    cleaning collapse into one, the later value winning. Known limitation, not pinned by a row: a
    key `__proto__` is lost (assigning it on the rebuilt object sets the prototype instead).
 10. The ratio is a parameter: the upload queue uses `MAX_DROPPED_LINE_RATIO = 0.1`;
-    `parseNdjsonLines` (the strict entry point, used by the export-import zip reader) uses `0`, so
-    one malformed line rejects the body. With ratio `0` the parser stops at the first malformed
-    line; the result is the same as reading on, because rule 7 already rejects.
+    the zip import uses `0`, so one malformed line rejects the body. With ratio `0` the lines after
+    the first malformed one are counted but not parsed; the result is the same, because rule 7
+    already rejects.
 
 Not pinned by the rows (reporting details that are only logged, plus the 300-character cut of
 rule 7, which no realistic parser message reaches): the hook reports
@@ -108,10 +109,10 @@ Every row has `side` (`hook` or `server`) and the raw `body` as a JSON string (`
 `\r` a carriage return, `\ufeff` a byte-order mark, `\u00a0` a no-break space). A hook row may give the body as
 `bodyBase64` (raw bytes, for bytes that are not valid UTF-8) and then expects `bodyBase64` too.
 A server row with
-`"strict": true` goes through `parseNdjsonLines` (rule 10) and, when accepted, expects only
+`"strict": true` uses the ratio `0` (rule 10) and, when accepted, expects only
 `kept`; a server row whose `expected` has `values` also compares the parsed lines, and one with
 `errorNot` checks that this text is not in the error (NT-36 relies on Node's parser adding its
-`(line N column M)` suffix, as current V8 does); other server rows use the tolerant parser with the default `0.1`.
+`(line N column M)` suffix, as current V8 does); other server rows use the default `0.1`. The body is read as a stream of small chunks.
 
 - Hook rows expect `body` (the sanitized body as text), `dropped` (dropped line numbers),
   `lines` and `unchanged` (the very same body object was returned).

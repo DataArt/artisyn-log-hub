@@ -1,0 +1,165 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="854" viewBox="0 0 1440 854" font-family="Segoe UI, system-ui, sans-serif">
+<title>Upload Queue Entry dialog for a quarantined large transcript</title>
+<rect x="0" y="0" width="1440" height="854" rx="0" fill="#fff" />
+<rect x="0" y="0" width="1440" height="48" rx="0" fill="#fafafa" />
+<line x1="0" y1="48.5" x2="1440" y2="48.5" stroke="#e4e4e7"/>
+<circle cx="24" cy="24" r="8" fill="#334dcc"/>
+<text x="44" y="29" font-size="14" fill="#09090b" font-weight="600">Artisyn Log Hub</text>
+<text x="261" y="29" font-size="14" fill="#09090b" font-weight="600">Home</text>
+<text x="1025" y="29" font-size="14" fill="#09090b" font-weight="600">All views</text>
+<circle cx="1123" cy="24" r="8" fill="#1d5cff"/>
+<text x="1123" y="28" font-size="11" fill="#fff" font-weight="600" text-anchor="middle">?</text>
+<text x="1326" y="29" font-size="14" fill="#71717a" text-anchor="end">admin@example.com</text>
+<text x="1349" y="29" font-size="14" fill="#09090b" font-weight="600">Logout</text>
+<rect x="320" y="49" width="5" height="771" rx="0" fill="#e0e0e3" />
+<rect x="0" y="90" width="320" height="28" rx="0" fill="#fafafa" />
+<text x="12" y="109" font-size="12" fill="#a1a1aa" font-weight="600">TEAMS</text>
+<text x="15" y="142" font-size="14" fill="#71717a">+</text>
+<text x="34" y="142" font-size="14" fill="#71717a">Add Team</text>
+<text x="34" y="174" font-size="14" fill="#71717a">Import repo sessions</text>
+<line x1="12" y1="189.5" x2="308" y2="189.5" stroke="#e4e4e7"/>
+<text x="34" y="215" font-size="14" fill="#71717a">My API Keys</text>
+<rect x="0" y="227" width="320" height="32" rx="0" fill="#ececee" />
+<text x="34" y="248" font-size="14" fill="#09090b" font-weight="600">Admin Panel</text>
+<line x1="325" y1="85.5" x2="1440" y2="85.5" stroke="#e4e4e7"/>
+<text x="353" y="72" font-size="14" fill="#71717a" font-weight="600">System Info</text>
+<text x="450" y="72" font-size="14" fill="#71717a" font-weight="600">Repos</text>
+<text x="510" y="72" font-size="14" fill="#71717a" font-weight="600">Teams</text>
+<text x="572" y="72" font-size="14" fill="#71717a" font-weight="600">Users</text>
+<text x="628" y="72" font-size="14" fill="#71717a" font-weight="600">Error Logs</text>
+<text x="715" y="72" font-size="14" fill="#09090b" font-weight="600">Upload Queue</text>
+<text x="829" y="72" font-size="14" fill="#71717a" font-weight="600">Data Retention</text>
+<text x="946" y="72" font-size="14" fill="#71717a" font-weight="600">Auth</text>
+<text x="999" y="72" font-size="14" fill="#71717a" font-weight="600">Model Pricing</text>
+<rect x="707" y="84" width="107" height="2" rx="0" fill="#09090b" />
+<rect x="341.5" y="110.5" width="1082" height="198" rx="6" fill="#fff" stroke="#e4e4e7" />
+<text x="354" y="133" font-size="9" fill="#71717a" font-weight="600">QUEUE</text>
+<rect x="354.5" y="143.5" width="91" height="60" rx="6" fill="#fafafa" stroke="#e4e4e7" /><text x="363" y="160" font-size="9" fill="#71717a" font-weight="600">PENDING</text><text x="363" y="179" font-size="14" fill="#09090b" font-weight="600">2</text><text x="363" y="194" font-size="10" fill="#71717a">321.4 MB</text>
+<rect x="454.5" y="143.5" width="91" height="60" rx="6" fill="#fafafa" stroke="#e4e4e7" /><text x="463" y="160" font-size="9" fill="#71717a" font-weight="600">PROCESSING</text><text x="463" y="179" font-size="14" fill="#09090b" font-weight="600">1</text><text x="463" y="194" font-size="10" fill="#71717a">350.0 MB</text>
+<rect x="554.5" y="143.5" width="91" height="60" rx="6" fill="#fafafa" stroke="#e4e4e7" /><text x="563" y="160" font-size="9" fill="#71717a" font-weight="600">PARTIAL</text><text x="563" y="179" font-size="14" fill="#09090b" font-weight="600">0</text><text x="563" y="194" font-size="10" fill="#71717a">0 B</text>
+<rect x="654.5" y="143.5" width="91" height="60" rx="6" fill="#fafafa" stroke="#e4e4e7" /><text x="663" y="160" font-size="9" fill="#71717a" font-weight="600">FAILED</text><text x="663" y="179" font-size="14" fill="#09090b" font-weight="600">2</text><text x="663" y="194" font-size="10" fill="#71717a">350.0 MB</text>
+<rect x="754.5" y="143.5" width="91" height="60" rx="6" fill="#fafafa" stroke="#e4e4e7" /><text x="763" y="160" font-size="9" fill="#71717a" font-weight="600">REJECTED</text><text x="763" y="179" font-size="14" fill="#09090b" font-weight="600">0</text><text x="763" y="194" font-size="10" fill="#71717a">0 B</text>
+<rect x="854.5" y="143.5" width="91" height="60" rx="6" fill="#fafafa" stroke="#e4e4e7" /><text x="863" y="160" font-size="9" fill="#71717a" font-weight="600">TOTAL</text><text x="863" y="179" font-size="14" fill="#09090b" font-weight="600">5</text><text x="863" y="194" font-size="10" fill="#71717a">1021.4 MB</text>
+<text x="962" y="133" font-size="9" fill="#71717a" font-weight="600">WORKER · LAST 15M 0S</text>
+<rect x="962.5" y="143.5" width="91" height="60" rx="6" fill="#fafafa" stroke="#e4e4e7" /><text x="971" y="160" font-size="9" fill="#71717a" font-weight="600">UTILISATION</text><text x="971" y="179" font-size="14" fill="#09090b" font-weight="600">34%</text><text x="971" y="194" font-size="10" fill="#71717a">3 instances</text>
+<rect x="1062.5" y="143.5" width="91" height="60" rx="6" fill="#fafafa" stroke="#e4e4e7" /><text x="1071" y="160" font-size="9" fill="#71717a" font-weight="600">FILES/SEC</text><text x="1071" y="179" font-size="14" fill="#09090b" font-weight="600">0.42/s</text><text x="1071" y="194" font-size="10" fill="#71717a">378 ok · 1 fail</text>
+<rect x="1162.5" y="143.5" width="91" height="60" rx="6" fill="#fafafa" stroke="#e4e4e7" /><text x="1171" y="160" font-size="9" fill="#71717a" font-weight="600">THROUGHPUT</text><text x="1171" y="179" font-size="14" fill="#09090b" font-weight="600">1.1 MB/s</text><text x="1171" y="194" font-size="10" fill="#71717a"></text>
+<rect x="1262.5" y="143.5" width="91" height="60" rx="6" fill="#fafafa" stroke="#e4e4e7" /><text x="1271" y="160" font-size="9" fill="#71717a" font-weight="600">DRAIN ETA</text><text x="1271" y="179" font-size="14" fill="#09090b" font-weight="600">5m 2s</text><text x="1271" y="194" font-size="10" fill="#71717a"></text>
+<text x="354" y="226" font-size="9" fill="#71717a" font-weight="600">QUEUE LATENCY · LAST 15M 0S</text>
+<rect x="354.5" y="236.5" width="91" height="60" rx="6" fill="#fafafa" stroke="#e4e4e7" /><text x="363" y="253" font-size="9" fill="#71717a" font-weight="600">AVG</text><text x="363" y="272" font-size="14" fill="#09090b" font-weight="600">1.2s</text><text x="363" y="287" font-size="10" fill="#71717a"></text>
+<rect x="454.5" y="236.5" width="91" height="60" rx="6" fill="#fafafa" stroke="#e4e4e7" /><text x="463" y="253" font-size="9" fill="#71717a" font-weight="600">P95</text><text x="463" y="272" font-size="14" fill="#09090b" font-weight="600">4.8s</text><text x="463" y="287" font-size="10" fill="#71717a"></text>
+<rect x="554.5" y="236.5" width="91" height="60" rx="6" fill="#fafafa" stroke="#e4e4e7" /><text x="563" y="253" font-size="9" fill="#71717a" font-weight="600">MIN</text><text x="563" y="272" font-size="14" fill="#09090b" font-weight="600">0.1s</text><text x="563" y="287" font-size="10" fill="#71717a"></text>
+<rect x="654.5" y="236.5" width="91" height="60" rx="6" fill="#fafafa" stroke="#e4e4e7" /><text x="663" y="253" font-size="9" fill="#71717a" font-weight="600">MAX</text><text x="663" y="272" font-size="14" fill="#09090b" font-weight="600">3m 40s</text><text x="663" y="287" font-size="10" fill="#71717a"></text>
+<text x="762" y="226" font-size="9" fill="#71717a" font-weight="600">AVG SPEED · LAST 7D</text>
+<rect x="762.5" y="236.5" width="91" height="60" rx="6" fill="#fafafa" stroke="#e4e4e7" /><text x="771" y="253" font-size="9" fill="#71717a" font-weight="600">FILES/SEC</text><text x="771" y="272" font-size="14" fill="#09090b" font-weight="600">0.38/s</text><text x="771" y="287" font-size="10" fill="#71717a">3826 files</text>
+<rect x="862.5" y="236.5" width="91" height="60" rx="6" fill="#fafafa" stroke="#e4e4e7" /><text x="871" y="253" font-size="9" fill="#71717a" font-weight="600">THROUGHPUT</text><text x="871" y="272" font-size="14" fill="#09090b" font-weight="600">1.0 MB/s</text><text x="871" y="287" font-size="10" fill="#71717a">3826 files</text>
+<circle cx="346" cy="337" r="5" fill="#059669"/>
+<text x="359" y="341" font-size="12" fill="#71717a">Auto-refreshing every 5s · 4 sessions · 5 entries · 2 pending · 1 processing · 2 failed</text>
+<text x="1016" y="341" font-size="11" fill="#a1a1aa" text-anchor="end">Updated 1s ago</text>
+<rect x="1028.5" y="321.5" width="147" height="31" rx="6" fill="#fff" stroke="#09090b" /><text x="1102" y="342" font-size="14" fill="#09090b" font-weight="600" text-anchor="middle">Reprocess failed (2)</text>
+<rect x="1188.5" y="321.5" width="152" height="31" rx="6" fill="#dc2626" stroke="#dc2626" /><text x="1264.5" y="342" font-size="14" fill="#fff" font-weight="600" text-anchor="middle">Clear broken files (2)</text>
+<text x="350" y="391" font-size="14" fill="#09090b" font-weight="600">File</text>
+<text x="848" y="391" font-size="14" fill="#09090b" font-weight="600">Type</text>
+<text x="910" y="391" font-size="14" fill="#09090b" font-weight="600">Received At</text>
+<text x="1062" y="391" font-size="14" fill="#09090b" font-weight="600">Size</text>
+<text x="1132" y="391" font-size="14" fill="#09090b" font-weight="600">Status</text>
+<line x1="341" y1="406.5" x2="1341" y2="406.5" stroke="#09090b"/>
+<rect x="341" y="407" width="1000" height="32" rx="0" fill="#eef2ff" />
+<text x="350" y="428" font-size="12" fill="#312e81"><tspan font-weight="600">Session 3f1c0a52…</tspan><tspan fill="#4338ca"> · https://git.example.test/demo/shop · 2 entries</tspan></text>
+<line x1="341" y1="439.5" x2="1341" y2="439.5" stroke="#e4e4e7"/>
+<rect x="341" y="440" width="1000" height="66" rx="0" fill="#fef2f2" />
+<rect x="341" y="440" width="2" height="66" rx="0" fill="#dc2626" />
+<text x="350" y="464" font-size="14" fill="#09090b">3f1c0a52-large.jsonl</text>
+<text x="350" y="481" font-size="11" fill="#dc2626">Transcript of 350 MB could not be processed: worker stopped 5 times.</text>
+<text x="350" y="497" font-size="11" fill="#dc2626">The file is kept. Retry it after an upgrade.</text>
+<text x="848" y="478" font-size="14" fill="#09090b">claude</text>
+<text x="910" y="478" font-size="13" fill="#09090b">2026-01-15 10:04:11</text>
+<text x="1062" y="478" font-size="13" fill="#09090b">350.0 MB</text>
+<circle cx="1136" cy="473" r="4" fill="#dc2626"/>
+<text x="1146" y="478" font-size="13" fill="#dc2626" font-weight="600">failed</text>
+<rect x="1271.5" y="459" width="61" height="28" rx="6" fill="#fff" stroke="#09090b" /><text x="1302" y="478" font-size="12" fill="#09090b" font-weight="600" text-anchor="middle">Details</text>
+<line x1="341" y1="505.5" x2="1341" y2="505.5" stroke="#e4e4e7"/>
+<text x="350" y="530" font-size="14" fill="#09090b">agent-07.jsonl</text>
+<text x="848" y="532" font-size="14" fill="#09090b">claude</text>
+<text x="910" y="532" font-size="13" fill="#09090b">2026-01-15 10:04:12</text>
+<text x="1062" y="532" font-size="13" fill="#09090b">1.4 MB</text>
+<circle cx="1136" cy="527" r="4" fill="#9ca3af"/>
+<text x="1146" y="532" font-size="13" fill="#09090b">pending</text>
+<rect x="1271.5" y="513" width="61" height="28" rx="6" fill="#fff" stroke="#09090b" /><text x="1302" y="532" font-size="12" fill="#09090b" font-weight="600" text-anchor="middle">Details</text>
+<line x1="341" y1="547.5" x2="1341" y2="547.5" stroke="#e4e4e7"/>
+<rect x="341" y="548" width="1000" height="32" rx="0" fill="#eef2ff" />
+<text x="350" y="569" font-size="12" fill="#312e81"><tspan font-weight="600">Session 8be27d10…</tspan><tspan fill="#4338ca"> · https://git.example.test/demo/api · 1 entry</tspan></text>
+<line x1="341" y1="580.5" x2="1341" y2="580.5" stroke="#e4e4e7"/>
+<text x="350" y="605" font-size="14" fill="#09090b">8be27d10.jsonl</text>
+<text x="848" y="607" font-size="14" fill="#09090b">claude</text>
+<text x="910" y="607" font-size="13" fill="#09090b">2026-01-15 10:06:40</text>
+<text x="1062" y="607" font-size="13" fill="#09090b">350.0 MB</text>
+<circle cx="1136" cy="602" r="4" fill="#2563eb"/>
+<text x="1146" y="607" font-size="13" fill="#1d4ed8">processing…</text>
+<rect x="1271.5" y="588" width="61" height="28" rx="6" fill="#fff" stroke="#09090b" /><text x="1302" y="607" font-size="12" fill="#09090b" font-weight="600" text-anchor="middle">Details</text>
+<line x1="341" y1="622.5" x2="1341" y2="622.5" stroke="#e4e4e7"/>
+<rect x="341" y="623" width="1000" height="32" rx="0" fill="#eef2ff" />
+<text x="350" y="644" font-size="12" fill="#312e81"><tspan font-weight="600">Session c4405e9b…</tspan><tspan fill="#4338ca"> · https://git.example.test/demo/api · 1 entry</tspan></text>
+<line x1="341" y1="655.5" x2="1341" y2="655.5" stroke="#e4e4e7"/>
+<text x="350" y="680" font-size="14" fill="#09090b">c4405e9b.jsonl</text>
+<text x="848" y="686" font-size="14" fill="#09090b">claude</text>
+<text x="910" y="686" font-size="13" fill="#09090b">2026-01-15 10:07:02</text>
+<text x="1062" y="686" font-size="13" fill="#09090b">320.0 MB</text>
+<circle cx="1136" cy="681" r="4" fill="#9ca3af"/>
+<text x="1146" y="686" font-size="13" fill="#09090b">pending</text>
+<rect x="1271.5" y="667" width="61" height="28" rx="6" fill="#fff" stroke="#09090b" /><text x="1302" y="686" font-size="12" fill="#09090b" font-weight="600" text-anchor="middle">Details</text>
+<line x1="341" y1="705.5" x2="1341" y2="705.5" stroke="#e4e4e7"/>
+<rect x="341" y="706" width="1000" height="32" rx="0" fill="#eef2ff" />
+<text x="350" y="727" font-size="12" fill="#312e81"><tspan font-weight="600">Session d90a11f7…</tspan><tspan fill="#4338ca"> · https://git.example.test/demo/docs · 1 entry</tspan></text>
+<line x1="341" y1="738.5" x2="1341" y2="738.5" stroke="#e4e4e7"/>
+<rect x="341" y="739" width="1000" height="50" rx="0" fill="#fef2f2" />
+<rect x="341" y="739" width="2" height="50" rx="0" fill="#dc2626" />
+<text x="350" y="763" font-size="14" fill="#09090b">d90a11f7.jsonl</text>
+<text x="350" y="780" font-size="11" fill="#dc2626">Malformed NDJSON: no valid JSON line in the file</text>
+<text x="848" y="769" font-size="14" fill="#09090b">claude</text>
+<text x="910" y="769" font-size="13" fill="#09090b">2026-01-15 10:09:30</text>
+<text x="1062" y="769" font-size="13" fill="#09090b">12.0 KB</text>
+<circle cx="1136" cy="764" r="4" fill="#dc2626"/>
+<text x="1146" y="769" font-size="13" fill="#dc2626" font-weight="600">failed</text>
+<rect x="1271.5" y="750" width="61" height="28" rx="6" fill="#fff" stroke="#09090b" /><text x="1302" y="769" font-size="12" fill="#09090b" font-weight="600" text-anchor="middle">Details</text>
+<line x1="341" y1="788.5" x2="1341" y2="788.5" stroke="#e4e4e7"/>
+<rect x="341.5" y="366.5" width="999" height="422" rx="6" fill="none" stroke="#e4e4e7" />
+<rect x="0" y="0" width="1440" height="820" rx="0" fill="#000" opacity="0.5"/>
+<rect x="384.5" y="150.5" width="671" height="500" rx="8" fill="#fff" stroke="#09090b" />
+<text x="409" y="189" font-size="18" fill="#09090b" font-weight="600">Upload Queue Entry</text>
+<text x="1031" y="181" font-size="22" fill="#71717a" text-anchor="middle">×</text>
+<text x="409" y="212" font-size="14" fill="#71717a">Download the staged file to inspect the payload that failed to process.</text>
+<text x="409" y="246" font-size="12" fill="#71717a">File</text>
+<text x="496" y="246" font-size="12" fill="#09090b" font-family="Consolas, monospace">3f1c0a52-large.jsonl</text>
+<text x="409" y="266" font-size="12" fill="#71717a">Status</text>
+<text x="496" y="266" font-size="12" fill="#09090b" font-family="Consolas, monospace">failed</text>
+<text x="409" y="286" font-size="12" fill="#71717a">Type</text>
+<text x="496" y="286" font-size="12" fill="#09090b" font-family="Consolas, monospace">claude</text>
+<text x="409" y="306" font-size="12" fill="#71717a">Received at</text>
+<text x="496" y="306" font-size="12" fill="#09090b" font-family="Consolas, monospace">2026-01-15 10:04:11.120</text>
+<text x="409" y="326" font-size="12" fill="#71717a">Size</text>
+<text x="496" y="326" font-size="12" fill="#09090b" font-family="Consolas, monospace">350.0 MB (367001600 bytes)</text>
+<text x="409" y="346" font-size="12" fill="#71717a">Session</text>
+<text x="496" y="346" font-size="12" fill="#09090b" font-family="Consolas, monospace">3f1c0a52-0000-4000-8000-000000000001</text>
+<text x="409" y="366" font-size="12" fill="#71717a">Repository</text>
+<text x="496" y="366" font-size="12" fill="#09090b" font-family="Consolas, monospace">https://git.example.test/demo/shop</text>
+<text x="409" y="386" font-size="12" fill="#71717a">Uploaded by</text>
+<text x="496" y="386" font-size="12" fill="#09090b" font-family="Consolas, monospace">user@example.com</text>
+<text x="409" y="406" font-size="12" fill="#71717a">Chunks</text>
+<text x="496" y="406" font-size="12" fill="#09090b" font-family="Consolas, monospace">200 of 200 received</text>
+<text x="409" y="426" font-size="12" fill="#71717a">Attempts</text>
+<text x="496" y="426" font-size="12" fill="#09090b" font-family="Consolas, monospace">5 of 5</text>
+<text x="409" y="446" font-size="12" fill="#71717a">Staged file</text>
+<text x="496" y="446" font-size="12" fill="#09090b" font-family="Consolas, monospace">kept until a retry succeeds or an admin clears it</text>
+<text x="409" y="482" font-size="12" fill="#09090b" font-weight="600">Error</text>
+<rect x="409.5" y="491.5" width="621" height="74" rx="4" fill="#fafafa" stroke="#e4e4e7" />
+<text x="422" y="512" font-size="12" fill="#09090b" font-family="Consolas, monospace">Session 3f1c0a52: transcript of 350 MB could not be processed</text>
+<text x="422" y="530" font-size="12" fill="#09090b" font-family="Consolas, monospace">(worker stopped 5 times). The file is kept, an admin can</text>
+<text x="422" y="548" font-size="12" fill="#09090b" font-family="Consolas, monospace">retry it.</text>
+<rect x="409.5" y="590.5" width="121" height="35" rx="6" fill="#fff" stroke="#09090b" /><text x="470" y="613" font-size="14" fill="#09090b" font-weight="600" text-anchor="middle">Download file</text>
+<rect x="539.5" y="590.5" width="101" height="35" rx="6" fill="#fff" stroke="#09090b" /><text x="590" y="613" font-size="14" fill="#09090b" font-weight="600" text-anchor="middle">Copy error</text>
+<rect x="965.5" y="590.5" width="65" height="35" rx="6" fill="#334dcc" stroke="#334dcc" /><text x="998" y="613" font-size="14" fill="#fff" font-weight="600" text-anchor="middle">Close</text>
+<rect x="0" y="820" width="1440" height="34" rx="0" fill="#f4f4f5" />
+<line x1="0" y1="820.5" x2="1440" y2="820.5" stroke="#a1a1aa"/>
+<text x="16" y="842" font-size="12" fill="#52525b">Wireframe note: new = Uploaded by, Attempts, Staged file and the readable error text.</text>
+</svg>

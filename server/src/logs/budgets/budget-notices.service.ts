@@ -56,8 +56,11 @@ export interface NoticeRecipient {
 }
 
 export interface BudgetNoticesPage {
+  /** The notices of this page, newest first. */
   items: BudgetNoticeDto[];
+  /** All your unread notices, not only those of this page. */
   unreadCount: number;
+  /** Pass it as `before` to get the next, older page. Null when there are no older notices. */
   nextBefore: number | null;
 }
 

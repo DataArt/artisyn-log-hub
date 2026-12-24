@@ -501,6 +501,9 @@ card/tile layout is in the component itself.
 - Storage row (always rendered): DB Space, Part cache and the **Secret scan** card
   (`SecretScanCard.tsx`, its own query of `GET /api/v1/admin/secret-scan`, see
   [secret-audit.md](secret-audit.md) § Admin status; "Not available" on an older server).
+- **Log storage migration** card (`LogBlocksMigrationCard.tsx`), next to Part cache: moved, remaining and
+  failed bodies and the last error from `logBlocksMigration` (job: [upload-queue.md](upload-queue.md)).
+  Rendered only while bodies remain or the progress cannot be read; hidden on an older server.
 - DB Space card: rendered only when `dbSpace.available` is true **and** `logsTableRowEstimate`,
   `logsTableBytes`, and `databaseTotalBytes` are all non-null.
 - Per-worker breakdown table, 5 columns: PID, Memory, Restarts, Last Restart, Status (with a colored

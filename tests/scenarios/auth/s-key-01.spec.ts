@@ -17,10 +17,16 @@
 //   - tests/e2e/api-keys.spec.ts (4 of 10: the Keys tab and the @core key creation)
 import { request as pwRequest } from '@playwright/test';
 import { randomBytes } from 'crypto';
+import * as fs from 'fs';
+import * as pathLib from 'path';
 import { test, expect } from '../fixtures';
 import { createApiKey } from '../helpers/api-key';
+import { exportRepo } from '../helpers/export-import';
+import { allowPats, bearer, createPat, daysAhead, expectRefused, OWN_PATS, ownPats, PAT_RE, readWith } from '../helpers/pat';
 import { ownRepoId, postSessionLog, uploadPromptSession, type PromptSession } from '../helpers/prompt-session';
 import { waitForQueueIdle } from '../helpers/queue';
+import { secretReport, waitForSessionSecrets } from '../helpers/secrets';
+import { skipNewUserNudge } from '../helpers/teams';
 
 interface PublicKey {
   id: number;
@@ -244,5 +250,196 @@ test('@S-KEY-01 API key life: create, see once, upload, revoke, expire @mode-a',
     } finally {
       await v6.dispose();
     }
+  });
+});
+
+// --- 2026-12-22 pat-api-access-skill ---
+// A user's personal access token: create, read with it, what it may not do, expire, revoke. The
+// server switch and the limits are in S-ADM-01, the per-user switch in S-ADM-02, every status and
+// refusal of single routes in the contract family F29.
+test('@S-KEY-01 personal access token life: create, see once, read, refusals, throttle, expire, revoke @mode-a', async ({
+  stand,
+  api,
+  db,
+  users,
+  page,
+}) => {
+  test.setTimeout(240_000);
+  const runId = randomBytes(4).toString('hex');
+  const repoUrl = `https://git.arrakis.test/scn/${runId}/pats`;
+  const u = await users.user('user', { label: 'pats' });
+  const v = await users.user('user', { label: 'pats-other' });
+  const admin = await users.user('admin', { label: 'pats-admin' });
+  await allowPats(admin, u);
+  const session: PromptSession = { sessionId: `pat-${runId}`, prompt: `pat prompt ${runId}`, repoUrl };
+  const foreignUrl = `https://git.arrakis.test/scn/${runId}/pats-foreign`;
+  const hookKey = (await createApiKey(u.api)).key;
+  await uploadPromptSession(api, hookKey, session, { db, userId: u.id });
+  await uploadPromptSession(api, (await createApiKey(v.api)).key, { sessionId: `pat-${runId}-foreign`, prompt: 'foreign', repoUrl: foreignUrl }, { db, userId: v.id });
+  const repoId = await ownRepoId(u.api, repoUrl);
+  const foreignId = await ownRepoId(v.api, foreignUrl);
+  const repo = `/api/v1/repositories/${repoId}`;
+
+  await skipNewUserNudge(page);
+  await u.signIn(page);
+  const openTab = async () => {
+    await page.goto('/#/api-keys?tab=access-tokens');
+    await page.reload();
+    await expect(page.getByTestId('access-tokens-tab')).toBeVisible({ timeout: 15_000 });
+  };
+  const uiRow = (name: string) => page.getByTestId('pat-table').getByRole('row').filter({ hasText: name });
+
+  const token = await test.step('16. AC-1 UI: API Keys → Access tokens: a name and an expiry day → the value is shown once; after a reload only the row is left', async () => {
+    await openTab();
+    const form = page.getByTestId('pat-create-form');
+    await expect(form).toContainText('Maximum lifetime: 365 days');
+    await form.getByLabel('Token name').fill('weekly report');
+    await expect(form.getByRole('button', { name: 'Create' })).toBeDisabled();
+    await form.getByLabel('Expires').fill(daysAhead(30).slice(0, 10));
+    await form.getByRole('button', { name: 'Create' }).click();
+    const value = (await page.getByTestId('pat-revealed-token').textContent())?.trim() ?? '';
+    expect(value).toMatch(PAT_RE);
+    await expect(uiRow('weekly report')).toContainText('active');
+
+    await openTab();
+    await expect(uiRow('weekly report')).toBeVisible();
+    await expect(uiRow('weekly report').getByRole('cell').nth(2), 'expires').not.toHaveText('Never');
+    await expect(page.getByTestId('pat-revealed')).toHaveCount(0);
+    await expect(page.getByText(value)).toHaveCount(0);
+    return value;
+  });
+  const [tokenInfo] = (await ownPats(u)).tokens;
+  const headers = bearer(token);
+
+  await test.step('17. AC-3: the token reads the session list and the session as its owner sees them; another user’s repository is 404, as for the cookie', async () => {
+    for (const path of ['/api/v1/repositories', repo, `${repo}/sessions`, `${repo}/sessions/${session.sessionId}/logs/parts`]) {
+      const withToken = await api.get(path, { headers });
+      expect(withToken.status(), path).toBe(200);
+      expect(withToken.headers()['set-cookie'], 'a token opens no session').toBeUndefined();
+      // `serverTime` of the log list is the moment of each request.
+      const asOwner = await (await u.api.get(path)).json();
+      expect(await withToken.json(), path).toEqual('serverTime' in asOwner ? { ...asOwner, serverTime: expect.any(String) } : asOwner);
+    }
+    const sessions: Array<{ sessionId: string }> = await (await api.get(`${repo}/sessions`, { headers })).json();
+    expect(sessions.map((s) => s.sessionId)).toEqual([session.sessionId]);
+    const foreign = `/api/v1/repositories/${foreignId}/sessions`;
+    expect((await u.api.get(foreign)).status()).toBe(404);
+    expect((await api.get(foreign, { headers })).status()).toBe(404);
+  });
+
+  await test.step('18. AC-17: the token reads the raw session log, downloads an export of its owner and reads the secret report', async () => {
+    const log = await api.get(`${repo}/sessions/${session.sessionId}/logs/parts/${session.sessionId}/claude`, { headers });
+    expect(log.status()).toBe(200);
+    expect(await log.text()).toContain(session.prompt);
+
+    const { jobId } = await exportRepo(u.api, repoId);
+    const status = await api.get(`${repo}/export/${jobId}/status`, { headers });
+    expect(status.status()).toBe(200);
+    expect(await status.json()).toMatchObject({ status: 'done' });
+    const zip = await api.get(`${repo}/export/${jobId}/download`, { headers });
+    expect(zip.status()).toBe(200);
+    expect((await zip.body()).subarray(0, 2).toString('latin1'), 'a zip archive').toBe('PK');
+
+    await waitForSessionSecrets(u.api, session.sessionId);
+    const report = await api.get(`${repo}/secrets/report`, { headers });
+    expect(report.status()).toBe(200);
+    expect(await report.json()).toEqual(await secretReport(u.api, repoId));
+  });
+
+  await test.step('19. AC-4, AC-15: writes, account routes, an unmarked route and hook routes are refused, and nothing changes', async () => {
+    const readOnly: Array<[string, ReturnType<typeof api.get>]> = [
+      ['delete a session', api.delete(`/api/v1/sessions/${session.sessionId}`, { headers })],
+      ['change the settings', api.put(`${repo}/settings/user`, { headers, data: { config: { fileCategories: [] } } })],
+      ['create a token', api.post(OWN_PATS, { headers, data: { name: 'by token', expiresAt: daysAhead(1) } })],
+      ['revoke a token', api.delete(`${OWN_PATS}/${tokenInfo.id}`, { headers })],
+      ['create an API key', api.post('/api/v1/api-keys', { headers, data: { name: 'by token' } })],
+      ['change the password', api.post('/api/v1/auth/change-password', { headers, data: { currentPassword: 'x', newPassword: 'y' } })],
+    ];
+    for (const [what, pending] of readOnly) await expectRefused(pending, 403, 'pat_read_only', what);
+    for (const path of ['/api/v1/api-keys', OWN_PATS, '/api/v1/ping', '/api/v1/admin/users']) {
+      await expectRefused(api.get(path, { headers }), 403, 'pat_route_not_allowed', path);
+    }
+    // Every hook route. Those that take a body ask for a hook key before anything else.
+    const asHookKey = { 'X-API-Key': token };
+    for (const path of ['/api/v2/okf-usage/facts', '/api/v2/post-turn-analysis/config', '/api/v2/tool-monitoring/config']) {
+      await expectRefused(api.get(path, { headers }), 403, 'pat_route_not_allowed', path);
+      expect((await api.get(path, { headers: asHookKey })).status(), path).toBe(401);
+    }
+    const hookPosts = ['/api/v2/logs', '/api/v2/logs/append', '/api/v2/otel-realtime', '/api/v2/session-attribution', '/api/v2/turn-end-cost-advisor', '/api/v1/log-echo'];
+    for (const path of hookPosts) {
+      for (const auth of [headers, asHookKey]) expect((await api.post(path, { headers: auth, data: {} })).status(), path).toBe(401);
+    }
+    for (const auth of [headers, asHookKey]) {
+      const upload = await postSessionLog(api, { ...session, sessionId: `pat-${runId}-hook` }, 'artisyn', auth);
+      expect(upload.status()).toBe(401);
+    }
+
+    expect((await ownPats(u)).tokens).toHaveLength(1);
+    expect(await (await u.api.get('/api/v1/api-keys')).json()).toHaveLength(1);
+    const { rows } = await db.query<{ session_id: string; deleted: boolean }>('SELECT session_id, deleted FROM sessions WHERE session_id LIKE $1', [`pat-${runId}%`]);
+    expect(rows.find((r) => r.session_id === session.sessionId)?.deleted).toBe(false);
+    expect(rows.map((r) => r.session_id)).not.toContain(`pat-${runId}-hook`);
+  });
+
+  await test.step('20. AC-18: a request leaves one line in the server log with the token id, without its query and without the value', async () => {
+    const path = `${repo}/summary`;
+    expect((await api.get(path, { headers, params: { probe: `q${runId}` } })).status()).toBe(200);
+    const readLog = () => fs.readFileSync(pathLib.join(stand.runDir, 'stand.log'), 'utf8');
+    const linesOf = () => readLog().split('\n').filter((l) => l.includes(`token ${tokenInfo.id}, user ${u.id}: GET ${path} → 200`));
+    await expect.poll(() => linesOf().length, { timeout: 10_000 }).toBe(1);
+    expect(linesOf()[0]).not.toContain(`q${runId}`);
+    for (const secret of token.split('-').slice(1)) expect(readLog().includes(secret), 'a part of the value in the log').toBe(false);
+  });
+
+  await test.step('21. AC-13: a burst of invalid tokens from one source ends in 429 with Retry-After; a valid token and a hook key from there keep working', async () => {
+    // As step 15: from the IPv6 loopback, with a cap for a burst that straddles a window boundary.
+    const v6 = await pwRequest.newContext({ baseURL: `http://[::1]:${new URL(stand.url).port}` });
+    try {
+      const bad = () => readWith(v6, `lhp_zzzzzz-${'a'.repeat(26)}-${'b'.repeat(26)}`);
+      await expectRefused(bad(), 401, 'pat_invalid');
+      let last = await bad();
+      for (let i = 0; i < 2100 && last.status() === 401; i += 1) last = await bad();
+      const refused = await expectRefused(Promise.resolve(last), 429, 'pat_throttled');
+      expect(Number(refused.headers()['retry-after'])).toBeGreaterThan(0);
+      expect((await readWith(v6, token)).status(), 'a valid token').toBe(200);
+      const hook = await v6.post('/api/v1/log-echo', { headers: { 'X-API-Key': hookKey }, data: { probe: 1 } });
+      expect(hook.status(), 'a hook key').toBe(200);
+    } finally {
+      await v6.dispose();
+    }
+  });
+
+  await test.step('22. AC-12: an expired token → 401 and «expired» in the user’s and the admin’s list; without an expiry it cannot be created while the server has a maximum', async () => {
+    const short = await createPat(u, 'short-lived', daysAhead(1));
+    expect((await readWith(api, short.token)).status()).toBe(200);
+    await db.query(`UPDATE personal_access_tokens SET expires_at = now() - interval '1 minute' WHERE id = $1`, [short.id]);
+    await expectRefused(readWith(api, short.token), 401, 'pat_expired');
+    await openTab();
+    await expect(uiRow('short-lived')).toContainText('expired');
+
+    const own = await u.api.get(OWN_PATS);
+    const all = await admin.api.get('/api/v1/admin/pat/tokens', { params: { userId: u.id } });
+    for (const res of [own, all]) {
+      const text = await res.text();
+      const list: { tokens: Array<{ id: number; status: string }> } = JSON.parse(text);
+      expect(list.tokens.find((t) => t.id === short.id)?.status).toBe('expired');
+      expect(text, 'no hash in a list').not.toMatch(/hash|salt/i);
+      for (const secret of [token, short.token].flatMap((t) => t.split('-').slice(1))) expect(text).not.toContain(secret);
+    }
+    await expectRefused(u.api.post(OWN_PATS, { data: { name: 'forever', expiresAt: null } }), 400, 'pat_lifetime_exceeded');
+  });
+
+  await test.step('23. AC-1 UI: «Last used» is filled within a minute; Revoke, confirmed → «revoked», and the next request → 401', async () => {
+    await expect
+      .poll(async () => (await ownPats(u)).tokens.find((t) => t.id === tokenInfo.id)?.lastUsedAt ?? null, { timeout: 60_000, intervals: [1000] })
+      .not.toBeNull();
+    await openTab();
+    await expect(uiRow('weekly report').getByRole('cell').nth(3), 'last used').not.toHaveText('Never');
+    await page.getByRole('button', { name: 'Revoke weekly report' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('"weekly report" stops working at once and cannot be restored.');
+    await dialog.getByRole('button', { name: 'Revoke' }).click();
+    await expect(uiRow('weekly report')).toContainText('revoked');
+    await expectRefused(readWith(api, token), 401, 'pat_revoked');
   });
 });

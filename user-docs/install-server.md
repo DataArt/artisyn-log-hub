@@ -29,6 +29,9 @@ and starts it with `docker compose up -d`.
 
 - Run the same command again to upgrade. An existing `.env` is never changed, and installing a
   version lower than the installed one is refused.
+- Back up the data folder before an upgrade: the only way back is the older version plus a backup made
+  on it. An upgrade from 1.7 or older also needs free disk space: see
+  [Upgrade to block storage](server-configuration.md#upgrade-to-block-storage).
 - Set `VERSION=X.Y.Z` to pin a release and `INSTALL_DIR` to install elsewhere.
 - The install guide (the `README.md` of the release) lists every option, the manual install and
   how to verify the downloads with `SHA256SUMS`.
@@ -60,6 +63,8 @@ See [Authentication modes](authentication-modes.md#strict-managed-admin-provisio
 - Install the hook into a project: [Install the hook](../hook/INSTALL_HOOK.md).
 - Record and open your first session: [Your first session](getting-started.md).
 - Change the settings of the server: [Server settings](server-configuration.md).
+- Let a platform of your own create the users and teams:
+  [Connect a larger platform](m2m-api.md).
 - Before you open the server to anyone else, read
   [Security Hardening & Configuration](security-hardening.md).
 

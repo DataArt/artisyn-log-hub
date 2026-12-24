@@ -4,6 +4,7 @@ import {
   bigserial,
   boolean,
   char,
+  check,
   customType,
   date,
   doublePrecision,
@@ -13,6 +14,7 @@ import {
   numeric,
   pgEnum,
   pgTable,
+  pgView,
   primaryKey,
   serial,
   smallint,
@@ -85,6 +87,8 @@ export const users = pgTable(
     disabledBy: integer('disabled_by').references((): AnyPgColumn => users.id, {
       onDelete: 'set null',
     }),
+    /** An admin allowed this user to create and use personal access tokens. */
+    patAllowed: boolean('pat_allowed').notNull().default(false),
   },
   (table) => [
     uniqueIndex('uq_users_idp_subject')
@@ -124,11 +128,71 @@ export const passwordResetTokens = pgTable(
       .$type<PasswordLinkPurpose>()
       .notNull()
       .default('reset'),
+    /** true = sent to the user's mailbox, so using the link confirms the email. */
+    emailed: boolean('emailed').notNull().default(false),
   },
   (table) => [index('idx_password_reset_tokens_user_id').on(table.userId)],
 );
 
 export type PasswordLinkPurpose = 'set' | 'reset';
+
+/** Installation-wide settings by key; read and written only by `ServerSettingsService`. */
+export const serverSettings = pgTable('server_settings', {
+  key: text('key').primaryKey(),
+  value: jsonb('value').$type<unknown>().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedByUserId: integer('updated_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+});
+
+export type M2mLogKind = 'call' | 'refused' | 'switch';
+
+export type M2mRefusedReason =
+  | 'wrong_token'
+  | 'missing_token'
+  | 'throttled'
+  | 'm2m_disabled';
+
+/** History of the M2M API: calls, counted refused calls and changes of the admin switch. */
+export const m2mLog = pgTable(
+  'm2m_log',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    kind: text('kind').$type<M2mLogKind>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    /** Time of the latest call counted in the row. */
+    lastAt: timestamp('last_at', { withTimezone: true }).notNull().defaultNow(),
+    ip: text('ip').notNull(),
+    tokenId: text('token_id'),
+    action: text('action'),
+    target: text('target'),
+    status: integer('status'),
+    errorCode: text('error_code'),
+    actorUserId: integer('actor_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    actorEmail: text('actor_email'),
+    /** `reason` and `windowStart` are set only for kind 'refused'. */
+    reason: text('reason').$type<M2mRefusedReason>(),
+    windowStart: timestamp('window_start', { withTimezone: true }),
+    count: integer('count').notNull().default(1),
+  },
+  (table) => [
+    check(
+      'm2m_log_kind_check',
+      sql`${table.kind} IN ('call', 'refused', 'switch')`,
+    ),
+    uniqueIndex('m2m_log_refused_unique')
+      .on(table.ip, table.reason, table.windowStart)
+      .where(sql`${table.kind} = 'refused'`),
+    index('idx_m2m_log_created_at').on(table.createdAt),
+  ],
+);
 
 /** strict-managed email limit: one fixed one-hour window per key, shared by all workers. */
 export const emailSendCounters = pgTable('email_send_counters', {
@@ -189,6 +253,57 @@ export const apiKeys = pgTable(
   (table) => [
     unique().on(table.userId, table.name),
     index('idx_api_keys_user_id').on(table.userId),
+  ],
+);
+
+/** Read-only personal access tokens (PATs), stored as hashes. */
+export const personalAccessTokens = pgTable(
+  'personal_access_tokens',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: varchar('name', { length: 255 }).notNull(),
+    slug: varchar('slug', { length: 6 }).notNull().unique(),
+    partAHash: text('part_a_hash').notNull(),
+    partBHash: text('part_b_hash').notNull(),
+    partBSalt: text('part_b_salt').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    /** The user's choice; the current maximum lifetime can end the token earlier. */
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    /** When the retention job first saw the token expired; its deletion counts from here. */
+    expiredSeenAt: timestamp('expired_seen_at', { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex('uq_personal_access_tokens_user_name')
+      .on(table.userId, table.name)
+      .where(sql`${table.revokedAt} IS NULL`),
+  ],
+);
+
+/** Requests per personal access token and hour; `requestCount` includes the refused ones. */
+export const patUsageHourly = pgTable(
+  'pat_usage_hourly',
+  {
+    hour: timestamp('hour', { withTimezone: true }).notNull(),
+    tokenId: integer('token_id')
+      .notNull()
+      .references(() => personalAccessTokens.id, { onDelete: 'cascade' }),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    requestCount: integer('request_count').notNull().default(0),
+    refusedCount: integer('refused_count').notNull().default(0),
+  },
+  (table) => [
+    primaryKey({ columns: [table.hour, table.tokenId] }),
+    index('idx_pat_usage_hourly_token_hour').on(table.tokenId, table.hour),
+    index('idx_pat_usage_hourly_user_hour').on(table.userId, table.hour),
   ],
 );
 
@@ -366,14 +481,21 @@ export const sessionOkfExternalBundles = pgTable(
   ],
 );
 
+/** A session log that the hook could not upload. */
 export interface HookNonUploadableLog {
+  /** Path of the log file on the computer of the user. */
   file: string;
+  /** Why it could not be uploaded. */
   reason: string;
 }
 
+/** One piece of advice of the hook about the setup of a repository. */
 export interface HookRecommendation {
+  /** Identifier of the check that gave the advice. It stays the same between versions. */
   rule: string;
+  /** The advice, as text for the user. */
   message: string;
+  /** When the hook found it, ISO 8601. */
   detectedAt: string;
 }
 
@@ -431,7 +553,12 @@ export const logs = pgTable(
       .notNull()
       .references(() => sessions.id),
     logType: varchar('log_type', { length: 50 }).notNull(),
-    body: jsonb('body').notNull(),
+    // NULL = the body is stored in `log_blocks` (migration 0118); read it through the view
+    // `log_body_blocks`, which covers both places.
+    legacyBody: jsonb('body'),
+    // Number of `log_blocks` rows; NULL = the body has not moved to blocks yet. 0 with a
+    // non-NULL `body` = an old body that is not a JSON array and stays in `body`.
+    bodyBlockCount: integer('body_block_count'),
     userId: integer('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -452,6 +579,8 @@ export const logs = pgTable(
     // equality or order); NULL on legacy rows until the gzip builder assigns one. The same
     // trigger clears `bodySha256` on a body UPDATE that changes neither `bodySha256` nor
     // `bodyReceivedAt`, so a writer that does not know the hash never leaves a stale one.
+    // An UPDATE that sets `body` to NULL changes neither (migration 0118): the writer of the
+    // blocks takes a new `bodyRev` from the sequence itself.
     bodyRev: bigint('body_rev', { mode: 'bigint' }),
     // sha256 hex of the raw uploaded body (UTF-8) + the INGEST_VERSION that processed it:
     // together they let an identical re-upload be skipped. NULL = unknown.
@@ -460,7 +589,8 @@ export const logs = pgTable(
     // upload_queue.received_at of the upload that wrote the body (now() for zip import); an
     // older upload never overwrites a newer one. NULL = legacy, always overwritable.
     bodyReceivedAt: timestamp('body_received_at', { withTimezone: true }),
-    // gzip (level 6) of body::text; valid only when bodyGzRev = bodyRev. Storage EXTERNAL.
+    // Legacy gzip (level 6) of body::text; valid only when bodyGzRev = bodyRev. Storage
+    // EXTERNAL. Blocks keep their own compressed parts (`log_blocks.gz`).
     bodyGz: bytea('body_gz'),
     bodyGzRev: bigint('body_gz_rev', { mode: 'bigint' }),
     // artisyn rows: sha256 of the extracted edit-result records. claude / claude-subagent
@@ -471,14 +601,55 @@ export const logs = pgTable(
   (table) => [
     unique().on(table.sessionId, table.logType),
     index('idx_logs_log_type').on(table.logType),
-    // Migration 0096: rows whose gzip copy is missing or stale (the gzip builder's queue).
-    index('idx_logs_body_gz_pending')
-      .on(table.id)
-      .where(
-        sql`${table.logType} IN ('artisyn', 'claude', 'claude-subagent') AND ${table.body} IS NOT NULL AND (${table.bodyRev} IS NULL OR ${table.bodyGzRev} IS DISTINCT FROM ${table.bodyRev})`,
-      ),
+    // Migration 0118: bodies not yet moved to `log_blocks`, newest first (the move job's queue).
+    index('idx_logs_body_blocks_pending')
+      .on(table.bodyRev.desc().nullsLast(), table.id)
+      .where(sql`${table.bodyBlockCount} IS NULL`),
   ],
 );
+
+// Migration 0118: one block (about 4 MB of whole lines) of a log body. Only the body-blocks
+// module reads or writes these rows; everything else reads the view `logBodyBlocks`.
+export const logBlocks = pgTable(
+  'log_blocks',
+  {
+    logId: integer('log_id')
+      .notNull()
+      .references(() => logs.id, { onDelete: 'cascade' }),
+    // From 0 without gaps.
+    blockNo: integer('block_no').notNull(),
+    // 0-based index in the whole body of the block's first line.
+    firstLine: integer('first_line').notNull(),
+    lineCount: integer('line_count').notNull(),
+    // UTF-8 size of the block's canonical JSON array.
+    bytes: integer('bytes').notNull(),
+    // sha256 hex of the block's canonical JSON array.
+    checksum: varchar('checksum', { length: 64 }).notNull(),
+    body: jsonb('body').notNull(),
+    // Raw deflate part of the block, its CRC-32 and the UTF-8 size of its text: all three are
+    // set together, NULL = not compressed yet. Storage EXTERNAL.
+    gz: bytea('gz'),
+    gzCrc32: bigint('gz_crc32', { mode: 'number' }),
+    gzTextBytes: integer('gz_text_bytes'),
+  },
+  (table) => [
+    primaryKey({ columns: [table.logId, table.blockNo] }),
+    // Blocks without their compressed part (the gzip builder's queue).
+    index('idx_log_blocks_gz_pending')
+      .on(table.logId, table.blockNo)
+      .where(sql`${table.gz} IS NULL`),
+  ],
+);
+
+// Migration 0118: every body as blocks, whether it moved to `log_blocks` or is still a JSON
+// array in `logs.body` (then a single block 0).
+export const logBodyBlocks = pgView('log_body_blocks', {
+  logId: integer('log_id').notNull(),
+  blockNo: integer('block_no').notNull(),
+  firstLine: integer('first_line').notNull(),
+  lineCount: integer('line_count').notNull(),
+  body: jsonb('body').notNull(),
+}).existing();
 
 // Raw OTEL chunks: one inbound OTLP HTTP request = one receiver file = one row here. The
 // normalized per-session result derived from these lives in `logs` with logType 'claude-otel'.
@@ -1096,14 +1267,22 @@ export const sessionTags = pgTable(
 export const teams = pgTable(
   'teams',
   {
+    /** Id of the team, for `teamId` of the other routes. */
     id: serial('id').primaryKey(),
+    /** Name of the team. No two teams have the same. */
     name: varchar('name').notNull().unique(),
+    /** Id of the user who owns the team. */
     ownerId: integer('owner_id')
       .notNull()
       .references(() => users.id, { onDelete: 'restrict' }),
+    /** When the team was created, ISO 8601. */
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
+    /**
+     * What members see of each other: `transparent` (everybody sees all sessions) or `restricted`
+     * (only the owner, the managers and the trainers see the sessions of others).
+     */
     accessMode: teamAccessModeEnum('access_mode')
       .notNull()
       .default('restricted'),
@@ -1781,100 +1960,148 @@ export const repoCodeInventory = pgTable(
   ],
 );
 
-// patterns are JavaScript regexp strings matched against repo-root-relative paths (forward slashes)
+/** A named group of files. */
 export interface FileCategory {
+  /** Unique in the list, at most 64 characters. */
   name: string;
+  /**
+   * JavaScript regular expressions matched against the path from the repository root, with forward
+   * slashes. A file belongs to the category when any of them matches.
+   */
   patterns: string[];
 }
 
+/** Settings of a repository. */
 export interface RepoConfigJson {
-  fileCategories: FileCategory[];
   /**
-   * Per-turn cache-creation token count at or above which a turn counts as
-   * "high cache creation" and is attributed to a cause (compaction / file re-read).
-   *
-   * Optional and scoped exactly like `fileCategories`: a team-wide value and a personal
-   * override can be in force for the same repository at once, resolved
-   * user row -> team row -> `DEFAULT_HIGH_CACHE_CREATION_THRESHOLD`
-   * (`server/src/logs/cache-ratio.sql.ts`). There is deliberately no DB default — absent
-   * means "use the constant", so the product value can change without a migration.
+   * How files are grouped in the statistics, at most 20 categories. The first one that matches a
+   * file wins; a file without a match counts as `code`.
+   */
+  fileCategories: FileCategory[];
+  // Per-turn cache-creation token count at or above which a turn counts as
+  // "high cache creation" and is attributed to a cause (compaction / file re-read).
+  //
+  // Optional and scoped exactly like `fileCategories`: a team-wide value and a personal
+  // override can be in force for the same repository at once, resolved
+  // user row -> team row -> `DEFAULT_HIGH_CACHE_CREATION_THRESHOLD`
+  // (`server/src/logs/cache-ratio.sql.ts`). There is deliberately no DB default — absent
+  // means "use the constant", so the product value can change without a migration.
+  /**
+   * From how many tokens written to the prompt cache in one turn Log Hub reports the turn as an
+   * expensive cache write. 1,000 to 10,000,000. Absent means 25,000.
    */
   highCacheCreationThreshold?: number;
 
+  // Turn-End Cost Advisor feature switch. Dual-scope exactly like
+  // `fileCategories`: a team-wide value (`team_repo_config`) and a personal override
+  // (`repo_config`) can be in force for the same repository at once, resolved by
+  // `resolveEffectiveConfig()` (personal view: user -> team -> default; team view:
+  // team -> default). Absent means the feature is off;
+  // there is no built-in default `minSessionCostUsd` — absent there means "gate never
+  // met" (see `turn-end-cost-advisor.service.ts`).
   /**
-   * Turn-End Cost Advisor feature switch. Dual-scope exactly like
-   * `fileCategories`: a team-wide value (`team_repo_config`) and a personal override
-   * (`repo_config`) can be in force for the same repository at once, resolved by
-   * `resolveEffectiveConfig()` (personal view: user -> team -> default; team view:
-   * team -> default). Absent means the feature is off;
-   * there is no built-in default `minSessionCostUsd` — absent there means "gate never
-   * met" (see `turn-end-cost-advisor.service.ts`).
+   * Settings of the cost review that Log Hub can run at the end of a turn. Absent means it is off.
    */
-  turnEndCostAdvisor?: { enabled: boolean; minSessionCostUsd?: number };
+  turnEndCostAdvisor?: {
+    /** Whether the review runs. */
+    enabled: boolean;
+    /** Lowest cost of a session, in US dollars, for which the review runs. Absent means 0.1. */
+    minSessionCostUsd?: number;
+  };
 
+  // AI Session Attribution definitions. Team-only scope (`team_repo_config`)
+  // resolved by `resolveTeamOnlyConfig()` — deliberately NOT merged with
+  // `fileCategories`'/`turnEndCostAdvisor`'s user-then-team resolution, and never present
+  // on a personal `repoConfig` row. Absent means "not configured" — off, no
+  // attributes — for a repo that belongs to a team; a repo resolving to `teamId: null`
+  // short-circuits to `{ enabled: false, attributes: [] }` before this field is even
+  // consulted.
   /**
-   * AI Session Attribution definitions. Team-only scope (`team_repo_config`)
-   * resolved by `resolveTeamOnlyConfig()` — deliberately NOT merged with
-   * `fileCategories`'/`turnEndCostAdvisor`'s user-then-team resolution, and never present
-   * on a personal `repoConfig` row. Absent means "not configured" — off, no
-   * attributes — for a repo that belongs to a team; a repo resolving to `teamId: null`
-   * short-circuits to `{ enabled: false, attributes: [] }` before this field is even
-   * consulted.
+   * Attributes that Log Hub assigns to the sessions of a team, by asking a model. Only the settings
+   * of a team have them. Absent means they are not set up.
    */
   sessionAttribution?: {
+    /** Whether new sessions are evaluated. */
     enabled: boolean;
+    /** The attributes, at most 12. */
     attributes: SessionAttributionAttributeDef[];
   };
 
+  // Former OKF View thresholds. No longer used since 2026-11-21 (task
+  // 2026-11-21-okf-tab-minimal): the section is not read, not validated and not returned as
+  // defaults. A stored value stays in the row as it is — the settings save paths copy it over
+  // whatever a client sends — until a follow-up task removes it.
   /**
-   * Former OKF View thresholds. No longer used since 2026-11-21 (task
-   * 2026-11-21-okf-tab-minimal): the section is not read, not validated and not returned as
-   * defaults. A stored value stays in the row as it is — the settings save paths copy it over
-   * whatever a client sends — until a follow-up task removes it.
+   * Former settings of the knowledge base view. They have no effect any more; an old stored value
+   * is returned as it is.
    */
   okf?: OkfThresholds;
 }
 
-/**
- * Shape of the stored, now unused `RepoConfigJson.okf` section (the former OKF View thresholds;
- * the per-field notes below describe what the fields meant). Nothing reads it any more.
- */
+// Shape of the stored, now unused `RepoConfigJson.okf` section (the former OKF View thresholds;
+// the per-field notes below describe what the fields meant). Nothing reads it any more.
+/** Former settings of the knowledge base view. None of them has an effect any more. */
 export interface OkfThresholds {
-  /** Bundles with fewer files are skipped by the share rules and the histogram (default 10). */
+  /** No longer used. Smallest number of files a knowledge base needed for the share checks. */
   shareMinBundleFiles?: number;
-  /** Session verdict "fix" share level (default 0.25). */
+  /**
+   * No longer used. Share of a knowledge base read in one session from which it was marked for
+   * improvement, 0 to 1.
+   */
   sessionShareFix?: number;
-  /** Session verdict "mess" share level (default 0.5). */
+  /**
+   * No longer used. Share of a knowledge base read in one session from which it was marked as bad,
+   * 0 to 1.
+   */
   sessionShareMess?: number;
-  /** Minimum KB sessions before repo rules apply (default 5). */
+  /**
+   * No longer used. Number of sessions with knowledge base reads needed for the checks of a
+   * repository.
+   */
   repoMinKbSessions?: number;
-  /** always_read share (default 0.8). */
+  /** No longer used. Share of sessions, 0 to 1, from which a file counted as always read. */
   alwaysReadShare?: number;
-  /** kb_flood bundle share (default 0.25). */
+  /**
+   * No longer used. Share of a knowledge base, 0 to 1, from which a session counted as reading too
+   * much of it.
+   */
   floodShare?: number;
-  /** kb_flood session share for the "mess" level (default 0.2). */
+  /**
+   * No longer used. Share of sessions reading too much, 0 to 1, from which the knowledge base was
+   * marked as bad.
+   */
   floodMessSessionShare?: number;
-  /** Flooded sessions needed before kb_flood changes the verdict (default 3). */
+  /** No longer used. Number of sessions reading too much that was needed to change the verdict. */
   floodMinSessions?: number;
-  /** coarse_article minimum article size in bytes (default 51200). */
+  /** No longer used. Size in bytes from which an article could count as too large. */
   coarseMinSizeBytes?: number;
-  /** coarse_article minimum sessions (default 5). */
+  /**
+   * No longer used. Number of sessions that had to read an article before it could count as too
+   * large.
+   */
   coarseMinSessions?: number;
-  /** coarse_article maximum read ratio (default 0.1). */
+  /** No longer used. Largest part of an article read, 0 to 1, at which it counted as too large. */
   coarseMaxReadRatio?: number;
-  /** "Searched after reading" minimum in-area searches (default 2). */
+  /**
+   * No longer used. Number of searches in the area of an article, after reading it, that counted as
+   * exploring anyway.
+   */
   exploredMinSearches?: number;
-  /** Routing miss: minimum in-area searches per agent (default 3). */
+  /**
+   * No longer used. Number of searches by one agent that counted as not finding the right article.
+   */
   routingMinSearches?: number;
-  /** Routing miss: minimum agents (default 3). */
+  /** No longer used. Number of agents that had to miss the right article. */
   routingMinAgents?: number;
-  /** Article area: pointers shared by more articles than this are dropped (default 3). */
+  /** No longer used. A code path mentioned by more articles than this was ignored. */
   pointerMaxArticles?: number;
-  /** catalog: an article area with more files than this (default 30). */
+  /** No longer used. Number of files above which the area of an article counted as a catalog. */
   areaMaxFiles?: number;
-  /** Dead pointers: minimum distinct nodes the pointer was shown to (default 4). */
+  /**
+   * No longer used. How often a mention had to be shown before it could count as never followed.
+   */
   deadPointerMinShown?: number;
-  /** Article area code folders, repo-relative, ending in `/`. */
+  /** No longer used. Code folders of the repository, relative to its root, each ending in `/`. */
   codeRoots?: string[];
 }
 
@@ -1891,10 +2118,24 @@ export type SessionAttributionAttributeType =
   | 'boolean'
   | 'number';
 
+/** One attribute that Log Hub assigns to sessions. */
 export interface SessionAttributionAttributeDef {
+  /**
+   * Key of the attribute, used in filters: lower-case letters, digits and underscores, starting
+   * with a letter, at most 32 characters.
+   */
   key: string;
+  /** Name shown to people, at most 60 characters. */
   label: string;
+  /**
+   * Type of the values: a text, a list of texts, true or false, or a number. It cannot be changed
+   * later.
+   */
   type: SessionAttributionAttributeType;
+  /**
+   * The instruction by which a model determines the value from the session, at most 1,000
+   * characters.
+   */
   prompt: string;
 }
 
@@ -1950,43 +2191,142 @@ export type ToolCallAgentKind = 'root' | 'subagent' | 'workflow';
 export type ToolCallSignal = 'empty' | 'retried' | 'opened_file';
 export type ToolCallShell = 'bash' | 'powershell';
 
-/**
- * One call's metadata in `session_tool_usage.calls` (DD-10) — no output text, at most an
- * `INPUT_PREVIEW_CHARS` preview. `toolUseId` is null only for an `indirect` CLI call.
- */
+// One call's metadata in `session_tool_usage.calls` (DD-10) — no output text, at most an
+// `INPUT_PREVIEW_CHARS` preview. `toolUseId` is null only for an `indirect` CLI call.
+/** One call of a monitored tool. */
 export interface ToolCallRecord {
+  /** Identifies the call together with `usageId`. */
   callId: string;
+  /** `mcp`: a tool of an MCP server. `cli`: a monitored command-line tool. */
   channel: ToolUsageChannel;
+  /** Name of the MCP server or of the command-line tool. */
   tool: string;
+  /**
+   * For an MCP server the name of its tool. For a command-line tool its first argument that is not
+   * an option, `(none)` when there is none.
+   */
   operation: string;
-  /** ISO timestamp of the call start. */
+  /**
+   * Start of the call, ISO 8601: the time the recorder saw, else that of the message in which
+   * Claude asked for the call. When that message has no time, an MCP call takes that of the tool
+   * use before it; the year 1970 when there is none.
+   */
   ts: string;
+  /** Duration in milliseconds, null when unknown. */
   durationMs: number | null;
+  /**
+   * `ok`; `error`: the tool reported an error, ended with an exit code other than 0, or the user
+   * rejected the call; `killed`: a command-line tool was started and its end was never recorded;
+   * `no_result`: the transcript holds no result of the call, or a task in the background never
+   * reported back. A tool that was stopped because nothing read its output any more, as with
+   * `| head`, is `ok`. For a call known only from the transcript it is the result of the whole
+   * command.
+   */
   status: ToolCallStatus;
+  /**
+   * Remarks about the call and its data:
+   *
+   * - `cut`: Claude saw less than the tool printed, for example because of `| head`
+   * - `empty`: the result is empty; for a call the recorder saw, the tool's own output, if its text
+   *   was kept
+   * - `truncated`: a captured text is not complete, because it was cut at 100 KiB or the tool was
+   *   stopped when nothing read its output any more
+   * - `persisted`: only for an MCP call; Claude Code saved the result to a file because of its size
+   * - `no_wrapper`: known only from the transcript, so there is no exit code and no own output of
+   *   the tool
+   * - `indirect`: the tool was started by another program, not by the command that Claude ran
+   */
   hints: ToolCallHint[];
+  /**
+   * Where the data comes from: `transcript` of the session, `wrapper` (Log Hub's recorder around
+   * the command-line tool) or `both`.
+   */
   source: ToolCallSource;
+  /** Shell of the command. Null for an MCP call and when unknown. */
   shell: ToolCallShell | null;
+  /**
+   * Exit code of the command-line tool. Null for an MCP call, and when the recorder did not see
+   * one.
+   */
   exitCode: number | null;
+  /**
+   * Bytes that went in: the input as JSON for an MCP call; the arguments, and the standard input if
+   * recorded, for a command-line tool.
+   */
   inBytes: number;
+  /**
+   * Bytes that came out: the result of an MCP call; standard and error output of a command-line
+   * tool, or, when the call is known only from the transcript, the result of the whole command.
+   */
   outBytes: number;
+  /**
+   * Bytes of the result that Claude got. For a command-line tool it is the result of the whole
+   * command, which can hold the output of other tools too. Null when there is no result, and for an
+   * `indirect` call.
+   */
   agentSawBytes: number | null;
+  /**
+   * Id of the tool use in the transcript that made the call; several calls of one command share it.
+   * Null when there is none, which only happens for an `indirect` or MCP call.
+   */
   toolUseId: string | null;
+  /**
+   * Id of the session of the sub-agent or workflow agent that made the call, null for the main
+   * thread. An `indirect` call always counts for the main thread, whoever started it.
+   */
   agentId: string | null;
+  /**
+   * `root`: the main thread. `subagent`: a sub-agent. `workflow`: an agent of a workflow. An
+   * `indirect` call always counts for the main thread, whoever started it.
+   */
   agentKind: ToolCallAgentKind;
+  /**
+   * The first 300 characters of the input: JSON for an MCP call, the command that Claude ran for a
+   * command-line tool. For an `indirect` call the tool's own name and arguments.
+   */
   inputPreview: string;
+  /**
+   * Path of the program that was run on the user's machine. Null when the recorder did not see the
+   * call.
+   */
   real: string | null;
+  /** Working directory of the call on the user's machine. Null for an MCP call and when unknown. */
   cwd: string | null;
+  /** Arguments of the command-line tool, without its name. Null for an MCP call. */
   args: string[] | null;
+  /**
+   * Guesses how useful the call was, from what the agent did next:
+   *
+   * - `empty`: the output is empty, or a line of it starts with words such as `no results` or
+   *   `not found`
+   * - `retried`: one of the next 3 tool uses called the same operation again
+   * - `opened_file`: one of the next 3 tool uses read or edited a file whose name is in the output
+   */
   signals: ToolCallSignal[];
 }
 
-/** One call's captured text in `session_tool_usage.outputs` (DD-9). */
+// One call's captured text in `session_tool_usage.outputs` (DD-9).
+/**
+ * The text captured for a call. Each text is cut at 100 KiB; one that was not captured is missing.
+ */
 export interface ToolCallOutput {
+  /** The input as JSON for an MCP call, the whole command for a command-line tool. */
   input?: string;
+  /** Standard input of the command-line tool, in the given `encoding`. */
   stdin?: string;
+  /** Standard output of the command-line tool, in the given `encoding`. */
   stdout?: string;
+  /** Error output of the command-line tool, in the given `encoding`. */
   stderr?: string;
+  /**
+   * The result as Claude got it: of the MCP call, or of the whole command that ran the tool. Always
+   * plain text.
+   */
   agentSaw?: string;
+  /**
+   * How `stdin`, `stdout` and `stderr` are written: `utf8` is plain text, `base64` is used when one
+   * of them is not valid text.
+   */
   encoding: 'utf8' | 'base64';
 }
 
@@ -2338,8 +2678,8 @@ export const uploadQueue = pgTable(
     // Migration 0083: processing attempts so far. A transient database error (deadlock,
     // serialization failure, …) sends the row back to `pending` until UPLOAD_QUEUE_MAX_ATTEMPTS.
     attempts: integer('attempts').notNull().default(0),
-    // Migration 0083: `server` (Log Hub could not process a good file) or `file` (the body is
-    // broken), set with `failed`; NULL on rows written before it (see upload-error.ts).
+    // Migration 0083: `server` (Log Hub could not process a good file), `refused` (a good file this
+    // server cannot process now; kept for a retry by an admin) or `file` (the body is broken), set with `failed`; NULL on rows written before it (see upload-error.ts).
     errorKind: varchar('error_kind', { length: 16 }),
     // Migration 0096: sha256 hex the hook declared for the whole body (`contentSha256` query
     // param, single upload or chunk 0); a mismatch fails the row with content-hash-mismatch.

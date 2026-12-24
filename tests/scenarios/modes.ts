@@ -77,6 +77,15 @@ export const SUITE_LIMITS_ENV: Readonly<Record<string, string>> = {
   API_KEY_FAIL_LIMIT: '1000',
 };
 
+/**
+ * The M2M token every stand accepts (M2M_TOKEN_HASHES): a test value used nowhere else. The pair was
+ * made by one run of the generator in m2m/, so neither half can be changed alone. Scenarios on a
+ * shared stand may call the M2M API with it but must not use its on/off switch.
+ */
+export const STAND_M2M_TOKEN = 'lhm_ffd68c47-8csm36q459b8hb9updshshcll4-7e781r25uk9aarofwngtzwnrz7';
+export const STAND_M2M_TOKEN_HASH =
+  'v1.ffd68c47.371d69cbb4817a3f565b401d0b112f27.cc49617d35b85788d278cf256e100629725a7036463cb49d106af7f1acf27c62.JGFyZ29uMmlkJHY9MTkkbT0xOSx0PTIscD0xJHBESHovR1BSZm1veEhzaTFQMUxzVFEkNTM5aXdndThrTGhmQXZsckRsbXN3YmVlUXJmdEVMTzgzR2lERzlLYjRRQQ';
+
 /** Neutral identity domain for every scenario user and address (DD 2). */
 export const SCENARIO_EMAIL_DOMAIN = 'arrakis.test';
 export const DEFAULT_ADMIN_CONTACT_EMAIL = `admin@${SCENARIO_EMAIL_DOMAIN}`;
@@ -180,6 +189,8 @@ export function standEnv(input: StandEnvInput): Record<string, string> {
     DATABASE_URL: input.databaseUrl,
     E2E_DB_SCHEMA: input.schema,
     PUBLIC_BASE_URL: input.publicBaseUrl || url,
+    // The admin panel has its M2M tab in every mode, and scenarios can create users ahead of time.
+    M2M_TOKEN_HASHES: STAND_M2M_TOKEN_HASH,
     LOGS_MAX_BODY_MB: '2',
     // libuv's pool (fs, gzip, crypto) defaults to 4 threads; parallel test workers make the stand
     // gzip, hash and stage many uploads at once, so it gets 8 (the stand's CPU budget).
@@ -190,10 +201,14 @@ export function standEnv(input: StandEnvInput): Record<string, string> {
     // The OTEL projection drain (DD-16) ticks every 500 ms (production default 5 s), so a scenario
     // sees the projected otel_* rows within a step; the tick is guarded against overlap (inFlight).
     OTEL_PROJECTION_INTERVAL_MS: '500',
+    // Counts of personal-access-token requests reach the DB every 500 ms (production default 30 s).
+    PAT_USAGE_FLUSH_INTERVAL_MS: '500',
     // 2026-11-23 session-logs-streaming: the gzip-copy builder, the workflows backfill and the
     // transcript re-extract drain tick every second (default 15 s), so S-INGEST-02 / S-SESS-03
     // see them converge within a step.
     LOG_BODY_GZ_INTERVAL_MS: '1000',
+    // The move of old log bodies to blocks looks for work every second (default 5 min).
+    LOG_BLOCKS_MIGRATION_INTERVAL_MS: '1000',
     WORKFLOWS_BACKFILL_INTERVAL_MS: '1000',
     SESSION_REEXTRACT_INTERVAL_MS: '1000',
     // The deleted-session cleanup drain (DD-28) runs every second (default 60 s), so S-SLIFE-07

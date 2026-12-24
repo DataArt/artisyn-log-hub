@@ -99,6 +99,22 @@ What it showed:
   artisyn log on every prompt, so it costs as much as several ordinary sessions. Size for your
   heaviest users, not the average.
 
+## Very large transcripts
+
+A session transcript of several hundred megabytes does not need a bigger server, only more time. We
+measured it with Log Hub in a container limited to 448 MB (one worker process) and PostgreSQL in one
+limited to 512 MB, on a fast desktop machine. A slower CPU or disk takes longer.
+
+| Transcript | Processing after the upload | Log Hub, peak memory | PostgreSQL, peak memory | Logs tab fully loaded |
+|---|---|---|---|---|
+| 50 MB | 3 s | 331 MB | 153 MB | 2 s |
+| 350 MB | 20 s | 331 MB | 232 MB | 14–26 s |
+| 600 MB | 36 s | 363 MB | 230 MB | 72–76 s |
+
+The peaks cover upload, processing, the background jobs, reading, export and import. The Logs tab
+shows prompts while the rest of the log still loads. Its loading time grows faster than the size
+of the log.
+
 ## Worker processes
 
 The server runs as several worker processes. The default count is one per two CPU cores, at

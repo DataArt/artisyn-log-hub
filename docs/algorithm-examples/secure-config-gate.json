@@ -219,5 +219,35 @@
     "input": {"check": "limit", "name": "LOGS_MAX_GZIP_RATIO", "env": {"LOGS_MAX_GZIP_RATIO": "-5"}},
     "expected": {"value": 100},
     "note": "Rule 7: '-5' is not plain digits, ignored; default 100."
+  },
+  {
+    "id": "SL-14",
+    "input": {"check": "limit", "name": "PAT_MAX_CONCURRENT_REQUESTS", "env": {}},
+    "expected": {"value": 1000},
+    "note": "Rule 8: not set, flag off, so the default."
+  },
+  {
+    "id": "SL-15",
+    "input": {"check": "limit", "name": "PAT_MAX_CONCURRENT_REQUESTS", "env": {"PAT_MAX_CONCURRENT_REQUESTS": "1"}},
+    "expected": {"value": 1},
+    "note": "Rule 9: 1 is the lowest allowed value and stays."
+  },
+  {
+    "id": "SL-16",
+    "input": {"check": "limit", "name": "PAT_MAX_CONCURRENT_REQUESTS", "env": {"REQUIRE_SECURE_CONFIG": "true", "PAT_MAX_CONCURRENT_REQUESTS": "200000"}},
+    "expected": {"value": 100000},
+    "note": "Rule 9: 200000 > max 100000, clamped to 100000."
+  },
+  {
+    "id": "SL-17",
+    "input": {"check": "limit", "name": "LOGS_MAX_LINE_MB", "env": {"REQUIRE_SECURE_CONFIG": "true"}},
+    "expected": {"value": 16},
+    "note": "Rule 8: not set, flag on, so the public value, which equals the default."
+  },
+  {
+    "id": "SL-18",
+    "input": {"check": "limit", "name": "LOGS_MAX_LINE_MB", "env": {"LOGS_MAX_LINE_MB": "500"}},
+    "expected": {"value": 200},
+    "note": "Rule 9: 500 > max 200, clamped to 200."
   }
 ]

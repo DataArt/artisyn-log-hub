@@ -12,23 +12,57 @@ import { logRepositories, logs, repositories } from '../database/schema/index';
 import { compareSemver } from '../common/semver';
 import { isBundledRuntime, resolveStaticDir } from '../common/static-dir';
 
+/** State of the Log Hub hook in one repository. */
 export interface HookRepositorySummary {
+  /**
+   * Id of the repository. When another user owns it and it only holds sessions of yours, the other
+   * routes answer 404 for this id without `teamId`.
+   */
   id: number;
+  /**
+   * Git remote URL in a normalized form, or the local identity of a repository without a remote.
+   */
   repoUrl: string;
+  /** Version of the hook installed in the repository. */
   hookVersion: string;
+  /**
+   * Whether this server offers a newer version of the hook. False when the server does not know
+   * which version it offers.
+   */
   outdated: boolean;
+  /**
+   * Number of things that need attention: 1 when the hook is outdated, 1 when the end of its log
+   * has an error or a warning, and 1 for each recommendation.
+   */
   issueCount: number;
 }
 
+/** What the hook of one repository last reported about itself. */
 export interface HookStateDetail {
+  /**
+   * Git remote URL in a normalized form, or the local identity of a repository without a remote.
+   */
   repoUrl: string;
+  /** Version of the hook installed in the repository. */
   hookVersion: string;
+  /** Version of the hook that this server offers. Null when the server does not know it. */
   latestVersion: string | null;
+  /** Whether `latestVersion` is newer than `hookVersion`. False when `latestVersion` is null. */
   outdated: boolean;
+  /** When the hook last reported its state, ISO 8601. Null when that is unknown. */
   lastActivity: string | null;
+  /**
+   * The last lines of the log that the hook keeps on the computer of the user, at most 50, the
+   * oldest first.
+   */
   logTail: string[];
+  /** Session logs that the hook could not upload. Empty when there are none. */
   nonUploadableLogs: HookNonUploadableLog[];
+  /**
+   * What the hook advises to change in the setup of the repository. Empty when there is nothing.
+   */
   recommendations: HookRecommendation[];
+  /** The lines of `logTail` that are marked as an error, a failure or a warning. */
   errors: string[];
 }
 

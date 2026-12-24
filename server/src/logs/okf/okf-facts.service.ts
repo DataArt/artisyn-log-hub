@@ -4,9 +4,9 @@
  * The local KB-completeness skill asks for the facts of one of the caller's own sessions: the
  * user's prompts, per agent the KB articles it read (in first-access order), its other top reads
  * and its changes, plus the tree-wide union of changes, reads and run labels. Everything is
- * rebuilt by reparsing the stored `claude` / `claude-subagent` bodies of the tree — never from
- * `session_okf_access` — and no tool result text ever leaves the server, only paths, byte counts
- * and labels.
+ * rebuilt from the stored `claude` / `claude-subagent` bodies of the tree, one at a time in the
+ * extraction thread (`extractOkfNodeFacts`) — never from `session_okf_access` — and no tool result
+ * text ever leaves the server, only paths, byte counts and labels.
  *
  * 2026-11-03 value signals: each agent also carries `accessSeq`, its KB and code accesses in call
  * order (`extractOkfDetail(...).seq`, with the root's snapshot files as the writer passes them).
@@ -15,24 +15,17 @@
  * `logs` row of the API key's user; a missing session and a foreign one both get the same 404.
  */
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { analyzeShellCommand, type ShellParsers } from '@loghub/bash-view';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE } from '../../database/database.constants';
 import type { DrizzleDb } from '../../database/database.module';
 import { sessionIdsArray } from '../analytics/scoped-sessions.sql';
+import { LogBodyReader } from '../body-blocks/log-body-reader';
 import { loadArtisynRootsBySessionIds } from '../change-surface/changed-paths.sql';
-import {
-  resolveRepoPath,
-  truncateChangedPath,
-} from '../change-surface/path-normalise';
+import { ExtractionThread } from '../extraction/extraction-thread.service';
 import { getDescendantSessionIds } from '../session-tree.sql';
-import {
-  extractOkfDetail,
-  toAbsolute,
-  toolResultBytes,
-  type OkfAccessRow,
-  type OkfSnapshotFileInfo,
-} from './okf-access-extractor';
+import { TranscriptExtraction } from '../transcript-extraction';
+import type { OkfSnapshotFileInfo } from './okf-access-extractor';
+import type { OkfNodeFacts, OkfNodeFactsInputs } from './okf-node-facts';
 import {
   loadOkfSnapshot,
   resolveRootOkfSnapshotId,
@@ -47,250 +40,35 @@ import {
   loadBoundOkfExternalSnapshots,
   type OkfExternalSnapshotBody,
 } from './okf-external-snapshot';
-import { filterUserPrompts, isTaskContextKbPath } from './okf-task-context';
+import { isTaskContextKbPath } from './okf-task-context';
 import type { OkfFactsResponse, OkfFactsSeqItem } from './okf-usage.types';
-import { getServerShellParsers } from './server-shell-parsers';
 
 /** DD-18: top non-KB reads per agent. */
 export const OKF_FACTS_OTHER_READS_TOP = 20;
-/** DD-18: a prompt longer than this is cut (suffix `…`). */
-export const OKF_FACTS_MAX_PROMPT_CHARS = 4000;
 
-type AnyRecord = Record<string, unknown>;
+/** The facts of a node that has no transcript yet. */
+const NO_FACTS: OkfNodeFacts = {
+  prompts: [],
+  access: [],
+  seq: [],
+  files: { reads: new Map(), changes: new Set(), runs: [] },
+};
 
-function asRecord(v: unknown): AnyRecord | null {
-  return v !== null && typeof v === 'object' && !Array.isArray(v)
-    ? (v as AnyRecord)
-    : null;
-}
-
-function asString(v: unknown): string | null {
-  return typeof v === 'string' ? v : null;
-}
-
-function cutPrompt(text: string): string {
-  return text.length > OKF_FACTS_MAX_PROMPT_CHARS
-    ? `${text.slice(0, OKF_FACTS_MAX_PROMPT_CHARS)}…`
-    : text;
-}
-
-/** What one node read, changed and ran — repo-relative paths, any extension. */
-export interface NodeFileFacts {
-  /** Path → read bytes (Read tool + shell analysis reads; a Bash / PowerShell call's bytes split evenly). */
-  reads: Map<string, number>;
-  /** Written paths (Edit / MultiEdit / Write / NotebookEdit + shell analysis changes). */
-  changes: Set<string>;
-  /** Shell analysis `runs` labels (Bash and PowerShell), first-seen order. */
-  runs: string[];
-}
-
-/**
- * Walks one transcript for the facts route (DD-34): same visibility, cwd, dedupe and byte rules
- * as `extractOkfAccess`, but keeps every file read (not only `.md`) and the run labels.
- */
-export function collectNodeFileFacts(
-  entries: readonly object[],
-  roots: readonly string[],
-  parsers: ShellParsers,
-  isSubagentLog: boolean,
-): NodeFileFacts {
-  const facts: NodeFileFacts = {
-    reads: new Map(),
-    changes: new Set(),
-    runs: [],
-  };
-  const visible = entries.filter(
-    (line) => isSubagentLog || (line as AnyRecord)['isSidechain'] !== true,
-  );
-
-  const resultBytes = new Map<string, number>();
-  for (const line of visible) {
-    const rec = line as AnyRecord;
-    if (rec['type'] !== 'user') continue;
-    const content = asRecord(rec['message'])?.['content'];
-    if (!Array.isArray(content)) continue;
-    for (const block of content) {
-      const b = asRecord(block);
-      if (b === null || b['type'] !== 'tool_result') continue;
-      const id = asString(b['tool_use_id']);
-      if (id === null || resultBytes.has(id)) continue;
-      resultBytes.set(id, toolResultBytes(b['content']));
-    }
-  }
-
-  const resolve = (
-    p: string | null,
-    ...bases: (string | null)[]
-  ): string | null => {
-    if (p === null || roots.length === 0) return null;
-    const abs = toAbsolute(p, ...bases);
-    if (abs === null) return null;
-    const rel = resolveRepoPath(abs, roots);
-    return rel === null || rel === '' ? null : truncateChangedPath(rel);
-  };
-  const runsSeen = new Set<string>();
-  const seenIds = new Set<string>();
-  let cwd: string | null = null;
-
-  for (const line of visible) {
-    const rec = line as AnyRecord;
-    const lineCwd = asString(rec['cwd']);
-    if (lineCwd !== null && lineCwd !== '') cwd = lineCwd;
-    if (rec['type'] !== 'assistant') continue;
-    const content = asRecord(rec['message'])?.['content'];
-    if (!Array.isArray(content)) continue;
-    for (const block of content) {
-      const b = asRecord(block);
-      if (b === null || b['type'] !== 'tool_use') continue;
-      const id = asString(b['id']);
-      if (id !== null) {
-        if (seenIds.has(id)) continue;
-        seenIds.add(id);
-      }
-      const name = asString(b['name']);
-      const input = asRecord(b['input']);
-      if (name === null || input === null) continue;
-      const bytes = id === null ? 0 : (resultBytes.get(id) ?? 0);
-
-      switch (name) {
-        case 'Read': {
-          const rel = resolve(asString(input['file_path']), cwd);
-          if (rel !== null) {
-            facts.reads.set(rel, (facts.reads.get(rel) ?? 0) + bytes);
-          }
-          break;
-        }
-        case 'Edit':
-        case 'MultiEdit':
-        case 'Write':
-        case 'NotebookEdit': {
-          const raw =
-            name === 'NotebookEdit'
-              ? asString(input['notebook_path'])
-              : asString(input['file_path']);
-          const rel = resolve(raw, cwd);
-          if (rel !== null) facts.changes.add(rel);
-          break;
-        }
-        case 'Bash':
-        case 'PowerShell': {
-          const command = asString(input['command']);
-          if (command === null) break;
-          const analysis = analyzeShellCommand(parsers, name, command);
-          if (analysis === null) break;
-          for (const label of analysis.runs) {
-            if (!runsSeen.has(label)) {
-              runsSeen.add(label);
-              facts.runs.push(label);
-            }
-          }
-          const reads = [
-            ...new Set(
-              analysis.reads
-                .map((p) => resolve(p, analysis.workDir, cwd))
-                .filter((p): p is string => p !== null),
-            ),
-          ];
-          const share = reads.length > 0 ? Math.floor(bytes / reads.length) : 0;
-          const remainder = bytes - share * reads.length;
-          reads.forEach((rel, i) => {
-            const add = share + (i === 0 ? remainder : 0);
-            facts.reads.set(rel, (facts.reads.get(rel) ?? 0) + add);
-          });
-          for (const p of analysis.changes) {
-            const rel = resolve(p, analysis.workDir, cwd);
-            if (rel !== null) facts.changes.add(rel);
-          }
-          break;
-        }
-        default:
-          break;
-      }
-    }
-  }
-  return facts;
-}
-
-/** One tree node with its transcript lines (`loadOkfNodeTranscripts`). */
-export interface OkfTranscriptNode {
+interface TreeNode {
   id: number;
   sessionId: string;
   parentSessionId: string | null;
   startTime: number | null;
-  lines: object[];
   isSubagent: boolean;
-}
-
-/**
- * Tree nodes with their stored `claude` / `claude-subagent` transcript lines; `nodeIds[0]` first,
- * then by start time. Shared by the facts route and the session OKF trail.
- */
-export async function loadOkfNodeTranscripts(
-  db: DrizzleDb,
-  nodeIds: number[],
-): Promise<OkfTranscriptNode[]> {
-  const result = await db.execute(sql`
-    SELECT
-      s.id,
-      s.session_id,
-      s.parent_session_id,
-      l.log_type,
-      l.start_time,
-      l.body
-    FROM sessions s
-    LEFT JOIN logs l
-      ON l.session_id = s.id
-     AND l.log_type IN ('claude', 'claude-subagent')
-    WHERE s.id = ANY(${sessionIdsArray(nodeIds)})
-    ORDER BY s.id, l.id
-  `);
-  const byId = new Map<number, OkfTranscriptNode>();
-  for (const r of result.rows as unknown as {
-    id: string | number;
-    session_id: string;
-    parent_session_id: string | null;
-    log_type: string | null;
-    start_time: string | Date | null;
-    body: unknown;
-  }[]) {
-    const id = Number(r.id);
-    const node = byId.get(id) ?? {
-      id,
-      sessionId: r.session_id,
-      parentSessionId: r.parent_session_id,
-      startTime: null,
-      lines: [],
-      isSubagent: false,
-    };
-    if (r.log_type === 'claude-subagent') node.isSubagent = true;
-    if (r.start_time !== null) {
-      const ms = new Date(r.start_time).getTime();
-      if (
-        !Number.isNaN(ms) &&
-        (node.startTime === null || ms < node.startTime)
-      ) {
-        node.startTime = ms;
-      }
-    }
-    if (Array.isArray(r.body)) {
-      for (const line of r.body as unknown[]) {
-        if (typeof line === 'object' && line !== null) node.lines.push(line);
-      }
-    }
-    byId.set(id, node);
-  }
-  const rootId = nodeIds[0];
-  return [...byId.values()].sort(
-    (a, b) =>
-      Number(b.id === rootId) - Number(a.id === rootId) ||
-      (a.startTime ?? Infinity) - (b.startTime ?? Infinity) ||
-      a.id - b.id,
-  );
 }
 
 @Injectable()
 export class OkfFactsService {
-  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDb) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DrizzleDb,
+    private readonly bodyReader: LogBodyReader,
+    private readonly extractionThread: ExtractionThread,
+  ) {}
 
   /**
    * The facts of the caller's own session tree (DD-34). Throws `NotFoundException` for a
@@ -319,21 +97,14 @@ export class OkfFactsService {
       (await getDescendantSessionIds(this.db, [rootId])).get(rootId) ?? [];
     const nodeIds = [rootId, ...descendants];
 
-    const [
-      nodes,
-      rootsBySessionId,
-      snapshot,
-      externalSnapshots,
-      startedAt,
-      parsers,
-    ] = await Promise.all([
-      loadOkfNodeTranscripts(this.db, nodeIds),
-      loadArtisynRootsBySessionIds(this.db, nodeIds),
-      this.loadSnapshot(rootId, userId),
-      this.loadExternalSnapshots(rootId),
-      this.loadStartedAt(rootId),
-      getServerShellParsers(),
-    ]);
+    const [nodes, rootsBySessionId, snapshot, externalSnapshots, startedAt] =
+      await Promise.all([
+        this.loadNodes(nodeIds),
+        loadArtisynRootsBySessionIds(this.db, nodeIds),
+        this.loadSnapshot(rootId, userId),
+        this.loadExternalSnapshots(rootId),
+        this.loadStartedAt(rootId),
+      ]);
     // External KB files (FR-9 of the external-KB task) are KB files like in-repo ones, keyed
     // `ext:<root>/<path>` exactly as the writer stores them.
     const external = buildOkfExternalIndex(externalSnapshots);
@@ -363,12 +134,14 @@ export class OkfFactsService {
         ? (externalFileInfo(external, path)?.size ?? null)
         : (sizeOf.get(path) ?? null);
 
-    const rootNode = nodes.find((n) => n.id === rootId);
-    const prompts = rootNode
-      ? filterUserPrompts(rootNode.lines, {
-          isSubagentLog: rootNode.isSubagent,
-        }).map(cutPrompt)
-      : [];
+    const factsByNode = await this.extractNodeFacts(nodes, repoRootsOf, {
+      snapshotFiles,
+      bundleRoots: bundles?.map((b) => b.root),
+      externalSnapshots,
+    });
+    const factsOf = (id: number): OkfNodeFacts =>
+      factsByNode.get(id) ?? NO_FACTS;
+    const { prompts } = factsOf(rootId);
 
     const treeChanges = new Set<string>();
     const treeReads = new Set<string>();
@@ -376,26 +149,14 @@ export class OkfFactsService {
     const runsSeen = new Set<string>();
 
     const agents: OkfFactsResponse['agents'] = nodes.map((node) => {
-      const roots = repoRootsOf(node.id);
-      const detail = extractOkfDetail(node.lines, roots, parsers, {
-        isSubagentLog: node.isSubagent,
-        snapshotFiles,
-        bundleRoots: bundles?.map((b) => b.root),
-        externalSnapshots,
-      });
-      const access: OkfAccessRow[] = detail.access;
-      const fileFacts = collectNodeFileFacts(
-        node.lines,
-        roots,
-        parsers,
-        node.isSubagent,
-      );
+      const facts = factsOf(node.id);
+      const fileFacts = facts.files;
 
       const kb = new Map<
         string,
         { bytes: number; calls: number; ownEditBytes: number; seq: number }
       >();
-      for (const r of access) {
+      for (const r of facts.access) {
         if (r.op !== 'read' && r.op !== 'grep') continue;
         if (r.pathKey.endsWith('/') || !isKbPath(r.pathKey)) continue;
         const e = kb.get(r.pathKey) ?? {
@@ -428,7 +189,7 @@ export class OkfFactsService {
         .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
         .slice(0, OKF_FACTS_OTHER_READS_TOP)
         .map(([path, bytes]) => ({ path, bytes }));
-      const accessSeq: OkfFactsSeqItem[] = detail.seq.map((item) => ({
+      const accessSeq: OkfFactsSeqItem[] = facts.seq.map((item) => ({
         ...item,
         ...(item.newPointers !== undefined
           ? { newPointers: [...item.newPointers] }
@@ -449,7 +210,8 @@ export class OkfFactsService {
       const prompt =
         node.id === rootId
           ? prompts.join('\n\n')
-          : cutPrompt(this.firstTaskText(node));
+          : // A sub-agent's first user message is its task.
+            (facts.prompts[0] ?? '');
 
       return {
         id: node.sessionId,
@@ -476,12 +238,83 @@ export class OkfFactsService {
     };
   }
 
-  /** A sub-agent's first user message through `cleanTaskText` (`''` when none survives). */
-  private firstTaskText(node: OkfTranscriptNode): string {
-    const first = filterUserPrompts(node.lines, {
-      isSubagentLog: node.isSubagent,
-    })[0];
-    return first ?? '';
+  /** The nodes of the tree: `nodeIds[0]` first, then by start time. */
+  private async loadNodes(nodeIds: number[]): Promise<TreeNode[]> {
+    const result = await this.db.execute(sql`
+      SELECT s.id, s.session_id, s.parent_session_id, l.log_type, l.start_time
+      FROM sessions s
+      LEFT JOIN logs l
+        ON l.session_id = s.id
+       AND l.log_type IN ('claude', 'claude-subagent')
+      WHERE s.id = ANY(${sessionIdsArray(nodeIds)})
+      ORDER BY s.id, l.id
+    `);
+    const byId = new Map<number, TreeNode>();
+    for (const r of result.rows as unknown as {
+      id: string | number;
+      session_id: string;
+      parent_session_id: string | null;
+      log_type: string | null;
+      start_time: string | Date | null;
+    }[]) {
+      const id = Number(r.id);
+      const node = byId.get(id) ?? {
+        id,
+        sessionId: r.session_id,
+        parentSessionId: r.parent_session_id,
+        startTime: null,
+        isSubagent: false,
+      };
+      if (r.log_type === 'claude-subagent') node.isSubagent = true;
+      if (r.start_time !== null) {
+        const ms = new Date(r.start_time).getTime();
+        if (
+          !Number.isNaN(ms) &&
+          (node.startTime === null || ms < node.startTime)
+        ) {
+          node.startTime = ms;
+        }
+      }
+      byId.set(id, node);
+    }
+    const rootId = nodeIds[0];
+    return [...byId.values()].sort(
+      (a, b) =>
+        Number(b.id === rootId) - Number(a.id === rootId) ||
+        (a.startTime ?? Infinity) - (b.startTime ?? Infinity) ||
+        a.id - b.id,
+    );
+  }
+
+  /** The facts of every node that has a transcript, one transcript at a time. */
+  private async extractNodeFacts(
+    nodes: readonly TreeNode[],
+    repoRootsOf: (nodeId: number) => string[],
+    okf: OkfNodeFactsInputs['okf'],
+  ): Promise<Map<number, OkfNodeFacts>> {
+    const extraction = new TranscriptExtraction(
+      this.bodyReader,
+      this.extractionThread,
+    );
+    const isSubagent = new Map(nodes.map((n) => [n.id, n.isSubagent]));
+    const facts = new Map<number, OkfNodeFacts>();
+    for (const transcript of await extraction.transcriptsOf(this.db, [
+      ...isSubagent.keys(),
+    ])) {
+      const { sessionRowId, logIds } = transcript;
+      const inputs: OkfNodeFactsInputs = {
+        isSubagentLog: isSubagent.get(sessionRowId) ?? false,
+        repoRoots: repoRootsOf(sessionRowId),
+        okf,
+      };
+      facts.set(
+        sessionRowId,
+        await extraction.withTranscript(this.db, logIds, (file) =>
+          extraction.run('okf-facts', file, inputs),
+        ),
+      );
+    }
+    return facts;
   }
 
   private async loadSnapshot(

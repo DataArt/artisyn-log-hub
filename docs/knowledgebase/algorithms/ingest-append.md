@@ -24,12 +24,15 @@ whole file. A wrong `append` corrupts the transcript; a wrong `upload-full` cost
 - Implementation: `server/src/logs/ingest-append.ts` (`decideIngestAppend`).
 - Caller: `LogsService.upsert` (`server/src/logs/logs.service.ts`) in append mode
   (`UpsertIngestMeta.appendStartLine`, `server/src/logs/ingest-version.ts`). Inside the ingest
-  transaction, right after `lockAndUpsertSession`, it reads `body_received_at` and
-  `jsonb_array_length(body)` (NULL when the body is not a JSON array) of the `logs` row of
-  `(session, log_type)`. Only `UploadQueueSchedulerService.processRow` passes `appendStartLine`,
+  transaction, right after `lockAndUpsertSession`, it reads `body_received_at` of the `logs` row of
+  `(session, log_type)` and its record count from `LogBodyReader.lineCount`: the line numbers of the
+  last block, or `jsonb_array_length(body)` of a body that has not moved to blocks (NULL when it is
+  not a JSON array). Only `UploadQueueSchedulerService.processRow` passes `appendStartLine`,
   for a row with `upload_queue.start_line` set.
-- What each decision does: `append` → `lines = [...storedBody, ...deltaLines]` and the normal
-  upsert continues (derived rows see the full body; `body_sha256` is written NULL). Only the
+- What each decision does: `append` → the stored blocks are copied line by line to a temporary file and
+  the delta is added (`LogsService.spoolAppended`), so derived rows see the full body; only the last
+  stored block and new ones are written ([log-body-blocks.md](log-body-blocks.md), rule 5), and
+  `body_sha256` is written NULL. Only the
   delta is stripped of binary payloads (`stripBinaryPayloads` of `@loghub/binary-stub`, algorithm
   doc [transcript-binary-stub.md](transcript-binary-stub.md)) before it is appended; the stored
   part is taken as it is, so a body stored before stubbing keeps its payloads and the line count

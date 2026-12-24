@@ -7,12 +7,18 @@ import { budgetEvents } from '../../database/schema';
 import { budgetLabel } from './budget-scope';
 import type { BudgetEventType, BudgetRow } from './budgets.types';
 
+/** Who changes a budget. A change without a user behind it has only a name, in `email`. */
+export interface BudgetActor {
+  userId: number | null;
+  email: string;
+}
+
 export interface BudgetEventInput {
   budget: BudgetRow;
   eventType: BudgetEventType;
   details: Record<string, unknown>;
   /** `null` = the system (threshold job). */
-  actor: { userId: number; email: string } | null;
+  actor: BudgetActor | null;
 }
 
 /**

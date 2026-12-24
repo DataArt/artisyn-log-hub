@@ -196,6 +196,17 @@ export interface ExcludedCase extends CaseBase {
   reason: string;
 }
 
+/**
+ * A state of the database that would break every other row, so the world cannot hold it: the M2M
+ * switch turned off, a table that refuses inserts. Never a substitute for world data.
+ */
+export interface ArrangeSpec {
+  /** Runs after the world is loaded and before the "before" snapshot. */
+  sql: string;
+  /** For what a world reload does not take back (DDL). Runs even when the row fails. */
+  undo?: string;
+}
+
 /** A row that calls the route. Exactly one of `read` / `write` / `noDb` describes the oracle. */
 export interface CallCase extends CaseBase {
   kind?: 'call';
@@ -211,7 +222,8 @@ export interface CallCase extends CaseBase {
   write?: WriteSpec;
   /**
    * No DB contract (file/env/static endpoints, negative rows): the whole-schema checksum before
-   * and after the call must be equal. Negative rows (status >= 400) get this check implicitly.
+   * and after the call must be equal. Negative rows (status >= 400) get this check implicitly,
+   * unless they have `write` (a refused M2M call writes its log record).
    */
   noDb?: true;
   /** A report twin that shares its expectation with another row (05 §F21); compared answer-to-answer. */
@@ -226,6 +238,13 @@ export interface CallCase extends CaseBase {
   freshSession?: true;
   /** See `SettleSpec`. */
   settle?: SettleSpec;
+  /** See `ArrangeSpec`. */
+  arrange?: ArrangeSpec;
+  /**
+   * Sends the same request this many times before the one whose answer is checked, inside the
+   * measured window: `write` describes what all of them wrote. For limits.
+   */
+  repeatBefore?: number;
 }
 
 export type ContractCase = ExcludedCase | CallCase;

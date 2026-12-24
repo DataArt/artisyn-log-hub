@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Copies the tree-sitter WASM files the server's shell analysis loads (runtime + Bash and
-// PowerShell grammars; OKF access extraction, server/src/logs/okf/server-bash-parser.ts) to <target>/wasm (default dist/wasm), next to the ncc
-// bundle. The target is a parameter so the isolated scenario stand
+// Copies the tree-sitter WASM files the server and its extraction thread load for the shell
+// analysis (runtime + Bash and PowerShell grammars; OKF access extraction,
+// server/src/logs/okf/server-bash-parser.ts) to <target>/wasm (default dist/wasm), next to the ncc
+// bundles. The target is a parameter so the isolated scenario stand
 // (scripts/scenarios/build-stand.mjs) can place them next to its own bundle; the Dockerfile's
 // server-build stage does the same copy with `cp`.
 const fs = require('fs');

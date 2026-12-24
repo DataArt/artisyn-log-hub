@@ -1,3 +1,5 @@
+import { ownString } from './own-string';
+
 // Matches the U+0000 code point via a hex escape so no raw null byte
 // lives in the source file.
 // eslint-disable-next-line no-control-regex
@@ -30,29 +32,11 @@ export function stripNullChars<T>(value: T): T {
   return value;
 }
 
-/**
- * Parses a raw NDJSON body into an array of decoded, null-char-stripped
- * objects, one per non-blank line. Throws on the first malformed line, or if
- * the body contains no valid lines at all. The upload-queue scheduler surfaces
- * these messages as the queue row's `errorMessage` / hook warning text, so they
- * keep the wording the removed v1 route returned.
- */
-export function parseNdjsonLines(rawBody: string): object[] {
-  return parseNdjsonLinesTolerant(rawBody, 0).lines;
-}
-
-/** One line `parseNdjsonLinesTolerant()` skipped. `lineNo` is 1-based. */
+/** One malformed line that was left out. `lineNo` is 1-based. */
 export interface DroppedNdjsonLine {
   lineNo: number;
   chars: number;
   reason: string;
-}
-
-export interface TolerantNdjsonResult {
-  lines: object[];
-  dropped: DroppedNdjsonLine[];
-  /** `rawBody.split('\n').length`, the "of M" in error messages. */
-  totalLines: number;
 }
 
 /**
@@ -69,24 +53,27 @@ export interface TolerantNdjsonResult {
 export const MAX_DROPPED_LINE_RATIO = 0.1;
 
 /**
- * `parseNdjsonLines()` that skips up to `maxDroppedRatio` of the non-blank
- * lines instead of throwing on the first malformed one. The caller is
- * responsible for reporting `dropped`. Over the ratio it throws the strict
- * parser's error for the first malformed line, so a failed row's
- * `errorMessage` is unchanged.
+ * The rules of the tolerant parse, one line at a time: which lines are kept, and whether the body
+ * as a whole is accepted. With the ratio 0 one malformed line rejects the body, as in a zip import;
+ * the lines after it are not parsed. The messages of its errors reach the user (hook warning text,
+ * the queue row's `errorMessage`, the import job).
  */
-export function parseNdjsonLinesTolerant(
-  rawBody: string,
-  maxDroppedRatio: number = MAX_DROPPED_LINE_RATIO,
-): TolerantNdjsonResult {
-  const lines: object[] = [];
-  const dropped: DroppedNdjsonLine[] = [];
-  const rawLines = rawBody.split('\n');
-  for (let i = 0; i < rawLines.length; i++) {
-    const trimmed = rawLines[i].trim();
-    if (!trimmed) continue;
+export class NdjsonTolerance {
+  readonly dropped: DroppedNdjsonLine[] = [];
+  private kept = 0;
+
+  constructor(
+    private readonly maxDroppedRatio: number = MAX_DROPPED_LINE_RATIO,
+  ) {}
+
+  /** The value of the line, or `undefined` when it is blank or malformed (then in `dropped`). */
+  parse(lineNo: number, text: string): object | undefined {
+    const trimmed = text.trim();
+    if (!trimmed || this.isRejected) return undefined;
     try {
-      lines.push(stripNullChars(JSON.parse(trimmed) as object));
+      const line = stripNullChars(JSON.parse(trimmed) as object);
+      this.kept += 1;
+      return line;
     } catch (err) {
       // V8 appends "(line 1 column N)" relative to the single parsed line,
       // which would contradict the file-level line number reported here.
@@ -94,25 +81,35 @@ export function parseNdjsonLinesTolerant(
         /\s*\(line \d+ column \d+\)$/,
         '',
       );
-      dropped.push({ lineNo: i + 1, chars: trimmed.length, reason });
-      if (maxDroppedRatio <= 0) break;
+      this.dropped.push({
+        lineNo,
+        chars: trimmed.length,
+        reason: ownString(reason),
+      });
+      return undefined;
     }
   }
 
-  const nonBlank = lines.length + dropped.length;
-  if (dropped.length > 0 && dropped.length > nonBlank * maxDroppedRatio) {
-    const first = dropped[0];
-    // Keeps the v1 message as a prefix (hooks just display it) and appends
-    // the 1-based line number and the parser's reason, so an admin can
-    // locate the broken line in the downloaded staged file.
-    throw new Error(
-      `Malformed NDJSON: invalid JSON line ${first.lineNo} of ${rawLines.length} (${first.chars} chars): ${first.reason.slice(0, 300)}`,
-    );
+  /** No later line can change the verdict. */
+  private get isRejected(): boolean {
+    return this.maxDroppedRatio <= 0 && this.dropped.length > 0;
   }
 
-  if (lines.length === 0) {
-    throw new Error('Body contains no valid NDJSON lines');
+  /** Call after the last line. Throws when the body has too many malformed lines or no valid one. */
+  finish(totalLines: number): void {
+    const { dropped, kept } = this;
+    if (
+      dropped.length > 0 &&
+      dropped.length > (kept + dropped.length) * this.maxDroppedRatio
+    ) {
+      const first = dropped[0];
+      // Keeps the v1 message as a prefix (hooks just display it) and appends
+      // the 1-based line number and the parser's reason, so an admin can
+      // locate the broken line in the downloaded staged file.
+      throw new Error(
+        `Malformed NDJSON: invalid JSON line ${first.lineNo} of ${totalLines} (${first.chars} chars): ${first.reason.slice(0, 300)}`,
+      );
+    }
+    if (kept === 0) throw new Error('Body contains no valid NDJSON lines');
   }
-
-  return { lines, dropped, totalLines: rawLines.length };
 }

@@ -70,7 +70,7 @@ export async function bootstrapStrictManagedAdmin(
     }
     const token = generateResetToken();
     await client.query(
-      "INSERT INTO password_reset_tokens (user_id, token, expires_at, purpose) VALUES ($1, $2, now() + ($3::bigint * interval '1 millisecond'), 'set')",
+      "INSERT INTO password_reset_tokens (user_id, token, expires_at, purpose, emailed) VALUES ($1, $2, now() + ($3::bigint * interval '1 millisecond'), 'set', true)",
       [userId, hashResetToken(token), SET_PASSWORD_LINK_TTL_MS],
     );
 

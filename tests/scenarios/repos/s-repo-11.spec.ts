@@ -3,7 +3,7 @@
 // no mode in the design → A and C, DD SC4).
 //
 // Uploads go through POST /api/v2/logs (impl-plan DD SC3). The «length» the merge compares is the
-// number of lines of each log body (`jsonb_array_length`); turns are counted the same way here.
+// number of lines of each log body; turns are counted the same way here.
 //
 // Code facts that differ from the design text:
 //   - a session is one global row: importing S1 into another repository of the same server links
@@ -41,6 +41,10 @@
 // `parentSessionId`) get their `session_stats` re-derived — and is stored without a body hash
 // (`body_sha256` NULL), so the next hook upload of the same body is processed, not skipped.
 //
+// Step 19c (2026-12-23-large-transcript-ingest): a transcript of several blocks survives import and
+// export, its archive is the same when the body is still in the old column, a longer archive
+// replaces such an old body, and one malformed line fails the import.
+//
 // Step 20 (2026-11-19-export-import-staging-mount, FR4): with the staging dir replaced by a file,
 // repeated identical cleanup-sweep failures write one ERROR; the first good sweep logs one INFO.
 //
@@ -63,12 +67,13 @@ import {
   stageBootstrap,
   stageImport,
   uploadZip,
+  waitForJob,
   type UploadSummary,
 } from '../helpers/export-import';
-import { ndjson } from '../helpers/ingest';
+import { ndjson, storedBody, storeOldBody } from '../helpers/ingest';
 import { okfSessionTree, type OkfSessionTreeSpec } from '../helpers/okf';
 import { ownRepoId, promptSessionBodies, uploadPromptSession, type PromptSession } from '../helpers/prompt-session';
-import { buildExportZip, buildZip } from '../helpers/zip';
+import { buildExportZip, buildZip, readZip } from '../helpers/zip';
 
 interface ConflictBody {
   statusCode: number;
@@ -103,8 +108,9 @@ test('@S-REPO-11 import conflicts: the longer log wins; bootstrap import creates
 
   /** Line counts of S1's claude and artisyn logs, and the claude log's last write. */
   const logShape = async (sessionId: string): Promise<LogShape> => {
-    const { rows } = await db.query<{ log_type: string; lines: number; updated_at: Date }>(
-      `SELECT l.log_type, jsonb_array_length(l.body) AS lines, l.updated_at
+    const { rows } = await db.query<{ log_type: string; lines: string | null; updated_at: Date }>(
+      `SELECT l.log_type, l.updated_at,
+              (SELECT sum(b.line_count) FROM log_body_blocks b WHERE b.log_id = l.id) AS lines
          FROM logs l JOIN sessions s ON s.id = l.session_id
         WHERE s.session_id = $1 AND l.log_type IN ('claude', 'artisyn')`,
       [sessionId],
@@ -581,6 +587,61 @@ test('@S-REPO-11 import conflicts: the longer log wins; bootstrap import creates
     const rootAfter = await extracted(root(1).sessionId);
     expect(rootAfter.sha).toMatch(/^[0-9a-f]{64}$/);
     expect(rootAfter).toMatchObject({ input: 30, output: 15 });
+  });
+
+  await test.step('19c. a transcript of several blocks: import, export, the same export from the old column, a longer archive over it; a malformed line fails the import', async () => {
+    const big: PromptSession = { sessionId: `r11-${run}-big`, prompt: `big ${run}`, repoUrl, turns: 3 };
+    const claudeEntry = `sessions/${big.sessionId}/claude.jsonl`;
+    const small = buildExportZip({ sourceRepoUrl: repoUrl, sessions: [{ ...big, userEmail: owner.email }] });
+    const archive = (claude: string) =>
+      buildZip([...readZip(small)].map(([name, data]) => ({ name, data: name === claudeEntry ? claude : data })));
+    const claudeOf = async () => {
+      const { zip } = await exportRepo(owner.api, repoA, { scope: 'sessionIds', sessionIds: [big.sessionId] });
+      const text = readZip(zip).get(claudeEntry)?.toString('utf8') ?? '';
+      expect(text.endsWith('\n'), 'no final line break').toBe(false);
+      return text;
+    };
+    const parse = (text: string) => text.split('\n').map((line) => JSON.parse(line) as object);
+    const blocks = async () => {
+      const { rows } = await db.query<{ n: string; old: boolean }>(
+        `SELECT (SELECT count(*) FROM log_blocks b WHERE b.log_id = l.id) AS n, l.body IS NOT NULL AS old
+           FROM logs l JOIN sessions s ON s.id = l.session_id WHERE s.session_id = $1 AND l.log_type = 'claude'`,
+        [big.sessionId],
+      );
+      return { n: Number(rows[0].n), old: rows[0].old };
+    };
+
+    // Three lines of 3 MB: no two of them fit one block of 4 MB.
+    const filler = ['a', 'ы', '€'].map((char, i) => ({ type: 'system', subtype: 'filler', n: i, text: char.repeat(3 * 1024 * 1024) }));
+    const lines = [...parse(readZip(small).get(claudeEntry)!.toString('utf8').trimEnd()), ...filler];
+    await importZip(owner.api, repoA, archive(ndjson(lines)));
+    expect(await storedBody(db, big.sessionId, 'claude')).toEqual(lines);
+    expect(await blocks()).toEqual({ n: 3, old: false });
+    const { rows: stats } = await db.query<{ input_tokens: string }>(
+      'SELECT st.input_tokens FROM session_stats st JOIN sessions s ON s.id = st.session_id WHERE s.session_id = $1',
+      [big.sessionId],
+    );
+    expect(Number(stats[0]?.input_tokens)).toBe(30);
+
+    const exported = await claudeOf();
+    expect(parse(exported)).toEqual(lines);
+    await storeOldBody(db, big.sessionId, 'claude', lines);
+    expect(await blocks()).toEqual({ n: 0, old: true });
+    expect((await claudeOf()) === exported, 'the archive does not depend on where the body is').toBe(true);
+
+    const longer = [...lines, { type: 'system', subtype: 'filler', n: 3, text: 'end' }];
+    await importZip(owner.api, repoA, archive(ndjson(longer)));
+    expect(await storedBody(db, big.sessionId, 'claude')).toEqual(longer);
+    expect(await blocks()).toEqual({ n: 3, old: false });
+
+    const staged = await stageImport(owner.api, repoA, archive(`${ndjson(longer)}{"torn\n{}\n`));
+    const { uploadToken } = (await staged.json()) as UploadSummary;
+    const confirm = await owner.api.post(`/api/v1/repositories/${repoA}/import/${uploadToken}/confirm`, { data: {} });
+    const { jobId } = (await confirm.json()) as { jobId: string };
+    const failed = await waitForJob(owner.api, `/api/v1/repositories/${repoA}/import/${jobId}/status`);
+    expect(failed.status).toBe('error');
+    expect(failed.errorMessage).toContain(`Malformed NDJSON: invalid JSON line ${longer.length + 1} of `);
+    expect(await storedBody(db, big.sessionId, 'claude')).toEqual(longer);
   });
 
   await test.step('20. a broken staging dir logs one cleanup-sweep ERROR, not one per sweep; recovery logs one INFO and export works again', async () => {

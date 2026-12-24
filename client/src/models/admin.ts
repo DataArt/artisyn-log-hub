@@ -55,6 +55,8 @@ export interface AdminUser {
   disabledBy?: { id: number; email: string } | null;
   /** FR-11: the account is bound to an identity-provider subject (Cognito). Absent from older servers. */
   idpBound?: boolean;
+  /** Whether the user may create and use personal access tokens. */
+  patAllowed: boolean;
 }
 
 /** `POST /api/v1/admin/users` (strict-managed only). */
@@ -139,6 +141,13 @@ export interface UploadQueueEntry {
   errorMessage: string | null;
   chunksReceived?: number;
   totalChunks?: number;
+  /** The uploader; this and the three fields below are absent from an older server. */
+  userEmail?: string | null;
+  /** Processing attempts so far. */
+  attempts?: number;
+  maxAttempts?: number;
+  /** All staged files of the row are still on the server. */
+  fileKept?: boolean;
 }
 
 /**
@@ -262,6 +271,21 @@ export interface SystemInfo {
   };
   /** Session-part disk cache: config plus the last sweep's state file and this worker's counters. */
   partCache: SystemInfoPartCache;
+  /** Move of old log bodies to block storage; absent from an older server. */
+  logBlocksMigration?: SystemInfoLogBlocksMigration;
+}
+
+/** `logBlocksMigration` field of `GET /api/v1/admin/system`. */
+export interface SystemInfoLogBlocksMigration {
+  /** Bodies stored in blocks, those of new uploads included. */
+  moved: number;
+  /** Bodies not moved yet, the failed ones included. */
+  remaining: number;
+  /** Bodies that could not be moved in the last pass. */
+  failed: number;
+  lastError: string | null;
+  /** ISO time the last old body was moved; `null` while bodies remain. */
+  finishedAt: string | null;
 }
 
 /** One file-count / byte-total pair removed from the part cache. */

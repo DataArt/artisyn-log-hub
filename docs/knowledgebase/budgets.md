@@ -159,7 +159,8 @@ notices' unique key dedups. It is **never** called from ingest.
 same transaction as the change: `created`, `edited` (`{before, after}` snapshots), `deleted`
 (written before the row is removed), `threshold_crossed`, `threshold_superseded`, `email_sent`,
 `email_skipped`, `email_failed`. Actor = `actor_user_id` + `actor_email` snapshot; NULL = "system ·
-threshold job". Notices and events copy the scope columns and `budget_label` (e.g.
+threshold job". A change made through the M2M API has no user id and the text `M2M <token id>` in
+`actor_email`. Notices and events copy the scope columns and `budget_label` (e.g.
 `Monthly $50.00`), and their `budget_id` is `ON DELETE SET NULL`, so they outlive the budget
 (`budgetDeleted: true` in the DTO).
 

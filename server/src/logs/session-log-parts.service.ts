@@ -13,8 +13,12 @@ import type {
   SessionLogPart,
   SessionLogPartsManifest,
 } from './dto/session-log-parts.dto';
+import { joinedGzipBytes, joinGzip } from './body-blocks/join-gzip';
+import type { DrizzleTx } from './body-blocks/log-body-reader';
+import { LogBodyText } from './body-blocks/log-body-text';
 import { stripArtisynBodyText } from './harness-viewer-projection';
 import { partCacheCounters } from './part-cache/part-cache-counters';
+import type { PartCacheFill } from './part-cache/part-cache-fill';
 import { PartCacheService } from './part-cache/part-cache.service';
 import type { TreeLogRowMeta } from './session-tree-logs-meta';
 import { writeChunk } from './streaming/response-stream';
@@ -41,15 +45,10 @@ export function partETag(meta: TreeLogRowMeta, stripped = false): string {
   return `"${partRev(meta)}${stripped ? STRIPPED_ETAG_SUFFIX : ''}"`;
 }
 
-/** True when `If-None-Match` names the part's current ETag (or is `*`). */
-export function partNotModified(
-  req: Request,
-  meta: TreeLogRowMeta,
-  stripped = false,
-): boolean {
+/** True when `If-None-Match` names the current ETag of the resource (or is `*`). */
+export function etagMatches(req: Request, etag: string): boolean {
   const header = req.headers['if-none-match'];
   if (header === undefined) return false;
-  const etag = partETag(meta, stripped);
   const values = (Array.isArray(header) ? header.join(',') : header)
     .split(',')
     .map((v) => v.trim().replace(/^W\//, ''));
@@ -57,30 +56,33 @@ export function partNotModified(
 }
 
 /** The headers every part answer carries (200 and 304), mirroring `precompressed-static.ts`. */
-export function setPartHeaders(
-  res: Response,
-  meta: TreeLogRowMeta,
-  stripped = false,
-): void {
+export function setPartHeaders(res: Response, etag: string): void {
   // Set even when identity is served, so a shared cache never cross-serves encodings.
   res.setHeader('Vary', 'Accept-Encoding');
-  res.setHeader('ETag', partETag(meta, stripped));
+  res.setHeader('ETag', etag);
   // `no-store` like every /api answer (FR-15, common/security-headers.ts): a part is a user's
   // private data and must never sit in a shared or disk cache. The ETag still lets a caller that
   // sends If-None-Match get a cheap 304.
   res.setHeader('Cache-Control', 'no-store');
 }
 
-interface PartBodyRow {
-  gz: Buffer | null;
-  t: string | null;
-  rev: string;
+/** Headers and status of a 200. */
+function startAnswer(res: Response, etag: string): void {
+  setPartHeaders(res, etag);
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.status(200);
 }
 
-/** The revision-only re-check of a cache hit (impl-plan DD-5 step 2). */
-interface PartRevRow {
-  rev: string | null;
-  gz_ok: boolean | null;
+/** `rev` of a block in the manifest; in quotes its ETag. */
+function blockRev(checksum: string, stripped: boolean): string {
+  return stripped ? `${checksum}${STRIPPED_ETAG_SUFFIX}` : checksum;
+}
+
+/** Largest value of the `block_no` column. */
+const MAX_BLOCK_NO = 2_147_483_647;
+
+function blockNotFound(): NotFoundException {
+  return new NotFoundException('Session log block not found');
 }
 
 /** Only numeric `body_rev` revisions are cached (DD-2); legacy `u…` revisions never are. */
@@ -105,8 +107,8 @@ async function* firstThenRest(
 
 /**
  * The session-log parts API (impl-plan DD-11, DD-12, DD-14 of 2026-11-23-session-logs-streaming):
- * the manifest of a session tree's stored log blobs and one blob's body, served from the
- * pre-compressed copy when it is valid.
+ * the manifest of a session tree's stored logs, one log's body, and one block of it. A body is read
+ * and sent block by block; a gzip answer is joined from the compressed parts of the blocks.
  */
 @Injectable()
 export class SessionLogPartsService {
@@ -115,11 +117,13 @@ export class SessionLogPartsService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDb,
     private readonly cache: PartCacheService,
+    private readonly bodies: LogBodyText,
   ) {}
 
   /**
    * DD-11: the manifest — every `meta` row with a body, in DD-5 order, with its DD-8 revision,
-   * plus the tree's small figures (`extras`) and the DD-14 lag flag.
+   * plus the tree's small figures (`extras`) and the DD-14 lag flag. A body stored in blocks also
+   * lists them; their revisions are those of the bytes this viewer gets.
    */
   async buildManifest(
     rootRowId: number,
@@ -128,18 +132,31 @@ export class SessionLogPartsService {
       SessionLogPartsManifest,
       'parts' | 'derivedLagging' | 'liveness' | 'serverTime'
     >,
+    viewerIsOwner: boolean,
   ): Promise<SessionLogPartsManifest> {
-    const parts: SessionLogPart[] = meta
-      .filter((m) => !m.bodyIsNull)
-      .map((m) => ({
+    const stored = meta.filter((m) => !m.bodyIsNull);
+    const lists = await this.bodies.blockLists(stored.map((m) => m.logId));
+    const parts = stored.map((m): SessionLogPart => {
+      const list = lists.get(m.logId);
+      const stripped = m.logType === 'artisyn' && !viewerIsOwner;
+      return {
         sessionId: m.sessionId,
         logType: m.logType,
-        rev: partRev(m),
+        // An upload since the metadata read: the revision of the listed blocks.
+        rev: list?.bodyRev ?? partRev(m),
         parentSessionId: m.parentSessionId,
         agentDescription: m.agentDescription,
         workflowPhase: m.workflowPhase,
         workflowRunId: m.workflowRunId,
-      }));
+        ...(list && {
+          blocks: list.blocks.map((block) => ({
+            rev: blockRev(block.checksum, stripped),
+            lines: block.lineCount,
+            bytes: block.bytes,
+          })),
+        }),
+      };
+    });
     const sessionIds = [...new Set(meta.map((m) => m.sessionId))];
     const now = new Date();
     const [derivedLagging, otelState] = await Promise.all([
@@ -196,22 +213,23 @@ export class SessionLogPartsService {
    * DD-12: writes one part's body (a JSON array of log lines) with a 200. The caller has
    * already answered 404 / 400 / 304 and holds a `LogStreamLimiter` permit.
    *
-   * - valid compressed copy, gzip accepted → the stored bytes with `Content-Encoding: gzip`;
-   * - valid copy, gzip not accepted → the copy decompressed on the fly;
-   * - no valid copy → `body::text`.
+   * The body is read block by block in one snapshot. Gzip accepted → one gzip stream joined from
+   * the compressed parts of the blocks, with `Content-Length` when all of them are stored; a part
+   * that is missing is compressed on the way. Gzip not accepted → the text of the blocks. A row
+   * that vanished since the metadata read answers 404 (nothing has been written yet then).
    *
-   * One query reads either the copy or the text, never both. A row whose body went NULL or
-   * vanished since the metadata read answers 404 (nothing has been written yet then).
+   * Disk cache (impl-plan DD-5 of 2026-11-24-session-parts-disk-cache), for numeric revisions:
    *
-   * Disk cache (impl-plan DD-5 of 2026-11-24-session-parts-disk-cache):
+   * - hit — when `<cache>/<logId>/<rev>.json.gz` exists, a revision-only query confirms that it is
+   *   still current, and the file is streamed with the same headers (gzip as is, or gunzipped). A
+   *   stale revision, or a file whose first read fails, falls through to the database path; a
+   *   vanished row answers 404 before anything is written;
+   * - miss — a gzip answer is written to the cache while it is sent. The file appears only after
+   *   the whole answer has been sent.
    *
-   * - hit — when the metadata names a numeric revision with a valid copy and
-   *   `<cache>/<logId>/<rev>.json.gz` exists, a revision-only query (no body column read)
-   *   confirms the copy is still current, and the file is streamed with the same headers
-   *   (gzip as is, or gunzipped). A stale revision, or a file whose first read fails, falls
-   *   through to the database path; a vanished row answers 404 before anything is written;
-   * - miss — the single query above, unchanged; after the answer is sent, a valid numeric-
-   *   revision copy is written to the cache in the background (whatever the client accepted).
+   * `stripped` (FR-23): an artisyn part for a viewer who is not the session owner. The personal
+   * harness bodies are stripped block by block; the stored parts and the disk cache hold the
+   * owner's bytes and are not used.
    */
   async streamPart(
     req: Request,
@@ -219,11 +237,7 @@ export class SessionLogPartsService {
     meta: TreeLogRowMeta,
     stripped = false,
   ): Promise<void> {
-    if (stripped) {
-      await this.sendStrippedPart(req, res, meta);
-      return;
-    }
-    if (this.cache.enabled && meta.bodyRev !== null && meta.gzReady) {
+    if (!stripped && this.cache.enabled && meta.bodyRev !== null) {
       if (await this.streamFromCache(req, res, meta.logId, meta.bodyRev)) {
         partCacheCounters.hit();
         return;
@@ -231,100 +245,111 @@ export class SessionLogPartsService {
       partCacheCounters.miss();
     }
 
-    // The ETag names the revision of the bytes actually sent: the row may have been rewritten
-    // since the metadata read, and a stale ETag would let a later 304 pin the old body.
-    const result = await this.db.execute(sql`
-      SELECT CASE WHEN body_rev IS NOT NULL AND body_gz_rev = body_rev
-                  THEN body_gz END AS gz,
-             CASE WHEN body_rev IS NOT NULL AND body_gz_rev = body_rev AND body_gz IS NOT NULL
-                  THEN NULL ELSE body::text END AS t,
-             COALESCE(body_rev::text,
-                      'u' || ((extract(epoch from updated_at) * 1e6)::bigint)::text) AS rev
-        FROM logs
-       WHERE id = ${meta.logId}
-    `);
-    const row = (result.rows as unknown as PartBodyRow[])[0];
-    if (row === undefined || (row.gz === null && row.t === null)) {
-      throw new NotFoundException('Session log part not found');
-    }
-
-    res.setHeader('Vary', 'Accept-Encoding');
-    res.setHeader('ETag', `"${row.rev}"`);
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.status(200);
-
-    if (row.gz !== null) {
-      if (acceptsGzip(req)) {
-        res.setHeader('Content-Encoding', 'gzip');
-        res.setHeader('Content-Length', String(row.gz.length));
-        await writeChunk(res, row.gz);
-        res.end();
-        this.fillCache(meta.logId, row.rev, row.gz);
+    const project = stripped ? stripArtisynBodyText : undefined;
+    const cacheFile: { fill: PartCacheFill | null } = { fill: null };
+    const write = async (tx: DrizzleTx): Promise<void> => {
+      const head = await this.bodies.head(tx, meta.logId);
+      if (head === null) {
+        throw new NotFoundException('Session log part not found');
+      }
+      // The ETag names the revision of the bytes actually sent: the row may have been rewritten
+      // since the metadata read, and a stale ETag would let a later 304 pin the old body.
+      const etag = `"${head.rev}${stripped ? STRIPPED_ETAG_SUFFIX : ''}"`;
+      if (!head.isArray) {
+        const text = await this.bodies.valueText(tx, head.logId);
+        startAnswer(res, etag);
+        await writeChunk(res, project ? project(text) : text);
         return;
       }
-      const gunzip = Readable.from([row.gz]).pipe(zlib.createGunzip());
-      try {
-        for await (const chunk of gunzip) {
-          if (Buffer.isBuffer(chunk)) await writeChunk(res, chunk);
+      if (acceptsGzip(req)) {
+        const size = stripped
+          ? null
+          : await this.bodies.readyGzipBytes(tx, head.logId);
+        if (!stripped && CACHEABLE_REV_RE.test(head.rev)) {
+          cacheFile.fill = await this.cache.startFill(
+            head.logId,
+            head.rev,
+            size,
+          );
         }
-      } finally {
-        gunzip.destroy();
+        startAnswer(res, etag);
+        res.setHeader('Content-Encoding', 'gzip');
+        if (size !== null) res.setHeader('Content-Length', String(size));
+        for await (const chunk of joinGzip(
+          this.bodies.gzipParts(tx, head, project),
+        )) {
+          await cacheFile.fill?.write(chunk);
+          await writeChunk(res, chunk);
+        }
+        return;
       }
-      res.end();
-      this.fillCache(meta.logId, row.rev, row.gz);
-      return;
+      startAnswer(res, etag);
+      await writeChunk(res, '[');
+      for await (const piece of this.bodies.innerText(
+        tx,
+        head.logId,
+        project,
+      )) {
+        await writeChunk(res, piece);
+      }
+      await writeChunk(res, ']');
+    };
+    try {
+      await this.bodies.snapshot(write);
+    } catch (err) {
+      await cacheFile.fill?.abort();
+      throw err;
     }
-
-    if (row.t !== null) await writeChunk(res, row.t);
     res.end();
+    cacheFile.fill?.commit();
+  }
+
+  /** The ETag of one block; 404 when there is none or the body has not moved to blocks yet. */
+  async blockETag(
+    logId: number,
+    blockNo: number,
+    stripped: boolean,
+  ): Promise<string> {
+    const checksum =
+      blockNo > MAX_BLOCK_NO
+        ? null
+        : await this.bodies.blockChecksum(logId, blockNo);
+    if (checksum === null) throw blockNotFound();
+    return `"${blockRev(checksum, stripped)}"`;
   }
 
   /**
-   * FR-23: an artisyn part for a viewer who is not the session owner. The body is read as text
-   * (never from the gzip copy or the disk cache, which hold the owner's bytes), the personal
-   * harness bodies are stripped, and the result is sent gzipped when the client accepts it.
+   * Writes one block of a body as a JSON array of its lines. The caller has already checked that
+   * it exists ({@link blockETag}); the ETag sent is that of the bytes read here.
    */
-  private async sendStrippedPart(
+  async sendBlock(
     req: Request,
     res: Response,
-    meta: TreeLogRowMeta,
+    logId: number,
+    blockNo: number,
+    stripped: boolean,
   ): Promise<void> {
-    const result = await this.db.execute(sql`
-      SELECT body::text AS t,
-             COALESCE(body_rev::text,
-                      'u' || ((extract(epoch from updated_at) * 1e6)::bigint)::text) AS rev
-        FROM logs
-       WHERE id = ${meta.logId}
-    `);
-    const row = (
-      result.rows as unknown as { t: string | null; rev: string }[]
-    )[0];
-    if (row === undefined || row.t === null) {
-      throw new NotFoundException('Session log part not found');
+    const project = stripped ? stripArtisynBodyText : undefined;
+    if (!acceptsGzip(req)) {
+      const block = await this.bodies.blockText(logId, blockNo, project);
+      if (block === null) throw blockNotFound();
+      startAnswer(res, `"${blockRev(block.checksum, stripped)}"`);
+      await writeChunk(res, block.text);
+      res.end();
+      return;
     }
-    const text = stripArtisynBodyText(row.t);
-
-    res.setHeader('Vary', 'Accept-Encoding');
-    res.setHeader('ETag', `"${row.rev}${STRIPPED_ETAG_SUFFIX}"`);
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.status(200);
-    if (acceptsGzip(req)) {
-      const gz = zlib.gzipSync(Buffer.from(text, 'utf8'));
-      res.setHeader('Content-Encoding', 'gzip');
-      res.setHeader('Content-Length', String(gz.length));
-      await writeChunk(res, gz);
-    } else {
-      await writeChunk(res, text);
+    const block = await this.bodies.blockGzip(logId, blockNo, project);
+    if (block === null) throw blockNotFound();
+    startAnswer(res, `"${blockRev(block.checksum, stripped)}"`);
+    res.setHeader('Content-Encoding', 'gzip');
+    res.setHeader(
+      'Content-Length',
+      String(joinedGzipBytes(1, block.part.gz.length)),
+    );
+    for await (const chunk of joinGzip([block.part])) {
+      await writeChunk(res, chunk);
     }
     res.end();
-  }
-
-  /** DD-5 step 4: a background cache fill of a served copy with a numeric revision. */
-  private fillCache(logId: number, rev: string, gz: Buffer): void {
-    if (!CACHEABLE_REV_RE.test(rev)) return;
-    this.cache.store(logId, rev, gz);
   }
 
   /**
@@ -342,16 +367,13 @@ export class SessionLogPartsService {
     if (hit === null) return false;
     try {
       const result = await this.db.execute(sql`
-        SELECT body_rev::text AS rev,
-               (body_rev IS NOT NULL AND body_gz_rev = body_rev AND body_gz IS NOT NULL) AS gz_ok
-          FROM logs
-         WHERE id = ${logId}
+        SELECT body_rev::text AS rev FROM logs WHERE id = ${logId}
       `);
-      const revRow = (result.rows as unknown as PartRevRow[])[0];
+      const revRow = (result.rows as { rev: string | null }[])[0];
       if (revRow === undefined) {
         throw new NotFoundException('Session log part not found');
       }
-      if (revRow.gz_ok !== true || revRow.rev !== bodyRev) return false;
+      if (revRow.rev !== bodyRev) return false;
 
       // Probe the file before any header goes out, so a read failure can still fall back (FR-10).
       const rest = hit.stream[Symbol.asyncIterator]();
@@ -371,12 +393,7 @@ export class SessionLogPartsService {
         return false;
       }
 
-      res.setHeader('Vary', 'Accept-Encoding');
-      res.setHeader('ETag', `"${bodyRev}"`);
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.status(200);
-
+      startAnswer(res, `"${bodyRev}"`);
       if (acceptsGzip(req)) {
         res.setHeader('Content-Encoding', 'gzip');
         res.setHeader('Content-Length', String(hit.size));

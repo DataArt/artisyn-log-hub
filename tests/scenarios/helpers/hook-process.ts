@@ -765,12 +765,20 @@ export async function startTcpForwarder(targetPort: number): Promise<TcpForwarde
   };
 }
 
+/** Realtime send interval of a receiver in a step that is not about the interval itself (product: 5 s). */
+export const FAST_REALTIME_MS = 500;
+
 export interface ReceiverParams {
   port?: number;
   dir?: string;
   owner?: { gitRoot: string; repo: string };
   idleTimeoutMs?: number;
   maxBodyBytes?: number;
+  /**
+   * `ARTISYN_OTEL_RT_MIN_INTERVAL_MS` (hook 5.3.0+; the receiver accepts 100…5000): floor and default
+   * of the realtime send interval. Unset → the 5 s of the product.
+   */
+  realtimeMinIntervalMs?: number;
 }
 
 export interface ReceiverProcess {
@@ -796,9 +804,11 @@ export function spawnReceiver(toolDir: string, params: ReceiverParams, { useEnv 
     'ARTISYN_OTEL_OWNER_JSON',
     'ARTISYN_OTEL_IDLE_TIMEOUT_MS',
     'ARTISYN_OTEL_MAX_BODY_BYTES',
+    'ARTISYN_OTEL_RT_MIN_INTERVAL_MS',
   ]) {
     delete env[name];
   }
+  if (params.realtimeMinIntervalMs !== undefined) env.ARTISYN_OTEL_RT_MIN_INTERVAL_MS = String(params.realtimeMinIntervalMs);
   const put = (flag: string, envName: string, value: string | number | undefined) => {
     if (value === undefined) return;
     if (useEnv) env[envName] = String(value);
@@ -1151,6 +1161,11 @@ export interface SharedReceiverParams {
    * backoff (default 1000 ms; the receiver accepts 20…60000). Unset → the receiver's default.
    */
   forwardBackoffMinMs?: number;
+  /**
+   * `ARTISYN_OTEL_RT_MIN_INTERVAL_MS` (hook 5.3.0+; the receiver accepts 100…5000): floor and default
+   * of the realtime send interval. Unset → the 5 s of the product.
+   */
+  realtimeMinIntervalMs?: number;
 }
 
 /**
@@ -1166,6 +1181,7 @@ export function spawnSharedReceiver(toolDir: string, params: SharedReceiverParam
   const env: Record<string, string | undefined> = { ...process.env, ...SCENARIO_HOOK_ENV, ...fakeHomeEnv(params.home) };
   for (const name of Object.keys(env)) if (name.startsWith('ARTISYN_OTEL_')) delete env[name];
   if (params.forwardBackoffMinMs !== undefined) env.ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS = String(params.forwardBackoffMinMs);
+  if (params.realtimeMinIntervalMs !== undefined) env.ARTISYN_OTEL_RT_MIN_INTERVAL_MS = String(params.realtimeMinIntervalMs);
   const argv = [
     ...(params.clock ? ['--require', params.clock.preload] : []),
     path.join(toolDir, 'otel-receiver.js'),

@@ -10,8 +10,8 @@
  * Loaded by Playwright and, per DD C13, directly by Node's type stripping (the doc-audit script),
  * so this module imports nothing and uses erasable syntax only.
  *
- * Tabs kept in component state (team detail, API keys) have no URL: their rows are reached by a
- * click, so their `route` is the page that holds them.
+ * Tabs kept in component state (team detail) have no URL: their rows are reached by a click, so
+ * their `route` is the page that holds them.
  *
  * Templates: `route` is an app route pattern from `client/src/app-routes.ts` (`:repoId`,
  * `:teamId` are filled from the tour's params); `query`, `expectText`, `forbidText` and
@@ -150,9 +150,6 @@ const ANON_ROWS: ScreenRow[] = [
     modes: A,
     title: 'Login (auth mode none: e-mail only)',
     expectText: 'Enter your email to continue',
-    // The walk holds this request of the signed-in Home until after «Edit email» (tour-01-anon),
-    // so it answers 401 — the stale 401 the app must not answer by re-identifying.
-    expectedNetwork: [{ url: '/api/v1/invitations$', status: 401 }],
     // authentication-modes.md has no H2: the whole page is the mode table.
     docRef: {
       file: `${HELP}/authentication-modes.md`,
@@ -331,6 +328,22 @@ const ADMIN_ROWS: ScreenRow[] = (
         heading: 'How cost is calculated',
       },
     },
+    {
+      id: 'admin.access-tokens',
+      tab: { group: 'admin', id: 'access-tokens' },
+      title: 'Admin: Access Tokens',
+      expectText: 'Allow personal access tokens on this server',
+      docRef: { file: `${HELP}/access-tokens-admin.md`, heading: 'Turn tokens on' },
+      screenshot: true,
+    },
+    {
+      id: 'admin.m2m',
+      tab: { group: 'admin', id: 'm2m' },
+      title: 'Admin: M2M',
+      // Shown because every stand is started with an M2M token (modes.ts).
+      expectText: 'What the token can do',
+      docRef: { file: `${HELP}/m2m-api.md`, heading: 'The M2M page' },
+    },
   ] satisfies Array<Omit<ScreenRow, 'story' | 'route' | 'role' | 'modes'>>
 ).map((r): ScreenRow => ({
   ...r,
@@ -508,6 +521,27 @@ const OWNER_REPO_ROWS: ScreenRow[] = (
         file: `${HELP}/security-hardening.md`,
         heading: '3.6 API keys (hook authentication)',
       },
+    },
+    {
+      // Whether tokens are on depends on the other scenarios of the stand; S-KEY-01 walks both states.
+      id: 'api-keys.access-tokens',
+      route: '/api-keys',
+      query: '?tab=access-tokens',
+      tab: { group: 'apikeys', id: 'access-tokens' },
+      title: 'API keys: Access tokens',
+      expectTestId: 'access-tokens-tab',
+      docRef: { file: `${HELP}/access-tokens.md`, heading: 'Create a token' },
+      screenshot: true,
+    },
+    {
+      // Public, without the app shell; S-PLAT-01 opens it signed out.
+      id: 'api-reference',
+      route: '/api-reference',
+      title: 'API reference',
+      expectTestId: 'api-reference',
+      expectText: '/api/v1/sessions/retention-days',
+      docRef: { file: `${HELP}/access-tokens.md`, heading: 'API reference' },
+      screenshot: true,
     },
     {
       id: 'map',
@@ -1151,6 +1185,9 @@ const HELP_ARTICLES: Array<[string, string]> = [
   ['getting-started', 'Your first session'],
   ['authentication-modes', 'Authentication modes'],
   ['server-configuration', 'Server settings'],
+  ['larger-solution', 'Log Hub as part of a larger solution'],
+  ['m2m-api', 'Connect a larger platform (M2M API)'],
+  ['m2m-guide', 'Log Hub as a module of a larger platform: the M2M API'],
   ['trust-model', 'Trust model'],
   ['deployment-architecture', 'Deployment architecture & data flow'],
   ['how-hook-works', 'How the Telemetry Hook Works'],
@@ -1164,12 +1201,14 @@ const HELP_ARTICLES: Array<[string, string]> = [
   ['session-log', 'Session Log'],
   ['analytics-reports', 'Analytics & Reports'],
   ['budgets', 'Budgets'],
+  ['access-tokens', 'Access tokens and the API'],
   ['okf-tab', 'OKF tab'],
   ['otel-tab', 'OTEL tab'],
   ['otel-architecture', 'OTEL collection architecture'],
   ['cost-and-context', 'Understanding Cost & Context'],
   ['tuning-your-setup', 'Tuning Your Setup'],
   ['otel-admin-guide', 'OTEL for organization admins'],
+  ['access-tokens-admin', 'Manage access tokens'],
   ['data-collection', 'Data Collection & Upload'],
   ['component-reference', 'Artisyn Log Hub — Component Reference'],
   ['security-hardening', 'Artisyn Log Hub — Security Hardening & Configuration Guide'],
@@ -1183,6 +1222,7 @@ const HELP_ARTICLES: Array<[string, string]> = [
 const HELP_SOURCE: Record<string, string> = {
   'install-hook': 'hook/INSTALL_HOOK.md',
   'how-hook-works': 'hook/HOW_HOOK_WORKS.md',
+  'm2m-guide': 'm2m/README.md',
 };
 
 const HELP_ROWS: ScreenRow[] = HELP_ARTICLES.map(([slug, h1]): ScreenRow => ({

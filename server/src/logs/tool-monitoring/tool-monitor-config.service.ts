@@ -50,6 +50,31 @@ export const EMPTY_TOOL_MONITOR_CONFIG: ToolMonitorConfigJson = {
   tools: [],
 };
 
+/** Names that can never be monitored. */
+export const TOOL_MONITOR_DENYLIST = TOOL_DENYLIST.map((e) => e.name);
+
+/** Whose tool list it is. A team's list belongs to its link, found by team and URL. */
+export type ToolMonitorConfigOwner =
+  | { level: 'personal'; userId: number; repoId: number; repoUrl: string }
+  | { level: 'team'; teamId: number; repoUrl: string };
+
+/** One level's own list, without anything the hook reported. */
+export interface ToolMonitorLevelView {
+  config: ToolMonitorConfigJson;
+  /** Per tool of `config`, in its order: the levels the name is enabled at for the viewer. */
+  levels: ToolMonitorLevel[][];
+}
+
+function configOwner(
+  repo: RepositoryRow,
+  teamId: number | undefined,
+): ToolMonitorConfigOwner {
+  const { repoUrl } = repo;
+  return teamId === undefined
+    ? { level: 'personal', userId: repo.userId, repoId: repo.id, repoUrl }
+    : { level: 'team', teamId, repoUrl };
+}
+
 const CAPTURES: readonly ToolMonitorCapture[] = ['full', 'meta'];
 
 function badRequest(field: string, code: string, message: string): never {
@@ -323,14 +348,13 @@ export class ToolMonitorConfigService {
   }
 
   private async readLevel(
-    repo: RepositoryRow,
-    teamId: number | undefined,
+    owner: ToolMonitorConfigOwner,
   ): Promise<ToolMonitorConfigJson> {
-    if (teamId === undefined) {
+    if (owner.level === 'personal') {
       const [row] = await this.db
         .select({ config: repoToolMonitorConfig.config })
         .from(repoToolMonitorConfig)
-        .where(eq(repoToolMonitorConfig.repoId, repo.id));
+        .where(eq(repoToolMonitorConfig.repoId, owner.repoId));
       return readStoredConfig(row?.config);
     }
     const [row] = await this.db
@@ -342,8 +366,8 @@ export class ToolMonitorConfigService {
       )
       .where(
         and(
-          eq(teamRepositories.teamId, teamId),
-          eq(teamRepositories.repoUrl, repo.repoUrl),
+          eq(teamRepositories.teamId, owner.teamId),
+          eq(teamRepositories.repoUrl, owner.repoUrl),
         ),
       );
     return readStoredConfig(row?.config);
@@ -358,7 +382,7 @@ export class ToolMonitorConfigService {
     repoId: number,
     teamId?: number,
   ): Promise<ToolMonitorConfigJson> {
-    return this.readLevel(await this.loadRepo(repoId), teamId);
+    return this.readLevel(configOwner(await this.loadRepo(repoId), teamId));
   }
 
   /**
@@ -375,24 +399,45 @@ export class ToolMonitorConfigService {
   ): Promise<ToolMonitorConfigView> {
     const config = parseToolMonitorConfigBody(body);
     const repo = await this.loadRepo(repoId);
-    const previous = await this.readLevel(repo, teamId);
-    const json = JSON.stringify(config);
-
     if (teamId === undefined) {
       if (repo.userId !== user.id) {
         throw new ForbiddenException();
       }
+    } else if (
+      !(await this.repositoriesService.isTeamOwnerOrManager(teamId, user.id))
+    ) {
+      throw new ForbiddenException('Only the team owner can edit team config');
+    }
+    await this.storeLevelConfig(configOwner(repo, teamId), config);
+    return this.buildConfigView(user, repo.id, teamId);
+  }
+
+  /**
+   * Stores one level's whole list and marks the level's scope sessions stale for newly added or
+   * enabled tools (DD-7). Returns false, and writes nothing, when the stored list is already equal.
+   * Validation (`parseToolMonitorConfigBody`) and access are the caller's job.
+   */
+  async storeLevelConfig(
+    owner: ToolMonitorConfigOwner,
+    config: ToolMonitorConfigJson,
+  ): Promise<boolean> {
+    const previous = await this.readLevel(owner);
+    const json = JSON.stringify(config);
+    // Both sides are normalised copies with the same key order.
+    if (JSON.stringify(previous) === json) return false;
+
+    if (owner.level === 'personal') {
       await this.db.execute(
         sql`INSERT INTO repo_tool_monitor_config (repo_id, config, updated_at)
-            VALUES (${repo.id}, ${json}::jsonb, now())
+            VALUES (${owner.repoId}, ${json}::jsonb, now())
             ON CONFLICT (repo_id)
             DO UPDATE SET config = excluded.config, updated_at = excluded.updated_at`,
       );
     } else {
-      const teamRepositoryId =
-        (await this.repositoriesService.isTeamOwnerOrManager(teamId, user.id))
-          ? await this.findTeamRepositoryId(teamId, repo.repoUrl)
-          : null;
+      const teamRepositoryId = await this.findTeamRepositoryId(
+        owner.teamId,
+        owner.repoUrl,
+      );
       if (teamRepositoryId === null) {
         throw new ForbiddenException(
           'Only the team owner can edit team config',
@@ -408,9 +453,9 @@ export class ToolMonitorConfigService {
 
     const added = newlyEnabledToolNames(previous, config);
     if (added.length > 0) {
-      await this.markScopeStale(repo.id, teamId, added);
+      await this.markScopeStale(owner, added);
     }
-    return this.buildConfigView(user, repo.id, teamId);
+    return true;
   }
 
   /**
@@ -475,26 +520,22 @@ export class ToolMonitorConfigService {
   /**
    * Marks the level's scope sessions of the repository URL stale (`tool_usage_version =
    * NULL`) so the drain re-extracts them with the newly monitored `toolNames` (DD-7, FR-7).
-   * Personal: the owner's sessions of the repository row `repoId`; team: the team members'
+   * Personal: the owner's sessions of their repository row; team: the team members'
    * sessions of every member's repository row for the URL. The root selection is the one
    * `analytics/scoped-sessions.sql.ts` (`loadScopedRootSessions`) uses — the `artisyn` log's
    * session linked through `log_repositories`, uploaded by an in-scope user, not deleted —
    * without its date-range and first-prompt filters, since every session may hold the tool.
    * Marking the roots is enough: the drain rebuilds a claimed session's whole tree.
    */
-  async markScopeStale(
-    repoId: number,
-    teamId: number | undefined,
+  private async markScopeStale(
+    owner: ToolMonitorConfigOwner,
     toolNames: string[],
-  ): Promise<number> {
-    if (toolNames.length === 0) return 0;
-    const repo = await this.loadRepo(repoId);
-
+  ): Promise<void> {
     let repoIds: number[];
     let userIds: number[];
-    if (teamId === undefined) {
-      repoIds = [repo.id];
-      userIds = [repo.userId];
+    if (owner.level === 'personal') {
+      repoIds = [owner.repoId];
+      userIds = [owner.userId];
     } else {
       const rows = await this.db
         .selectDistinct({ id: repositories.id, userId: repositories.userId })
@@ -503,11 +544,11 @@ export class ToolMonitorConfigService {
           teamMembers,
           and(
             eq(teamMembers.userId, repositories.userId),
-            eq(teamMembers.teamId, teamId),
+            eq(teamMembers.teamId, owner.teamId),
           ),
         )
-        .where(eq(repositories.repoUrl, repo.repoUrl));
-      if (rows.length === 0) return 0;
+        .where(eq(repositories.repoUrl, owner.repoUrl));
+      if (rows.length === 0) return;
       repoIds = rows.map((r) => r.id);
       userIds = [...new Set(rows.map((r) => r.userId))];
     }
@@ -532,9 +573,10 @@ export class ToolMonitorConfigService {
     const marked = result.rowCount ?? 0;
     this.logger.log(
       `Tool monitoring: marked ${marked} session(s) stale for ${toolNames.join(', ')} ` +
-        `(repo ${repo.id}${teamId === undefined ? '' : `, team ${teamId}`})`,
+        (owner.level === 'personal'
+          ? `(repo ${owner.repoId})`
+          : `(team ${owner.teamId}, ${owner.repoUrl})`),
     );
-    return marked;
   }
 
   /**
@@ -577,6 +619,32 @@ export class ToolMonitorConfigService {
     );
   }
 
+  /** One level's own list as `viewerId` sees it. */
+  async readLevelView(
+    viewerId: number,
+    owner: ToolMonitorConfigOwner,
+  ): Promise<ToolMonitorLevelView> {
+    const [config, merged] = await Promise.all([
+      this.readLevel(owner),
+      this.resolveMonitoredTools(viewerId, owner.repoUrl),
+    ]);
+    const levelsByKey = new Map(
+      merged.tools.map((t) => [normalizeToolName(t.name), t.levels]),
+    );
+    return {
+      config,
+      levels: config.tools.map((tool) => {
+        const levels = [
+          ...(levelsByKey.get(normalizeToolName(tool.name)) ?? []),
+        ];
+        if (tool.enabled && !levels.includes(owner.level)) {
+          levels.push(owner.level);
+        }
+        return levels;
+      }),
+    };
+  }
+
   /**
    * The config GET DTO (API changes, DD-20): the level's own tool list with, per tool, the
    * levels it is enabled at for the caller, the latest wrapper record time and the panel hint;
@@ -588,15 +656,14 @@ export class ToolMonitorConfigService {
     teamId?: number,
   ): Promise<ToolMonitorConfigView> {
     const repo = await this.loadRepo(repoId);
-    const level: ToolMonitorLevel = teamId === undefined ? 'personal' : 'team';
+    const owner = configOwner(repo, teamId);
     const canEdit =
       teamId === undefined
         ? repo.userId === user.id
         : await this.repositoriesService.isTeamOwnerOrManager(teamId, user.id);
 
-    const [config, merged, statuses] = await Promise.all([
-      this.readLevel(repo, teamId),
-      this.resolveMonitoredTools(user.id, repo.repoUrl),
+    const [{ config, levels }, statuses] = await Promise.all([
+      this.readLevelView(user.id, owner),
       this.loadVisibleWrapStatuses(user, repo, teamId),
     ]);
 
@@ -604,19 +671,13 @@ export class ToolMonitorConfigService {
       (best, s) => (best === null || s.reportedAt > best.reportedAt ? s : best),
       null,
     );
-    const levelsByKey = new Map(
-      merged.tools.map((t) => [normalizeToolName(t.name), t.levels]),
-    );
-
-    const tools: ToolMonitorConfigToolView[] = config.tools.map((tool) => {
-      const levels = [...(levelsByKey.get(normalizeToolName(tool.name)) ?? [])];
-      if (tool.enabled && !levels.includes(level)) levels.push(level);
+    const tools: ToolMonitorConfigToolView[] = config.tools.map((tool, i) => {
       const lastWrapperAt = latestWrapperAt(tool.name, statuses);
       return {
         name: tool.name,
         enabled: tool.enabled,
         capture: tool.capture,
-        levels,
+        levels: levels[i],
         lastWrapperAt,
         hint: tool.enabled
           ? resolveToolHint(tool.name, latest, lastWrapperAt)
@@ -625,12 +686,12 @@ export class ToolMonitorConfigService {
     });
 
     return {
-      level,
+      level: owner.level,
       canEdit,
       paused: config.paused,
       tools,
       wrapStatus: latest === null ? null : toWrapStatusView(latest),
-      denylist: TOOL_DENYLIST.map((e) => e.name),
+      denylist: TOOL_MONITOR_DENYLIST,
     };
   }
 }

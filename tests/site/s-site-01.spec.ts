@@ -30,7 +30,7 @@ const REPO_URL = 'https://github.com/DataArt/artisyn-log-hub';
 const RELEASES_URL = `${REPO_URL}/releases`;
 
 /** Top-nav labels in order (DD-20). */
-const TOP_NAV = ['Home', 'Features', 'Get started', 'Configuration', 'Using Log Hub', 'Data & security', 'FAQ', 'Deck', 'One-pager', 'GitHub ↗'];
+const TOP_NAV = ['Home', 'Features', 'Get started', 'Configuration', 'Integration', 'Using Log Hub', 'Data & security', 'FAQ', 'Deck', 'One-pager', 'GitHub ↗'];
 
 /** The one-pager (site/log-hub-onepager/), relative to the site root. */
 const ONEPAGER = 'log-hub-onepager/index.html';
@@ -62,9 +62,17 @@ const OG_IMAGE_ALT = 'Artisyn Log Hub: It ran alone for 10 minutes, cost $8 and 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 /**
  * Not real mailboxes: the SSH remote form of a git URL used as an example in how-hook-works, and
- * the RFC 2606 reserved-domain placeholders of the small-team-setup `.env` examples.
+ * the RFC 2606 reserved-domain placeholders of the small-team-setup `.env` examples and of the M2M
+ * API reference (m2m/README.md).
  */
-const EMAIL_ALLOWED = new Set(['git@github.com', 'loghub@example.com', 'you@example.com']);
+const EMAIL_ALLOWED = new Set([
+  'git@github.com',
+  'loghub@example.com',
+  'you@example.com',
+  'admin@example.com',
+  'ann@example.com',
+  'lead@example.com',
+]);
 /** Absolute local paths: a Windows drive, a macOS or Linux home folder. */
 const LOCAL_PATH = /\b[A-Za-z]:\\[^\s<"']*|\/Users\/[A-Za-z0-9._-]+|\/home\/[A-Za-z0-9._-]+/g;
 /** Fictional example home folders the docs use on purpose (tuning-your-setup, how-hook-works). */
@@ -385,7 +393,12 @@ test('@S-SITE-01 static site and deck: built, served under a base path, navigabl
       await expect(page.locator('section.anatomy li')).toHaveCount(9);
       await expect(page.locator('section.anatomy li a[href^="features.html#"]')).toHaveCount(9);
       // Six cards: five dimensions plus team scale; speed and autonomy both lead to block I.
-      await expect(page.locator('.cards .card')).toHaveCount(6);
+      // One more card, in a section of its own: Log Hub inside a larger platform.
+      const integration = page.locator('section.cards[aria-labelledby="integration-title"]');
+      await expect(page.locator('.cards .card')).toHaveCount(7);
+      await expect(integration.locator('.card')).toHaveCount(1);
+      await expect(integration.locator('a[href="docs/larger-solution.html"]')).toHaveCount(1);
+      await expect(integration.locator('a[href="docs/m2m-guide.html"]')).toHaveCount(1);
       await expect(page.locator('.cards .card a[href="features.html#i"]')).toHaveCount(2);
       await expect(page.locator('.cards .card a[href="features.html#d"]')).toHaveCount(1);
       // Safety leads to block J (the secret audit) first.

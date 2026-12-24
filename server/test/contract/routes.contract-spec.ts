@@ -2,6 +2,10 @@
 // calls run, so the run's pinned env (AUTH_MODE, E2E_DB_SCHEMA, ...) can be restored below.
 import { envBeforeAppModule, restoreEnv } from '../helpers/env-snapshot.helper';
 import 'reflect-metadata';
+import { execFileSync } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import { join } from 'path';
 import { INestApplication, RequestMethod } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import {
@@ -11,7 +15,10 @@ import {
 } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { AppModule } from '../../src/app.module';
+import { ExtractionThread } from '../../src/logs/extraction/extraction-thread.service';
+import { PAT_READABLE_KEY } from '../../src/pat/pat-readable.decorator';
 import { createTestApp } from '../helpers/create-app.helper';
+import { SourceExtractionThread } from '../helpers/source-extraction-thread.helper';
 import { allCases, registryRoutes } from './registry';
 
 restoreEnv(envBeforeAppModule);
@@ -25,7 +32,8 @@ restoreEnv(envBeforeAppModule);
  *   - both sources agree (a route registered past the controllers is caught);
  *   - router ⊆ registry: a new endpoint cannot land without a contract row;
  *   - registry ⊆ router: a renamed/removed endpoint leaves no dead row behind;
- *   - every row is well-formed (unique id, an oracle or an explicit exclusion with a reason).
+ *   - every row is well-formed (unique id, an oracle or an explicit exclusion with a reason);
+ *   - the routes open to personal access tokens (`@PatReadable`) are those of the OpenAPI document.
  * The expected number of routes is never hard-coded — the sets are compared.
  */
 
@@ -54,6 +62,8 @@ function asList(value: unknown): string[] {
 
 interface DiscoveredRoutes {
   routes: Set<string>;
+  /** Those with `@PatReadable`. */
+  patReadable: Set<string>;
   unsupported: string[];
 }
 
@@ -61,6 +71,7 @@ function routesFromMetadata(app: INestApplication): DiscoveredRoutes {
   const discovery = app.get(DiscoveryService);
   const scanner = app.get(MetadataScanner);
   const routes = new Set<string>();
+  const patReadable = new Set<string>();
   const unsupported: string[] = [];
   for (const wrapper of discovery.getControllers()) {
     const metatype = wrapper.metatype as
@@ -86,12 +97,40 @@ function routesFromMetadata(app: INestApplication): DiscoveredRoutes {
             unsupported.push(`${key} (${metatype.name}.${name})`);
           } else {
             routes.add(key);
+            if (Reflect.hasMetadata(PAT_READABLE_KEY, handler)) {
+              patReadable.add(key);
+            }
           }
         }
       }
     }
   }
-  return { routes, unsupported };
+  return { routes, patReadable, unsupported };
+}
+
+/** The routes of the OpenAPI document that the build makes from the sources, as the router names them. */
+function routesFromOpenApi(): string[] {
+  const dir = fs.mkdtempSync(join(os.tmpdir(), 'artisyn-openapi-'));
+  try {
+    const file = join(dir, 'v1.json');
+    const generator = join(
+      __dirname,
+      '../../../scripts/openapi/generate-openapi.js',
+    );
+    execFileSync(process.execPath, [generator, '--out', file], {
+      stdio: 'pipe',
+    });
+    const { paths } = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+      paths: Record<string, Record<string, unknown>>;
+    };
+    return Object.entries(paths).flatMap(([path, operations]) =>
+      Object.keys(operations).map(
+        (verb) => `${verb.toUpperCase()} ${path.replace(/\{(\w+)\}/g, ':$1')}`,
+      ),
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 interface ExpressLayer {
@@ -131,7 +170,10 @@ describe('contract registry vs the live router', () => {
   beforeAll(async () => {
     const moduleFixture = await Test.createTestingModule({
       imports: [AppModule, DiscoveryModule],
-    }).compile();
+    })
+      .overrideProvider(ExtractionThread)
+      .useClass(SourceExtractionThread)
+      .compile();
     app = await createTestApp(moduleFixture);
     fromMetadata = routesFromMetadata(app);
     fromExpress = routesFromExpress(app);
@@ -184,6 +226,13 @@ describe('contract registry vs the live router', () => {
           dead.map((r) => `  ${r}`).join('\n'),
       );
     }
+  });
+
+  it('the routes open to personal access tokens are exactly those of the OpenAPI document', () => {
+    expect(fromMetadata.patReadable.size).toBeGreaterThan(0);
+    expect(sorted(routesFromOpenApi())).toEqual(
+      sorted(fromMetadata.patReadable),
+    );
   });
 
   it('every registry row is well-formed', () => {

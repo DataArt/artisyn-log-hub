@@ -18,6 +18,7 @@ on:
       - user-docs/**
       - hook/INSTALL_HOOK.md
       - hook/HOW_HOOK_WORKS.md
+      - m2m/README.md
       - scripts/user-docs/**
       - scripts/site/**
       - package.json

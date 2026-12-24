@@ -16,6 +16,7 @@ import {
   okfExternalSnapshots,
   sessionOkfExternalBundles,
 } from '../../database/schema/index';
+import type { LineSource } from '../body-blocks/line-source';
 import { OKF_PATH_MAX_CHARS } from './okf-constants';
 import {
   OKF_SNAPSHOT_ID_RE,
@@ -192,10 +193,10 @@ function validateExternalLine(
  * Result order: first appearance of each key.
  */
 export function extractOkfExternalSnapshots(
-  lines: object[],
+  lines: LineSource,
 ): OkfExternalSnapshotBody[] {
   const byKey = new Map<string, OkfExternalSnapshotBody>();
-  for (const line of lines) {
+  for (const line of lines.only([OKF_EXTERNAL_SNAPSHOT_LINE_TYPE])) {
     const rec = line as AnyRecord;
     if (rec === null || rec['type'] !== OKF_EXTERNAL_SNAPSHOT_LINE_TYPE) {
       continue;
@@ -334,7 +335,7 @@ export async function storeAndBindOkfExternalSnapshots(
   tx: DrizzleDb,
   userId: number,
   sessionRowId: number,
-  lines: object[],
+  lines: LineSource,
 ): Promise<boolean> {
   const bodies = extractOkfExternalSnapshots(lines);
   if (bodies.length === 0) return false;

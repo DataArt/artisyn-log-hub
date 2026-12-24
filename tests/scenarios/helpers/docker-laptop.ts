@@ -25,6 +25,16 @@ import { REPO_ROOT } from './hook-process';
 
 /** The Node LTS image the laptop runs (Active LTS line, full Debian image: has git). */
 export const LAPTOP_IMAGE = 'public.ecr.aws/docker/library/node:24-bookworm';
+/**
+ * Where the image is pulled from, in order: three copies of the same official image. Each registry
+ * limits anonymous pulls per IP, and GitHub's runners share theirs (ECR Public answered a whole
+ * night with `toomanyrequests: Data limit exceeded`), so waiting for one registry is not enough.
+ */
+const LAPTOP_IMAGE_SOURCES = [LAPTOP_IMAGE, 'docker.io/library/node:24-bookworm', 'mirror.gcr.io/library/node:24-bookworm'];
+/** A pull that takes longer is stuck: go on to the next registry. */
+const PULL_TIMEOUT_MS = 8 * 60_000;
+/** Upper bound of {@link ensureLaptopImage}, for the caller's test timeout. */
+export const LAPTOP_IMAGE_WAIT_MS = 30 * 60_000;
 /** The container user's home (root). */
 export const LAPTOP_HOME = '/root';
 /** How the container reaches the host. */
@@ -97,25 +107,34 @@ export async function assertDockerAvailable(): Promise<void> {
 
 /** A registry answer that goes away on its own: rate limits and 5xx-style hiccups. */
 const TRANSIENT_PULL_ERROR = /toomanyrequests|rate exceeded|too many requests|503|502|504|service unavailable|timeout|TLS handshake|connection reset/i;
-/** Pull attempts before giving up; the waits between them grow 10 s, 20 s, 40 s, 60 s, 60 s. */
-const PULL_ATTEMPTS = 6;
+/** Rounds over all sources before giving up; the waits between them grow 10 s, 20 s, 40 s. */
+const PULL_ROUNDS = 4;
 
 /**
  * Pulls the laptop image once when it is not present locally. The nightly matrix starts a dozen
- * jobs at the same second, and the anonymous ECR Public limit answers some of their pulls with
- * `toomanyrequests: Rate exceeded`; such an answer (or a gateway hiccup) is retried with a growing,
- * jittered wait. Any other failure, or the last attempt's, fails the test with docker's message.
+ * jobs at the same second, and an anonymous limit answers some of their pulls with
+ * `toomanyrequests`: the next registry is tried at once and its copy is tagged {@link LAPTOP_IMAGE}.
+ * When every registry refused, the round is repeated after a growing, jittered wait as long as one
+ * of the answers was transient; otherwise the test fails with docker's messages.
  */
 export async function ensureLaptopImage(): Promise<void> {
   if ((await docker(['image', 'inspect', LAPTOP_IMAGE], { timeoutMs: 30_000 })).code === 0) return;
-  for (let attempt = 1; ; attempt++) {
-    const r = await docker(['pull', '-q', LAPTOP_IMAGE], { timeoutMs: 15 * 60_000 });
-    if (r.code === 0) return;
-    const message = (r.stderr || r.stdout).trim().slice(0, 600);
-    if (attempt >= PULL_ATTEMPTS || !TRANSIENT_PULL_ERROR.test(message)) {
-      throw new Error(`docker pull -q ${LAPTOP_IMAGE} failed (${String(r.code)}) after ${attempt} attempt(s): ${message}`);
+  for (let round = 1; ; round++) {
+    const errors: string[] = [];
+    for (const source of LAPTOP_IMAGE_SOURCES) {
+      const r = await docker(['pull', '-q', source], { timeoutMs: PULL_TIMEOUT_MS }).catch(
+        (err: unknown): DockerResult => ({ code: null, stdout: '', stderr: `timeout: ${err instanceof Error ? err.message : String(err)}` }),
+      );
+      if (r.code === 0) {
+        if (source !== LAPTOP_IMAGE) await dockerOk(['tag', source, LAPTOP_IMAGE]);
+        return;
+      }
+      errors.push(`${source}: ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
     }
-    const waitMs = Math.min(60_000, 10_000 * 2 ** (attempt - 1)) + Math.floor(Math.random() * 5_000);
+    if (round >= PULL_ROUNDS || !errors.some((e) => TRANSIENT_PULL_ERROR.test(e))) {
+      throw new Error(`cannot pull the laptop image after ${round} round(s):\n  ${errors.join('\n  ')}`);
+    }
+    const waitMs = 10_000 * 2 ** (round - 1) + Math.floor(Math.random() * 5_000);
     await new Promise((resolve) => setTimeout(resolve, waitMs));
   }
 }

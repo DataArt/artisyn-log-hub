@@ -1,4 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react';
+import type { SessionLogsData } from '../../../api';
+import type { LogLoadStore } from './log-load-store';
 
 /**
  * On-demand loading of a session's log parts (impl-plan DD-30a): the root parts load with the
@@ -15,6 +17,17 @@ export interface SessionPartsValue {
   total: number;
   /** True once every part of the manifest is loaded. */
   allLoaded: boolean;
+  /** The manifest or a part could not be loaded. */
+  error: Error | null;
+  /** Loads again what failed; blocks already loaded are kept. */
+  retry(): void;
+  /** Progress of the logs that load in blocks; null outside a provider. */
+  logLoad: LogLoadStore | null;
+  /**
+   * The first part of a root log that is still loading in blocks. For the Logs tab only: every
+   * other view needs the complete log.
+   */
+  partialLogs: SessionLogsData | undefined;
 }
 
 const resolved = (): Promise<void> => Promise.resolve();
@@ -26,6 +39,10 @@ const DEFAULT_VALUE: SessionPartsValue = {
   loaded: 0,
   total: 0,
   allLoaded: true,
+  error: null,
+  retry: () => undefined,
+  logLoad: null,
+  partialLogs: undefined,
 };
 
 const SessionPartsContext = createContext<SessionPartsValue>(DEFAULT_VALUE);

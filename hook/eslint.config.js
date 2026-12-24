@@ -9,7 +9,7 @@ module.exports = [
 
   {
     // Target all JS files in the project
-    files: ['**/*.js'],
+    files: ['**/*.js', '**/*.cjs'],
 
     languageOptions: {
       ecmaVersion: 2022,
@@ -31,7 +31,9 @@ module.exports = [
         clearInterval: 'readonly',
         setImmediate: 'readonly',
         clearImmediate: 'readonly',
+        AbortSignal: 'readonly',
         URL: 'readonly',
+        fetch: 'readonly',
         URLSearchParams: 'readonly',
       },
     },

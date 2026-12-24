@@ -37,62 +37,120 @@ export type CacheRatioGroupBy =
   | `attr:${string}`
   | `tag:${string}`;
 
+/** Prompt cache traffic of a group of sessions. */
 export interface CacheRatioTokens {
+  /** Number of sessions. In `withDescendants`, every sub-agent counts too. */
   sessionCount: number;
+  /** Tokens read from the prompt cache. */
   cacheReadTokens: number;
+  /** Tokens written to the prompt cache, those of the two fields below together. */
   cacheWriteTokens: number;
+  /** The part of `cacheWriteTokens` that is kept for 5 minutes. */
   cacheWrite5mTokens: number;
+  /** The part of `cacheWriteTokens` that is kept for 1 hour, which costs more. */
   cacheWrite1hTokens: number;
-  /** Ratio-of-sums; `null` when read + write === 0. */
+  /**
+   * Read tokens divided by read and written tokens, 0 to 1; higher is cheaper. Null when there was
+   * no cache traffic.
+   */
   ratio: number | null;
 }
 
+/** Prompt cache traffic of a group of sessions with its cost. */
 export interface CacheRatioScopeTotals extends CacheRatioTokens {
-  /** `null` when no session in scope had a `model_pricing` match. */
+  /**
+   * Cost of the read tokens in US dollars, without sessions whose model has no price. Null when no
+   * session has a price.
+   */
   cacheReadCost: number | null;
+  /**
+   * Cost of the written tokens in US dollars, without sessions whose model has no price. Null when
+   * no session has a price.
+   */
   cacheWriteCost: number | null;
+  /**
+   * Number of sessions without any cache traffic, which have no ratio. Sub-agents are not counted
+   * as sessions; in `withDescendants` a session counts only when its sub-agents had none either.
+   */
   undefinedRatioSessionCount: number;
 }
 
+/** Cache writes with one cause. */
 export interface CacheRatioCauseEntry {
+  /** Number of turns, each a prompt with its answer. */
   turns: number;
+  /** Tokens these turns wrote to the prompt cache. */
   creationTokens: number;
+  /** Share of `totalCreationTokens`, 0 to 1. */
   share: number;
 }
 
+/** Prompt cache traffic of the sessions that started on one day. */
 export interface CacheRatioBucket {
-  /** UTC `YYYY-MM-DD` day key. */
+  /** Day in UTC, as `YYYY-MM-DD`. */
   bucket: string;
+  /** The sessions alone, without sub-agents. */
   root: CacheRatioTokens;
+  /** The sessions together with their sub-agents. */
   withDescendants: CacheRatioTokens;
 }
 
+/** Prompt cache traffic of one group. */
 export interface CacheRatioGroup {
+  /**
+   * Group: a branch (`no branch` for none), an email address, or the value of the attribute or tag.
+   * `Unattributed` stands for sessions without any attributes, `Not determined` for those without a
+   * value of this one, `__untagged__` for those without the tag.
+   */
   group: string;
+  /** The sessions alone, without sub-agents. */
   root: CacheRatioScopeTotals;
+  /** The sessions together with their sub-agents. */
   withDescendants: CacheRatioScopeTotals;
 }
 
+/** Why tokens were written to the prompt cache. */
 export interface CacheRatioCauses {
-  /** Always root-only — the one deliberate asymmetry against the root/withDescendants pair. */
+  /** Always `root`: the causes are known only for the sessions themselves, not for sub-agents. */
   scope: 'root';
+  /** From how many tokens written in one turn a cause is looked for. */
   thresholdTokens: number;
+  /**
+   * Where this number comes from: your own settings of the repository, those of the team, or the
+   * default.
+   */
   thresholdSource: CacheThresholdSource;
-  /** Sessions whose stored cause row was computed with a different threshold. */
+  /** Number of sessions whose causes were computed with an earlier value of the threshold. */
   staleSessionCount: number;
-  /** Sessions with no `session_cause_stats` row for the resolved config scope. */
+  /** Number of sessions whose causes are not known. They are not in the figures below. */
   sessionsWithoutCauseData: number;
+  /** Tokens written to the prompt cache by the sessions with known causes. */
   totalCreationTokens: number;
+  /** Large writes after Claude Code compacted the conversation. */
   compaction: CacheRatioCauseEntry;
+  /**
+   * Large writes in turns that used a file (read, edited, wrote or searched for it) that an earlier
+   * turn of the session had used already.
+   */
   fileReread: CacheRatioCauseEntry;
+  /** Everything else: turns below the threshold and those without a recognized cause. */
   unattributed: CacheRatioCauseEntry;
 }
 
+/** Prompt cache traffic of the sessions of a repository. */
 export interface CacheReadRatioReportData {
+  /** The sessions alone, without sub-agents. */
   root: CacheRatioScopeTotals;
+  /** The sessions together with their sub-agents. */
   withDescendants: CacheRatioScopeTotals;
+  /** The same by day, in order of time. Days without sessions are left out. */
   buckets: CacheRatioBucket[];
+  /**
+   * The same by group, the group with the most cache traffic first; sub-agents do not count for
+   * this order. Absent without `groupBy`.
+   */
   groups?: CacheRatioGroup[];
+  /** Why tokens were written to the prompt cache. */
   causes: CacheRatioCauses;
 }
 

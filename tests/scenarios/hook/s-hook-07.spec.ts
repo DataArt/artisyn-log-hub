@@ -78,6 +78,7 @@ import {
   copyToolDir,
   copyToolDirTo,
   externalIPv4,
+  FAST_REALTIME_MS,
   freeLoopbackPort,
   HOOK_SOURCE_DIR,
   makeFakeGitRepo,
@@ -1318,7 +1319,7 @@ test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tric
     let kPort = kState.port;
     const kHub = await startFakeLogHub((req) =>
       req.path === '/api/v2/otel-realtime'
-        ? { status: 200, body: JSON.stringify({ accepted: { calls: 0, spans: 0 }, cursor: 'v1.1', minIntervalMs: 5000 }) }
+        ? { status: 200, body: JSON.stringify({ accepted: { calls: 0, spans: 0 }, cursor: 'v1.1', minIntervalMs: FAST_REALTIME_MS }) }
         : { status: 201, body: JSON.stringify({ warnings: [] }) },
     );
     keyHub = kHub;
@@ -1368,7 +1369,7 @@ test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tric
     };
     let kReceiver: (ReceiverProcess & { port: number }) | undefined;
     const kStart = async () => {
-      kReceiver = await startSharedReceiver(toolDir, { home: kHome, stateDir: kState.stateDir, port: kPort });
+      kReceiver = await startSharedReceiver(toolDir, { home: kHome, stateDir: kState.stateDir, port: kPort, realtimeMinIntervalMs: FAST_REALTIME_MS });
       receivers.push(kReceiver);
       kPort = kReceiver.port;
     };
@@ -1381,8 +1382,8 @@ test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tric
     const repoO = makeSharedRepo(dirs, 'key-o', '4.0.0', { logs: true, metrics: true, spans: false });
     writeConfig(repoK.root, { base: { serverUrl: kHub.url }, local: { apiKey: 'k-file-K' } });
     writeConfig(repoO.root, { base: { serverUrl: kHub.url }, local: { apiKey: 'k-file-O' } });
-    const rtK = { enabled: true, serverUrl: kHub.url, intervalMs: 5000, keyPath: keyFile(repoK.root), apiKey: 'k-stray-K' };
-    const rtO = { enabled: true, serverUrl: kHub.url, intervalMs: 5000, apiKey: 'k-reg-O' };
+    const rtK = { enabled: true, serverUrl: kHub.url, intervalMs: FAST_REALTIME_MS, keyPath: keyFile(repoK.root), apiKey: 'k-stray-K' };
+    const rtO = { enabled: true, serverUrl: kHub.url, intervalMs: FAST_REALTIME_MS, apiKey: 'k-reg-O' };
 
     await test.step('34. FR-1 / FR-5: a 4.1.0 register (keyPath and a stray apiKey) streams with the key from K’s file, a 4.0.0 register (apiKey, no keyPath) with its registered key; the debounced persist writes no key — K holds its keyPath (keySource keyPath), O the keyPath derived from its gitRoot (keySource register)', async () => {
       await kStart();
@@ -1392,8 +1393,8 @@ test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tric
       expect(await nextBatchKey('ro'), 'an old hook’s key is used from memory').toBe('k-reg-O');
       await expect.poll(() => Object.keys(kRegistry()).sort(), { timeout: 10_000 }).toEqual(['rk', 'ro']);
       const saved = kRegistry();
-      expect(saved.rk.realtime).toEqual({ enabled: true, serverUrl: kHub.url, apiKey: '', intervalMs: 5000, keyPath: keyFile(repoK.root), keySource: 'keyPath' });
-      expect(saved.ro.realtime).toEqual({ enabled: true, serverUrl: kHub.url, apiKey: '', intervalMs: 5000, keyPath: keyFile(repoO.root), keySource: 'register' });
+      expect(saved.rk.realtime).toEqual({ enabled: true, serverUrl: kHub.url, apiKey: '', intervalMs: FAST_REALTIME_MS, keyPath: keyFile(repoK.root), keySource: 'keyPath' });
+      expect(saved.ro.realtime).toEqual({ enabled: true, serverUrl: kHub.url, apiKey: '', intervalMs: FAST_REALTIME_MS, keyPath: keyFile(repoO.root), keySource: 'register' });
       const raw = fs.readFileSync(kRegistryFile, 'utf8');
       for (const key of ['k-file-K', 'k-stray-K', 'k-reg-O', 'k-file-O']) expect(raw, key).not.toContain(key);
     });
@@ -1409,14 +1410,14 @@ test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tric
       const seeded: unknown = JSON.parse(fs.readFileSync(kRegistryFile, 'utf8'));
       if (!isRecord(seeded) || !isRecord(seeded.sessions) || !isRecord(seeded.sessions.ro)) throw new Error('registry.json has no ro entry');
       // What a 4.0.0 receiver wrote: the key on disk, no keyPath / keySource.
-      seeded.sessions.ro.realtime = { enabled: true, serverUrl: kHub.url, apiKey: 'k-seed-O', intervalMs: 5000 };
+      seeded.sessions.ro.realtime = { enabled: true, serverUrl: kHub.url, apiKey: 'k-seed-O', intervalMs: FAST_REALTIME_MS };
       fs.writeFileSync(kRegistryFile, JSON.stringify(seeded), 'utf8');
       await kStart();
       expect(kLog()).toMatch(/registry-load sessions=2 expired=0 keyed=1/);
       expect(await nextBatchKey('ro'), 'the loaded key is used from memory').toBe('k-seed-O');
       await expect.poll(() => fs.readFileSync(kRegistryFile, 'utf8').includes('k-seed-O'), { timeout: 15_000, message: 'the seeded key is rewritten away' }).toBe(false);
       const after = kRegistry();
-      expect(after.ro.realtime).toEqual({ enabled: true, serverUrl: kHub.url, apiKey: '', intervalMs: 5000, keyPath: keyFile(repoO.root), keySource: 'register' });
+      expect(after.ro.realtime).toEqual({ enabled: true, serverUrl: kHub.url, apiKey: '', intervalMs: FAST_REALTIME_MS, keyPath: keyFile(repoO.root), keySource: 'register' });
       for (const [id, entry] of Object.entries(after)) {
         expect(isRecord(entry.realtime) ? entry.realtime.apiKey : null, `${id}: no persisted entry holds a key`).toBe('');
       }
@@ -1432,7 +1433,7 @@ test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tric
       await expect.poll(() => unavailable().length, { timeout: 20_000, message: 'one rt-key-unavailable line' }).toBe(1);
       await kSend('rk');
       // Longer than one realtime interval: a flush with a key would have sent by now.
-      await new Promise((resolve) => setTimeout(resolve, 7000));
+      await new Promise((resolve) => setTimeout(resolve, FAST_REALTIME_MS + 1_500));
       expect(rtKeys('rk').length, 'no realtime request without a key').toBe(before);
       expect(unavailable(), 'logged once per (keyPath, signature)').toHaveLength(1);
       expect(unavailable()[0]).toContain(`keyPath=${file}`);
@@ -1468,7 +1469,7 @@ test('@S-HOOK-07 the OTEL receiver refuses browsers, foreign projects, path tric
       const inner = path.join(outer, 'inner');
       fs.cpSync(makeFakeGitRepo(dirs, { remote: 'git@git.arrakis.test:o/inner.git' }), inner, { recursive: true });
       const tool = copyToolDirTo(path.join(inner, '.artisyn', 'marketplace', 'plugins', 'log-hub-hooks', 'scripts'));
-      writeConfig(inner, { base: { ...QUIET_HOOK_CONFIG, otelEnabled: true, serverUrl: kHub.url }, local: { apiKey: 'k-inner' } });
+      writeConfig(inner, { base: { ...QUIET_HOOK_CONFIG, otelEnabled: true, otelRealtimeIntervalMs: FAST_REALTIME_MS, serverUrl: kHub.url }, local: { apiKey: 'k-inner' } });
       const cwd = path.join(inner, 'src', 'deep');
       fs.mkdirSync(cwd, { recursive: true });
       const sid = 'nested-38';

@@ -33,52 +33,105 @@ export type HarnessUsageGroupBy =
   | `attr:${string}`
   | `tag:${string}`;
 
+/** One skill, rule, MCP server or tool. */
 export interface HarnessUsageRow {
+  /** What it is: a skill, a rule file, an MCP server or a tool. */
   kind: HarnessElementKind;
+  /** Name of it. For a tool of an MCP server: the name without the server. */
   name: string;
-  /** Non-null only for `tool`-kind rows sourced from an MCP server. */
+  /** The MCP server of a tool. Null for a built-in tool and for the other kinds. */
   mcpServer: string | null;
-  /** `kind='mcp'` only; `null` = never reported (old hook / no data yet). */
+  /**
+   * For an MCP server: whether the hook could connect to it last time. Null when it has not
+   * reported that, and for the other kinds.
+   */
   mcpConnected: boolean | null;
+  /**
+   * How often it was used: calls of a tool or skill, or how often a rule was loaded. For an MCP
+   * server: the calls of its tools.
+   */
   uses: number;
+  /**
+   * For a tool: input tokens, without the prompt cache, of the model calls that used it, divided
+   * among the tools of a call. For a skill or a rule: estimated size of the text it added to the
+   * context.
+   */
   inputTokens: number;
+  /**
+   * For a tool: output tokens of the model calls that used it, divided among the tools of a call. 0
+   * for a skill or a rule.
+   */
   outputTokens: number;
-  /** 0..100, within-kind, within-slice. */
+  /** Share of `uses` among all rows of the same kind, 0 to 100. */
   countPct: number;
+  /** Share of input and output tokens among all rows of the same kind, 0 to 100. */
   tokenPct: number;
   /**
-   * `null` = not applicable (skill/rule/built-in-tool/MCP-server row). Whether a `-` should
-   * be rendered instead of a number is `schemaSizeReported`, not this field's nullness.
+   * Estimated size in tokens of the definition of an MCP tool, which it takes from the context of
+   * the model. Null when unknown, and for everything else.
    */
   schemaSizeTokens: number | null;
-  /** `false` => render `-`, never `0`/`null`. */
+  /** Whether `schemaSizeTokens` is known. */
   schemaSizeReported: boolean;
-  /** ISO timestamp, `null` for built-in tools and for usage-only rows absent from inventory. */
+  /**
+   * When the hook first reported it, ISO 8601. Null for a built-in tool and for one the hook never
+   * reported.
+   */
   firstSeen: string | null;
+  /**
+   * When the hook last reported it, ISO 8601. Null for a built-in tool and for one the hook never
+   * reported.
+   */
   lastSeen: string | null;
-  /** `lastSeen` older than the repo's latest self-report. */
+  /**
+   * Whether it was missing from the latest report of the hook, so it is probably gone from the
+   * setup.
+   */
   removed: boolean;
-  /** `kind='skill'` only: `'project' | 'user' | 'plugin' | null` (older hook, or not a skill row). */
+  /**
+   * Where a skill comes from: the repository, the home folder of the user or a plugin. Null when
+   * unknown, and for the other kinds.
+   */
   source: 'project' | 'user' | 'plugin' | null;
 }
 
+/** Use in the sessions of one group. */
 export interface HarnessUsageGroup {
+  /**
+   * Group: a branch (`no branch` for none), an email address, or the value of the attribute or tag.
+   * `Unattributed` stands for sessions without any attributes, `Not determined` for those without a
+   * value of this one, `__untagged__` for those without the tag.
+   */
   group: string;
+  /**
+   * Everything that the hook reported for the repository, also what this group never used, and what
+   * else the group used, by kind, then name.
+   */
   rows: HarnessUsageRow[];
 }
 
+/** Use of the skills, rules, MCP servers and tools of a repository. */
 export interface HarnessUsageReportData {
-  /** `repositories.harness_inventory_reported_at IS NOT NULL`, OR'd across every repo in scope. */
+  /**
+   * Whether the hook has ever reported the skills, rules and servers of the repository. When false,
+   * unused ones are not known, and only what was used is listed.
+   */
   inventoryReported: boolean;
+  /**
+   * Number of all skills, rules, MCP servers and tools, the built-in tools of Claude Code included.
+   */
   elementCount: number;
+  /**
+   * Number of them that were not used in the period, the built-in tools of Claude Code included.
+   */
   neverUsedCount: number;
+  /** All uses together. The calls of an MCP server count once, as those of its tools. */
   totalUses: number;
-  /** Root sessions in scope (date/branch/user filters) — replaces a "total tokens" tile that
-   * double-counted the same context injection across every turn. */
+  /** Number of sessions in the period, sub-agents not counted. */
   sessionCount: number;
-  /** Repo-wide; empty when grouped. */
+  /** One entry for each, by kind, then name. Empty with `groupBy`. */
   rows: HarnessUsageRow[];
-  /** Present iff `groupBy !== 'none'`. */
+  /** The same by group, the group with the most uses first. Absent without `groupBy`. */
   groups?: HarnessUsageGroup[];
 }
 

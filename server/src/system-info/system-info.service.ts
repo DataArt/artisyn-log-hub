@@ -11,6 +11,10 @@ import { resolveInstanceCount } from '../common/instance-count';
 import { workerStatsReporter } from '../cluster/worker-stats-reporter';
 import { PG_POOL } from '../database/database.constants';
 import {
+  LogBlocksMigrationStatus,
+  type LogBlocksMigrationView,
+} from '../logs/body-blocks/log-blocks-migration-status';
+import {
   partCacheCounters,
   sumPartCacheCounters,
 } from '../logs/part-cache/part-cache-counters';
@@ -35,6 +39,7 @@ export class SystemInfoService implements OnModuleDestroy {
   constructor(
     @Inject(PG_POOL) private readonly pool: Pool,
     private readonly partCache: PartCacheService,
+    private readonly logBlocksMigration: LogBlocksMigrationStatus,
   ) {
     this.eventLoopHistogram.enable();
     // Registered once at service construction, never per request: the
@@ -54,10 +59,11 @@ export class SystemInfoService implements OnModuleDestroy {
         ? null
         : Number(instanceEnv),
     );
-    const [db, dbSpace, partCache] = await Promise.all([
+    const [db, dbSpace, partCache, logBlocksMigration] = await Promise.all([
       this.getDbInfo(),
       this.getDbSpace(),
       this.partCache.getAdminView(partCacheCountersView),
+      this.getLogBlocksMigration(),
     ]);
     const cpusVisible = os.availableParallelism();
 
@@ -89,7 +95,23 @@ export class SystemInfoService implements OnModuleDestroy {
       disk: this.getDiskUsage(),
       supervisor,
       partCache,
+      logBlocksMigration,
     };
+  }
+
+  private async getLogBlocksMigration(): Promise<LogBlocksMigrationView> {
+    try {
+      return await this.logBlocksMigration.view();
+    } catch {
+      // Like the other database figures: the rest of the panel stays available.
+      return {
+        moved: 0,
+        remaining: 0,
+        failed: 0,
+        lastError: 'the progress could not be read from the database',
+        finishedAt: null,
+      };
+    }
   }
 
   private getUptime(): SystemInfoResponse['uptime'] {

@@ -1,0 +1,16 @@
+flowchart TB
+  subgraph P[Your platform]
+    S[Platform server<br/>holds the M2M token]
+  end
+  subgraph U[User's machine]
+    C[Platform CLI]
+    H[Log Hub hook]
+  end
+  subgraph L[Log Hub]
+    A[M2M API<br/>users, teams, keys,<br/>repositories, settings]
+    I[Sessions and analytics]
+  end
+  S -->|M2M token| A
+  S -->|the user's own API key| U
+  C -->|installs| H
+  H -->|sessions, with the API key| I

@@ -156,10 +156,32 @@ npx "<server-origin>/static/artisyn-hooks-installer.tgz" install --server-url "<
 > **Security note:** passing `--api-key` embeds the key in your shell history and process list. For shared machines
 > add it to `.artisyn/config/log-hub.local.json` by hand instead (see Configuration below).
 
+#### Install without a terminal
+
+A script, a CI job or another program can run the same command with no terminal attached (stdin closed, a pipe or
+`/dev/null`). Since hook `5.2.3` the installer then asks nothing at all:
+
+```sh
+npx --yes "<server-origin>/static/artisyn-hooks-installer.tgz?v=<hook version>" install --server-url "<server-origin>" --api-key "<your-api-key>" --otel-existing=proxy
+```
+
+- `--yes` answers npx's own "Ok to proceed?" question.
+- `?v=<hook version>` — the field `version` of `<server-origin>/static/installer-version.json` (public, no key
+  needed). Read it before every run: npx keeps one cached installer per command line, so without the suffix it re-runs
+  the first installer it ever downloaded from that address.
+- A missing `.claude/` folder is created without a question. Installers before hook `5.2.3` ask here even without a
+  terminal, and on a closed stdin they end with exit 0 and **nothing installed**.
+- Every other question has a fixed answer: traces on (`--otel-traces=no` turns them off), an existing OTEL collector
+  is kept unless `--otel-existing=` says otherwise, a changed telemetry destination is only a warning, and a downgrade
+  stops with exit 1 unless `--allow-downgrade` is given.
+- The connection check and the closing `claude -p` test run only in a terminal, so a wrong API key is not noticed
+  during such an install.
+
 **What `install` does:**
 1. Validates that `.git/` exists in cwd — exits 1 if not.
-2. Validates that `.claude/` exists in cwd — if missing, prompts `Create it now? [Y/n]` and creates it unless
-   declined (declining exits 1).
+2. Validates that `.claude/` exists in cwd — if missing, a terminal is asked `Create it now? [Y/n]` and the folder
+   is created unless declined (declining exits 1); without a terminal it is created without a question (installer for
+   hook `5.2.3`+, see [Install without a terminal](#install-without-a-terminal)).
 3. Decides what to do with the user-scope OTEL settings, before any file is written: managed by your organization
    (see [Admin-managed OTEL](#admin-managed-otel)), no other collector, or — when another collector is configured —
    `proxy`/`keep`/`replace` (see [An existing OTEL collector](#an-existing-otel-collector)). An unparsable or
@@ -187,7 +209,7 @@ npx "<server-origin>/static/artisyn-hooks-installer.tgz" install --server-url "<
    repo's entry in `~/.artisyn/otel/repos.json`, the receiver copy in `~/.artisyn/otel/bin/` (`core.js` since hook `5.2.0`,
    `otel-receiver.js`, `otel-ensure-receiver.js`, `version.json` — one version-matched set, never replaced by an
    older copy) and the user-scope OTEL keys. Since
-   hook `4.1.0` it also merges two `Read` deny rules into this repo's `.claude/settings.local.json` (see
+   hook `4.1.0` it also merges `Read` deny rules (two; four since hook `5.3.0`) into this repo's `.claude/settings.local.json` (see
    [Configuration](#configuration)). The local file's `otelReceiverPort` is then overwritten with the port the bootstrap returned (hooks older than
    `2.30.0` still read it).
 7. Ensures `.artisyn/config/log-hub.local.json` is git-ignored (via `.artisyn/config/.gitignore`); hard-aborts with
@@ -328,12 +350,18 @@ key is ours while it points at a loopback receiver (`http(s)://127.0.0.1|localho
 port in the installer's allocation range or recorded in `~/.artisyn/otel/port.json` / `otel-port.json` / `log-hub.local.json` / `log-hub.json`. Any other key is ours
 while it holds the installer's value and every endpoint key in the same file is ours. An endpoint repointed at your
 own collector is left untouched, with a `Note:` line saying so, and so are the exporter keys beside it. An `env`
-block left empty by the removal is dropped. The two Log Hub `Read` deny rules (hook `4.1.0`+,
-`Read(~/.artisyn/otel/registry.json)` and `Read(//<path>/.artisyn/config/log-hub.local.json)`) are removed from
+block left empty by the removal is dropped. The Log Hub `Read` deny rules (hook `4.1.0`+,
+`Read(~/.artisyn/otel/registry.json)` and `Read(//<path>/.artisyn/config/log-hub.local.json)`; hook `5.3.0`+ also
+`Read(~/.artisyn/log-hub-pat.local)` and `Read(//<path>/.artisyn/config/log-hub-pat.local)`) are removed from
 `.claude/settings.local.json` the same way — every other rule stays, an emptied `deny` / `permissions` is dropped;
 copies a session wrote into a subdirectory's or a linked worktree's `.claude/settings.local.json` are left (they only
 deny a path). `.claude/settings.local.json` is rewritten (with a `.bak`) only when something was actually removed,
 and is never deleted.
+
+**Personal access token (hook `5.3.0`+).** The token file of this repository goes with `.artisyn/config/`; the token
+itself stays valid until you revoke it in Log Hub. `~/.artisyn/log-hub-pat.local` is kept, because other projects may
+use it: the installer names the file and suggests revoking the token. The scripts in `.artisyn/loghub-api/` are kept
+too; they hold no token.
 
 **Per-user OTEL state (hook `2.30.0`+).** This repo's entry is removed from `~/.artisyn/otel/repos.json`. While other
 repos are still listed, nothing else in the user scope changes (`Kept the per-user OTEL receiver and the OTEL keys in
@@ -384,8 +412,8 @@ entries share (each module runs only when an entry first uses it, so the upload-
 per-tool-call path). Next to them: `wasm/` with the tree-sitter runtime and the Bash / PowerShell grammars (loaded
 only while uploading, to read shell commands) and their licence files, `version.json` and `package.json`
 (`{"type":"commonjs"}`). Hooks `5.0.0`/`5.1.0` shipped one self-contained, unminified bundle per script instead.
-An upgrade from hook 4.x or 5.x removes every file the new archive does not have, so no older module is left
-next to the new files.
+An upgrade from hook 4.x or 5.x removes every file under `scripts/` (and, since hook `5.3.0`, `skills/`) that the new
+archive does not have, so no older module or skill is left next to the new files.
 
 How to audit the minified code (the plugin's own `README.md` gives the exact release, links and commands for this
 hook version): the readable sources are in the public Log Hub repository at the release tag and build to exactly
@@ -424,6 +452,7 @@ it.
         │   ├── otel-ensure-receiver.js      (thin entry)
         │   ├── tool-wrap-powershell.js      (thin entry)
         │   ├── tool-wrap-tee.js             (thin entry)
+        │   ├── pat-connect.js               (thin entry, helper of the loghub-api skill, hook 5.3.0+)
         │   ├── user-state-bootstrap.js      (thin entry)
         │   ├── wasm/
         │   │   ├── web-tree-sitter.wasm
@@ -432,6 +461,9 @@ it.
         │   │   └── <package>.LICENSE        (web-tree-sitter, tree-sitter-bash, tree-sitter-powershell, js-yaml)
         │   ├── package.json
         │   └── version.json
+        ├── skills/                          (hook 5.3.0+)
+        │   └── loghub-api/
+        │       └── SKILL.md
         ├── config-template/
         │   └── log-hub.json
         ├── README.md                        (incl. "The scripts are minified — how to audit them", hook 5.2.0+)
@@ -552,6 +584,9 @@ after a `proxy` choice (see [An existing OTEL collector](#an-existing-otel-colle
 that forwards to your collector also runs for projects without the plugin. It answers within ~500 ms, never prints
 and always exits 0.
 
+`pat-connect.js` (hook `5.3.0`+) is not a hook either: Claude starts it when it uses the
+[`loghub-api` skill](#direct-access-to-log-hub-the-loghub-api-skill).
+
 `send-logs-hook.js` is wired to two events and behaves differently on each:
 
 | Event | Behaviour |
@@ -657,6 +692,9 @@ Hardening checks (hook `3.5.0`+):
   unparsable `settings.local.json` is left byte for byte with one `warn` in `hook.log`. The rules cover the `Read`
   tool only; a `Bash` command or a script that opens the file directly is not stopped by them. Adding them changes
   the harness snapshot id once (local deny rules count towards it; their content is not uploaded).
+- Since hook `5.3.0` two more rules are merged the same way, for the personal access token of the
+  [`loghub-api` skill](#direct-access-to-log-hub-the-loghub-api-skill): `Read(~/.artisyn/log-hub-pat.local)` and
+  `Read(//<absolute path of the installed root's .artisyn/config/log-hub-pat.local>)`.
 - Since hook `4.1.0` the shared receiver no longer keeps the API key: a session registers the path of the installed
   root's `log-hub.local.json` (`keyPath`) instead, and the receiver reads the realtime target (`serverUrl`, `apiKey`,
   …) from that file and its sibling `log-hub.json` when it streams. `~/.artisyn/otel/registry.json` stores
@@ -731,14 +769,15 @@ stray `.artisyn/` folders an older hook left behind can be deleted by hand.
 
 ### Test and diagnostics timing knobs (hook `3.7.0`+)
 
-Two optional environment variables exist for test harnesses and diagnostics; a normal install never sets them.
-Both are read from the process environment only (never from the config files); an unset, blank, non-integer or
+Three optional environment variables exist for test harnesses and diagnostics; a normal install never sets them.
+All are read from the process environment only (never from the config files); an unset, blank, non-integer or
 out-of-range value is ignored and the built-in default applies, so leaving them unset keeps the previous behaviour.
 
 | Variable | Range | Default | Effect |
 |---|---|---|---|
 | `ARTISYN_GIT_TIMEOUT_MS` | 100…60000 ms | 2000 ms | Budget of each short `git` call the hook makes (`git()` / `gitWithInput()` in `git-context.js`: rev-parse, remote, config, check-ignore, …). Calls with their own longer budget (e.g. the code inventory's 10 s history scan) are unchanged. |
 | `ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS` | 20…60000 ms | 1000 ms | First step of the OTEL receiver's proxy-forward retry backoff (`min(step · 2^(attempt−1), 60000)`); the 60 s cap and the 6-attempt limit stay. Read once when the receiver starts. |
+| `ARTISYN_OTEL_RT_MIN_INTERVAL_MS` (hook `5.3.0`+) | 100…5000 ms | 5000 ms | Floor and default of the OTEL receiver's realtime send interval (`otelRealtimeIntervalMs`). It can only shorten the interval; the `minIntervalMs` a server answers still raises it. Read once when the receiver starts. |
 
 ### Config keys and defaults
 
@@ -783,6 +822,57 @@ a number is expected, or a negative number) falls back to its default and logs o
 and key — the hook never throws or blocks a tool call over a config problem.
 
 For event schemas and upload mechanics: [HOW_HOOK_WORKS.md](HOW_HOOK_WORKS.md)
+
+---
+
+## Direct access to Log Hub (the `loghub-api` skill)
+
+Since hook `5.3.0` the plugin also installs a Claude Code skill, `loghub-api`. Ask Claude to connect to Log Hub, or ask
+a question about your data ("how many sessions did I have in December?"). Claude then reads the API reference of your
+own Log Hub server (`<server-origin>/#/api-reference`) and answers with small Node.js scripts that it writes for the
+question. The skill can only read, and sees what you see in the Log Hub UI.
+
+It needs a **personal access token**, which is not the API key of the hook:
+
+1. An admin turns access tokens on for the server and allows them for you; both are off by default.
+2. You create a token on `<server-origin>/#/api-keys?tab=access-tokens`.
+3. You paste it into the file that Claude names. **Never paste it into the chat:** the transcript is uploaded to Log
+   Hub. If it happened, revoke the token and create a new one.
+
+| | In a git repository | Elsewhere |
+|---|---|---|
+| Token file (plain text, only the token) | `.artisyn/config/log-hub-pat.local` | `~/.artisyn/log-hub-pat.local` |
+| Claude's scripts, kept for later questions | `.artisyn/loghub-api/` | `~/.artisyn/loghub-api/` |
+| The last connection that worked: server address and path of the token file, never the token (hook `5.4.0`+) | `.artisyn/loghub-api/connection.json` | `~/.artisyn/loghub-api/connection.json` |
+
+If you already keep the token in a file of your own, tell Claude its path. The file is used where it is (hook `5.4.0`+).
+
+Claude has to be told only once: later sessions read `connection.json` when the skill loads. Git ignores the file; one that
+git tracks is not used. To forget the connection, delete the file.
+
+The skill runs one command of its own while it loads (`pat-connect.js saved`, which reads local files only) and pre-approves
+exactly this command. If your permission rules deny it or always ask for it, or your organization's managed settings set
+`allowManagedPermissionRulesOnly`, Claude Code may refuse to load the skill (`Shell command permission check failed`). Then
+allow `Bash(node *pat-connect.js* saved)` in the settings that apply.
+
+The helper `scripts/pat-connect.js` creates both and makes sure that git ignores them. It refuses to create the token
+file while git tracks a file of that name. Each of its commands prints one JSON object and never the token:
+
+| Command | What it does |
+|---|---|
+| `status` | Asks the server whether tokens are available: `ok`, `server_too_old`, `pat_off`, `unreachable` or `not_configured`; also returns the links to the token page and the API reference |
+| `prepare` | Creates the empty token file and the scripts folder with the API client `loghub-client.cjs`; keeps an existing token. With `--token-file <path>` it creates no token file, but adds yours to the `.gitignore` of its folder if git does not ignore it yet |
+| `check` | Tries the token: `ok`, `empty`, `unreachable`, or why the server refused it (`pat_expired`, `pat_revoked`, …). Also takes `--token-file <path>` |
+| `saved` | Shows the saved connection and the names of Claude's scripts, without asking the server (hook `5.4.0`+) |
+| `routes [<word>…]` | Lists the API routes of your server that contain all the words (hook `5.4.0`+) |
+| `describe <operationId>…` | Prints the parameters and the answer fields of these routes (hook `5.4.0`+) |
+
+The server address comes from the hook config. Outside a repository there is none, so Claude asks you for it and passes
+it as `--server-url <url>`. The `Read` deny rules (see [Configuration](#configuration)) cover both token files in
+projects with the hook, not a file of your own; they stop Claude's `Read` tool, not a script or a shell command.
+
+An older hook has no such skill and works as before. With a Log Hub server that has no access tokens yet, the skill says
+so and the rest of the hook is not affected.
 
 ---
 

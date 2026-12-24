@@ -294,7 +294,7 @@ jobs:
           steps.rows.outputs.sarif == 'true'
           && !github.event.pull_request.head.repo.fork
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/raw/snyk-prod.sarif
           category: snyk-oss
@@ -526,7 +526,7 @@ jobs:
 
   # npm supply chain (FR-6): lockfile-lint (every resolved URL is https on registry.npmjs.org)
   # and `npm audit signatures` (registry signatures and provenance of the installed tree) for the
-  # four npm lock files. Rows: lockfile-lint/npm, npm-signatures/npm.
+  # five npm lock files. Rows: lockfile-lint/npm, npm-signatures/npm.
   supply-chain:
     needs: changes
     runs-on: ubuntu-24.04
@@ -534,7 +534,7 @@ jobs:
     env:
       LOCKFILE_LINT_VERSION: 5.1.0
       # Directories holding the npm lock files in scope. client/ uses bun.lock (no URLs).
-      LOCK_DIRS: . server hook artisyn-hooks-installer
+      LOCK_DIRS: . server hook artisyn-hooks-installer m2m
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1240,7 +1240,7 @@ jobs:
           steps.rows.outputs.sarif == 'true'
           && !github.event.pull_request.head.repo.fork
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/raw/snyk-container.sarif
           category: snyk-container

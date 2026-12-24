@@ -42,6 +42,33 @@ function formatReceivedAt(value: string): string {
   return `${y}-${mo}-${d} ${h}:${mi}:${s}`;
 }
 
+/**
+ * The server's text for a failure that is not the file's fault, e.g. "Session `<id>`: transcript of
+ * 350 MB could not be processed (worker stopped 5 times). The file is kept, an admin can retry it."
+ */
+const NOT_PROCESSED_TEXT =
+  /^Session `[^`]*`: (transcript of \S+ MB could not be processed) \((.*)\)\.( The file is kept, .*)?$/s;
+
+/**
+ * Error lines under the file name. The list already names the session, so a server-side failure is
+ * shown without it; any other text, an older server's included, is shown as it came.
+ */
+function errorLines(message: string): string[] {
+  const match = NOT_PROCESSED_TEXT.exec(message);
+  if (!match) return [message];
+  const [, what, reason, kept] = match;
+  const lines = [`${what[0].toUpperCase()}${what.slice(1)}: ${reason}.`];
+  if (kept) {
+    // A stopped worker or thread is a limit of this version; other causes are the server's setup.
+    lines.push(
+      / stopped \d+ times$/.test(reason)
+        ? 'The file is kept. Retry it after an upgrade.'
+        : 'The file is kept. Retry it when the cause is fixed.',
+    );
+  }
+  return lines;
+}
+
 function StatusCell({ status }: { status: UploadQueueStatus }) {
   return (
     <span className="inline-flex items-center gap-1.5">
@@ -75,7 +102,9 @@ export function UploadQueueEntryRow({ row }: { row: UploadQueueEntry }) {
         {row.fileName}
         {row.status === 'failed' && row.errorMessage && (
           <div className="mt-0.5 text-[11px] text-red-600 dark:text-red-400">
-            {row.errorMessage}
+            {errorLines(row.errorMessage).map((line) => (
+              <div key={line}>{line}</div>
+            ))}
           </div>
         )}
         {row.status === 'partially_uploaded' &&

@@ -209,6 +209,19 @@ function shippedBuildFiles(buildDir = HOOK_BUILD_DIR) {
   return files;
 }
 
+// Claude Code finds a plugin's skills in its `skills/` folder.
+const HOOK_SKILLS_DIR = path.join(ROOT, 'hook', 'skills');
+
+/** `[path below skills/, absolute file]` of every file of the shipped skills, sorted. */
+function shippedSkillFiles(skillsDir = HOOK_SKILLS_DIR) {
+  if (!fs.existsSync(skillsDir)) return [];
+  return fs.readdirSync(skillsDir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.join(entry.parentPath, entry.name))
+    .map((file) => [path.relative(skillsDir, file).split(path.sep).join('/'), file])
+    .sort(([a], [b]) => (a < b ? -1 : 1));
+}
+
 // The docs shipped at the plugin root next to README.md (hook 5.2.0+), so the README's relative
 // links work offline in every install.
 const PLUGIN_DOC_FILES = Object.freeze(['INSTALL_HOOK.md', 'HOW_HOOK_WORKS.md']);
@@ -525,6 +538,10 @@ function packMarketplaceTarball() {
     entries.push([`${PLUGIN_ROOT}/scripts/${rel}`, fs.readFileSync(file)]);
   }
 
+  for (const [rel, file] of shippedSkillFiles()) {
+    entries.push([`${PLUGIN_ROOT}/skills/${rel}`, fs.readFileSync(file)]);
+  }
+
   const releaseVersion = process.env.LOGHUB_RELEASE_VERSION || '';
   const readme = fillHookReadme(fs.readFileSync(HOOK_README, 'utf8'), { hookVersion: version, releaseVersion });
   entries.push([`${PLUGIN_ROOT}/README.md`, readme]);
@@ -653,6 +670,7 @@ module.exports = {
   scriptsStartedByPath,
   findHookEntryProblems,
   shippedBuildFiles,
+  shippedSkillFiles,
   fillHookReadme,
   PLUGIN_DOC_FILES,
   MARKETPLACE_NAME,

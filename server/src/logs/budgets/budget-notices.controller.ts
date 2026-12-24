@@ -24,6 +24,8 @@ import {
   type BudgetNoticesPage,
   type MarkReadInput,
 } from './budget-notices.service';
+import { BUDGET_NOTICES_EXAMPLE } from './budgets.api-examples';
+import { PatReadable } from '../../pat/pat-readable.decorator';
 
 /** `{ids: number[]}` (at most 100 positive integers) or `{all: true}`; 400 otherwise. */
 export function parseMarkReadBody(body: unknown): MarkReadInput {
@@ -60,7 +62,24 @@ export function parseMarkReadBody(body: unknown): MarkReadInput {
 export class BudgetNoticesController {
   constructor(private readonly notices: BudgetNoticesService) {}
 
+  /**
+   * Notices that the spend has reached a threshold of a budget, newest first. You get the notices
+   * that were addressed to you when they were made: those of your own budgets, and those of the
+   * budgets of a team that you owned or managed at that time. Notices of a repository or team that
+   * has been removed are gone. Log Hub makes them in a check that runs every 5 minutes by default;
+   * when several thresholds are crossed at once, only for the highest. Reading them here does not
+   * mark them as read.
+   *
+   * @param limit Most notices to return, 1 to 100; a number outside is moved to the nearest of the
+   *   two. Default: 20.
+   */
   @Get()
+  @PatReadable({
+    summary: 'Your budget notices',
+    tag: 'Budgets',
+    operationId: 'listBudgetNotices',
+    example: BUDGET_NOTICES_EXAMPLE,
+  })
   list(
     @Req() req: Request,
     @Query('before', new ParseIntPipe({ optional: true })) before?: number,

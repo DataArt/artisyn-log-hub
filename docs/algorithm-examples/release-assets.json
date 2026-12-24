@@ -1007,5 +1007,78 @@
       "result": null
     },
     "note": "The old name (Log Hub version, no -vscode-) is no longer a kit asset: no scope."
+  },
+  {
+    "id": "RA-40",
+    "input": {
+      "module": "release-kit",
+      "fn": "zipFiles",
+      "args": [
+        [
+          {
+            "name": "README.md",
+            "zipName": "README.md",
+            "content": "# Log Hub 1.2.3\n"
+          },
+          {
+            "name": "docker-compose.yml",
+            "zipName": "docker-compose.yml",
+            "content": "services:\n"
+          },
+          {
+            "name": "env.example",
+            "zipName": ".env.example",
+            "content": "A=1\n"
+          },
+          {
+            "name": "install.sh",
+            "zipName": "install.sh",
+            "content": "#!/bin/sh\n"
+          },
+          {
+            "name": "install.ps1",
+            "zipName": "install.ps1",
+            "content": "Write-Host 'x'\r\n"
+          }
+        ],
+        {
+          "readme": "# M2M API {{VERSION}}\n",
+          "generator": "#!/usr/bin/env node\n"
+        }
+      ]
+    },
+    "expected": {
+      "result": [
+        {
+          "zipName": "README.md",
+          "content": "# Log Hub 1.2.3\n"
+        },
+        {
+          "zipName": "docker-compose.yml",
+          "content": "services:\n"
+        },
+        {
+          "zipName": ".env.example",
+          "content": "A=1\n"
+        },
+        {
+          "zipName": "install.sh",
+          "content": "#!/bin/sh\n"
+        },
+        {
+          "zipName": "install.ps1",
+          "content": "Write-Host 'x'\r\n"
+        },
+        {
+          "zipName": "m2m/README.md",
+          "content": "# M2M API {{VERSION}}\n"
+        },
+        {
+          "zipName": "m2m/generate-token.js",
+          "content": "#!/usr/bin/env node\n"
+        }
+      ]
+    },
+    "note": "The five kit files under their zip names, then the two m2m/ files byte for byte ({{VERSION}} is not filled there). The loose assets do not change: RA-29 lists no m2m/ file."
   }
 ]

@@ -20,6 +20,7 @@ export type {
   ErrorLogEntry,
   PendingRegistration,
   SystemInfo,
+  SystemInfoLogBlocksMigration,
   SystemInfoPartCache,
   SystemInfoPartCacheCounters,
   SystemInfoPartCacheCurrent,

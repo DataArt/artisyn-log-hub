@@ -14,7 +14,7 @@ Collector scripts (CommonJS, Node built-ins + `gh`), all print JSON to stdout:
 
 | Script | Does |
 |---|---|
-| `scripts/github-stats.js [--save]` | stars / forks / watchers / open issues / open PRs / release downloads, delta vs the last snapshot from an earlier day, issues and PRs updated since then. The token is read-only by design, so traffic, stargazer list and security alerts are not queried |
+| `scripts/github-stats.js [--save]` | stars / forks / watchers / open issues / open PRs / release downloads, the VS Code extension's downloads on the VS Code Marketplace and Open VSX (`snapshot.vscodeExtension`, public APIs via `curl`), delta vs the last snapshot from an earlier day, issues and PRs updated since then. The token is read-only by design, so traffic, stargazer list and security alerts are not queried |
 | `scripts/nightly-scan.js [--save]` | latest `security-scans` result from the `ci-reports` branch vs the last one this check saw (first run: vs the previous `ci-reports` commit); worsened / improved rows, new / resolved Snyk critical+high issues, staleness, last scheduled run |
 | `scripts/local-audit.js` | `npm audit` (root, server, hook) + `bun audit` (client), runtime versions, declared versions of key libraries. Takes 1–3 min |
 
@@ -58,7 +58,9 @@ format given, max ~40 lines". Pass `effort: "lower"` to `nightly` and `github`.
 
 > Run `node .claude/skills/morning-check/scripts/github-stats.js --save`. Output: a small table
 > metric · now · delta since `previousSnapshot` (stars, forks, watchers, open issues, open PRs,
-> total downloads, downloads of the latest release); downloads delta per release when non-zero;
+> total downloads, downloads of the latest release, VS Code extension downloads on the Marketplace
+> and on Open VSX from `snapshot.vscodeExtension` with its published version — a marketplace with
+> `error` shows it, e.g. "not published"); downloads delta per release when non-zero;
 > new / updated issues and PRs since `activitySince` (number, title, author, state, URL — mark
 > authors other than `denistsyplakov` as **external**). First run
 > (no previous snapshot): say "baseline saved, deltas from tomorrow".

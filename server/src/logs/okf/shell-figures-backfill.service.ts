@@ -6,15 +6,17 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { SchedulerRegistry } from '@nestjs/schedule';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { RebuildGovernor } from '../../common/load-governor/rebuild-governor';
 import { DRIZZLE } from '../../database/database.constants';
 import type { DrizzleDb } from '../../database/database.module';
-import { logs, sessionStats } from '../../database/schema/index';
+import { sessionStats } from '../../database/schema/index';
+import { LogBodyReader } from '../body-blocks/log-body-reader';
 import { loadArtisynRootsBySessionIds } from '../change-surface/changed-paths.sql';
-import { countShellInvocations } from '../claude-extractor';
+import { ExtractionThread } from '../extraction/extraction-thread.service';
 import { topAncestorIdsSql } from '../session-tree.sql';
-import { rebuildOkfAccessForNodes } from './okf-access-writer';
+import { TranscriptExtraction } from '../transcript-extraction';
+import { rebuildNodeOkfAccess } from './okf-access-writer';
 import {
   OKF_EXTRACT_VERSION,
   SHELL_FIGURES_BACKFILL_BATCH,
@@ -37,6 +39,8 @@ import {
  * into `session_stats`, rebuilds its OKF access rows and stamps the claimed sessions with the
  * current version, so a crash mid-pass rolls the claim back. A node whose processing throws is
  * logged (its savepoint rolled back) and still stamped, so a poison node cannot loop forever.
+ *
+ * One transcript is read at a time, block by block, and extracted in the extraction thread.
  */
 @Injectable()
 export class ShellFiguresBackfillService
@@ -50,6 +54,8 @@ export class ShellFiguresBackfillService
     @Inject(DRIZZLE) private readonly db: DrizzleDb,
     private readonly schedulerRegistry: SchedulerRegistry,
     private readonly governor: RebuildGovernor,
+    private readonly bodyReader: LogBodyReader,
+    private readonly extractionThread: ExtractionThread,
   ) {}
 
   onModuleInit(): void {
@@ -164,47 +170,43 @@ export class ShellFiguresBackfillService
     });
   }
 
-  /** Recounts one node's commit / PR figures and rebuilds its OKF access rows. */
+  /**
+   * Recounts one node's commit / PR figures and rebuilds its OKF access rows. The body is read
+   * outside `db`, in a snapshot of its own: the pass holds no lock that keeps it from moving.
+   */
   private async reextractNode(
     db: DrizzleDb,
-    node: number,
+    sessionRowId: number,
     rootsOf: (node: number) => readonly string[],
   ): Promise<void> {
-    const bodyRows = await db
-      .select({
-        sessionId: logs.sessionId,
-        logType: logs.logType,
-        body: logs.body,
-      })
-      .from(logs)
-      .where(
-        and(
-          eq(logs.sessionId, node),
-          inArray(logs.logType, ['claude', 'claude-subagent']),
-        ),
-      )
-      .orderBy(asc(logs.id));
-
-    let commits = 0;
-    let prs = 0;
-    for (const row of bodyRows) {
-      if (!Array.isArray(row.body)) continue;
-      const lines = (row.body as unknown[]).filter(
-        (line): line is object => typeof line === 'object' && line !== null,
-      );
-      const counts = countShellInvocations(
-        lines,
-        row.logType === 'claude-subagent',
-      );
-      commits += counts.commits;
-      prs += counts.prs;
+    const setFigures = async (commits: number, prs: number): Promise<void> => {
+      await db
+        .update(sessionStats)
+        .set({ commitCount: commits, prCount: prs })
+        .where(eq(sessionStats.sessionId, sessionRowId));
+    };
+    const extraction = new TranscriptExtraction(
+      this.bodyReader,
+      this.extractionThread,
+    );
+    const [node] = await extraction.transcriptsOf(this.db, [sessionRowId]);
+    if (node === undefined) {
+      await setFigures(0, 0);
+      return;
     }
-
-    await db
-      .update(sessionStats)
-      .set({ commitCount: commits, prCount: prs })
-      .where(eq(sessionStats.sessionId, node));
-    await rebuildOkfAccessForNodes(db, bodyRows, rootsOf);
+    await extraction.withTranscript(this.db, node.logIds, async (file) => {
+      const { commits, prs } = await extraction.run('shell-invocations', file, {
+        isSubagentLog: node.isSubagentLog,
+      });
+      await setFigures(commits, prs);
+      await rebuildNodeOkfAccess(
+        db,
+        extraction,
+        node,
+        file,
+        rootsOf(sessionRowId),
+      );
+    });
   }
 
   private logFailure(message: string, err: unknown): void {

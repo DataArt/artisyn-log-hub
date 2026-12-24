@@ -2,9 +2,14 @@
  * Table test for docs/knowledgebase/algorithms/mcp-call-extraction.md: `extractMcpCalls` over
  * each row's transcript, compared with `expected.calls` (each listed object a subset of the call
  * record plus its stored `agentSaw`). Transcript lines are built the way
- * `okf/okf-access-extractor.algo.spec.ts` builds them (`toEntries`).
+ * `okf/okf-access-extractor.algo.spec.ts` builds them (`toEntries`); every row runs over the lines
+ * in memory and over a line file.
  */
 import { loadExamples } from '../../../../scripts/algo-docs/load-examples.cjs';
+import {
+  LINE_SOURCE_KINDS,
+  withLineSource,
+} from '../../../test/helpers/line-sources.helper';
 import { extractMcpCalls } from './mcp-call-extractor';
 
 interface CallInput {
@@ -80,17 +85,22 @@ function toEntries(input: RowInput): object[] {
   return entries;
 }
 
-it.each(rows)('$id', ({ input, expected }) => {
-  const subagent = input.subagent === true;
-  const result = extractMcpCalls(toEntries(input), {
-    agentId: subagent ? 'agent-1' : null,
-    agentKind: subagent ? 'subagent' : 'root',
-    isSubagentLog: subagent,
-  }).map(({ call, output }) => ({
-    ...call,
-    agentSaw: output.agentSaw ?? null,
-  }));
-  expect(result).toEqual(
-    expected.calls.map((c): unknown => expect.objectContaining(c)),
-  );
+describe.each(LINE_SOURCE_KINDS)('%s source', (kind) => {
+  it.each(rows)('$id', async ({ input, expected }) => {
+    const subagent = input.subagent === true;
+    const calls = await withLineSource(kind, toEntries(input), (entries) =>
+      extractMcpCalls(entries, {
+        agentId: subagent ? 'agent-1' : null,
+        agentKind: subagent ? 'subagent' : 'root',
+        isSubagentLog: subagent,
+      }),
+    );
+    const result = calls.map(({ call, output }) => ({
+      ...call,
+      agentSaw: output.agentSaw ?? null,
+    }));
+    expect(result).toEqual(
+      expected.calls.map((c): unknown => expect.objectContaining(c)),
+    );
+  });
 });

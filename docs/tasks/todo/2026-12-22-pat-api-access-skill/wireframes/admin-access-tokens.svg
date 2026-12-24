@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" font-family="Segoe UI, system-ui, sans-serif">
+<title>Admin Panel, Access Tokens tab: settings and all tokens</title>
+<rect x="0" y="0" width="1280" height="640" rx="0" fill="#fff"/>
+<rect x="0" y="0" width="1280" height="48" rx="0" fill="#fafafa"/>
+<line x1="0" y1="48.5" x2="1280" y2="48.5" stroke="#e4e4e7" stroke-width="1"/>
+<circle cx="24" cy="24" r="8" fill="#334dcc"/>
+<text x="44" y="29" font-size="14" fill="#09090b" font-weight="600">Artisyn Log Hub</text>
+<text x="261" y="29" font-size="14" fill="#09090b" font-weight="600">Home</text>
+<text x="865" y="29" font-size="14" fill="#09090b" font-weight="600">All views</text>
+<circle cx="963" cy="24" r="8" fill="#1d5cff"/>
+<text x="963" y="28" font-size="11" fill="#fff" font-weight="700" text-anchor="middle">?</text>
+<text x="1166" y="29" font-size="14" fill="#71717a" text-anchor="end">admin@example.com</text>
+<text x="1189" y="29" font-size="14" fill="#09090b" font-weight="600">Logout</text>
+<rect x="0" y="91" width="320" height="27" rx="0" fill="#fafafa"/>
+<text x="12" y="109" font-size="12" fill="#a1a1aa" font-weight="600">TEAMS</text>
+<text x="34" y="142" font-size="14" fill="#71717a">Add Team</text>
+<text x="34" y="174" font-size="14" fill="#71717a">Import repo sessions</text>
+<line x1="12" y1="189.5" x2="308" y2="189.5" stroke="#e4e4e7" stroke-width="1"/>
+<text x="15" y="142" font-size="14" fill="#71717a">+</text>
+<text x="34" y="215" font-size="14" fill="#71717a">My API Keys</text>
+<rect x="0" y="227" width="320" height="32" rx="0" fill="#ececee"/>
+<text x="34" y="248" font-size="14" fill="#09090b" font-weight="600">Admin Panel</text>
+<rect x="320" y="49" width="5" height="591" rx="0" fill="#e0e0e3"/>
+<line x1="325" y1="85.5" x2="1280" y2="85.5" stroke="#e4e4e7" stroke-width="1"/>
+<text x="353" y="72" font-size="14" fill="#71717a" font-weight="600">System Info</text>
+<text x="450" y="72" font-size="14" fill="#71717a" font-weight="600">Repos</text>
+<text x="510" y="72" font-size="14" fill="#71717a" font-weight="600">Teams</text>
+<text x="572" y="72" font-size="14" fill="#71717a" font-weight="600">Users</text>
+<text x="628" y="72" font-size="14" fill="#71717a" font-weight="600">Error Logs</text>
+<text x="715" y="72" font-size="14" fill="#71717a" font-weight="600">Upload Queue</text>
+<text x="828" y="72" font-size="14" fill="#71717a" font-weight="600">Data Retention</text>
+<text x="946" y="72" font-size="14" fill="#71717a" font-weight="600">Auth</text>
+<text x="999" y="72" font-size="14" fill="#71717a" font-weight="600">Model Pricing</text>
+<text x="1109" y="72" font-size="14" fill="#09090b" font-weight="600">Access Tokens</text>
+<rect x="1101" y="84" width="108" height="2" rx="0" fill="#09090b"/>
+<rect x="341.5" y="102.5" width="160" height="33" rx="6" fill="#ececee"/>
+<rect x="345" y="106" width="76" height="26" rx="4" fill="#fff"/>
+<text x="383" y="124" font-size="14" fill="#09090b" font-weight="600" text-anchor="middle">Tokens</text>
+<text x="460" y="124" font-size="14" fill="#71717a" font-weight="600" text-anchor="middle">Usage</text>
+<rect x="341.5" y="150.5" width="922" height="92" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<g>
+<rect x="358" y="170" width="36" height="20" rx="10" fill="#334dcc"/>
+<circle cx="384" cy="180" r="8" fill="#fff"/>
+</g>
+<text x="406" y="185" font-size="14" fill="#09090b" font-weight="600">Allow personal access tokens on this server</text>
+<text x="406" y="206" font-size="12" fill="#71717a">Off by default. Each user must also be allowed in the Users tab.</text>
+<text x="406" y="224" font-size="12" fill="#71717a">Turning this off rejects every token; it does not revoke them.</text>
+<text x="900" y="177" font-size="12" fill="#71717a" font-weight="600">Maximum lifetime, days</text>
+<rect x="900.5" y="184.5" width="159" height="33" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<text x="913" y="206" font-size="14" fill="#09090b">90</text>
+<rect x="1068.5" y="185.5" width="63" height="31" rx="6" fill="#334dcc"/>
+<text x="1100" y="206" font-size="14" fill="#fff" font-weight="600" text-anchor="middle">Save</text>
+<text x="900" y="234" font-size="12" fill="#71717a">Empty means no maximum</text>
+<rect x="341.5" y="258.5" width="255" height="33" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<text x="354" y="280" font-size="14" fill="#71717a">Filter by user...</text>
+<rect x="609.5" y="258.5" width="149" height="33" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<text x="622" y="280" font-size="14" fill="#09090b">All statuses</text>
+<path d="M739 273 l4 4 l4 -4" fill="none" stroke="#71717a" stroke-width="1.5"/>
+<text x="349" y="322" font-size="14" fill="#09090b" font-weight="600">Owner</text>
+<text x="510" y="322" font-size="14" fill="#09090b" font-weight="600">Name</text>
+<text x="672" y="322" font-size="14" fill="#09090b" font-weight="600">Created</text>
+<text x="772" y="322" font-size="14" fill="#09090b" font-weight="600">Expires</text>
+<text x="872" y="322" font-size="14" fill="#09090b" font-weight="600">Last used</text>
+<text x="1008" y="322" font-size="14" fill="#09090b" font-weight="600">Status</text>
+<text x="1186" y="322" font-size="14" fill="#09090b" font-weight="600">Actions</text>
+<line x1="341" y1="336.5" x2="1264" y2="336.5" stroke="#09090b" stroke-width="1"/>
+<text x="349" y="367" font-size="13" fill="#09090b">alice@example.com</text>
+<text x="510" y="367" font-size="13" fill="#09090b">Weekly cost report</text>
+<text x="672" y="367" font-size="13" fill="#09090b">2026.12.23</text>
+<text x="772" y="367" font-size="13" fill="#09090b">2027.03.23</text>
+<text x="872" y="367" font-size="13" fill="#09090b">—</text>
+<rect x="1008" y="352" width="57.599999999999994" height="21" rx="10.5" fill="#dcfce7" stroke="#86d9a5"/>
+<text x="1036.8" y="367" font-size="12" fill="#16a34a" font-weight="600" text-anchor="middle">active</text>
+<rect x="1186.5" y="346.5" width="73" height="31" rx="6" fill="#fff" stroke="#dc2626"/>
+<text x="1223" y="367" font-size="14" fill="#dc2626" font-weight="600" text-anchor="middle">Revoke</text>
+<line x1="341" y1="385.5" x2="1264" y2="385.5" stroke="#e4e4e7" stroke-width="1"/>
+<text x="349" y="416" font-size="13" fill="#09090b">alice@example.com</text>
+<text x="510" y="416" font-size="13" fill="#09090b">Team dashboard script</text>
+<text x="672" y="416" font-size="13" fill="#09090b">2026.11.10</text>
+<text x="772" y="416" font-size="13" fill="#09090b">2027.01.31</text>
+<text x="872" y="416" font-size="13" fill="#09090b">2026.12.22 14:05</text>
+<rect x="1008" y="401" width="57.599999999999994" height="21" rx="10.5" fill="#dcfce7" stroke="#86d9a5"/>
+<text x="1036.8" y="416" font-size="12" fill="#16a34a" font-weight="600" text-anchor="middle">active</text>
+<rect x="1186.5" y="395.5" width="73" height="31" rx="6" fill="#fff" stroke="#dc2626"/>
+<text x="1223" y="416" font-size="14" fill="#dc2626" font-weight="600" text-anchor="middle">Revoke</text>
+<line x1="341" y1="434.5" x2="1264" y2="434.5" stroke="#e4e4e7" stroke-width="1"/>
+<text x="349" y="465" font-size="13" fill="#09090b">bob@example.com</text>
+<text x="510" y="465" font-size="13" fill="#09090b">CI metrics</text>
+<text x="672" y="465" font-size="13" fill="#09090b">2026.12.01</text>
+<text x="772" y="465" font-size="13" fill="#09090b">2027.02.28</text>
+<text x="872" y="465" font-size="13" fill="#09090b">2026.12.20 08:30</text>
+<rect x="1008" y="450" width="57.599999999999994" height="21" rx="10.5" fill="#dcfce7" stroke="#86d9a5"/>
+<text x="1036.8" y="465" font-size="12" fill="#16a34a" font-weight="600" text-anchor="middle">active</text>
+<text x="1072" y="465" font-size="12" fill="#b45309">user not allowed</text>
+<rect x="1186.5" y="444.5" width="73" height="31" rx="6" fill="#fff" stroke="#dc2626"/>
+<text x="1223" y="465" font-size="14" fill="#dc2626" font-weight="600" text-anchor="middle">Revoke</text>
+<line x1="341" y1="483.5" x2="1264" y2="483.5" stroke="#e4e4e7" stroke-width="1"/>
+<text x="349" y="514" font-size="13" fill="#09090b">alice@example.com</text>
+<text x="510" y="514" font-size="13" fill="#09090b">Old laptop</text>
+<text x="672" y="514" font-size="13" fill="#09090b">2026.09.01</text>
+<text x="772" y="514" font-size="13" fill="#09090b">2026.11.30</text>
+<text x="872" y="514" font-size="13" fill="#09090b">2026.11.28 09:12</text>
+<rect x="1008" y="499" width="64.19999999999999" height="21" rx="10.5" fill="#f4f4f5" stroke="#d4d4d8"/>
+<text x="1040.1" y="514" font-size="12" fill="#71717a" font-weight="600" text-anchor="middle">expired</text>
+<rect x="1186.5" y="493.5" width="73" height="31" rx="6" fill="#fff" stroke="#dc2626"/>
+<text x="1223" y="514" font-size="14" fill="#dc2626" font-weight="600" text-anchor="middle">Revoke</text>
+<line x1="341" y1="532.5" x2="1264" y2="532.5" stroke="#e4e4e7" stroke-width="1"/>
+<text x="349" y="563" font-size="13" fill="#09090b">carol@example.com</text>
+<text x="510" y="563" font-size="13" fill="#09090b">Notebook</text>
+<text x="672" y="563" font-size="13" fill="#09090b">2026.10.05</text>
+<text x="772" y="563" font-size="13" fill="#09090b">2027.01.03</text>
+<text x="872" y="563" font-size="13" fill="#09090b">2026.10.06 11:40</text>
+<rect x="1008" y="548" width="64.19999999999999" height="21" rx="10.5" fill="#fee2e2" stroke="#fca5a5"/>
+<text x="1040.1" y="563" font-size="12" fill="#dc2626" font-weight="600" text-anchor="middle">revoked</text>
+<line x1="341" y1="581.5" x2="1264" y2="581.5" stroke="#e4e4e7" stroke-width="1"/>
+<text x="341" y="612" font-size="12" fill="#71717a">"user not allowed": the token is still active but rejected until the user is allowed again. Token values are never shown.</text>
+</svg>

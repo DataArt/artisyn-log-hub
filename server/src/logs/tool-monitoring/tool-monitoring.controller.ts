@@ -44,6 +44,13 @@ import {
   type ToolUsageRange,
   type ToolUsageReadScope,
 } from './tool-usage-read.sql';
+import {
+  TOOL_MONITOR_CONFIG_EXAMPLE,
+  TOOL_USAGE_SUMMARY_EXAMPLE,
+  TOOL_CALLS_EXAMPLE,
+  TOOL_CALL_DETAIL_EXAMPLE,
+} from './tool-monitoring.api-examples';
+import { PatReadable } from '../../pat/pat-readable.decorator';
 
 /** Default range length when `from` is omitted (API changes: the last 30 days). */
 const DEFAULT_RANGE_DAYS = 30;
@@ -210,7 +217,21 @@ export class ToolMonitoringController {
     };
   }
 
+  /**
+   * Which command-line tools Log Hub monitors in a repository, and whether the monitoring works on
+   * the machines of its users. MCP servers are always monitored and are not listed.
+   *
+   * Without `teamId`: your own list for the repository, which must be yours. With `teamId`: the
+   * list of the team, readable by every member. A repository or team you have no access to is a
+   * 404.
+   */
   @Get(':repoId/tool-monitoring/config')
+  @PatReadable({
+    summary: 'Tool monitoring configuration of a repository',
+    tag: 'Tool monitoring',
+    operationId: 'getToolMonitoringConfig',
+    example: TOOL_MONITOR_CONFIG_EXAMPLE,
+  })
   async getConfig(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -241,12 +262,34 @@ export class ToolMonitoringController {
   }
 
   /**
-   * The tools tree (DD-11): per-operation aggregates summed into tools, groups and totals for
-   * the range and scope, the monitored CLI tools with no call, and the count of in-scope
-   * sessions still waiting for a rebuild. Status and search do not apply here (DD-18).
-   * `sessionId` (a root session id) narrows everything to that one session tree.
+   * Calls, failures, durations and amounts of data by tool and operation: the tools of MCP servers,
+   * and the command-line tools that are set up for monitoring. Calls made by sub-agents are
+   * included.
+   *
+   * The period applies to a tool within a session or sub-agent as a whole, by its last call there:
+   * when that call is in the period, all calls of the tool in that session or sub-agent are
+   * included, also earlier ones. With `sessionId` and no period, all calls of that session count.
+   *
+   * Without `teamId`: your own sessions in the repository, which must be yours. With `teamId`: the
+   * sessions of the team's members in it that you may see; in a team with restricted access its
+   * owner, managers and trainers see those of the members who have acknowledged that the team can
+   * see them, everyone else only the own ones. A repository or team you have no access to is a 404.
+   * Deleted sessions are left out.
+   *
+   * @param from Start of the period, ISO 8601, inclusive. Without it: 30 days before `to`, or no
+   *   limit when only `sessionId` is given.
+   * @param to End of the period, ISO 8601, inclusive; a date without a time includes that whole day in
+   *   UTC. Without it: now, or no limit when only `sessionId` is given.
+   * @param sessionIdRaw Keeps the calls of one session and its sub-agents: the `sessionId` from the
+   *   session list. Without it: all sessions.
    */
   @Get(':repoId/tool-monitoring/summary')
+  @PatReadable({
+    summary: 'Monitored tool calls summed up by tool',
+    tag: 'Tool monitoring',
+    operationId: 'getToolMonitoringSummary',
+    example: TOOL_USAGE_SUMMARY_EXAMPLE,
+  })
   async getSummary(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -305,10 +348,35 @@ export class ToolMonitoringController {
   }
 
   /**
-   * The calls table (DD-18): one page of calls in range and scope, newest first. `sessionId`
-   * (a root session id) narrows it to that one session tree.
+   * The single calls of monitored tools, newest first: the tools of MCP servers, and the
+   * command-line tools that are set up for monitoring. Calls made by sub-agents are included. The
+   * captured text is not in the list; read it with the route for one call.
+   *
+   * The period applies to a tool within a session or sub-agent as a whole, by its last call there:
+   * when that call is in the period, all calls of the tool in that session or sub-agent are
+   * included, also earlier ones. With `sessionId` and no period, all calls of that session are
+   * listed.
+   *
+   * Without `teamId`: your own sessions in the repository, which must be yours. With `teamId`: the
+   * sessions of the team's members in it that you may see; in a team with restricted access its
+   * owner, managers and trainers see those of the members who have acknowledged that the team can
+   * see them, everyone else only the own ones. A repository or team you have no access to is a 404.
+   * Deleted sessions are left out.
+   *
+   * @param from Start of the period, ISO 8601, inclusive. Without it: 30 days before `to`, or no
+   *   limit when only `sessionId` is given.
+   * @param to End of the period, ISO 8601, inclusive; a date without a time includes that whole day in
+   *   UTC. Without it: now, or no limit when only `sessionId` is given.
+   * @param sessionIdRaw Keeps the calls of one session and its sub-agents: the `sessionId` from the
+   *   session list. Without it: all sessions.
    */
   @Get(':repoId/tool-monitoring/calls')
+  @PatReadable({
+    summary: 'Monitored tool calls',
+    tag: 'Tool monitoring',
+    operationId: 'getToolMonitoringCalls',
+    example: TOOL_CALLS_EXAMPLE,
+  })
   async getCalls(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,
@@ -365,11 +433,20 @@ export class ToolMonitoringController {
   }
 
   /**
-   * One call with its captured text (DD-9, DD-25) and the deep link into the session (DD-19).
-   * 404 when the row or call is missing, the tree is not in this repository's scope, or the
-   * session is not visible to the caller (`assertSessionVisible`, answered as 404 here).
+   * One call with its arguments and the text that was captured: what went into the tool, what it
+   * printed and what Claude got to see. Each text is cut at 100 KiB. The text is as it was in the
+   * session and can hold confidential data.
+   *
+   * A call that does not exist, or that belongs to a session you may not see, is a 404. Ids of
+   * calls change when Log Hub evaluates a session again, so take them from a recent list.
    */
   @Get(':repoId/tool-monitoring/calls/:usageId/:callId')
+  @PatReadable({
+    summary: 'One monitored tool call',
+    tag: 'Tool monitoring',
+    operationId: 'getToolMonitoringCall',
+    example: TOOL_CALL_DETAIL_EXAMPLE,
+  })
   async getCallDetail(
     @Req() req: Request,
     @Param('repoId', ParseIntPipe) repoId: number,

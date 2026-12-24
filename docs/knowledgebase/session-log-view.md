@@ -5,7 +5,7 @@ description: "Session log view (Logs tab): the /logs payload contract (agent- pr
 tags:
   - client
   - logs
-generated: { by: "claude-code", at: "2026-12-10T23:50:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-24T08:35:00Z" }
 ---
 
 # Session Log View
@@ -86,21 +86,24 @@ response type to grep. The named types live only on the client: `SessionLogsData
 in `log-parser.ts`). `WorkflowRun` is the exception: declared in
 `server/src/logs/workflow-extractor.ts` and mirrored by hand in `client/src/models/workflows.ts`.
 
-- **Streaming (bounded memory).** The answer is **streamed one log row at a time**
+- **Streaming (bounded memory).** The answer is **streamed one block of about 4 MB at a time**
   (`SessionLogsStreamService.writeLegacyLogs`, `server/src/logs/session-logs-stream.service.ts`):
   first every access check and every small figure is resolved from metadata only
   (`readTreeLogsMeta` in `server/src/logs/session-tree-logs-meta.ts` — the tree's log rows
   without bodies, root claude/artisyn first, then sub-agents by `sessions.session_id`; stats;
-  workflows; advisor; attribution; harness), 404 / 422 are answered before any byte, then one
-  `SELECT body::text FROM logs WHERE id = $1` per row is written through the backpressure writer
-  (`server/src/logs/streaming/response-stream.ts`). The bytes are identical to the former
-  single-string answer. At most `SESSION_LOGS_MAX_CONCURRENT_STREAMS` (default 2) bodies stream
+  workflows; advisor; attribution; harness), 404 / 422 are answered before any byte, then the
+  bodies are read block by block (`LogBodyText`, `server/src/logs/body-blocks/log-body-text.ts`; a
+  body still in `logs.body` comes through a cursor) in one read-only `REPEATABLE READ` transaction
+  and written through the backpressure writer (`server/src/logs/streaming/response-stream.ts`). The
+  open transaction holds a connection, so a client that reads nothing for 120 s
+  (`CLIENT_STALL_TIMEOUT_MS`) is disconnected; a slow one that keeps reading is not. At most `SESSION_LOGS_MAX_CONCURRENT_STREAMS` (default 2) bodies stream
   per worker at once (`LogStreamLimiter`, FIFO, no timeout; a queued request leaves when its
   client closes). A failure after the first byte destroys the socket — the client sees a broken
   response, never a truncated 200 that parses.
 - **`workflows`** come from `session_stats.workflows`, stored at ingest
   (`readStoredWorkflows`, `server/src/logs/stored-workflows.ts`, keys put back in extractor
-  order); a session the backfill has not reached yet falls back to parsing the root claude body.
+  order); for a session the backfill has not reached yet they are extracted
+  from the root claude body in the extraction thread (`TranscriptWorkflows`).
 - **`main`** = the session's `artisyn` body spliced **before** its `claude` body (one array, artisyn
   lines first). No `claude` row → 404; a null body → 422.
 - **Descendants** (`subagents`): every session below the root at any depth
@@ -148,9 +151,11 @@ DD-8, DD-11..DD-14). Server: `repositories.controller.ts` (`getSessionLogParts`,
   `sessionAttribution`, `harnessSnapshot`) are the very objects `/logs` carries — both routes build
   them in one private method, `gatherSessionLogsMeta`.
 - **`rev`** (DD-8) — `logs.body_rev` (a sequence value the `logs_body_guard` trigger assigns on
-  every body write) when set, else `'u' + updated_at` in microseconds for a legacy row the gzip
-  builder has not reached yet. Compare it only for equality: the sequence has gaps. A changed
+  every body write) when set, else `'u' + updated_at` in microseconds for a legacy row without one. Compare it only for equality: the sequence has gaps. A changed
   `rev` is what tells the client a part must be refetched (FR-4).
+- **`blocks`** — `{ rev, lines, bytes }` per stored block, in order; absent while the body is still in
+  `logs.body`. `rev` is the checksum of the block, with the suffix `-s` in the `artisyn` part of a
+  viewer who is not the owner. When a log grows, all blocks but the last keep their `rev`.
 - **`derivedLagging`** (DD-14) — true when an `upload_queue` row of one of the tree's sessions is
   still `pending` / `processing` more than `DERIVED_LAG_MS` (30 s) after `received_at`, or a
   `session_reextract_queue` row for the root is older than that. The viewer shows a muted "figures
@@ -163,28 +168,28 @@ DD-8, DD-11..DD-14). Server: `repositories.controller.ts` (`getSessionLogParts`,
     404 `Session log part not found`.
   - Headers (mirroring `common/precompressed-static.ts`): `Content-Type: application/json;
     charset=utf-8`, `Vary: Accept-Encoding`, `ETag: "<rev>"`, `Cache-Control: no-store` (FR-15: every `/api` answer is `no-store`).
+  - **`?block=<n>`** (0-based) answers only the lines of that block, with `ETag: "<rev of the block>"`
+    and the same 304, gzip and `no-store`. Not a non-negative integer → 400; no such block, or a
+    body not moved to blocks yet → 404. A client compares the ETag with the `rev` it expects and
+    reloads the manifest when they differ.
   - **304** when `If-None-Match` names the current ETag — decided from metadata, so no body is
     read and no `LogStreamLimiter` permit is taken.
-  - **gzip** when the stored copy is valid (`logs.body_gz`, built by `LogBodyGzService`, valid
-    while `body_gz_rev = body_rev`) and `Accept-Encoding` admits gzip: the stored bytes are sent
-    as-is with `Content-Encoding: gzip` and `Content-Length`.
-  - **Identity fallback**: a valid copy but no gzip accepted → the copy is decompressed on the fly
-    (`zlib.createGunzip`); no valid copy yet → `body::text` is streamed. One query reads either
-    the copy or the text, never both, and the ETag sent with a 200 is the revision of the bytes
-    actually read.
+  - **gzip** when `Accept-Encoding` admits it: one gzip stream joined from the parts of the blocks
+    (`log_blocks.gz`, built by `LogBodyGzService`; algorithm
+    [log-body-blocks](algorithms/log-body-blocks.md)). A part that is missing is compressed on the
+    way; `Content-Length` is sent only when all parts are stored.
+  - **Without gzip** the text of the blocks is streamed. The ETag sent with a 200 is the revision of
+    the bytes actually read. The stripped `artisyn` body is projected block by block.
   - The body is written under a `LogStreamLimiter` permit through the backpressure writer, like
     `/logs`; a failure after the first byte destroys the socket.
   - **Disk cache** (task 2026-11-24-session-parts-disk-cache, details in
-    [session-part-cache.md](session-part-cache.md)). When the cache is on and the row has a
-    numeric `body_rev` and a valid gzip copy, `streamPart` first opens
-    `<cache dir>/<logId>/<bodyRev>.json.gz`. **Hit**: one query reads only the revision columns
-    (`body_gz` is never detoasted); if the row is gone → 404; if the revision still matches, the
-    first chunk is read before any header is set (a read failure falls back to the DB path), then
-    the file is sent with the same headers / ETag as above (gzip as-is with `Content-Length`, or
-    gunzipped when gzip is not accepted), and the file's mtime is refreshed at most hourly. Any
-    other answer falls through to the **miss** path, which is today's single query unchanged;
-    after `res.end()` the gzip copy is written to the cache in the background (also when the
-    client did not accept gzip). Hits still take a `LogStreamLimiter` permit.
+    [session-part-cache.md](session-part-cache.md)). When the cache is on and the row has a numeric
+    `body_rev`, `streamPart` first opens `<cache dir>/<logId>/<bodyRev>.json.gz`. **Hit**: one query
+    reads only the revision; if the row is gone → 404; if the revision still matches, the first
+    chunk is read before any header is set (a read failure falls back to the DB path), then the file
+    is sent with the same headers / ETag as above (gzip as-is with `Content-Length`, or gunzipped),
+    and its mtime is refreshed at most hourly. **Miss**: a gzip answer is written to the cache while
+    it is sent; an aborted answer leaves no file. Hits still take a `LogStreamLimiter` permit.
 
 ### Client: loading a session in parts
 
@@ -201,8 +206,22 @@ Client side of the parts API (DD-13, DD-30..DD-33), in `client/src/viewer/pages/
   parts into the legacy `SessionLogsData` (artisyn lines, then claude lines; `subagents` = loaded
   parts only), so views written against `/logs` keep their props. `subagentLogsMap` holds the
   loaded bodies; `agentParentMap`, `subagentMeta` and `knownAgentIds` cover every manifest part.
+- **Loading in blocks** — a part with two or more `blocks` loads through `?block=<n>`
+  (`session-parts/load-session-log-part.ts`), a root part three blocks at a time, a sub-agent part
+  one by one; any other part loads whole. The `ETag` of each block must equal the `rev` in the
+  manifest. When it does not, or the block answers 404, the manifest is read again and only the
+  blocks with a new `rev` load, so a log is always one version. A new version of a loaded log also
+  takes its unchanged blocks from the cached one: a live session refetches just its last block.
+  `session-parts/log-load-store.ts` keeps the blocks of unfinished loads (a retry continues from
+  them), the progress, and the lines shown so far, which grow only when the loaded part has
+  doubled, so all parses together cost about two full ones.
+- **Partial log** — `logsData` (`logsQuery.data`) stays undefined until the root logs are complete.
+  The first blocks are `partialLogs` in `SessionPartsContext`; only `SessionLogView` may use them.
+  It shows `LogLoadBar` ("Loading the log: 212 of 350 MB", "Block 53 of 88") above the prompts.
+  When a block fails, the bar turns red, says that the log is not complete and offers Retry;
+  `AllSessionPartsGate` shows the error with the same button. A log of one block shows no bar.
 - **`session-parts/SessionPartsContext.tsx`** — `{requestAgent, requestAll, loaded, total,
-  allLoaded}`, built in `RepositoryView` and provided by `SessionDetailPane` around the tab
+  allLoaded, error, retry, logLoad, partialLogs}`, built in `RepositoryView` and provided by `SessionDetailPane` around the tab
   content; read with `useSessionParts()`. Outside a provider every request resolves at once and
   `allLoaded` is true.
 - **`session-parts/AllSessionPartsGate.tsx`** — views that aggregate across the whole agent tree
@@ -229,7 +248,7 @@ Client side of the parts API (DD-13, DD-30..DD-33), in `client/src/viewer/pages/
   `subagentStats` and price an agent whose part is not loaded from its stats entry (its `model`
   and the helper); a loaded agent is still priced from its transcript.
 - **Export** — `session-export-runner.ts` loads the manifest and every part with the same
-  fetchers and assembles them; it no longer calls `/logs`.
+  fetchers (large parts block by block) and assembles them; it no longer calls `/logs`.
 
 ### Sub-agent meta labels (description / phase)
 
@@ -306,7 +325,9 @@ from `/logs` are described in "The `/logs` payload contract" above.
 - Assigns 1-based global index to **all** `type=user` events (including non-qualifying ones).
 - Identifies *qualifying* user events: `type=user`, `isSidechain` absent or `false`, `isMeta` absent or `false`,
   `toolUseResult.agentId` absent, `message.content` has at least one `type=text` block.
-- Builds `PromptTurn[]` for each qualifying event.
+- Builds `PromptTurn[]` for each qualifying event. Everything inside this loop reads `turnEvents`, the
+  lines of that prompt (`eventsOfUuids`), never all `events`: a walk over the whole log per prompt makes
+  the parse quadratic (7 s instead of 0.15 s on a 500 MB log).
 - Computes session-level `SessionSummary`.
 
 ### Token counting rules (critical — do NOT change without re-reading this)

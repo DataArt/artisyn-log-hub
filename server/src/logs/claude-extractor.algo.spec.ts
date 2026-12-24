@@ -1,9 +1,14 @@
 /**
  * Table test for docs/knowledgebase/algorithms/work-time.md: each row's event list becomes a
- * transcript and runs through `extractClaudeStats`, the real entry point of `computeWorkTime`.
+ * transcript and runs through `extractClaudeStats`, the real entry point of `computeWorkTime`,
+ * from memory and from a line file.
  * Rows marked `"only": "hook"` pin the hook twin's side of a difference and are skipped here.
  */
 import { loadExamples } from '../../../scripts/algo-docs/load-examples.cjs';
+import {
+  LINE_SOURCE_KINDS,
+  withLineSource,
+} from '../../test/helpers/line-sources.helper';
 import { extractClaudeStats } from './claude-extractor';
 
 interface WorkTimeEvent {
@@ -78,11 +83,13 @@ const rows = loadExamples<
   { workTimeMs: number }
 >('work-time').filter((row) => row.only !== 'hook');
 
-it.each(rows)('$id', ({ input, expected }) => {
-  const stats = extractClaudeStats(
-    input.events.map(toLine),
-    '',
-    input.subagentLog === true,
-  );
-  expect({ workTimeMs: stats.workTimeMs }).toEqual(expected);
+describe.each(LINE_SOURCE_KINDS)('%s source', (kind) => {
+  it.each(rows)('$id', async ({ input, expected }) => {
+    const stats = await withLineSource(
+      kind,
+      input.events.map(toLine),
+      (lines) => extractClaudeStats(lines, '', input.subagentLog === true),
+    );
+    expect({ workTimeMs: stats.workTimeMs }).toEqual(expected);
+  });
 });

@@ -5,7 +5,7 @@ description: "Core ER diagram and the cross-table rules the DDL cannot show: ses
 tags:
   - database
   - schema
-generated: { by: "ai:claude", at: "2026-12-10T21:30:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-24T02:10:00+04:00" }
 ---
 
 # Database Structure — current state
@@ -13,7 +13,7 @@ generated: { by: "ai:claude", at: "2026-12-10T21:30:00+04:00" }
 **Current columns, keys, indexes and per-table comments: [`db_state.sql`](db_state.sql)** (generated
 by `npm run db:state` after every migration from a freshly migrated database; every table and every
 non-obvious column carries a `COMMENT ON`, rendered there as a `-- ` line). The Drizzle mirror is
-`server/src/database/schema/index.ts` (73 tables); how it is wired and how to add a table:
+`server/src/database/schema/index.ts` (84 tables); how it is wired and how to add a table:
 [db-schema-code.md](db-schema-code.md).
 
 - **Indexes** are declared next to each table in `server/src/database/schema/index.ts`, except the
@@ -168,7 +168,7 @@ written before 0096 have no `repository_url` and are not cleared by a repository
 
 ### Other cascade rules
 
-- Deleting a **user** cascades their API keys, tokens, settings, repositories (and everything
+- Deleting a **user** cascades their API keys, tokens (personal access tokens with their usage), settings, repositories (and everything
   under them), logs, snapshots, favorites, queue rows and jobs. `teams.owner_id` is `RESTRICT`:
   `AccountDeletionService` deals with owned teams first. `invitations.inviter_id/invitee_id` have
   no cascade either; account deletion removes those rows explicitly.
@@ -199,7 +199,7 @@ that repository row ("last report wins", replaced wholesale) — see
 One row per `(session_id, log_type)`; a re-upload upserts `body`, `updated_at` and the extracted
 fields. A hook upload **replaces** `body` every time (`excluded.body` in `logs.service.ts` `upsert()`;
 the hook sends the whole file, and nothing guarantees the new body is longer). "Keep the longer
-body" (by line count, `jsonb_array_length`) applies only to zip import (`importSession()`, see
+body" (by line count) applies only to zip import (`importSession()`, see
 [session-export-import.md](session-export-import.md)).
 
 **Extracted fields:** for `log_type = 'artisyn'` the ingest parses `body` at write time into
@@ -229,17 +229,21 @@ which moved their pairs to `session_tags` — see § "session_tags".
 **Body revision, ingest hash and gzip copy (migration 0096).**
 
 - `body_rev` is a per-body revision from the sequence `logs_body_rev_seq`. It has gaps, so it is
-  compared only for equality or order. Rows written before 0096 keep `NULL` until the gzip
-  builder (`LogBodyGzService`) assigns one; a part's revision is then `body_rev`, or
+  compared only for equality or order. Rows written before 0096 keep `NULL` until their body is
+  written again or moves to blocks; a part's revision is then `body_rev`, or
   `'u' + updated_at` micros while it is still `NULL`.
 - **Trigger `logs_body_guard`** (`BEFORE INSERT OR UPDATE OF body … FOR EACH ROW`, function
   `logs_body_guard()`) — the repo's only plpgsql trigger, and `db_state.sql` does not dump
   triggers or functions, so it is documented here:
-  - every body write sets `body_rev := nextval('logs_body_rev_seq')`;
+  - every write of a non-NULL body, and every insert, sets
+    `body_rev := nextval('logs_body_rev_seq')`;
   - an `UPDATE` that changes neither `body_sha256` nor `body_received_at` clears `body_sha256`.
     A writer that does not know the hash (zip import, an older server build) therefore never
     leaves a stale one, while the ingest upsert re-writing the same hash with a new
-    `body_received_at` keeps it.
+    `body_received_at` keeps it;
+  - an `UPDATE` that sets `body` to `NULL` (the body is stored in blocks) changes neither
+    `body_rev` nor `body_sha256` (migration 0118); a writer of new blocks takes the next
+    `body_rev` from the sequence itself.
   - It fires on the `DO UPDATE` arm of `INSERT … ON CONFLICT` when `body` is in the `SET` list;
     an update that touches only `body_gz` / `body_gz_rev` / `body_rev` does not fire it.
 - `body_sha256` + `ingest_version` (`INGEST_VERSION`) let the server skip an identical re-upload
@@ -249,13 +253,31 @@ which moved their pairs to `session_tags` — see § "session_tags".
   one. `NULL` (legacy) is always overwritable.
 - `body_gz` is the gzip (level 6) of `body::text`, with `STORAGE EXTERNAL` (already compressed,
   so Postgres does not try to compress it again). It is valid only when `body_rev IS NOT NULL AND
-  body_gz_rev = body_rev`, and is kept only for `artisyn`, `claude` and `claude-subagent`. The
-  partial index `idx_logs_body_gz_pending` is the gzip builder's queue (missing or stale copy).
+  body_gz_rev = body_rev`, and is kept only for `artisyn`, `claude` and `claude-subagent`. It
+  is a legacy copy that nothing builds any more: a body in blocks has one compressed part per
+  block (see `log_blocks`).
 - `edit_records_sha256` (`artisyn` rows) is the hash of the extracted edit-result records;
   `stats_edit_sha256` (`claude` / `claude-subagent` rows) is the tree's value the stats were
   extracted with (`''` = no edit records). A change of the `artisyn` value queues the tree root
   in `session_reextract_queue`.
-- Never `SELECT` whole `logs` rows: besides `body`, a row now carries `body_gz`.
+- Never `SELECT` whole `logs` rows: one that has not moved to blocks carries `body` and `body_gz`.
+
+### log_blocks and the view log_body_blocks
+
+Migration 0118. A body is stored as rows of about 4 MB of whole lines, primary key
+`(log_id, block_no)`; they are deleted with their `logs` row (`ON DELETE CASCADE`).
+
+- `logs.body_block_count` tells where a body is: `NULL` = still in `logs.body`; a number = in
+  `log_blocks`, and `logs.body` is `NULL`. The exception is an old body that is not a JSON array:
+  it stays in `logs.body` with count 0. The partial index `idx_logs_body_blocks_pending` lists the
+  bodies that have not moved, newest first; `LogBlocksMigrationService` moves them
+  ([upload-queue.md](upload-queue.md)).
+- The view `log_body_blocks(log_id, block_no, first_line, line_count, body)` returns both kinds: the
+  blocks, or a JSON array still in `logs.body` as one block 0. Read bodies through it and always
+  filter by `log_id`: checking the type of an old body reads that body whole.
+- `gz`, `gz_crc32` and `gz_text_bytes` (the raw deflate part of the block) are set together; the
+  partial index `idx_log_blocks_gz_pending` lists the blocks that lack them, and
+  `LogBodyGzService` fills them ([upload-queue.md](upload-queue.md)).
 
 ## Telemetry (OTEL)
 
@@ -497,6 +519,33 @@ a new setting needs no migration. The controller validates names against
 `/^[A-Za-z0-9._-]{1,100}$/`. Known name: `dataCollectionNotice`
 (`{"noticeHash","acceptedAt"}`, written by `DataCollectionConsentScreen.tsx`).
 
+### server_settings
+
+Installation-wide settings an admin changes at runtime, one JSON value per key, through
+`ServerSettingsService` (`get(key, fallback)` / `set(key, value, userId)`). Every read goes to the DB,
+because a cached value would live on in the other workers. A missing row means the reader's default.
+Known keys: `m2m` (`{"enabled": boolean}`, default on) and `pat`
+(`{"enabled": boolean, "maxLifetimeDays": number | null}`, default off and 365; read through
+`PatPolicyService`, which applies the environment limits). Not for secrets: those are in `server_secrets`.
+One key is written by the server itself: `log_blocks_migration`
+(`{"failed": number, "lastError": string | null, "finishedAt": string | null}`), the state of the move
+of old log bodies to blocks.
+
+### personal_access_tokens, pat_usage_hourly
+
+Migration `0117_personal_access_tokens`, which also adds `users.pat_allowed` (default false).
+Behaviour: [public-api.md](public-api.md).
+
+- **The expiry in the row is not the real one.** A token ends at the earlier of `expires_at` and
+  `created_at` + the maximum lifetime in force. Use `effectivePatExpiry` / `isPatExpiredSql`
+  (`server/src/pat/pat-lifetime.ts`), never `expires_at` alone.
+- `expired_seen_at` is only for the retention job: when it first saw the token expired
+  ([data-retention.md](data-retention.md#personal-access-tokens)).
+- `(user_id, name)` is unique only among tokens that are not revoked, so a name can be used again.
+- `pat_usage_hourly` has one row per hour and token, and every worker adds to it (upsert).
+  `refused_count` is part of `request_count`. `user_id` repeats the owner for the per-user chart.
+  Deleting a token deletes its counts, so totals of past hours can shrink.
+
 ## Budgets
 
 Migration `0093_budgets`: `budgets`, `budget_notices`, `budget_notice_recipients`,
@@ -622,7 +671,8 @@ running version. See [system-info-and-cluster.md](system-info-and-cluster.md) (`
 - **Integrity and feedback (migration 0096):** `content_sha256` is the hash the hook declared
   (`contentSha256`, single upload or chunk 0); a mismatch with the staged body fails the row with
   `content-hash-mismatch`. `failure_delivered` flips to `true` once a `failed` row with
-  `error_kind = 'server'` has been returned to the hook in `failedUploads`.
+  `error_kind = 'server'` has been returned to the hook in `failedUploads`. Rows with
+  `error_kind = 'refused'` (a good file this server cannot process now) are never returned there.
 
 See [upload-queue.md](upload-queue.md).
 
@@ -635,6 +685,21 @@ superseded`: `skipped` = the server hash skip found an identical body, `supersed
 pending upload of the same `(user, session, log_type)` replaced the row (one measurement per
 dropped row). The admin stats filter on `success` / `failure`, so the two new outcomes do not
 change throughput or failure figures.
+
+### m2m_log
+
+One row per event of the M2M API; the shape depends on `kind`:
+
+- `call` — a change, inserted **in the transaction of the change**, or a failed call with a valid
+  token, inserted after the rollback (`error_code` set).
+- `refused` — a counter: one row per `(ip, reason, window_start)` (partial unique index), upserted by
+  every worker every 2 s. `ip` is `other` for addresses over the cap of 100 per reason, window and
+  worker.
+- `switch` — an admin used the switch. `actor_email` is a copy that survives deletion of the user.
+
+`token_id` has no FK: tokens live in the env var. Rows are deleted by the retention tick, see
+[data-retention.md](data-retention.md). Texts never contain a token, key or password link
+(`m2m-log-text.ts`).
 
 ### export_import_jobs
 
@@ -682,7 +747,8 @@ transcripts. None stores a secret value: findings hold a mask and an HMAC finger
   computes a `config_key` (rule set version, fingerprint key id, team pattern versions, secret-file
   globs); a different key or `lines_scanned = 0` means a full re-scan (delete the transcript's
   findings, insert new ones), otherwise only the body elements from `lines_scanned` on are scanned
-  (append). `scanned_body_rev` vs `logs.body_rev` catches every other body write path.
+  (append). A scan writes its findings and `lines_scanned` after each block and stays `pending`
+  until the last one, so a scan that was cut off goes on from there. `scanned_body_rev` vs `logs.body_rev` catches every other body write path.
   `open_tool_uses` carries unresolved tool calls between append scans. Invalidation (team pattern,
   team membership, team repo, secret-file setting changes) is one `UPDATE … SET pending = true`.
 - **`secret_findings`** — **derived data**: rebuilt by the scan, never written by a user, and

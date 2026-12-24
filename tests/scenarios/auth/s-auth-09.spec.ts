@@ -21,6 +21,7 @@ import { randomBytes } from 'crypto';
 import { test, expect } from '../fixtures';
 import { createApiKey } from '../helpers/api-key';
 import { loopbackClient } from '../helpers/loopback-client';
+import { allowPats, createPat, expectRefused, readWith } from '../helpers/pat';
 import { ownRepoId, postSessionLog, uploadPromptSession, type PromptSession } from '../helpers/prompt-session';
 import { openUserMenu } from '../helpers/ui-auth';
 
@@ -58,12 +59,17 @@ test('@S-AUTH-09 deleting one’s own account removes everything of theirs and n
   });
   const dKey = await createApiKey(d.api);
   const kKey = await createApiKey(k.api);
+  await allowPats(admin, d);
+  const dPat = await createPat(d, 'del report');
 
   const fixture = await test.step('setup: D has R1 (2 sessions), R2 shared with K, team T with K, invitations, a key', async () => {
     await uploadPromptSession(api, dKey.key, s('d', 1, r1), { db, userId: d.id });
     await uploadPromptSession(api, dKey.key, s('d', 2, r1), { db, userId: d.id });
     await uploadPromptSession(api, dKey.key, s('d', 3, r2), { db, userId: d.id });
     await uploadPromptSession(api, kKey.key, s('k', 1, r2), { db, userId: k.id });
+    expect((await readWith(api, dPat.token)).status(), 'D’s access token works').toBe(200);
+    // The usage of the request above is written up to 30 s later; this row does not wait for it.
+    await db.query(`INSERT INTO pat_usage_hourly (hour, token_id, user_id, request_count) VALUES (now() - interval '2 hours', $1, $2, 1)`, [dPat.id, d.id]);
     const r1Id = await ownRepoId(d.api, r1);
     const kR2Id = await ownRepoId(k.api, r2);
 
@@ -128,7 +134,8 @@ test('@S-AUTH-09 deleting one’s own account removes everything of theirs and n
     expect((await d.api.get('/api/v1/auth/me')).status()).toBe(401);
   });
 
-  await test.step('4. API: D’s API key → 401', async () => {
+  await test.step('4. API: D’s API key and personal access token → 401', async () => {
+    await expectRefused(readWith(api, dPat.token), 401, 'pat_invalid');
     expect((await postSessionLog(api, s('d', 9, r1), 'artisyn', { 'X-API-Key': dKey.key })).status()).toBe(401);
   });
 
@@ -161,8 +168,8 @@ test('@S-AUTH-09 deleting one’s own account removes everything of theirs and n
     expect(kInvites.map((i) => i.id)).not.toContain(fixture.dIntoT2.id);
   });
 
-  await test.step('DB: no logs, logs_otel, repo_config, upload_queue, favourites of D; no orphan sessions; K’s session stays', async () => {
-    for (const table of ['logs', 'logs_otel', 'repo_config', 'upload_queue', 'user_favorite_sessions', 'api_keys', 'repositories']) {
+  await test.step('DB: no logs, logs_otel, repo_config, upload_queue, favourites, access tokens and their usage of D; no orphan sessions; K’s session stays', async () => {
+    for (const table of ['logs', 'logs_otel', 'repo_config', 'upload_queue', 'user_favorite_sessions', 'api_keys', 'personal_access_tokens', 'pat_usage_hourly', 'repositories']) {
       const { rows } = await db.query<{ n: string }>(`SELECT count(*) AS n FROM ${table} WHERE user_id = $1`, [d.id]);
       expect(Number(rows[0].n), table).toBe(0);
     }

@@ -22,6 +22,7 @@ import {
   type PartCacheConfig,
 } from './part-cache.config';
 import { partCacheCounters } from './part-cache-counters';
+import { PartCacheFill } from './part-cache-fill';
 import type {
   PartCacheCountersView,
   PartCacheCurrentState,
@@ -203,35 +204,55 @@ export class PartCacheService
 
   // ---------------------------------------------------------------- fill (DD-6)
 
-  /** Fire-and-forget fill of a part's gzip; never throws. */
-  store(logId: number, bodyRev: string, gz: Buffer): void {
-    if (!this.config.enabled || !PartCacheService.validKey(logId, bodyRev)) {
-      return;
-    }
-    if (gz.length > this.config.maxBytes) return;
-    this.storeAsync(logId, bodyRev, gz).then(
-      () => this.writeFailures.succeeded(),
-      (err: unknown) =>
-        this.writeFailures.failed(
-          new Error(
-            `Part cache write failed for log ${logId}: ${errMessage(err)}`,
-          ),
-        ),
-    );
-  }
-
-  private async storeAsync(
+  /**
+   * Starts a cache file for a part whose gzip is about to be sent; `null` when there is nothing to
+   * write. `size` is the length of the gzip when it is known. The caller must end the fill with
+   * `commit` or `abort`. Never throws.
+   */
+  async startFill(
     logId: number,
     bodyRev: string,
-    gz: Buffer,
+    size: number | null,
+  ): Promise<PartCacheFill | null> {
+    const { enabled, maxBytes } = this.config;
+    if (!enabled || !PartCacheService.validKey(logId, bodyRev)) return null;
+    if (size !== null && size > maxBytes) return null;
+    const failed = (err: unknown): void =>
+      this.writeFailures.failed(
+        new Error(
+          `Part cache write failed for log ${logId}: ${errMessage(err)}`,
+        ),
+      );
+    try {
+      const dir = this.logDir(logId);
+      await fs.promises.mkdir(dir, { recursive: true });
+      if (await this.exists(this.filePath(logId, bodyRev))) return null;
+      const tempPath = path.join(
+        dir,
+        `.tmp-${bodyRev}-${tempSuffix()}.json.gz`,
+      );
+      const file = await fs.promises.open(tempPath, 'wx');
+      return new PartCacheFill(file, tempPath, maxBytes, failed, (bytes) => {
+        this.publish(tempPath, logId, bodyRev, bytes).then(
+          () => this.writeFailures.succeeded(),
+          failed,
+        );
+      });
+    } catch (err) {
+      failed(err);
+      return null;
+    }
+  }
+
+  /** Gives a complete temp file its final name and removes the files of older revisions. */
+  private async publish(
+    tempPath: string,
+    logId: number,
+    bodyRev: string,
+    size: number,
   ): Promise<void> {
     const dir = this.logDir(logId);
     const finalPath = this.filePath(logId, bodyRev);
-    await fs.promises.mkdir(dir, { recursive: true });
-    if (await this.exists(finalPath)) return;
-
-    const tempPath = path.join(dir, `.tmp-${bodyRev}-${tempSuffix()}.json.gz`);
-    await fs.promises.writeFile(tempPath, gz, { flag: 'wx' });
     let added = true;
     try {
       await fs.promises.rename(tempPath, finalPath);
@@ -266,7 +287,7 @@ export class PartCacheService
 
     if (added) {
       partCacheCounters.fill();
-      this.estimatedBytes += gz.length;
+      this.estimatedBytes += size;
       if (this.estimatedBytes > this.config.maxBytes) {
         void this.sweep('cap');
       }

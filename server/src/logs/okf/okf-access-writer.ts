@@ -5,10 +5,10 @@
  * are no longer written since 2026-11-21: rows already there are left alone (the session delete
  * still removes them) until a follow-up task drops both tables.
  *
- * Called from every place `writeSessionFileStats` is called, with the same repo roots:
+ * Called from every place `replaceSessionFileStats` is called, with the same repo roots:
  * ingest (`LogsService.upsert()` Step 3b), import (`LogsService.writeImportedLog()`), the
  * claude-before-artisyn heal (`rewriteSessionTreeFileStats`) and the scope-independent backfill
- * (`RepositoriesService.recomputeAllSessionStats()` → `recomputeOkfAccess`). It is NOT called from
+ * (`RepositoriesService.recomputeAllSessionStats()`). It is NOT called from
  * the per-file-category-scope recompute: OKF rows have no scope, one row set per node. Each caller
  * passes its own db / tx handle, which also reads the root's bound snapshot
  * (`loadSnapshotForNode`), so an import sees the snapshot its own transaction bound.
@@ -21,16 +21,21 @@
 import { eq, sql } from 'drizzle-orm';
 import type { DrizzleDb } from '../../database/database.module';
 import { sessionOkfAccess, sessions } from '../../database/schema/index';
+import type { LineFile } from '../body-blocks/line-source';
+import type { OkfNodeAccess } from '../claude-derived-extract';
 import { topAncestorIdsSql } from '../session-tree.sql';
-import {
-  extractOkfDetail,
-  type OkfAccessRow,
-  type OkfSnapshotFileInfo,
+import type {
+  NodeTranscript,
+  TranscriptExtraction,
+} from '../transcript-extraction';
+import type {
+  ExtractOkfAccessOptions,
+  OkfAccessRow,
+  OkfSnapshotFileInfo,
 } from './okf-access-extractor';
 import { OKF_EXTRACT_VERSION } from './okf-constants';
 import type { OkfExternalSnapshotBody } from './okf-external-snapshot';
 import { normaliseSnapshot } from './okf-snapshot';
-import { getServerShellParsers } from './server-shell-parsers';
 
 /** Rows per INSERT statement (at most 10 parameters each, far below the Postgres parameter cap). */
 const INSERT_CHUNK = 1000;
@@ -168,73 +173,41 @@ async function writeOkfExtractMarker(
     .where(eq(sessions.id, sessionDbId));
 }
 
-/**
- * Extracts and writes the OKF rows of one node from its transcript lines: the access rows and
- * the extraction marker (with the extractor's `truncated` flag). `isSubagentLog` is `true` for
- * a `claude-subagent` log (see `extractOkfDetail`). The root's bound snapshot is read through
- * `db`.
- */
-export async function rebuildSessionOkfAccess(
+/** Extracts the OKF rows of one node from its spooled transcript and writes them. */
+export async function rebuildNodeOkfAccess(
+  db: DrizzleDb,
+  extraction: TranscriptExtraction,
+  { sessionRowId, isSubagentLog }: NodeTranscript,
+  file: LineFile,
+  repoRoots: readonly string[],
+): Promise<void> {
+  const access = await extraction.run('okf-access', file, {
+    isSubagentLog,
+    repoRoots,
+    okf: await loadOkfExtractOptions(db, sessionRowId),
+  });
+  await writeOkfNodeAccess(db, sessionRowId, access);
+}
+
+/** What `extractOkfDetail` needs from the snapshots bound to the node's tree root. */
+export async function loadOkfExtractOptions(
   db: DrizzleDb,
   sessionDbId: number,
-  lines: readonly object[],
-  repoRoots: readonly string[],
-  isSubagentLog: boolean,
-): Promise<void> {
+): Promise<Omit<ExtractOkfAccessOptions, 'isSubagentLog'>> {
   const snapshot = await loadSnapshotForNode(db, sessionDbId);
-  const externalSnapshots = await loadExternalSnapshotsForNode(db, sessionDbId);
-  const detail = extractOkfDetail(
-    lines,
-    repoRoots,
-    await getServerShellParsers(),
-    {
-      isSubagentLog,
-      snapshotFiles: snapshot?.files,
-      bundleRoots: snapshot?.bundleRoots,
-      externalSnapshots,
-    },
-  );
-  await writeSessionOkfAccess(db, sessionDbId, detail.access);
-  await writeOkfExtractMarker(db, sessionDbId, detail.truncated);
+  return {
+    snapshotFiles: snapshot?.files,
+    bundleRoots: snapshot?.bundleRoots,
+    externalSnapshots: await loadExternalSnapshotsForNode(db, sessionDbId),
+  };
 }
 
-/** One stored `claude` / `claude-subagent` log body of a tree node. */
-export interface OkfNodeLogBody {
-  sessionId: number;
-  logType: string;
-  body: unknown;
-}
-
-/**
- * Rebuilds the OKF rows of several nodes from their stored log bodies. A node normally has
- * exactly one `claude` / `claude-subagent` log; bodies are grouped per node defensively so a
- * node is written once from all of its lines rather than once per log (the last write winning).
- * `rootsOf` gives the repo roots of a node (the tree root's artisyn roots, one root rule).
- */
-export async function rebuildOkfAccessForNodes(
+/** Writes the access rows of one node and its extraction marker. */
+export async function writeOkfNodeAccess(
   db: DrizzleDb,
-  bodyRows: readonly OkfNodeLogBody[],
-  rootsOf: (sessionDbId: number) => readonly string[],
+  sessionDbId: number,
+  { access, truncated }: OkfNodeAccess,
 ): Promise<void> {
-  const byNode = new Map<number, { lines: object[]; isSubagent: boolean }>();
-  for (const row of bodyRows) {
-    if (!Array.isArray(row.body)) continue;
-    const node = byNode.get(row.sessionId) ?? {
-      lines: [],
-      isSubagent: row.logType === 'claude-subagent',
-    };
-    for (const line of row.body as unknown[]) {
-      if (typeof line === 'object' && line !== null) node.lines.push(line);
-    }
-    byNode.set(row.sessionId, node);
-  }
-  for (const [sessionDbId, node] of byNode) {
-    await rebuildSessionOkfAccess(
-      db,
-      sessionDbId,
-      node.lines,
-      rootsOf(sessionDbId),
-      node.isSubagent,
-    );
-  }
+  await writeSessionOkfAccess(db, sessionDbId, access);
+  await writeOkfExtractMarker(db, sessionDbId, truncated);
 }

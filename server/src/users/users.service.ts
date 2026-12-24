@@ -4,6 +4,7 @@ import { and, count, eq, inArray, isNull } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { DRIZZLE } from '../database/database.constants';
 import * as schema from '../database/schema';
+import { isUniqueViolation } from '../database/unique-violation';
 
 @Injectable()
 export class UsersService {
@@ -58,11 +59,7 @@ export class UsersService {
     try {
       return await this.create(lowercased, null, role);
     } catch (err) {
-      const isUniqueViolation =
-        typeof err === 'object' &&
-        err !== null &&
-        (err as { code?: string }).code === '23505';
-      if (!isUniqueViolation) throw err;
+      if (!isUniqueViolation(err)) throw err;
       const winner = await this.findByEmail(lowercased);
       if (!winner) throw err;
       return winner;
@@ -132,11 +129,7 @@ export class UsersService {
           .returning();
         return { kind: 'ok', user: created };
       } catch (err) {
-        const isUniqueViolation =
-          typeof err === 'object' &&
-          err !== null &&
-          (err as { code?: string }).code === '23505';
-        if (!isUniqueViolation) throw err;
+        if (!isUniqueViolation(err)) throw err;
       }
     }
     throw new Error('Cognito account binding did not settle after 3 attempts');

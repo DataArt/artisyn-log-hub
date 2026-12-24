@@ -139,7 +139,7 @@ Rows (35): [`docs/algorithm-examples/transcript-binary-stub.json`](../../algorit
 
 ## Where the result is visible
 
-- Stored and uploaded transcripts: `logs.body` / `logs.body_gz` hold stubs instead of payloads;
+- Stored and uploaded transcripts: the blocks of `log_blocks` (and their gzip parts) hold stubs instead of payloads;
   the hook uploads less.
 - Session **Logs** tab → turn **Images** row: count, bytes, `W×H` and `~N tok` (now for JPEG too),
   read through `readBinaryInfo`.

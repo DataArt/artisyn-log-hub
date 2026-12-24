@@ -4,7 +4,7 @@ title: Scenario suite (isolated stand, Playwright)
 description: npm run test:scenarios — builds an isolated stand into tmp/scenarios/stand once, runs every auth mode (A none, B password-confirm, C password, D strict-managed, E cognito-oauth) at the same time on stands of their own (port, scn_* schema; modes A and C as a 6-worker parallel and a 1-worker @serial invocation on two stands at once), drives them with Playwright through shared fixtures and helpers, and proves the dev DB and server/src/public/static stayed untouched.
 resource: scripts/scenarios/run.mjs
 tags: [testing, scenarios, playwright, stand, e2e, fixtures]
-generated: { by: "claude-code", at: "2026-12-22T01:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-24T01:00:00+04:00" }
 ---
 
 The scenario suite replaces the dev-server e2e suite ([e2e-tests.md](./e2e-tests.md)) step by
@@ -72,7 +72,16 @@ fails `probeStandHealth` between two of them makes the rest `stand-failed`:
 | Invocation | Projects | Workers |
 |---|---|---|
 | `a` (`corpus` in an `--only corpus` pass) / `c` | `mode-a` + `corpus` / `mode-c` (`grepInvert: /@serial\b/`) | N |
-| `a-serial` / `corpus-serial` / `c-serial` | `mode-a-serial` + `corpus-serial` / `mode-c-serial` (only `@serial`) | 1, `skipWhenEmpty` |
+| `a-serial` / `corpus-serial` / `c-serial` | `mode-a-serial` + `corpus-serial` / `mode-c-serial` (only `@serial`; in mode A without the `@S-HOOK-` ones) | 1, `skipWhenEmpty` |
+| `a-serial-hook` (mode A) | `mode-a-serial-hook` (`@serial` and `@S-HOOK-`) | 1, `skipWhenEmpty` |
+
+- `a-serial-hook` has a stand of its own since 2026-12-23: the hook tests were more than half of
+  the serial time. With 2 workers or fewer (a sandbox, the nightly runners) its project joins
+  `a-serial` instead, so a small machine runs no third mode-A stand.
+- Product intervals are shortened where a step does not check the interval itself:
+  `PAT_USAGE_FLUSH_INTERVAL_MS=500` on every stand (`modes.ts`; product 30 s) and
+  `realtimeMinIntervalMs: FAST_REALTIME_MS` for a receiver a hook scenario starts
+  (`helpers/hook-process.ts`; product 5 s, checked by S-HOOK-07 step 14).
 
 - N (`resolveWorkers`): `SCENARIOS_WORKERS` (positive integer, else a usage error) → 2 when
   `LOG_HUB_TEST_TIMEOUT_SCALE` > 1 → 6. Passed as `--workers N` and printed in the run log.
@@ -80,6 +89,9 @@ fails `probeStandHealth` between two of them makes the rest `stand-failed`:
 - The serial half is isolated by its own schema, not by time. Every invocation is a summary row
   and a report folder (`tmp/scenarios/report/a`, `a-serial`, `c`, `c-serial`, …); coverage is
   reported once per stand.
+- Measured 2026-12-23 on a 32-CPU host, all modes at once, build included: 4.3 min (`a` 3.2 min,
+  `a-serial` 3.4, `a-serial-hook` 3.6). Before the hook split and the shortened intervals the same
+  tests took 14 min, 12.6 of them in one serial queue.
 - Measured 2026-12-08 on a 32-CPU host, all modes at once: ~5 min (`a` 5.0 min, `a-serial` 3.4,
   `c` 2.5, `c-serial` 2.2, `b-main` 1.9); one mode after another with 4 workers it was ~17 min.
 - Stand resources: `UV_THREADPOOL_SIZE=8` (`modes.ts`), `--max-old-space-size=4096` per process.
@@ -96,8 +108,8 @@ fails `probeStandHealth` between two of them makes the rest `stand-failed`:
   (`planInvocations`, `countTests` = `playwright --list`).
 - **`@serial`** (title tag, matched as `/@serial\b/`): admin, instance or global pricing writes;
   reads across all users; or a host-level resource that is not unique per test. Tagged today:
-  S-ADM-01 (release-check singleton), S-ADM-02 and S-AUTH-09 (demote every other admin for a
-  moment), S-INGEST-03 and S-HOOK-09 (global `clearFailed`), S-REPO-11 (renames the stand's
+  S-M2M-01 (server starts of its own and an `npx` run), S-ADM-01 (release-check singleton; its access-token test starts a server of its own), S-ADM-02 and S-AUTH-09 (demote every other admin for a
+  moment), S-INGEST-03 and S-HOOK-09 (global `clearFailed`), S-INGEST-05 (server starts of its own, a 300 MB upload), S-REPO-11 (renames the stand's
   `export-import` dir), S-SECRETS-01 (instance-wide scan backlog, unscoped counts), plus S-HOOK-04
   and S-HOOK-01 (they spawn dozens of hook processes; in the 6-worker pass they slowed every worker until the suite went red, 2026-12-08). They restore
   what they change in `finally`. A hook wall-clock bound is «logic + `HOOK_SPAWN_SLACK_MS`» (5 s,
@@ -157,6 +169,18 @@ The input hash covers every file `git ls-files -co --exclude-standard` lists und
   `GET /health` answers. A `restartOnce` mode (D) is stopped after that first health check and
   spawned again on the same schema; `startStand` returns only after the second health check, so
   the restart is over before Playwright starts.
+- Every mode accepts the fixed M2M token `STAND_M2M_TOKEN` (`M2M_TOKEN_HASHES` in `standEnv()`), so
+  scenarios can create users through the M2M API and the admin panel always has its M2M tab. The
+  on/off switch of that API belongs to the whole stand: use it only on a stand of your own.
+- **A stand of the scenario's own** (`helpers/own-stand.ts`): `startOwnStand(mode, env)` runs the same
+  build (`STAND_ENTRY`) with env values on top of the mode's (`null` unsets one), and `restart(env?)`
+  starts the server again on the same schema and port (`restartStand` in `stand.mjs`; it rejects with
+  the end of the log when the server does not start); `kill()` ends it as a crash would, and the option
+  `heapMb` sets the V8 heap limit (default 4096). For behaviour of the server's start; everything
+  else uses the shared stand. The runner's `stopStand` ends an own stand whose Playwright worker was
+  killed: each one is recorded in `own-stands/` of the runner stand's run dir. Its schema labels are
+  in `tmp/scenarios/schemas-own.json`, its restart port is outside the ephemeral range, and its
+  coverage goes to the runner's stand.
 - 2026-12-04 public-deploy-hardening additions to `standEnv()`: modes A and C run with `TRUST_PROXY=loopback` (a request with `X-Forwarded-Proto: https` is Secure and gets `__Host-loghub.sid`, S-PLAT-01 step 8; the browser and the hook never send it); every mode has `API_KEY_FAIL_LIMIT=1000`, and S-KEY-01 step 16 reaches it from the IPv6 loopback so 127.0.0.1 is never throttled; mode E adds `COGNITO_ALLOWED_PROVIDERS=DataArt,Partner` and `COGNITO_PROVIDER_EMAIL_DOMAINS=Partner:partner.test`, and the mock OIDC provider puts an `identities` claim naming the authorize request's `identity_provider` into every ID token unless the login overrides it (S-AUTH-10 steps 13–17).
 - Environment: only OS essentials are inherited; everything app-related comes from
   `standEnv()` in `tests/scenarios/modes.ts`. No `.env` file is ever read (the bundle would load
@@ -247,10 +271,13 @@ Every spec imports `test`/`expect` from here.
 | `zip.ts` | dependency-free zip: `buildZip(entries)` (stored entries, accepted by the server's `yauzl`), `readZip(buffer)` (stored or deflate, via the central directory — to look inside a downloaded export), `buildExportZip({ sourceRepoUrl, sessions, formatVersion? })` — an archive in the export layout (`meta.json`, `sessions/<id>/session.json`, `claude.jsonl`, `artisyn.jsonl`) from prompt sessions with any author e-mail, e.g. one unknown to the stand |
 | `session-view.ts` | the session detail pane for the S-SESS scenarios: `uploadGoldenRepo(api, db, owner, fixtures)` (golden fixtures into one repository, with `rootId(fixture)` / `agentId(fixture, key)`), `openSession(page, user, repoId, sessionId, { tab, teamId })`, label-based readers `summaryTile`, `infoValue`, `infoTableValue`, `usageCounter`, `toolRow`, `logTurns` (top-level Logs turns), `turnMetric(turn, 'In' \| 'cache_ratio' \| 'Cost' …)`, `rootLineCounts(fixture)`, and display formats `usd4` / `pct1` / `hms` / `int` that print an `expected.json` literal the way the UI does |
 | `reports.ts` | REPO-GOLD and the Analytics / Reports screens for the S-COST, S-ANLT and S-REPT scenarios: `uploadRepoGold(api, db, owner, fixtures?)` (default all nine fixtures; returns `totals`, `expected` by root key, `sid(key)` / `keyOf(sessionId)`, `at(iso)` / `day(fixtureDay)` onto the loaded copy and the API `range` A..A+13d), `repoGet(user, repoId, route, params)` (asserts 200), `openReport(page, user, repoId, reportId, { startDate, endDate, branches, groupBy })` and `openAnalytics(page, user, repoId, { from, to, view, layout, groupBy })` deep links, `downloadPdfText(page)`, readers `kpiTile`, `kpiRowValues`, `reportSection`. Specs that use the screens pin the browser to UTC (`test.use({ timezoneId: 'UTC' })`) so the UI range equals the API range. Analytics remounts only when its view (`av`) changes, so a second `openAnalytics` with the same view keeps the old layout/grouping — switch those with the controls instead |
-| `ingest.ts` | raw uploads for the S-INGEST scenarios: `postLogs(api, key, params, body, headers)` sends exactly the given bytes to `POST /api/v2/logs` (plain, gzip with or without `Content-Encoding`, chunk params), `ndjson(rows)`, and DB readers `logRowCount`, `sessionRowCount`, `queueRowCount`, `storedBody(db, sessionId, type)` (the stored jsonb lines) and `processedSizes(db, sessionId)` (`upload_queue_measurements.size_bytes` of successful runs — the decompressed size the server counted) |
+| `ingest.ts` | raw uploads for the S-INGEST scenarios: `postLogs(api, key, params, body, headers)` sends exactly the given bytes to `POST /api/v2/logs` (plain, gzip with or without `Content-Encoding`, chunk params), `ndjson(rows)`, and DB readers `logRowCount`, `sessionRowCount`, `queueRowCount`, `storedBody(db, sessionId, type)` (the stored lines of all blocks) and `processedSizes(db, sessionId)` (`upload_queue_measurements.size_bytes` of successful runs — the decompressed size the server counted). `postLogsInSlices(api, key, params, body, sliceBytes)` uploads a body over the request limit; `settledBlocks(db, sessionId, type)` waits for the compression and returns the blocks with a `version` that tells which ones an upload wrote; `storeOldBody(db, sessionId, type, rows)` puts a body of an earlier release (`logs.body`) in place of the blocks; `holdSessionTreeLock(db, rootId)` stops ingest and migration of one tree |
 | `export-import.ts` | repository export/import jobs through the API: `exportRepo(api, repoId, body)` → `{ jobId, zip }` (start, poll, download), `startExport` / `stageImport` (raw responses for refusal checks), `importZip(api, repoId, zip)` (stage, confirm, poll to `done`), `stageBootstrap` / `confirmBootstrap` / `bootstrapImport` (the no-target-repo import), `waitForJob(api, statusPath)` |
 | `hook-process.ts` | the hook as child processes, for the S-HOOK scenarios (ported from `hook/.claude/telemetry_tool/__tests__/test-helpers.js`): `tempDirs()` (every sandbox under `os.tmpdir()`, never in this repo — a non-git cwd under the repo would resolve its git root), `copyToolDir`, `makeFakeGitRepo({ remote, branch, userName })`, `makeFakeHome`, `writeConfig` / `writeStandConfig` (the `ARTISYN` config: `serverUrl` in `log-hub.json`, the key only in `log-hub.local.json`, OTEL and prompt uploads off by default — `QUIET_HOOK_CONFIG`), `runScript` / `runHook` / `runPromptUpload` / `runNodeScript` (exit code, stdout, elapsed ms), `startFakeLogHub` (records method, path, query, headers, raw body; answers 201 `{warnings: []}`, a scripted status, `hang` or `drop`), readers `readHookLog`, `readManifest`, `readRecommendations`; the OTEL receiver: `freeLoopbackPort`, `spawnReceiver`, `startReceiver`, `waitForExit`, `stopReceiver`, `rawRequest` (one fresh connection per request); `writeFakeMcpServer`, `writeFakeClaude(behavior)` + `pathWith(dir)`; the built plugin: `installBuiltPlugin(standUrl, repo)` (the plugin archive from the stand's own installer tarball), `runPluginEvent` (every command `hooks/hooks.json` registers for an event); `[win]` process probes; `normalizePath` (DD SC6: `realpathSync.native` + forward slashes) |
 | `installer.ts` | the hooks installer CLI for the S-INST scenarios: `unpackInstaller(standUrl, dirs)` unpacks the stand's own `GET /static/artisyn-hooks-installer.tgz` (what `npx <server>/static/…tgz` runs), `runInstaller(cli, cwd, args, { home, fakeClaudeDir, stdin, env })` runs `node package/dist/index.js` with a fake HOME, a PATH stripped of every real `claude` (optionally a fake one first), `CLAUDECODE` blanked and stdin a pipe (never a TTY); `patchedPluginArchive(cli, dirs, { entry: content })` → a modified `hooks.tar.gz` for `ARTISYN_HOOKS_ARCHIVE_PATH`; `treeHashes(root)`, `filesContaining(root, needle)`, `fakeClaudeCalls(callsLog)`, `readJson`, `writeClaudeSettings`, `USER_SETTINGS` (the design's user `.claude/settings.json`) |
+| `own-stand.ts` | `startOwnStand(mode, env, { heapMb? })` → `{ url, schema, runDir, readLog, restart, kill, stop }`: a stand a scenario starts and restarts itself (see "A stand of the scenario's own" above). `ownStandTest(mode, env, options)` → a `test` whose `db` / `api` / `users` / `page` use such a stand, as in `s-m2m-01.spec.ts` |
+| `pat.ts` | personal access tokens: `allowPats(admin, user)`, `savePatSettings`, `setPatAllowed`, `createPat`, `ownPats`, `bearer(token)`, `readWith`, `expectRefused(pending, status, code)`. On a shared stand only turn tokens on; the scenario that turns them off (second test of S-ADM-01) has a stand of its own |
+| `m2m.ts` | the M2M API as a platform's server calls it: `m2mClient(url, token)` with `call` / `expectCall(status, …)` / `expectError(status, code, …)`, `createOrGet` (the function of `m2m/README.md`), `createM2mUser` |
 | `secrets.ts` | the secret audit for S-SECRETS-01: fake values generated at run time (`fakeAwsKeyId`, `fakeGithubToken` with a valid CRC32 checksum, `fakeTeamToken(prefix)`) so no literal key is in the repo; transcript line builders (`promptLine`, `toolUseLine`, `toolResultLine`, `answerLine`, `transcriptClock`); `sessionSecrets`, `secretReport`, `keyFiles`, `okMarks` and `waitForSessionSecrets(api, sessionId, until)` (polls until the background scan reports `scanned`); `leakedValues(text, values)` for the no-value checks |
 
 The first four were copied from `tests/e2e/helpers/` without the hard-coded dev-server URL.
@@ -274,7 +301,8 @@ Nine hand-checked fixtures (ten roots, one repository REPO-GOLD) with their numb
 The session-view scenarios (`tests/scenarios/view/s-sess-*.spec.ts`) load single fixtures into a
 repository of their own (`helpers/session-view.ts`) and compare the UI tabs with the same literals:
 S-SESS-01 (GS-01: Summary, Info, Statistics, Logs), S-SESS-03 (GS-07 hidden lines, turn tokens,
-cost tooltip, tool modal; GS-01 files), S-SESS-04 (GS-02 nesting and tree cost), S-SESS-09 (GS-08
+cost tooltip, tool modal; GS-01 files; a log of three blocks: progress bar, failed block and retry, an
+upload while it loads), S-SESS-04 (GS-02 nesting and tree cost), S-SESS-09 (GS-08
 Windows change surface and its three warnings; GS-09 path normalisation), S-SESS-12 (Raw Logs
 owner-only, a restricted-team manager refused). S-SESS-03b (same file, mode C only) checks the
 parts cache size cap on the mode-C stand's 1 MB cap. S-SESS-14 (`s-sess-14.spec.ts`, mode A)
@@ -327,17 +355,31 @@ earlier finding rows, delete from an occurrence row, and no value in the secret 
 answers or the stand log. The stand polls the scan every second (`SECRET_SCAN_INTERVAL_MS`,
 `modes.ts`).
 
-The ingest and platform scenarios (`tests/scenarios/ingest/s-ingest-0[1-4].spec.ts`,
+The ingest and platform scenarios (`tests/scenarios/ingest/s-ingest-0[1-5].spec.ts`,
 `tests/scenarios/platform/s-plat-01.spec.ts`; mode A, S-PLAT-01 also mode C) talk to the
 upload route byte by byte: S-INGEST-01 (key created, working, expired, revoked; one 401 body for
 every reason; `POST /api/v1/logs` → 404 is S-COMPAT-01's), S-INGEST-02 (first upload: ssh/https normalised into
 one repository, branch, user, contexts, re-uploads without duplicates; the session list only shows
-sessions that have a `claude` log), S-INGEST-03 (structural 400s, malformed NDJSON as a `failed`
+sessions that have a `claude` log; an append and a re-upload write only the changed blocks), S-INGEST-03 (structural 400s, malformed NDJSON as a `failed`
 queue row, NUL, the four gzip shapes, 413 for oversize and gzip bombs under `LOGS_MAX_BODY_MB=2`),
 S-INGEST-04 (6000-line Cyrillic/emoji transcript in three v2 chunks: retry, out of order, every
 parameter refusal, a foreign uploadId, byte-exact assembly, last writer wins, the Logs tab),
+S-INGEST-05 (own stand with a 256 MB heap and a 3 s lease: a 300 MB transcript through ingest, every
+background job and the reads, its peak memory against the 50 MB one; a server killed during an
+ingest; a line taken after `LOGS_MAX_LINE_MB` was raised; the move of old bodies to blocks across a
+kill),
 S-PLAT-01 (`/health`, `/health/version`, the strict CSP / `X-Frame-Options` / `nosniff` on API,
 SPA, `/static` and `/assets` responses, error bodies without stacks or paths, no CORS).
+
+S-M2M-01 (`tests/scenarios/platform/s-m2m-01.spec.ts`, mode A, `@serial`, on a stand of its own)
+follows `m2m/README.md` as a platform's operator does: the real token generator, the `.env` line
+through `docker compose config`, the provisioning calls, the installer command taken from the
+document's text and run with `npx` in a repository without `.claude/`, and a session of the installed
+hook visible in the team. Then the rest of the M2M API: refused tokens, a missing and a malformed
+`M2M_TOKEN_HASHES`, a repeated provisioning run, keys, settings at every level, user and team
+lifecycle, rotation with two tokens, the log and the switch on Admin → M2M. The first sign-in of a
+created user is checked per auth mode in S-AUTH-07 (step 7) and S-AUTH-10 (step 18); `azure-oauth`
+has no stand. A new command or call in that document may need a change here.
 
 The hook scenarios (`tests/scenarios/hook/s-hook-0[1247].spec.ts`, `s-hook-09.spec.ts`, helper
 `helpers/hook-process.ts`) run the real hook scripts as child processes in throwaway projects under
@@ -416,7 +458,8 @@ Nine browser stories walk the rows by role (`tour-01-anon` … `tour-09-help-con
 opens a row in its own `test.step`, checks the anchor and the active tab trigger, then the four
 health checks of every screen — no error screen text, no `pageerror`, no `console.error` outside the
 allowlist, no `/api/*` answer ≥ 400 outside the row's `expectedNetwork` (judged after the page's API
-requests settle). Failures are collected and reported together by `finish()`, which also fails when a
+requests settle). After a sign-out (`POST /auth/logout`) only requests sent after it are judged: one
+already in flight may come back 401, one sent later is an app bug. Failures are collected and reported together by `finish()`, which also fails when a
 row of the story was never walked. `expectTabsOnScreen()` compares the rendered
 `tab-<group>-<id>` triggers with the registry (the runtime layer of the meta-test).
 
@@ -462,6 +505,16 @@ machines and is the suite's only Linux run (the developer runs it on Windows).
 
 - Matrix: branch `main` and `release` (each entry checks out its branch, so they never affect each
   other) × `ubuntu-24.04` (amd64) and `ubuntu-24.04-arm` (arm64) × 3 runs = 12 jobs, fail-fast off.
+- **Checking a fix before the merge:** "Run workflow" on the fix branch with `this_branch` ticked
+  runs all 12 jobs on that branch (2 architectures × 6 runs) and leaves the issue alone. The nightly
+  schedule never tests a fix branch, and `release` stays red until the fix is merged there too.
+- **A flake is a race: find its window first.** Read the order of requests and clicks around the
+  failure in `trace.zip` of the red job's artifact, then make the test hit that moment on purpose
+  (sweep a delay before the click) until the old code fails every time. A green repeat of the
+  unchanged test proves nothing: TOUR-01 passed 24 of 24 on a developer machine with the bug still
+  in, and failed 7 of 7 once the click was moved 160-190 ms after the page appeared.
+- S-HOOK-10 pulls its image from three registries in turn (ECR Public, Docker Hub, `mirror.gcr.io`;
+  `helpers/docker-laptop.ts`), because runners share IPs and hit the anonymous limits.
 - Each job installs the dependencies and Chromium, starts Postgres and Mailpit with
   `tests/scenarios/docker-compose.yml` (a `services:` container cannot take the Postgres flags) and
   runs with `LOG_HUB_TEST_TIMEOUT_SCALE=3` (2 mode A workers), the modes one after another. Run

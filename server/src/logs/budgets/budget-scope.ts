@@ -205,6 +205,23 @@ export function periodLabel(
   return `${first.day}–${last.day} ${last.month} ${last.year}`;
 }
 
+export function toAmountMicros(amountUsd: number): number {
+  return Math.round(amountUsd * 1e6);
+}
+
+/** Whether saving `input` would leave the budget as it is. Thresholds are sorted on both sides. */
+export function isSameBudget(
+  budget: BudgetSnapshot,
+  input: BudgetInput,
+): boolean {
+  return (
+    budget.period === input.period &&
+    budget.amountMicros === toAmountMicros(input.amountUsd) &&
+    budget.timeZone === input.timeZone &&
+    budget.thresholds.join() === input.thresholds.join()
+  );
+}
+
 /** The `edited`-event snapshot of a budget row (DD-11). */
 export function budgetSnapshot(row: BudgetRow): BudgetSnapshot {
   return {

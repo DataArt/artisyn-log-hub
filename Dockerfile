@@ -1,6 +1,14 @@
 # Build tools are pinned to the versions the repo itself builds with: bun = BUN_VERSION of the CI
 # workflows and docker-dev, typescript and @vercel/ncc = the root package-lock.json.
 
+# Stage 0 — server-deps: the server's sources with their dependencies, for client-build and server-build
+FROM --platform=$BUILDPLATFORM node:26.15.1-slim AS server-deps
+WORKDIR /app/server
+# server/package.json depends on the repo-local @loghub/pricing (file:../packages/pricing).
+COPY packages/ /app/packages/
+COPY server/ ./
+RUN npm ci
+
 # Stage 1 — client-build
 FROM --platform=$BUILDPLATFORM node:26.15.1-slim AS client-build
 RUN npm install -g bun@1.4.5
@@ -10,7 +18,11 @@ COPY packages/ /app/packages/
 # The client prebuild generates public/help/*.md from user-docs/ (scripts/user-docs/generate-help.js).
 COPY user-docs/ /app/user-docs/
 COPY hook/INSTALL_HOOK.md hook/HOW_HOOK_WORKS.md /app/hook/
+COPY m2m/README.md /app/m2m/
 COPY scripts/user-docs/ /app/scripts/user-docs/
+# It also generates public/openapi/v1.json from the server's controllers and types.
+COPY scripts/openapi/ /app/scripts/openapi/
+COPY --from=server-deps /app/server /app/server
 COPY client/ ./
 RUN bun install --frozen-lockfile && bun run build
 
@@ -33,16 +45,15 @@ RUN mkdir -p server/src/public/static \
  && node scripts/build-hooks-installer.js
 
 # Stage 3 — server-build
-FROM --platform=$BUILDPLATFORM node:26.15.1-slim AS server-build
+FROM server-deps AS server-build
 RUN npm install -g @vercel/ncc@0.38.4
-WORKDIR /app/server
-# server/package.json depends on the repo-local @loghub/pricing (file:../packages/pricing).
-COPY packages/ /app/packages/
-COPY server/ ./
 # ncc type-checks every file in server/tsconfig.json, including the *.algo.spec.ts tests that
 # import this loader (only its .d.cts is needed; nothing from it reaches the bundle).
 COPY scripts/algo-docs/ /app/scripts/algo-docs/
-RUN npm ci && ncc build src/main.ts -o /app/dist
+# The extraction thread's entry goes next to the bundle (scripts/build-extract-worker.js).
+RUN ncc build src/main.ts -o /app/dist \
+ && ncc build src/logs/extraction/extract-worker.ts -o /tmp/extract-worker --transpile-only \
+ && cp /tmp/extract-worker/index.js /app/dist/extract-worker.js
 WORKDIR /app
 # dist/wasm: the tree-sitter WASM the server's Bash/PowerShell analysis loads (scripts/copy-wasm.js).
 RUN mkdir -p /app/dist/drizzle /app/dist/prebuilds /app/dist/wasm \

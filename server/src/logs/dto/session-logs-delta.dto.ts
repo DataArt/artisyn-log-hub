@@ -1,10 +1,9 @@
 import type { selectSubagentStats } from '../session-logs-delta.service';
 import type { WorkflowRun } from '../workflow-extractor';
 
-/**
- * One sub-agent's `session_stats` fields — exactly what `/logs` returns per key of its
- * `subagentStats` map (the select of {@link selectSubagentStats} without its `sessionId` key).
- */
+// One sub-agent's `session_stats` fields — exactly what `/logs` returns per key of its
+// `subagentStats` map (the select of {@link selectSubagentStats} without its `sessionId` key).
+/** Statistics of one sub-agent, computed from its transcript. */
 export type SubagentStatsRow = Omit<
   Awaited<ReturnType<typeof selectSubagentStats>>[number],
   'sessionId'

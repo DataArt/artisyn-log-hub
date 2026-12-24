@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "OKF access extraction: which KB paths a tree node read, searched, listed or wrote"
 description: "How one transcript (a root session or a sub-agent) becomes session_okf_access rows — per repo path and operation, with result bytes and call counts — and the ordered access sequence of the facts route."
 tags: [algorithm]
-generated: { by: "ai:claude", at: "2026-12-12T18:00:00+04:00" }
+generated: { by: "ai:claude", at: "2026-12-24T02:10:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -40,7 +40,7 @@ longer written) and no tab reads them: rules 13–16 now feed only the sequence 
   (`buildOkfExternalIndex`, `matchExternalPath`, `isExternalKbPath`, `externalFileInfo`,
   `OKF_EXTERNAL_KEY_PREFIX` = `ext:`).
 - Pointers: `server/src/logs/okf/okf-pointers.ts` (`extractPointerSpans`, `pointerCandidates`,
-  `isNewPointer`, `isPartialResult`).
+  `findNewPointers`, `isPartialResult`).
 - Fixed limits: `server/src/logs/okf/okf-constants.ts` (`OKF_EXTRACT_VERSION`,
   `OKF_EVENT_SKIP_SEGMENTS`, `OKF_PATTERN_MAX_CHARS`, `OKF_EVENT_CAP_PER_NODE`,
   `OKF_POINTER_CAP_PER_NODE`, `OKF_POINTER_MAX_CHARS`, `OKF_PATH_MAX_CHARS`).
@@ -56,10 +56,12 @@ longer written) and no tab reads them: rules 13–16 now feed only the sequence 
     `{ bash, powershell }`, from `server-bash-parser.ts` (`getServerBashParser()`,
     `tree-sitter-bash`) and `server-powershell-parser.ts` (`getServerPowerShellParser()`,
     `tree-sitter-powershell`); both load their WASM from `dist/wasm/`, else `node_modules`, and
-    share one runtime init (`server-wasm-runtime.ts`).
+    share one runtime init (`server-wasm-runtime.ts`), which keeps WASM on V8's baseline compiler:
+    optimising the PowerShell grammar takes about 390 MB for a moment and gets a worker of a 448 MB
+    container killed.
 - Callers: `server/src/logs/okf/okf-access-writer.ts` (`writeSessionOkfAccess`,
-  `rebuildOkfAccessForNodes`) from ingest, import, the file-stats heal and
-  `recompute-all-sessions`; `okf-facts.service.ts` for the facts route.
+  `rebuildNodeOkfAccess`) from ingest, import, the file-stats heal, the
+  shell-figures backfill and `recompute-all-sessions`; `okf-node-facts.ts` for the facts route.
 - Twins: none.
 - Test: `server/src/logs/okf/okf-access-extractor.algo.spec.ts` (jest, with the real server
   parser).

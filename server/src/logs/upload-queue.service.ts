@@ -2,13 +2,17 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { and, eq, inArray, lt, sql } from 'drizzle-orm';
+import { and, eq, inArray, lt, sql, type SQL } from 'drizzle-orm';
 import { NO_LOG_MARKER } from '../common/sql-logger';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
 import { uploadQueue, uploadQueueMeasurements } from '../database/schema/index';
 import { findSessionOwnerId } from './logs.service';
-import { formatFailedUploadWarning } from './upload-error';
+import { OTEL_LOG_TYPE } from './otel-failed-chunks';
+import {
+  formatFailedUploadWarning,
+  LEGACY_QUARANTINE_PREFIX,
+} from './upload-error';
 import { resolveStagingPath } from './staging-path';
 import type { Readable } from 'stream';
 import {
@@ -49,6 +53,27 @@ export const CONTENT_HASH_MISMATCH = 'content-hash-mismatch';
 export const UPLOAD_FULL_REASON = 'upload-full';
 
 /**
+ * Processing attempts per row before an error that is worth a retry, or a lost lease, is final.
+ * Overridable via `UPLOAD_QUEUE_MAX_ATTEMPTS`; at least 1 (1 = no retry).
+ */
+const DEFAULT_MAX_ATTEMPTS = 5;
+
+export function uploadMaxAttempts(): number {
+  const raw = Number(process.env.UPLOAD_QUEUE_MAX_ATTEMPTS);
+  return Number.isInteger(raw) && raw >= 1 ? raw : DEFAULT_MAX_ATTEMPTS;
+}
+
+/**
+ * The `upload_queue` row `alias` is refused: its file is good and kept for a retry by an admin.
+ * Includes the rows quarantined by earlier versions. NULL counts as "no": use `IS [NOT] TRUE`.
+ */
+function refusedRowSql(alias: 'q' | 'other'): SQL {
+  const row = sql.raw(alias);
+  return sql`(${row}.status = 'failed' AND (${row}.error_kind = 'refused'
+    OR (${row}.error_kind = 'file' AND ${row}.error_message LIKE ${LEGACY_QUARANTINE_PREFIX + '%'})))`;
+}
+
+/**
  * Log types whose queued uploads are coalesced (DD-16): each upload is the whole file, so only
  * the newest queued one of a `(user_id, session_id, log_type)` key needs processing. `artisyn`
  * and `claude-otel` are never coalesced.
@@ -75,6 +100,8 @@ export interface SupersedingRow {
   sessionId: string;
   logType: string;
   receivedAt: Date;
+  /** Set for an append upload, see `upload_queue.start_line`. */
+  startLine: number | null;
 }
 
 /** One `failedUploads` entry of the upload response (DD-25). */
@@ -331,17 +358,38 @@ export class UploadQueueService {
     };
   }
 
-  /** {@link openStagedBody}, read whole: the plain body as text (UTF-8, as it was staged). */
-  async readStagedBody(
-    row: StagedBodyRow,
-  ): Promise<{ text: string; compressed: boolean }> {
-    const opened = await this.openStagedBody(row);
-    const chunks: Buffer[] = [];
-    for await (const chunk of opened.stream) chunks.push(chunk as Buffer);
-    return {
-      text: Buffer.concat(chunks).toString('utf8'),
-      compressed: opened.compressed,
-    };
+  /**
+   * For each row: its complete staged file set is still on disk, so it can be processed again.
+   * Lists each user's staging directory once. A directory that cannot be read counts as "no".
+   */
+  async stagedFilesKept(rows: readonly StagedBodyRow[]): Promise<boolean[]> {
+    const namesByUser = new Map<number, Set<string>>();
+    for (const { userId } of rows) {
+      if (namesByUser.has(userId)) continue;
+      let names: string[] = [];
+      try {
+        names = (await this.listStagedEntries(userId)).map((e) => e.name);
+      } catch (err) {
+        this.logger.warn(
+          `Failed to list the staged files of userId=${userId}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+      namesByUser.set(userId, new Set(names));
+    }
+    return rows.map((row) => {
+      const names = namesByUser.get(row.userId) ?? new Set<string>();
+      if (!isSliceSetRow(row)) return names.has(row.fileName);
+      if (names.has(`${row.uploadId}.raw`)) return true;
+      for (let index = 0; index < Number(row.totalChunks); index++) {
+        const slice = `${row.uploadId}.chunk${index}`;
+        if (!['', '.gz', '.zst'].some((suffix) => names.has(slice + suffix))) {
+          return false;
+        }
+      }
+      return true;
+    });
   }
 
   /**
@@ -809,7 +857,12 @@ export class UploadQueueService {
   async getPendingWarnings(userId: number): Promise<string[]> {
     const rows = await this.db
       .select({
+        userId: uploadQueue.userId,
+        sessionId: uploadQueue.sessionId,
         fileName: uploadQueue.fileName,
+        sizeBytes: uploadQueue.sizeBytes,
+        uploadId: uploadQueue.uploadId,
+        totalChunks: uploadQueue.totalChunks,
         errorMessage: uploadQueue.errorMessage,
         errorKind: uploadQueue.errorKind,
       })
@@ -822,6 +875,8 @@ export class UploadQueueService {
           sql`${uploadQueue.errorMessage} IS DISTINCT FROM ${UPLOAD_FULL_REASON}`,
         ),
       );
+
+    const kept = await this.stagedFilesKept(rows);
 
     const rejectedRows = await this.db
       .update(uploadQueue)
@@ -836,13 +891,7 @@ export class UploadQueueService {
       .returning({ errorMessage: uploadQueue.errorMessage });
 
     return [
-      ...rows.map((row) =>
-        formatFailedUploadWarning(
-          row.fileName,
-          row.errorMessage,
-          row.errorKind,
-        ),
-      ),
+      ...rows.map((row, i) => formatFailedUploadWarning(row, kept[i])),
       ...rejectedRows
         .map((row) => row.errorMessage)
         .filter((msg): msg is string => !!msg),
@@ -856,7 +905,10 @@ export class UploadQueueService {
    * requests (`SKIP LOCKED`). The hook re-sends those files. Old hooks never ask for it.
    *
    * Delivered `upload-full` rows ({@link UPLOAD_FULL_REASON}) are deleted right after: the
-   * hook's full re-send replaces them, so they have nothing left to report.
+   * hook's full re-send replaces them, so they have nothing left to report. Such a row is held
+   * back while a refused upload of the same file exists or its retry is still in the queue: the
+   * whole file would only be refused again. (An append is processed only when no older upload of
+   * its file is queued, so an older queued one is always a retry.)
    */
   async takeFailedUploadsForFeedback(
     userId: number,
@@ -869,14 +921,22 @@ export class UploadQueueService {
     }>(sql`
       UPDATE upload_queue SET failure_delivered = true
       WHERE id IN (
-        SELECT id FROM upload_queue
-        WHERE user_id = ${userId}
-          AND status = 'failed'
-          AND error_kind = 'server'
-          AND failure_delivered = false
-        ORDER BY id
+        SELECT q.id FROM upload_queue q
+        WHERE q.user_id = ${userId}
+          AND q.status = 'failed'
+          AND q.error_kind = 'server'
+          AND q.failure_delivered = false
+          AND (q.error_message IS DISTINCT FROM ${UPLOAD_FULL_REASON} OR NOT EXISTS (
+            SELECT 1 FROM upload_queue other
+            WHERE other.user_id = q.user_id
+              AND other.session_id = q.session_id
+              AND other.log_type = q.log_type
+              AND (${refusedRowSql('other')}
+                OR (other.status IN ('pending', 'processing')
+                  AND (other.received_at, other.id) < (q.received_at, q.id)))))
+        ORDER BY q.id
         LIMIT ${FAILED_UPLOADS_MAX}
-        FOR UPDATE SKIP LOCKED
+        FOR UPDATE OF q SKIP LOCKED
       )
       RETURNING id, session_id, log_type, error_message
     `);
@@ -898,6 +958,26 @@ export class UploadQueueService {
       feedback.push({ sessionId: row.session_id, type: row.log_type });
     }
     return feedback;
+  }
+
+  /**
+   * Deletes the older `upload-full` rows of the same file: one request for the whole file is
+   * enough. Without this a request that is held back would add a row with every append.
+   */
+  async deleteRepeatedUploadFullRows(row: SupersedingRow): Promise<void> {
+    await this.db.execute(sql`
+      DELETE FROM upload_queue
+      WHERE id IN (
+        SELECT id FROM upload_queue
+        WHERE user_id = ${row.userId}
+          AND session_id = ${row.sessionId}
+          AND log_type = ${row.logType}
+          AND status = 'failed'
+          AND error_message = ${UPLOAD_FULL_REASON}
+          AND (received_at, id) < (${row.receivedAt}, ${row.id})
+        FOR UPDATE SKIP LOCKED
+      )
+    `);
   }
 
   /**
@@ -974,11 +1054,16 @@ export class UploadQueueService {
    * repeated its warning, so the hook's `broken-upload-file` recommendation never cleared.
    * `rejected_foreign_session` rows are a different status and are not touched.
    *
+   * A refused row holds good content, so it goes only when the completed upload has that content
+   * too: a whole file. An append and an OTEL chunk have only their own lines. The same goes for a
+   * request for the whole file (`upload-full`), which may be held back for long.
+   *
    * Best-effort for the caller: it must never fail the completed upload.
    *
    * @returns the number of rows deleted
    */
   async deleteHealedFailedRows(row: SupersedingRow): Promise<number> {
+    const isWholeFile = row.startLine === null && row.logType !== OTEL_LOG_TYPE;
     const deleted = await this.db.execute<{
       file_name: string;
       upload_id: string | null;
@@ -986,13 +1071,19 @@ export class UploadQueueService {
     }>(sql`
       DELETE FROM upload_queue
       WHERE id IN (
-        SELECT id FROM upload_queue
-        WHERE user_id = ${row.userId}
-          AND session_id = ${row.sessionId}
-          AND log_type = ${row.logType}
-          AND status = 'failed'
-          AND id <> ${row.id}
-          AND received_at < ${row.receivedAt}
+        SELECT q.id FROM upload_queue q
+        WHERE q.user_id = ${row.userId}
+          AND q.session_id = ${row.sessionId}
+          AND q.log_type = ${row.logType}
+          AND q.status = 'failed'
+          AND q.id <> ${row.id}
+          AND q.received_at < ${row.receivedAt}
+          ${
+            isWholeFile
+              ? sql``
+              : sql`AND ${refusedRowSql('q')} IS NOT TRUE
+                  AND q.error_message IS DISTINCT FROM ${UPLOAD_FULL_REASON}`
+          }
         FOR UPDATE SKIP LOCKED
       )
       RETURNING file_name, upload_id, total_chunks

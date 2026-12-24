@@ -1,3 +1,7 @@
+import type { LineLimit } from './body-blocks/line-reader';
+
+const MIB = 1024 * 1024;
+
 /**
  * Zip import limits. Values are read from env at call time; a value
  * that is not a positive integer falls back to the default.
@@ -25,9 +29,19 @@ export const DEFAULT_IMPORT_LIMITS: Readonly<ImportLimits> = {
   maxUploadBytes: 5 * 1024 * 1024 * 1024, // 5 GiB
   maxEntries: 20_000,
   maxUncompressedBytes: 20 * 1024 * 1024 * 1024, // 20 GiB
-  // 400 MiB — below the V8 max string length (536,870,888), since an entry is read
-  // into a single string.
-  maxEntryBytes: 400 * 1024 * 1024,
+  maxEntryBytes: 2500 * MIB, // transcript entries are read line by line
+};
+
+/**
+ * Largest `.json` entry. Not a setting: such an entry is read into one string, and the longest
+ * string of V8 has 536,870,888 characters.
+ */
+export const IMPORT_MAX_JSON_ENTRY_BYTES = 400 * MIB;
+
+/** Longest line of a `.jsonl` entry. Not a setting: PostgreSQL stores at most 256 MB in a `jsonb`. */
+export const IMPORT_LINE_LIMIT: LineLimit = {
+  maxBytes: 200 * MIB,
+  label: 'the 200 MB limit of an imported line',
 };
 
 /** Human-readable limit names used in the rejection message. */
@@ -70,7 +84,7 @@ export function getImportLimits(): ImportLimits {
 export class ImportLimitError extends Error {
   constructor(
     message: string,
-    readonly limit: keyof ImportLimits | 'not-zip',
+    readonly limit: keyof ImportLimits | 'json-entry' | 'line' | 'not-zip',
   ) {
     super(message);
     this.name = 'ImportLimitError';
@@ -85,6 +99,22 @@ export class ImportLimitError extends Error {
       `Import rejected: ${LIMIT_LABELS[limit]} exceeded (${actual} > ${max}). ` +
         `Raise ${IMPORT_LIMIT_ENV[limit]} to allow larger imports.`,
       limit,
+    );
+  }
+
+  static jsonEntry(fileName: string, actual: number): ImportLimitError {
+    return new ImportLimitError(
+      `Import rejected: size of ${fileName} exceeded (${actual} > ${IMPORT_MAX_JSON_ENTRY_BYTES}). ` +
+        'This limit is fixed.',
+      'json-entry',
+    );
+  }
+
+  /** `reason` is the message of a `LineTooLongError`. */
+  static line(fileName: string, reason: string): ImportLimitError {
+    return new ImportLimitError(
+      `Import rejected: ${fileName}: ${reason}`,
+      'line',
     );
   }
 

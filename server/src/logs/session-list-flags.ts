@@ -29,6 +29,8 @@
  * backfill can tell stale rows apart.
  */
 
+import type { LineSource } from './body-blocks/line-source';
+
 /** Version of the rules above, stored in `session_stats.list_flags_version`. */
 export const SESSION_LIST_FLAGS_VERSION = 2;
 
@@ -79,12 +81,15 @@ function hasWorkflowBlock(rec: Record<string, unknown>): boolean {
   return false;
 }
 
-export function computeSessionListFlags(lines: unknown[]): SessionListFlags {
-  // Dedup key → index of the LAST main assistant line carrying it.
-  const lastIndexByKey = new Map<string | null, number>();
+export function computeSessionListFlags(lines: LineSource): SessionListFlags {
+  // Dedup key → index and model of the LAST main assistant line carrying it.
+  const lastByKey = new Map<
+    string | null,
+    { index: number; model: string | null }
+  >();
   let hasWorkflow = false;
 
-  lines.forEach((line, index) => {
+  lines.only(['assistant']).forEach((line, index) => {
     const rec = asRecord(line);
     if (!rec || jsonText(rec['type']) !== 'assistant') return;
     if (!hasWorkflow && hasWorkflowBlock(rec)) {
@@ -93,24 +98,15 @@ export function computeSessionListFlags(lines: unknown[]): SessionListFlags {
     if (isSidechain(rec)) return;
     const message = asRecord(rec['message']);
     const key = jsonText(message?.['id']) ?? jsonText(rec['uuid']);
-    lastIndexByKey.set(key, index);
+    lastByKey.set(key, { index, model: jsonText(message?.['model']) });
   });
 
-  const keptIndexes = [...lastIndexByKey.values()].sort((a, b) => a - b);
-  let mainModel: string | null = null;
-  for (const index of keptIndexes) {
-    const message = asRecord(asRecord(lines[index])?.['message']);
-    const model = jsonText(message?.['model']);
-    if (model !== null) {
-      mainModel = model;
-      break;
-    }
-  }
+  const kept = [...lastByKey.values()].sort((a, b) => a.index - b.index);
 
   return {
-    mainModel,
+    mainModel: kept.find(({ model }) => model !== null)?.model ?? null,
     hasWorkflow,
-    hasMainAssistant: keptIndexes.length > 0,
+    hasMainAssistant: kept.length > 0,
     lineCount: lines.length,
   };
 }

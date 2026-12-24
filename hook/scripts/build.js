@@ -57,14 +57,15 @@ const MARKER = '.hook-build';
 /**
  * Every script Node starts directly — and nothing else: the `hooks.json` commands, the scripts the
  * hooks spawn by path (`prompt-upload-hook.js`, `post-turn-analysis-worker.js`, `otel-receiver.js`,
- * `tool-wrap-tee.js`), the receiver files copied to `~/.artisyn/otel/bin/` and the installer's
- * bootstrap CLI. Each source starts with `#!/usr/bin/env node`; the build fails when the two sets
+ * `tool-wrap-tee.js`), the receiver files copied to `~/.artisyn/otel/bin/`, the installer's
+ * bootstrap CLI and the skill's helper (`pat-connect.js`). Each source starts with `#!/usr/bin/env node`; the build fails when the two sets
  * differ. Names and folder depth stay as before bundling, so `hooks.json` is unchanged.
  */
 const ENTRY_FILES = Object.freeze([
   'lifecycle-hook.js',
   'otel-ensure-receiver.js',
   'otel-receiver.js',
+  'pat-connect.js',
   'post-turn-analysis-hook.js',
   'post-turn-analysis-worker.js',
   'prompt-upload-hook.js',

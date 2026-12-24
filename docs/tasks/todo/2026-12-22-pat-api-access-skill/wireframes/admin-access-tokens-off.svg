@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="240" viewBox="0 0 980 240" font-family="Segoe UI, system-ui, sans-serif">
+<title>Admin PAT setting: off and forced off</title>
+<rect x="0" y="0" width="980" height="240" rx="0" fill="#fff"/>
+<text x="24" y="32" font-size="13" fill="#71717a" font-weight="600">Fresh install or just upgraded: off</text>
+<rect x="24.5" y="44.5" width="931" height="76" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<g>
+<rect x="41" y="66" width="36" height="20" rx="10" fill="#d4d4d8"/>
+<circle cx="51" cy="76" r="8" fill="#fff"/>
+</g>
+<text x="89" y="81" font-size="14" fill="#09090b" font-weight="600">Allow personal access tokens on this server</text>
+<text x="89" y="102" font-size="12" fill="#71717a">Off by default. No one can create or use a token.</text>
+<text x="24" y="140" font-size="13" fill="#71717a" font-weight="600">Forced off by the server environment: the switch is locked</text>
+<rect x="24.5" y="152.5" width="931" height="76" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<g opacity="0.45">
+<rect x="41" y="174" width="36" height="20" rx="10" fill="#d4d4d8"/>
+<circle cx="51" cy="184" r="8" fill="#fff"/>
+</g>
+<text x="89" y="189" font-size="14" fill="#71717a" font-weight="600">Allow personal access tokens on this server</text>
+<text x="89" y="210" font-size="12" fill="#b45309">Forced off by a server environment variable. Remove it and restart the server to change this here.</text>
+</svg>

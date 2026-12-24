@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" font-family="Segoe UI, system-ui, sans-serif">
+<title>Admin Panel, Access Tokens tab: usage</title>
+<rect x="0" y="0" width="1280" height="640" rx="0" fill="#fff"/>
+<rect x="0" y="0" width="1280" height="48" rx="0" fill="#fafafa"/>
+<line x1="0" y1="48.5" x2="1280" y2="48.5" stroke="#e4e4e7" stroke-width="1"/>
+<circle cx="24" cy="24" r="8" fill="#334dcc"/>
+<text x="44" y="29" font-size="14" fill="#09090b" font-weight="600">Artisyn Log Hub</text>
+<text x="261" y="29" font-size="14" fill="#09090b" font-weight="600">Home</text>
+<text x="865" y="29" font-size="14" fill="#09090b" font-weight="600">All views</text>
+<circle cx="963" cy="24" r="8" fill="#1d5cff"/>
+<text x="963" y="28" font-size="11" fill="#fff" font-weight="700" text-anchor="middle">?</text>
+<text x="1166" y="29" font-size="14" fill="#71717a" text-anchor="end">admin@example.com</text>
+<text x="1189" y="29" font-size="14" fill="#09090b" font-weight="600">Logout</text>
+<rect x="0" y="91" width="320" height="27" rx="0" fill="#fafafa"/>
+<text x="12" y="109" font-size="12" fill="#a1a1aa" font-weight="600">TEAMS</text>
+<text x="34" y="142" font-size="14" fill="#71717a">Add Team</text>
+<text x="34" y="174" font-size="14" fill="#71717a">Import repo sessions</text>
+<line x1="12" y1="189.5" x2="308" y2="189.5" stroke="#e4e4e7" stroke-width="1"/>
+<text x="15" y="142" font-size="14" fill="#71717a">+</text>
+<text x="34" y="215" font-size="14" fill="#71717a">My API Keys</text>
+<rect x="0" y="227" width="320" height="32" rx="0" fill="#ececee"/>
+<text x="34" y="248" font-size="14" fill="#09090b" font-weight="600">Admin Panel</text>
+<rect x="320" y="49" width="5" height="591" rx="0" fill="#e0e0e3"/>
+<line x1="325" y1="85.5" x2="1280" y2="85.5" stroke="#e4e4e7" stroke-width="1"/>
+<text x="353" y="72" font-size="14" fill="#71717a" font-weight="600">System Info</text>
+<text x="450" y="72" font-size="14" fill="#71717a" font-weight="600">Repos</text>
+<text x="510" y="72" font-size="14" fill="#71717a" font-weight="600">Teams</text>
+<text x="572" y="72" font-size="14" fill="#71717a" font-weight="600">Users</text>
+<text x="628" y="72" font-size="14" fill="#71717a" font-weight="600">Error Logs</text>
+<text x="715" y="72" font-size="14" fill="#71717a" font-weight="600">Upload Queue</text>
+<text x="828" y="72" font-size="14" fill="#71717a" font-weight="600">Data Retention</text>
+<text x="946" y="72" font-size="14" fill="#71717a" font-weight="600">Auth</text>
+<text x="999" y="72" font-size="14" fill="#71717a" font-weight="600">Model Pricing</text>
+<text x="1109" y="72" font-size="14" fill="#09090b" font-weight="600">Access Tokens</text>
+<rect x="1101" y="84" width="108" height="2" rx="0" fill="#09090b"/>
+<rect x="341.5" y="102.5" width="160" height="33" rx="6" fill="#ececee"/>
+<rect x="422" y="106" width="76" height="26" rx="4" fill="#fff"/>
+<text x="383" y="124" font-size="14" fill="#71717a" font-weight="600" text-anchor="middle">Tokens</text>
+<text x="460" y="124" font-size="14" fill="#09090b" font-weight="600" text-anchor="middle">Usage</text>
+<rect x="341.5" y="150.5" width="219" height="33" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<text x="354" y="172" font-size="14" fill="#09090b">All users</text>
+<path d="M541 165 l4 4 l4 -4" fill="none" stroke="#71717a" stroke-width="1.5"/>
+<rect x="573.5" y="150.5" width="219" height="33" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<text x="586" y="172" font-size="14" fill="#09090b">All tokens</text>
+<path d="M773 165 l4 4 l4 -4" fill="none" stroke="#71717a" stroke-width="1.5"/>
+<rect x="805.5" y="150.5" width="169" height="33" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<text x="818" y="172" font-size="14" fill="#09090b">Last 24 hours</text>
+<path d="M955 165 l4 4 l4 -4" fill="none" stroke="#71717a" stroke-width="1.5"/>
+<rect x="341.5" y="200.5" width="296" height="104" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<text x="358" y="227" font-size="11" fill="#71717a" font-weight="700">REQUESTS</text>
+<text x="358" y="261" font-size="24" fill="#09090b" font-weight="700">254</text>
+<text x="358" y="286" font-size="12" fill="#71717a">In the selected period</text>
+<rect x="654.5" y="200.5" width="296" height="104" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<text x="671" y="227" font-size="11" fill="#71717a" font-weight="700">REFUSED</text>
+<text x="671" y="261" font-size="24" fill="#09090b" font-weight="700">6</text>
+<text x="671" y="286" font-size="12" fill="#71717a">In the selected period</text>
+<text x="341" y="336" font-size="11" fill="#71717a" font-weight="700">REQUESTS PER HOUR</text>
+<line x1="389" y1="580.5" x2="1256" y2="580.5" stroke="#71717a" stroke-width="1"/>
+<text x="381" y="584" font-size="11" fill="#71717a" text-anchor="end">0</text>
+<line x1="389" y1="526.5" x2="1256" y2="526.5" stroke="#e4e4e7" stroke-width="1"/>
+<text x="381" y="530" font-size="11" fill="#71717a" text-anchor="end">10</text>
+<line x1="389" y1="472.5" x2="1256" y2="472.5" stroke="#e4e4e7" stroke-width="1"/>
+<text x="381" y="476" font-size="11" fill="#71717a" text-anchor="end">20</text>
+<line x1="389" y1="418.5" x2="1256" y2="418.5" stroke="#e4e4e7" stroke-width="1"/>
+<text x="381" y="422" font-size="11" fill="#71717a" text-anchor="end">30</text>
+<line x1="389" y1="364.5" x2="1256" y2="364.5" stroke="#e4e4e7" stroke-width="1"/>
+<text x="381" y="368" font-size="11" fill="#71717a" text-anchor="end">40</text>
+<text x="407" y="599" font-size="11" fill="#71717a" text-anchor="middle">00:00</text>
+<rect x="503" y="569.2" width="24" height="10.8" rx="2" fill="#3b82f6" opacity="0.85"/>
+<text x="515" y="599" font-size="11" fill="#71717a" text-anchor="middle">03:00</text>
+<rect x="611" y="558.4" width="24" height="21.6" rx="2" fill="#3b82f6" opacity="0.85"/>
+<text x="623" y="599" font-size="11" fill="#71717a" text-anchor="middle">06:00</text>
+<rect x="647" y="515.2" width="24" height="64.80000000000001" rx="2" fill="#3b82f6" opacity="0.85"/>
+<rect x="683" y="439.6" width="24" height="140.4" rx="2" fill="#3b82f6" opacity="0.85"/>
+<rect x="719" y="412.6" width="24" height="167.4" rx="2" fill="#3b82f6" opacity="0.85"/>
+<text x="731" y="599" font-size="11" fill="#71717a" text-anchor="middle">09:00</text>
+<rect x="755" y="482.8" width="24" height="97.2" rx="2" fill="#3b82f6" opacity="0.85"/>
+<rect x="791" y="531.4" width="24" height="48.6" rx="2" fill="#3b82f6" opacity="0.85"/>
+<rect x="827" y="461.2" width="24" height="118.80000000000001" rx="2" fill="#3b82f6" opacity="0.85"/>
+<text x="839" y="599" font-size="11" fill="#71717a" text-anchor="middle">12:00</text>
+<rect x="863" y="391" width="24" height="189" rx="2" fill="#3b82f6" opacity="0.85"/>
+<rect x="899" y="374.79999999999995" width="24" height="205.20000000000002" rx="2" fill="#3b82f6" opacity="0.85"/>
+<rect x="935" y="434.2" width="24" height="145.8" rx="2" fill="#3b82f6" opacity="0.85"/>
+<text x="947" y="599" font-size="11" fill="#71717a" text-anchor="middle">15:00</text>
+<rect x="971" y="504.4" width="24" height="75.60000000000001" rx="2" fill="#3b82f6" opacity="0.85"/>
+<rect x="1007" y="536.8" width="24" height="43.2" rx="2" fill="#3b82f6" opacity="0.85"/>
+<rect x="1043" y="563.8" width="24" height="16.200000000000003" rx="2" fill="#3b82f6" opacity="0.85"/>
+<text x="1055" y="599" font-size="11" fill="#71717a" text-anchor="middle">18:00</text>
+<rect x="1151" y="553" width="24" height="27" rx="2" fill="#3b82f6" opacity="0.85"/>
+<text x="1163" y="599" font-size="11" fill="#71717a" text-anchor="middle">21:00</text>
+<text x="341" y="626" font-size="12" fill="#71717a">Pick a user, then one of their tokens, to narrow the chart and totals. History is limited by the data retention period.</text>
+</svg>

@@ -11,8 +11,8 @@
 #   build     per-arch image pushed by digest only; manifest joins both as IMAGE:sha-<commit>
 #             (the staging image). Skipped in resume mode — the staging image already exists.
 #   kit       scripts/release-kit.js, secret-free (also builds the hook source-maps zip, after
-#             npm ci --prefix hook, and carries the VS Code extension .vsix packaged with vsce
-#             just before); vt-scan scans the kit with VIRUS_TOTAL_KEY
+#             npm ci --prefix hook, and the M2M token generator, after npm ci --prefix m2m, and
+#             carries the VS Code extension .vsix packaged with vsce just before); vt-scan scans the kit with VIRUS_TOTAL_KEY
 #             (report-only: no key -> `skipped` rows, a failure or timeout never blocks publish).
 #   publish   attests the image and the kit, creates the tag (REST API), the draft release, the
 #             X.Y.Z / X.Y / latest image tags and finally publishes the release.
@@ -224,6 +224,10 @@ jobs:
       # log-hub-hook-<hook version>-sourcemaps.zip. No install scripts run.
       - name: Install the hook's dependencies
         run: npm ci --prefix hook --ignore-scripts
+
+      # esbuild and the pure-JavaScript argon2 behind m2m/generate-token.js in the install-kit zip.
+      - name: Install the M2M token generator's dependencies
+        run: npm ci --prefix m2m --ignore-scripts
 
       # The VS Code extension as a release asset (offline install: Extensions -> Install from VSIX),
       # and the very file the vscode-extension job publishes to the marketplaces. Its version is the

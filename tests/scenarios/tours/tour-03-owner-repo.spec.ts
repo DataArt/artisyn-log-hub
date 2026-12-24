@@ -120,6 +120,8 @@ test('@TOUR-03 owner: repo tour @mode-a', async ({ stand, api, db, users, page }
       await page.getByTestId('tab-apikeys-keys').click();
     },
   });
+  await walker.screen(page, 'api-keys.access-tokens');
+  await walker.screen(page, 'api-reference');
 
   await walker.screen(page, 'map', {
     check: async () => {

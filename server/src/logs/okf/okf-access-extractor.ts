@@ -74,10 +74,12 @@ import {
   type OkfAccessOp,
   type OkfAccessPath,
 } from '@loghub/okf-access';
+import type { LineSource } from '../body-blocks/line-source';
 import {
   collapseRepoRelative,
   truncateChangedPath,
 } from '../change-surface/path-normalise';
+import { ownString } from '../own-string';
 import {
   OKF_EVENT_CAP_PER_NODE,
   OKF_EVENT_SKIP_SEGMENTS,
@@ -95,7 +97,7 @@ import {
 } from './okf-external-match';
 import {
   extractPointerSpans,
-  isNewPointer,
+  findNewPointers,
   isPartialResult,
   pointerCandidates,
 } from './okf-pointers';
@@ -157,11 +159,14 @@ export interface ExtractOkfAccessOptions {
   externalSnapshots?: readonly OkfExternalSnapshotInput[];
 }
 
-/** Result of one `tool_use` id (first result wins, DD-8). */
+/** Result of one `tool_use` id (first result wins, DD-8), without its text. */
 interface CallResult {
   bytes: number;
-  text: string;
   isError: boolean;
+  /** A grep / list call with this result is a hit (DD-6). */
+  isHit: boolean;
+  /** Index of the line that carries the result; its text is read from there on demand. */
+  lineIndex: number;
 }
 
 type AnyRecord = Record<string, unknown>;
@@ -190,10 +195,34 @@ function toolResultText(content: unknown): string {
   return out;
 }
 
+/** The `tool_result` blocks of a `user` line. */
+function* toolResultBlocks(rec: AnyRecord): Generator<AnyRecord> {
+  const content = asRecord(rec['message'])?.['content'];
+  if (rec['type'] !== 'user' || !Array.isArray(content)) return;
+  for (const block of content) {
+    const b = asRecord(block);
+    if (b !== null && b['type'] === 'tool_result') yield b;
+  }
+}
+
+/** The text of the result of call `id`, from its line. */
+function readResultText(
+  entries: LineSource,
+  id: string,
+  lineIndex: number,
+): string {
+  const rec = asRecord(entries.at(lineIndex));
+  if (rec === null) return '';
+  for (const b of toolResultBlocks(rec)) {
+    if (b['tool_use_id'] === id) return toolResultText(b['content']);
+  }
+  return '';
+}
+
 /** DD-6: a grep / list result is a hit when it is no error and has a non-empty, non-"no match" body. */
-function isSearchHit(result: CallResult | undefined): boolean {
-  if (result === undefined || result.isError) return false;
-  const body = result.text.trim();
+function isSearchHit(text: string, isError: boolean): boolean {
+  if (isError) return false;
+  const body = text.trim();
   return (
     body !== '' && body !== 'No files found' && body !== 'No matches found'
   );
@@ -276,12 +305,13 @@ function accessesOfCall(
       range: rangeOf(access),
       pattern: access.pattern ?? null,
     };
+    // Keys are copies: a path of a shell call is a part of its whole command.
     const rel = resolveRepoPath(access.absPath, roots);
     if (rel !== null) {
       if (rel === '' && !access.folder) continue;
       out.push({
         ...base,
-        key: access.folder ? folderKey(rel) : rel,
+        key: ownString(access.folder ? folderKey(rel) : rel),
         external: false,
         externalFilesUnknown: false,
       });
@@ -292,7 +322,7 @@ function accessesOfCall(
     if (match === null) continue;
     out.push({
       ...base,
-      key: match.key,
+      key: ownString(match.key),
       external: true,
       externalFilesUnknown: match.filesUnknown,
     });
@@ -463,23 +493,56 @@ function isKeptCodePath(path: string): boolean {
 }
 
 function cutPattern(pattern: string | null): string | null {
-  return pattern === null ? null : pattern.slice(0, OKF_PATTERN_MAX_CHARS);
+  return pattern === null
+    ? null
+    : ownString(pattern.slice(0, OKF_PATTERN_MAX_CHARS));
 }
 
-/** Text a user line adds to the node's prior text: its string, text blocks and tool_result texts. */
-function userLineText(content: unknown): string {
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return '';
-  let out = '';
+/** What a `text` block adds to the node's text. */
+function textBlockPiece(block: AnyRecord): string {
+  return `${asString(block['text']) ?? ''}\n`;
+}
+
+/**
+ * What a user line adds to the node's text, piece by piece: its string, or its text blocks and
+ * tool_result texts.
+ */
+function* userTextPieces(content: unknown): Generator<string> {
+  if (typeof content === 'string') yield content;
+  if (!Array.isArray(content)) return;
   for (const item of content) {
     const b = asRecord(item);
     if (b === null) continue;
-    if (b['type'] === 'text') out += `${asString(b['text']) ?? ''}\n`;
+    if (b['type'] === 'text') yield textBlockPiece(b);
     else if (b['type'] === 'tool_result') {
-      out += `${toolResultText(b['content'])}\n`;
+      yield `${toolResultText(b['content'])}\n`;
     }
   }
-  return out;
+}
+
+/** The whole text of a node: user and assistant text and tool results, in transcript order. */
+function* nodeTextPieces(
+  entries: LineSource,
+  isSubagentLog: boolean,
+): Generator<string> {
+  for (const line of entries.only(['user', 'user-text', 'assistant'])) {
+    const rec = line as AnyRecord;
+    if (!isVisible(rec, isSubagentLog)) continue;
+    const content = asRecord(rec['message'])?.['content'];
+    if (rec['type'] === 'user') {
+      yield* userTextPieces(content);
+    } else if (rec['type'] === 'assistant' && Array.isArray(content)) {
+      for (const block of content) {
+        const b = asRecord(block);
+        if (b !== null && b['type'] === 'text') yield textBlockPiece(b);
+      }
+    }
+  }
+}
+
+/** A sidechain line of a root log belongs to a sub-agent. */
+function isVisible(rec: AnyRecord, isSubagentLog: boolean): boolean {
+  return isSubagentLog || rec['isSidechain'] !== true;
 }
 
 /** Every folder prefix of a path plus the path itself (`a/b/c.ts` → `a`, `a/b`, `a/b/c.ts`). */
@@ -526,18 +589,24 @@ interface PendingPointer {
   fallback: string;
   /** Pointer chosen in the final pass. */
   chosen: string;
+  /** The span's text and the length of the node's text before the read (DD-9 new). */
+  text: string;
+  priorChars: number;
+  isNew: boolean;
 }
 
 /**
  * Extracts everything OKF needs from one tree node's transcript lines (DD-1): the access rows, the
  * code events, the pointer rows of its KB reads and the ordered access sequence.
  *
- * `roots` are the session's candidate repo roots (as `writeSessionFileStats` receives them);
+ * `roots` are the session's candidate repo roots (as the `file-stats` extraction receives them);
  * with none, nothing is extracted (FR-2). A `null` parser in `parsers` skips that shell's calls
  * only (DD-10, DD-16).
+ *
+ * No text of the transcript is kept between the passes, only paths, counts and line indexes.
  */
 export function extractOkfDetail(
-  entries: readonly object[],
+  entries: LineSource,
   roots: readonly (string | null | undefined)[],
   parsers: ShellParsers,
   options: ExtractOkfAccessOptions = {},
@@ -558,30 +627,23 @@ export function extractOkfDetail(
     ...(external?.roots.map((r) => `ext:${r.root}`) ?? []),
   ];
 
-  const visible = entries.filter((line) => {
-    const rec = line as AnyRecord;
-    return isSubagentLog || rec['isSidechain'] !== true;
-  });
-
-  // Pass 1: result bytes, text and error flag per tool_use id (first result wins, DD-8).
+  // Pass 1: result bytes, hit and error flag per tool_use id (first result wins, DD-8).
   const results = new Map<string, CallResult>();
-  for (const line of visible) {
+  entries.only(['user']).forEach((line, lineIndex) => {
     const rec = line as AnyRecord;
-    if (rec['type'] !== 'user') continue;
-    const content = asRecord(rec['message'])?.['content'];
-    if (!Array.isArray(content)) continue;
-    for (const block of content) {
-      const b = asRecord(block);
-      if (b === null || b['type'] !== 'tool_result') continue;
+    if (!isVisible(rec, isSubagentLog)) return;
+    for (const b of toolResultBlocks(rec)) {
       const id = asString(b['tool_use_id']);
       if (id === null || results.has(id)) continue;
+      const isError = b['is_error'] === true;
       results.set(id, {
         bytes: toolResultBytes(b['content']),
-        text: toolResultText(b['content']),
-        isError: b['is_error'] === true,
+        isError,
+        isHit: isSearchHit(toolResultText(b['content']), isError),
+        lineIndex,
       });
     }
-  }
+  });
 
   // Pass 2: tool calls in transcript order.
   const rows = new Map<string, OkfAccessRow>();
@@ -595,20 +657,22 @@ export function extractOkfDetail(
   const lastTouch = new Map<string, number>();
   /** Every resolved pointer span of the node, stored or beyond the cap (DD-P5). */
   const pending: PendingPointer[] = [];
-  /** `seq` items of single-article KB reads → their new pointer spans, rewritten at the end. */
+  /** `seq` items of single-article KB reads → their pointer spans, rewritten at the end. */
   const seqNewPointers = new Map<OkfSeqItem, PendingPointer[]>();
   let truncated = false;
-  let prior = '';
+  /** Length of the node's text so far, as `nodeTextPieces` gives it. */
+  let priorChars = 0;
   let ord = 0;
   let cwd: string | null = null;
 
-  for (const line of visible) {
+  for (const line of entries) {
     const rec = line as AnyRecord;
+    if (!isVisible(rec, isSubagentLog)) continue;
     const lineCwd = asString(rec['cwd']);
     if (lineCwd !== null && lineCwd !== '') cwd = lineCwd;
     const content = asRecord(rec['message'])?.['content'];
     if (rec['type'] === 'user') {
-      prior += userLineText(content);
+      for (const piece of userTextPieces(content)) priorChars += piece.length;
       continue;
     }
     if (rec['type'] !== 'assistant' || !Array.isArray(content)) continue;
@@ -617,7 +681,7 @@ export function extractOkfDetail(
       const b = asRecord(block);
       if (b === null) continue;
       if (b['type'] === 'text') {
-        prior += `${asString(b['text']) ?? ''}\n`;
+        priorChars += textBlockPiece(b).length;
         continue;
       }
       if (b['type'] !== 'tool_use') continue;
@@ -644,7 +708,7 @@ export function extractOkfDetail(
         snapshotFiles,
         external,
       );
-      const hit = isSearchHit(result);
+      const hit = result?.isHit ?? false;
 
       // Reads are judged against the writes of earlier calls (DD-7), then this call's writes count.
       for (const access of accesses) {
@@ -708,7 +772,10 @@ export function extractOkfDetail(
         const articlePath = truncateChangedPath(articleKey);
         const articleHash =
           fileInfoOf(articleKey, snapshotFiles, external)?.hash ?? null;
-        const text = result?.text ?? '';
+        const text =
+          id === null || result === undefined
+            ? ''
+            : readResultText(entries, id, result.lineIndex);
         const isError = result?.isError ?? false;
         const partial = isPartialResult(text, isError);
         const ctx = {
@@ -728,13 +795,12 @@ export function extractOkfDetail(
             repoRelative !== null && repoRelative !== ''
               ? repoRelative
               : candidates[0];
-          const isNew = isNewPointer(span.text, prior);
           const row = pushPointer({
             articlePath,
             articleHash,
             readOrd: ord,
             pointer: fallback,
-            isNew,
+            isNew: false,
             followed: false,
             partial,
           });
@@ -744,9 +810,12 @@ export function extractOkfDetail(
             candidates,
             fallback,
             chosen: fallback,
+            text: span.text,
+            priorChars,
+            isNew: false,
           };
           pending.push(p);
-          if (isNew) newPointers.push(p);
+          newPointers.push(p);
         }
         if (found === 0 && partial) {
           pushPointer({
@@ -829,6 +898,13 @@ export function extractOkfDetail(
     }
   }
 
+  // Pass 3: which pointers the node's earlier text already named (DD-9).
+  findNewPointers(pending, nodeTextPieces(entries, isSubagentLog)).forEach(
+    (isNew, i) => {
+      pending[i].isNew = isNew;
+    },
+  );
+
   // DD-P5: choose each span's pointer and its followed flag now that every touch is known.
   const isKnown = (c: string): boolean =>
     fileInfoOf(c, snapshotFiles, external) !== undefined || lastTouch.has(c);
@@ -836,6 +912,7 @@ export function extractOkfDetail(
     p.chosen = p.candidates.find(isKnown) ?? p.fallback;
     if (p.row === null) continue;
     p.row.pointer = p.chosen;
+    p.row.isNew = p.isNew;
     p.row.followed = p.candidates.some(
       (c) => (lastTouch.get(c) ?? -1) > p.readOrd,
     );
@@ -855,7 +932,9 @@ export function extractOkfDetail(
     first.followed = first.followed || row.followed;
   }
   for (const [item, spans] of seqNewPointers) {
-    item.newPointers = [...new Set(spans.map((p) => p.chosen))];
+    item.newPointers = [
+      ...new Set(spans.filter((p) => p.isNew).map((p) => p.chosen)),
+    ];
   }
 
   return {
@@ -872,7 +951,7 @@ export function extractOkfDetail(
  * {@link extractOkfDetail}.
  */
 export function extractOkfAccess(
-  entries: readonly object[],
+  entries: LineSource,
   roots: readonly (string | null | undefined)[],
   parsers: ShellParsers,
   options: ExtractOkfAccessOptions = {},

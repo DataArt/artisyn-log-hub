@@ -1,10 +1,10 @@
 ---
 type: "Overview"
 title: "Authorization and Authentication"
-description: "The six configurable auth modes (incl. strict-managed admin-provisioned accounts and cognito-oauth AWS Cognito OIDC sign-in), their env vars, per-mode route gating, the auth security hardening (TRUST_PROXY, brute-force login delay, self-service password change and account deletion), how Mode 1's localhost gate works inside a container, the per-team access modes and the four team roles (owner, manager as co-owner, ADLC trainer as session reader, member) that decide whose sessions and prompts a caller may read and who manages the team, and the 2026-12-04 public-deploy hardening: Cognito provider policy and subject binding, session cookie name, user disable / admin rename rules, API-key format 2 and failed-key throttle, logged security events, team reads limited to current members' repository rows and 404-for-not-yours; and the Mode 1 identity hint header X-LogHub-Identify-As used by the VS Code extension's frames."
+description: "The six configurable auth modes (incl. strict-managed admin-provisioned accounts and cognito-oauth AWS Cognito OIDC sign-in), their env vars, per-mode route gating, the auth security hardening (TRUST_PROXY, brute-force login delay, self-service password change and account deletion), how Mode 1's localhost gate works inside a container, the per-team access modes and the four team roles (owner, manager as co-owner, ADLC trainer as session reader, member) that decide whose sessions and prompts a caller may read and who manages the team, and the 2026-12-04 public-deploy hardening: Cognito provider policy and subject binding, session cookie name, user disable / admin rename rules, API-key format 2 and failed-key throttle, logged security events, team reads limited to current members' repository rows and 404-for-not-yours; the Mode 1 identity hint header X-LogHub-Identify-As used by the VS Code extension's frames; the M2M token (X-LogHub-M2M-Token) of a larger platform; and personal access tokens (Authorization: Bearer lhp_…) that read as their owner."
 tags:
   - auth
-generated: { by: "claude-code", at: "2026-12-22T12:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-23T20:30:00+04:00" }
 ---
 
 # Authorization and Authentication
@@ -295,10 +295,13 @@ A session has only the 1 h rolling idle expiry; there is no absolute lifetime (d
   and logs `user_disabled`. `deserializeUser` rejects sessions of disabled users; identify and password login
   answer `403 {message: 'account_disabled'}` (a 403 because the client force-logs-out on any 401); the Cognito
   callback redirects with `oauthError=disabled`, the Azure one with its generic `oauthError=1`. Data and keys are kept; enabling restores them. An admin
-  cannot disable themselves or the last active admin (409).
+  cannot disable themselves or the last active admin (409). The "last active admin" check is one method,
+  `AdminService.lockWithActiveAdmins`: it locks all active admins in id order, then
+  the user, so two concurrent calls cannot remove the last two.
 - **Admin email rename** (FR-12, `AdminService.renameUserEmail`): refused with 409 and a reason in `azure-oauth` and
   `cognito-oauth`; in every mode refused for the acting admin's own account and for a new email equal to the acting
-  admin's. Every rename deletes the renamed user's sessions and logs `email_renamed`.
+  admin's. Every rename deletes the renamed user's sessions and logs `email_renamed`. The M2M API has
+  no rename.
 - **Password hashing**: Argon2id with the OWASP parameters (m = 19 456 KiB, t = 2, p = 1); a hash made with other
   parameters is re-hashed on the next successful password login. API-key hashes keep their cheap parameters — see
   [server-conventions.md](server-conventions.md) § "Password Hashing Strategy".
@@ -310,11 +313,14 @@ A session has only the 1 h rolling idle expiry; there is no absolute lifetime (d
   (`part_b_salt`), the existing argon2id hash covers partA. Validation looks up by slug, compares the SHA3 hash in
   constant time, and runs argon2id only on a match, so a half-right key is refused and a guess costs no argon2.
   Anything that is not three parts of those lengths takes the unchanged format-1 path. Format-1 keys are only
-  marked "old format" in My API Keys; there is no rotate route (dropped 2026-12-05 as redundant with Generate).
+  marked "old format" in My API Keys; the UI has no rotate route (dropped 2026-12-05 as redundant with Generate). The
+  M2M API has one: it replaces the row, so the key gets a new id, because caches re-check only the row id.
   A server older than format 2 rejects format-2 keys (rollback limit in the release notes).
 - **Failed-key throttle** (FR-29, `api-keys/api-key-fail-throttle.ts`): only requests whose key failed validation are
   counted, per source (`bounded-counter`, 10-minute window). Over `API_KEY_FAIL_LIMIT` (default 30) → 429 +
   `Retry-After`; one summary log line per window (`… most from <source> (<n>)`). A valid key is never throttled.
+  Failed M2M tokens and failed personal access tokens each use an instance of their own with the same limit, so they
+  never block hook keys.
 - **Revocation** (FR-16): cache entries expire after `API_KEY_CACHE_TTL_SECONDS` (default 60) and then re-check the
   key row by id (revoked, expiry, owner `disabled_at`) — never with a hash compare. Same-task workers still get the
   immediate IPC invalidation.
@@ -412,7 +418,7 @@ The delete is a single transaction. It takes a `FOR UPDATE` lock on the target r
 admin** (400) inside that transaction, so a concurrent role change cannot slip past the guard. It then removes what the
 FK cascades cannot reach — `invitations` (both FKs are `NO ACTION`), teams the user owns (`teams.owner_id` is
 `ON DELETE RESTRICT`), and `team_repositories` rows for repo urls no other user still claims — deletes the `users` row
-(cascading `api_keys`, tokens, `repositories`,
+(cascading `api_keys`, `personal_access_tokens` with `pat_usage_hourly`, tokens, `repositories`,
 `logs`, `logs_otel`, `team_members`, `upload_queue`, `export_import_jobs`, `repo_config`,
 `session_file_stats`, `session_cause_stats`, `user_favorite_sessions`), and finally drops `sessions`
 rows left with no `logs` row at all (ids captured before the delete, inside the transaction).
@@ -460,8 +466,11 @@ The client leans on it: a 401 from any `apiFetch` call runs the handler `main.ts
 expired Mode 1 session re-identifies silently. The exception is a user who left on purpose:
 `logout()` (also behind Mode 1's «Edit email») and `deleteMyAccount()` set `signedOutByUser` in
 `client/src/viewer/api.ts`, and while it is set a 401 only clears the user — otherwise a request
-still in flight at logout would 401 and the re-ask would log the browser in as user #1. The next
-successful `login` / `identify` / `confirmEmail` / `resetPassword` clears it (a full reload resets it too).
+still in flight at logout would 401 and the re-ask would log the browser in as user #1. While it is
+set `apiFetch` also sends nothing (it throws a local 401): when the logout answer arrives while a page
+is mounting, React runs that page's query effects before it can unmount it, and they would go out
+without a session. `AuthContext`'s `setUser(user)` clears the flag on every sign-in path (a full
+reload resets it too).
 
 ## VS Code token (`Authorization: Bearer`)
 
@@ -482,7 +491,9 @@ FR-16 re-check, then the kind). Every auth mode. Rules:
   open the web UI.
 - A refused token counts against the failed-key throttle and stops `AutoIdentifyGuard`'s Mode 1
   fallback (`bearerToken(req) !== null`), as a refused hint does.
-- A token cannot mint codes (`POST code` → 403): only a browser session allows a new VS Code.
+- A value that starts with `lhp_` is a personal access token and is skipped here (next section).
+- A token cannot mint codes (`POST code` → 403): only a browser session allows a new VS Code. Nor can it create or manage personal access tokens
+  (`CookieSessionGuard`, 403 `cookie_session_required`), which would outlive it.
 - Revocation is My API Keys (or the extension's Sign out, `DELETE /api-keys/:id` with the token);
   disabling the user ends it within `API_KEY_CACHE_TTL_SECONDS`.
 - The embedded frame gets the token by `postMessage` from the extension's page, never in a URL;
@@ -495,6 +506,56 @@ FR-16 re-check, then the kind). Every auth mode. Rules:
   or renaming the token frees the name for the rest of the code's 5 minutes (the verifier is still
   needed); a `vscode` token is also accepted as `x-api-key` by the ingest routes; over plain `http`
   to another machine the token crosses the network in clear.
+
+## Personal access token (`Authorization: Bearer lhp_…`)
+
+A user's read-only token for scripts and agents (`server/src/pat/`). Which routes it can read, the
+order of the checks and all error codes: [public-api.md](public-api.md). What matters for
+authorization:
+
+- **It acts as its owner** for one request (`session: false`), in every auth mode and from any address,
+  also in Mode 1. Ownership, team and role checks are those of the owner's cookie session.
+- **Read-only and closed by default.** `PatAccessGuard` lets it reach only GET handlers marked
+  `@PatReadable`. No `/api/v1/admin/*` route has the marker, so an admin's token has no admin access.
+- **It wins over a cookie** sent with it, so a write never passes on the cookie.
+- **Two switches, both off by default:** the server's (`server_settings` key `pat`; `PAT_ENABLED=false`
+  overrides it) and the user's (`users.pat_allowed`). Off means refused, not revoked.
+- **Lifetime:** the smaller of the admin's maximum (default 365 days) and `PAT_MAX_LIFETIME_DAYS` also
+  applies to existing tokens, those without expiry included.
+- **The rules of `SessionSerializer` hold:** the token of a disabled owner, or of one who is unproven in
+  `strict-managed`, answers 401 `pat_invalid`, like an unknown one.
+- **Nothing is cached** except the argon2 result, so every change works from the next request in every
+  worker. API keys, by contrast, are cached for `API_KEY_CACHE_TTL_SECONDS`.
+- Tokens are managed only with a cookie session: `/api/v1/personal-access-tokens` (own),
+  `/api/v1/admin/pat/*` and `PUT /api/v1/admin/users/:id/pat-allowed` (admin).
+
+## M2M token (`X-LogHub-M2M-Token`)
+
+A larger platform manages users, teams, keys, repositories and settings through `/api/m2m/v1`
+(`server/src/m2m/`) with one installation-level token. Off unless `M2M_TOKEN_HASHES` is set; works in
+every auth mode. Operator guide: `user-docs/m2m-api.md`; integrator guide and API reference:
+`m2m/README.md`; log and write rules:
+[server-endpoint-map.md](server-endpoint-map.md#routes-with-non-obvious-behaviour).
+
+- **Token** `lhm_<id>-<partA>-<partB>`. The server holds only the hash values, comma-separated; the
+  check is that of API-key format 2 (SHA3-256 of part B, then argon2id of part A) in `m2m-token.ts`.
+  The startup check (`auth-startup-validation.ts`) refuses a malformed value or a repeated token id;
+  the message never contains the value.
+- **`M2mAuthMiddleware`** runs before any body parser. Order of the answers: 404
+  `m2m_not_configured`; 401 `m2m_token_invalid` or 429 `m2m_throttled`; 403 `m2m_disabled`.
+- **Isolation both ways.** `AppModule` excludes `M2M_ROUTES` from session, passport, the identity hint
+  and the VS Code bearer, so an M2M request never has `req.user`; the caller is `req.m2m`
+  (`{ tokenId, ip }`), required by `M2mCallerGuard`. No other route reads the M2M header.
+- **Switch.** `M2mSwitchService` keeps `{ enabled }` in `server_settings` under `m2m` (no row = on) and
+  reads it on every call, so it works at once in every worker. Only a cookie-session admin changes it
+  (`PUT /api/v1/admin/m2m/enabled`).
+- **No acting user.** Services get an empty actor: "not yourself" checks do not apply, all others do.
+  `disabled_by` stays NULL, security events have `actor=-`, budget events have `M2M <token id>`.
+- **No session data.** M2M answers must not contain sessions, prompts, spend or counts derived from
+  them. Keep it so when adding a route.
+- **Not like the UI:** linking a repository needs no member data, adding a member needs no invitation,
+  and set-password emails have no hourly limit. A member may be added with `acknowledgedAccessMode`;
+  see [The disclosure acknowledgement](#the-disclosure-acknowledgement).
 
 ## Mode 1 identity hint (`X-LogHub-Identify-As`)
 
@@ -632,7 +693,9 @@ for a request the installer made to `127.0.0.1:5003`.
   24 h for strict-managed set-password links — `server/src/auth/password-link-ttl.ts`) back the two token-based flows. Both use an atomic lookup-then-consume pattern (`EmailConfirmationTokensService`/
   `PasswordResetTokensService` — not a shared generic class, since the two tables diverge in column naming:
   `consumed_at` vs. the older `used_at`) and a shared 60s resend/reissue cooldown, so two concurrent requests for the
-  same account can't both succeed.
+  same account can't both succeed. `password_reset_tokens.emailed` is true only for a link sent to the account's own
+  address: using it stamps `email_confirmed_at` in `password-confirm`, a handed-over link does not. (In
+  `strict-managed` every link is emailed, so each one confirms.)
 - `MailService` (`server/src/mail/mail.service.ts`) sends both email types via `nodemailer`, driven entirely by
   `SMTP_HOST`/`SMTP_PORT`/`SMTP_SECURE`/`SMTP_USER`/`SMTP_PASSWORD`/`SMTP_FROM` — no code-level defaults. The
   transporter (`nodemailer.Transporter | null`) is built only when `isConfigured()` is true; otherwise it stays

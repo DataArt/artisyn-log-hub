@@ -214,6 +214,30 @@ function buildEventIndex(
   return map;
 }
 
+/** Every position of a uuid in the log: a line repeated in a transcript keeps all of them. */
+function buildUuidPositions(events: TelemetryEvent[]): Map<string, number[]> {
+  const map = new Map<string, number[]>();
+  events.forEach((e, i) => {
+    if (!e.uuid) return;
+    const list = map.get(e.uuid);
+    if (list) list.push(i);
+    else map.set(e.uuid, [i]);
+  });
+  return map;
+}
+
+/** The events of `uuids`, in log order. */
+function eventsOfUuids(
+  events: TelemetryEvent[],
+  uuidPositions: Map<string, number[]>,
+  uuids: Set<string>,
+): TelemetryEvent[] {
+  return [...uuids]
+    .flatMap((uuid) => uuidPositions.get(uuid) ?? [])
+    .sort((a, b) => a - b)
+    .map((i) => events[i]);
+}
+
 function buildParentChildMap(events: TelemetryEvent[]): Map<string, string[]> {
   const map = new Map<string, string[]>();
   for (const e of events) {
@@ -1919,8 +1943,9 @@ export function parseSessionLogs(
 
   // 5. Build turns
   const turns: PromptTurn[] = [];
-  // Stores the BFS uuid set per turn index (0-based position in turns[]) for workflow matching
-  const uuidSetsByTurnIndex: Set<string>[] = [];
+  // The events of each turn (0-based position in turns[]) for workflow matching
+  const eventsByTurnIndex: TelemetryEvent[][] = [];
+  const uuidPositions = buildUuidPositions(events);
 
   // Bare (no "agent-" prefix) agentIds that are confirmed workflow members via
   // `workflows[].agentSessionIds` — used below to restrict the session_stats fallback fold to
@@ -1972,7 +1997,7 @@ export function parseSessionLogs(
 
     if (!userEvent.uuid) {
       // No uuid: turn with empty metrics
-      uuidSetsByTurnIndex.push(new Set());
+      eventsByTurnIndex.push([]);
       turns.push({
         index,
         userEvent,
@@ -1998,24 +2023,24 @@ export function parseSessionLogs(
     }
 
     // Stop traversal at other qualifying user events to keep tokens per-turn
-    const otherQualifyingUuids = new Set(allQualifyingUuids);
-    otherQualifyingUuids.delete(userEvent.uuid);
     const uuidSet = collectTurnUuids(
       userEvent.uuid,
       parentChildMap,
-      otherQualifyingUuids,
+      allQualifyingUuids,
     );
+    // Everything below reads only this turn's events. Never walk the whole log per prompt: the
+    // cost becomes prompts × lines, tens of seconds on a session of hundreds of MB.
+    const turnEvents = eventsOfUuids(events, uuidPositions, uuidSet);
 
     // Separate, tighter-bounded uuid set for workTimeMs only: stops at ANY turn-boundary
     // event (including <command-name>), not just qualifying prompts. The work a
     // <task-notification> wakes the main thread for stays in the turn (Enter → final stop).
-    // Tokens, context, tool calls, and files below still use the wider `uuidSet`.
-    const otherTurnBoundaryUuids = new Set(allTurnBoundaryUuids);
-    otherTurnBoundaryUuids.delete(userEvent.uuid);
+    // Tokens, context, tool calls, and files below still use the wider `uuidSet`, which
+    // contains this one: every qualifying prompt is a turn boundary too.
     const workTimeUuidSet = collectTurnUuids(
       userEvent.uuid,
       parentChildMap,
-      otherTurnBoundaryUuids,
+      allTurnBoundaryUuids,
     );
 
     // Work time: last assistant timestamp in uuid BFS set minus user event timestamp
@@ -2026,7 +2051,7 @@ export function parseSessionLogs(
         : NaN;
     if (!isNaN(userTs)) {
       let lastAssistantTs: number | null = null;
-      for (const e of events) {
+      for (const e of turnEvents) {
         if (e.type !== 'assistant') continue;
         if (!e.uuid || !workTimeUuidSet.has(e.uuid)) continue;
         const ts =
@@ -2046,7 +2071,7 @@ export function parseSessionLogs(
     let firstAssistantUsage: TokenUsage | undefined;
     let lastAssistantUsage: TokenUsage | undefined;
 
-    for (const e of events) {
+    for (const e of turnEvents) {
       if (e.type !== 'assistant' || !e.uuid || !uuidSet.has(e.uuid)) continue;
       const ae = e as AssistantEvent;
       if (!ae.message?.usage) continue;
@@ -2058,18 +2083,12 @@ export function parseSessionLogs(
     let contextTokens = sumCtxTokens(lastAssistantUsage);
 
     // compact_boundary is authoritative if present — keep as override
-    for (const e of events) {
+    for (const e of turnEvents) {
       if (!e.uuid || !uuidSet.has(e.uuid)) continue;
       if (e.type === 'system') {
-        const se = e as {
-          subtype?: string;
-          compactMetadata?: { preTokens: number };
-        };
-        if (
-          se.subtype === 'compact_boundary' &&
-          se.compactMetadata !== undefined
-        ) {
-          contextTokens = se.compactMetadata.preTokens;
+        const preTokens = compactPreTokens(e as SystemCompactBoundaryEvent);
+        if (preTokens !== undefined) {
+          contextTokens = preTokens;
           break;
         }
       }
@@ -2077,7 +2096,7 @@ export function parseSessionLogs(
 
     // Assistant steps: collect per-LLM-call context sizes in chronological order
     const assistantSteps: AssistantStep[] = [];
-    for (const e of events) {
+    for (const e of turnEvents) {
       if (e.type !== 'assistant' || !e.uuid || !uuidSet.has(e.uuid)) continue;
       const ae = e as AssistantEvent;
       if (!ae.message?.usage) continue;
@@ -2134,7 +2153,7 @@ export function parseSessionLogs(
 
     // Tokens — main session events
     let tokenBreakdown = sumTokenBreakdown(
-      events,
+      turnEvents,
       uuidSet,
       workflowAgentIds,
       pricedAgentIds,
@@ -2142,7 +2161,10 @@ export function parseSessionLogs(
 
     // Tokens — this turn's OWN assistant events only (no sub-agent / workflow folds).
     // Drives the per-turn cache read ratio; see PromptTurn.ownTokenBreakdown.
-    const ownTokenBreakdown = sumOwnAssistantTokenBreakdown(events, uuidSet);
+    const ownTokenBreakdown = sumOwnAssistantTokenBreakdown(
+      turnEvents,
+      uuidSet,
+    );
 
     // Add tokens from session_stats for agents confirmed as workflow members (i.e. their bare
     // agentId appears in some `workflows[].agentSessionIds`) where toolUseResult.usage is null.
@@ -2151,7 +2173,7 @@ export function parseSessionLogs(
     // would double-count them into 'main'. sumTokenBreakdown already handles the case where usage
     // is present, so this is additive only, and only for true workflow agents.
     if (subagentStats) {
-      for (const e of events) {
+      for (const e of turnEvents) {
         if (!e.uuid || !uuidSet.has(e.uuid) || e.type !== 'user') continue;
         const ue = e as UserEvent;
         if (!ue.toolUseResult?.agentId || ue.toolUseResult.usage) continue;
@@ -2188,7 +2210,7 @@ export function parseSessionLogs(
     }
 
     // Tool calls in this turn: every call (DD-1a), the sections derive from it
-    const rawToolCalls = extractRawToolCalls(events, { uuidSet });
+    const rawToolCalls = extractRawToolCalls(turnEvents, { uuidSet });
     const allToolCalls = buildAllToolCalls(rawToolCalls, resultIndex);
     const toolCalls = allToolCalls.filter((c) => c.section === 'tool');
 
@@ -2294,7 +2316,7 @@ export function parseSessionLogs(
     // Sub-agents: collect agent_progress events in turn uuid set
     // Exclude progress events whose parentUuid is absent from the event index
     const turnProgressEvents: ProgressAgentEvent[] = [];
-    for (const e of events) {
+    for (const e of turnEvents) {
       if (e.type !== 'progress') continue;
       const pe = e as ProgressAgentEvent;
       if (pe.data?.type !== 'agent_progress') continue;
@@ -2338,13 +2360,17 @@ export function parseSessionLogs(
       subagentMeta,
     );
 
-    const agentActivations = extractAgentActivations(events, uuidSet);
+    const agentActivations = extractAgentActivations(turnEvents, uuidSet);
 
-    const rulesInjected = extractRulesInjected(events, uuidSet, charsPerToken);
+    const rulesInjected = extractRulesInjected(
+      turnEvents,
+      uuidSet,
+      charsPerToken,
+    );
 
-    const images = extractImagesInTurn(events, uuidSet, rawToolCalls);
+    const images = extractImagesInTurn(turnEvents, uuidSet, rawToolCalls);
 
-    uuidSetsByTurnIndex.push(uuidSet);
+    eventsByTurnIndex.push(turnEvents);
     turns.push({
       index,
       userEvent,
@@ -2363,7 +2389,7 @@ export function parseSessionLogs(
       toolCalls,
       rulesInjected,
       linesChanged,
-      effortMix: effortMixOf(events, uuidSet),
+      effortMix: effortMixOf(turnEvents, uuidSet),
       effortStream,
     });
   }
@@ -2377,7 +2403,7 @@ export function parseSessionLogs(
 
   // Post-turn: attach WorkflowRun objects to turns by matching toolUseId.
   // Scan ALL assistant events (including those inside sub-agent invocations)
-  // using the per-turn uuidSet to find which turn owns the Workflow call.
+  // per turn to find which turn owns the Workflow call.
   if (workflowsOption && workflowsOption.length > 0) {
     const workflowByToolUseId = new Map<string, WorkflowRun>();
     for (const wf of workflowsOption) {
@@ -2386,13 +2412,9 @@ export function parseSessionLogs(
 
     for (let i = 0; i < turns.length; i++) {
       const turn = turns[i];
-      const uuidSet = uuidSetsByTurnIndex[i];
-      if (!uuidSet || uuidSet.size === 0) continue;
-
       const matched: WorkflowRun[] = [];
-      for (const e of events) {
+      for (const e of eventsByTurnIndex[i]) {
         if (e.type !== 'assistant') continue;
-        if (!e.uuid || !uuidSet.has(e.uuid)) continue;
         const ae = e as AssistantEvent;
         if (!ae.message?.content) continue;
         for (const block of ae.message.content) {
@@ -2585,15 +2607,8 @@ export function parseSessionLogs(
   let maxContextTokens: number | null = null;
   for (const e of events) {
     if (e.type === 'system') {
-      const se = e as {
-        subtype?: string;
-        compactMetadata?: { preTokens: number };
-      };
-      if (
-        se.subtype === 'compact_boundary' &&
-        se.compactMetadata !== undefined
-      ) {
-        const val = se.compactMetadata.preTokens;
+      const val = compactPreTokens(e as SystemCompactBoundaryEvent);
+      if (val !== undefined) {
         maxContextTokens =
           maxContextTokens === null ? val : Math.max(maxContextTokens, val);
       }
@@ -2839,7 +2854,7 @@ export function parseSessionLogs(
     if (se.subtype !== 'compact_boundary' || !se.compactMetadata) continue;
     compactBoundaries.push({
       timestamp: se.timestamp ?? '',
-      preTokens: se.compactMetadata.preTokens,
+      preTokens: compactPreTokens(se),
       postTokens: se.compactMetadata.postTokens ?? 0,
       ...(se.compactMetadata.durationMs !== undefined && {
         durationMs: se.compactMetadata.durationMs,
@@ -2974,6 +2989,18 @@ export function formatWorkflowDuration(ms: number): string {
   const m = Math.floor(totalSeconds / 60);
   const s = totalSeconds % 60;
   return m > 0 ? `${m}m ${s}s` : `${s}s`;
+}
+
+/**
+ * Context size before a compaction; undefined for another event or a record without the number,
+ * so a transcript of an unknown format never puts `undefined` into the token figures.
+ */
+function compactPreTokens(
+  event: SystemCompactBoundaryEvent,
+): number | undefined {
+  if (event.subtype !== 'compact_boundary') return undefined;
+  const preTokens = event.compactMetadata?.preTokens;
+  return typeof preTokens === 'number' ? preTokens : undefined;
 }
 
 export function formatInt(n: number): string {

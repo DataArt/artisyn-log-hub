@@ -110,6 +110,7 @@ skills and workflows); this table is human documentation and must be kept in syn
 |---|---|---|
 | Build (all packages → `dist/`) | `npm run build` | repo root |
 | Generate in-app help `client/public/help/*.md` from `user-docs/` (build step, not a health check) | `npm run build:help` | repo root |
+| Generate the OpenAPI document of the public API `client/public/openapi/v1.json` from the server code (build step, not a health check) | `npm run build:openapi` | repo root |
 | Build the GitHub Pages site into `tmp/site/` (build step, not a health check) | `npm run build:site` | repo root |
 | Client lint | `bun run lint` | `client/` |
 | Client typecheck (tsc) | `bun run typecheck` | `client/` |

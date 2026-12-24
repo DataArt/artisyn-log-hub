@@ -15,40 +15,86 @@ import type { SubagentStatsRow } from './session-logs-delta.dto';
 /** One sub-agent's `session_stats` figures — the same object `/logs` returns per key. */
 export type SubagentStats = SubagentStatsRow;
 
-/** The root session's own productivity counters (`/logs` `rootStats`). */
+// The root session's own productivity counters (`/logs` `rootStats`).
+/**
+ * Edits made by the session itself, without sub-agents. When this object is present, all its values
+ * are known.
+ */
 export interface SessionRootStats {
+  /** Lines written by edits of files: the length of the new text, not a difference. */
   linesChanged: number | null;
+  /** Number of edits of files; a file edited twice counts twice. */
   filesEditedWritten: number | null;
+  /** Lines added according to the differences recorded in the transcript. */
   linesAdded: number | null;
+  /** Lines removed according to the same differences. */
   linesRemoved: number | null;
+  /** Number of edits with a recorded difference, which `linesAdded` and `linesRemoved` count. */
   diffLinesCoveredCalls: number | null;
+  /**
+   * Number of edits that could have one. When `diffLinesCoveredCalls` is lower, the added and
+   * removed lines are incomplete.
+   */
   diffLinesTotalCalls: number | null;
 }
 
-/** The latest submitted Turn-End Cost Advisor result (`/logs` `turnEndAdvisor`). */
+// The latest submitted Turn-End Cost Advisor result (`/logs` `turnEndAdvisor`).
+/** Result of the latest cost review of a session. */
 export interface TurnEndAdvisor {
+  /** When the review started, ISO 8601. */
   generatedAt: string;
+  /** Summary in one or two sentences, written by a model. Null when it gave none. */
   summaryGeneral: string | null;
+  /** What made the session expensive, written by a model. */
   costFactors: string[];
+  /**
+   * Advice about the skills, agents, tools and instructions of the repository, written by a model.
+   * Empty when there is none.
+   */
   harnessAdvice: string[];
+  /** Id of the model that did the review. Null when unknown. */
   model: string | null;
+  /** What the review itself cost, in US dollars. Null when unknown. */
   costUsd: number | null;
+  /** Input tokens of the review. Null when unknown. */
   inputTokens: number | null;
+  /** Output tokens of the review. Null when unknown. */
   outputTokens: number | null;
+  /** Tokens the review read from the prompt cache. Null when unknown. */
   cacheReadTokens: number | null;
+  /** Tokens the review wrote to the prompt cache. Null when unknown. */
   cacheWriteTokens: number | null;
 }
 
-/** The session attribution state the session detail derives its chips from (`/logs`). */
+// The session attribution state the session detail derives its chips from (`/logs`).
+/** The attributes of the session and the state of their evaluation. */
 export interface SessionAttribution {
+  /** Whether attributes are switched on for the repository. They exist only in a team. */
   enabled: boolean;
+  /** The attributes defined for the repository. Empty when there are none. */
   attributes: SessionAttributionAttributeDef[];
+  /**
+   * Value by attribute key; a null value could not be determined. Null as a whole when the session
+   * has never been evaluated.
+   */
   values: Record<string, string | string[] | boolean | number | null> | null;
+  /** Number of the last prompt that the evaluation covered. Null when there was none. */
   evaluatedWatermark: number | null;
+  /**
+   * Number of the last prompt of the session. When it is higher than `evaluatedWatermark`, the
+   * values do not cover the newest prompts. Null when the session has no prompt.
+   */
   currentWatermark: number | null;
+  /** The latest evaluation. Null when there was none. */
   lastRun: {
+    /**
+     * How the evaluation ended: `applied` (the values were stored), `ignored_stale` (a newer
+     * evaluation had already been stored) or `failed`.
+     */
     outcome: string;
+    /** When the evaluation ended, ISO 8601. */
     finishedAt: string;
+    /** Why the evaluation failed. Null when it did not. */
     failureReason: string | null;
   } | null;
 }
@@ -56,46 +102,95 @@ export interface SessionAttribution {
 /** The harness snapshot bound to the session (`/logs` `harnessSnapshot`). */
 export type HarnessSnapshot = HarnessSnapshotBody;
 
-/** One stored log blob of the session tree (DD-11): one `logs` row with a non-NULL body. */
+// One stored log blob of the session tree (DD-11): one `logs` row with a non-NULL body.
+/** One stored log of a session. */
 export interface SessionLogPart {
-  /** Root session id or `agent-<id>`. */
+  /**
+   * Whose log it is: the id of the session, or `agent-<id>` for a sub-agent. Use it as
+   * `partSessionId` to read the log.
+   */
   sessionId: string;
+  /**
+   * `claude` is the Claude Code transcript of the session, `artisyn` the events recorded by the Log
+   * Hub hook, `claude-subagent` the transcript of a sub-agent.
+   */
   logType: TreeLogType;
-  /** DD-8: `body_rev` when set, else `'u' + updated_at` in microseconds. */
+  /**
+   * Revision of the log. It changes when the content does, so a log with the same `rev` need not be
+   * read again.
+   */
   rev: string;
+  /** `sessionId` of the session or sub-agent that started this one. Null for the session itself. */
   parentSessionId: string | null;
+  /**
+   * What the sub-agent was asked to do, in a few words. Null for the session itself or when
+   * unknown.
+   */
   agentDescription: string | null;
+  /** Phase of the workflow in which the sub-agent ran. Null outside a workflow. */
   workflowPhase: string | null;
+  /** Id of the workflow run that started the sub-agent. Null outside a workflow. */
   workflowRunId: string | null;
+  // Absent while the body is still in the old column `logs.body`.
+  /**
+   * The blocks of the log in their order, for reading it in pieces with `block`. The lines of all
+   * blocks together are the log. Absent for a log that can only be read as a whole.
+   */
+  blocks?: SessionLogBlock[];
 }
 
-/** Response of `GET /api/v1/repositories/:repoId/sessions/:sessionId/logs/parts`. */
+/** One block of a stored log: some of its lines, normally up to 4 MB. */
+export interface SessionLogBlock {
+  /**
+   * Revision of the block, also the `ETag` of its answer. When a log grows, its earlier blocks keep
+   * their `rev` and need not be read again.
+   */
+  rev: string;
+  /** Number of log lines in the block. */
+  lines: number;
+  /** Size of the block as JSON text without compression, in bytes. The answer can differ a little. */
+  bytes: number;
+}
+
+// Response of `GET /api/v1/repositories/:repoId/sessions/:sessionId/logs/parts`.
+/** The stored logs of a session and what Log Hub derived from them. */
 export interface SessionLogPartsManifest {
-  /** DD-5 order (root claude, root artisyn, then sub-agents by session id); NULL bodies omitted. */
+  /**
+   * The stored logs: first the transcript of the session itself and the log of the hook if there is
+   * one, then the transcript of each sub-agent that has one, ordered by `sessionId`.
+   */
   parts: SessionLogPart[];
-  /** As `/logs`, including `cacheWrite5mTokens` / `cacheWrite1hTokens`. */
+  /** Statistics by sub-agent, keyed by its `sessionId` in `parts`. */
   subagentStats: Record<string, SubagentStats>;
+  /** Edits made by the session itself. Null when no statistics are stored. */
   rootStats: SessionRootStats | null;
+  /** Workflows that the session started. Empty when there are none. */
   workflows: WorkflowRun[];
-  /** Same object as `/logs`. */
+  /**
+   * The latest successful cost review that the owner of the session ran. Null when there was none.
+   */
   turnEndAdvisor: TurnEndAdvisor | null;
-  /** Same object as `/logs`. */
+  /** The attributes of the session and the state of their evaluation. */
   sessionAttribution: SessionAttribution;
+  /**
+   * The skills, agents, MCP servers and instruction files that the session had. Null when the hook
+   * reported none.
+   */
   harnessSnapshot: HarnessSnapshot | null;
-  /**
-   * The root session's tags (2026-11-24 otel-session-tags), deduped across sources; a
-   * sub-agent gets its root's tags. Same array as `/logs`. Absent from an older server.
-   */
+  /** Tags of the session, ordered by key, then value. */
   tags: SessionTag[];
-  /** FR-10 junk-tag verdict of the root session. Same object as `/logs`. */
+  /** Tells whether the session has too many tags. */
   tagNoise: SessionTagNoise;
-  /** DD-14: derived figures may lag behind the latest upload (a backlog older than 30 s). */
-  derivedLagging: boolean;
   /**
-   * The root session's OTEL liveness, as `/logs/delta` reports it — the Session Map follows a
-   * live session by re-reading this manifest. Absent from an older server.
+   * Whether statistics may be behind the logs, because an upload or a computation has been waiting
+   * for more than 30 seconds.
    */
+  derivedLagging: boolean;
+  /** Whether the session is still running, according to its OpenTelemetry data. */
   liveness: OtelLiveness;
-  /** Server clock (ISO) when the manifest was built; pairs with `liveness` for "now". */
+  /**
+   * Clock of the server when it made this answer, ISO 8601. Compare the times in `liveness` with it
+   * rather than with your own clock.
+   */
   serverTime: string;
 }

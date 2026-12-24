@@ -103,7 +103,7 @@ describe('modePasses', () => {
   const MODE_A_PARALLEL = '@S-HOOK-01 receiver realtime @mode-a';
   const MODE_A_SERIAL = '@S-ADM-01 admin panel @mode-a @mode-c @serial';
 
-  test('mode a: one pass, a parallel invocation with N workers and a 1-worker serial one, each on a stand of its own', () => {
+  test('mode a: one pass, a parallel invocation with N workers and two 1-worker serial ones, each on a stand of its own', () => {
     assert.deepEqual(run.modePasses('a', null, { workers: 4 }), [
       {
         label: 'a',
@@ -111,8 +111,17 @@ describe('modePasses', () => {
         invocations: [
           { label: 'a', projects: ['mode-a'], args: [], workers: 4, skipWhenEmpty: false },
           { label: 'a-serial', projects: ['mode-a-serial'], args: [], workers: 1, skipWhenEmpty: true },
+          { label: 'a-serial-hook', projects: ['mode-a-serial-hook'], args: [], workers: 1, skipWhenEmpty: true },
         ],
       },
+    ]);
+  });
+
+  test('mode a on a small machine: all serial tests share one stand and one worker', () => {
+    const [pass] = run.modePasses('a', null, { corpus: true, workers: run.SCALED_WORKERS });
+    assert.deepEqual(pass.invocations.map((i) => [i.label, i.projects, i.workers]), [
+      ['a', ['mode-a', 'corpus'], 2],
+      ['a-serial', ['mode-a-serial', 'corpus-serial', 'mode-a-serial-hook'], 1],
     ]);
   });
 
@@ -121,6 +130,7 @@ describe('modePasses', () => {
     assert.deepEqual(pass.invocations.map((i) => [i.label, i.projects, i.workers]), [
       ['a', ['mode-a', 'corpus'], 3],
       ['a-serial', ['mode-a-serial', 'corpus-serial'], 1],
+      ['a-serial-hook', ['mode-a-serial-hook'], 1],
     ]);
     assert.deepEqual(run.modePasses('c', null, { corpus: true })[0].invocations[0].projects, ['mode-c']);
   });
@@ -133,9 +143,9 @@ describe('modePasses', () => {
     const serRe = new RegExp(ser.args[1]);
     assert.equal(serRe.test(MODE_A_PARALLEL), false);
     assert.equal(ser.skipWhenEmpty, true);
-    assert.deepEqual(run.planInvocations(pass.invocations, [1, 0]), {
+    assert.deepEqual(run.planInvocations(pass.invocations, [1, 0, 0]), {
       run: [par],
-      rows: [{ label: 'a-serial', status: 'skipped', code: 0 }],
+      rows: [{ label: 'a-serial', status: 'skipped', code: 0 }, { label: 'a-serial-hook', status: 'skipped', code: 0 }],
     });
   });
 
@@ -147,19 +157,20 @@ describe('modePasses', () => {
     assert.equal(serRe.test(MODE_A_SERIAL), true);
     assert.equal(serRe.test(MODE_A_PARALLEL), false);
     assert.equal(serRe.test('@S-ADM-03 other @mode-a @serial'), false);
-    assert.deepEqual(run.planInvocations(pass.invocations, [0, 1]), {
+    assert.deepEqual(run.planInvocations(pass.invocations, [0, 1, 0]), {
       run: [ser],
-      rows: [{ label: 'a', status: 'skipped', code: 0 }],
+      rows: [{ label: 'a', status: 'skipped', code: 0 }, { label: 'a-serial-hook', status: 'skipped', code: 0 }],
     });
   });
 
   test('a split pass whose grep matches nothing in either half fails as no-tests', () => {
     const [pass] = run.modePasses('a', '@S-NOPE', { workers: 4 });
-    assert.deepEqual(run.planInvocations(pass.invocations, [0, 0]), {
+    assert.deepEqual(run.planInvocations(pass.invocations, [0, 0, 0]), {
       run: [],
       rows: [
         { label: 'a', status: 'no-tests', code: 1 },
         { label: 'a-serial', status: 'skipped', code: 0 },
+        { label: 'a-serial-hook', status: 'skipped', code: 0 },
       ],
     });
   });
@@ -224,7 +235,7 @@ describe('standPasses', () => {
   test('scenarios,corpus over a,b,c: corpus rides on the mode-A pass', () => {
     const passes = run.standPasses({ modes: ['a', 'b', 'c'], grep: null, only: ['scenarios', 'corpus'] });
     assert.deepEqual(labels(passes), [
-      'a:a:a=mode-a+corpus,a-serial=mode-a-serial+corpus-serial',
+      'a:a:a=mode-a+corpus,a-serial=mode-a-serial+corpus-serial,a-serial-hook=mode-a-serial-hook',
       'b:b-main:b-main=mode-b',
       'b:b-backoff:b-backoff=mode-b',
       'c:c:c=mode-c,c-serial=mode-c-serial',

@@ -335,13 +335,17 @@ export function isRecent(at: Date | null, now: Date, ms: number): boolean {
   return at !== null && now.getTime() - at.getTime() <= ms;
 }
 
-/** A session's OTEL liveness — the one definition of `live` (session-map DD-9). */
+// A session's OTEL liveness — the one definition of `live` (session-map DD-9).
+/** Whether a session is still running, according to its OpenTelemetry data. */
 export interface OtelLiveness {
-  /** False when the session has no `otel_session_state` row. */
+  /**
+   * Whether the session has sent any OpenTelemetry data. When false, the two fields below say
+   * nothing about it.
+   */
   hasOtel: boolean;
-  /** Realtime or chunk activity within `OTEL_SESSION_ENDED_MS` of `now`. */
+  /** Whether such data arrived within the last 10 minutes. */
   live: boolean;
-  /** ISO of the later of `rtLastAt` / `chunkLastAt`, or null when neither is set. */
+  /** When it last arrived, ISO 8601. Null when none did. */
   lastActivityAt: string | null;
 }
 
