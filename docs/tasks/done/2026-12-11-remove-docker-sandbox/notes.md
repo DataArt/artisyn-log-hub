@@ -18,3 +18,8 @@ The S1 `contextGrowth` failure is from the same run.
 The prune plan was empty (no sandbox state, containers, volumes or worktrees). The `log-hub-dev`
 image and the three `log-hub-dev-cache-*` volumes were removed. Databases in the stopped
 `log-hub-postgres` container were not checked.
+
+## State at archiving (2026-12-24)
+
+Archived at the owner's request without the big-prod-e2e-test run, so the last acceptance criterion
+(S11 and S1 `contextGrowth`) is not confirmed. Check both, plus `FR-WT`, in the next run.
