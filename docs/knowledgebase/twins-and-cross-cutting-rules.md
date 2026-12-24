@@ -155,7 +155,7 @@ in Rust that must pass the Log Hub doc's rows unchanged. The rows' `NODE_ENV` is
   [upload-queue.md](upload-queue.md); other users of the pattern are listed in
   [db-tables.md](db-tables.md) (`otel_reclass_queue`, `team_repo_recompute_queue`).
 - **New list or analytics read** → read derived per-session tables, never stored transcripts
-  (`logs.body`); add it to the perf `-heavy` scenarios. See
+  (`log_blocks`); add it to the perf `-heavy` scenarios. See
   [server-conventions.md](server-conventions.md) § "Gotchas".
 - **A twin changed** → change every copy above in the same task; a hook copy also needs a hook
   version bump and `npm run build:hooks-installer` (`.claude/rules/hook.md`).

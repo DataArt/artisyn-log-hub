@@ -8,6 +8,10 @@ keep them with an offline installation.
 
 ## Recent features
 
+- **Very large transcripts** — logs are processed, stored and shown in blocks, so a small server takes
+  a transcript of several hundred megabytes, and the Logs tab shows it while it loads. Stored logs
+  move to blocks in the background after the upgrade: back up first and check the free disk space.
+  See [Upgrade to block storage](server-configuration.md#upgrade-to-block-storage).
 - **Access tokens and a documented API** — read your Log Hub data from scripts with a personal access
   token that can only read. The API reference is part of the server. A new skill of the hook lets
   Claude Code answer questions about your data. Off until an admin turns it on. See

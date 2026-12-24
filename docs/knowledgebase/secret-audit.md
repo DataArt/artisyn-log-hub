@@ -7,7 +7,7 @@ tags:
   - security
   - background-jobs
   - ingest
-generated: { by: "claude-code", at: "2026-12-23T23:55:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-24T02:10:00+04:00" }
 ---
 
 # Secret Audit
@@ -105,7 +105,7 @@ a drain schedules one more drain. The first drain starts at module init (it neve
 
 - One row per detection: `occurrence_key` = sha256 of `log id | line | field index in the line |
   rule id | range start` — no secret-derived part, and the same for a line whether it was reached
-  by a full or an append scan. `line` is the index in `logs.body`. `sub_agent_id` is the session
+  by a full or an append scan. `line` is the index in the whole body, over all its blocks. `sub_agent_id` is the session
   id of a `claude-subagent` transcript. `user_id` is `logs.user_id` (the owner).
 - Key files (FR-9): `rule_id = 'key-file'`, `category = 'key-file'`, stored severity `high`
   (`low` for a certificate bundle), `mask` = what the name looks like, `file_path` = the path,
@@ -171,12 +171,12 @@ per row and only clears `pending` when nothing changed during its scan.
 Routes and access: [server-endpoint-map.md › Secret audit](server-endpoint-map.md); shapes in
 `secrets/secret-audit.types.ts`; contract rows `server/test/contract/registry/f27-secret-audit.ts`.
 Reads touch only `secret_findings`, `secret_ok_marks`, `secret_scan_state` and the session /
-repository links, never `logs.body`.
+repository links, never a stored body.
 
 - **Own sessions of a repository** = live root sessions whose `artisyn` log the caller uploaded,
   linked to any `repositories` row of the URL, plus their live sub-agent sessions; only findings
   with `user_id` = the caller. An occurrence's `sessionId` is the root session (the Logs page),
-  `logId` the transcript, `line` the index in `logs.body`.
+  `logId` the transcript, `line` the index in the whole body, over all its blocks.
 - **OK at read time** (`findingOkSql`): a `finding` mark matches the `occurrence_key`; a `secret`
   mark the fingerprint *and* a source in its `sources` (a new source re-opens it; marking the
   secret again widens `sources`); a `file` mark a key-file / secret-file-read finding with the

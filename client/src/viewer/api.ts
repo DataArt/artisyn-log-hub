@@ -1993,6 +1993,26 @@ export interface SessionLogPart {
   agentDescription: string | null;
   workflowPhase: string | null;
   workflowRunId: string | null;
+  /**
+   * The blocks of the log in order. Absent from an older server and for a log that the server has
+   * not split yet: it is then read whole.
+   */
+  blocks?: SessionLogBlock[];
+}
+
+/** One block of a stored log, read with {@link fetchSessionLogBlock}. */
+export interface SessionLogBlock {
+  /** Changes with the content of the block; also the `ETag` of its answer. */
+  rev: string;
+  lines: number;
+  /** Size as JSON text, uncompressed. */
+  bytes: number;
+}
+
+/** The lines of one block and the revision they belong to (null: the answer named none). */
+export interface SessionLogBlockBody {
+  rev: string | null;
+  lines: SessionLogLine[];
 }
 
 /**
@@ -2024,6 +2044,16 @@ function sessionLogsBase(repoId: number, sessionId: string): string {
   return `/api/v1/repositories/${repoId}/sessions/${encodeURIComponent(sessionId)}/logs`;
 }
 
+function sessionLogPartPath(
+  repoId: number,
+  sessionId: string,
+  part: Pick<SessionLogPart, 'sessionId' | 'logType'>,
+): string {
+  return `${sessionLogsBase(repoId, sessionId)}/parts/${encodeURIComponent(
+    part.sessionId,
+  )}/${encodeURIComponent(part.logType)}`;
+}
+
 /** The parts manifest of one session tree (no log bodies). */
 export async function fetchSessionLogParts(
   repoId: number,
@@ -2052,12 +2082,36 @@ export async function fetchSessionLogPart(
   const q = new URLSearchParams();
   if (teamId != null) q.set('teamId', String(teamId));
   q.set('rev', part.rev);
-  const url = `${sessionLogsBase(repoId, sessionId)}/parts/${encodeURIComponent(
-    part.sessionId,
-  )}/${encodeURIComponent(part.logType)}?${q.toString()}`;
-  const res = await apiFetch(url);
+  const res = await apiFetch(
+    `${sessionLogPartPath(repoId, sessionId, part)}?${q.toString()}`,
+  );
   if (!res.ok) throw await readApiError(res);
   return res.json() as Promise<SessionLogLine[]>;
+}
+
+/**
+ * One block of a log (0-based). The caller compares `rev` with the one in the manifest: they
+ * differ when the log was uploaded again in between.
+ */
+export async function fetchSessionLogBlock(
+  repoId: number,
+  sessionId: string,
+  part: Pick<SessionLogPart, 'sessionId' | 'logType'>,
+  blockNo: number,
+  teamId?: number,
+  signal?: AbortSignal,
+): Promise<SessionLogBlockBody> {
+  const q = new URLSearchParams();
+  if (teamId != null) q.set('teamId', String(teamId));
+  q.set('block', String(blockNo));
+  const res = await apiFetch(
+    `${sessionLogPartPath(repoId, sessionId, part)}?${q.toString()}`,
+    { signal },
+  );
+  if (!res.ok) throw await readApiError(res);
+  // A proxy may turn the tag into a weak one: W/"<rev>".
+  const rev = /^(?:W\/)?"(.*)"$/.exec(res.headers.get('ETag') ?? '')?.[1];
+  return { rev: rev ?? null, lines: (await res.json()) as SessionLogLine[] };
 }
 
 /** OTEL liveness of the root session, as the parts manifest reports it (the Session Map's LIVE / Replay). */

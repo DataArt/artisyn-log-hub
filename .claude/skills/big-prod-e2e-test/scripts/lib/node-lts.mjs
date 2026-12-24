@@ -3,8 +3,10 @@
 // current Node.js LTS"). For each Node image tag this runs, in throwaway `docker run --rm
 // --network none` containers: the hook algorithm tests (hook/ from the git root) and
 // `node-lts/smoke.cjs` against the plugin this run installed, in a CommonJS repo, an ESM repo
-// (`"type": "module"`) and a repo without package.json.
+// (`"type": "module"`) and a repo without package.json. Only the one-time preparation of the
+// test files (`prepareAlgo`) has network access.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runAsync } from './proc.mjs';
@@ -70,15 +72,31 @@ async function ensureImage(image) {
 }
 
 /**
- * Hook algorithm tests inside the container. Copies ./hook, ./scripts/algo-docs,
- * ./docs/knowledgebase/algorithms (load-examples.cjs finds the repo root by it) and
- * ./docs/algorithm-examples (the rows files the algorithm tests read).
+ * Writes `<outDir>/repo.tar`, everything the hook algorithm tests need, for every Node version:
+ * ./hook, ./packages (the `@loghub/*` sources), ./scripts/algo-docs, ./docs/knowledgebase/algorithms
+ * (load-examples.cjs finds the repo root by it), ./docs/algorithm-examples (the rows files), and the
+ * hook's dev dependencies for Linux: esbuild in the host's node_modules is for the host's OS.
+ * Returns an error text, or null.
  */
-async function runAlgo(image, gitRoot) {
+async function prepareAlgo(image, gitRoot, outDir) {
   const sh =
-    'mkdir -p /w/repo && cd /src && tar --exclude=./hook/node_modules -cf - ./hook ./scripts/algo-docs ' +
-    './docs/knowledgebase/algorithms ./docs/algorithm-examples | tar -xf - -C /w/repo && cd /w/repo/hook && node scripts/run-tests.js';
-  const r = await docker(['run', '--rm', '--network', 'none', '-v', `${toDocker(gitRoot)}:/src:ro`, image, 'sh', '-c', sh]);
+    'set -e; mkdir -p /w/repo; cd /src; tar --exclude=node_modules -cf /w/src.tar ./hook ./packages ./scripts/algo-docs ' +
+    './docs/knowledgebase/algorithms ./docs/algorithm-examples; tar -xf /w/src.tar -C /w/repo; cd /w/repo/hook; ' +
+    'npm ci --ignore-scripts --no-audit --no-fund; node /h/prepare-algo.cjs; tar -cf /out/repo.tar -C /w/repo .';
+  const r = await docker([
+    'run', '--rm',
+    '-v', `${toDocker(gitRoot)}:/src:ro`,
+    '-v', `${toDocker(SMOKE_DIR)}:/h:ro`,
+    '-v', `${toDocker(outDir)}:/out`,
+    image, 'sh', '-c', sh,
+  ]);
+  return r.exitCode === 0 && !r.timedOut ? null : `preparing the algorithm tests failed: ${(r.stderr || r.stdout).trim().slice(-400)}`;
+}
+
+/** Hook algorithm tests inside the container, on the files of `prepareAlgo`. */
+async function runAlgo(image, filesDir) {
+  const sh = 'mkdir -p /w/repo && tar -xf /files/repo.tar -C /w/repo && cd /w/repo/hook && node scripts/run-tests.js';
+  const r = await docker(['run', '--rm', '--network', 'none', '-v', `${toDocker(filesDir)}:/files:ro`, image, 'sh', '-c', sh]);
   const out = `${r.stdout}\n${r.stderr}`;
   const num = (k) => {
     const m = out.match(new RegExp(`^(?:#|ℹ) ${k} (\\d+)`, 'm'));
@@ -146,9 +164,14 @@ export async function runNodeLtsMatrix({ pluginDir, gitRoot, resultFile, log = (
       ? `schedule.json unavailable (${scheduleError}); testing fallback tags ${tags.join(', ')}`
       : `live lines: ${lines.map((l) => `v${l.major} ${l.status}`).join(', ')}; tags ${tags.join(', ')}`,
   );
+  const imageOf = (tag) => `${NODE_IMAGE_REPO}:${tag}-${NODE_IMAGE_VARIANT}`;
+  const filesDir = fs.mkdtempSync(path.join(os.tmpdir(), 'loghub-node-lts-'));
+  const newest = imageOf(tags.at(-1));
+  const algoError = (await ensureImage(newest)) ?? (await prepareAlgo(newest, gitRoot, filesDir));
+  if (algoError) log(algoError);
   const rows = [];
   for (const tag of tags) {
-    const image = `${NODE_IMAGE_REPO}:${tag}-${NODE_IMAGE_VARIANT}`;
+    const image = imageOf(tag);
     const row = { tag, image };
     const pullError = await ensureImage(image);
     if (pullError) {
@@ -158,13 +181,15 @@ export async function runNodeLtsMatrix({ pluginDir, gitRoot, resultFile, log = (
       continue;
     }
     row.node = (await docker(['run', '--rm', '--network', 'none', image, 'node', '--version'])).stdout.trim();
-    row.algo = await runAlgo(image, gitRoot);
+    row.algo = algoError ? { ok: false, tests: null, fail: null, failLines: [algoError] } : await runAlgo(image, filesDir);
     row.smoke = {};
     for (const kind of NODE_REPO_KINDS) row.smoke[kind] = await runSmoke(image, kind, pluginDir);
     rows.push(row);
     const cells = [`algo ${row.algo.ok ? 'ok' : 'FAIL'}`, ...NODE_REPO_KINDS.map((k) => `${k} ${row.smoke[k].ok ? 'ok' : 'FAIL'}`)];
     log(`${tag} (${row.node}): ${cells.join(', ')}`);
   }
+  fs.rmSync(path.join(filesDir, 'repo.tar'), { force: true });
+  fs.rmdirSync(filesDir);
   if (resultFile) {
     fs.mkdirSync(path.dirname(resultFile), { recursive: true });
     fs.writeFileSync(resultFile, `${JSON.stringify({ tags, lines, scheduleError, rows }, null, 2)}\n`);

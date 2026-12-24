@@ -68,7 +68,7 @@ Algorithm and examples: [`algorithms/session-logs-delta.md`](algorithms/session-
   (`DELTA_CURSOR_MAX_CHARS` = 12 000) means "full snapshot". When the next cursor would be longer
   than that, the server returns `cursor: ''` and the next poll is a full snapshot again.
 - **Rows** are classified by `classifyDeltaRows` (unchanged / changed / new / stale). Only changed
-  and new rows have their body read, so an empty poll never reads `logs.body`. A changed row is
+  and new rows have their body read, so an empty poll reads no body. A changed row is
   checked with `checkGrowth` (line count must not shrink, the fingerprint of the last known line must
   match); otherwise the answer is `200 {reload: true}`.
 - **Streaming.** `SessionLogsDeltaService.prepareDelta` decides everything from metadata before the

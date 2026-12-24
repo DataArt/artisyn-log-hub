@@ -324,11 +324,17 @@ type AttributeValueBucket = {
   sessionCount: number;
 };
 
+/** Code-unit order, the same on every machine (no locale). */
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /**
  * Turns the flat (session, key, raw JSON value) rows
  * `getSessionAttributionValues()` reads out of `session_attribution.values` into
  * `{ [key]: {value, sessionCount}[] }`, capped at 50 per attribute, ordered by `sessionCount`
- * desc. `string[]`-typed attributes fan out: each array element becomes its own value bucket
+ * desc, then by value (the rows come unordered, so ties need it). `string[]`-typed attributes
+ * fan out: each array element becomes its own value bucket
  * (matching how the `any` operator in `attributeFilterSql()` matches one element), deduplicated
  * per session so a session listing the same element twice never double-counts. Explicit `null`
  * ("not determined") is never a filterable concrete value, so it is skipped rather than bucketed.
@@ -382,7 +388,11 @@ function buildAttributeValueBuckets(
   for (const [key, perValue] of perKey) {
     result[key] = [...perValue.entries()]
       .map(([value, sessionIds]) => ({ value, sessionCount: sessionIds.size }))
-      .sort((a, b) => b.sessionCount - a.sessionCount)
+      .sort(
+        (a, b) =>
+          b.sessionCount - a.sessionCount ||
+          compareText(String(a.value), String(b.value)),
+      )
       .slice(0, 50);
   }
   return result;

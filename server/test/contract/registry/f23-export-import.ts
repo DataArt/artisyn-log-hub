@@ -6,7 +6,7 @@
 // job — here they get their guard and validation rows, and the job-status reads run against the
 // world's fixed jobs (w1-job-export-done, w1-job-export-running, w1-job-import-done).
 import type { ContractFamily } from '../types';
-import { listedRootsSql } from './oracle-sql';
+import { listedRootsSql, moveBodiesSql } from './oracle-sql';
 
 const JOB_STATUS_FIELDS = {
   status: 'status',
@@ -33,6 +33,30 @@ export const f23ExportImport: ContractFamily = {
         shape: 'object',
         fields: { sessionCount: { col: 'sessions', as: 'number' } },
         ignore: ['approxUncompressedBytes'],
+        strict: true,
+      },
+    },
+    {
+      // The size of an export is that of the logs of the listed sessions, sub-agents not counted;
+      // for logs in blocks, the sum of the figures of their blocks.
+      id: 'F23-scope-several-blocks',
+      route: 'GET /api/v1/repositories/:repoId/export-import/scope',
+      actor: 'owner',
+      params: { repoId: '@R1.id' },
+      query: { scope: 'all' },
+      arrange: { sql: moveBodiesSql(1) },
+      expect: { status: 200 },
+      read: {
+        sql: `SELECT count(DISTINCT r.id) AS sessions, sum(b.bytes) AS bytes
+                FROM ${listedRootsSql('$1')} r
+                JOIN logs l ON l.session_id = r.id AND l.log_type IN ('claude', 'artisyn')
+                JOIN log_blocks b ON b.log_id = l.id`,
+        args: ['@R1.id'],
+        shape: 'object',
+        fields: {
+          sessionCount: { col: 'sessions', as: 'number' },
+          approxUncompressedBytes: { col: 'bytes', as: 'number' },
+        },
         strict: true,
       },
     },
@@ -78,6 +102,35 @@ export const f23ExportImport: ContractFamily = {
                 'processed = total',
                 'total = 3',
                 `result_file_name LIKE '%.zip'`,
+                'error_message IS NULL',
+              ],
+            },
+          ],
+        },
+      },
+    },
+    {
+      // The same export of logs that are stored in several blocks.
+      id: 'F23-export-several-blocks',
+      route: 'POST /api/v1/repositories/:repoId/export',
+      actor: 'owner',
+      params: { repoId: '@R1.id' },
+      body: { scope: 'all' },
+      arrange: { sql: moveBodiesSql(1) },
+      expect: { status: 202 },
+      settle: {
+        until: `(SELECT status IN ('done', 'error') FROM export_import_jobs WHERE id = $jobId)`,
+      },
+      write: {
+        watch: ['export_import_jobs'],
+        delta: {
+          inserted: [
+            {
+              table: 'export_import_jobs',
+              where: 'id = $jobId',
+              check: [
+                `status = 'done'`,
+                'processed = 3',
                 'error_message IS NULL',
               ],
             },

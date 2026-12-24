@@ -383,7 +383,9 @@ The application limits request bodies itself: `POST /api/v2/logs` accepts up to
 small JSON APIs (turn-end advisor, session attribution, log echo) accept up to 1 MB; every other
 route accepts up to 500 KB. A larger body is answered with `413`. A gzip upload whose unpacked size
 is more than `LOGS_MAX_GZIP_RATIO` (default 100) times its packed size is refused with `413` once
-it passes 16 MiB unpacked, so a small "zip bomb" cannot fill memory. A `Content-Encoding` other
+it passes 16 MiB unpacked, so a small "zip bomb" cannot fill memory. Uploads are processed in blocks
+of about 4 MB, and one with a line over `LOGS_MAX_LINE_MB` (default 16) fails before that line is in
+memory, so a large upload cannot fill memory either. A `Content-Encoding` other
 than `gzip` or `identity` (for example `br` or `zstd`) on an upload route gets `415`. Every
 released hook stays within these rules.
 
@@ -553,7 +555,7 @@ Uploaded import files are checked before any data is read:
 | `IMPORT_MAX_UPLOAD_BYTES` | 5 GiB | Size of the uploaded zip file |
 | `IMPORT_MAX_ENTRIES` | 20,000 | Number of files in the zip |
 | `IMPORT_MAX_UNCOMPRESSED_BYTES` | 20 GiB | Total uncompressed size |
-| `IMPORT_MAX_ENTRY_BYTES` | 400 MiB | Uncompressed size of one file |
+| `IMPORT_MAX_ENTRY_BYTES` | 2,500 MiB | Uncompressed size of one file. Fixed limits below it: 400 MiB for a `.json` file, 200 MiB for one line of a transcript |
 
 The file must have a `.zip` extension and start with a zip signature. A rejected upload is
 deleted and answered with `400`, for example
@@ -645,6 +647,7 @@ Protect backups with the same controls as the live data (§6.1) and apply the sa
 | `PAT_MAX_LIFETIME_DAYS` | unset | Upper bound, in days, for the maximum lifetime of access tokens (§3.9). An invalid value stops the server at startup. |
 | `PAT_MAX_CONCURRENT_REQUESTS` | `1000` | Access-token requests served at the same time per worker; more get `429` (§3.9). |
 | `LOGS_MAX_BODY_MB` | `2500` (`128` in public mode) | Maximum unpacked log upload size (`POST /api/v2/logs`), §4.1. |
+| `LOGS_MAX_LINE_MB` | `16` | Longest line of an uploaded log, in MiB, 1-200 (§4.1). |
 | `REQUIRE_SECURE_CONFIG` | `false` | Public mode: refuses unsafe settings at startup and switches the limits below to their public values. |
 | `LOGS_MAX_GZIP_RATIO` | `100` | Largest unpacked/packed ratio of a gzip upload, checked past 16 MiB unpacked (§4.1). |
 | `API_KEY_FAIL_LIMIT` | `30` | Failed API-key attempts per client address per 10 minutes before `429` (§3.6). Failed M2M tokens (§3.8) and access tokens (§3.9) have the same limit and a counter of their own. |
@@ -652,7 +655,7 @@ Protect backups with the same controls as the live data (§6.1) and apply the sa
 | `RATE_TRACKER_MAX_SOURCES` | `10000` | Client addresses each worker tracks in its rate counters; bounds their memory. IPv6 addresses are grouped by /64. |
 | `LOG_FILE_MAX_MB` | `50` | Size at which the daily app log file rotates (§8). |
 | `COGNITO_ALLOWED_PROVIDERS`, `COGNITO_PROVIDER_EMAIL_DOMAINS`, `COGNITO_EMAIL_FALLBACK` | unset, unset, `false` | Which Cognito identity providers may sign in, which email domain belongs to which provider, and the `email` claim fallback (§3.2a). |
-| `IMPORT_MAX_UPLOAD_BYTES`, `IMPORT_MAX_ENTRIES`, `IMPORT_MAX_UNCOMPRESSED_BYTES`, `IMPORT_MAX_ENTRY_BYTES` | 5 GiB, 20,000, 20 GiB, 400 MiB | Repository import limits (§6.4). |
+| `IMPORT_MAX_UPLOAD_BYTES`, `IMPORT_MAX_ENTRIES`, `IMPORT_MAX_UNCOMPRESSED_BYTES`, `IMPORT_MAX_ENTRY_BYTES` | 5 GiB, 20,000, 20 GiB, 2,500 MiB | Repository import limits (§6.4). |
 | `EXPORT_IMPORT_JOB_TTL_MS` | `1800000` | How long export files and import jobs are kept (§6.4). |
 | `AI_TOOL_VERSION_CHECK_ENABLED` | on | Outbound call to `registry.npmjs.org`. |
 | `MODEL_PRICING_FETCH_ENABLED` | on | Daily outbound call to `platform.claude.com` that keeps Anthropic model prices current. Only the value `false` turns it off. |

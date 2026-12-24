@@ -34,9 +34,16 @@ interface StandModule {
     standDir: string;
     entryFile: string;
     coverage: boolean;
+    heapMb?: number;
   }): Promise<RunningStand>;
+  killStand(stand: RunningStand): Promise<void>;
   restartStand(stand: RunningStand, options: { extraEnv?: StandEnvOverrides }): Promise<void>;
   stopStand(stand: RunningStand): Promise<void>;
+}
+
+export interface OwnStandOptions {
+  /** V8 heap limit of the server process and of its extraction thread, in MB. */
+  heapMb?: number;
 }
 
 export interface OwnStand {
@@ -51,6 +58,8 @@ export interface OwnStand {
    * it can then be restarted with other values.
    */
   restart(env?: StandEnvOverrides): Promise<void>;
+  /** Kills the server, as a crash would. Its data stays; `restart` starts it again. */
+  kill(): Promise<void>;
   /** Ends the server and drops its schema. */
   stop(): Promise<void>;
 }
@@ -70,7 +79,11 @@ function handOverCoverage(coverageDir: string, runnerCoverageDir: string): void 
   fs.rmSync(coverageDir, { recursive: true, force: true });
 }
 
-export async function startOwnStand(mode: StandMode, env: StandEnvOverrides = {}): Promise<OwnStand> {
+export async function startOwnStand(
+  mode: StandMode,
+  env: StandEnvOverrides = {},
+  { heapMb }: OwnStandOptions = {},
+): Promise<OwnStand> {
   const entry = runnerEnv('STAND_ENTRY');
   const runnerCoverageDir = process.env.STAND_COVERAGE_DIR ?? '';
   // A computed specifier: the module is plain JavaScript without types.
@@ -83,6 +96,7 @@ export async function startOwnStand(mode: StandMode, env: StandEnvOverrides = {}
     standDir: path.dirname(entry),
     entryFile: path.basename(entry),
     coverage: runnerCoverageDir !== '',
+    heapMb,
   });
   return {
     url: stand.url,
@@ -90,6 +104,7 @@ export async function startOwnStand(mode: StandMode, env: StandEnvOverrides = {}
     runDir: stand.runDir,
     readLog: () => fs.readFileSync(stand.logFile, 'utf8'),
     restart: (extraEnv) => stands.restartStand(stand, { extraEnv }),
+    kill: () => stands.killStand(stand),
     async stop() {
       await stands.stopStand(stand);
       if (stand.coverageDir) handOverCoverage(stand.coverageDir, runnerCoverageDir);
@@ -101,11 +116,11 @@ export async function startOwnStand(mode: StandMode, env: StandEnvOverrides = {}
  * `test` with a stand of its own per worker: every fixture (`db`, `api`, `users`, `page`) works on
  * it, and `ownStand` restarts it. For the modes without an identity provider.
  */
-export function ownStandTest(mode: 'a' | 'b' | 'c', env: StandEnvOverrides = {}) {
+export function ownStandTest(mode: 'a' | 'b' | 'c', env: StandEnvOverrides = {}, options: OwnStandOptions = {}) {
   return base.extend<object, { ownStand: OwnStand }>({
     ownStand: [
       async ({}, use) => {
-        const own = await startOwnStand(mode, env);
+        const own = await startOwnStand(mode, env, options);
         try {
           await use(own);
         } finally {

@@ -153,6 +153,9 @@ export default async function globalSetup(): Promise<void> {
   process.env.WORKFLOWS_BACKFILL_INTERVAL_MS = '3600000';
   process.env.SESSION_REEXTRACT_INTERVAL_MS = '3600000';
   process.env.DELETED_SESSION_CLEANUP_INTERVAL_MS = '3600000';
+  // The part cache would answer a row on moved bodies with the file an earlier row left for the same
+  // log and revision, so the row would not read the blocks. Its hits are the scenarios' job.
+  process.env.SESSION_PART_CACHE_ENABLED = 'false';
   // The secret scan drain (2026-12-06 transcript-secret-audit) is parked for the same reason:
   // its start-up backfill scans every world transcript, which `settleStartupDrains` waits out.
   // world-v1 holds no pending scan state, so a post-commit nudge finds nothing to do; the F27

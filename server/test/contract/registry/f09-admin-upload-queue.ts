@@ -21,7 +21,9 @@ export const f09AdminUploadQueue: ContractFamily = {
       read: {
         sql: `SELECT id, file_name, size_bytes, received_at, session_id, log_type, user_id,
                      status::text AS status, error_message, upload_id, chunks_received,
-                     total_chunks,
+                     total_chunks, attempts, 5 AS max_attempts,
+                     file_name = 'w1-q-failed-1.ndjson' AS file_kept,
+                     (SELECT u.email FROM users u WHERE u.id = upload_queue.user_id) AS user_email,
                      (SELECT min(r.repo_url) FROM sessions s
                         JOIN logs l ON l.session_id = s.id
                         JOIN log_repositories lr ON lr.log_id = l.id
@@ -38,7 +40,11 @@ export const f09AdminUploadQueue: ContractFamily = {
           sessionId: 'session_id',
           logType: 'log_type',
           userId: 'user_id',
+          userEmail: 'user_email',
           status: 'status',
+          attempts: 'attempts',
+          maxAttempts: 'max_attempts',
+          fileKept: 'file_kept',
           errorMessage: 'error_message',
           uploadId: 'upload_id',
           chunksReceived: 'chunks_received',
@@ -46,6 +52,35 @@ export const f09AdminUploadQueue: ContractFamily = {
           repoUrl: 'repo_url',
         },
         strict: true,
+      },
+    },
+    {
+      // A refused row, and one that an earlier version quarantined: the same text as the uploader
+      // gets. Row #2 has no staged file, so its text offers no retry.
+      id: 'F09-list-refused',
+      route: 'GET /api/v1/admin/upload-queue',
+      actor: 'admin',
+      arrange: {
+        sql: `UPDATE upload_queue
+                 SET size_bytes = 367001600, attempts = 5,
+                     error_kind = CASE id WHEN 1 THEN 'refused' ELSE 'file' END,
+                     error_message = CASE id WHEN 1 THEN 'worker stopped 5 times'
+                                             ELSE 'quarantined: lease lost 5 times' END`,
+      },
+      expect: { status: 200, minRows: 2 },
+      read: {
+        sql: `SELECT * FROM (VALUES
+                (1, 5, true, 'Session \`w1-q-failed-1\`: transcript of 350 MB could not be processed (worker stopped 5 times). The file is kept, an admin can retry it.'),
+                (2, 5, false, 'Session \`w1-q-failed-2\`: transcript of 350 MB could not be processed (worker stopped 5 times).')
+              ) AS g(id, attempts, file_kept, error_message)`,
+        shape: 'array',
+        sortBy: 'id',
+        fields: {
+          id: 'id',
+          attempts: 'attempts',
+          fileKept: 'file_kept',
+          errorMessage: 'error_message',
+        },
       },
     },
     {

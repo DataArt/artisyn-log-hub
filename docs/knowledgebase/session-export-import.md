@@ -6,7 +6,7 @@ tags:
   - server
   - client
   - export
-generated: { by: "claude-code", at: "2026-12-24T00:10:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-24T02:10:00+04:00" }
 ---
 
 # Session Export, Import and Statistics Export
@@ -42,8 +42,8 @@ left out of the export (see
 
 ### Export format
 
-There is no on-disk JSONL tree to copy: export **synthesises** JSONL from the stored `logs.body`
-arrays. The zip contains:
+There is no on-disk JSONL tree to copy: export **synthesises** JSONL from the stored bodies
+(the blocks of `log_blocks`, read through the view `log_body_blocks`). The zip contains:
 
 ```
 meta.json

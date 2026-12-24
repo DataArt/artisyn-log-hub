@@ -17,6 +17,10 @@ import {
   TableCell,
 } from '../../../ui/table';
 import { Card } from './system-card';
+import {
+  hasLogBlocksMigrationNews,
+  LogBlocksMigrationCard,
+} from './LogBlocksMigrationCard';
 import { PartCacheCard } from './PartCacheCard';
 import { SecretScanCard } from './SecretScanCard';
 
@@ -181,6 +185,7 @@ export function AdminSystemTab() {
     disk,
     supervisor,
     partCache,
+    logBlocksMigration,
   } = data;
 
   const dbSpaceCard =
@@ -364,7 +369,8 @@ export function AdminSystemTab() {
       {/* Storage row: DB Space and Part cache cards in the same 3-column grid as the core
           cards, so each takes one card's width instead of stretching full-page-wide.
           DB Space is omitted when the DB role lacks size-inspection rights; Part cache is
-          omitted only for an older server that does not send `partCache`. The Secret scan
+          omitted only for an older server that does not send `partCache`; the migration card
+          shows only while old log bodies wait to be moved. The Secret scan
           card fetches its own route and is always there, so the row always renders. */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {dbSpaceCard && (
@@ -379,6 +385,9 @@ export function AdminSystemTab() {
           </Card>
         )}
         {partCache && <PartCacheCard partCache={partCache} />}
+        {hasLogBlocksMigrationNews(logBlocksMigration) && (
+          <LogBlocksMigrationCard migration={logBlocksMigration} />
+        )}
         <SecretScanCard />
       </div>
 

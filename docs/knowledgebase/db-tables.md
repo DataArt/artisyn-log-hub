@@ -5,7 +5,7 @@ description: "Core ER diagram and the cross-table rules the DDL cannot show: ses
 tags:
   - database
   - schema
-generated: { by: "claude-code", at: "2026-12-23T20:30:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-24T02:10:00+04:00" }
 ---
 
 # Database Structure — current state
@@ -260,7 +260,7 @@ which moved their pairs to `session_tags` — see § "session_tags".
   `stats_edit_sha256` (`claude` / `claude-subagent` rows) is the tree's value the stats were
   extracted with (`''` = no edit records). A change of the `artisyn` value queues the tree root
   in `session_reextract_queue`.
-- Never `SELECT` whole `logs` rows: besides `body`, a row now carries `body_gz`.
+- Never `SELECT` whole `logs` rows: one that has not moved to blocks carries `body` and `body_gz`.
 
 ### log_blocks and the view log_body_blocks
 

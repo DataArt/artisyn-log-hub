@@ -12,12 +12,14 @@ import { request, type APIRequestContext } from '@playwright/test';
 import { test as scenarioTest, expect } from '../fixtures';
 import { SCENARIO_EMAIL_DOMAIN } from '../modes';
 import { createApiKey } from '../helpers/api-key';
+import { storedBody } from '../helpers/ingest';
 import {
   GOLDEN_FIXTURE_IDS,
   defaultGoldenBase,
   goldenRunId,
   loadExpected,
   loadRepoGoldExpected,
+  materializeGolden,
   shiftGoldenTime,
   uploadGolden,
   type GoldenRootExpected,
@@ -36,6 +38,7 @@ interface GoldenRoot {
 }
 
 interface GoldenRepo {
+  runId: string;
   api: APIRequestContext;
   repoId: number;
   base: Date;
@@ -87,7 +90,7 @@ const test = scenarioTest.extend<object, { golden: GoldenRepo }>({
           startDate: shiftGoldenTime(totals.range.start, deltaDays).toISOString(),
           endDate: shiftGoldenTime(totals.range.end, deltaDays).toISOString(),
         };
-        await use({ api, repoId: repo.id, base, deltaDays, roots, totals, range });
+        await use({ runId, api, repoId: repo.id, base, deltaDays, roots, totals, range });
       } finally {
         await api.dispose();
       }
@@ -114,6 +117,16 @@ async function getJson<T>(golden: GoldenRepo, route: string, query: Record<strin
 const cacheWrite = (t: GoldenTokens) => t.cacheWrite5m + t.cacheWrite1h;
 
 test.describe.configure({ mode: 'serial' });
+
+// The figures below come from the derived rows; this one checks the bodies they are derived from.
+test('GOLDEN-LOAD every stored log holds the uploaded lines, in order @mode-a', async ({ golden, db }) => {
+  for (const id of GOLDEN_FIXTURE_IDS) {
+    for (const upload of materializeGolden(id, { runId: golden.runId, base: golden.base }).uploads) {
+      const lines = upload.body.trimEnd().split('\n').map((line) => JSON.parse(line) as unknown);
+      expect(await storedBody(db, upload.sessionId, upload.type), `${id}/${upload.file}`).toEqual(lines);
+    }
+  }
+});
 
 test('GOLDEN-LOAD sessions list: cost, branch, start/end and version of every root @mode-a', async ({ golden }) => {
   interface SessionRow {

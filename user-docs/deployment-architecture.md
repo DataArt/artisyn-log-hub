@@ -220,8 +220,9 @@ staging copy, a disposable cache or the server's own logs. Every read passes acc
 4. **Staging → ingest workers.** Every server worker process claims the oldest queued upload
    (row lock with a lease), so a crashed worker's upload is picked up again; transient errors are
    retried, a broken file is marked failed and reported back to the hook.
-5. **Workers → database.** The worker stores the log body, extracts session statistics in the same
-   transaction and deletes the staged file.
+5. **Workers → database.** The worker stores the log in blocks of about 4 MB, extracts session
+   statistics in the same transaction and deletes the staged file. A transcript that this server cannot
+   process (for example, one line over `LOGS_MAX_LINE_MB`) keeps its file, so an admin can retry it.
 6. **Database ↔ background jobs.** Jobs read stored data and write derived rows: OTEL projection,
    statistics re-extraction and tool usage, the secret scan (stores masks, never values),
    budget threshold checks (can e-mail notices through your SMTP relay), retention purge (default

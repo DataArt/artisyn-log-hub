@@ -319,6 +319,22 @@ server stopped or running (it refills on the next reads). If an older install ha
 `/app/dist/export-import` (an old workaround for a read-only or non-root container), it can be
 removed after this upgrade: the compose file now mounts that directory itself.
 
+### Upgrade to block storage
+
+Versions up to 1.7 kept each session log as one database value. Newer ones keep it in blocks of
+about 4 MB, so a very large transcript no longer needs a lot of memory. After the upgrade a
+background job moves the stored logs; you do not have to start it.
+
+- **Back up first.** The older version cannot read the blocks, so the only way back is that version
+  plus a backup of `$LOG_HUB_DATA_DIR` made before the upgrade.
+- **Disk.** Keep as much space free as the database uses now (Admin → System shows its size). The
+  move usually needs far less (about 10 % in our test), but it can need nearly that much when many
+  uploads arrive meanwhile. The database is smaller or about the same size afterwards.
+- **While it runs** all sessions can be read and new uploads are taken. The job gives way to normal
+  load, continues after a restart, and shows its progress in Admin → System until it is done.
+- **Uploads** also need free space in `upload-queue/`: about 1.5 times the size of the largest log
+  that is processed, for temporary files that are removed at once.
+
 ## Right after install: check that you are the admin
 
 The first user who signs in becomes the admin; everyone after that is a regular user. There is no
@@ -363,11 +379,12 @@ that file on every upgrade. A setting that is not in `.env` keeps the app's buil
 | `COGNITO_ISSUER`, `COGNITO_DOMAIN`, `COGNITO_CLIENT_ID`, `COGNITO_CLIENT_SECRET`, `COGNITO_REDIRECT_URI`, `COGNITO_LOGOUT_URI` | **Required for `AUTH_MODE=cognito-oauth`** (sign-in through an AWS Cognito user pool), from the pool and its app client. URLs must be `https` (`http` only for `localhost` / `127.0.0.1`). `COGNITO_REDIRECT_URI` is `<the URL users open>/api/v1/auth/cognito/callback` and `COGNITO_LOGOUT_URI` is `<the URL users open>/`; both must be registered on the app client. |
 | `COGNITO_SCOPES`, `COGNITO_IDENTITY_PROVIDER`, `COGNITO_EMAIL_CLAIM` | Optional for `cognito-oauth`: scopes (default `openid email profile`, must include `openid`), the federated identity provider sent as `identity_provider` and shown on the sign-in button (default: none, button says "AWS Cognito"), and the ID-token claim holding the email (default: the verified `email` claim). Leave them out rather than empty: an empty value stops the app at startup. |
 | `AUTH_RATE_LIMIT_POINTS`, `AUTH_RATE_LIMIT_WINDOW_SEC` | Rate limit on sign-up, forgot password, resend confirmation and reset password, per client IP and per email. Defaults: 5 requests per 900 seconds; `0` points turns it off. In `strict-managed` there are fixed extra limits, not configurable: 20 "Forgot password?" requests per client IP per hour and 100 create-user / resend-link emails per admin per hour, shared by all worker processes. |
-| `IMPORT_MAX_UPLOAD_BYTES`, `IMPORT_MAX_ENTRIES`, `IMPORT_MAX_UNCOMPRESSED_BYTES`, `IMPORT_MAX_ENTRY_BYTES` | Limits for repository zip imports. Defaults: 5 GiB upload, 20000 entries, 20 GiB uncompressed, 400 MiB per entry. An import over a limit is rejected with a message naming the setting to raise. |
+| `IMPORT_MAX_UPLOAD_BYTES`, `IMPORT_MAX_ENTRIES`, `IMPORT_MAX_UNCOMPRESSED_BYTES`, `IMPORT_MAX_ENTRY_BYTES` | Limits for repository zip imports. Defaults: 5 GiB upload, 20000 entries, 20 GiB uncompressed, 2500 MiB per entry. Fixed limits: 400 MiB for a `.json` entry, 200 MiB for one line of a transcript. An import over a limit is rejected with a message naming the setting to raise. |
 | `SESSION_RETENTION_DAYS` | How long session data is kept. Root sessions whose first log is older than this many days are deleted for good. Default: 30. `SESSION_RETENTION_CHECK_INTERVAL_MS` and `SESSION_RETENTION_PURGE_BATCH_SIZE` tune how often the job runs (30 min) and how many sessions one run deletes (200). |
 | `LOGHUB_WORKERS` | Number of server worker processes (1-15). Default: one per two CPUs (at least 3, at most 15), capped at one per 512 MiB of memory (the container limit, or the host RAM), so a 1 GB machine runs one. Set it only to override that. |
 | `PASSWORD_POLICY` | Password strength for `password` / `password-confirm` / `strict-managed`: `any`, `mid` or `long` (default). |
 | `LOGS_MAX_BODY_MB`, `UPLOAD_QUEUE_MAX_ATTEMPTS` | Largest hook upload in MiB (default 2500) and retries of a queued upload (default 5). |
+| `LOGS_MAX_LINE_MB` | Longest line of an uploaded log in MiB (default 16, 1-200). An upload with a longer line fails with a message that names the line; its file is kept. Raise the limit, then use **Reprocess failed** in Admin → Upload Queue. A line needs about 13 times its size in memory. |
 
 The app also makes three outbound requests a day: the public npm registry, for the latest Claude Code
 version; the public Anthropic pricing page, for model prices; and `api.github.com`, for the latest

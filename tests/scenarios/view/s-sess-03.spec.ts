@@ -41,6 +41,9 @@
 // manifest (of its own root with 30 sub-agents) and the sessions list (of its own 15-session
 // repository) gzip + Vary above 8192 bytes, identity below it and without
 // Accept-Encoding; a part is gzipped once and the streamed /logs answer not at all.
+// Step 15a (2026-12-23-large-transcript-ingest) opens a log of three blocks: the bar and the first
+// prompts while the rest loads, other tabs waiting for the whole log, a failed block with its retry,
+// and an upload in the middle of the loading, after which only the changed block is read again.
 // Steps 16–21 (2026-11-24 session-parts-disk-cache) check the parts disk cache under
 // <runDir>/upload-queue/part-cache: a read fills it and later reads are served from it (the bytes
 // do not come from Postgres), no pre-warm on upload and the old revision's file removed on the
@@ -81,10 +84,10 @@ import { standMode } from '../helpers/auth-mode';
 import { loadExpected, materializeGolden } from '../helpers/golden';
 import { ownRepoId, promptSessionBodies, uploadPromptSession, uploadSubagent, type PromptSession } from '../helpers/prompt-session';
 import { COUNTED_IMAGES, imageTranscript, JPEG_B64, PAYLOADS, payloadsIn, PNG_B64, visionTokens } from '../fixtures/binary/binary-payloads';
-import { holdSessionTreeLock, storeOldBody } from '../helpers/ingest';
+import { holdSessionTreeLock, ndjson, postLogsAppend, postLogsInSlices, storeOldBody } from '../helpers/ingest';
 import { waitForQueueIdle } from '../helpers/queue';
 import { expectJsonGzipPair, rawGet } from '../helpers/raw-http';
-import { hms, infoValue, int, logTurns, num, openSession, turnMetric, uploadGoldenRepo, usd4 } from '../helpers/session-view';
+import { hms, infoValue, int, logTurns, num, openSession, selectSessionTab, turnMetric, uploadGoldenRepo, usd4 } from '../helpers/session-view';
 
 const HIDDEN_TEXTS = [
   'Side task: summarise the build log', // sidechain user line
@@ -409,6 +412,49 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     await expect(turns.first()).toContainText(hms(310_000));
     await openSession(page, owner, repoId, s.sessionId, { tab: 'info' });
     await expect(infoValue(page, 'Autonomous work time')).toHaveText(hms(310_000));
+  });
+
+  await test.step('6a1. a compaction record without its token numbers: the session opens, both turns and the divider are shown, Max context comes from the usage', async () => {
+    const runId = randomBytes(4).toString('hex');
+    const s: PromptSession = {
+      sessionId: `ss03-compact-${runId}`,
+      prompt: `ss03 before compaction ${runId}`,
+      repoUrl: `https://git.arrakis.test/scn/${runId}/ss03-compact`,
+    };
+    const at = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const line = (n: string, parent: string | null, sec: number, rest: object) => ({
+      uuid: `${s.sessionId}-${n}`, parentUuid: parent && `${s.sessionId}-${parent}`, sessionId: s.sessionId,
+      timestamp: new Date(at.getTime() + sec * 1000).toISOString(), ...rest,
+    });
+    const prompt = (text: string) => ({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } });
+    const answer = (inputTokens: number) => ({
+      type: 'assistant',
+      message: { role: 'assistant', model: 'claude-sonnet-4-6', usage: { input_tokens: inputTokens, output_tokens: 5 }, content: [{ type: 'text', text: 'Done.' }] },
+    });
+    const claude = [
+      line('u1', null, 0, prompt(s.prompt)),
+      line('a1', 'u1', 5, answer(700)),
+      line('c1', 'a1', 10, { type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted', compactMetadata: { trigger: 'auto' } }),
+      line('u2', 'c1', 20, prompt(`ss03 after compaction ${runId}`)),
+      line('a2', 'u2', 25, answer(300)),
+    ];
+    const key = await createApiKey(owner.api);
+    const bodies = { artisyn: promptSessionBodies({ ...s, at }).artisyn, claude: claude.map((r) => JSON.stringify(r)).join('\n') + '\n' };
+    for (const type of ['artisyn', 'claude'] as const) {
+      const res = await api.post('/api/v2/logs', {
+        params: { sessionId: s.sessionId, type },
+        headers: { 'Content-Type': 'application/x-ndjson', 'X-API-Key': key.key },
+        data: bodies[type],
+      });
+      expect(res.status(), `upload ${type}`).toBe(201);
+    }
+    await waitForQueueIdle(db, owner.id);
+    const repoId = await ownRepoId(owner.api, s.repoUrl);
+
+    await openSession(page, owner, repoId, s.sessionId, { tab: 'logs' });
+    await expect(logTurns(page)).toHaveCount(2);
+    await expect(page.getByText('Context compacted')).toBeVisible();
+    await expect(page.getByText(/Max context\s*:?\s*700\b/)).toBeVisible();
   });
 
   await test.step('6a2. transcript binary stub: the Images section of a stubbed upload shows the same size, W×H and ~tokens as an unstripped body stored before the change; the JPEG gets its dimensions and tokens too; the parts route still answers 304 on revalidation', async () => {
@@ -1455,6 +1501,81 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     await page.getByTestId('session-refresh').click();
     await expect(notice).toHaveCount(0);
     expect(pageErrors, pageErrors.join('\n')).toEqual([]);
+  });
+
+  await test.step('15a. a log of three blocks loads block by block: bar and first prompts, Statistics waits, a failed block has a retry; an upload meanwhile → only the changed block is read again, one version is shown', async () => {
+    const tag = randomBytes(4).toString('hex');
+    const big: PromptSession = { sessionId: `ss03-blocks-${tag}`, prompt: `Block prompt 0 ${tag}`, repoUrl: `https://git.arrakis.test/scn/${tag}/ss03-blocks` };
+    const key = await createApiKey(owner.api);
+    await uploadPromptSession(api, key.key, big, { db, userId: owner.id });
+    const start = Date.now() - 3_600_000;
+    // Every pair holds 3 MB, so each is a block of its own.
+    const pair = (n: number) => [
+      {
+        type: 'user', uuid: `${big.sessionId}-p${n}`, sessionId: big.sessionId, timestamp: new Date(start + n * 60_000).toISOString(),
+        message: { role: 'user', content: [{ type: 'text', text: `Block prompt ${n} ${tag}` }] },
+      },
+      {
+        type: 'assistant', uuid: `${big.sessionId}-r${n}`, parentUuid: `${big.sessionId}-p${n}`, sessionId: big.sessionId,
+        timestamp: new Date(start + n * 60_000 + 30_000).toISOString(),
+        message: {
+          id: `msg-${tag}-${n}`, role: 'assistant', model: 'claude-sonnet-4-6', usage: { input_tokens: 10, output_tokens: 5 },
+          content: [{ type: 'text', text: `Answer ${n} ${'word '.repeat(600_000)}` }],
+        },
+      },
+    ];
+    const lines = [0, 1, 2].flatMap(pair);
+    await postLogsInSlices(api, key.key, { sessionId: big.sessionId, type: 'claude' }, Buffer.from(ndjson(lines)), 1.5 * 1024 * 1024);
+    await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000 });
+
+    const blocksRepoId = await ownRepoId(owner.api, big.repoUrl);
+    const requested: string[] = [];
+    let answer: 'hold' | 'fail' | 'pass' = 'fail';
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route(/\/logs\/parts\/[^/]+\/claude\?.*block=\d/, async (route) => {
+      const block = new URL(route.request().url()).searchParams.get('block') ?? '';
+      requested.push(block);
+      if (block === '2' && answer === 'fail') return route.abort();
+      if (block === '2' && answer === 'hold') await held;
+      return route.continue();
+    });
+    try {
+      const bar = page.getByTestId('session-log-load-bar');
+      await openSession(page, owner, blocksRepoId, big.sessionId, { tab: 'logs' });
+      await expect(bar).toContainText('The log is not complete: 5 of 9 MB loaded', { timeout: 30_000 });
+      await expect(bar).toContainText('The prompts below are only the first part of the log.');
+
+      answer = 'hold';
+      requested.length = 0;
+      await bar.getByTestId('session-log-retry').click();
+      await expect(bar).toContainText('Loading the log: 5 of 9 MB');
+      await expect(bar).toContainText('Block 2 of 3');
+      expect(requested, 'the blocks in hand are not read again').toEqual(['2']);
+      await expect(logTurns(page)).not.toHaveCount(0);
+      await expect(logTurns(page).filter({ hasText: `Answer 2` })).toHaveCount(0);
+      await selectSessionTab(page, 'usage');
+      await expect(page.getByTestId('session-parts-loading')).toBeVisible();
+      await selectSessionTab(page, 'logs');
+
+      // The last block grows before its answer is read: the page has the revision of the old one.
+      const more = { ...pair(3)[0], parentUuid: `${big.sessionId}-r2` };
+      const res = await postLogsAppend(api, { key: key.key, sessionId: big.sessionId, type: 'claude', startLine: lines.length, body: ndjson([more]) });
+      expect(res.status()).toBe(201);
+      await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000 });
+      answer = 'pass';
+      release();
+      await expect(bar).toHaveCount(0, { timeout: 30_000 });
+      await expect(logTurns(page)).toHaveCount(4);
+      await expect(logTurns(page).last()).toContainText(`Block prompt 3 ${tag}`);
+      expect(requested.filter((block) => block !== '2'), 'the unchanged blocks are kept').toEqual([]);
+      await selectSessionTab(page, 'usage');
+      await expect(page.getByTestId('session-usage-tab')).toBeVisible({ timeout: 20_000 });
+      expect(pageErrors, pageErrors.join('\n')).toEqual([]);
+    } finally {
+      release();
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+    }
   });
 
   // Steps 16–21 (2026-11-24 session-parts-disk-cache): the stand's cache is the default

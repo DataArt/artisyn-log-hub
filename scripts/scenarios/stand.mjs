@@ -424,6 +424,9 @@ async function stopLeftoverOwnStands(stand) {
  * adminEmail, oidc, mockOidc } (`adminEmail` is null outside modes D and E; `oidc` / `mockOidc` are
  * null outside mode E). `extraEnv` goes on top of the mode's env (null unsets a variable).
  * `ownerRunDir`: the run dir of the runner's stand, for a stand that a scenario starts for itself.
+ * `heapMb`: the V8 heap limit of the server process and of its extraction thread. The default is
+ * 4 GB (Node's own is far lower on some hosts): the parallel suite holds many sessions in flight;
+ * the budget of the whole stand is ~16 GB.
  * On any failure after CREATE SCHEMA the process is killed and the schema dropped before rethrowing.
  */
 export async function startStand({
@@ -439,6 +442,7 @@ export async function startStand({
   ownerRunDir = null,
   labelsFile = ownerRunDir ? OWN_STAND_LABELS_FILE : SCHEMA_LABELS_FILE,
   healthTimeoutMs = HEALTH_TIMEOUT_MS,
+  heapMb = 4096,
 } = {}) {
   if (!MODES[mode]) throw new Error(`Unknown stand mode "${mode}"`);
   const entry = path.join(standDir, entryFile);
@@ -503,9 +507,7 @@ export async function startStand({
       baseEnv.CLUSTER_MODE = 'primary';
       baseEnv.LOGHUB_WORKERS = String(standWorkers);
     }
-    // A heap ceiling of 4 GB per process (Node's default is far lower on some hosts): the
-    // parallel suite holds many sessions in flight; the budget of the whole stand is ~16 GB.
-    const heapArgs = ['--max-old-space-size=4096'];
+    const heapArgs = [`--max-old-space-size=${heapMb}`];
     const nodeArgs = coverage ? [...heapArgs, '--require', COVERAGE_PRELOAD, entry] : [...heapArgs, entry];
 
     const logFile = path.join(runDir, 'stand.log');
@@ -562,6 +564,12 @@ async function stopProcess(child) {
   const exited = new Promise((resolve) => child.once('exit', resolve));
   killTree(child.pid);
   await Promise.race([exited, delay(10_000)]);
+}
+
+/** Kills the stand's process tree, as a crash would end it. The schema stays: restartStand starts it again. */
+export async function killStand(stand) {
+  if (stand.coverageDir) await flushStandCoverage(stand);
+  await stopProcess(stand.child);
 }
 
 async function dropSchema(databaseUrl, schema, labelsFile) {

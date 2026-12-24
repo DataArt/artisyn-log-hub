@@ -6,7 +6,7 @@ tags:
   - server
   - hooks
   - upload
-generated: { by: "claude-code", at: "2026-12-10T21:30:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-24T02:10:00+04:00" }
 ---
 
 # Upload Queue
@@ -137,6 +137,11 @@ remove, so the session's OTEL coverage can count chunks lost on the server. The 
 
 A tick-level DB error is logged and swallowed, and the next tick retries. On shutdown the
 scheduler stops the interval and awaits the in-flight tick before the DB pool closes.
+
+The Upload Queue tab shows a server-side failure under the file name without the session id
+(`UploadQueueEntryRow.tsx` parses the text of `formatServerSideFailure`; any other text is shown as
+is, so keep the two in step). The Details dialog has the full text, the uploader, the attempts and
+whether the staged file is kept; each of these is left out when an older server does not send it.
 
 Admins manage failed rows from the Upload Queue tab: `DELETE /api/v1/admin/upload-queue/failed`
 clears them, `POST /api/v1/admin/upload-queue/reprocess-failed` re-queues them (with `attempts` reset to 0), and
@@ -356,6 +361,29 @@ the extraction thread, or for the locks that the ingest of another session of th
 not move for a whole timeout, or whose row is gone, loses the lease: `IngestProgress.stop` ends its
 job in the extraction thread and its next step, the transaction rolls back, and the worker leaves the
 row alone. The reclaim then counts the attempt.
+
+### Memory of large transcripts
+
+`node scripts/load-test/large-transcript.js check --image <image>` measures it on the smallest supported
+host: the app in 448 MB (one worker), PostgreSQL in 512 MB, no swap. Per size it uploads, ingests, waits
+for the background jobs, compares the content hash block by block, forces a recompute, opens the Logs
+tab, exports and imports. An OOM kill, a restart, a lost worker or an HTTP error fails it. Measured on
+2026-12-24, peak without page cache:
+
+| Transcript | Lines / blocks | Ingest | App peak | DB peak | DB without shared buffers |
+|---|---|---|---|---|---|
+| 50 MB | 3,977 / 12 | 2.9 s | 331 MB | 153 MB | 73 MB |
+| 350 MB | 31,082 / 82 | 20 s | 331 MB | 232 MB | 89 MB |
+| 600 MB | 53,640 / 142 | 36 s | 363 MB | 230 MB | 87 MB |
+
+The DB peak above 50 MB is mostly PostgreSQL's fixed shared buffers filling up.
+
+The same tool's `timing` command compares the ingest time of two images.
+
+**Tree-sitter and V8.** `server/src/logs/okf/server-wasm-runtime.ts` turns V8's WASM tier-up off before
+`Parser.init`. The optimising recompile of the PowerShell grammar took the process to about 387 MB (about
+70 MB without it), which killed the worker in a 448 MB container on the first PowerShell call, at any
+transcript size. The price is slower parsing: 3,000 PowerShell parses take 183 ms instead of 130 ms.
 
 ## Malformed lines
 

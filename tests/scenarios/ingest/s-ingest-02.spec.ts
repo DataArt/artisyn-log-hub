@@ -35,6 +35,10 @@
 // ingest replaces base64 image / PDF payloads with stubs in a full upload and in an append delta,
 // and never rewrites the stored part of an append (a row seeded with payloads keeps them).
 //
+// Step 25 (2026-12-23-large-transcript-ingest, AC-8, algorithm doc log-body-blocks.md): a transcript
+// of several blocks that grows, by an append and by a full upload, gets only its last block and new
+// ones written, and the result equals a first upload of the same file.
+//
 // Replaces:
 //   - server/test/logs.e2e-spec.ts block «artisyn log extraction» (17)
 //   - server/src/logs/artisyn-extractor.spec.ts (repository, branch and time extraction: ≈ 8)
@@ -48,9 +52,11 @@ import {
   ndjson,
   postLogs,
   postLogsAppend,
+  postLogsInSlices,
   processedSizes,
   queueRowCount,
   sessionRowCount,
+  settledBlocks,
   storedBody,
   storeOldBody,
 } from '../helpers/ingest';
@@ -915,5 +921,49 @@ test('@S-INGEST-02 first v2 upload: repository, branch, user, context; re-upload
     expect(after, 'stored + delta').toHaveLength(oldRows.length + oldMore.length);
     expect(after.slice(0, oldRows.length), 'the stored lines are not rewritten').toEqual(oldRows);
     expect(after.slice(oldRows.length), 'only the delta is stubbed').toEqual(stubbedRows(oldMore));
+  });
+
+  await test.step('25. A transcript of three blocks grows by an append, then by a full upload: only the last block and new ones are written; body and derived rows equal those of a first upload of the same file', async () => {
+    // Lines of 1.5 MB: two of them fit a block of 4 MB, a third does not.
+    const grown = (sessionId: string): object[] => [
+      ...transcript(sessionId),
+      ...Array.from({ length: 8 }, (_, i) => ({
+        type: 'user', uuid: `${sessionId}-f${i}`, sessionId, timestamp: at(`18:10:0${i}`),
+        message: { role: 'user', content: [{ type: 'text', text: `Long prompt ${i} ${run} ${'abc '.repeat(393_216)}` }] },
+      })),
+    ];
+    const upload = async (sessionId: string, rows: object[]) => {
+      await postLogsInSlices(api, key.key, { sessionId, type: 'claude' }, Buffer.from(ndjson(rows)), 1.5 * 1024 * 1024);
+      await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000 });
+    };
+    const sidGrow = `sess-grow-${run}`;
+    const lines = grown(sidGrow);
+    const small = transcript(sidGrow).length;
+    await upload(sidGrow, lines.slice(0, small + 5));
+    const first = await settledBlocks(db, sidGrow, 'claude');
+    expect(first.map((b) => b.lines)).toEqual([small + 2, 2, 1]);
+
+    // One line more fits the last block.
+    await upload(sidGrow, lines.slice(0, small + 6));
+    const second = await settledBlocks(db, sidGrow, 'claude');
+    expect(second.map((b) => b.lines)).toEqual([small + 2, 2, 2]);
+    expect(second.slice(0, 2), 'a full upload: the closed blocks are not written').toEqual(first.slice(0, 2));
+    expect(second[2].version).not.toBe(first[2].version);
+
+    // The last block is full now: an append only adds one.
+    await appendOk(sidGrow, small + 6, lines.slice(small + 6, small + 7));
+    await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000 });
+    const third = await settledBlocks(db, sidGrow, 'claude');
+    expect(third.map((b) => b.lines)).toEqual([small + 2, 2, 2, 1]);
+    expect(third.slice(0, 2), 'an append: the closed blocks are not written').toEqual(second.slice(0, 2));
+    expect(third.slice(0, 3).map((b) => b.checksum)).toEqual(second.map((b) => b.checksum));
+
+    await appendOk(sidGrow, small + 7, lines.slice(small + 7));
+    await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000 });
+    const sidWhole = `sess-whole-${run}`;
+    await upload(sidWhole, grown(sidWhole));
+    expect(await storedBody(db, sidGrow, 'claude')).toEqual(lines);
+    expect((await settledBlocks(db, sidGrow, 'claude')).map((b) => b.lines)).toEqual((await settledBlocks(db, sidWhole, 'claude')).map((b) => b.lines));
+    expect(await derived(sidGrow)).toEqual(await derived(sidWhole));
   });
 });

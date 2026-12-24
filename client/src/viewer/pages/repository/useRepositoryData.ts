@@ -167,6 +167,9 @@ export function useRepositoryData({
     loaded: loadedParts,
     total: totalParts,
     allLoaded: allPartsLoaded,
+    retry: retryLogs,
+    logLoad,
+    partialLogs,
   } = useSessionLogParts({
     repoId,
     sessionId: selectedSession?.sessionId,
@@ -387,5 +390,8 @@ export function useRepositoryData({
     loadedParts,
     totalParts,
     allPartsLoaded,
+    retryLogs,
+    logLoad,
+    partialLogs,
   };
 }

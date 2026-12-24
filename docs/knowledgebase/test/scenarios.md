@@ -4,7 +4,7 @@ title: Scenario suite (isolated stand, Playwright)
 description: npm run test:scenarios — builds an isolated stand into tmp/scenarios/stand once, runs every auth mode (A none, B password-confirm, C password, D strict-managed, E cognito-oauth) at the same time on stands of their own (port, scn_* schema; modes A and C as a 6-worker parallel and a 1-worker @serial invocation on two stands at once), drives them with Playwright through shared fixtures and helpers, and proves the dev DB and server/src/public/static stayed untouched.
 resource: scripts/scenarios/run.mjs
 tags: [testing, scenarios, playwright, stand, e2e, fixtures]
-generated: { by: "claude-code", at: "2026-12-23T16:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-24T01:00:00+04:00" }
 ---
 
 The scenario suite replaces the dev-server e2e suite ([e2e-tests.md](./e2e-tests.md)) step by
@@ -109,7 +109,7 @@ fails `probeStandHealth` between two of them makes the rest `stand-failed`:
 - **`@serial`** (title tag, matched as `/@serial\b/`): admin, instance or global pricing writes;
   reads across all users; or a host-level resource that is not unique per test. Tagged today:
   S-M2M-01 (server starts of its own and an `npx` run), S-ADM-01 (release-check singleton; its access-token test starts a server of its own), S-ADM-02 and S-AUTH-09 (demote every other admin for a
-  moment), S-INGEST-03 and S-HOOK-09 (global `clearFailed`), S-REPO-11 (renames the stand's
+  moment), S-INGEST-03 and S-HOOK-09 (global `clearFailed`), S-INGEST-05 (server starts of its own, a 300 MB upload), S-REPO-11 (renames the stand's
   `export-import` dir), S-SECRETS-01 (instance-wide scan backlog, unscoped counts), plus S-HOOK-04
   and S-HOOK-01 (they spawn dozens of hook processes; in the 6-worker pass they slowed every worker until the suite went red, 2026-12-08). They restore
   what they change in `finally`. A hook wall-clock bound is «logic + `HOOK_SPAWN_SLACK_MS`» (5 s,
@@ -175,7 +175,8 @@ The input hash covers every file `git ls-files -co --exclude-standard` lists und
 - **A stand of the scenario's own** (`helpers/own-stand.ts`): `startOwnStand(mode, env)` runs the same
   build (`STAND_ENTRY`) with env values on top of the mode's (`null` unsets one), and `restart(env?)`
   starts the server again on the same schema and port (`restartStand` in `stand.mjs`; it rejects with
-  the end of the log when the server does not start). For behaviour of the server's start; everything
+  the end of the log when the server does not start); `kill()` ends it as a crash would, and the option
+  `heapMb` sets the V8 heap limit (default 4096). For behaviour of the server's start; everything
   else uses the shared stand. The runner's `stopStand` ends an own stand whose Playwright worker was
   killed: each one is recorded in `own-stands/` of the runner stand's run dir. Its schema labels are
   in `tmp/scenarios/schemas-own.json`, its restart port is outside the ephemeral range, and its
@@ -270,11 +271,11 @@ Every spec imports `test`/`expect` from here.
 | `zip.ts` | dependency-free zip: `buildZip(entries)` (stored entries, accepted by the server's `yauzl`), `readZip(buffer)` (stored or deflate, via the central directory — to look inside a downloaded export), `buildExportZip({ sourceRepoUrl, sessions, formatVersion? })` — an archive in the export layout (`meta.json`, `sessions/<id>/session.json`, `claude.jsonl`, `artisyn.jsonl`) from prompt sessions with any author e-mail, e.g. one unknown to the stand |
 | `session-view.ts` | the session detail pane for the S-SESS scenarios: `uploadGoldenRepo(api, db, owner, fixtures)` (golden fixtures into one repository, with `rootId(fixture)` / `agentId(fixture, key)`), `openSession(page, user, repoId, sessionId, { tab, teamId })`, label-based readers `summaryTile`, `infoValue`, `infoTableValue`, `usageCounter`, `toolRow`, `logTurns` (top-level Logs turns), `turnMetric(turn, 'In' \| 'cache_ratio' \| 'Cost' …)`, `rootLineCounts(fixture)`, and display formats `usd4` / `pct1` / `hms` / `int` that print an `expected.json` literal the way the UI does |
 | `reports.ts` | REPO-GOLD and the Analytics / Reports screens for the S-COST, S-ANLT and S-REPT scenarios: `uploadRepoGold(api, db, owner, fixtures?)` (default all nine fixtures; returns `totals`, `expected` by root key, `sid(key)` / `keyOf(sessionId)`, `at(iso)` / `day(fixtureDay)` onto the loaded copy and the API `range` A..A+13d), `repoGet(user, repoId, route, params)` (asserts 200), `openReport(page, user, repoId, reportId, { startDate, endDate, branches, groupBy })` and `openAnalytics(page, user, repoId, { from, to, view, layout, groupBy })` deep links, `downloadPdfText(page)`, readers `kpiTile`, `kpiRowValues`, `reportSection`. Specs that use the screens pin the browser to UTC (`test.use({ timezoneId: 'UTC' })`) so the UI range equals the API range. Analytics remounts only when its view (`av`) changes, so a second `openAnalytics` with the same view keeps the old layout/grouping — switch those with the controls instead |
-| `ingest.ts` | raw uploads for the S-INGEST scenarios: `postLogs(api, key, params, body, headers)` sends exactly the given bytes to `POST /api/v2/logs` (plain, gzip with or without `Content-Encoding`, chunk params), `ndjson(rows)`, and DB readers `logRowCount`, `sessionRowCount`, `queueRowCount`, `storedBody(db, sessionId, type)` (the stored jsonb lines) and `processedSizes(db, sessionId)` (`upload_queue_measurements.size_bytes` of successful runs — the decompressed size the server counted) |
+| `ingest.ts` | raw uploads for the S-INGEST scenarios: `postLogs(api, key, params, body, headers)` sends exactly the given bytes to `POST /api/v2/logs` (plain, gzip with or without `Content-Encoding`, chunk params), `ndjson(rows)`, and DB readers `logRowCount`, `sessionRowCount`, `queueRowCount`, `storedBody(db, sessionId, type)` (the stored lines of all blocks) and `processedSizes(db, sessionId)` (`upload_queue_measurements.size_bytes` of successful runs — the decompressed size the server counted). `postLogsInSlices(api, key, params, body, sliceBytes)` uploads a body over the request limit; `settledBlocks(db, sessionId, type)` waits for the compression and returns the blocks with a `version` that tells which ones an upload wrote; `storeOldBody(db, sessionId, type, rows)` puts a body of an earlier release (`logs.body`) in place of the blocks; `holdSessionTreeLock(db, rootId)` stops ingest and migration of one tree |
 | `export-import.ts` | repository export/import jobs through the API: `exportRepo(api, repoId, body)` → `{ jobId, zip }` (start, poll, download), `startExport` / `stageImport` (raw responses for refusal checks), `importZip(api, repoId, zip)` (stage, confirm, poll to `done`), `stageBootstrap` / `confirmBootstrap` / `bootstrapImport` (the no-target-repo import), `waitForJob(api, statusPath)` |
 | `hook-process.ts` | the hook as child processes, for the S-HOOK scenarios (ported from `hook/.claude/telemetry_tool/__tests__/test-helpers.js`): `tempDirs()` (every sandbox under `os.tmpdir()`, never in this repo — a non-git cwd under the repo would resolve its git root), `copyToolDir`, `makeFakeGitRepo({ remote, branch, userName })`, `makeFakeHome`, `writeConfig` / `writeStandConfig` (the `ARTISYN` config: `serverUrl` in `log-hub.json`, the key only in `log-hub.local.json`, OTEL and prompt uploads off by default — `QUIET_HOOK_CONFIG`), `runScript` / `runHook` / `runPromptUpload` / `runNodeScript` (exit code, stdout, elapsed ms), `startFakeLogHub` (records method, path, query, headers, raw body; answers 201 `{warnings: []}`, a scripted status, `hang` or `drop`), readers `readHookLog`, `readManifest`, `readRecommendations`; the OTEL receiver: `freeLoopbackPort`, `spawnReceiver`, `startReceiver`, `waitForExit`, `stopReceiver`, `rawRequest` (one fresh connection per request); `writeFakeMcpServer`, `writeFakeClaude(behavior)` + `pathWith(dir)`; the built plugin: `installBuiltPlugin(standUrl, repo)` (the plugin archive from the stand's own installer tarball), `runPluginEvent` (every command `hooks/hooks.json` registers for an event); `[win]` process probes; `normalizePath` (DD SC6: `realpathSync.native` + forward slashes) |
 | `installer.ts` | the hooks installer CLI for the S-INST scenarios: `unpackInstaller(standUrl, dirs)` unpacks the stand's own `GET /static/artisyn-hooks-installer.tgz` (what `npx <server>/static/…tgz` runs), `runInstaller(cli, cwd, args, { home, fakeClaudeDir, stdin, env })` runs `node package/dist/index.js` with a fake HOME, a PATH stripped of every real `claude` (optionally a fake one first), `CLAUDECODE` blanked and stdin a pipe (never a TTY); `patchedPluginArchive(cli, dirs, { entry: content })` → a modified `hooks.tar.gz` for `ARTISYN_HOOKS_ARCHIVE_PATH`; `treeHashes(root)`, `filesContaining(root, needle)`, `fakeClaudeCalls(callsLog)`, `readJson`, `writeClaudeSettings`, `USER_SETTINGS` (the design's user `.claude/settings.json`) |
-| `own-stand.ts` | `startOwnStand(mode, env)` → `{ url, schema, runDir, readLog, restart, stop }`: a stand a scenario starts and restarts itself (see "A stand of the scenario's own" above). `ownStandTest(mode, env)` → a `test` whose `db` / `api` / `users` / `page` use such a stand, as in `s-m2m-01.spec.ts` |
+| `own-stand.ts` | `startOwnStand(mode, env, { heapMb? })` → `{ url, schema, runDir, readLog, restart, kill, stop }`: a stand a scenario starts and restarts itself (see "A stand of the scenario's own" above). `ownStandTest(mode, env, options)` → a `test` whose `db` / `api` / `users` / `page` use such a stand, as in `s-m2m-01.spec.ts` |
 | `pat.ts` | personal access tokens: `allowPats(admin, user)`, `savePatSettings`, `setPatAllowed`, `createPat`, `ownPats`, `bearer(token)`, `readWith`, `expectRefused(pending, status, code)`. On a shared stand only turn tokens on; the scenario that turns them off (second test of S-ADM-01) has a stand of its own |
 | `m2m.ts` | the M2M API as a platform's server calls it: `m2mClient(url, token)` with `call` / `expectCall(status, …)` / `expectError(status, code, …)`, `createOrGet` (the function of `m2m/README.md`), `createM2mUser` |
 | `secrets.ts` | the secret audit for S-SECRETS-01: fake values generated at run time (`fakeAwsKeyId`, `fakeGithubToken` with a valid CRC32 checksum, `fakeTeamToken(prefix)`) so no literal key is in the repo; transcript line builders (`promptLine`, `toolUseLine`, `toolResultLine`, `answerLine`, `transcriptClock`); `sessionSecrets`, `secretReport`, `keyFiles`, `okMarks` and `waitForSessionSecrets(api, sessionId, until)` (polls until the background scan reports `scanned`); `leakedValues(text, values)` for the no-value checks |
@@ -300,7 +301,8 @@ Nine hand-checked fixtures (ten roots, one repository REPO-GOLD) with their numb
 The session-view scenarios (`tests/scenarios/view/s-sess-*.spec.ts`) load single fixtures into a
 repository of their own (`helpers/session-view.ts`) and compare the UI tabs with the same literals:
 S-SESS-01 (GS-01: Summary, Info, Statistics, Logs), S-SESS-03 (GS-07 hidden lines, turn tokens,
-cost tooltip, tool modal; GS-01 files), S-SESS-04 (GS-02 nesting and tree cost), S-SESS-09 (GS-08
+cost tooltip, tool modal; GS-01 files; a log of three blocks: progress bar, failed block and retry, an
+upload while it loads), S-SESS-04 (GS-02 nesting and tree cost), S-SESS-09 (GS-08
 Windows change surface and its three warnings; GS-09 path normalisation), S-SESS-12 (Raw Logs
 owner-only, a restricted-team manager refused). S-SESS-03b (same file, mode C only) checks the
 parts cache size cap on the mode-C stand's 1 MB cap. S-SESS-14 (`s-sess-14.spec.ts`, mode A)
@@ -353,15 +355,19 @@ earlier finding rows, delete from an occurrence row, and no value in the secret 
 answers or the stand log. The stand polls the scan every second (`SECRET_SCAN_INTERVAL_MS`,
 `modes.ts`).
 
-The ingest and platform scenarios (`tests/scenarios/ingest/s-ingest-0[1-4].spec.ts`,
+The ingest and platform scenarios (`tests/scenarios/ingest/s-ingest-0[1-5].spec.ts`,
 `tests/scenarios/platform/s-plat-01.spec.ts`; mode A, S-PLAT-01 also mode C) talk to the
 upload route byte by byte: S-INGEST-01 (key created, working, expired, revoked; one 401 body for
 every reason; `POST /api/v1/logs` → 404 is S-COMPAT-01's), S-INGEST-02 (first upload: ssh/https normalised into
 one repository, branch, user, contexts, re-uploads without duplicates; the session list only shows
-sessions that have a `claude` log), S-INGEST-03 (structural 400s, malformed NDJSON as a `failed`
+sessions that have a `claude` log; an append and a re-upload write only the changed blocks), S-INGEST-03 (structural 400s, malformed NDJSON as a `failed`
 queue row, NUL, the four gzip shapes, 413 for oversize and gzip bombs under `LOGS_MAX_BODY_MB=2`),
 S-INGEST-04 (6000-line Cyrillic/emoji transcript in three v2 chunks: retry, out of order, every
 parameter refusal, a foreign uploadId, byte-exact assembly, last writer wins, the Logs tab),
+S-INGEST-05 (own stand with a 256 MB heap and a 3 s lease: a 300 MB transcript through ingest, every
+background job and the reads, its peak memory against the 50 MB one; a server killed during an
+ingest; a line taken after `LOGS_MAX_LINE_MB` was raised; the move of old bodies to blocks across a
+kill),
 S-PLAT-01 (`/health`, `/health/version`, the strict CSP / `X-Frame-Options` / `nosniff` on API,
 SPA, `/static` and `/assets` responses, error bodies without stacks or paths, no CORS).
 

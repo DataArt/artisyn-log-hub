@@ -7,6 +7,7 @@
  * gzip with or without `Content-Encoding`, chunks) and read the stored result through the `db`
  * fixture, whose search_path is the stand schema.
  */
+import { randomUUID } from 'crypto';
 import { gzipSync } from 'zlib';
 import type { APIRequestContext, APIResponse } from '@playwright/test';
 import type { Pool } from 'pg';
@@ -38,6 +39,30 @@ export function postLogs(
     },
     data: body,
   });
+}
+
+/**
+ * Uploads a body that is larger than one request may be, in slices of `sliceBytes` (`uploadId`,
+ * `chunkIndex`, `totalChunks`). Throws when a slice is not accepted.
+ */
+export async function postLogsInSlices(
+  api: APIRequestContext,
+  key: string,
+  params: LogParams,
+  body: Buffer,
+  sliceBytes: number,
+): Promise<void> {
+  const totalChunks = Math.ceil(body.length / sliceBytes);
+  const uploadId = randomUUID();
+  for (let i = 0; i < totalChunks; i += 1) {
+    const res = await postLogs(
+      api,
+      key,
+      { ...params, uploadId, chunkIndex: i, totalChunks, ...(i === 0 ? { totalSize: body.length } : {}) },
+      body.subarray(i * sliceBytes, (i + 1) * sliceBytes),
+    );
+    if (res.status() !== 201) throw new Error(`slice ${i} of ${totalChunks}: ${res.status()} ${await res.text()}`);
+  }
 }
 
 export interface AppendUpload {
@@ -173,6 +198,32 @@ export async function processedSizes(db: Pool, sessionId: string): Promise<numbe
     [sessionId],
   );
   return rows.map((r) => Number(r.size_bytes));
+}
+
+/** One block of a stored body. `version` changes when its row is written. */
+export interface StoredBlock {
+  lines: number;
+  checksum: string;
+  version: string;
+}
+
+/**
+ * The blocks of a stored log, once all of them are compressed: the compression writes the rows too,
+ * so only then a changed `version` tells that an upload wrote the block.
+ */
+export async function settledBlocks(db: Pool, sessionId: string, logType: string): Promise<StoredBlock[]> {
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    const { rows } = await db.query<StoredBlock & { ready: boolean }>(
+      `SELECT b.line_count AS lines, b.checksum, b.xmin::text AS version, b.gz IS NOT NULL AS ready
+         FROM log_blocks b JOIN logs l ON l.id = b.log_id JOIN sessions s ON s.id = l.session_id
+        WHERE s.session_id = $1 AND l.log_type = $2 ORDER BY b.block_no`,
+      [sessionId, logType],
+    );
+    if (rows.every((r) => r.ready)) return rows.map(({ lines, checksum, version }) => ({ lines, checksum, version }));
+    if (Date.now() > deadline) throw new Error(`blocks of ${logType} ${sessionId} are not compressed after 60 s`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
 }
 
 /**

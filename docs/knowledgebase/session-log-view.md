@@ -5,7 +5,7 @@ description: "Session log view (Logs tab): the /logs payload contract (agent- pr
 tags:
   - client
   - logs
-generated: { by: "claude-code", at: "2026-12-23T20:01:56Z" }
+generated: { by: "claude-code", at: "2026-12-24T08:35:00Z" }
 ---
 
 # Session Log View
@@ -206,8 +206,22 @@ Client side of the parts API (DD-13, DD-30..DD-33), in `client/src/viewer/pages/
   parts into the legacy `SessionLogsData` (artisyn lines, then claude lines; `subagents` = loaded
   parts only), so views written against `/logs` keep their props. `subagentLogsMap` holds the
   loaded bodies; `agentParentMap`, `subagentMeta` and `knownAgentIds` cover every manifest part.
+- **Loading in blocks** — a part with two or more `blocks` loads through `?block=<n>`
+  (`session-parts/load-session-log-part.ts`), a root part three blocks at a time, a sub-agent part
+  one by one; any other part loads whole. The `ETag` of each block must equal the `rev` in the
+  manifest. When it does not, or the block answers 404, the manifest is read again and only the
+  blocks with a new `rev` load, so a log is always one version. A new version of a loaded log also
+  takes its unchanged blocks from the cached one: a live session refetches just its last block.
+  `session-parts/log-load-store.ts` keeps the blocks of unfinished loads (a retry continues from
+  them), the progress, and the lines shown so far, which grow only when the loaded part has
+  doubled, so all parses together cost about two full ones.
+- **Partial log** — `logsData` (`logsQuery.data`) stays undefined until the root logs are complete.
+  The first blocks are `partialLogs` in `SessionPartsContext`; only `SessionLogView` may use them.
+  It shows `LogLoadBar` ("Loading the log: 212 of 350 MB", "Block 53 of 88") above the prompts.
+  When a block fails, the bar turns red, says that the log is not complete and offers Retry;
+  `AllSessionPartsGate` shows the error with the same button. A log of one block shows no bar.
 - **`session-parts/SessionPartsContext.tsx`** — `{requestAgent, requestAll, loaded, total,
-  allLoaded}`, built in `RepositoryView` and provided by `SessionDetailPane` around the tab
+  allLoaded, error, retry, logLoad, partialLogs}`, built in `RepositoryView` and provided by `SessionDetailPane` around the tab
   content; read with `useSessionParts()`. Outside a provider every request resolves at once and
   `allLoaded` is true.
 - **`session-parts/AllSessionPartsGate.tsx`** — views that aggregate across the whole agent tree
@@ -234,7 +248,7 @@ Client side of the parts API (DD-13, DD-30..DD-33), in `client/src/viewer/pages/
   `subagentStats` and price an agent whose part is not loaded from its stats entry (its `model`
   and the helper); a loaded agent is still priced from its transcript.
 - **Export** — `session-export-runner.ts` loads the manifest and every part with the same
-  fetchers and assembles them; it no longer calls `/logs`.
+  fetchers (large parts block by block) and assembles them; it no longer calls `/logs`.
 
 ### Sub-agent meta labels (description / phase)
 
@@ -311,7 +325,9 @@ from `/logs` are described in "The `/logs` payload contract" above.
 - Assigns 1-based global index to **all** `type=user` events (including non-qualifying ones).
 - Identifies *qualifying* user events: `type=user`, `isSidechain` absent or `false`, `isMeta` absent or `false`,
   `toolUseResult.agentId` absent, `message.content` has at least one `type=text` block.
-- Builds `PromptTurn[]` for each qualifying event.
+- Builds `PromptTurn[]` for each qualifying event. Everything inside this loop reads `turnEvents`, the
+  lines of that prompt (`eventsOfUuids`), never all `events`: a walk over the whole log per prompt makes
+  the parse quadratic (7 s instead of 0.15 s on a 500 MB log).
 - Computes session-level `SessionSummary`.
 
 ### Token counting rules (critical — do NOT change without re-reading this)

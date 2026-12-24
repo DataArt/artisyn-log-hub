@@ -22,6 +22,8 @@
 // Steps 11 and 11b (2026-12-23-large-transcript-ingest, FR-14): a good file that this server cannot
 // process is «refused»: kept, named in the warning and the admin list, never asked for again.
 //
+// The same line taken after the limit was raised needs a restart of the server: S-INGEST-05.
+//
 // Steps 12–14 (2026-12-10-otel-loss-waf-heal, FR-10 / FR-11): zstd is accepted and advertised
 // (`X-LogHub-Accept-Encoding`); a body is staged as received and inflated by the worker, so the
 // request path answers only from the declaration (magic bytes → 400, declared size → 413) and a
@@ -46,12 +48,14 @@ import {
   ndjson,
   postLogs,
   postLogsAppend,
+  postLogsInSlices,
   processedSizes,
   queueRowCount,
   sessionRowCount,
   storedBody,
 } from '../helpers/ingest';
 import { promptSessionBodies } from '../helpers/prompt-session';
+import { skipNewUserNudge } from '../helpers/teams';
 import { waitForQueueIdle } from '../helpers/queue';
 
 const MB = 1024 * 1024;
@@ -68,6 +72,7 @@ test('@S-INGEST-03 hostile and huge bodies: empty, malformed, NUL, four gzip sha
   api,
   db,
   users,
+  page,
   stand,
 }) => {
   test.setTimeout(420_000);
@@ -445,18 +450,7 @@ test('@S-INGEST-03 hostile and huge bodies: empty, malformed, NUL, four gzip sha
 
     // One line of 17 MB, in slices under the stand's body limit.
     const long = Buffer.from(ndjson([line(0), line(1, 'x'.repeat(17 * MB))]));
-    const sliceBytes = 1.5 * MB;
-    const totalChunks = Math.ceil(long.length / sliceBytes);
-    const uploadId = randomUUID();
-    for (let i = 0; i < totalChunks; i += 1) {
-      const res = await postLogs(
-        api,
-        uploaderKey,
-        { sessionId: S, type: 'claude', uploadId, chunkIndex: i, totalChunks, ...(i === 0 ? { totalSize: long.length } : {}) },
-        long.subarray(i * sliceBytes, (i + 1) * sliceBytes),
-      );
-      expect(res.status()).toBe(201);
-    }
+    await postLogsInSlices(api, uploaderKey, { sessionId: S, type: 'claude' }, long, 1.5 * MB);
     await idle();
     expect(await failedRows()).toEqual([{ error_message: 'line 2 is 17.1 MB, over LOGS_MAX_LINE_MB=16', error_kind: 'refused', attempts: 1 }]);
     const refused = await feedback();
@@ -465,6 +459,14 @@ test('@S-INGEST-03 hostile and huge bodies: empty, malformed, NUL, four gzip sha
     ]);
     expect(refused.failedUploads).toEqual([]);
     expect(await storedBody(db, S, 'claude'), 'the stored log is untouched').toHaveLength(4);
+    // The admin reads the same reason in the queue. (The raised limit and the retry: S-INGEST-05.)
+    await skipNewUserNudge(page.context());
+    await owner.signIn(page);
+    await page.goto('/#/admin?tab=upload-queue');
+    const queueRow = page.getByRole('row').filter({ hasText: 'Transcript of 17 MB could not be processed' });
+    await expect(queueRow).toContainText('could not be processed: line 2 is 17.1 MB, over LOGS_MAX_LINE_MB=16.', { timeout: 15_000 });
+    await expect(queueRow).toContainText('The file is kept. Retry it when the cause is fixed.');
+    await expect(queueRow).not.toContainText('broken');
     expect((await owner.api.delete('/api/v1/admin/upload-queue/failed')).status()).toBe(200);
   });
 

@@ -7,7 +7,7 @@ tags:
   - auth
   - openapi
   - build
-generated: { by: "claude-code", at: "2026-12-23T20:30:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-24T02:10:00+04:00" }
 ---
 
 # Public API and Personal Access Tokens
@@ -72,6 +72,20 @@ starts with `lhp_`, malformed ones included.
   [db-tables.md](db-tables.md#personal_access_tokens-pat_usage_hourly).
 - **`GET /health/version`** has the capability `pat-1` and `pat.enabled` (up to 10 s late), which the
   hook's helper reads.
+
+## Logs in blocks
+
+A transcript can be larger than a script wants in memory, so the parts API also works block by block:
+
+- `…/logs/parts` lists `blocks: { rev, lines, bytes }[]` for each log. The field is absent while the
+  log has not moved to block storage; read the whole part then.
+- `…/logs/parts/:partSessionId/:logType?block=<n>` returns the lines of one block (0-based) with
+  `ETag: "<rev>"`. When the ETag differs from the `rev` in hand, the log has changed: read the list again.
+- Without `block` the answer is the whole log, as before.
+
+Both are optional additions, so v1 stays compatible. Contract and server side:
+[session-log-view.md](session-log-view.md); how a body is split:
+[algorithms/log-body-blocks.md](algorithms/log-body-blocks.md).
 
 ## Add a route to the public API
 

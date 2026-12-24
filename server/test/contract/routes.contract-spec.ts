@@ -15,8 +15,10 @@ import {
 } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { AppModule } from '../../src/app.module';
+import { ExtractionThread } from '../../src/logs/extraction/extraction-thread.service';
 import { PAT_READABLE_KEY } from '../../src/pat/pat-readable.decorator';
 import { createTestApp } from '../helpers/create-app.helper';
+import { SourceExtractionThread } from '../helpers/source-extraction-thread.helper';
 import { allCases, registryRoutes } from './registry';
 
 restoreEnv(envBeforeAppModule);
@@ -168,7 +170,10 @@ describe('contract registry vs the live router', () => {
   beforeAll(async () => {
     const moduleFixture = await Test.createTestingModule({
       imports: [AppModule, DiscoveryModule],
-    }).compile();
+    })
+      .overrideProvider(ExtractionThread)
+      .useClass(SourceExtractionThread)
+      .compile();
     app = await createTestApp(moduleFixture);
     fromMetadata = routesFromMetadata(app);
     fromExpress = routesFromExpress(app);
