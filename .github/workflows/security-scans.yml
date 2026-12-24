@@ -38,7 +38,7 @@ env:
 
 jobs:
   # What changed in the PR: docs_only (every path under docs/) and docker_changed
-  # (Dockerfile or docker-dev/Dockerfile). Both are `false` outside pull_request.
+  # (the root Dockerfile). Both are `false` outside pull_request.
   # On PRs it also uploads `pr-meta` ({"pr": <n>, "sha": "<head sha>"}) for security-report.yml.
   changes:
     runs-on: ubuntu-24.04
@@ -68,7 +68,7 @@ jobs:
             if [ -s "$changed" ] && ! grep -qv '^docs/' "$changed"; then
               docs_only=true
             fi
-            if grep -qxE 'Dockerfile|docker-dev/Dockerfile' "$changed"; then
+            if grep -qx 'Dockerfile' "$changed"; then
               docker_changed=true
             fi
           fi
@@ -891,8 +891,8 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-  # Container definitions (FR-8): hadolint on both Dockerfiles and `docker compose config` on the
-  # three compose files (required `${VAR:?}` variables get placeholders, so no .env is needed).
+  # Container definitions (FR-8): hadolint on the root Dockerfile and `docker compose config` on
+  # the three compose files (required `${VAR:?}` variables get placeholders, so no .env is needed).
   # Rows: hadolint/dockerfiles, compose/config.
   dockerfile-lint:
     needs: changes
@@ -901,7 +901,7 @@ jobs:
     env:
       HADOLINT_VERSION: 2.15.1
       HADOLINT_SHA256: c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507
-      DOCKERFILES: Dockerfile docker-dev/Dockerfile
+      DOCKERFILES: Dockerfile
       COMPOSE_FILES: >-
         release-template/docker-compose.yml
         tests/scenarios/docker-compose.yml
@@ -1049,9 +1049,8 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-  # Node runtime freshness (FR-35): the Node versions pinned in Dockerfile and
-  # docker-dev/Dockerfile against is-my-node-vulnerable and the newest patch of the same major.
-  # Rows: node-runtime/dockerfile, node-runtime/docker-dev.
+  # Node runtime freshness (FR-35): the Node version pinned in Dockerfile against
+  # is-my-node-vulnerable and the newest patch of the same major. Row: node-runtime/dockerfile.
   node-runtime:
     needs: changes
     runs-on: ubuntu-24.04
@@ -1075,12 +1074,10 @@ jobs:
             exit 0
           fi
           echo "run=false" >> "$GITHUB_OUTPUT"
-          for scope in dockerfile docker-dev; do
-            node scripts/ci/scan-rows.js skipped --tool node-runtime --scope "$scope" \
-              --link "$RUN_URL" --out "$RUNNER_TEMP/rows" --note "docs-only change"
-          done
+          node scripts/ci/scan-rows.js skipped --tool node-runtime --scope dockerfile \
+            --link "$RUN_URL" --out "$RUNNER_TEMP/rows" --note "docs-only change"
 
-      # A failed install leaves the module missing; node-runtime-check.js then writes `error` rows.
+      # A failed install leaves the module missing; node-runtime-check.js then writes an `error` row.
       - name: Install is-my-node-vulnerable
         if: steps.gate.outputs.run == 'true'
         continue-on-error: true
@@ -1101,7 +1098,7 @@ jobs:
         if: always()
         env:
           SUMMARY_TITLE: Node runtime
-          SUMMARY_ROWS: node-runtime-dockerfile node-runtime-docker-dev
+          SUMMARY_ROWS: node-runtime-dockerfile
         run: |
           {
             echo "### $SUMMARY_TITLE"
@@ -1118,21 +1115,12 @@ jobs:
             done
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload row (Dockerfile)
+      - name: Upload row
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scan-row-node-runtime-dockerfile
           path: ${{ runner.temp }}/rows/row-node-runtime-dockerfile.json
-          retention-days: 14
-          if-no-files-found: warn
-
-      - name: Upload row (docker-dev)
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: scan-row-node-runtime-docker-dev
-          path: ${{ runner.temp }}/rows/row-node-runtime-docker-dev.json
           retention-days: 14
           if-no-files-found: warn
 
@@ -1145,8 +1133,9 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-  # Snyk Container (FR-8) on the production image: nightly, manual runs, and PRs that change a
-  # Dockerfile. SARIF goes to code scanning (category `snyk-container`). Row: snyk-container/image.
+  # Snyk Container (FR-8) on the production image: nightly, manual runs, and PRs that change the
+  # root Dockerfile. SARIF goes to code scanning (category `snyk-container`).
+  # Row: snyk-container/image.
   container:
     needs: changes
     if: >-

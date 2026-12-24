@@ -131,7 +131,8 @@ both call it, then `purgeSessionChildData`.
 `RebuildGovernor`, first pass on start, then every `DELETED_SESSION_CLEANUP_INTERVAL_MS`, default
 60 000; `DELETED_SESSION_CLEANUP_BATCH` = 200 sessions per step) converges older data: (1) a live
 sub-agent whose parent is a tombstone is deleted the same way (`deleted_by_user_id` NULL);
-(2) a `deleted` session that still owns survivor rows (deleted before DD-28) is purged.
+(2) a `deleted` session that still owns survivor rows (deleted before DD-28) is purged; after a
+pass that finds none, step 2 pauses for an hour (`SURVIVOR_RECHECK_MS`), step 1 does not.
 `descendantSessionsCte` / `getDescendantSessionIds` walk live descendants only (`deleted =
 false`); the hard-delete paths (retention, admin repository removal) pass `includeDeleted`.
 

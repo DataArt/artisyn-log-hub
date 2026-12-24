@@ -4,13 +4,10 @@
 // Node runtime freshness check (FR-35) for the security-scans CI workflow.
 // Design Decision 20 of docs/tasks/todo/2026-10-23-ci-cd-scans/impl-plan.md.
 //
-// For each pinned Node version it writes one unified scan row:
-//   Dockerfile            every `FROM node:<ver>` line (all stages must agree)
-//                         -> <out>/row-node-runtime-dockerfile.json
-//   docker-dev/Dockerfile `ARG NODE_VERSION=<ver>`
-//                         -> <out>/row-node-runtime-docker-dev.json
+// Reads the Node version pinned in the root Dockerfile (every `FROM node:<ver>` line; all
+// stages must agree) and writes one unified scan row, <out>/row-node-runtime-dockerfile.json.
 //
-// Status per version:
+// Status:
 //   vulnerable (is-my-node-vulnerable, platform linux, EOL counts) -> findings, high = 1
 //   newer patch of the same major on nodejs.org/dist/index.json    -> warning, note `22.23.4 < 22.23.6`
 //   otherwise                                                     -> pass
@@ -26,7 +23,7 @@
 //   node scripts/ci/node-runtime-check.js --out <dir> [--link <url>] [--imnv <node_modules dir>]
 //     --imnv overrides NODE_PATH for the is-my-node-vulnerable lookup.
 //
-// Exit codes: 0 after writing both rows (report-only), 1 only on a usage error.
+// Exit codes: 0 after writing the row (report-only), 1 only on a usage error.
 
 const fs = require('fs');
 const path = require('path');
@@ -52,11 +49,6 @@ function dockerfileVersions(text) {
   let m;
   while ((m = re.exec(text)) !== null) out.push(m[1]);
   return out;
-}
-
-function dockerDevVersion(text) {
-  const m = /^\s*ARG\s+NODE_VERSION=(\d+\.\d+\.\d+)\s*$/im.exec(text);
-  return m ? m[1] : null;
 }
 
 function cmp(a, b) {
@@ -117,21 +109,13 @@ function runtimeStatus(version, vulnerable, latest) {
   return { status: 'pass', counts: {}, note: `${version} is the latest patch` };
 }
 
-function readRepoFile(rel) {
-  return fs.readFileSync(path.join(ROOT, ...rel.split('/')), 'utf8');
-}
-
-/** Resolves the version of one target; returns { version } or { error }. */
-function targetVersion(scope) {
-  if (scope === 'dockerfile') {
-    const versions = dockerfileVersions(readRepoFile('Dockerfile'));
-    if (versions.length === 0) return { error: 'no FROM node:<ver> line in Dockerfile' };
-    const distinct = [...new Set(versions)];
-    if (distinct.length > 1) return { error: `Dockerfile stages disagree: ${distinct.join(', ')}` };
-    return { version: distinct[0] };
-  }
-  const v = dockerDevVersion(readRepoFile('docker-dev/Dockerfile'));
-  return v ? { version: v } : { error: 'no ARG NODE_VERSION=<ver> in docker-dev/Dockerfile' };
+/** Resolves the Node version of the root Dockerfile; returns { version } or { error }. */
+function targetVersion() {
+  const versions = dockerfileVersions(fs.readFileSync(path.join(ROOT, 'Dockerfile'), 'utf8'));
+  if (versions.length === 0) return { error: 'no FROM node:<ver> line in Dockerfile' };
+  const distinct = [...new Set(versions)];
+  if (distinct.length > 1) return { error: `Dockerfile stages disagree: ${distinct.join(', ')}` };
+  return { version: distinct[0] };
 }
 
 function parseArgs(argv) {
@@ -168,31 +152,30 @@ function main() {
     indexError = `release index: ${err.message}`;
   }
 
-  for (const scope of ['dockerfile', 'docker-dev']) {
-    const base = { tool: 'node-runtime', scope, link: args.link };
-    let row;
-    try {
-      const target = targetVersion(scope);
-      if (target.error) {
-        row = makeRow({ ...base, status: 'error', note: target.error });
-      } else if (indexError) {
-        row = makeRow({ ...base, version: target.version, status: 'error', note: indexError });
-      } else {
-        const vulnerable = isVulnerable(target.version, nodePath);
-        const major = target.version.split('.')[0];
-        const result = runtimeStatus(target.version, vulnerable, latest.get(major) || null);
-        row = makeRow({ ...base, version: target.version, ...result });
-      }
-    } catch (err) {
-      row = makeRow({ ...base, status: 'error', note: err.message });
+  const scope = 'dockerfile';
+  const base = { tool: 'node-runtime', scope, link: args.link };
+  let row;
+  try {
+    const target = targetVersion();
+    if (target.error) {
+      row = makeRow({ ...base, status: 'error', note: target.error });
+    } else if (indexError) {
+      row = makeRow({ ...base, version: target.version, status: 'error', note: indexError });
+    } else {
+      const vulnerable = isVulnerable(target.version, nodePath);
+      const major = target.version.split('.')[0];
+      const result = runtimeStatus(target.version, vulnerable, latest.get(major) || null);
+      row = makeRow({ ...base, version: target.version, ...result });
     }
-    if (row.status !== 'pass') process.stdout.write(`::warning::node-runtime/${scope}: ${row.note}\n`);
-    const file = writeRow(args.out, row);
-    process.stdout.write(`node-runtime-check: ${scope} ${row.status} (${row.note}) -> ${file}\n`);
+  } catch (err) {
+    row = makeRow({ ...base, status: 'error', note: err.message });
   }
+  if (row.status !== 'pass') process.stdout.write(`::warning::node-runtime/${scope}: ${row.note}\n`);
+  const file = writeRow(args.out, row);
+  process.stdout.write(`node-runtime-check: ${scope} ${row.status} (${row.note}) -> ${file}\n`);
   process.exit(0);
 }
 
-module.exports = { dockerfileVersions, dockerDevVersion, latestPerMajor, runtimeStatus };
+module.exports = { dockerfileVersions, latestPerMajor, runtimeStatus };
 
 if (require.main === module) main();

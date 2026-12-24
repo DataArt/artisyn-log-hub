@@ -34,8 +34,7 @@ Three layers, earliest first:
 3. **CI** — `.github/workflows/gitleaks.yml`, the only layer `--no-verify` cannot skip (see below).
 
 Both hooks are **strict**: a missing `gitleaks` binary blocks too, with install hints (Windows
-`scoop install gitleaks`, macOS `brew install gitleaks`, Linux release binary). The Claude sandbox
-image (`docker-dev/Dockerfile`, stage `fetch-gitleaks`) ships it. Findings are printed redacted.
+`scoop install gitleaks`, macOS `brew install gitleaks`, Linux release binary). Findings are printed redacted.
 `git commit/push --no-verify` skips the hook as a last resort — it also skips the migration guard.
 
 ### Custom rule — key files by name
@@ -69,8 +68,8 @@ If a real secret was committed: rotate it first — removing it from history doe
 official `gitleaks-action` needs a license key for organization repos) and scans the full history
 on push to `main` or `release` and on pull requests. The job is gated on the repository variable
 `GITLEAKS_ENABLED == 'true'` (skipped, no runner minutes, while it is unset); a manual
-"Run workflow" (`workflow_dispatch`) always runs. Keep `GITLEAKS_VERSION`/`GITLEAKS_SHA256` equal
-in the workflow and `docker-dev/Dockerfile`.
+"Run workflow" (`workflow_dispatch`) always runs. Change `GITLEAKS_VERSION` and
+`GITLEAKS_SHA256` in the workflow together.
 
 The repository is public; the setup that goes with it:
 

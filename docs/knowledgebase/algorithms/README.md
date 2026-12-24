@@ -122,7 +122,6 @@ format where the two differ).
 | [tool-usefulness-signals](tool-usefulness-signals.md) | `server/src/logs/tool-monitoring/tool-call-signals.ts` | jest |
 | [tool-output-format](tool-output-format.md) | `client/.../repository/tools/output-format.ts` | vitest |
 | [tool-wrapper-fidelity](tool-wrapper-fidelity.md) | hook `tool-wrap-shims.js`, `tool-wrap-tee.js`, `tool-wrap-powershell.js` (real shells; skipped unless `LOGHUB_FIDELITY_TEST=1`, run from `scripts/tool-wrap-check/`'s verification project) | `node --test` |
-| [sandbox-prune-classification](sandbox-prune-classification.md) | `scripts/claude-docker/prune.mjs` | `node --test` (`npm run test:scripts`) |
 | [executable-config-guard](executable-config-guard.md) | `scripts/ci/config-guard.js` | `node --test` (`npm run test:scripts`) |
 | [security-scan-summary](security-scan-summary.md) | `scripts/ci/security-summary.js` | `node --test` (`npm run test:scripts`) |
 | [release-version](release-version.md) | `scripts/ci/release-version.js` | `node --test` (`npm run test:scripts`) |

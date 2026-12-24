@@ -66,7 +66,6 @@ const LABELS = [
   ['compose/config', 'docker compose config'],
   ['snyk-container/image', 'Snyk Container'],
   ['node-runtime/dockerfile', 'Node runtime (Dockerfile)'],
-  ['node-runtime/docker-dev', 'Node runtime (docker-dev)'],
   ['virustotal/installer-tgz', 'VirusTotal — artisyn-hooks-installer.tgz'],
   ['virustotal/hooks-tgz', 'VirusTotal — hooks.tar.gz'],
 ];

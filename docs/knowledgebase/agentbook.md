@@ -8,7 +8,7 @@ tags:
   - rust
   - ssh
   - architecture
-generated: { by: "claude-code", at: "2026-11-26T19:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-24T12:00:00+04:00" }
 ---
 
 # AgentBook (local sandbox tool)
@@ -138,8 +138,17 @@ Outside the data folder:
   `agentbook-std:<v>`, `agentbook-eq:<confighash>`, `agentbook-laptop:<basehash>-<layerv>` carry
   `artisyn.agentbook=1`; compose sidecars carry no tool label and are found by the compose project
   `agentbook-<id>`.
-- Containers are always found by label; anything is removed only by exact label, name or tag
-  (deletion guards as in `docker-dev-container.md`).
+- Containers are always found by label; anything is removed only by exact label, name or tag.
+- **Deletion guards** (never weaken these):
+  - containers are removed by the id found through the laptop's labels (compose sidecars through the
+    compose project `agentbook-<id>`), the home volume by its exact name `agentbook-home-<id>`;
+  - images are removed one exact tag at a time, never by id or pattern and never forced: only
+    `agentbook-eq:`, `agentbook-laptop:` and `agentbook-std:` tags of images labelled
+    `artisyn.agentbook=1` that no laptop and no AgentBook container uses;
+  - the folders that Remove laptop and Remove folder delete are built from the id in `state.json`
+    (`laptops/<id>`, `folders/<fid>`) and must be inside the per-user data folder, never the data
+    folder itself;
+  - the shared folder and the given folders on disk are never deleted.
 - SSH is container port 22 published as `127.0.0.1:<port>:22`, port picked in 20000–29999.
 
 ## In-container contract

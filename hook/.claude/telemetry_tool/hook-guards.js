@@ -6,11 +6,10 @@
  *  - `resolveInstalledRoot(cwd)`: the one project root config is read from (FR-19). A session can
  *    `cd` into a nested or cloned repository, and that repository's own `.artisyn/config` must
  *    never decide where uploads go or where telemetry is written. Order:
- *      1. `ARTISYN_PROJECT_ROOT` when it contains `cwd` (project-root-override.js, unchanged);
- *      2. the git root of a repo-local install — the running script lives under
+ *      1. the git root of a repo-local install — the running script lives under
  *         `<root>/.artisyn/marketplace/…`;
- *      3. `CLAUDE_PROJECT_DIR` (set by Claude Code for every hook), anchored at its git root;
- *      4. the git root of `cwd` — the pre-3.5.0 rule, kept for callers outside Claude Code.
+ *      2. `CLAUDE_PROJECT_DIR` (set by Claude Code for every hook), anchored at its git root;
+ *      3. the git root of `cwd` — the pre-3.5.0 rule, kept for callers outside Claude Code.
  *  - `resolveSessionCwd(payloadCwd)` (hook 4.3.0): the session anchor — the cwd every hook entry
  *    point uses instead of the payload `cwd`. A session that `cd`s out of its launch repo (a
  *    sibling repo, a nested clone or submodule) is anchored at the launch dir; a launch dir outside
@@ -30,7 +29,6 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { getGitRoot } = require('./git-context');
-const { projectRootOverride } = require('./project-root-override');
 const { claudeConfigDir } = require('./claude-config-dir');
 const { isPathInside, isLinkedWorktreeOf } = require('./session-files');
 
@@ -38,11 +36,11 @@ const { isPathInside, isLinkedWorktreeOf } = require('./session-files');
 // Installed root (FR-19)
 // ---------------------------------------------------------------------------
 
-/** Memo of step 2, per script directory (it never changes within one process). */
+/** Memo of step 1, per script directory (it never changes within one process). */
 const scriptRootMemo = new Map();
 
 /**
- * Step 2: `<root>` when `scriptDir` is `<root>/.artisyn/marketplace/…` and `<root>` is a git
+ * Step 1: `<root>` when `scriptDir` is `<root>/.artisyn/marketplace/…` and `<root>` is a git
  * checkout (`.git` dir or worktree file present); else `null`. Requiring the `marketplace` segment
  * keeps a user-level copy (e.g. `~/.artisyn/otel/bin`) from naming a dotfiles repo at `~`.
  * @param {string} scriptDir
@@ -76,8 +74,6 @@ function scriptInstallRoot(scriptDir) {
 function resolveInstalledRoot(cwd, opts = {}) {
   const env = opts.env || process.env;
   const base = cwd || process.cwd();
-  const override = projectRootOverride(base, env);
-  if (override) return override;
   const fromScript = scriptInstallRoot(opts.scriptDir || __dirname);
   if (fromScript) return fromScript;
   const projectDir = typeof env.CLAUDE_PROJECT_DIR === 'string' ? env.CLAUDE_PROJECT_DIR.trim() : '';
@@ -156,14 +152,13 @@ function scriptBaseDir(scriptDir) {
  * A session belongs to the repo it was launched in (`CLAUDE_PROJECT_DIR`; the install root
  * `resolveInstalledRoot` evaluates against it). A payload cwd inside that repo — same checkout,
  * a strict linked worktree of it (`gitdir:` under `<root>/.git/worktrees/`), a non-git folder under
- * it, anything under an `ARTISYN_PROJECT_ROOT` override that contains the launch dir — is kept as
- * is. Any other cwd (a sibling repo, a nested clone or submodule inside the launch repo) means the
- * session moved: the cwd becomes the launch dir (`CLAUDE_PROJECT_DIR`, else the install root), so
- * git keeps running there and a worktree launch keeps its own `worktreeRoot` / branch.
+ * it — is kept as is. Any other cwd (a sibling repo, a nested clone or submodule inside the launch
+ * repo) means the session moved: the cwd becomes the launch dir (`CLAUDE_PROJECT_DIR`, else the
+ * install root), so git keeps running there and a worktree launch keeps its own `worktreeRoot` / branch.
  *
  *  - `noLaunchRepo`: the launch dir (`CLAUDE_PROJECT_DIR`, else the payload cwd, else the process
- *    cwd) has no `.git` at or above it and no override contains it — the hook was installed
- *    bypassing the installer; the entry point exits 0 and does nothing at all (FR-6). Fs-only.
+ *    cwd) has no `.git` at or above it — the hook was installed bypassing the
+ *    installer; the entry point exits 0 and does nothing at all (FR-6). Fs-only.
  *  - Fast path (no git spawn): the launch dir sits in the install repo as the fs shows it (its
  *    nearest `.git` folder is the repo-local script's base folder, or — non-repo-local install —
  *    it is in any checkout) and the payload cwd is the launch dir or under it with no `.git` in
@@ -195,22 +190,8 @@ function resolveSessionCwd(payloadCwd, opts = {}) {
 
     const payloadCanon = canonicalPath(resolvedPayload);
     const launchCanon = canonicalPath(launchBase);
-    const override = projectRootOverride(launchBase, env);
     const launchGitDir = nearestGitDir(launchCanon);
-    if (!override && !launchGitDir) return result({ noLaunchRepo: true });
-
-    if (override) {
-      // The override is the anchor: anything under it is inside (nested repos included).
-      if (isPathInside(payloadCanon, canonicalPath(override))) return result({});
-      const installRoot = resolveInstalledRoot(launchBase, { env, scriptDir });
-      return result({
-        cwd: projectDir ? launchBase : installRoot,
-        launchDir: projectDir ? launchBase : installRoot,
-        installRoot,
-        cwdRoot: nearestGitDir(payloadCanon),
-        moved: true,
-      });
-    }
+    if (!launchGitDir) return result({ noLaunchRepo: true });
 
     const base = scriptBaseDir(scriptDir);
     const launchInInstallRepo = base ? samePath(launchGitDir, canonicalPath(base)) : true;
@@ -291,7 +272,7 @@ function repoIdentity(git, cwd) {
  *
  * Carries the payload cwd, the anchor verdict (`moved`, launch dir, install root, the cwd's own
  * checkout), the git context that is about to be sent (`repo`, `root`, `worktreeRoot`, `branch`),
- * `CLAUDE_PROJECT_DIR`, `ARTISYN_PROJECT_ROOT`, the process cwd, the script dir and the log dir.
+ * `CLAUDE_PROJECT_DIR`, the process cwd, the script dir and the log dir.
  * Local file only; the remote URL is already stripped of credentials (`stripRemoteUserinfo`).
  * Never throws.
  * @param {ReturnType<typeof resolveSessionCwd>} anchor
@@ -333,7 +314,7 @@ function logSessionContext(anchor, git, hookFile, sessionId, opts) {
       ` | payloadCwd=${show(anchor.payloadCwd)} anchorCwd=${show(cwd)} moved=${!!anchor.moved}` +
       ` cwdGitRoot=${show(anchor.cwdRoot)} launchDir=${show(anchor.launchDir)}` +
       ` installRoot=${anchor.installRoot ? anchor.installRoot : '(fast path: launch repo)'}` +
-      ` CLAUDE_PROJECT_DIR=${envVal('CLAUDE_PROJECT_DIR')} ARTISYN_PROJECT_ROOT=${envVal('ARTISYN_PROJECT_ROOT')}` +
+      ` CLAUDE_PROJECT_DIR=${envVal('CLAUDE_PROJECT_DIR')}` +
       ` processCwd=${processCwd} scriptDir=${o.scriptDir || __dirname} logDir=${getWorkDirPath(cwd)}`,
       cwd);
   } catch {

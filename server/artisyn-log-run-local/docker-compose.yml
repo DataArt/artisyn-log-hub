@@ -2,11 +2,11 @@ services:
   db:
     # Pinned major and libc (Debian, not -alpine): an existing cluster cannot change either.
     image: postgres:18.7
-    # Fixed name + hostname on the named network below, so Claude dev-container sandboxes
-    # (docker-dev/) can reach this same Postgres as log-hub-postgres:5432.
+    # Fixed name + hostname on the named network below: another container on that network reaches
+    # this Postgres as log-hub-postgres:5432. Renaming them makes every developer recreate it.
     container_name: log-hub-postgres
     hostname: log-hub-postgres
-    # Sized for the host dev server plus up to ~4 sandboxes (50 connections each).
+    # Sized for the dev server plus several test stands at the same time.
     command: ["postgres", "-c", "max_connections=300"]
     environment:
       POSTGRES_DB: a-log

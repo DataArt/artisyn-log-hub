@@ -1,5 +1,5 @@
 # Build tools are pinned to the versions the repo itself builds with: bun = BUN_VERSION of the CI
-# workflows and docker-dev, typescript and @vercel/ncc = the root package-lock.json.
+# workflows, typescript and @vercel/ncc = the root package-lock.json.
 
 # Stage 0 — server-deps: the server's sources with their dependencies, for client-build and server-build
 FROM --platform=$BUILDPLATFORM node:26.15.1-slim AS server-deps

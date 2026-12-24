@@ -130,7 +130,7 @@ A mode A pass (and an `--only corpus` pass) and a mode C pass:
   their own report folder under `tmp/scenarios/report/`, and the step fails if either fails.
   Coverage is reported once per stand.
 - **Worker count:** `SCENARIOS_WORKERS` (a positive integer; anything else is a usage error, exit
-  2) if set, else 2 when `LOG_HUB_TEST_TIMEOUT_SCALE` is greater than 1 (a sandbox), else 6. The
+  2) if set, else 2 when `LOG_HUB_TEST_TIMEOUT_SCALE` is greater than 1 (a slow machine), else 6. The
   runner prints the count in its log. Modes B, D and E keep one worker and one invocation.
 - **`--grep`** is passed unchanged to the parallel invocation (its projects already leave
   `@serial` out); the serial invocation gets `(?=.*@serial\b)(?=.*(?:<grep>))`. A half that matches

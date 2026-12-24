@@ -1408,6 +1408,37 @@ test('@S-OTEL-01 live session tab: realtime batches, highlight, delta polls, pau
     expect(Number(snap.kpis!.totalCostUsdMicros)).toBe(await telemetryCost(db, gapSid));
   });
 
+  await test.step('DD-5 (idle root). OTEL data that came after the last transcript is finalised once the session has been quiet for 10 minutes; a session whose transcript has no request ids stays provisional', async () => {
+    const send = async (name: string, withRequestIds: boolean): Promise<string> => {
+      const sid = `otel01-${run}-${name}`;
+      const t = otelTurn(`${name}${run}`, base);
+      await uploadTranscript(
+        api,
+        key.key,
+        { sessionId: sid, prompt: `${name} session ${run}`, repoUrls: [repoUrl], branch: 'main', at: base, requestIds: withRequestIds ? t.transcriptRequestIds : [] },
+        queue,
+      );
+      await sendRealtime(api, key.key, { sessionId: sid, receiverId: `rcv-${name}-${run}`, batchSeq: 1, lines: [apiRequestLine(sid, t.calls.main1)] });
+      await waitForOtelProjected(db, sid);
+      expect((await sessionOtel(owner, repoId, sid)).calls.map((c) => c.provisional), `${name}: provisional before the quiet time`).toEqual([true]);
+      return sid;
+    };
+    const noIds = await send('idlenoids', false);
+    const withIds = await send('idleids', true);
+    await db.query(
+      `UPDATE otel_session_state SET rt_last_at = now() - interval '11 minutes'
+        WHERE session_id IN (SELECT id FROM sessions WHERE session_id = ANY($1::text[]))`,
+      [[noIds, withIds]],
+    );
+    await expect
+      .poll(async () => (await sessionOtel(owner, repoId, withIds)).calls.map((c) => c.provisional), {
+        message: 'the projection tick finalises the idle root',
+        timeout: 20_000,
+      })
+      .toEqual([false]);
+    expect((await sessionOtel(owner, repoId, noIds)).calls.map((c) => c.provisional)).toEqual([true]);
+  });
+
   await test.step('FR-10b. with a mocked clock, OTEL_IDLE_STOP_MS (10 min) without input pauses the indicator («idle»)', async () => {
     const fresh = await page.context().newPage();
     await fresh.clock.install();

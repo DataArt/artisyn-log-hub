@@ -103,8 +103,8 @@ async function settleStartupDrains(
 
 export default async function globalSetup(): Promise<void> {
   // A database URL handed in by the caller wins over whatever server/.env(.local) loaded during
-  // the AppModule import. TEST_DATABASE_URL comes first (a dev container points tests at its test
-  // DB with it while DATABASE_URL stays the live dev DB), then DATABASE_URL
+  // the AppModule import. TEST_DATABASE_URL comes first (it points tests at a separate test
+  // database while DATABASE_URL stays the live dev DB), then DATABASE_URL
   // (scripts/scenarios/run.mjs passes the one its preflight checked).
   const callerDatabaseUrl =
     envBeforeAppModule.TEST_DATABASE_URL || envBeforeAppModule.DATABASE_URL;

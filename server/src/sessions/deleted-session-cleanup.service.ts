@@ -23,6 +23,9 @@ export const DEFAULT_DELETED_SESSION_CLEANUP_INTERVAL_MS = 60_000;
 /** Sessions handled per step per pass. */
 export const DELETED_SESSION_CLEANUP_BATCH = 200;
 
+/** Pause of step 2 after a pass that found no leftover rows. */
+export const SURVIVOR_RECHECK_MS = 60 * 60_000;
+
 /**
  * The `deleted = true` sessions that still own a row in a DD-28 survivor table (or a `logs`
  * row). `turn_end_advisor_runs` and `otel_failed_chunks` are keyed by the session id string.
@@ -55,7 +58,9 @@ const STILL_OWNS_SURVIVORS = sql`(
  *    `purgeSessionChildData`. A deeper live chain converges over the following passes;
  * 2. purges the child data of up to {@link DELETED_SESSION_CLEANUP_BATCH} `deleted` sessions
  *    that still own survivor rows — sessions deleted before the survivor tables were purged at
- *    delete time.
+ *    delete time. The check probes every deleted session in 13 tables, so once it finds nothing
+ *    it runs again only after {@link SURVIVOR_RECHECK_MS} (an older server build running next to
+ *    this one can still leave such rows).
  *
  * Every unit of work waits on `RebuildGovernor.admit()`. Safe across a cluster: step 1 rechecks
  * the row under the tree lock, and step 2 is idempotent.
@@ -67,6 +72,8 @@ export class DeletedSessionCleanupService
   private readonly logger = new Logger(DeletedSessionCleanupService.name);
   private inFlight: Promise<void> | null = null;
   private stopped = false;
+  /** `Date.now()` before which step 2 is skipped; 0 = run it on the next pass. */
+  private nextSurvivorCheckAt = 0;
 
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDb,
@@ -179,7 +186,7 @@ export class DeletedSessionCleanupService
 
   /** Step 2. Returns the number of deleted sessions purged. */
   private async purgeSurvivors(): Promise<number> {
-    if (this.stopped) return 0;
+    if (this.stopped || Date.now() < this.nextSurvivorCheckAt) return 0;
     const res = await this.db.execute(sql`
       SELECT s.id
       FROM sessions s
@@ -190,7 +197,10 @@ export class DeletedSessionCleanupService
     const ids = (res.rows as unknown as { id: number | string }[]).map((r) =>
       Number(r.id),
     );
-    if (ids.length === 0) return 0;
+    if (ids.length === 0) {
+      this.nextSurvivorCheckAt = Date.now() + SURVIVOR_RECHECK_MS;
+      return 0;
+    }
     await this.governor.admit();
     await this.db.transaction(async (tx) => {
       await this.sessionsService.purgeSessionChildData(tx, ids);

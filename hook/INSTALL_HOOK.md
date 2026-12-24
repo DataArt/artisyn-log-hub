@@ -642,8 +642,7 @@ every update — this is why hook scripts resolve config/output paths from the g
 ## Configuration
 
 Config lives in two project-local JSON files under the **installed project root** (hook `3.5.0`+):
-`ARTISYN_PROJECT_ROOT` when it contains the hook's `cwd` (see below), else the git root of a repo-local install
-(the scripts under `<root>/.artisyn/marketplace/…`), else the git root of `CLAUDE_PROJECT_DIR` (set by Claude Code),
+the git root of a repo-local install (the scripts under `<root>/.artisyn/marketplace/…`), else the git root of `CLAUDE_PROJECT_DIR` (set by Claude Code),
 else the git root of the hook's `cwd`. A nested or cloned repository the session `cd`s into never supplies config.
 Older hooks read the config at the git root of the payload `cwd`. Since hook `4.3.0` the whole session — not only its
 config — stays with the repository it was launched in, and a session launched outside any git repository is not
@@ -713,19 +712,13 @@ keeping the keys already there:
 { "serverUrl": "<server-origin>", "apiKey": "<your-api-key>" }
 ```
 
-### Project root and linked worktrees (`ARTISYN_PROJECT_ROOT`)
+### Project root and linked worktrees
 
 The "git repo root" above is the **main checkout**: inside a linked git worktree the hook resolves the root from
 `git rev-parse --git-common-dir`, so a worktree session reads the main checkout's `.artisyn/config/`, writes to its
-`.artisyn/ai_work_dir/` and uploads `git.root` = the main checkout.
-
-Since hook `2.23.0`, the environment variable `ARTISYN_PROJECT_ROOT` overrides this. When it is set, non-blank, and
-the hook's `cwd` is that directory or inside it, the hook uses that directory as the project root instead — for
-config, the work dir, the OTEL receiver owner, Claude's transcript-project lookup and the uploaded `git.root`. It is
-meant for an environment that can see only one worktree (e.g. a dev sandbox container), where the main checkout
-is not available. When the `cwd` is outside the directory, or the variable is unset or blank, the variable is
-ignored and nothing changes, so a container-wide value does not affect other repos run from the same environment.
-It is read from the hook process's environment (inherited from Claude Code), not from the config files.
+`.artisyn/ai_work_dir/` and uploads `git.root` = the main checkout. The worktree's own folder and branch are uploaded
+too, as `git.worktreeRoot` and `git.branch`. Keep `serverUrl` and the API key in the main checkout's config: a
+`.artisyn/config/` inside a linked worktree is never read (hook `5.5.0`+).
 
 ### A session that moves to another repository (hook `4.3.0`+)
 
@@ -734,9 +727,8 @@ config) and then changing other repositories from that session is normal. The se
 was **launched** in — the directory Claude Code passes as `CLAUDE_PROJECT_DIR` (else the installed root), resolved to
 its project root by the rules above. Everything the session records goes there, wherever its working directory is:
 
-- A working directory inside the launch repository — any subfolder, a non-git folder under it, a linked worktree of
-  it, or anything under an `ARTISYN_PROJECT_ROOT` that contains the launch directory — is used as is. Such sessions
-  record exactly what older hooks recorded.
+- A working directory inside the launch repository — any subfolder, a non-git folder under it, or a linked worktree of
+  it — is used as is. Such sessions record exactly what older hooks recorded.
 - Any other working directory — a sibling repository, a folder outside the launch repository, and also a **nested
   clone or submodule inside it** — is replaced by the launch directory. The uploaded git context (remote, root,
   worktree root, branch), the OTEL receiver registration, the upload jobs, `hook.log` and all local state, the
@@ -750,12 +742,12 @@ its project root by the rules above. Everything the session records goes there, 
   repository the session has not reported before. The line names the event and its `source`, the repository identity
   sent to Log Hub (`repo=` — the remote, else the root), `root=`, `worktreeRoot=`, `branch=`, then the payload
   working directory, the anchored one, `moved=`, the moved-into checkout, the launch directory, the install root,
-  `CLAUDE_PROJECT_DIR`, `ARTISYN_PROJECT_ROOT`, the process working directory, the hook's script folder and the
+  `CLAUDE_PROJECT_DIR`, the process working directory, the hook's script folder and the
   `hook.log` folder. When the identity differs from one the session already reported, the line is a `warn` starting
   `session repo identity CHANGED (earlier: …)`. If the two identities resolve to two different repositories, each
   repository's `.artisyn/ai_work_dir/hook.log` holds its half — send both.
-- **A session launched outside any git repository** (no `.git` at or above the launch directory, and not under
-  `ARTISYN_PROJECT_ROOT`) is not recorded: every hook script exits at once without output, writes no `hook.log`,
+- **A session launched outside any git repository** (no `.git` at or above the launch directory) is not
+  recorded: every hook script exits at once without output, writes no `hook.log`,
   creates no `.artisyn/` folder, uploads nothing and starts no receiver. This happens only when the hook was enabled
   without the installer (which always installs into a git repository); install it into a git repository to have
   such work recorded.
