@@ -1,46 +1,14 @@
 {
   "schema": 1,
-  "commit": "377138176759172fdd0ff48ea1b3d35fc90470f7",
-  "date": "2026-12-24T10:15:42.111Z",
+  "commit": "18c7204cac9c6d1dd5253a97c5196b30ccda1d67",
+  "date": "2026-12-24T12:25:12.565Z",
   "ref": "main",
   "rows": [
     {
       "tool": "snyk-oss",
       "scope": "prod",
       "label": "Snyk Open Source (prod)",
-      "status": "pass",
-      "counts": {
-        "critical": 0,
-        "high": 0,
-        "medium": 7,
-        "low": 1
-      },
-      "fixable": 0,
-      "note": "7 medium, 1 low",
-      "version": "1.1308.3",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51563226965"
-    },
-    {
-      "tool": "snyk-oss",
-      "scope": "dev",
-      "label": "Snyk Open Source (dev)",
-      "status": "pass",
-      "counts": {
-        "critical": 0,
-        "high": 2,
-        "medium": 11,
-        "low": 1
-      },
-      "fixable": 0,
-      "note": "2 high, 11 medium, 1 low",
-      "version": "1.1308.3",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51563226965"
-    },
-    {
-      "tool": "snyk-oss",
-      "scope": "kit",
-      "label": "Snyk — installer tarballs",
-      "status": "pass",
+      "status": "error",
       "counts": {
         "critical": 0,
         "high": 0,
@@ -48,9 +16,41 @@
         "low": 0
       },
       "fixable": 0,
-      "note": "no issues",
+      "note": "no output",
       "version": "1.1308.3",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51563226965"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51584250646"
+    },
+    {
+      "tool": "snyk-oss",
+      "scope": "dev",
+      "label": "Snyk Open Source (dev)",
+      "status": "error",
+      "counts": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0
+      },
+      "fixable": 0,
+      "note": "no output",
+      "version": "1.1308.3",
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51584250646"
+    },
+    {
+      "tool": "snyk-oss",
+      "scope": "kit",
+      "label": "Snyk — installer tarballs",
+      "status": "error",
+      "counts": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0
+      },
+      "fixable": 0,
+      "note": "no output",
+      "version": "1.1308.3",
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51584250646"
     },
     {
       "tool": "config-guard",
@@ -65,7 +65,7 @@
       },
       "fixable": 0,
       "note": "",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51563226965"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51584250646"
     },
     {
       "tool": "lockfile-lint",
@@ -81,7 +81,7 @@
       "fixable": 0,
       "note": "ok",
       "version": "5.1.0",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51563226965"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51584250646"
     },
     {
       "tool": "npm-signatures",
@@ -97,7 +97,7 @@
       "fixable": 0,
       "note": "ok",
       "version": "11.21.3",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51563226965"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51584250646"
     },
     {
       "tool": "actionlint",
@@ -113,7 +113,7 @@
       "fixable": 0,
       "note": "ok",
       "version": "1.7.12",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51563226965"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51584250646"
     },
     {
       "tool": "zizmor",
@@ -129,7 +129,7 @@
       "fixable": 0,
       "note": "no issues",
       "version": "1.31.1",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51563226965"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51584250646"
     },
     {
       "tool": "hadolint",
@@ -145,7 +145,7 @@
       "fixable": 0,
       "note": "no issues",
       "version": "2.15.1",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51563226965"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51584250646"
     },
     {
       "tool": "compose",
@@ -161,7 +161,7 @@
       "fixable": 0,
       "note": "ok",
       "version": "2.38.2",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51563226965"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51584250646"
     },
     {
       "tool": "snyk-container",
@@ -175,7 +175,7 @@
         "low": 0
       },
       "fixable": 0,
-      "note": "no issues",
+      "note": "as of 2026-12-24 10:15 UTC: no issues",
       "version": "1.1308.3",
       "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51563226965"
     },
@@ -193,7 +193,7 @@
       "fixable": 0,
       "note": "26.15.1 is the latest patch",
       "version": "26.15.1",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51563226965"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51584250646"
     },
     {
       "tool": "node-runtime",
@@ -209,7 +209,7 @@
       "fixable": 0,
       "note": "26.15.1 is the latest patch",
       "version": "26.15.1",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51563226965"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/51584250646"
     },
     {
       "tool": "virustotal",
@@ -223,7 +223,7 @@
         "low": 0
       },
       "fixable": 0,
-      "note": "0/74 engines",
+      "note": "as of 2026-12-24 10:15 UTC: 0/74 engines",
       "link": "https://www.virustotal.com/gui/file/aa1893e29d47ffa41c75e46d23e3b7b5e738040897c02d7819c65153f3d25e7c"
     },
     {
@@ -238,7 +238,7 @@
         "low": 0
       },
       "fixable": 0,
-      "note": "0/74 engines",
+      "note": "as of 2026-12-24 10:15 UTC: 0/74 engines",
       "link": "https://www.virustotal.com/gui/file/2ecb83696d32d09c6404a3be3df8b69d97bfd80380b824e08e1569e9b8ac1e25"
     }
   ]
