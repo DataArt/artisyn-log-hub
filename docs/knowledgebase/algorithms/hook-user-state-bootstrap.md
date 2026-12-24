@@ -112,12 +112,13 @@ mode) the time budget runs out.
    - (c) `0 ≤ now − lastAttemptAt < 60000` → `skip-throttled` (a `lastAttemptAt` in the future
      does not throttle);
    - (d) otherwise → `replace`.
-5. **Deny rule strings** (`denyRuleStrings`, hook 4.1.0): always
-   `Read(~/.artisyn/otel/registry.json)`, then `Read(<abs>)` for the `keyPath` (the installed
-   root's `.artisyn/config/log-hub.local.json`) when it is absolute. `<abs>` is Claude Code's
+5. **Deny rule strings** (`denyRuleStrings`, hook 4.1.0; the two token rules since the `loghub-api`
+   skill): `Read(~/.artisyn/otel/registry.json)`, `Read(<abs>)` for the `keyPath` (the installed
+   root's `.artisyn/config/log-hub.local.json`), `Read(~/.artisyn/log-hub-pat.local)`, and
+   `Read(<abs>)` for `log-hub-pat.local` in the folder of `keyPath`. `<abs>` is Claude Code's
    absolute-path rule form: `\` becomes `/`, repeated `/` collapse, then `//` + the path without
    its leading `/`; a Windows drive `D:\x` becomes `//d/x` (only the drive letter lower-cased). A
-   relative or empty `keyPath` → the registry rule only.
+   relative or empty `keyPath` → the two `~/` rules only.
 6. **Deny rule merge** (`mergeDenyReadRules`): a `permissions` that is not an object, or a
    `permissions.deny` that is not an array → `changed: false` with `invalid` naming it (the caller
    warns once and does not write). Otherwise the rules not yet in `deny` are appended in order, never

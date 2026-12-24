@@ -21,7 +21,9 @@ generated: { by: "human:denistsyplakov", at: "2026-11-11T00:00:00+04:00" }
 
 ## Overview
 
-Each log session is stored as a JSONB array in `logs.body` where `log_type = 'claude'`.
+Each log session is one `logs` row with `log_type = 'claude'`; its lines are JSONB arrays of about 4 MB
+in `log_blocks`. Read them through the view `log_body_blocks`
+([db-tables.md](../db-tables.md#log_blocks-and-the-view-log_body_blocks)).
 Each array element is a log entry with a `type` field that determines its shape.
 
 ## Message Types

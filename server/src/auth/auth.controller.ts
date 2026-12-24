@@ -45,6 +45,8 @@ import { passwordRequirement } from './utils/password-policy';
 import { clientIp } from './client-ip';
 import { EmailSendRateLimitService } from './email-send-rate-limit.service';
 import { clearSessionCookies } from '../common/session-cookie';
+import { PatReadable } from '../pat/pat-readable.decorator';
+import { ME_EXAMPLE } from './auth.api-examples';
 
 @Controller('api/v1/auth')
 export class AuthController {
@@ -332,7 +334,14 @@ export class AuthController {
     });
   }
 
+  /** Returns the profile of the user the token belongs to. */
   @Get('me')
+  @PatReadable({
+    summary: 'Your user profile',
+    tag: 'Account',
+    operationId: 'getMe',
+    example: ME_EXAMPLE,
+  })
   @UseGuards(AutoIdentifyGuard, SessionAuthGuard)
   me(@Req() req: Request) {
     const user = req.user as {

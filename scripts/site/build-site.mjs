@@ -168,7 +168,10 @@ function hastText(node) {
   return Array.isArray(node.children) ? node.children.map(hastText).join('') : '';
 }
 
-/** remark plugin: page links → `<slug>.html[#anchor]`; reports links links.js cannot resolve. */
+/**
+ * remark plugin: page links → `<slug>.html[#anchor]`; a link to a page of the app (`#/route`), which
+ * the site does not have, → its plain text; reports links links.js cannot resolve.
+ */
 function remarkSiteLinks({ fromFile, nav, errors }) {
   return (tree) => {
     walk(tree, (node) => {
@@ -178,6 +181,10 @@ function remarkSiteLinks({ fromFile, nav, errors }) {
         node.url = res.path; // copied to docs/images/, next to the page
       } else if (res.kind === 'page') {
         node.url = res.anchor === null ? `${res.slug}.html` : `${res.slug}.html#${res.anchor}`;
+      } else if (res.kind === 'anchor' && res.anchor.startsWith('/') && node.type === 'link') {
+        node.type = 'appRoute';
+        delete node.url;
+        node.data = { hName: 'span' };
       } else if (res.kind === 'unresolved') {
         errors.push(`${rel(fromFile)}: ${node.url}`);
       }

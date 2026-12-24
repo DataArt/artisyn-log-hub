@@ -8,6 +8,7 @@ import {
 import { drizzle, NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from './schema/index';
+import { createAmbientDb } from './ambient-transaction';
 import { DRIZZLE, PG_POOL } from './database.constants';
 import { logSqlQuery } from '../common/sql-logger';
 import { resolveSearchPathOption } from './test-schema';
@@ -68,7 +69,8 @@ export type DrizzleDb = NodePgDatabase<typeof schema>;
     {
       provide: DRIZZLE,
       inject: [PG_POOL],
-      useFactory: (pool: Pool): DrizzleDb => drizzle(pool, { schema }),
+      useFactory: (pool: Pool): DrizzleDb =>
+        createAmbientDb(drizzle(pool, { schema })),
     },
   ],
   exports: [DRIZZLE, PG_POOL],

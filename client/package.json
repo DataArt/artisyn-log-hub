@@ -7,9 +7,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "predev": "node ../scripts/user-docs/generate-help.js",
+    "predev": "node ../scripts/user-docs/generate-help.js && node ../scripts/openapi/generate-openapi.js",
     "dev": "vite",
-    "prebuild": "node ../scripts/user-docs/generate-help.js",
+    "prebuild": "node ../scripts/user-docs/generate-help.js && node ../scripts/openapi/generate-openapi.js",
     "build": "vite build && node scripts/precompress.cjs",
     "preview": "vite preview",
     "test": "vitest run",

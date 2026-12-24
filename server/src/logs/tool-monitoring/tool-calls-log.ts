@@ -14,6 +14,7 @@
  * Pure: no DB, no Nest.
  */
 import { CAPTURE_LIMIT_BYTES } from '@loghub/tool-monitor';
+import type { LineSource } from '../body-blocks/line-source';
 import type {
   ToolCallShell,
   ToolMonitorCapture,
@@ -317,13 +318,11 @@ function toLineRecord(item: unknown): AnyRecord | null {
  * Parses the `tool-calls` log body (DD-6). `lines` are the body items: parsed objects, or raw
  * JSON text lines. Never throws.
  */
-export function parseToolCallsLog(
-  lines: readonly unknown[],
-): ParsedToolCallsLog {
+export function parseToolCallsLog(lines: LineSource): ParsedToolCallsLog {
   const calls = new Map<string, WrapperCallRecord>();
   let status: WrapperStatusLine | null = null;
 
-  for (const item of lines) {
+  for (const item of lines.only(['tool_call', 'tool_wrap_status'])) {
     const line = toLineRecord(item);
     if (line === null || isFutureSchema(line)) continue;
     if (line['type'] === 'tool_call') {

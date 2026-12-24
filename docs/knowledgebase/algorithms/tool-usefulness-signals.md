@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "Tool usefulness signals: did a tool call help the agent?"
 description: "Call counts and error rates say how often a tool is used, not whether it helped. The Tools/MCP tab marks each call with up to three heuristic signals read from what the same agent did right after it: the output was empty, the agent repeated the same call, or it opened a file the output pointed to."
 tags: [algorithm]
-generated: { by: "human:denistsyplakov", at: "2026-11-03T17:31:26+04:00" }
+generated: { by: "claude-code", at: "2026-12-23T23:30:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -21,7 +21,7 @@ which tools agents keep retrying or abandoning. The UI labels them as heuristics
 ## Code
 
 - Implementation: `server/src/logs/tool-monitoring/tool-call-signals.ts` (`computeSignals`,
-  `isEmptyOutput`); constant `SIGNAL_LOOKAHEAD` = 3 in `tool-usage.constants.ts`.
+  `outputFacts`, `isEmptyOutput`); constant `SIGNAL_LOOKAHEAD` = 3 in `tool-usage.constants.ts`.
 - Caller: `server/src/logs/tool-monitoring/tool-usage-builder.ts` (`buildTreeToolUsage`), which
   builds one ordered `tool_use` list **per tree node** — the root session or one sub-agent, i.e.
   per agent — and passes only that agent's list.
@@ -34,8 +34,10 @@ which tools agents keep retrying or abandoning. The UI labels them as heuristics
 transcript order — each with its transcript tool `name`, the monitored `calls` it carries
 (`{tool, operation}`: one for MCP, the recognised ones for Bash / PowerShell, none otherwise),
 its `filePath` (Read / Edit) and the `output` the agent saw (`null` without a result) — and the index of the call's `tool_use`. `subject` picks the call
-when the `tool_use` carries several (default: its first call and its output). Returns the
-subset of `['empty', 'retried', 'opened_file']`, in that order.
+when the `tool_use` carries several (default: its first call and its output). The `output` of a
+`subject` can also be the result of `outputFacts(uses, index, output)`: what rules 3 and 5 read of
+the text, so that the builder does not keep whole outputs. Returns the subset of
+`['empty', 'retried', 'opened_file']`, in that order.
 
 A fourth signal, `fell_back` (a `Grep` / `Glob` / `grep` / `rg` / `findstr` / `Select-String` in
 the window), was removed: any later search, related or not, fired it, so it said little. Its rows

@@ -10,6 +10,8 @@ import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
 import { normalizeTiers } from '../model-pricing/model-pricing-rates';
 import type { PricingTier } from '../model-pricing/model-pricing.types';
+import { PatReadable } from '../pat/pat-readable.decorator';
+import { MODEL_PRICING_EXAMPLE } from './model-pricing.api-examples';
 
 /** `asOf` query format: a calendar date, `YYYY-MM-DD`. */
 const AS_OF_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -42,16 +44,32 @@ interface PricingRow {
   tiers: PricingTier[] | null;
 }
 
-/** One entry of `GET /api/v1/model-pricing`. `tiers` is present only when the model has tiers. */
+// One entry of `GET /api/v1/model-pricing`. `tiers` is present only when the model has tiers.
+/** Prices of one model. */
 export interface PublicModelPricingEntry {
+  /** Price of 1 million input tokens in US dollars. */
   priceIn: number;
+  /** Price of 1 million output tokens in US dollars. */
   priceOut: number;
+  /** Price of 1 million tokens read from the prompt cache in US dollars. */
   priceCacheR: number;
+  /** Price of 1 million tokens written to the prompt cache for 5 minutes in US dollars. */
   priceCacheW5m: number;
+  /** Price of 1 million tokens written to the prompt cache for 1 hour in US dollars. */
   priceCacheW1h: number;
+  /** Price of one web search in US dollars. */
   priceWebSearch: number;
+  /**
+   * Average number of characters in a token, for rough estimates from the length of a text. Null
+   * when unknown.
+   */
   charsPerToken: number | null;
+  /** Size of the context window in tokens. Null when unknown. */
   contextLength: number | null;
+  /**
+   * Other prices for calls with a long prompt, ordered by `aboveTokens`. Absent when the model has
+   * none.
+   */
   tiers?: PricingTier[];
 }
 
@@ -71,7 +89,17 @@ export interface PublicModelPricingEntry {
 export class ModelPricingController {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDb) {}
 
+  /**
+   * Returns the prices with which Log Hub computes costs, as an object keyed by model id. The
+   * prices are those of this server, which an administrator can change. A model that is not here
+   * has no price, and the cost of sessions that used it is unknown. Needs no sign-in and no token.
+   */
   @Get()
+  @PatReadable({
+    summary: 'Model prices',
+    tag: 'Reference data',
+    example: MODEL_PRICING_EXAMPLE,
+  })
   async getModelPricing(
     @Query('asOf') asOf?: string,
   ): Promise<Record<string, PublicModelPricingEntry>> {

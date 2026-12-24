@@ -13,10 +13,17 @@ import {
   WORLD_V1_S03_SUBAGENT_BODY,
   WORLD_V1_S03_SUBAGENT_LINE_JSONB_TEXT,
 } from '../fixtures/world-v1.sql';
-import type { ContractCase, ContractFamily, ReadSpec } from '../types';
+import type {
+  CallCase,
+  ContractCase,
+  ContractFamily,
+  ReadSpec,
+} from '../types';
 import {
   isoSql,
   listedRootsSql,
+  logBodySql,
+  moveBodiesSql,
   ownCostSql,
   subagentOtelUsdSql,
   treeCostSql,
@@ -439,9 +446,9 @@ const SUBAGENT_STATS_ROUTES = [
  * The parts manifest of root `$1` (a `sessions.id`; 2026-11-23 session-logs-streaming DD-5,
  * DD-11), written apart from the service's metadata query: the root's own `claude` then
  * `artisyn` row, then the `claude-subagent` row of every live descendant, by session id. A
- * descendant's own `claude` row (s03 has one) is not a part. `logs.body` is NOT NULL, so no row
- * is left out for a missing body. `rev` is `body_rev`, or `u` + `updated_at` in microseconds
- * while the row has none (DD-8).
+ * descendant's own `claude` row (s03 has one) is not a part. Every world log has a body, so no row
+ * is left out for a missing one. `rev` is `body_rev`, or `u` + `updated_at` in microseconds
+ * while the row has none (DD-8). `blocks` is NULL while the body is still in `logs.body`.
  */
 const PARTS_MANIFEST_SQL = `
   WITH RECURSIVE tree AS (
@@ -454,7 +461,10 @@ const PARTS_MANIFEST_SQL = `
   SELECT s.session_id, l.log_type,
          coalesce(l.body_rev::text,
                   'u' || (extract(epoch FROM l.updated_at) * 1000000)::bigint::text) AS rev,
-         s.parent_session_id, s.agent_description, s.workflow_phase, s.workflow_run_id
+         s.parent_session_id, s.agent_description, s.workflow_phase, s.workflow_run_id,
+         (SELECT jsonb_agg(jsonb_build_object('rev', b.checksum, 'lines', b.line_count,
+                                              'bytes', b.bytes) ORDER BY b.block_no)
+            FROM log_blocks b WHERE b.log_id = l.id) AS blocks
     FROM tree t
     JOIN sessions s ON s.id = t.id
     JOIN logs l ON l.session_id = s.id
@@ -476,6 +486,7 @@ const PARTS_MANIFEST_READ: ReadSpec = {
     agentDescription: 'agent_description',
     workflowPhase: 'workflow_phase',
     workflowRunId: 'workflow_run_id',
+    blocks: { col: 'blocks', as: 'json', undefinedIsNull: true },
   },
   strict: true,
 };
@@ -770,7 +781,7 @@ const TAG_ROWS: ContractCase[] = [
   },
 ];
 
-export const f17Sessions: ContractFamily = {
+const STORED_AS_BEFORE: ContractFamily = {
   id: 'F17',
   name: 'sessions',
   cases: [
@@ -1136,7 +1147,7 @@ export const f17Sessions: ContractFamily = {
       read: {
         sql: `SELECT kv.key,
                      jsonb_agg(jsonb_build_object('value', kv.value, 'sessionCount', kv.n)
-                               ORDER BY kv.value) AS entries
+                               ORDER BY kv.n DESC, kv.value COLLATE "C") AS entries
                 FROM (SELECT e.key, e.value #>> '{}' AS value, count(*) AS n
                         FROM ${listedRootsSql('$1')} r
                         JOIN session_attribution sa ON sa.session_id = r.id
@@ -1184,7 +1195,7 @@ export const f17Sessions: ContractFamily = {
       expect: { status: 200 },
       read: {
         sql: `SELECT jsonb_agg(e.line ORDER BY l.id, e.n) AS main
-                FROM logs l CROSS JOIN jsonb_array_elements(l.body) WITH ORDINALITY AS e(line, n)
+                FROM logs l CROSS JOIN jsonb_array_elements(${logBodySql('l')}) WITH ORDINALITY AS e(line, n)
                WHERE l.session_id = $1`,
         args: ['@s04.id'],
         shape: 'object',
@@ -1249,7 +1260,7 @@ export const f17Sessions: ContractFamily = {
       expect: { status: 200 },
       read: {
         sql: `SELECT jsonb_agg(e.line ORDER BY l.id, e.n) AS main
-                FROM logs l CROSS JOIN jsonb_array_elements(l.body) WITH ORDINALITY AS e(line, n)
+                FROM logs l CROSS JOIN jsonb_array_elements(${logBodySql('l')}) WITH ORDINALITY AS e(line, n)
                WHERE l.session_id = $1`,
         args: ['@s04.id'],
         shape: 'object',
@@ -1266,7 +1277,7 @@ export const f17Sessions: ContractFamily = {
       expect: { status: 200 },
       read: {
         sql: `SELECT jsonb_agg(e.line ORDER BY l.id, e.n) AS main
-                FROM logs l CROSS JOIN jsonb_array_elements(l.body) WITH ORDINALITY AS e(line, n)
+                FROM logs l CROSS JOIN jsonb_array_elements(${logBodySql('l')}) WITH ORDINALITY AS e(line, n)
                WHERE l.session_id = $1`,
         args: ['@s04.id'],
         shape: 'object',
@@ -1318,9 +1329,9 @@ export const f17Sessions: ContractFamily = {
         bodyMatches: { reload: false, subagentAppends: [], newSubagents: [] },
       },
       read: {
-        sql: `SELECT coalesce((SELECT body FROM logs WHERE session_id = $1 AND log_type = 'artisyn'),
+        sql: `SELECT coalesce((SELECT ${logBodySql('l')} FROM logs l WHERE l.session_id = $1 AND l.log_type = 'artisyn'),
                               '[]'::jsonb) AS artisyn,
-                     (SELECT body FROM logs WHERE session_id = $1 AND log_type = 'claude') AS claude`,
+                     (SELECT ${logBodySql('l')} FROM logs l WHERE l.session_id = $1 AND l.log_type = 'claude') AS claude`,
         args: ['@s04.id'],
         shape: 'object',
         fields: {
@@ -1347,7 +1358,7 @@ export const f17Sessions: ContractFamily = {
                 SELECT c.id, c.session_id FROM sessions c JOIN tree t ON c.parent_session_id = t.session_id
               )
               SELECT s.session_id, s.parent_session_id, s.workflow_run_id,
-                     s.agent_description, s.workflow_phase, l.body AS logs
+                     s.agent_description, s.workflow_phase, ${logBodySql('l')} AS logs
                 FROM tree t
                 JOIN sessions s ON s.id = t.id
                 JOIN logs l ON l.session_id = s.id AND l.log_type = 'claude-subagent'
@@ -1416,7 +1427,7 @@ export const f17Sessions: ContractFamily = {
       query: { cursor: 'not-a-cursor!!' },
       expect: { status: 200, bodyMatches: { reload: false } },
       read: {
-        sql: `SELECT body AS claude FROM logs WHERE session_id = $1 AND log_type = 'claude'`,
+        sql: `SELECT ${logBodySql('l')} AS claude FROM logs l WHERE l.session_id = $1 AND l.log_type = 'claude'`,
         args: ['@s04.id'],
         shape: 'object',
         fields: { rootClaudeLines: { col: 'claude', as: 'json' } },
@@ -1503,13 +1514,16 @@ export const f17Sessions: ContractFamily = {
       expect: { status: 404 },
     },
     {
-      // The manifest shares `/logs`' 422 for a root claude log whose body is NULL — a branch no
-      // fixture can reach: `logs.body` is `jsonb NOT NULL`, and `/logs` has no 422 row either.
+      // The manifest shares `/logs`' 422 for a root claude log that has no body anywhere: neither
+      // in `logs.body` nor in blocks. No writer leaves such a row behind.
       id: 'F17-session-log-parts-null-body',
       route: 'GET /api/v1/repositories/:repoId/sessions/:sessionId/logs/parts',
-      kind: 'excluded',
-      reason:
-        'logs.body is NOT NULL: a root claude log with a NULL body cannot exist, so the 422 branch is unreachable',
+      actor: 'owner',
+      params: { repoId: '@R1.id', sessionId: '@s04.sessionId' },
+      arrange: {
+        sql: `UPDATE logs SET body = NULL WHERE id = ${WORLD_V1_LOG_IDS.s04.claude}`,
+      },
+      expect: { status: 422 },
     },
     {
       // A part's body is the stored log, element for element (served from the gzip copy or
@@ -1526,7 +1540,7 @@ export const f17Sessions: ContractFamily = {
       expect: { status: 200, minRows: 1 },
       read: {
         sql: `SELECT e.line
-                FROM logs l CROSS JOIN jsonb_array_elements(l.body) WITH ORDINALITY AS e(line, n)
+                FROM logs l CROSS JOIN jsonb_array_elements(${logBodySql('l')}) WITH ORDINALITY AS e(line, n)
                WHERE l.session_id = $1 AND l.log_type = 'claude'
                ORDER BY e.n`,
         args: ['@s04.id'],
@@ -1547,7 +1561,7 @@ export const f17Sessions: ContractFamily = {
       expect: { status: 200, minRows: 1 },
       read: {
         sql: `SELECT e.line
-                FROM logs l CROSS JOIN jsonb_array_elements(l.body) WITH ORDINALITY AS e(line, n)
+                FROM logs l CROSS JOIN jsonb_array_elements(${logBodySql('l')}) WITH ORDINALITY AS e(line, n)
                WHERE l.session_id = $1 AND l.log_type = 'artisyn'
                ORDER BY e.n`,
         args: ['@s04.id'],
@@ -1569,7 +1583,7 @@ export const f17Sessions: ContractFamily = {
       expect: { status: 200, minRows: 1 },
       read: {
         sql: `SELECT e.line
-                FROM logs l CROSS JOIN jsonb_array_elements(l.body) WITH ORDINALITY AS e(line, n)
+                FROM logs l CROSS JOIN jsonb_array_elements(${logBodySql('l')}) WITH ORDINALITY AS e(line, n)
                WHERE l.session_id = $1 AND l.log_type = 'claude-subagent'
                ORDER BY e.n`,
         args: ['@s03.id'],
@@ -1823,4 +1837,189 @@ export const f17Sessions: ContractFamily = {
       expect: { status: 404 },
     },
   ],
+};
+
+// -------------------------------------------------------------------------------------------
+// 2026-12-23 large-transcript-ingest: the world's bodies are in `logs.body`, as an earlier release
+// left them. The rows of the routes that serve bodies also run after a move to blocks: the same
+// request, the same expected answer.
+
+const BODY_ROUTES: ReadonlySet<string> = new Set([
+  ...SUBAGENT_STATS_ROUTES.map(([, route]) => route),
+  PART_ROUTE,
+]);
+
+/** The world's bodies in blocks of one line, so every log of several lines has several blocks. */
+const SEVERAL_BLOCKS = { sql: moveBodiesSql(1) };
+
+const STORAGES = [
+  ['one-block', { sql: moveBodiesSql(1000) }],
+  ['several-blocks', SEVERAL_BLOCKS],
+] as const;
+
+const STORED_IN_BLOCKS: ContractCase[] = STORED_AS_BEFORE.cases
+  .filter(
+    (c): c is CallCase =>
+      c.kind !== 'excluded' &&
+      BODY_ROUTES.has(c.route) &&
+      c.expect.status < 400,
+  )
+  .flatMap((c) =>
+    STORAGES.map(([name, arrange]) => ({
+      ...c,
+      id: `${c.id}-${name}`,
+      arrange,
+    })),
+  );
+
+const S04_CLAUDE_PART = {
+  repoId: '@R1.id',
+  sessionId: '@s04.sessionId',
+  partSessionId: '@s04.sessionId',
+  logType: 'claude',
+};
+
+const S04_ARTISYN_PART = { ...S04_CLAUDE_PART, logType: 'artisyn' };
+
+/** A checksum the block rows below give to a block, to know its revision in advance. */
+const BLOCK_REV = 'a'.repeat(64);
+
+/** Blocks of one line; block `blockNo` of the log has the checksum {@link BLOCK_REV}. */
+function blockWithRev(logId: number | undefined, blockNo: number) {
+  if (logId === undefined) throw new Error('world-v1: no such log');
+  return {
+    sql: `${moveBodiesSql(1)};
+          UPDATE log_blocks SET checksum = '${BLOCK_REV}'
+           WHERE log_id = ${logId} AND block_no = ${blockNo}`,
+  };
+}
+
+/** The `block` parameter and the figures of the blocks in the manifest. */
+const BLOCK_ROWS: ContractCase[] = [
+  {
+    // The second line alone: `block` counts from 0.
+    id: 'F17-session-log-part-block',
+    route: PART_ROUTE,
+    actor: 'owner',
+    params: S04_CLAUDE_PART,
+    query: { block: 1 },
+    arrange: SEVERAL_BLOCKS,
+    expect: { status: 200, minRows: 1, headers: GZIPPED },
+    read: {
+      sql: `SELECT ${logBodySql('l')} -> 1 AS line
+              FROM logs l WHERE l.session_id = $1 AND l.log_type = 'claude'`,
+      args: ['@s04.id'],
+      shape: 'array',
+      scalar: { col: 'line', as: 'json' },
+    },
+  },
+  {
+    id: 'F17-session-log-part-block-identity',
+    route: PART_ROUTE,
+    actor: 'owner',
+    params: S04_CLAUDE_PART,
+    query: { block: 0 },
+    headers: { 'Accept-Encoding': 'identity' },
+    arrange: SEVERAL_BLOCKS,
+    expect: { status: 200, minRows: 1, headers: IDENTITY },
+    read: {
+      sql: `SELECT ${logBodySql('l')} -> 0 AS line
+              FROM logs l WHERE l.session_id = $1 AND l.log_type = 'claude'`,
+      args: ['@s04.id'],
+      shape: 'array',
+      scalar: { col: 'line', as: 'json' },
+    },
+  },
+  {
+    // The ETag of a block is its `rev` in the manifest.
+    id: 'F17-session-log-part-block-not-modified',
+    route: PART_ROUTE,
+    actor: 'owner',
+    params: S04_CLAUDE_PART,
+    query: { block: 1 },
+    headers: { 'If-None-Match': `"${BLOCK_REV}"` },
+    arrange: blockWithRev(WORLD_V1_LOG_IDS.s04.claude, 1),
+    expect: { status: 304, headers: { ETag: `"${BLOCK_REV}"` } },
+    noDb: true,
+  },
+  {
+    // The hook log of another person is sent without their personal texts: another revision.
+    id: 'F17-session-log-part-block-stripped-etag',
+    route: PART_ROUTE,
+    actor: 'manager',
+    params: S04_ARTISYN_PART,
+    query: { block: 0, teamId: '@T2.id' },
+    headers: { 'If-None-Match': `"${BLOCK_REV}"` },
+    arrange: blockWithRev(WORLD_V1_LOG_IDS.s04.artisyn, 0),
+    expect: { status: 200, headers: { ETag: `"${BLOCK_REV}-s"` } },
+    noDb: true,
+  },
+  {
+    id: 'F17-session-log-parts-stripped-blocks',
+    route: 'GET /api/v1/repositories/:repoId/sessions/:sessionId/logs/parts',
+    actor: 'manager',
+    params: { repoId: '@R1.id', sessionId: '@s04.sessionId' },
+    query: { teamId: '@T2.id' },
+    arrange: SEVERAL_BLOCKS,
+    expect: { status: 200, minRows: 2 },
+    read: {
+      sql: `SELECT l.log_type,
+                   jsonb_agg(jsonb_build_object(
+                     'rev', b.checksum || CASE l.log_type WHEN 'artisyn' THEN '-s' ELSE '' END,
+                     'lines', b.line_count, 'bytes', b.bytes) ORDER BY b.block_no) AS blocks
+              FROM logs l JOIN log_blocks b ON b.log_id = l.id
+             WHERE l.session_id = $1 AND l.log_type IN ('claude', 'artisyn')
+             GROUP BY l.log_type`,
+      args: ['@s04.id'],
+      shape: 'array',
+      path: 'parts',
+      sortBy: 'logType',
+      fields: { logType: 'log_type', blocks: { col: 'blocks', as: 'json' } },
+    },
+  },
+  ...['-1', '1.5', 'x', ''].map(
+    (block): ContractCase => ({
+      id: `F17-session-log-part-block-bad-${block || 'empty'}`,
+      route: PART_ROUTE,
+      actor: 'owner',
+      params: S04_CLAUDE_PART,
+      query: { block },
+      arrange: SEVERAL_BLOCKS,
+      expect: { status: 400 },
+    }),
+  ),
+  ...[1000, 9_999_999_999].map(
+    (block): ContractCase => ({
+      id: `F17-session-log-part-block-unknown-${block}`,
+      route: PART_ROUTE,
+      actor: 'owner',
+      params: S04_CLAUDE_PART,
+      query: { block },
+      arrange: SEVERAL_BLOCKS,
+      expect: { status: 404 },
+    }),
+  ),
+  {
+    // A body that has not moved has no blocks to ask for.
+    id: 'F17-session-log-part-block-not-moved',
+    route: PART_ROUTE,
+    actor: 'owner',
+    params: S04_CLAUDE_PART,
+    query: { block: 0 },
+    expect: { status: 404 },
+  },
+  {
+    id: 'F17-session-log-part-block-outsider',
+    route: PART_ROUTE,
+    actor: 'outsider',
+    params: S04_CLAUDE_PART,
+    query: { block: 0 },
+    arrange: SEVERAL_BLOCKS,
+    expect: { status: 404 },
+  },
+];
+
+export const f17Sessions: ContractFamily = {
+  ...STORED_AS_BEFORE,
+  cases: [...STORED_AS_BEFORE.cases, ...STORED_IN_BLOCKS, ...BLOCK_ROWS],
 };

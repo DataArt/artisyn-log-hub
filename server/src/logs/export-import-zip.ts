@@ -2,8 +2,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as yauzl from 'yauzl';
 import type { ImportLimits } from './import-limits';
-import { getImportLimits, ImportLimitError } from './import-limits';
-import { parseNdjsonLines } from './ndjson-parser';
+import {
+  getImportLimits,
+  IMPORT_MAX_JSON_ENTRY_BYTES,
+  ImportLimitError,
+} from './import-limits';
 
 /**
  * Format of the `exportImportJobs`/`meta.json` `formatVersion` field written on
@@ -120,23 +123,40 @@ export function isSafeZipEntryPath(entryFileName: string): boolean {
 }
 
 /**
- * Serializes a decoded `logs.body` array back into the newline-delimited-JSON
- * string written to `<sessionId>/<logType>.jsonl` in the export zip — the
- * inverse of {@link parseJsonlToArray}.
+ * Serializes decoded log lines back into the newline-delimited JSON of
+ * `<sessionId>/<logType>.jsonl` in the export zip, without a final line break.
  */
 export function serializeArrayToJsonl(lines: unknown[]): string {
   return lines.map((line) => JSON.stringify(line)).join('\n');
 }
 
 /**
- * Parses a `.jsonl` zip entry's raw contents back into an array of decoded
- * JSON objects on import. Thin wrapper around the existing
- * `parseNdjsonLines` (shared malformed-line validation/null-char stripping
- * used by the upload-queue path) so both the export and import serialization
- * helpers live together in this one file.
+ * The bytes of one entry as they are inflated. Counts them, never trusting the sizes the zip
+ * headers declare, and fails with {@link ImportLimitError} at the first byte over the limit.
  */
-export function parseJsonlToArray(raw: string): object[] {
-  return parseNdjsonLines(raw);
+export async function* readZipEntry(
+  zipfile: yauzl.ZipFile,
+  entry: yauzl.Entry,
+  limits: ImportLimits = getImportLimits(),
+): AsyncGenerator<Buffer> {
+  const isJson = entry.fileName.endsWith('.json');
+  const stream = await zipfile.openReadStreamPromise(entry);
+  let bytes = 0;
+  for await (const data of stream) {
+    const chunk = data as Buffer;
+    bytes += chunk.length;
+    if (bytes > limits.maxEntryBytes) {
+      throw ImportLimitError.exceeded(
+        'maxEntryBytes',
+        bytes,
+        limits.maxEntryBytes,
+      );
+    }
+    if (isJson && bytes > IMPORT_MAX_JSON_ENTRY_BYTES) {
+      throw ImportLimitError.jsonEntry(entry.fileName, bytes);
+    }
+    yield chunk;
+  }
 }
 
 /** Local file header signature every non-empty zip starts with: `PK\x03\x04`. */
@@ -154,9 +174,8 @@ async function hasZipSignature(filePath: string): Promise<boolean> {
 }
 
 /**
- * Counts one entry's bytes as they are actually inflated — never trusting the sizes the
- * zip headers declare — and aborts as soon as the per-entry or the running total limit
- * is exceeded. Returns the entry's byte count.
+ * Counts the bytes of one entry and aborts as soon as the per-entry or the running total limit is
+ * exceeded. Returns the entry's byte count.
  */
 async function countEntryBytes(
   zipfile: yauzl.ZipFile,
@@ -164,47 +183,19 @@ async function countEntryBytes(
   totalSoFar: number,
   limits: ImportLimits,
 ): Promise<number> {
-  const stream = await zipfile.openReadStreamPromise(entry);
-  return new Promise<number>((resolve, reject) => {
-    let entryBytes = 0;
-    let settled = false;
-    const fail = (err: Error): void => {
-      if (settled) return;
-      settled = true;
-      stream.destroy();
-      reject(err);
-    };
-    stream.on('data', (chunk: Buffer) => {
-      if (settled) return;
-      entryBytes += chunk.length;
-      if (entryBytes > limits.maxEntryBytes) {
-        fail(
-          ImportLimitError.exceeded(
-            'maxEntryBytes',
-            entryBytes,
-            limits.maxEntryBytes,
-          ),
-        );
-        return;
-      }
-      const total = totalSoFar + entryBytes;
-      if (total > limits.maxUncompressedBytes) {
-        fail(
-          ImportLimitError.exceeded(
-            'maxUncompressedBytes',
-            total,
-            limits.maxUncompressedBytes,
-          ),
-        );
-      }
-    });
-    stream.on('end', () => {
-      if (settled) return;
-      settled = true;
-      resolve(entryBytes);
-    });
-    stream.on('error', (err: Error) => fail(err));
-  });
+  let entryBytes = 0;
+  for await (const chunk of readZipEntry(zipfile, entry, limits)) {
+    entryBytes += chunk.length;
+    const total = totalSoFar + entryBytes;
+    if (total > limits.maxUncompressedBytes) {
+      throw ImportLimitError.exceeded(
+        'maxUncompressedBytes',
+        total,
+        limits.maxUncompressedBytes,
+      );
+    }
+  }
+  return entryBytes;
 }
 
 /**

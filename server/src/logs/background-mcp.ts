@@ -13,6 +13,8 @@
  *
  * Pure: no DB, no Nest.
  */
+import type { LineSource } from './body-blocks/line-source';
+import { ownString } from './own-string';
 import {
   parseTaskNotification,
   type QueueOperationEvent,
@@ -31,7 +33,7 @@ export const BACKGROUND_ACK_RE =
  */
 export function matchBackgroundAckTaskId(fullText: string): string | null {
   const m = BACKGROUND_ACK_RE.exec(fullText);
-  return m === null ? null : m[1];
+  return m === null ? null : ownString(m[1]);
 }
 
 /**
@@ -73,10 +75,10 @@ export interface BackgroundTaskNotification {
   taskId: string;
   /** `<status>` (`completed`, `failed`, `killed`, …); `''` when absent. */
   status: string;
-  /** `<result>` trimmed (a failure is prefixed `Task failed: `); null when absent. */
-  result: string | null;
   /** Epoch ms of the notification: the user line, else the queue enqueue. */
   ts: number | null;
+  /** Index of the notification's line; its `<result>` is read from there on demand. */
+  lineIndex: number;
 }
 
 const TASK_NOTIFICATION_OPEN = '<task-notification>';
@@ -87,20 +89,30 @@ function parseTs(v: unknown): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-function toNotification(
-  xml: string,
-  ts: number | null,
-): BackgroundTaskNotification | null {
-  const parsed = parseTaskNotification(xml);
-  if (parsed === null || parsed.taskId === null || parsed.taskId === '') {
-    return null;
+/** The notification XML a line carries and its source, or null. */
+function notificationXml(
+  line: unknown,
+): { source: 'user' | 'enqueue'; xml: string } | null {
+  if (line === null || typeof line !== 'object') return null;
+  const rec = line as Record<string, unknown>;
+  if (rec['type'] === 'user') {
+    const message = rec['message'];
+    if (message === null || typeof message !== 'object') return null;
+    const content = (message as Record<string, unknown>)['content'];
+    if (typeof content !== 'string') return null;
+    const xml = content.trimStart();
+    return xml.startsWith(TASK_NOTIFICATION_OPEN)
+      ? { source: 'user', xml }
+      : null;
   }
-  return {
-    taskId: parsed.taskId,
-    status: parsed.status,
-    result: parsed.result,
-    ts,
-  };
+  if (rec['type'] === 'queue-operation') {
+    const { operation, content } = rec as Partial<QueueOperationEvent>;
+    if (operation !== 'enqueue' || typeof content !== 'string') return null;
+    return content.trimStart().startsWith(TASK_NOTIFICATION_OPEN)
+      ? { source: 'enqueue', xml: content }
+      : null;
+  }
+  return null;
 }
 
 /**
@@ -114,36 +126,43 @@ function toNotification(
  * `<status>failed</status>`). Within one source the first notification per task id wins.
  */
 export function collectBackgroundTaskNotifications(
-  lines: readonly unknown[],
+  lines: LineSource,
 ): Map<string, BackgroundTaskNotification> {
   const fromUser = new Map<string, BackgroundTaskNotification>();
   const fromEnqueue = new Map<string, BackgroundTaskNotification>();
-  for (const line of lines) {
-    if (line === null || typeof line !== 'object') continue;
-    const rec = line as Record<string, unknown>;
-    const type = rec['type'];
-    if (type === 'user') {
-      const message = rec['message'];
-      if (message === null || typeof message !== 'object') continue;
-      const content = (message as Record<string, unknown>)['content'];
-      if (typeof content !== 'string') continue;
-      const trimmed = content.trimStart();
-      if (!trimmed.startsWith(TASK_NOTIFICATION_OPEN)) continue;
-      const n = toNotification(trimmed, parseTs(rec['timestamp']));
-      if (n !== null && !fromUser.has(n.taskId)) fromUser.set(n.taskId, n);
-    } else if (type === 'queue-operation') {
-      const qe = rec as Partial<QueueOperationEvent>;
-      if (qe.operation !== 'enqueue' || typeof qe.content !== 'string') {
-        continue;
-      }
-      if (!qe.content.trimStart().startsWith(TASK_NOTIFICATION_OPEN)) continue;
-      const n = toNotification(qe.content, parseTs(rec['timestamp']));
-      if (n !== null && !fromEnqueue.has(n.taskId))
-        fromEnqueue.set(n.taskId, n);
+  lines.only(['user-text', 'queue-operation']).forEach((line, lineIndex) => {
+    const found = notificationXml(line);
+    if (found === null) return;
+    const parsed = parseTaskNotification(found.xml);
+    if (parsed === null || parsed.taskId === null || parsed.taskId === '') {
+      return;
     }
-  }
+    const target = found.source === 'user' ? fromUser : fromEnqueue;
+    if (target.has(parsed.taskId)) return;
+    const taskId = ownString(parsed.taskId);
+    target.set(taskId, {
+      taskId,
+      status: ownString(parsed.status),
+      ts: parseTs((line as Record<string, unknown>)['timestamp']),
+      lineIndex,
+    });
+  });
   for (const [taskId, n] of fromEnqueue) {
     if (!fromUser.has(taskId)) fromUser.set(taskId, n);
   }
   return fromUser;
+}
+
+/**
+ * The `<result>` of a notification of these `lines`, trimmed (a failure is prefixed
+ * `Task failed: `); null when absent.
+ */
+export function readBackgroundTaskResult(
+  lines: LineSource,
+  notification: BackgroundTaskNotification,
+): string | null {
+  const found = notificationXml(lines.at(notification.lineIndex));
+  const result =
+    found === null ? null : (parseTaskNotification(found.xml)?.result ?? null);
+  return result === null ? null : ownString(result);
 }

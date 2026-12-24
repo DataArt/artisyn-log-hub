@@ -24,7 +24,7 @@
 // Steps 12–16 (2026-11-23 session-logs-streaming) cover the ingest hash skip
 // (algorithm doc ingest-hash-skip.md), the newer-upload-wins guard, coalescing of a burst
 // (`superseded` measurements), the re-extract drain on new artisyn edit records and the
-// workflows backfill / gzip drains converging legacy rows.
+// workflows backfill / gzip drains filling rows that lack their derived data.
 //
 // Steps 17–23 (2026-11-24-traffic-optimization) cover append uploads (`POST /api/v2/logs/append`,
 // algorithm doc ingest-append.md): full + deltas equal one full upload, the row fields a delta
@@ -35,11 +35,15 @@
 // ingest replaces base64 image / PDF payloads with stubs in a full upload and in an append delta,
 // and never rewrites the stored part of an append (a row seeded with payloads keeps them).
 //
+// Step 25 (2026-12-23-large-transcript-ingest, AC-8, algorithm doc log-body-blocks.md): a transcript
+// of several blocks that grows, by an append and by a full upload, gets only its last block and new
+// ones written, and the result equals a first upload of the same file.
+//
 // Replaces:
 //   - server/test/logs.e2e-spec.ts block «artisyn log extraction» (17)
 //   - server/src/logs/artisyn-extractor.spec.ts (repository, branch and time extraction: ≈ 8)
 import { createHash, randomBytes } from 'crypto';
-import { gunzipSync, gzipSync } from 'zlib';
+import { constants, crc32, gzipSync, inflateRawSync } from 'zlib';
 import { test, expect } from '../fixtures';
 import { createApiKey } from '../helpers/api-key';
 import {
@@ -48,10 +52,13 @@ import {
   ndjson,
   postLogs,
   postLogsAppend,
+  postLogsInSlices,
   processedSizes,
   queueRowCount,
   sessionRowCount,
+  settledBlocks,
   storedBody,
+  storeOldBody,
 } from '../helpers/ingest';
 import { imageTranscript, payloadsIn, stubbedRows } from '../fixtures/binary/binary-payloads';
 import { ownRepoId } from '../helpers/prompt-session';
@@ -654,7 +661,7 @@ test('@S-INGEST-02 first v2 upload: repository, branch, user, context; re-upload
       .toBe(0);
   });
 
-  await test.step('16. Legacy rows (no stored workflows, no body_rev, no gzip copy) converge: the backfill restores the workflows, the gzip drain a body_rev and a valid gzip copy', async () => {
+  await test.step('16. Rows without derived data converge: the backfill restores the workflows, the gzip drain the gzip part of the body block', async () => {
     const stored = await db.query<{ log_id: number; session_pk: number; workflows: unknown }>(
       `SELECT l.id AS log_id, s.id AS session_pk, ss.workflows
          FROM logs l JOIN sessions s ON s.id = l.session_id JOIN session_stats ss ON ss.session_id = s.id
@@ -664,7 +671,7 @@ test('@S-INGEST-02 first v2 upload: repository, branch, user, context; re-upload
     const { log_id: logId, session_pk: sessionPk, workflows } = stored.rows[0];
     expect(workflows, 'the Workflow call is stored as one run').toHaveLength(1);
     await db.query('UPDATE session_stats SET workflows = NULL, workflows_version = NULL WHERE session_id = $1', [sessionPk]);
-    await db.query('UPDATE logs SET body_gz = NULL, body_gz_rev = NULL, body_rev = NULL WHERE id = $1', [logId]);
+    await db.query('UPDATE log_blocks SET gz = NULL, gz_crc32 = NULL, gz_text_bytes = NULL WHERE log_id = $1', [logId]);
 
     await expect
       .poll(
@@ -677,21 +684,18 @@ test('@S-INGEST-02 first v2 upload: repository, branch, user, context; re-upload
     const restored = await db.query<{ workflows: unknown }>('SELECT workflows FROM session_stats WHERE session_id = $1', [sessionPk]);
     expect(restored.rows[0].workflows, 'the same workflows').toEqual(workflows);
 
-    const gzRow = async () =>
+    const blocks = async () =>
       (
-        await db.query<{ body_rev: string | null; body_gz_rev: string | null; body_gz: Buffer | null; t: string }>(
-          'SELECT body_rev::text AS body_rev, body_gz_rev::text AS body_gz_rev, body_gz, body::text AS t FROM logs WHERE id = $1',
+        await db.query<{ gz: Buffer | null; gz_crc32: string | null; gz_text_bytes: number | null; t: string }>(
+          'SELECT gz, gz_crc32, gz_text_bytes, body::text AS t FROM log_blocks WHERE log_id = $1 ORDER BY block_no',
           [logId],
         )
-      ).rows[0];
-    await expect
-      .poll(async () => {
-        const r = await gzRow();
-        return r.body_rev !== null && r.body_gz_rev === r.body_rev && r.body_gz !== null;
-      }, { timeout: 30_000 })
-      .toBe(true);
-    const r = await gzRow();
-    expect(gunzipSync(r.body_gz!).toString('utf8'), 'the gzip copy is the body text').toBe(r.t);
+      ).rows;
+    await expect.poll(async () => (await blocks()).map((b) => b.gz !== null), { timeout: 30_000 }).toEqual([true]);
+    const [block] = await blocks();
+    const text = inflateRawSync(block.gz!, { finishFlush: constants.Z_SYNC_FLUSH });
+    expect(`[${text.toString('utf8')}]`, 'the gzip part is the text of the block without its brackets').toBe(block.t);
+    expect({ crc: Number(block.gz_crc32), bytes: block.gz_text_bytes }).toEqual({ crc: crc32(text), bytes: text.length });
   });
 
   // Steps 17–23 (2026-11-24-traffic-optimization, FR-4a/4d/5/9, algorithm doc
@@ -903,16 +907,12 @@ test('@S-INGEST-02 first v2 upload: repository, branch, user, context; re-upload
     expect(await storedBody(db, sidImg, 'claude'), 'the delta is stubbed too').toEqual(stubbedRows([...first, ...more]));
 
     // A row stored before the change: the ingest path would stub it, so its payload body is
-    // written straight into the row (the body trigger moves body_rev, nothing else changes).
+    // written straight into the old column.
     const sidOld = `sess-img-old-${run}`;
     const oldRows = imageTranscript(sidOld, { at: new Date(at('19:10:00')) });
     await send(key.key, sidOld, 'claude', ndjson(oldRows));
     await queueA();
-    await db.query(
-      `UPDATE logs l SET body = $2::jsonb FROM sessions s
-        WHERE s.id = l.session_id AND s.session_id = $1 AND l.log_type = 'claude'`,
-      [sidOld, JSON.stringify(oldRows)],
-    );
+    await storeOldBody(db, sidOld, 'claude', oldRows);
     expect(payloadsIn(JSON.stringify(await storedBody(db, sidOld, 'claude'))), 'the seeded row holds payloads').toEqual(['png', 'jpeg', 'pdf']);
     const oldMore = imageTranscript(sidOld, { prefix: 'more', at: new Date(at('19:15:00')) });
     await appendOk(sidOld, oldRows.length, oldMore);
@@ -921,5 +921,49 @@ test('@S-INGEST-02 first v2 upload: repository, branch, user, context; re-upload
     expect(after, 'stored + delta').toHaveLength(oldRows.length + oldMore.length);
     expect(after.slice(0, oldRows.length), 'the stored lines are not rewritten').toEqual(oldRows);
     expect(after.slice(oldRows.length), 'only the delta is stubbed').toEqual(stubbedRows(oldMore));
+  });
+
+  await test.step('25. A transcript of three blocks grows by an append, then by a full upload: only the last block and new ones are written; body and derived rows equal those of a first upload of the same file', async () => {
+    // Lines of 1.5 MB: two of them fit a block of 4 MB, a third does not.
+    const grown = (sessionId: string): object[] => [
+      ...transcript(sessionId),
+      ...Array.from({ length: 8 }, (_, i) => ({
+        type: 'user', uuid: `${sessionId}-f${i}`, sessionId, timestamp: at(`18:10:0${i}`),
+        message: { role: 'user', content: [{ type: 'text', text: `Long prompt ${i} ${run} ${'abc '.repeat(393_216)}` }] },
+      })),
+    ];
+    const upload = async (sessionId: string, rows: object[]) => {
+      await postLogsInSlices(api, key.key, { sessionId, type: 'claude' }, Buffer.from(ndjson(rows)), 1.5 * 1024 * 1024);
+      await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000 });
+    };
+    const sidGrow = `sess-grow-${run}`;
+    const lines = grown(sidGrow);
+    const small = transcript(sidGrow).length;
+    await upload(sidGrow, lines.slice(0, small + 5));
+    const first = await settledBlocks(db, sidGrow, 'claude');
+    expect(first.map((b) => b.lines)).toEqual([small + 2, 2, 1]);
+
+    // One line more fits the last block.
+    await upload(sidGrow, lines.slice(0, small + 6));
+    const second = await settledBlocks(db, sidGrow, 'claude');
+    expect(second.map((b) => b.lines)).toEqual([small + 2, 2, 2]);
+    expect(second.slice(0, 2), 'a full upload: the closed blocks are not written').toEqual(first.slice(0, 2));
+    expect(second[2].version).not.toBe(first[2].version);
+
+    // The last block is full now: an append only adds one.
+    await appendOk(sidGrow, small + 6, lines.slice(small + 6, small + 7));
+    await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000 });
+    const third = await settledBlocks(db, sidGrow, 'claude');
+    expect(third.map((b) => b.lines)).toEqual([small + 2, 2, 2, 1]);
+    expect(third.slice(0, 2), 'an append: the closed blocks are not written').toEqual(second.slice(0, 2));
+    expect(third.slice(0, 3).map((b) => b.checksum)).toEqual(second.map((b) => b.checksum));
+
+    await appendOk(sidGrow, small + 7, lines.slice(small + 7));
+    await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000 });
+    const sidWhole = `sess-whole-${run}`;
+    await upload(sidWhole, grown(sidWhole));
+    expect(await storedBody(db, sidGrow, 'claude')).toEqual(lines);
+    expect((await settledBlocks(db, sidGrow, 'claude')).map((b) => b.lines)).toEqual((await settledBlocks(db, sidWhole, 'claude')).map((b) => b.lines));
+    expect(await derived(sidGrow)).toEqual(await derived(sidWhole));
   });
 });

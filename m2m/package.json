@@ -1,0 +1,17 @@
+{
+  "name": "artisyn-log-hub-m2m",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Generator of the M2M token with which a larger platform configures Artisyn Log Hub",
+  "license": "MIT",
+  "scripts": {
+    "build": "node scripts/build.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@noble/hashes": "2.5.1",
+    "esbuild": "0.28.2"
+  }
+}

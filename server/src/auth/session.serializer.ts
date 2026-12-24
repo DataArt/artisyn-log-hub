@@ -2,6 +2,16 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PassportSerializer } from '@nestjs/passport';
 import { UsersService } from '../users/users.service';
 
+/**
+ * `strict-managed`: an account whose mailbox is not proven must not be signed in, whatever the
+ * credential.
+ */
+export function isUnprovenInStrictManaged(user: {
+  emailConfirmedAt: Date | null;
+}): boolean {
+  return process.env.AUTH_MODE === 'strict-managed' && !user.emailConfirmedAt;
+}
+
 @Injectable()
 export class SessionSerializer extends PassportSerializer {
   private readonly logger = new Logger(SessionSerializer.name);
@@ -37,11 +47,7 @@ export class SessionSerializer extends PassportSerializer {
       }
       // strict-managed: same rule as login — a session (e.g. one from an
       // earlier auth mode) counts only for an account whose mailbox is proven.
-      if (
-        user &&
-        process.env.AUTH_MODE === 'strict-managed' &&
-        !user.emailConfirmedAt
-      ) {
+      if (user && isUnprovenInStrictManaged(user)) {
         this.logger.warn(
           `Session of user id=${id} refused: email not verified (strict-managed)`,
         );

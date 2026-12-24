@@ -18,16 +18,17 @@ import { and, desc, eq, isNull, lt, type SQL } from 'drizzle-orm';
 import { DRIZZLE } from '../../database/database.constants';
 import type { DrizzleDb } from '../../database/database.module';
 import { budgetEvents, budgets, users } from '../../database/schema';
+import { isUniqueViolation } from '../../database/unique-violation';
 import type { AuthUser } from '../repositories.service';
 import { BUDGET_EVENTS_PAGE } from './budget.constants';
-import { insertBudgetEvent } from './budget-events.sql';
+import { insertBudgetEvent, type BudgetActor } from './budget-events.sql';
 import {
   budgetRowToDto,
   budgetSnapshot,
   scopeColumns,
+  toAmountMicros,
   validateBudgetInput,
   type BudgetScope,
-  type ScopeAccess,
 } from './budget-scope';
 import type {
   BudgetDto,
@@ -64,22 +65,16 @@ export interface BudgetEventsQuery {
 }
 
 export interface BudgetEventsPage {
+  /** The events of this page, newest first. */
   items: BudgetEventDto[];
+  /** Pass it as `before` to get the next, older page. Null when there are no older events. */
   nextBefore: number | null;
 }
 
-/** True for a Postgres unique violation, also when Drizzle wraps it (`cause`). */
-function isUniqueViolation(err: unknown): boolean {
-  if (typeof err !== 'object' || err === null) return false;
-  const e = err as Record<string, unknown>;
-  if (e['code'] === '23505') return true;
-  if (e['cause'] !== undefined) return isUniqueViolation(e['cause']);
-  return false;
-}
-
-function duplicatePeriod(input: BudgetInput): ConflictException {
+function duplicatePeriod(input: BudgetInput, cause: unknown) {
   return new ConflictException(
     `A ${input.period} budget already exists for this scope`,
+    { cause },
   );
 }
 
@@ -113,10 +108,6 @@ function eventScopeWhere(scope: BudgetScope): SQL | undefined {
   );
 }
 
-function toAmountMicros(amountUsd: number): number {
-  return Math.round(amountUsd * 1e6);
-}
-
 @Injectable()
 export class BudgetsService {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDb) {}
@@ -134,24 +125,23 @@ export class BudgetsService {
 
   /** Creates a budget (DD-12): 400 on invalid input, 409 when the period already has one. */
   async create(
-    access: ScopeAccess,
-    user: AuthUser,
+    scope: BudgetScope,
+    actor: BudgetActor,
     body: unknown,
   ): Promise<BudgetDto> {
     const input = validateBudgetInput(body);
-    const actor = await this.actorOf(user);
     let created: BudgetRow;
     try {
       created = await this.db.transaction(async (tx) => {
         const [row] = await tx
           .insert(budgets)
           .values({
-            ...scopeColumns(access.scope),
+            ...scopeColumns(scope),
             period: input.period,
             amountMicros: toAmountMicros(input.amountUsd),
             thresholds: input.thresholds,
             timeZone: input.timeZone,
-            createdBy: user.id,
+            createdBy: actor.userId,
           })
           .returning();
         await insertBudgetEvent(tx, {
@@ -163,7 +153,7 @@ export class BudgetsService {
         return row;
       });
     } catch (err) {
-      if (isUniqueViolation(err)) throw duplicatePeriod(input);
+      if (isUniqueViolation(err)) throw duplicatePeriod(input, err);
       throw err;
     }
     return this.withCurrentPeriod(created);
@@ -171,17 +161,16 @@ export class BudgetsService {
 
   /** Replaces a budget's settings: 404 outside the scope, 409 on a duplicate period. */
   async update(
-    access: ScopeAccess,
-    user: AuthUser,
+    scope: BudgetScope,
+    actor: BudgetActor,
     id: number,
     body: unknown,
   ): Promise<BudgetDto> {
     const input = validateBudgetInput(body);
-    const actor = await this.actorOf(user);
     let updated: BudgetRow;
     try {
       updated = await this.db.transaction(async (tx) => {
-        const before = await this.loadInScope(tx, access.scope, id);
+        const before = await this.loadInScope(tx, scope, id);
         const [row] = await tx
           .update(budgets)
           .set({
@@ -205,17 +194,20 @@ export class BudgetsService {
         return row;
       });
     } catch (err) {
-      if (isUniqueViolation(err)) throw duplicatePeriod(input);
+      if (isUniqueViolation(err)) throw duplicatePeriod(input, err);
       throw err;
     }
     return this.withCurrentPeriod(updated);
   }
 
   /** Deletes a budget (404 outside the scope). Its notices and events keep their snapshots. */
-  async delete(access: ScopeAccess, user: AuthUser, id: number): Promise<void> {
-    const actor = await this.actorOf(user);
+  async delete(
+    scope: BudgetScope,
+    actor: BudgetActor,
+    id: number,
+  ): Promise<void> {
     await this.db.transaction(async (tx) => {
-      const row = await this.loadInScope(tx, access.scope, id);
+      const row = await this.loadInScope(tx, scope, id);
       // Written before the row goes, so it carries the budget id until SET NULL clears it.
       await insertBudgetEvent(tx, {
         budget: row,
@@ -302,9 +294,7 @@ export class BudgetsService {
   }
 
   /** The acting user and their email snapshot (DD-11). */
-  private async actorOf(
-    user: AuthUser,
-  ): Promise<{ userId: number; email: string }> {
+  async actorOf(user: AuthUser): Promise<BudgetActor> {
     const [row] = await this.db
       .select({ email: users.email })
       .from(users)

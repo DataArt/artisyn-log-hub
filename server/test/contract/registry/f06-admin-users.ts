@@ -79,7 +79,8 @@ export const f06AdminUsers: ContractFamily = {
                      u.disabled_at,
                      CASE WHEN d.id IS NULL THEN NULL
                           ELSE json_build_object('id', d.id, 'email', d.email) END AS disabled_by,
-                     (u.idp_subject IS NOT NULL) AS idp_bound
+                     (u.idp_subject IS NOT NULL) AS idp_bound,
+                     u.pat_allowed
                 FROM users u
                 LEFT JOIN users d ON d.id = u.disabled_by
                ORDER BY u.email`,
@@ -98,6 +99,7 @@ export const f06AdminUsers: ContractFamily = {
           disabledAt: { col: 'disabled_at', as: 'iso?' },
           disabledBy: { col: 'disabled_by', as: 'json' },
           idpBound: 'idp_bound',
+          patAllowed: 'pat_allowed',
         },
         strict: true,
       },

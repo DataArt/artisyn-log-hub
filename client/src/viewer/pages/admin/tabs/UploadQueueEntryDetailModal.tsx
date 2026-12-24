@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { UploadQueueEntry } from '../../../../models';
+import type { UploadQueueEntry, UploadQueueStatus } from '../../../../models';
 import { downloadUploadQueueFile } from '../../../api';
 import { useCopyToClipboard } from '../../../hooks/useCopyToClipboard';
 import { formatBytes } from '../../../lib/format';
@@ -17,6 +17,15 @@ import { formatTimestamp } from './AdminErrorLogsTab';
 interface Props {
   entry: UploadQueueEntry;
   onClose: () => void;
+}
+
+function stagedFileText(status: UploadQueueStatus, kept: boolean): string {
+  if (status === 'partially_uploaded') return 'not all chunks received yet';
+  if (!kept) return 'no longer on the server';
+  if (status === 'failed')
+    return 'kept until a retry succeeds or an admin clears it';
+  if (status === 'rejected_foreign_session') return 'kept on the server';
+  return 'kept until it is processed';
 }
 
 /**
@@ -51,11 +60,21 @@ export function UploadQueueEntryDetailModal({ entry, onClose }: Props) {
     ['Session', entry.sessionId],
     ['Repository', entry.repoUrl ?? '—'],
   ];
+  // An older server does not send the uploader, the attempts and the state of the file.
+  if (entry.userEmail !== undefined) {
+    fields.push(['Uploaded by', entry.userEmail ?? '—']);
+  }
   if (entry.chunksReceived != null && entry.totalChunks != null) {
     fields.push([
       'Chunks',
       `${entry.chunksReceived} of ${entry.totalChunks} received`,
     ]);
+  }
+  if (entry.attempts !== undefined && entry.maxAttempts !== undefined) {
+    fields.push(['Attempts', `${entry.attempts} of ${entry.maxAttempts}`]);
+  }
+  if (entry.fileKept !== undefined) {
+    fields.push(['Staged file', stagedFileText(entry.status, entry.fileKept)]);
   }
 
   return (

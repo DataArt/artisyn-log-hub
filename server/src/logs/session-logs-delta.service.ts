@@ -1,5 +1,5 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { and, inArray, eq, sql } from 'drizzle-orm';
+import { and, inArray, eq, type SQL, sql } from 'drizzle-orm';
 import type { Response } from 'express';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
@@ -9,6 +9,9 @@ import type {
   SessionLogsDeltaReload,
   SubagentStatsRow,
 } from './dto/session-logs-delta.dto';
+import { logBlocksText, logLineCountText } from './body-blocks/log-body.sql';
+import type { DrizzleTx } from './body-blocks/log-body-reader';
+import { type LinesProjection, LogBodyText } from './body-blocks/log-body-text';
 import { stripArtisynBodyText } from './harness-viewer-projection';
 import { subagentOtelCostSql } from './otel-cost.sql';
 import { readOtelStateRow } from './otel/otel-facts-read.sql';
@@ -25,9 +28,9 @@ import {
   type DeltaLogTypeCode,
 } from './session-logs-delta';
 import { getDescendantSessionIds } from './session-tree.sql';
-import { readStoredWorkflows } from './stored-workflows';
 import { writeChunk } from './streaming/response-stream';
-import { extractWorkflows, type WorkflowRun } from './workflow-extractor';
+import { TranscriptWorkflows } from './transcript-workflows';
+import type { WorkflowRun } from './workflow-extractor';
 import {
   resolveWorkflowAgentLinkage,
   type WorkflowLinkageRow,
@@ -54,28 +57,51 @@ export function selectSubagentStats(
   return db
     .select({
       sessionId: schema.sessions.sessionId,
+      /** Id of the model. Null when it is unknown. */
       model: schema.sessionStats.model,
+      /** Input tokens, without the prompt cache. */
       inputTokens: schema.sessionStats.inputTokens,
+      /** Output tokens. */
       outputTokens: schema.sessionStats.outputTokens,
+      /** Tokens read from the prompt cache. */
       cacheReadTokens: schema.sessionStats.cacheReadTokens,
+      /** Tokens written to the prompt cache, the sum of the two fields below. */
       cacheWriteTokens: schema.sessionStats.cacheWriteTokens,
       // Without these the client's Workflow-agent fallback fold
       // (log-parser.ts) can only fill the new TokenBreakdown fields with 0, which
       // would under-price every web search and every fast-mode token an agent spent.
+      /** Number of web searches, which are priced per request. */
       webSearchRequests: schema.sessionStats.webSearchRequests,
+      /** The part of `inputTokens` used in fast mode, which has its own price. */
       inputTokensFast: schema.sessionStats.inputTokensFast,
+      /** The part of `outputTokens` used in fast mode. */
       outputTokensFast: schema.sessionStats.outputTokensFast,
       // The productivity counters, so the client can compute a tree-scoped
       // code-impact figure from the same `session_stats` rows the server-side
       // rollup (`session-tree-metrics.sql.ts`) sums — the Info/Summary tabs and the
       // analytics pages therefore cannot disagree. Additive: no existing field
       // changes meaning.
+      /** Lines written by these edits: the length of the new text, not a difference. */
       linesChanged: schema.sessionStats.linesChanged,
+      /** Number of edits of files; a file edited twice counts twice. */
       filesEditedWritten: schema.sessionStats.filesEditedWritten,
+      /** Lines added according to the differences recorded in the transcript. */
       linesAdded: schema.sessionStats.linesAdded,
+      /** Lines removed according to the same differences. */
       linesRemoved: schema.sessionStats.linesRemoved,
+      /**
+       * Number of edits with a recorded difference, which `linesAdded` and `linesRemoved` count.
+       */
       diffLinesCoveredCalls: schema.sessionStats.diffLinesCoveredCalls,
+      /**
+       * Number of edits that could have one. When `diffLinesCoveredCalls` is lower, the added and
+       * removed lines are incomplete.
+       */
       diffLinesTotalCalls: schema.sessionStats.diffLinesTotalCalls,
+      /**
+       * Cost in US dollars that OpenTelemetry reported for the sub-agent, given only when Log Hub
+       * uses it instead of the cost of the transcript. Null otherwise.
+       */
       otelCostUsd: sql<number | null>`(
         SELECT CASE WHEN o.v > COALESCE((
           SELECT sc_sa.cost::float FROM session_costs sc_sa
@@ -86,7 +112,9 @@ export function selectSubagentStats(
       // The TTL split of cacheWriteTokens (2026-11-23 session-logs-streaming), so the client
       // prices a sub-agent's cache writes from these stats alone, without its log part.
       // Additive and last, so every earlier key keeps its position.
+      /** The part of `cacheWriteTokens` that is kept for 5 minutes. */
       cacheWrite5mTokens: schema.sessionStats.cacheWrite5mTokens,
+      /** The part of `cacheWriteTokens` that is kept for 1 hour, which costs more. */
       cacheWrite1hTokens: schema.sessionStats.cacheWrite1hTokens,
     })
     .from(schema.sessions)
@@ -157,7 +185,7 @@ export interface SliceTextRequest {
 
 /**
  * A non-reload delta answer with every field resolved except the log lines, which are read one
- * row at a time while the answer is written (DD-7). `null` slices are empty (`[]`).
+ * block at a time while the answer is written (DD-7). `null` slices are empty (`[]`).
  */
 export interface DeltaStreamPlan {
   rootArtisyn: SliceTextRequest | null;
@@ -204,6 +232,15 @@ function byString(x: { sessionId: string }, y: { sessionId: string }): number {
 
 type DbScalar = string | number | null;
 
+/** Fingerprint of line `n`, counted from 1, of the `logs` row `l` of the surrounding query. */
+function lineFingerprintSql(n: SQL): SQL {
+  return sql`(
+    SELECT left(md5((b.body -> (${n} - 1 - b.first_line))::text), 12)
+      FROM ${sql.raw(logBlocksText('l'))} AS b
+     WHERE b.first_line < ${n} AND b.first_line + b.line_count >= ${n}
+  )`;
+}
+
 /**
  * Incremental session logs for the Session Map (session-map DD-6..8): only what changed since
  * the client's cursor, a `reload` when the stored logs no longer extend what the client holds.
@@ -212,11 +249,15 @@ type DbScalar = string | number | null;
  *
  * Two phases (2026-11-23 session-logs-streaming DD-7): `prepareDelta` decides everything from
  * metadata before the first byte (404, stale/growth checks, stats, workflows, cursor);
- * `writeDelta` then streams the answer, reading one row's new lines at a time as raw JSON text.
+ * `writeDelta` then streams the answer, reading the new lines block by block as raw JSON text.
  */
 @Injectable()
 export class SessionLogsDeltaService {
-  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDb) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DrizzleDb,
+    private readonly bodies: LogBodyText,
+    private readonly transcriptWorkflows: TranscriptWorkflows,
+  ) {}
 
   async prepareDelta(
     sessionRowId: number,
@@ -383,7 +424,8 @@ export class SessionLogsDeltaService {
    * rootClaudeLines,subagentAppends,newSubagents,subagentStats,workflows,liveness,serverTime,
    * cursor`). Every `lines` / `logs` value is the raw slice text from Postgres, never parsed;
    * entry metadata is `JSON.stringify`-ed in the former key order. A row that no longer extends
-   * the length the plan was made from throws — after the first byte, so the caller aborts.
+   * the length the plan was made from throws — after the first byte, so the caller aborts. All
+   * lines are read in one snapshot.
    *
    * `stripPersonal` (FR-23, a viewer who is not the session owner): the root artisyn slice goes
    * through `stripArtisynBodyText`. The cursor fingerprints are computed from the stored rows,
@@ -394,39 +436,42 @@ export class SessionLogsDeltaService {
     plan: DeltaStreamPlan,
     stripPersonal = false,
   ): Promise<void> {
-    await writeChunk(res, '{"reload":false,"rootArtisynLines":');
-    await this.writeSlice(
-      res,
-      plan.rootArtisyn,
-      stripPersonal ? stripArtisynBodyText : undefined,
-    );
-    await writeChunk(res, ',"rootClaudeLines":');
-    await this.writeSlice(res, plan.rootClaude);
-    await writeChunk(res, ',"subagentAppends":[');
-    let first = true;
-    for (const a of plan.subagentAppends) {
-      await writeChunk(
+    await this.bodies.snapshot(async (tx) => {
+      await writeChunk(res, '{"reload":false,"rootArtisynLines":');
+      await this.writeSlice(
         res,
-        `${first ? '' : ','}{"sessionId":${JSON.stringify(a.sessionId)},"lines":`,
+        tx,
+        plan.rootArtisyn,
+        stripPersonal ? stripArtisynBodyText : undefined,
       );
-      await this.writeSlice(res, a.slice);
-      await writeChunk(
-        res,
-        `,"agentDescription":${JSON.stringify(a.agentDescription)},"workflowPhase":${JSON.stringify(a.workflowPhase)}}`,
-      );
-      first = false;
-    }
-    await writeChunk(res, '],"newSubagents":[');
-    first = true;
-    for (const s of plan.newSubagents) {
-      await writeChunk(
-        res,
-        `${first ? '' : ','}{"sessionId":${JSON.stringify(s.sessionId)},"parentSessionId":${JSON.stringify(s.parentSessionId)},"workflowRunId":${JSON.stringify(s.workflowRunId)},"agentDescription":${JSON.stringify(s.agentDescription)},"workflowPhase":${JSON.stringify(s.workflowPhase)},"logs":`,
-      );
-      await this.writeSlice(res, s.slice);
-      await writeChunk(res, '}');
-      first = false;
-    }
+      await writeChunk(res, ',"rootClaudeLines":');
+      await this.writeSlice(res, tx, plan.rootClaude);
+      await writeChunk(res, ',"subagentAppends":[');
+      let first = true;
+      for (const a of plan.subagentAppends) {
+        await writeChunk(
+          res,
+          `${first ? '' : ','}{"sessionId":${JSON.stringify(a.sessionId)},"lines":`,
+        );
+        await this.writeSlice(res, tx, a.slice);
+        await writeChunk(
+          res,
+          `,"agentDescription":${JSON.stringify(a.agentDescription)},"workflowPhase":${JSON.stringify(a.workflowPhase)}}`,
+        );
+        first = false;
+      }
+      await writeChunk(res, '],"newSubagents":[');
+      first = true;
+      for (const s of plan.newSubagents) {
+        await writeChunk(
+          res,
+          `${first ? '' : ','}{"sessionId":${JSON.stringify(s.sessionId)},"parentSessionId":${JSON.stringify(s.parentSessionId)},"workflowRunId":${JSON.stringify(s.workflowRunId)},"agentDescription":${JSON.stringify(s.agentDescription)},"workflowPhase":${JSON.stringify(s.workflowPhase)},"logs":`,
+        );
+        await this.writeSlice(res, tx, s.slice);
+        await writeChunk(res, '}');
+        first = false;
+      }
+    });
     await writeChunk(
       res,
       `],"subagentStats":${JSON.stringify(plan.subagentStats)},"workflows":${JSON.stringify(plan.workflows)},"liveness":${JSON.stringify(plan.liveness)},"serverTime":${JSON.stringify(plan.serverTime)},"cursor":${JSON.stringify(plan.cursor)}}`,
@@ -434,20 +479,35 @@ export class SessionLogsDeltaService {
     res.end();
   }
 
+  /**
+   * Lines `(prevN, len]` of one row as a JSON array. Bounded by `len`, so lines appended after the
+   * metadata read wait for the next poll and the issued cursor stays exact.
+   */
   private async writeSlice(
     res: Response,
+    tx: DrizzleTx,
     slice: SliceTextRequest | null,
-    project?: (text: string) => string,
+    project?: LinesProjection,
   ): Promise<void> {
     if (slice === null || slice.len <= slice.prevN) {
       await writeChunk(res, '[]');
       return;
     }
-    const text = await this.readSliceText(slice);
-    if (text === null) {
+    if (!(await this.stillExtends(tx, slice))) {
       throw new Error('Session log row changed while the delta was streamed');
     }
-    await writeChunk(res, project ? project(text) : text);
+    const { logId, prevN, len } = slice;
+    await writeChunk(res, '[');
+    for await (const piece of this.bodies.innerTextOfLines(
+      tx,
+      logId,
+      prevN,
+      len,
+      project,
+    )) {
+      await writeChunk(res, piece);
+    }
+    await writeChunk(res, ']');
   }
 
   /** Step (b). */
@@ -497,8 +557,8 @@ export class SessionLogsDeltaService {
   /**
    * Step (c), metadata half: per row, in one statement so length and fingerprints come from the
    * same body version — the length, the fingerprint at the client's `prevN` and at the new length
-   * (`left(md5((body -> (n-1))::text), 12)`, the expression the cursor is issued with). No lines
-   * leave the database. A non-array body counts as `[]`.
+   * (`lineFingerprintSql`, the expression the cursor is issued with), read from the block that
+   * holds the line. No lines leave the database. A non-array body counts as `[]`.
    */
   private async readSliceMeta(requests: SliceRequest[]): Promise<SliceMeta[]> {
     if (requests.length === 0) return [];
@@ -516,16 +576,15 @@ export class SessionLogsDeltaService {
         FROM (VALUES ${values}) v(sid, log_type, prev_n, prev_fp)
         LEFT JOIN logs l ON l.session_id = v.sid AND l.log_type = v.log_type
         LEFT JOIN LATERAL (
-          SELECT CASE WHEN jsonb_typeof(l.body) = 'array'
-                      THEN jsonb_array_length(l.body) ELSE 0 END AS len
+          SELECT COALESCE(${sql.raw(logLineCountText('l'))}, 0) AS len
         ) x ON true
         LEFT JOIN LATERAL (
           SELECT
             CASE WHEN v.prev_n > 0 AND x.len >= v.prev_n
-                 THEN left(md5((l.body -> (v.prev_n - 1))::text), 12)
+                 THEN ${lineFingerprintSql(sql`v.prev_n`)}
                  ELSE '' END AS fp_prev,
             CASE WHEN x.len > 0
-                 THEN left(md5((l.body -> (x.len - 1))::text), 12)
+                 THEN ${lineFingerprintSql(sql`x.len`)}
                  ELSE '' END AS fp_len
         ) f ON true
     `);
@@ -557,60 +616,26 @@ export class SessionLogsDeltaService {
     return out;
   }
 
-  /**
-   * Step (c), text half: lines `(prevN, len]` of one row as raw JSON array text
-   * (`jsonb_agg(elem ORDER BY i)::text`). Bounded by `len`, so lines appended after the
-   * metadata read wait for the next poll and the issued cursor stays exact. `null` when the
-   * row is gone or no longer extends the version the metadata saw (a rewrite).
-   */
-  private async readSliceText(req: SliceTextRequest): Promise<string | null> {
-    const result = await this.db.execute(sql`
-      SELECT CASE
-               WHEN jsonb_typeof(l.body) = 'array'
-                AND jsonb_array_length(l.body) >= ${req.len}::int
-                AND left(md5((l.body -> (${req.len}::int - 1))::text), 12) = ${req.fpLen}::text
-               THEN (
-                 SELECT COALESCE(jsonb_agg(e.line ORDER BY e.i), '[]'::jsonb)
-                   FROM jsonb_array_elements(l.body) WITH ORDINALITY e(line, i)
-                  WHERE e.i > ${req.prevN}::int AND e.i <= ${req.len}::int
-               )::text
-             END AS lines
+  /** True while the row still extends the version the metadata saw. */
+  private async stillExtends(
+    tx: DrizzleTx,
+    { logId, len, fpLen }: SliceTextRequest,
+  ): Promise<boolean> {
+    const result = await tx.execute(sql`
+      SELECT (COALESCE(${sql.raw(logLineCountText('l'))}, 0) >= ${len}::int
+          AND ${lineFingerprintSql(sql`${len}::int`)} = ${fpLen}::text) AS ok
         FROM logs l
-       WHERE l.id = ${req.logId}
+       WHERE l.id = ${logId}
     `);
-    const row = (result.rows as unknown as { lines: string | null }[])[0];
-    return row?.lines ?? null;
+    return (result.rows as { ok: boolean | null }[])[0]?.ok === true;
   }
 
-  /**
-   * Step (f): the full workflow list — stored at ingest (`session_stats.workflows`, DD-6), or
-   * parsed from the root claude body while the backfill has not reached the session — linked to
-   * the tree's agents exactly as `/logs` does. A malformed body yields an empty list, as in
-   * `/logs`.
-   */
+  /** Step (f): the full workflow list, linked to the tree's agents exactly as `/logs` does. */
   private async readWorkflows(
     rootId: number,
     meta: readonly TreeMetaRow[],
   ): Promise<WorkflowRun[]> {
-    let workflows = await readStoredWorkflows(this.db, rootId);
-    if (workflows === null) {
-      const [row] = await this.db
-        .select({ bodyText: sql<string | null>`${schema.logs.body}::text` })
-        .from(schema.logs)
-        .where(
-          and(
-            eq(schema.logs.sessionId, rootId),
-            eq(schema.logs.logType, 'claude'),
-          ),
-        )
-        .limit(1);
-      if (row === undefined || row.bodyText === null) return [];
-      try {
-        workflows = extractWorkflows(JSON.parse(row.bodyText) as unknown[]);
-      } catch {
-        return [];
-      }
-    }
+    const workflows = await this.transcriptWorkflows.read(rootId);
     const linkageRows: WorkflowLinkageRow[] = meta
       .filter((r) => r.t === 's')
       .map((r) => ({

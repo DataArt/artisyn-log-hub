@@ -8,7 +8,7 @@ tags:
   - session-view
   - reports
   - hook
-generated: { by: "ai:claude", at: "2026-12-12T18:00:00+04:00" }
+generated: { by: "ai:claude", at: "2026-12-23T23:55:00+04:00" }
 ---
 
 # OKF Usage
@@ -73,7 +73,7 @@ Server modules in `server/src/logs/okf/`:
 | `okf-usage-counting.ts` | `buildOkfUsageView`, `pickReferenceRoot` — every counting rule |
 | `okf-usage.service.ts` | loaders and the two route methods |
 | `okf-usage.types.ts` | `OkfUsageResponse` and the facts types |
-| `okf-facts.controller.ts`, `okf-facts.service.ts`, `okf-task-context.ts` | the API-key facts route |
+| `okf-facts.controller.ts`, `okf-facts.service.ts`, `okf-node-facts.ts`, `okf-task-context.ts` | the API-key facts route; `okf-node-facts.ts` is its pure part for one node, run in the extraction thread |
 | `okf-constants.ts` | fixed limits, `OKF_DEFAULT_BRANCH_NAMES`, `OKF_BYTES_PER_TOKEN` |
 | `okf-external-snapshot.ts` | validate / store / bind the `okf-external-snapshot` lines (`storeAndBindOkfExternalSnapshots`), orphan sweep, `loadBoundOkfExternalSnapshots` |
 | `okf-external-match.ts` | pure matcher of a path outside every repo root against the bound external bundle roots → `ext:` key (`buildOkfExternalIndex`, `matchExternalPath`, `isExternalKbPath`) |
@@ -103,8 +103,9 @@ Details: [db-tables.md](db-tables.md).
 
 ## Where the rows are written
 
-`rebuildSessionOkfAccess` / `rebuildOkfAccessForNodes` (`okf/okf-access-writer.ts`) are the only
-writers of `session_okf_access` and the marker (`writeSessionOkfAccess`, `writeOkfExtractMarker`;
+`writeOkfNodeAccess` (`okf/okf-access-writer.ts`; for a stored transcript through
+`rebuildNodeOkfAccess`) is the only writer of `session_okf_access` and the marker
+(`writeSessionOkfAccess`, `writeOkfExtractMarker`;
 per node `DELETE`, then insert with `ON CONFLICT … DO UPDATE` on the unique key, because the heal
 and the backfill may race a concurrent writer). They are called wherever the file stats are
 written, with the same repo roots:
@@ -113,7 +114,7 @@ written, with the same repo roots:
 - import — `logs.service.ts` import path (same writer, roots of the archive);
 - heal — `session-file-stats-writer.ts` `rewriteSessionTreeFileStats` (a log that brings the
   roots later rebuilds the tree's rows);
-- recompute — `repositories.service.ts` `recomputeOkfAccess`, once per tree from
+- recompute — `repositories.service.ts` `recomputeAllSessionStats`, once per node from
   `POST /api/v1/repositories/:repoId/recompute-all-sessions` (the only way to fill rows for
   sessions ingested before the feature);
 - shell-figures backfill — `okf/shell-figures-backfill.service.ts`, below.
@@ -134,10 +135,10 @@ is one transaction:
 1. claim up to `SHELL_FIGURES_BACKFILL_BATCH` (20) sessions: not deleted,
    `COALESCE(okf_extract_version, 0) < 5`, with a `session_tool_stats` row `tool_name =
    'PowerShell'` — `FOR UPDATE OF s SKIP LOCKED`, so cluster nodes never share a claim;
-2. per node (each in its own savepoint): reload its `claude` / `claude-subagent` log bodies,
-   recount commits / PRs with `countShellInvocations` (`claude-extractor.ts`, the same filter as
+2. per node (each in its own savepoint): spool its `claude` / `claude-subagent` lines through
+   `LogBodyReader` (one node at a time), recount commits / PRs with `countShellInvocations` (`claude-extractor.ts`, the same filter as
    ingest) into `session_stats.commit_count` / `pr_count`, and rebuild its OKF access rows with
-   `rebuildOkfAccessForNodes` (roots: the node's own, else its tree root's —
+   `rebuildNodeOkfAccess` (roots: the node's own, else its tree root's —
    `topAncestorIdsSql` + `loadArtisynRootsBySessionIds`);
 3. stamp every claimed session with version 5 — also a node whose processing threw (logged), so
    a poison node cannot loop; a crash mid-pass rolls the whole claim back.
@@ -323,7 +324,7 @@ body is stored per owner (`ON CONFLICT DO NOTHING`) and the **root** session is 
   `droppedRoots` counts every further key once (the counted keys are listed, up to 1,000), so the
   tabs show a left-out KB and "+N external KBs not tracked" exactly as for the hook's own caps;
 - only a **newly bound key** triggers the tree's OKF access rebuild (`rewriteSessionTreeFileStats`
-  → `rebuildOkfAccessForNodes`); a content-only change of a known key does not.
+  → `rebuildNodeOkfAccess`); a content-only change of a known key does not.
 
 `okf-external-snapshot` is a non-activity line type of `artisyn-extractor.ts`. The in-repo
 `okf-snapshot` line, its id and `sessions.okf_snapshot_id` are untouched by external roots.

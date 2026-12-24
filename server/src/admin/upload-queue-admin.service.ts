@@ -5,9 +5,11 @@ import type { Readable } from 'stream';
 import { plainBodyName, type StagedBodyRow } from '../logs/staged-body';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
-import { uploadQueue } from '../database/schema/index';
+import { uploadQueue, users } from '../database/schema/index';
+import { formatServerSideFailure } from '../logs/upload-error';
 import {
   UPLOAD_FULL_REASON,
+  uploadMaxAttempts,
   UploadQueueService,
 } from '../logs/upload-queue.service';
 
@@ -26,8 +28,17 @@ export interface UploadQueueListItem {
   sessionId: string;
   logType: string;
   userId: number;
+  /** The uploader. */
+  userEmail: string | null;
   repoUrl: string | null;
   status: UploadQueueStatus;
+  /** Processing attempts so far, lost leases included. */
+  attempts: number;
+  /** After this many attempts the row fails for good. */
+  maxAttempts: number;
+  /** All staged files of the row are still on disk (never so for an incomplete chunked upload). */
+  fileKept: boolean;
+  /** For a failure that is not the file's fault, the text the uploader reads too. */
   errorMessage: string | null;
   uploadId: string | null;
   chunksReceived: number | null;
@@ -64,8 +75,11 @@ export class UploadQueueAdminService {
         sessionId: uploadQueue.sessionId,
         logType: uploadQueue.logType,
         userId: uploadQueue.userId,
+        userEmail: users.email,
         status: uploadQueue.status,
+        attempts: uploadQueue.attempts,
         errorMessage: uploadQueue.errorMessage,
+        errorKind: uploadQueue.errorKind,
         uploadId: uploadQueue.uploadId,
         chunksReceived: uploadQueue.chunksReceived,
         totalChunks: uploadQueue.totalChunks,
@@ -81,10 +95,14 @@ export class UploadQueueAdminService {
         )`,
       })
       .from(uploadQueue)
+      .leftJoin(users, eq(users.id, uploadQueue.userId))
       .orderBy(asc(uploadQueue.sessionId), asc(uploadQueue.receivedAt))
       .execute();
 
-    return rows.map((row) => ({
+    const kept = await this.uploadQueueService.stagedFilesKept(rows);
+    const maxAttempts = uploadMaxAttempts();
+
+    return rows.map((row, i) => ({
       id: row.id,
       fileName: row.fileName,
       sizeBytes: Number(row.sizeBytes),
@@ -92,9 +110,17 @@ export class UploadQueueAdminService {
       sessionId: row.sessionId,
       logType: row.logType,
       userId: row.userId,
+      userEmail: row.userEmail,
       repoUrl: row.repoUrl,
       status: row.status,
-      errorMessage: row.errorMessage,
+      attempts: row.attempts,
+      maxAttempts,
+      fileKept: kept[i],
+      errorMessage:
+        // `upload-full` is a request for the whole file, not a failed transcript.
+        row.status === 'failed' && row.errorMessage !== UPLOAD_FULL_REASON
+          ? (formatServerSideFailure(row, kept[i]) ?? row.errorMessage)
+          : row.errorMessage,
       uploadId: row.uploadId,
       chunksReceived: row.chunksReceived,
       totalChunks: row.totalChunks,

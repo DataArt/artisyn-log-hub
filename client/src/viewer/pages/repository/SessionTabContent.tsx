@@ -294,6 +294,7 @@ export function SessionTabContent({
     <RawLogsTab
       rawLogs={logsQuery.data?.main ?? []}
       isLoading={logsQuery.isLoading}
+      error={logsQuery.error}
       parsedSession={parsedLogs}
       pricing={pricing ?? undefined}
       sessionModel={parsedLogs?.summary.model}

@@ -7,11 +7,18 @@ import * as os from 'os';
 import { join } from 'path';
 import { randomUUID } from 'crypto';
 import { INestApplication } from '@nestjs/common';
+import { SchedulerRegistry } from '@nestjs/schedule';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Pool } from 'pg';
 import { AppModule } from '../../../src/app.module';
 import { initializeDatabase } from '../../../src/database/database-init';
+import { ExtractionThread } from '../../../src/logs/extraction/extraction-thread.service';
 import { createTestApp } from '../../helpers/create-app.helper';
+import { SourceExtractionThread } from '../../helpers/source-extraction-thread.helper';
+import {
+  CONTRACT_KEY_FAIL_LIMIT,
+  CONTRACT_M2M_TOKEN_HASH,
+} from '../fixtures/m2m-token';
 import { resetWorldV1 } from '../fixtures/world-v1.sql';
 import { recomputeWorldSessionCosts } from './world-session-costs';
 
@@ -135,15 +142,20 @@ export default async function globalSetup(): Promise<void> {
   // contract app never reaches the internet.
   process.env.SECRET_REPO_VISIBILITY_CHECK = 'off';
   // The drains of 2026-11-23 session-logs-streaming (DD-10, DD-6, DD-22, DD-28) are parked for
-  // the same reason: the gzip builder writes `logs.body_rev` / `body_gz` for every world log,
+  // the same reason: the gzip builder writes the gzip parts of every world log's blocks,
   // the workflows backfill writes `session_stats.workflows`, the re-extract drain rewrites
-  // per-session stats and the deleted-session cleanup purges survivor rows — none of them a
+  // per-session stats, the deleted-session cleanup purges survivor rows and the move of old log
+  // bodies (2026-12-23 large-transcript-ingest) rewrites every world log — none of them a
   // write a row made. Their start-up pass still runs once at boot; `settleStartupDrains` below
   // waits it out and reloads the world afterwards.
   process.env.LOG_BODY_GZ_INTERVAL_MS = '3600000';
+  process.env.LOG_BLOCKS_MIGRATION_INTERVAL_MS = '3600000';
   process.env.WORKFLOWS_BACKFILL_INTERVAL_MS = '3600000';
   process.env.SESSION_REEXTRACT_INTERVAL_MS = '3600000';
   process.env.DELETED_SESSION_CLEANUP_INTERVAL_MS = '3600000';
+  // The part cache would answer a row on moved bodies with the file an earlier row left for the same
+  // log and revision, so the row would not read the blocks. Its hits are the scenarios' job.
+  process.env.SESSION_PART_CACHE_ENABLED = 'false';
   // The secret scan drain (2026-12-06 transcript-secret-audit) is parked for the same reason:
   // its start-up backfill scans every world transcript, which `settleStartupDrains` waits out.
   // world-v1 holds no pending scan state, so a post-commit nudge finds nothing to do; the F27
@@ -181,6 +193,8 @@ export default async function globalSetup(): Promise<void> {
   delete process.env.SESSION_RETENTION_CHECK_INTERVAL_MS;
   delete process.env.UPLOAD_QUEUE_PARTIAL_UPLOAD_SWEEP_INTERVAL_MS;
   process.env.SESSION_RETENTION_DAYS = '36500';
+  // The same tick deletes old M2M log records.
+  process.env.M2M_LOG_RETENTION_DAYS = '36500';
 
   const tmpRoot = fs.mkdtempSync(join(os.tmpdir(), 'artisyn-contract-'));
   process.env.CONTRACT_TMP_DIR = tmpRoot;
@@ -199,6 +213,8 @@ export default async function globalSetup(): Promise<void> {
   process.env.PASSWORD_POLICY = 'long';
   process.env.AUTH_RATE_LIMIT_POINTS = '1000';
   process.env.PUBLIC_BASE_URL = 'http://localhost:5173';
+  process.env.M2M_TOKEN_HASHES = CONTRACT_M2M_TOKEN_HASH;
+  process.env.API_KEY_FAIL_LIMIT = String(CONTRACT_KEY_FAIL_LIMIT);
   process.env.ADMIN_CONTACT_EMAIL ??= 'contract-admin@arrakis.test';
   process.env.SMTP_HOST ??= 'localhost';
   process.env.SMTP_PORT ??= '1025';
@@ -239,9 +255,20 @@ export default async function globalSetup(): Promise<void> {
 
   const moduleFixture: TestingModule = await Test.createTestingModule({
     imports: [AppModule],
-  }).compile();
+  })
+    .overrideProvider(ExtractionThread)
+    .useClass(SourceExtractionThread)
+    .compile();
   const app: INestApplication = await createTestApp(moduleFixture);
   const server: Server = await app.listen(0, '127.0.0.1');
+  // The usage of personal access tokens is written every 30 s, not by the request itself: a flush
+  // inside another row's window would look like that row's write. It has no interval variable.
+  // ScheduleModule is set up twice, so the app has two registries.
+  const registries = app
+    .get(SchedulerRegistry, { strict: false, each: true })
+    .filter((r) => r.doesExist('interval', 'pat-usage-flush'));
+  if (registries.length === 0) throw new Error('no pat-usage-flush interval');
+  registries.forEach((r) => r.deleteInterval('pat-usage-flush'));
   const address = server.address();
   const port =
     typeof address === 'object' && address !== null ? address.port : 0;

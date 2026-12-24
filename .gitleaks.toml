@@ -59,3 +59,15 @@ condition = "AND"
 paths = ['''^docs/tasks/(?:todo|done)/2026-12-06-transcript-secret-audit/requirements\.md$''']
 regexTarget = "line"
 regexes = ['''header followed by at least one line of key body''']
+
+[[allowlists]]
+description = "Fixed M2M token of the throwaway scenario stands, whose hash value is next to it; no installation accepts it (tests/scenarios/modes.ts)"
+condition = "AND"
+paths = ['''^tests/scenarios/modes\.ts$''']
+regexes = ['''^lhm_ffd68c47-8csm36q459b8hb9updshshcll4-7e781r25uk9aarofwngtzwnrz7$''']
+
+[[allowlists]]
+description = "Fixed M2M token of the contract test server, whose hash value is next to it; no installation accepts it (server/test/contract/fixtures/m2m-token.ts) and used by one malformed-value row (docs/algorithm-examples/auth-startup-config.json)"
+condition = "AND"
+paths = ['''^server/test/contract/fixtures/m2m-token\.ts$''', '''^docs/algorithm-examples/auth-startup-config\.json$''']
+regexes = ['''^lhm_9ec3a322-1ga6tsyvpkqgdxy7qkh4sit5cc-yolw2wzw0mp4tq46os8jwivax8$''']

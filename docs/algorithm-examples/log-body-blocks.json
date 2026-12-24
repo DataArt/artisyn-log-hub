@@ -1,0 +1,122 @@
+[
+  {
+    "id": "BB-01",
+    "input": {"check":"canonical","line":"{\"b\":1,\"a\":{\"d\":[{\"z\":1,\"y\":2}],\"c\":null}}"},
+    "expected": {"json":"{\"a\":{\"c\":null,\"d\":[{\"y\":2,\"z\":1}]},\"b\":1}"},
+    "note": "Rule 1: keys are sorted at every level, also inside arrays; the order of array items stays."
+  },
+  {
+    "id": "BB-02",
+    "input": {"check":"canonical","line":"{\"bb\":1,\"a\":2,\"B\":3}"},
+    "expected": {"json":"{\"B\":3,\"a\":2,\"bb\":1}"},
+    "note": "Rule 1: order of UTF-16 code units (B before a), not of length as in jsonb (a, B, bb)."
+  },
+  {
+    "id": "BB-03",
+    "input": {"check":"canonical","line":"{\"b\":1,\"__proto__\":{\"x\":1}}"},
+    "expected": {"json":"{\"__proto__\":{\"x\":1},\"b\":1}"},
+    "note": "Rule 1: a key named __proto__ is data and is not lost."
+  },
+  {
+    "id": "BB-10",
+    "input": {"check":"split","maxChars":15,"lines":["{\"a\":1}","{\"a\":2}","{\"a\":3}"]},
+    "expected": {"blocks":["[{\"a\":1}]","[{\"a\":2}]","[{\"a\":3}]"],"firstLines":[0,1,2]},
+    "note": "Rule 2: two lines would give 2 + 7 + 1 + 7 = 17 > 15, so each line is alone."
+  },
+  {
+    "id": "BB-11",
+    "input": {"check":"split","maxChars":17,"lines":["{\"a\":1}","{\"a\":2}","{\"a\":3}"]},
+    "expected": {"blocks":["[{\"a\":1},{\"a\":2}]","[{\"a\":3}]"],"firstLines":[0,2]},
+    "note": "Rule 2: exactly 17 is not over the limit; the third line would make 25."
+  },
+  {
+    "id": "BB-12",
+    "input": {"check":"split","maxChars":17,"lines":["{\"a\":1}","{\"text\":\"longer than a block\"}","{\"a\":2}","{\"a\":3}"]},
+    "expected": {"blocks":["[{\"a\":1}]","[{\"text\":\"longer than a block\"}]","[{\"a\":2},{\"a\":3}]"],"firstLines":[0,1,2]},
+    "note": "Rule 3: a line over the limit has a block of its own; splitting goes on after it."
+  },
+  {
+    "id": "BB-13",
+    "input": {"check":"split","maxChars":17,"lines":["{\"a\":\"é\"}","{}"]},
+    "expected": {"blocks":["[{\"a\":\"é\"},{}]"],"firstLines":[0],"bytes":[15]},
+    "note": "Rules 2, 4: 2 + 9 + 1 + 2 = 14 characters; bytes count UTF-8, where é takes two: 15."
+  },
+  {
+    "id": "BB-14",
+    "input": {"check":"split","maxChars":17,"lines":["{}"]},
+    "expected": {"blocks":["[{}]"],"firstLines":[0],"bytes":[4],"checksums":["e10808d43975dc400731053386849f864f297e6c4f7519c380f3dbaf7067a840"]},
+    "note": "Rule 4: sha256 of the text [{}] (checked with sha256sum)."
+  },
+  {
+    "id": "BB-15",
+    "input": {"check":"split","maxChars":17,"lines":[]},
+    "expected": {"blocks":[],"firstLines":[]},
+    "note": "No lines, no blocks."
+  },
+  {
+    "id": "BB-20",
+    "input": {"check":"append","maxChars":25,"stored":["{\"a\":1}","{\"a\":2}","{\"a\":3}","{\"a\":4}"],"added":["{\"a\":5}","{\"a\":6}","{\"a\":7}"]},
+    "expected": {"kept":1,"blocks":["[{\"a\":1},{\"a\":2},{\"a\":3}]","[{\"a\":4},{\"a\":5},{\"a\":6}]","[{\"a\":7}]"]},
+    "note": "Rule 5: three lines fill a block (25). The last stored block [4] grows to 25; the first stays. Same as a full upload."
+  },
+  {
+    "id": "BB-21",
+    "input": {"check":"append","maxChars":25,"stored":["{\"a\":1}","{\"a\":2}","{\"a\":3}"],"added":["{\"a\":4}"]},
+    "expected": {"kept":0,"blocks":["[{\"a\":1},{\"a\":2},{\"a\":3}]","[{\"a\":4}]"]},
+    "note": "Rule 5: the last stored block is full, splitting again gives the same block and a new one."
+  },
+  {
+    "id": "BB-22",
+    "input": {"check":"append","maxChars":17,"stored":["{\"a\":1}","{\"text\":\"longer than a block\"}"],"added":["{}"]},
+    "expected": {"kept":1,"blocks":["[{\"a\":1}]","[{\"text\":\"longer than a block\"}]","[{}]"]},
+    "note": "Rules 3, 5: a stored block with one long line does not take more lines."
+  },
+  {
+    "id": "BB-30",
+    "input": {"check":"gzip","blocks":["[{\"a\": 1}, {\"b\": \"é\"}]","[{\"c\": 3}]"],"repeat":1},
+    "expected": {"text":"[{\"a\": 1}, {\"b\": \"é\"}, {\"c\": 3}]"},
+    "note": "Rule 6: parts without their brackets, joined with \", \"."
+  },
+  {
+    "id": "BB-31",
+    "input": {"check":"gzip","blocks":["[{\"a\": 1}]"],"repeat":1},
+    "expected": {"text":"[{\"a\": 1}]"},
+    "note": "Rule 6: one block has no separator."
+  },
+  {
+    "id": "BB-32",
+    "input": {"check":"gzip","blocks":[],"repeat":1},
+    "expected": {"text":"[]"},
+    "note": "Rule 6: no blocks give an empty array."
+  },
+  {
+    "id": "BB-33",
+    "input": {"check":"gzip","blocks":["[\"abcdefghij\", \"klmnopqrst\"]"],"repeat":60000},
+    "expected": {"textLength":1680000},
+    "note": "Rule 6 with 60,000 parts: each is 26 characters, plus 59,999 separators of 2 and 2 brackets = 1,680,000. The CRC is combined over all of them."
+  },
+  {
+    "id": "BB-40",
+    "input": {"check":"lines","maxBytes":5,"chunks":["ab","c\n\nde\n"]},
+    "expected": {"lines":[[1,"abc"],[2,""],[3,"de"],[4,""]]},
+    "note": "Rule 7: a line can span chunks; the blank line and the empty piece after the last line break count."
+  },
+  {
+    "id": "BB-41",
+    "input": {"check":"lines","maxBytes":5,"chunks":["12345\n12345"]},
+    "expected": {"lines":[[1,"12345"],[2,"12345"]]},
+    "note": "Rule 8: exactly the limit is accepted, also in the last line without a line break."
+  },
+  {
+    "id": "BB-42",
+    "input": {"check":"lines","maxBytes":5,"chunks":["ok\n123","456","78\nrest"]},
+    "expected": {"lines":[[1,"ok"]],"error":{"lineNo":2,"bytes":8}},
+    "note": "Rule 8: line 2 has 8 bytes in three chunks; the size is the whole line, and nothing is read after it."
+  },
+  {
+    "id": "BB-43",
+    "input": {"check":"lines","maxBytes":5,"chunks":["é\nééé"]},
+    "expected": {"lines":[[1,"é"]],"error":{"lineNo":2,"bytes":6}},
+    "note": "Rule 8: bytes, not characters: three é are 6 bytes. The last line has no line break."
+  }
+]

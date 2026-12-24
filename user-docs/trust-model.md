@@ -8,6 +8,9 @@ Who and what you trust when you run Log Hub and install its hook.
   accepted.
 - **The API key identifies you.** Uploads are attributed to the key's owner. Keep the key in the
   gitignored `log-hub.local.json`, never in the tracked `log-hub.json`.
+- **An access token reads what you can see.** Whoever has your
+  [personal access token](access-tokens.md) can read your sessions. Never paste it into a chat with
+  Claude: the transcript is uploaded.
 - **The server can make the hook run `claude -p`**, with your Claude Code account and usage.
 - **The hook runs with your user rights**, like any Claude Code plugin.
 - **The installer is fetched with `npx` from the server** with no checksum or signature, so it is

@@ -6,6 +6,7 @@ import type { ParsedSession, PromptTurn } from './types';
 import type { ModelPricingMap } from '../../../../models/pricing';
 import { getIcon, getCollapsedSummary, sortRawLogs } from './raw-logs/utils';
 import { TurnHeader } from './TurnHeader';
+import { getSessionLogsErrorMessage } from './session-logs-error';
 
 // ---------------------------------------------------------------------------
 // Component
@@ -14,6 +15,7 @@ import { TurnHeader } from './TurnHeader';
 interface Props {
   rawLogs: Record<string, unknown>[];
   isLoading: boolean;
+  error?: Error | null;
   parsedSession?: ParsedSession | null;
   pricing?: ModelPricingMap;
   sessionModel?: string;
@@ -22,6 +24,7 @@ interface Props {
 export function RawLogsTab({
   rawLogs,
   isLoading,
+  error,
   parsedSession,
   pricing,
   sessionModel,
@@ -32,6 +35,16 @@ export function RawLogsTab({
     return (
       <div className="flex h-full items-center justify-center">
         <Loader2 className="animate-spin" />
+      </div>
+    );
+  }
+
+  if (error && rawLogs.length === 0) {
+    return (
+      <div className="flex h-full items-center justify-center">
+        <p className="text-sm text-muted-foreground">
+          {getSessionLogsErrorMessage(error)}
+        </p>
       </div>
     );
   }

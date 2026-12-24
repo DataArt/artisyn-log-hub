@@ -1,4 +1,11 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   useQueries,
   useQuery,
@@ -7,6 +14,7 @@ import {
   type UseQueryResult,
 } from '@tanstack/react-query';
 import {
+  fetchSessionLogBlock,
   fetchSessionLogPart,
   fetchSessionLogParts,
   type SessionLogLine,
@@ -24,9 +32,19 @@ import {
   isRootSessionLogPart,
   sessionLogPartKey,
 } from './assemble-session-logs';
+import {
+  blocksOfLoadedPart,
+  isLoadedInBlocks,
+  loadSessionLogPart,
+  type LoadedLogPart,
+} from './load-session-log-part';
+import { LogLoadStore } from './log-load-store';
 
 /** How many sub-agent parts load at the same time (the root parts never wait for this). */
 export const PART_LOAD_CONCURRENCY = 3;
+
+/** How many blocks of a root part load at the same time; a sub-agent part loads one by one. */
+const ROOT_BLOCK_CONCURRENCY = 3;
 
 const AGENT_PREFIX = 'agent-';
 
@@ -70,6 +88,12 @@ export interface SessionLogPartsResult {
   loaded: number;
   total: number;
   allLoaded: boolean;
+  /** Loads the manifest and the parts that failed again. */
+  retry(): void;
+  /** Progress of the parts that load in blocks. */
+  logLoad: LogLoadStore;
+  /** The first part of the root log while the rest loads in blocks; undefined once it is in. */
+  partialLogs: SessionLogsData | undefined;
 }
 
 interface PartRequests {
@@ -112,21 +136,21 @@ function partQueryKey(
  * A part whose revision changed keeps showing its previous body until the new one arrives, so
  * a live refetch never blanks a view. The cache holds older revisions under the same key prefix.
  */
-function cachedBodyOfAnyRev(
+function cachedPartOfAnyRev(
   queryClient: QueryClient,
   repoId: number,
   sessionId: string,
   part: SessionLogPart,
-): SessionLogLine[] | undefined {
-  let best: { at: number; lines: SessionLogLine[] } | undefined;
-  for (const [key, lines] of queryClient.getQueriesData<SessionLogLine[]>({
+): LoadedLogPart | undefined {
+  let best: { at: number; loaded: LoadedLogPart } | undefined;
+  for (const [key, loaded] of queryClient.getQueriesData<LoadedLogPart>({
     queryKey: partQueryKey(repoId, sessionId, part),
   })) {
-    if (lines === undefined) continue;
+    if (loaded === undefined) continue;
     const at = queryClient.getQueryState(key)?.dataUpdatedAt ?? 0;
-    if (best === undefined || at > best.at) best = { at, lines };
+    if (best === undefined || at > best.at) best = { at, loaded };
   }
-  return best?.lines;
+  return best?.loaded;
 }
 
 /** `ids` (with `agent-` prefix) plus, when asked, every descendant by `parentSessionId`. */
@@ -160,6 +184,10 @@ function collectTargetIds(
  * root's claude and artisyn parts at once, and sub-agent parts only on `requestAgent` /
  * `requestAll`, at most {@link PART_LOAD_CONCURRENCY} at a time. Part keys carry the revision
  * and never go stale, so a manifest refetch reloads only the parts that are loaded and changed.
+ *
+ * A part of several blocks loads block by block. `logsData` appears only when it is complete;
+ * until then `partialLogs` holds its first blocks. When the log changes, also during the load,
+ * the blocks with an unchanged revision are reused.
  */
 export function useSessionLogParts({
   repoId,
@@ -187,22 +215,67 @@ export function useSessionLogParts({
   });
   const manifest = manifestQuery.data;
 
+  const scope = `${repoId}|${sessionId ?? ''}|${teamId ?? ''}`;
+  const logLoad = useMemo(() => new LogLoadStore(), [scope]);
+
+  const loadPart = useCallback(
+    (
+      part: SessionLogPart,
+      context: { signal: AbortSignal },
+    ): Promise<LoadedLogPart> => {
+      const fetchWhole = async (p: SessionLogPart) =>
+        fetchSessionLogPart(repoId, sessionId!, p, teamId);
+      if (!isLoadedInBlocks(part)) {
+        return fetchWhole(part).then((lines) => ({ lines }));
+      }
+      // Reading the signal makes the query stop when nothing shows this revision any more.
+      const { signal } = context;
+      return loadSessionLogPart(part, {
+        fetchWhole,
+        fetchBlock: (p, blockNo) =>
+          fetchSessionLogBlock(repoId, sessionId!, p, blockNo, teamId, signal),
+        reloadPart: async (p) => {
+          await queryClient.refetchQueries(
+            { queryKey: manifestKey, exact: true },
+            { cancelRefetch: false },
+          );
+          const key = sessionLogPartKey(p);
+          return queryClient
+            .getQueryData<SessionLogPartsManifest>(manifestKey)
+            ?.parts.find((x) => sessionLogPartKey(x) === key);
+        },
+        known: logLoad.knownBlocks(part, () => {
+          const cached = cachedPartOfAnyRev(
+            queryClient,
+            repoId,
+            sessionId!,
+            part,
+          );
+          return cached === undefined ? new Map() : blocksOfLoadedPart(cached);
+        }),
+        concurrency: isRootSessionLogPart(part) ? ROOT_BLOCK_CONCURRENCY : 1,
+        signal,
+        onVersion: (p) => logLoad.startVersion(p),
+        onBlock: () => logLoad.blockLoaded(part),
+      });
+    },
+    [repoId, sessionId, teamId, queryClient, manifestKey, logLoad],
+  );
+
   const partOptions = useCallback(
     (part: SessionLogPart) => ({
       queryKey: [...partQueryKey(repoId, sessionId!, part), part.rev],
-      queryFn: () => {
-        const load = () =>
-          fetchSessionLogPart(repoId, sessionId!, part, teamId);
+      queryFn: (context: { signal: AbortSignal }) => {
+        const load = () => loadPart(part, context);
         return isRootSessionLogPart(part) ? load() : limiter(load);
       },
       staleTime: Infinity,
       // A key is one immutable revision: deep-comparing a large body buys nothing.
       structuralSharing: false,
     }),
-    [repoId, sessionId, teamId, limiter],
+    [repoId, sessionId, limiter, loadPart],
   );
 
-  const scope = `${repoId}|${sessionId ?? ''}|${teamId ?? ''}`;
   const [requests, setRequests] = useState<PartRequests>({
     scope,
     ids: new Set(),
@@ -226,7 +299,7 @@ export function useSessionLogParts({
   // No `combine`: useQueries runs a combined value through `replaceEqualDeep`, which would walk
   // every loaded log body on each state change of any part. The results array is read directly
   // and the bodies map is rebuilt only when a part's data revision (`dataUpdatedAt`) changes.
-  const partResults: UseQueryResult<SessionLogLine[]>[] = useQueries({
+  const partResults: UseQueryResult<LoadedLogPart>[] = useQueries({
     queries: wantedParts.map((p) => ({ ...partOptions(p), enabled })),
   });
 
@@ -250,13 +323,23 @@ export function useSessionLogParts({
     const results = partResultsRef.current;
     wantedParts.forEach((part, i) => {
       const lines =
-        results[i]?.data ??
-        cachedBodyOfAnyRev(queryClient, repoId, sessionId, part);
+        results[i]?.data?.lines ??
+        cachedPartOfAnyRev(queryClient, repoId, sessionId, part)?.lines;
       if (lines !== undefined) map.set(sessionLogPartKey(part), lines);
     });
     return map;
     // `bodiesVersion` stands for the part results: it changes exactly when a body does.
   }, [wantedParts, bodiesVersion, queryClient, repoId, sessionId]);
+
+  // Only now, with the complete log on screen, may its blocks go: dropping them when the load
+  // ends would leave a moment with neither.
+  useEffect(() => {
+    wantedParts.forEach((part, i) => {
+      if (partResultsRef.current[i]?.data !== undefined) {
+        logLoad.finish(sessionLogPartKey(part));
+      }
+    });
+  }, [wantedParts, bodiesVersion, logLoad]);
 
   const rootReady =
     manifest !== undefined &&
@@ -272,13 +355,34 @@ export function useSessionLogParts({
     [manifest, rootReady, bodies],
   );
 
+  const shownRootLines = useSyncExternalStore(logLoad.subscribe, () =>
+    sessionId === undefined
+      ? undefined
+      : logLoad.shownLines(sessionLogPartKey({ sessionId, logType: 'claude' })),
+  );
+  // Prompts can be shown early only when nothing but the end of the claude log is missing.
+  const partialLogs = useMemo(() => {
+    if (manifest === undefined || rootReady || shownRootLines === undefined) {
+      return undefined;
+    }
+    const partial = new Map(bodies);
+    for (const part of manifest.parts.filter(isRootSessionLogPart)) {
+      const key = sessionLogPartKey(part);
+      if (partial.has(key)) continue;
+      if (part.logType !== 'claude') return undefined;
+      partial.set(key, shownRootLines);
+    }
+    return assembleSessionLogs(manifest, partial);
+  }, [manifest, rootReady, bodies, shownRootLines]);
+
+  const subagents = (logsData ?? partialLogs)?.subagents;
   const subagentLogsMap = useMemo(() => {
     const map = new Map<string, Record<string, unknown>[]>();
-    for (const sa of logsData?.subagents ?? []) {
+    for (const sa of subagents ?? []) {
       map.set(stripAgentPrefix(sa.sessionId), sa.logs);
     }
     return map;
-  }, [logsData]);
+  }, [subagents]);
 
   const subParts = useMemo(
     () => manifest?.parts.filter((p) => !isRootSessionLogPart(p)) ?? [],
@@ -354,6 +458,14 @@ export function useSessionLogParts({
     });
   }, [loadParts, scope]);
 
+  const { refetch: refetchManifest, isError: manifestFailed } = manifestQuery;
+  const retry = useCallback(() => {
+    if (manifestFailed) void refetchManifest();
+    for (const r of partResultsRef.current) {
+      if (r.isError) void r.refetch();
+    }
+  }, [manifestFailed, refetchManifest]);
+
   const total = manifest?.parts.length ?? 0;
   const loaded = manifest ? bodies.size : 0;
   const allLoaded = manifest !== undefined && loaded === total;
@@ -388,5 +500,8 @@ export function useSessionLogParts({
     loaded,
     total,
     allLoaded,
+    retry,
+    logLoad,
+    partialLogs,
   };
 }

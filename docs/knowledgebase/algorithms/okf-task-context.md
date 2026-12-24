@@ -24,7 +24,7 @@ task is often just a one-line question, which stays as it is.
 - Implementation: `server/src/logs/okf/okf-task-context.ts` (`cleanTaskText`,
   `filterUserPrompts`, `isTaskContextKbPath`).
 - Callers: `server/src/logs/okf/okf-usage.service.ts` (agent `taskHead` = `cleanTaskText` of the
-  node log's `first_prompt`, cut to `TASK_HEAD_MAX_CHARS` = 200), `okf-facts.service.ts`
+  node log's `first_prompt`, cut to `TASK_HEAD_MAX_CHARS` = 200), `okf-node-facts.ts`
   (`prompts`, sub-agent `prompt`; `isTaskContextKbPath` splits each agent's reads into `kbReads` /
   `kbSeq` and `otherReadsTop`).
 - Twins: none. The slash-command shape rule (whichever of `<command-message>` /

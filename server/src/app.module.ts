@@ -55,8 +55,13 @@ import {
 } from './logs/gzip-sniff.middleware';
 import { ApiKeyPrecheckMiddleware } from './api-keys/api-key-precheck.middleware';
 import { LogsModule } from './logs/logs.module';
+import { BodyBlocksModule } from './logs/body-blocks/body-blocks.module';
 import { PartCacheModule } from './logs/part-cache/part-cache.module';
 import { PostTurnAnalysisModule } from './logs/post-turn-analysis/post-turn-analysis.module';
+import { M2M_ROUTES, M2mAuthMiddleware } from './m2m/m2m-auth.middleware';
+import { M2mModule } from './m2m/m2m.module';
+import { PatMiddleware } from './pat/pat.middleware';
+import { PatModule } from './pat/pat.module';
 import { RequestMetricsMiddleware } from './system-info/request-metrics.middleware';
 import { SecretAuditModule } from './secrets/secret-audit.module';
 import { SecretScanModule } from './secrets/secret-scan.module';
@@ -133,6 +138,7 @@ function requireSessionSecret(): string {
     LoadGovernorModule,
     SecretScanModule,
     PartCacheModule,
+    BodyBlocksModule,
     HealthModule,
     UsersModule,
     AuthModule,
@@ -151,6 +157,8 @@ function requireSessionSecret(): string {
     ModelPricingModule,
     LogHubReleaseModule,
     LogRetentionModule,
+    M2mModule,
+    PatModule,
   ],
 })
 export class AppModule implements NestModule, BeforeApplicationShutdown {
@@ -219,6 +227,10 @@ export class AppModule implements NestModule, BeforeApplicationShutdown {
       .apply(ApiKeyPrecheckMiddleware)
       .forRoutes(...LOG_INGEST_ROUTES, ...HOOK_API_ROUTES);
 
+    // The M2M API authenticates by its own token only, checked here for the same reason: before any
+    // body is parsed. Session, passport and the other credentials are excluded from its routes.
+    consumer.apply(M2mAuthMiddleware).forRoutes(M2M_ROUTES);
+
     // TRUST_PROXY wins over COOKIE_SECURE when enabled: behind a reverse proxy the
     // cookie's secure flag is derived per-request from X-Forwarded-Proto
     // (`secure: 'auto'` + `proxy: true`) instead of a static env value. Off by
@@ -264,21 +276,28 @@ export class AppModule implements NestModule, BeforeApplicationShutdown {
         throwMiddlewareErrors(passport.initialize()),
         throwMiddlewareErrors(passport.session()),
       )
-      .exclude(...LOG_INGEST_ROUTES, ...HOOK_API_ROUTES)
+      .exclude(...LOG_INGEST_ROUTES, ...HOOK_API_ROUTES, M2M_ROUTES)
       .forRoutes('*');
 
     // Mode 1 identity hint (X-LogHub-Identify-As, the VS Code extension's frames): right after
     // passport, so it runs before every guard; same routes as the session middleware.
     consumer
       .apply(IdentifyHintMiddleware)
-      .exclude(...LOG_INGEST_ROUTES, ...HOOK_API_ROUTES)
+      .exclude(...LOG_INGEST_ROUTES, ...HOOK_API_ROUTES, M2M_ROUTES)
+      .forRoutes('*');
+
+    // Personal access token (Authorization: Bearer lhp_…): after the session, because the token wins
+    // over a cookie sent with it; same routes as the session middleware.
+    consumer
+      .apply(PatMiddleware)
+      .exclude(...LOG_INGEST_ROUTES, ...HOOK_API_ROUTES, M2M_ROUTES)
       .forRoutes('*');
 
     // VS Code sign-in token (Authorization: Bearer, FR-12 of 2026-12-19-vscode-extension): the
     // extension's API calls and frames on a remote Log Hub; same routes as the session middleware.
     consumer
       .apply(VscodeBearerMiddleware)
-      .exclude(...LOG_INGEST_ROUTES, ...HOOK_API_ROUTES)
+      .exclude(...LOG_INGEST_ROUTES, ...HOOK_API_ROUTES, M2M_ROUTES)
       .forRoutes('*');
 
     // Must precede the log-route body parser registered by LogsModule (root-module middleware

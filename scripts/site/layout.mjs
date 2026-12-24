@@ -23,6 +23,7 @@ export const OG_IMAGE_ALT = 'Artisyn Log Hub: It ran alone for 10 minutes, cost 
 const SECTION_LABELS = [
   ['Get started', 'Get started'],
   ['Configuration', 'Configuration'],
+  ['Part of a larger solution', 'Integration'],
   ['Using Log Hub', 'Using Log Hub'],
   ['Data and security', 'Data & security'],
 ];

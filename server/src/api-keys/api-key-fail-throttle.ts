@@ -37,8 +37,10 @@ export class ApiKeyFailThrottle {
   private totals: WindowTotals = { failures: 0, throttled: 0 };
   private timer: NodeJS.Timeout | null = null;
 
+  /** `subject` names the counted credential in the log line. */
   constructor(
     private readonly write: (line: string) => void,
+    private readonly subject = 'API keys',
     private readonly windowMs = API_KEY_FAIL_WINDOW_MS,
     private readonly now: () => number = Date.now,
   ) {}
@@ -76,7 +78,7 @@ export class ApiKeyFailThrottle {
     }
     const minutes = Math.round(this.windowMs / 60_000);
     this.write(
-      `Failed API keys in the last ${minutes} min: ${failures} attempt(s), ${throttled} answered 429, ` +
+      `Failed ${this.subject} in the last ${minutes} min: ${failures} attempt(s), ${throttled} answered 429, ` +
         `${sources} source(s) counted, ${over} over the limit of ${this.limit}` +
         `${top ? `, most from ${safeLogText(top[0], 64)} (${top[1]})` : ''}`,
     );
@@ -101,7 +103,10 @@ export class ApiKeyFailThrottle {
 
 const logger = new Logger('ApiKeyThrottle');
 
-/** The per-worker throttle shared by every API-key-authenticated route. */
+/**
+ * The per-worker throttle shared by every API-key-authenticated route. M2M tokens have an instance
+ * of their own (`m2m/m2m-auth.middleware.ts`).
+ */
 export const apiKeyFailThrottle = new ApiKeyFailThrottle((line) =>
   logger.warn(line),
 );

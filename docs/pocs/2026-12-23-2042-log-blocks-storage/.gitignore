@@ -1,0 +1,10 @@
+# dependencies
+node_modules/
+# build output
+dist/
+# runtime garbage
+*.log
+.env
+# generated transcripts and raw measurement output
+data/
+results/

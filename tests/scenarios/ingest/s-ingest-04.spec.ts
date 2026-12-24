@@ -434,7 +434,7 @@ test('@S-INGEST-04 a big session over v2 in chunks: retry, foreign parameters, b
     await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000 });
     expect(await storedBody(db, M, 'claude')).toEqual(mLines);
     await expect.poll(() => processedSizes(db, M)).toEqual([body.length]);
-    expect(stagedFiles(uid), 'no staged slice left after completion').toEqual([]);
+    await expect.poll(() => stagedFiles(uid), { message: 'no staged slice left after completion', timeout: 15_000 }).toEqual([]);
   });
 
   await test.step('13. FR-11: two concurrent last slices flip the row once — one ingest, one measurement; no staged file left', async () => {
@@ -453,7 +453,8 @@ test('@S-INGEST-04 a big session over v2 in chunks: retry, foreign parameters, b
     await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000 });
     expect(await storedBody(db, R, 'claude')).toEqual(rLines);
     await expect.poll(() => measurementOutcomes(db, R)).toEqual(['success']);
-    expect(stagedFiles(uid)).toEqual([]);
+    // The worker deletes the row, records the measurement and only then unlinks the slices one by one.
+    await expect.poll(() => stagedFiles(uid), { message: 'no staged slice left after the race', timeout: 15_000 }).toEqual([]);
   });
 
   await test.step('14. FR-11 compat: a row an older server staged plain as one reassembled <uploadId>.raw is still ingested, and its file is deleted', async () => {
@@ -471,7 +472,7 @@ test('@S-INGEST-04 a big session over v2 in chunks: retry, foreign parameters, b
     );
     await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000 });
     expect(await storedBody(db, L, 'claude')).toEqual(lLines);
-    expect(stagedFiles(uid)).toEqual([]);
+    await expect.poll(() => stagedFiles(uid), { message: 'the legacy .raw file is deleted', timeout: 15_000 }).toEqual([]);
   });
 
   await test.step('15. FR-11: no staged file of any slice is left after a partial-upload expiry or a foreign-session rejection; the healed rows of step 10 left none either', async () => {
@@ -482,7 +483,7 @@ test('@S-INGEST-04 a big session over v2 in chunks: retry, foreign parameters, b
     expect(stagedFiles(uid)).toEqual([`${uid}.chunk0.gz`]);
     await db.query("UPDATE upload_queue SET updated_at = now() - interval '2 days' WHERE upload_id = $1", [uid]);
     await expect.poll(async () => (await queueRow(uid)) ?? null, { message: 'expired by the partial-upload sweep', timeout: 15_000 }).toBeNull();
-    expect(stagedFiles(uid)).toEqual([]);
+    await expect.poll(() => stagedFiles(uid), { message: 'the expired slice is deleted', timeout: 15_000 }).toEqual([]);
 
     // User B uploads a chunked claude log into A's session S: the queue rejects the foreign session.
     const foreign = randomUUID();
@@ -540,7 +541,7 @@ test('@S-INGEST-04 a big session over v2 in chunks: retry, foreign parameters, b
     await expect
       .poll(async () => (await failedChunkRecords(db, F)).map((r) => r.reason), { message: 'the completed row dropped its record', timeout: 15_000 })
       .toEqual(['ingest-error']);
-    expect(stagedFiles(staged)).toEqual([]);
+    await expect.poll(() => stagedFiles(staged), { message: 'the reprocessed row left no file', timeout: 15_000 }).toEqual([]);
 
     // A partial upload of F stays staged until the session is deleted.
     const uid = randomUUID();

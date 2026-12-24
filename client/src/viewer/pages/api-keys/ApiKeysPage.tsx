@@ -1,25 +1,25 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pencil, Trash2 } from 'lucide-react';
 import { useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
+import type { CreatedPersonalAccessToken } from '../../../models/personal-access-tokens';
 import {
   type ApiKey,
+  type CreatedApiKey,
   createApiKey,
   deleteApiKey,
   fetchApiKeys,
   updateApiKey,
 } from '../../api';
 import { Badge } from '../../ui/badge';
-import {
-  ApiKeyRevealBanner,
-  OldFormatKeysBanner,
-  type RevealedKey,
-} from './ApiKeyBanners';
+import { AccessTokensTab } from './AccessTokensTab';
+import { OldFormatKeysBanner } from './ApiKeyBanners';
 import { Button } from '../../ui/button';
 import { DatePickerPopover } from '../../ui/date-picker-popover';
-import { API_KEYS_TABS, tabsOf, type ApiKeysTab } from '../../tab-ids';
+import { API_KEYS_TABS, tabsOf } from '../../tab-ids';
 import { PageTabs, PageTabsContent } from '../../ui/page-tabs';
 import { InstallTab } from './InstallTab';
+import { SecretRevealBanner } from './SecretRevealBanner';
 
 const TABS = tabsOf('apikeys').map((r) => ({
   value: r.id,
@@ -27,28 +27,31 @@ const TABS = tabsOf('apikeys').map((r) => ({
   description: r.description,
 }));
 
-/**
- * The tab a link asked for through `navigate(path, { state: { apiKeysTab } })` (the All views
- * map), or `install`. API-keys tabs have no URL param, so the state is read once.
- */
-function initialApiKeysTab(state: unknown): ApiKeysTab {
-  const wanted: unknown =
-    typeof state === 'object' && state !== null && 'apiKeysTab' in state
-      ? state.apiKeysTab
-      : undefined;
-  return API_KEYS_TABS.find((t) => t === wanted) ?? 'install';
+/** URL-backed tab: the `tab` param, else the first tab, which is left out of the URL. */
+function useApiKeysTabState() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const wanted = searchParams.get('tab');
+  const tab = API_KEYS_TABS.find((t) => t === wanted) ?? API_KEYS_TABS[0];
+
+  function setTab(next: string) {
+    const nextParams = new URLSearchParams(searchParams);
+    if (next === API_KEYS_TABS[0]) nextParams.delete('tab');
+    else nextParams.set('tab', next);
+    setSearchParams(nextParams, { replace: true });
+  }
+
+  return { tab, setTab };
 }
 
 export function ApiKeysPage() {
   const queryClient = useQueryClient();
-  const location = useLocation();
-  const [activeTab, setActiveTab] = useState<ApiKeysTab>(() =>
-    initialApiKeysTab(location.state),
-  );
+  const { tab, setTab } = useApiKeysTabState();
   const [newKeyName, setNewKeyName] = useState('');
   const [newKeyExpiry, setNewKeyExpiry] = useState('');
   const [error, setError] = useState('');
-  const [revealed, setRevealed] = useState<RevealedKey | null>(null);
+  const [revealed, setRevealed] = useState<CreatedApiKey | null>(null);
+  const [revealedToken, setRevealedToken] =
+    useState<CreatedPersonalAccessToken | null>(null);
 
   const { data: keys = [], isLoading } = useQuery({
     queryKey: ['api-keys'],
@@ -60,7 +63,7 @@ export function ApiKeysPage() {
       createApiKey(newKeyName.trim(), newKeyExpiry || undefined),
     onSuccess: (key) => {
       void queryClient.invalidateQueries({ queryKey: ['api-keys'] });
-      setRevealed({ key });
+      setRevealed(key);
       setNewKeyName('');
       setNewKeyExpiry('');
       setError('');
@@ -111,8 +114,8 @@ export function ApiKeysPage() {
     <div className="flex flex-col h-full overflow-hidden">
       <PageTabs
         tabs={TABS}
-        value={activeTab}
-        onValueChange={(v) => setActiveTab(v as ApiKeysTab)}
+        value={tab}
+        onValueChange={setTab}
         className="flex flex-col h-full"
         testIdGroup="apikeys"
       >
@@ -123,8 +126,11 @@ export function ApiKeysPage() {
         <PageTabsContent value="keys" className="flex-1 overflow-y-auto">
           <div className="flex flex-col p-6 gap-6">
             {revealed && (
-              <ApiKeyRevealBanner
-                revealed={revealed}
+              <SecretRevealBanner
+                title="Save this key — it won't be shown again."
+                value={revealed.key}
+                testId="api-key-revealed"
+                valueTestId="api-key-revealed-key"
                 onDismiss={() => setRevealed(null)}
               />
             )}
@@ -269,6 +275,16 @@ export function ApiKeysPage() {
               </div>
             )}
           </div>
+        </PageTabsContent>
+
+        <PageTabsContent
+          value="access-tokens"
+          className="flex-1 overflow-y-auto"
+        >
+          <AccessTokensTab
+            revealed={revealedToken}
+            onReveal={setRevealedToken}
+          />
         </PageTabsContent>
       </PageTabs>
     </div>

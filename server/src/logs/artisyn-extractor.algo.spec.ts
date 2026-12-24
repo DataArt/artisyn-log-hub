@@ -1,8 +1,12 @@
 /**
  * Table test for docs/knowledgebase/algorithms/session-time-span.md: each row's lines become
- * one artisyn upload and run through `extractTimestampRange`.
+ * one artisyn upload and run through `extractTimestampRange`, from memory and from a line file.
  */
 import { loadExamples } from '../../../scripts/algo-docs/load-examples.cjs';
+import {
+  LINE_SOURCE_KINDS,
+  withLineSource,
+} from '../../test/helpers/line-sources.helper';
 import { extractTimestampRange } from './artisyn-extractor';
 
 /** Every line of one upload carries the same session id, as the hook writes it. */
@@ -15,6 +19,14 @@ const rows = loadExamples<
   { startTime: string | null; endTime: string | null }
 >('session-time-span');
 
-it.each(rows)('$id', ({ input, expected }) => {
-  expect(extractTimestampRange(input.lines.map(toLine))).toEqual(expected);
+describe.each(LINE_SOURCE_KINDS)('%s source', (kind) => {
+  it.each(rows)('$id', async ({ input, expected }) => {
+    expect(
+      await withLineSource(
+        kind,
+        input.lines.map(toLine),
+        extractTimestampRange,
+      ),
+    ).toEqual(expected);
+  });
 });

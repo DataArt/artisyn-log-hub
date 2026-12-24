@@ -37,69 +37,115 @@ import {
 } from '../session-tree-metrics.sql';
 import type { TeamScope } from '../team-scope';
 
+/** One week of the period. */
 export interface ExecutiveSummaryWeekBucket {
+  /** First day of the week in UTC, as `YYYY-MM-DD`: a Monday, or the first day of the period. */
   weekStart: string;
+  /** Number of sessions that started in the week. */
   sessionCount: number;
+  /** Their cost in US dollars. */
   totalCost: number;
 }
 
+/** Sessions of one model. */
 export interface ExecutiveSummaryModelMixEntry {
-  model: string;
-  sessionCount: number;
-  share: number;
-  cost: number;
-  costShare: number;
   /**
-   * Only under `split=effort` (2026-12-11 effort-level-per-call): the effort level of this
-   * (root model, level) row; null = not reported. A session counts once per level its tree ran
-   * at, so `sessionCount` / `share` do not sum to the total (`sessionCountNonAdditive`); the
-   * per-level costs of a model sum to its unsplit cost.
+   * Id of the first model that the session itself used. The whole session counts for it, also when
+   * it switched models or its sub-agents used others. `unknown` when it is not known.
    */
+  model: string;
+  /**
+   * Number of sessions with this model; with `split=effort`, those that ran at the level of the
+   * row.
+   */
+  sessionCount: number;
+  /** `sessionCount` divided by all sessions, 0 to 1. */
+  share: number;
+  /**
+   * Cost of these sessions in US dollars, including their sub-agents of other models; with
+   * `split=effort`, only the part of the level.
+   */
+  cost: number;
+  /** `cost` divided by the whole cost, 0 to 1. */
+  costShare: number;
+  // Only under `split=effort` (2026-12-11 effort-level-per-call): the effort level of this
+  // (root model, level) row; null = not reported. A session counts once per level its tree ran
+  // at, so `sessionCount` / `share` do not sum to the total (`sessionCountNonAdditive`); the
+  // per-level costs of a model sum to its unsplit cost.
+  /** Only with `split=effort`: the effort level of the row. Null when it was not reported. */
   effort?: string | null;
 }
 
+/** One of the most expensive sessions. */
 export interface ExecutiveSummaryTopSession {
-  startTime: string;
-  userEmail: string;
-  branch: string | null;
-  workTimeMs: number;
-  cost: number;
-  model: string | null;
-  inputTokens: number;
-  outputTokens: number;
-  cacheReadTokens: number;
-  cacheWriteTokens: number;
   /**
-   * `'unknown-model'` when this session reports a model that has no `model_pricing` row,
-   * so the report and its PDF can show the no-pricing badge on the row instead of a
-   * figure that silently omits this session's spend. `null` whenever the cost is trustworthy
-   * — including a session with no stats at all, which has nothing to price.
-   *
-   * Independent of the report-level `excludedSessionCount` / `excludedModels`, which stay the
-   * aggregate disclosure over the same underlying signal.
+   * When the session started, as a date and time with the offset from UTC, in the text format of
+   * PostgreSQL rather than ISO 8601.
+   */
+  startTime: string;
+  /** Email address of the user who recorded the session. */
+  userEmail: string;
+  /** Git branch of the session. Null when it is unknown. */
+  branch: string | null;
+  /** Time in milliseconds from each prompt to the end of its answer, added up. */
+  workTimeMs: number;
+  /** Cost in US dollars, sub-agents included. 0 when it is unknown, see `costUnavailableReason`. */
+  cost: number;
+  /** Id of the first model that the session itself used. Null when it is unknown. */
+  model: string | null;
+  /** Input tokens, without the prompt cache and without sub-agents. */
+  inputTokens: number;
+  /** Output tokens, without sub-agents. */
+  outputTokens: number;
+  /** Tokens read from the prompt cache, without sub-agents. */
+  cacheReadTokens: number;
+  /** Tokens written to the prompt cache, without sub-agents. */
+  cacheWriteTokens: number;
+  // `'unknown-model'` when this session reports a model that has no `model_pricing` row,
+  // so the report and its PDF can show the no-pricing badge on the row instead of a
+  // figure that silently omits this session's spend. `null` whenever the cost is trustworthy
+  // — including a session with no stats at all, which has nothing to price.
+  //
+  // Independent of the report-level `excludedSessionCount` / `excludedModels`, which stay the
+  // aggregate disclosure over the same underlying signal.
+  /**
+   * `unknown-model` when some model of the session, sub-agents included, has no price in Log Hub,
+   * so `cost` is 0. Null otherwise.
    */
   costUnavailableReason: 'unknown-model' | null;
   /**
-   * The model ids of this session's tree with no price in Log Hub (sorted; empty when
-   * everything is priced) — named by the `$???` hint. Added later; optional for consumers.
+   * Ids of the models without a price in Log Hub, in alphabetical order. Empty when all have one.
    */
   unpricedModels: string[];
   /**
-   * The level with the most output tokens over the session tree's transcript calls; null = not
-   * reported (2026-12-11 effort-level-per-call). Added later; optional for consumers.
+   * The effort level with the most output tokens, sub-agents included. Null when it was not
+   * reported.
    */
   dominantEffort: string | null;
 }
 
+/** Sessions of one user. */
 export interface ExecutiveSummaryEngineerEntry {
+  /** Email address of the user. */
   userEmail: string;
+  /** Number of sessions of the user. */
   sessionCount: number;
+  /** Share of the whole cost, 0 to 1. Not a share of the sessions. */
   share: number;
+  /** Cost of these sessions in US dollars, sub-agents included. */
   totalCost: number;
+  /** `totalCost` divided by `sessionCount`. */
   avgCostPerSession: number;
+  /**
+   * Average work time of a session in milliseconds, without the pauses between an answer and the
+   * next prompt.
+   */
   avgSessionLengthMs: number;
+  /** Cost in US dollars per line written by edits of files. 0 when no line was written. */
   costPerLine: number;
+  /** Lines written per hour of work time. 0 without work time. */
   linesPerHour: number;
+  /** Average number of sub-agents in a session. */
   subAgentsPerSession: number;
 }
 
@@ -107,19 +153,31 @@ export interface ExecutiveSummaryEngineerEntry {
 // startDate - 1ms], i.e. the immediately preceding window of equal length.
 // Populated with the same four headline metrics the KPI tiles compare
 // against; `null` on the report exactly when this window has 0 sessions.
+/** The period of the same length just before the requested one. */
 export interface ExecutiveSummaryPreviousPeriod {
+  /** Cost in US dollars, sub-agents included. */
   totalCost: number;
+  /** Number of sessions. */
   totalSessions: number;
+  /** Number of users with a session. */
   activeUsers: number;
+  /** `totalCost` divided by `totalSessions`. */
   avgCostPerSession: number;
 }
 
 // Sits alongside (not inside) totalCost — its own KPI
 // tile, scoped by joining `turn_end_advisor_runs.session_id` directly to sessions/logs
 // for the same branch/user/date filters the rest of the report uses, no marker scan.
+/**
+ * What the automatic cost reviews of sessions cost. They are not in `totalCost`, and the `attr` and
+ * `tag` filters do not apply to them.
+ */
 export interface ExecutiveSummaryAdvisorSpend {
+  /** Number of reviews, failed ones included. */
   evaluationCount: number;
+  /** Number of sessions that were reviewed. */
   distinctInvokingSessions: number;
+  /** Cost of the reviews in US dollars. */
   costUsd: number;
 }
 
@@ -132,34 +190,75 @@ export interface ExecutiveSummaryAdvisorSpend {
 // (`docs/knowledgebase/db-tables.md`'s `session_attribution_runs` entry). A run row with no
 // `invoking_session_id` (a marker written before the field existed) is excluded rather than
 // guessed at.
+/**
+ * What the evaluations of session attributes cost. They are not in `totalCost`, and the `attr` and
+ * `tag` filters do not apply to them.
+ */
 export interface ExecutiveSummaryAttributionSpend {
+  /** Number of evaluations, failed ones included. */
   evaluationCount: number;
+  /** Number of sessions that were evaluated. */
   distinctInvokingSessions: number;
+  /** Cost of the evaluations in US dollars. */
   costUsd: number;
 }
 
+/** Cost and use of Claude Code in a repository. */
 export interface ExecutiveSummaryReport {
+  /**
+   * Cost of the sessions in US dollars, sub-agents included. Sessions without a known cost add
+   * nothing, see `excludedSessionCount`.
+   */
   totalCost: number;
+  /** Number of sessions, sub-agents not counted. */
   totalSessions: number;
+  /** Number of users with a session. */
   activeUsers: number;
+  /** Number of members of the team, whether they had a session or not. Null without `teamId`. */
   teamSize: number | null;
+  /** `totalCost` divided by `totalSessions`. 0 without sessions. */
   avgCostPerSession: number;
+  /**
+   * Lines written by edits of files, sub-agents included: the length of the new text, not a
+   * difference.
+   */
   totalLinesChanged: number;
+  /** `totalCost` divided by `totalLinesChanged`. 0 when no line was written. */
   avgCostPerLine: number;
+  /** Lines written per hour of work time. 0 without work time. */
   avgLinesPerHour: number;
+  /**
+   * Average work time of a session in milliseconds, without the pauses between an answer and the
+   * next prompt.
+   */
   avgSessionLengthMs: number;
+  /** Number of sessions whose cost is unknown. They count as 0 in every cost here. */
   excludedSessionCount: number;
+  /**
+   * Ids of the models without a price in Log Hub that cause this. `unknown` stands for a session
+   * whose model is not known.
+   */
   excludedModels: string[];
+  /** The period of the same length just before this one. Null when it has no sessions. */
   previousPeriod: ExecutiveSummaryPreviousPeriod | null;
+  /**
+   * The period by weeks, in order of time, also the weeks without sessions. The first and the last
+   * can be shorter.
+   */
   weeklyBuckets: ExecutiveSummaryWeekBucket[];
+  /** Sessions by model, the most used first. */
   modelMix: ExecutiveSummaryModelMixEntry[];
+  /** The 5 most expensive sessions. */
   topSessions: ExecutiveSummaryTopSession[];
+  /** Sessions by user, the most expensive first. */
   engineerBreakdown: ExecutiveSummaryEngineerEntry[];
+  /** What the automatic cost reviews of sessions cost. */
   advisorSpend: ExecutiveSummaryAdvisorSpend;
+  /** What the evaluations of session attributes cost. */
   attributionSpend: ExecutiveSummaryAttributionSpend;
   /**
-   * Present (always `true`) only under `split=effort`: the per-level `modelMix` session counts
-   * fan out and do not sum to `totalSessions`.
+   * Only with `split=effort`: a reminder that a session counts in every level it ran at, so the
+   * session counts of `modelMix` add up to more than `totalSessions`.
    */
   sessionCountNonAdditive?: true;
 }

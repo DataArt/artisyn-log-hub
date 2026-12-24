@@ -9,6 +9,7 @@ import {
 import type { Request, Response } from 'express';
 import { AnonymousErrorLog, safeLogText } from './anonymous-error-log';
 import { requestSourceKey } from './bounded-counter';
+import { getErrorAnswerHook } from './error-answer-hook';
 import { hasSessionCookie } from './session-cookie';
 
 /** Longest error message written to a log line. */
@@ -40,6 +41,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
     let results: unknown[] | undefined;
     let field: string | undefined;
     let code: string | undefined;
+    let existing: object | undefined;
     // The thrower logs these answers itself as one count per window (FR-29 failed-key 429s).
     let aggregatedLog = false;
 
@@ -85,6 +87,10 @@ export class HttpExceptionFilter implements ExceptionFilter {
         }
         if (typeof resp['code'] === 'string') {
           code = resp['code'];
+        }
+        // M2M 409: the object that already exists, with its id and current attributes.
+        if (typeof resp['existing'] === 'object' && resp['existing'] !== null) {
+          existing = resp['existing'];
         }
       } else {
         message = exception.message;
@@ -136,14 +142,33 @@ export class HttpExceptionFilter implements ExceptionFilter {
     if (retryAfterSeconds !== undefined) {
       response.setHeader('Retry-After', String(retryAfterSeconds));
     }
-    response.status(status).json({
-      statusCode: status,
-      message,
-      ...(error ? { error } : {}),
-      ...(conflicts ? { conflicts } : {}),
-      ...(results ? { results } : {}),
-      ...(field !== undefined ? { field } : {}),
-      ...(code !== undefined ? { code } : {}),
-    });
+    const send = (answerError: string | undefined): void => {
+      response.status(status).json({
+        statusCode: status,
+        message,
+        ...(answerError ? { error: answerError } : {}),
+        ...(conflicts ? { conflicts } : {}),
+        ...(results ? { results } : {}),
+        ...(field !== undefined ? { field } : {}),
+        ...(code !== undefined ? { code } : {}),
+        ...(existing !== undefined ? { existing } : {}),
+      });
+    };
+
+    const hook = getErrorAnswerHook(request);
+    if (hook === undefined) {
+      send(error);
+      return;
+    }
+    // Nest does not handle the rejection of an async filter, and an unhandled one ends the process.
+    hook({ status, error })
+      .then(send)
+      .catch((err: unknown) => {
+        this.logger.error(
+          `${label}: the error answer could not be sent`,
+          err instanceof Error ? err.stack : String(err),
+        );
+        response.destroy();
+      });
   }
 }

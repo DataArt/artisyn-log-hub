@@ -9,7 +9,10 @@
 //   install.sh           unchanged
 //   install.ps1          unchanged
 //   artisyn-log-hub-<version>.zip   the same five files, packed by scripts/zip-dir.js under one
-//                        folder `artisyn-log-hub/`, with env.example named .env.example again
+//                        folder `artisyn-log-hub/`, with env.example named .env.example again, plus
+//                        m2m/README.md and m2m/generate-token.js, the M2M token generator freshly
+//                        bundled by m2m/scripts/build.js. The m2m/ files are in the zip only.
+//                        Needs the generator's dependencies (npm ci --prefix m2m)
 //   log-hub-hook-<hook version>-sourcemaps.zip
 //                        one `<name>.js.map` per shipped hook `.js` (core.js and every entry) at the
 //                        zip root, from a fresh hook build (hook/scripts/build.js into hook/build/,
@@ -25,11 +28,12 @@
 // Modes:
 //   node scripts/release-kit.js --version X.Y.Z --commit <sha> --out <dir> [--vsix <file>]
 //
-//   require('scripts/release-kit.js') exports IMAGE, kitFiles, sha256sums, kitAssetNames,
+//   require('scripts/release-kit.js') exports IMAGE, kitFiles, zipFiles, sha256sums, kitAssetNames,
 //   repoRelativeMapSources and the helpers shared with scripts/local-release-bundle.js and
 //   scripts/local-loghub.js (gitCommit, hostArch, applyPlaceholders, generateReleaseEnv). The hook
-//   build (esbuild from hook/node_modules) is loaded only inside buildSourceMapsZip, so requiring
-//   this module never needs the hook's dependencies.
+//   build (esbuild from hook/node_modules) is loaded only inside buildSourceMapsZip and the
+//   generator's (from m2m/node_modules) only inside buildGenerator, so requiring this module needs
+//   the dependencies of neither.
 //
 // Exit codes: 0 after writing the kit, 1 on a usage, build or I/O error.
 const fs = require('fs');
@@ -39,10 +43,12 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { zipDir } = require('./zip-dir');
 const { sourceMapsZipName } = require('./hook-release-names.js');
+const { buildGenerator } = require('../m2m/scripts/build.js');
 
 const repoRoot = path.resolve(__dirname, '..');
 const templateDir = path.join(repoRoot, 'release-template');
 const hookBuildScript = path.join(repoRoot, 'hook', 'scripts', 'build.js');
+const m2mReadme = path.join(repoRoot, 'm2m', 'README.md');
 
 const IMAGE = 'ghcr.io/dataart/artisyn-log-hub';
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
@@ -117,6 +123,16 @@ function kitFiles(templates, { version, commit }) {
       : text;
     return { name: entry.name, zipName: entry.zipName, content };
   });
+}
+
+// Pure: what the install-kit zip holds, as [{zipName, content}] with '/' in the names: the files of
+// kitFiles, then the m2m/ folder. `m2m` is { readme, generator }, the texts of its two files.
+function zipFiles(files, m2m) {
+  return [
+    ...files.map(({ zipName, content }) => ({ zipName, content })),
+    { zipName: 'm2m/README.md', content: m2m.readme },
+    { zipName: 'm2m/generate-token.js', content: m2m.generator },
+  ];
 }
 
 // Pure: `files` is [{name, content}] (content a string or a Buffer). Returns the SHA256SUMS text,
@@ -251,6 +267,10 @@ async function buildKit({ version, commit, out, vsix }) {
   const outDir = path.resolve(out);
   fs.mkdirSync(outDir, { recursive: true });
   const files = kitFiles(readTemplates(), { version, commit });
+  const m2m = {
+    readme: fs.readFileSync(m2mReadme, 'utf8'),
+    generator: fs.readFileSync(buildGenerator(), 'utf8'),
+  };
 
   for (const f of files) {
     fs.writeFileSync(path.join(outDir, f.name), f.content, 'utf8');
@@ -259,9 +279,10 @@ async function buildKit({ version, commit, out, vsix }) {
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'release-kit-'));
   try {
     const folder = path.join(stage, ZIP_FOLDER);
-    fs.mkdirSync(folder);
-    for (const f of files) {
-      fs.writeFileSync(path.join(folder, f.zipName), f.content, 'utf8');
+    for (const f of zipFiles(files, m2m)) {
+      const target = path.join(folder, f.zipName);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, f.content, 'utf8');
     }
     zipDir(folder, path.join(outDir, zipFileName(version)));
   } finally {
@@ -314,6 +335,7 @@ module.exports = {
   applyPlaceholders,
   generateReleaseEnv,
   kitFiles,
+  zipFiles,
   sha256sums,
   zipFileName,
   vsixFileName,

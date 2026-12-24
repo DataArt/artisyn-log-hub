@@ -8,7 +8,7 @@ tags:
   - hook
   - reports
   - session-view
-generated: { by: "claude-code", at: "2026-12-09T12:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-23T23:30:00+04:00" }
 ---
 
 # Tool Monitoring (Tools/MCP tab)
@@ -226,7 +226,8 @@ Ingest never extracts inline. It only marks the uploaded node and its top ancest
    TOOL_USAGE_EXTRACTOR_VERSION` on every node of each tree **before** reading — an upload that
    commits mid-rebuild sets `NULL` again and the tree is re-run;
 2. rebuilds each tree in its own transaction under a per-tree advisory lock
-   (`rewriteTreeToolUsage`): reads every node's transcript, the tree's `tool-calls` body, the
+   (`rewriteTreeToolUsage`): reads the tree's `tool-calls` body, then one node's transcript
+   after another (`scanToolUsageNode` in the extraction thread, so one body is held at a time), the
    repository rows linked to the root's `artisyn` log and the owner's merged config; builds the rows
    (`tool-usage-builder.ts`); deletes the tree's rows and inserts the new ones; then merges the
    `tool_wrap_status` line into those repository rows (`tool-wrap-status.ts`, newest `reportedAt`
@@ -282,8 +283,10 @@ arrives later as a `<task-notification>`. The join lives in `server/src/logs/bac
   enqueue for the timestamp; the enqueue is a required fallback, because a plain `-p` run that ends
   its turn makes Claude Code close the MCP connection and write **only** an enqueue with
   `<status>failed</status>` / `Task failed: Connection closed`. The first notification per task id
-  wins; a failed task's `<result>` starts `Task failed: ` and is shown as is.
-- **Result substitution** (`collectToolUses` → `joinBackground` in `mcp-call-extractor.ts`): with
+  wins; a failed task's `<result>` starts `Task failed: ` and is shown as is. On the server a
+  notification holds only the index of its line, and `readBackgroundTaskResult` reads the
+  `<result>` from there.
+- **Result substitution** (`walkToolUses` → `joinBackground` in `mcp-call-extractor.ts`): with
   a notification its `<result>` (or `''`) replaces the ack as the call's text, so agent-saw text,
   `outBytes` and the `empty` / `persisted` / `truncated` hints come from it; `background` and
   `backgroundEndTs` (the notification time) are set. Without one the ack is replaced by

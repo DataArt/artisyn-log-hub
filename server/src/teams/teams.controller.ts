@@ -27,6 +27,15 @@ import { TransferOwnershipDto } from './dto/transfer-ownership.dto';
 import { UpdateMemberDto } from './dto/update-member.dto';
 import { UpdateTeamDto } from './dto/update-team.dto';
 import { TeamsService } from './teams.service';
+import { PatReadable } from '../pat/pat-readable.decorator';
+import {
+  TEAMS_EXAMPLE,
+  PENDING_DISCLOSURES_EXAMPLE,
+  TEAM_EXAMPLE,
+  TEAM_MEMBERS_EXAMPLE,
+  TEAM_REPOSITORIES_EXAMPLE,
+  TEAM_INVITATIONS_EXAMPLE,
+} from './teams.api-examples';
 
 type AuthUser = { id: number; role: 'admin' | 'user' };
 
@@ -42,24 +51,47 @@ export class TeamsController {
     return this.teamsService.createTeam(user.id, dto.name);
   }
 
+  /** Returns the teams you are a member of, in no particular order. */
   @Get()
+  @PatReadable({
+    summary: 'Your teams',
+    tag: 'Teams',
+    example: TEAMS_EXAMPLE,
+  })
   listTeams(@Req() req: Request) {
     const user = req.user as AuthUser;
     return this.teamsService.listTeams(user.id);
   }
 
+  // MUST stay declared before `@Get(':teamId')` below — Nest matches routes in
+  // declaration order, so a later literal would be swallowed by the parametric
+  // route and rejected by its `ParseIntPipe` with a 400.
   /**
-   * MUST stay declared before `@Get(':teamId')` below — Nest matches routes in
-   * declaration order, so a later literal would be swallowed by the parametric
-   * route and rejected by its `ParseIntPipe` with a 400.
+   * Returns your teams for which you have not yet confirmed having read who can see your sessions,
+   * ordered by team id. This happens when you were added to a team without an invitation. In a team
+   * with restricted access, others see your sessions only after you confirm.
    */
   @Get('pending-disclosures')
+  @PatReadable({
+    summary: 'Your pending team disclosures',
+    tag: 'Teams',
+    example: PENDING_DISCLOSURES_EXAMPLE,
+  })
   listPendingDisclosures(@Req() req: Request) {
     const user = req.user as AuthUser;
     return this.teamsService.listPendingDisclosures(user.id);
   }
 
+  /**
+   * Returns one of your teams with your role in it: `myIsManager` and `myIsAdlcTrainer` are always
+   * present. A team you are not a member of is a 404.
+   */
   @Get(':teamId')
+  @PatReadable({
+    summary: 'One team',
+    tag: 'Teams',
+    example: TEAM_EXAMPLE,
+  })
   @UseGuards(TeamAccessGuard)
   getTeam(@Req() req: Request, @Param('teamId', ParseIntPipe) teamId: number) {
     const user = req.user as AuthUser;
@@ -82,7 +114,17 @@ export class TeamsController {
     await this.teamsService.deleteTeam(teamId);
   }
 
+  /**
+   * Returns all members of a team with their roles, in no particular order. A team you are not a
+   * member of is a 404.
+   */
   @Get(':teamId/members')
+  @PatReadable({
+    summary: 'Members of a team',
+    tag: 'Teams',
+    operationId: 'getTeamMembers',
+    example: TEAM_MEMBERS_EXAMPLE,
+  })
   @UseGuards(TeamAccessGuard)
   getMembers(
     @Req() req: Request,
@@ -162,7 +204,16 @@ export class TeamsController {
     return this.teamsService.transferOwnership(teamId, user.id, dto.userId);
   }
 
+  /**
+   * Returns the repositories of a team, ordered by `repoUrl`. A team you are not a member of is a
+   * 404.
+   */
   @Get(':teamId/repositories')
+  @PatReadable({
+    summary: 'Repositories of a team',
+    tag: 'Teams',
+    example: TEAM_REPOSITORIES_EXAMPLE,
+  })
   @UseGuards(TeamAccessGuard)
   getTeamRepositories(@Param('teamId', ParseIntPipe) teamId: number) {
     return this.teamsService.getTeamRepositories(teamId);
@@ -200,12 +251,20 @@ export class TeamsController {
     await this.teamsService.removeTeamRepository(teamId, repoId);
   }
 
+  // The team's pending invitations, whoever sent them — the Invitations tab of the owner and
+  // the managers. Same item shape as `GET /invitations`. Any other member gets the same 404 as
+  // an outsider.
   /**
-   * The team's pending invitations, whoever sent them — the Invitations tab of the owner and
-   * the managers. Same item shape as `GET /invitations`. Any other member gets the same 404 as
-   * an outsider.
+   * Returns the invitations to a team that have not been answered yet, whoever sent them, the
+   * oldest first. Only for the owner and the managers; any other member gets a 404, the same as for
+   * an unknown team.
    */
   @Get(':teamId/invitations')
+  @PatReadable({
+    summary: 'Pending invitations of a team',
+    tag: 'Teams',
+    example: TEAM_INVITATIONS_EXAMPLE,
+  })
   @UseGuards(TeamManagerOrNotFoundGuard)
   listTeamInvitations(@Param('teamId', ParseIntPipe) teamId: number) {
     return this.teamsService.listTeamInvitations(teamId);

@@ -179,6 +179,9 @@ export function RepositoryView() {
     loadedParts,
     totalParts,
     allPartsLoaded,
+    retryLogs,
+    logLoad,
+    partialLogs,
   } = useRepositoryData({
     repoId,
     teamId,
@@ -198,8 +201,22 @@ export function RepositoryView() {
       loaded: loadedParts,
       total: totalParts,
       allLoaded: allPartsLoaded,
+      error: logsQuery.error,
+      retry: retryLogs,
+      logLoad,
+      partialLogs,
     }),
-    [requestAgent, requestAll, loadedParts, totalParts, allPartsLoaded],
+    [
+      requestAgent,
+      requestAll,
+      loadedParts,
+      totalParts,
+      allPartsLoaded,
+      logsQuery.error,
+      retryLogs,
+      logLoad,
+      partialLogs,
+    ],
   );
   const derivedLagging = manifestQuery.data?.derivedLagging ?? false;
 

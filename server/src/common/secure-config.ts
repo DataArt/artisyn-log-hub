@@ -41,6 +41,16 @@ export const LIMITS = {
     min: 20,
     max: 1032,
   },
+  /**
+   * Longest line of an uploaded log, MiB. The maximum stays below the 256 MB that PostgreSQL
+   * allows for the items of one `jsonb` array.
+   */
+  LOGS_MAX_LINE_MB: {
+    default: 16,
+    public: 16,
+    min: 1,
+    max: 200,
+  },
   /** FR-29: failed key attempts per source per 10-minute window. */
   API_KEY_FAIL_LIMIT: {
     default: 30,
@@ -68,6 +78,13 @@ export const LIMITS = {
     public: 50,
     min: 1,
     max: 1024,
+  },
+  /** Simultaneous requests with valid personal access tokens per worker; a breakage guard. */
+  PAT_MAX_CONCURRENT_REQUESTS: {
+    default: 1000,
+    public: 1000,
+    min: 1,
+    max: 100000,
   },
 } as const satisfies Record<string, LimitSpec>;
 

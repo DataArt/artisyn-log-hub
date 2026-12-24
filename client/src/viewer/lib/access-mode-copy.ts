@@ -3,6 +3,7 @@
  * introduces. Components render from here and the unit
  * tests assert against the same constants, so the copy assertions can
  * never drift from what is actually on screen.
+ * `m2m/README.md` quotes the disclosure texts for platforms that show them: change both.
  */
 import type { TeamAccessMode } from '../../models/teams';
 

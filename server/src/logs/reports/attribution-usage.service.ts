@@ -37,43 +37,58 @@ export const ATTRIBUTION_USAGE_OUTCOMES: readonly SessionAttributionRunOutcome[]
 /** Ranked-list cutoff for "most re-evaluated sessions". */
 export const ATTRIBUTION_USAGE_TOP_N = 10;
 
+/** Evaluations that ended in one way. */
 export interface AttributionUsageOutcomeRow {
-  outcome: SessionAttributionRunOutcome;
-  count: number;
-  costUsd: number;
-}
-
-export interface AttributionUsageDayPoint {
-  /** UTC `YYYY-MM-DD`. */
-  date: string;
-  count: number;
-}
-
-export interface AttributionUsageTopSession {
-  /** `sessions.session_id` — the invoking session's own transcript id. */
-  sessionId: string;
-  evaluationCount: number;
-  costUsd: number;
-}
-
-export interface AttributionUsageReportData {
   /**
-   * Every run row in scope, i.e. every evaluation ATTEMPT — including `failed` ones.
-   * `evaluationCount >= distinctSessionCount` is expected and normal, not a data-quality
-   * signal: a session is re-evaluated at each new prompt watermark, so the same session
-   * contributes one run per evaluation, not one run total.
+   * How they ended: `applied` (the values were stored), `ignored_stale` (a newer evaluation had
+   * already been stored) or `failed`.
    */
+  outcome: SessionAttributionRunOutcome;
+  /** Number of evaluations. */
+  count: number;
+  /** Their cost in US dollars. */
+  costUsd: number;
+}
+
+/** Evaluations of one day. */
+export interface AttributionUsageDayPoint {
+  /** Day in UTC, as `YYYY-MM-DD`. */
+  date: string;
+  /** Number of evaluations that started on this day. */
+  count: number;
+}
+
+/** One of the sessions that were evaluated most often. */
+export interface AttributionUsageTopSession {
+  /** Id that Claude Code gave the session. */
+  sessionId: string;
+  /** Number of evaluations of the session. */
   evaluationCount: number;
-  /** Distinct invoking sessions among those runs — always `<= evaluationCount`. */
+  /** Cost of these evaluations in US dollars. */
+  costUsd: number;
+}
+
+/** Evaluations of session attributes in a repository. */
+export interface AttributionUsageReportData {
+  // Every run row in scope, i.e. every evaluation ATTEMPT — including `failed` ones.
+  // `evaluationCount >= distinctSessionCount` is expected and normal, not a data-quality
+  // signal: a session is re-evaluated at each new prompt watermark, so the same session
+  // contributes one run per evaluation, not one run total.
+  /** Number of evaluations, failed ones included. */
+  evaluationCount: number;
+  /** Number of sessions that were evaluated. */
   distinctSessionCount: number;
+  /** Cost of all evaluations in US dollars. An evaluation without a known cost counts as 0. */
   totalCostUsd: number;
-  /** `totalCostUsd / evaluationCount`, `0` when there are no runs in scope. */
+  /** `totalCostUsd` divided by `evaluationCount`. 0 without evaluations. */
   avgCostUsd: number;
-  /** Always all 3 fixed outcomes, `count: 0` for one with no runs in scope. */
+  /** Evaluations by how they ended. Always has all three ways, with 0 where there were none. */
   outcomeBreakdown: AttributionUsageOutcomeRow[];
-  /** Ascending by date; only days with at least one run appear (no gap-filling). */
+  /** Evaluations by day, in order of time. Days without any are left out. */
   byDay: AttributionUsageDayPoint[];
-  /** Top `ATTRIBUTION_USAGE_TOP_N` sessions by evaluation count, ties broken by cost desc. */
+  /**
+   * The 10 sessions evaluated most often; of two with the same number, the more expensive first.
+   */
   topReevaluatedSessions: AttributionUsageTopSession[];
 }
 

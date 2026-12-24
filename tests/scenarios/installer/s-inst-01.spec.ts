@@ -82,7 +82,6 @@ import * as path from 'path';
 import * as zlib from 'zlib';
 import { test, expect } from '../fixtures';
 import {
-  authedRequest,
   freeLoopbackPort,
   makeFakeGitRepo,
   makeFakeHome,
@@ -110,9 +109,14 @@ import {
 import {
   denyRulesOf,
   fakeClaudeCalls,
+  killUploaderOf,
   patchedPluginArchive,
   readJson,
   runInstaller,
+  sharedPortOf,
+  shutdownSharedReceiver,
+  stateFile,
+  stopSharedReceiver,
   treeHashes,
   unpackInstaller,
   USER_SETTINGS,
@@ -177,52 +181,11 @@ const USER_SCOPE_SETTINGS = {
   env: { MY_USER_VAR: 'keep-me' },
 };
 
-/** `<home>/.artisyn/otel/<name>`, the per-user shared-receiver state (DD-4). */
-const stateFile = (home: string, name: string) => path.join(home, '.artisyn', 'otel', name);
-const sharedPortOf = (home: string) => readJson<{ port: number }>(stateFile(home, 'port.json')).port;
-
 /** A transcript whose last line carries Claude Code's `version` (DD-13: the hook reads it at SessionStart). */
 function writeTranscript(dir: string, version: string): string {
   const file = path.join(dir, 'transcript.jsonl');
   fs.writeFileSync(file, `${JSON.stringify({ type: 'user', version, message: { role: 'user', content: 'hi' } })}\n`);
   return file;
-}
-
-/** Stops the shared receiver of `home` (an authenticated shutdown, DD-9) when one answers. */
-async function shutdownSharedReceiver(home: string): Promise<void> {
-  const port = sharedPortOf(home);
-  const token = fs.readFileSync(stateFile(home, 'token'), 'utf8');
-  try {
-    await authedRequest(port, '/artisyn/shutdown', {}, { token, home });
-  } catch {
-    // Nothing listens (it never started or already exited).
-  }
-}
-
-/**
- * Stops the shared receiver and waits until its heartbeat is gone. The shutdown request is sent
- * again on every poll: a receiver that has just been spawned may write its heartbeat a moment
- * before it answers on the port, and `shutdownSharedReceiver` swallows the refused connection.
- */
-async function stopSharedReceiver(home: string): Promise<void> {
-  const heartbeat = path.join(home, '.artisyn', 'upload', 'heartbeat.json');
-  await expect
-    .poll(async () => {
-      if (fs.existsSync(heartbeat)) await shutdownSharedReceiver(home);
-      return fs.existsSync(heartbeat);
-    }, { timeout: 15_000, intervals: [500] })
-    .toBe(false);
-}
-
-/** Best effort: kill the receiver holding `<home>/.artisyn/upload/uploader.lock` (one a hook run spawned). */
-function killUploaderOf(home: string | undefined): void {
-  if (!home) return;
-  try {
-    const lock: unknown = JSON.parse(fs.readFileSync(path.join(home, '.artisyn', 'upload', 'uploader.lock'), 'utf8'));
-    if (typeof lock === 'object' && lock !== null && 'pid' in lock && typeof lock.pid === 'number' && lock.pid !== process.pid) process.kill(lock.pid);
-  } catch {
-    // no lock, or the process is already gone
-  }
 }
 
 /** The installer's OTEL env keys present in a settings file's `env` (absent `env` → none). */
@@ -267,15 +230,24 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
       expect(fs.existsSync(pluginRoot(repo))).toBe(false);
     });
 
-    await test.step('2 (with 7b, 9c). no .claude/: «n» aborts; the default answer creates it and installs; without claude on PATH the two manual commands are printed; no flags → «add your API key»', async () => {
+    await test.step('2 (with 7b, 9c). no .claude/: a terminal is asked and «n» aborts; without a terminal nothing is asked, the folder is created and the install completes; without claude on PATH the two manual commands are printed; no flags → «add your API key»', async () => {
       const repo = makeFakeGitRepo(dirs);
-      const no = await runInstaller(cli, repo, ['install'], { home, stdin: 'n\n' });
+      // A preload marks the piped stdin as a terminal, so the question can be answered here.
+      const tty = path.join(dirs.make('tty'), 'tty.cjs');
+      fs.writeFileSync(tty, 'process.stdin.isTTY = true;\n');
+      const no = await runInstaller(cli, repo, ['install'], {
+        home,
+        stdin: 'n\n',
+        env: { NODE_OPTIONS: `--require "${tty.replace(/\\/g, '/')}"` },
+      });
       expect(no.code).toBe(1);
+      expect(no.stdout).toContain('Create it now? [Y/n]');
       expect(no.stderr).toContain('Aborted.');
       expect(fs.existsSync(path.join(repo, '.claude'))).toBe(false);
 
-      const yes = await runInstaller(cli, repo, ['install'], { home, stdin: '\n' });
+      const yes = await runInstaller(cli, repo, ['install'], { home });
       expect(yes.code, yes.output).toBe(0);
+      expect(yes.output).not.toContain('[Y/n]');
       expect(fs.statSync(path.join(repo, '.claude')).isDirectory()).toBe(true);
       expect(yes.output).toContain('could not automatically register/activate the Claude Code plugin');
       expect(yes.output).toContain('claude plugin marketplace add');
@@ -312,6 +284,9 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
       expect(marketplace).toEqual({ ...build.buildMarketplaceJson(), name: EXPECTED_MARKETPLACE });
       expect(build.MARKETPLACE_NAME, 'the archive ships the legacy shared name').toBe('artisyn');
       expect(pluginJson.name).toBe(build.PLUGIN_NAME);
+      // 2026-12-22 pat-api-access-skill AC-7: the skill comes with the plugin.
+      const skill = (root: string) => fs.readFileSync(path.join(root, 'skills', 'loghub-api', 'SKILL.md'), 'utf8').replaceAll('\r\n', '\n');
+      expect(skill(plugin), 'the loghub-api skill').toBe(skill(path.join(REPO_ROOT, 'hook')));
 
       const base = readJson(path.join(configDir, 'log-hub.json'));
       expect(base.serverUrl, 'the tracked file keeps the template value').toBe('');
@@ -607,7 +582,7 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
       }
     });
 
-    await test.step('6i, FR-6 (hook 4.1.0). .claude/settings.local.json holds the two Read deny rules once — the registry and this repo’s log-hub.local.json — after the install and the reinstalls of 5 and 6g; settings.json got none; rules and allows the user adds to the local file survive a reinstall in place, ours appended once after them', async () => {
+    await test.step('6i, FR-6 (hook 4.1.0). .claude/settings.local.json holds the Read deny rules once — the registry, this repo’s log-hub.local.json and both token files — after the install and the reinstalls of 5 and 6g; settings.json got none; rules and allows the user adds to the local file survive a reinstall in place, ours appended once after them', async () => {
       const rules = denyRulesOf(repo);
       const local = readJson<Record<string, unknown>>(localSettingsFile);
       expect(local.permissions, 'once, after three installs').toEqual({ deny: rules });
@@ -1034,6 +1009,9 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
       fs.writeFileSync(path.join(ppScripts, 'version.json'), JSON.stringify({ version: '5.1.0' }, null, 2));
       fs.writeFileSync(path.join(ppScripts, 'send-logs-hook.js.map'), '{"version":3,"sources":[],"mappings":""}');
       fs.writeFileSync(path.join(ppScripts, 'okf-state.js'), "'use strict'; // a stray source module\n");
+      const ppSkills = path.join(pluginRoot(perProject), 'skills');
+      fs.mkdirSync(path.join(ppSkills, 'retired-skill'), { recursive: true });
+      fs.writeFileSync(path.join(ppSkills, 'retired-skill', 'SKILL.md'), 'a skill the archive no longer ships\n');
 
       const up = await runInstaller(cli, perProject, ['upgrade'], { home, fakeClaudeDir: fakeClaude.dir });
       expect(up.code, up.output).toBe(0);
@@ -1041,8 +1019,9 @@ test('@S-INST-01 a clean install keeps the user settings, writes exactly its own
         new Map([...shipped].map(([name, data]) => [name, crypto.createHash('sha256').update(data).digest('hex')])),
       );
       const hookVersion = readJson<{ version: string }>(path.join(ppScripts, 'version.json')).version;
+      expect(fs.readdirSync(ppSkills), 'skills/ too holds only what the archive ships').toEqual(['loghub-api']);
       const entries = [...shipped.keys()].filter((f) => !f.includes('/') && f.endsWith('.js') && f !== 'core.js');
-      expect(entries.length, 'the 11 thin entries').toBe(11);
+      expect(entries.length, 'the 12 thin entries').toBe(12);
       for (const entry of entries) {
         const res = await runNodeScript(path.join(ppScripts, entry), perProject, null, { home, argv: ['--self-check'] });
         expect(res.code, `${entry} --self-check: ${res.stderr}`).toBe(0);

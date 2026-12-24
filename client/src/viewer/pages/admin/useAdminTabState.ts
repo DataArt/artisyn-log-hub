@@ -18,7 +18,8 @@ export function parseAdminTab(value: string | null): AdminTab {
 /**
  * URL-backed admin tab state: derives the active tab from the `tab` search
  * param and returns a setter that syncs it back via `setSearchParams`
- * (replace, no history entry). The default tab is omitted from the URL.
+ * (replace, no history entry). The default tab is omitted from the URL, and so is the `view`
+ * of the tab that is left.
  */
 export function useAdminTabState() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -27,6 +28,7 @@ export function useAdminTabState() {
 
   function setTab(next: AdminTab) {
     const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('view');
     if (next === ADMIN_TABS[0]) {
       nextParams.delete('tab');
     } else {

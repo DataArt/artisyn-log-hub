@@ -6,7 +6,7 @@ tags:
   - twins
   - invariants
   - backward-compatibility
-generated: { by: "claude-code", at: "2026-12-22T12:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-23T20:30:00+04:00" }
 ---
 
 # Twins Registry and Cross-Cutting Rules
@@ -78,7 +78,7 @@ known differences between copies.
 | Per-user state writers (hook `4.0.0`+): port allocation (`[25000, 65535]`, step 7919, 1000 probes, bind + round-trip probe), `port.json`, `repos.json` upsert, `bin/` copy, user OTEL keys merge, `forward.json`, DD-21 entry; since hook `4.1.0` also `receiver-replace.json` (`claimReceiverReplace` / `recordReceiverReplaceResult`, called by `otel-register.js`, under `.bootstrap.lock`) | **one copy only**: hook `user-state-bootstrap.js`, `user-otel-settings.js`. The installer's TS writers (`resolveSharedOtelPort`, `upsertRepoEntry`, `mergeUserOtelEnv`, the takeover code) were deleted; the installer runs the bootstrap CLI (`--installer`) | Doc [hook-user-state-bootstrap](algorithms/hook-user-state-bootstrap.md) (pure decisions); end to end `@S-INST-01`, `@S-COMPAT-01` |
 | Read-only and uninstall overlaps left after 4.0.0: `isArtisynOwnedOtelValue`, `OTEL_LOOPBACK_ENDPOINT_RE`, `OTEL_PORT_MIN/MAX`, `validateUserSettingsShape`, `userSettingsBackupPath` (`.artisyn-bak`), `USER_ENSURE_HOOK_MARKER` / `hooksHaveUserEnsureHook`, `detectForeignOtel` / `computeFingerprint` / `toForwardFile`, `FOREIGN_RELATED_KEYS`, `EXISTING_CHOICES`, `OTEL_ENV_KEYS` / `OTEL_TRACE_ENV_KEYS`, `readPortFile` / `readRepos` / `readForward` | hook `user-otel-settings.js`, `user-state.js`; installer `user-settings.ts` (uninstall: backup, shape check, `removeUserEnsureHook`), `foreign-otel.ts` (read-only detection and prompt, `restoreUserOtel` for uninstall), `otel-env.ts`, `user-state.ts` (readers, `removeRepoEntry`) | end to end only (`@S-INST-01`, `@S-INST-02`, `@S-INST-04`); the installer's detection must find the same collector the hook's installer mode then applies the choice to |
 | Receiver shutdown sequence (`stopReceiverAndWait`, including the `sendShutdown` callback that replaces the unauthenticated shutdown — the shared receiver needs the authenticated one: hook `otel-register.js` `replaceOlderSharedReceiver`, hook 4.1.0; installer `stopSharedReceiver`) | hook `otel-restart.js`; installer `otel-restart.ts` | **none** |
-| `Read` deny-rule shapes (hook `4.1.0`+): the writer builds `Read(~/.artisyn/otel/registry.json)` and `Read(//<posix keyPath>)` (Windows drive `D:\x` → `d/x`); the uninstall matcher accepts exactly `Read(~/.artisyn/otel/registry.json)` and `Read(//<anything>/.artisyn/config/log-hub.local.json)` — a writer change that the matcher does not accept leaves rules behind after uninstall | hook `user-state-bootstrap.js` (`DENY_REGISTRY_READ_RULE`, `denyRuleStrings`, `mergeDenyReadRules`); installer `install.ts` (`isInstallerDenyRule`, `stripInstallerDenyRules`) | Doc [hook-user-state-bootstrap](algorithms/hook-user-state-bootstrap.md) kind `deny` (hook side); end to end `@S-INST-01` (install writes them), `@S-INST-04` (uninstall removes them, user rules kept) |
+| `Read` deny-rule shapes (hook `4.1.0`+): the writer builds `Read(~/.artisyn/otel/registry.json)` and `Read(//<posix keyPath>)` (Windows drive `D:\x` → `d/x`); since hook `5.3.0` also both places of the token file `log-hub-pat.local` (`PAT_FILE_NAME`): `Read(~/.artisyn/log-hub-pat.local)` and the one next to `keyPath`; the uninstall matcher accepts exactly these four shapes, for any repo path — a writer change that the matcher does not accept leaves rules behind after uninstall | hook `user-state-bootstrap.js` (`DENY_REGISTRY_READ_RULE`, `DENY_HOME_PAT_READ_RULE`, `PAT_FILE_NAME`, `denyRuleStrings`, `mergeDenyReadRules`); installer `install.ts` (`isInstallerDenyRule`, `PAT_FILE_NAME`, `stripInstallerDenyRules`) | Doc [hook-user-state-bootstrap](algorithms/hook-user-state-bootstrap.md) kind `deny` (hook side); end to end `@S-INST-01` (install writes them), `@S-INST-04` (uninstall removes them, user rules kept) |
 | Per-user state file names, incl. `receiver-replace.json` (hook `4.1.0`+) | hook `user-state.js` (`STATE_FILE_NAMES`); installer `user-state.ts` (`STATE_FILE_NAMES`), `install.ts` (`STATE_FILES_TO_REMOVE`, removed by the last uninstall) | end to end only (`@S-INST-04`: the last uninstall leaves no Log Hub file in `~/.artisyn/otel/`) |
 | Managed-settings read, `OS_POLICY_TIMEOUT_MS` | hook `managed-settings.js`; installer `managed-settings.ts` | **none** |
 | OTEL keys the installer writes | installer `otel-env.ts` (`OTEL_ENV_KEYS`, `OTEL_TRACE_ENV_KEYS`); hook `otel-status.js` (`ARTISYN_OTEL_KEYS`, `PER_REPO_KEYS`) | Doc [otel-status-reason](algorithms/otel-status-reason.md) (hook side only) |
@@ -99,6 +99,30 @@ All hook paths are under `hook/.claude/telemetry_tool/`; installer paths under
 | Mode 1 identity hint header name `X-LogHub-Identify-As` (2026-12-19 vscode-extension) | server `server/src/auth/identify-hint.middleware.ts` (`IDENTIFY_AS_HEADER`, honoured by `IdentifyHintMiddleware`, skipped-fallback check in `AutoIdentifyGuard`); client embed mode's boot-time `fetch` wrapper (`?embed=vscode&as=<email>`); scenario `tests/scenarios/auth/s-auth-07.spec.ts` | scenario `@S-AUTH-07` steps 2d / 2e (server side) |
 | Folder → raw repo value: the `origin` remote, else the first remote, with `user[:password]@` stripped; with no remote the main repo root from `git rev-parse --git-common-dir` (a linked worktree resolves to the main checkout). The server then applies the ingest identity rule (`isRawLocalPath` → `toLocalRepoIdentity(email, raw)`, else `normalizeRepoUrl`) in `GET /api/v1/repositories/lookup` | hook `git-context.js` (`getGitContext`: `remote \|\| root`, `stripRemoteUserinfo`); the VS Code extension's `vscode-extension/src/git.ts` (`rawRepoValue`, `stripRemoteUserinfo`; Connect and "View Claude Sessions") | contract rows `F14-lookup*` (server side); **none** pins the hook and extension copies to each other |
 
+### Personal access tokens (server ↔ client ↔ hook)
+
+| Logic / value | Copies | Test that pins them |
+|---|---|---|
+| Token prefix `lhp_` | server `server/src/pat/pat-token.ts` (`PAT_PREFIX`, `PAT_AUTHORIZATION`); hook `pat-connect.js` (`PAT_RE`: a looser check, so that nothing else is sent to the server) | scenario `@S-INST-02` (the helper against a real server) |
+| Capability `pat-1` and `pat.enabled` of `GET /health/version` | server `server/src/health/health.controller.ts`; hook `pat-connect.js` (`PAT_CAPABILITY`, `readServerState`) | contract row `F01-health-version`; `@S-INST-02` |
+| 401 codes `pat_*` | server `server/src/pat/pat-auth.service.ts` (`PatRefusal`); the skill's table in `hook/skills/loghub-api/SKILL.md`; `user-docs/access-tokens.md`. The helper passes any code of that shape on | **none** for the prose |
+| Addresses the installed hook links to: `#/api-reference`, `#/api-keys?tab=access-tokens`, `/openapi/v1.json`, `GET /api/v1/sessions/retention-days` | client `app-routes.ts`, `tab-ids.ts`; `scripts/openapi/generate-openapi.js`; server `sessions.controller.ts`; hook `pat-connect.js` (`runStatus`, `CHECK_PATH`). Never rename or remove them: old hooks stay installed | `@S-INST-02` |
+| Effective expiry of a token | `server/src/pat/pat-lifetime.ts`: `effectivePatExpiry` (TypeScript, per request and in the lists) and `isPatExpiredSql` (SQL, admin filter and retention) | scenarios `@S-KEY-01`, `@S-SLIFE-08` |
+| Response types | server `pat/pat-tokens.service.ts`, `pat-admin.controller.ts`, `pat-usage-report.service.ts`; client `client/src/models/personal-access-tokens.ts` | contract registry for shape only |
+
+The API reference is **not** a twin: `npm run build:openapi` generates it from the handlers
+([public-api.md](public-api.md)).
+
+### Log Hub server ↔ M2M token generator
+
+`m2m/` is a package of its own: its generator is bundled into one file for the release zip.
+
+| Logic / value | Copies | Test that pins them |
+|---|---|---|
+| M2M token `lhm_<id>-<partA>-<partB>` and hash value `v1.<id>.<salt>.<sha3-256>.<base64url PHC>`, incl. the argon2id parameters `m=19,t=2,p=1` (those of `API_KEY_ARGON2_OPTIONS`) and the hash input salt + part B | writer `m2m/src/generate-token.mjs`; reader `server/src/m2m/m2m-token.ts` (`TOKEN`, `HASH_VALUE`, `PART_A_PHC`), `server/src/api-keys/api-key.util.ts` (`partBMatches`). The parser accepts only these parameters, so a change needs a new version prefix: installed hash values must keep working | scenario `@S-M2M-01` (the real generator against a real server) |
+| M2M routes, fields and error codes | `server/src/m2m/`; the prose API reference in `m2m/README.md`. Within `v1` only additions are allowed | contract family `f28` for the server; **none** for the prose |
+| Disclosure texts of the two access modes | `client/src/viewer/lib/access-mode-copy.ts`; `m2m/README.md` § "Consent is the platform's responsibility" | **none** |
+
 ### Log Hub server ↔ Work Hub (Rust ports)
 
 Work Hub ([work-hub.md](work-hub.md)) shares no code with Log Hub; its auth rules are hand-ports
@@ -109,7 +133,7 @@ in Rust that must pass the Log Hub doc's rows unchanged. The rows' `NODE_ENV` is
 |---|---|---|
 | Password policy | `server/src/auth/utils/password-policy.ts`; `work-hub/server/src/auth/password_policy.rs` | Doc [password-policy](algorithms/password-policy.md); jest and `cargo test --test algo` (`npm run test:algo` from `work-hub/`) |
 | Login backoff | `server/src/auth/login-backoff.service.ts`; `work-hub/server/src/auth/backoff.rs` | Doc [login-backoff](algorithms/login-backoff.md); both |
-| Auth startup validation (incl. the `strict-managed` and `cognito-oauth` rules, which Work Hub checks and then refuses the mode with "not supported by Work Hub yet") | `server/src/auth/config/auth-startup-validation.ts`; `work-hub/server/src/auth/startup.rs` | Doc [auth-startup-config](algorithms/auth-startup-config.md); both |
+| Auth startup validation (incl. the `strict-managed` and `cognito-oauth` rules, which Work Hub checks and then refuses the mode with "not supported by Work Hub yet") | `server/src/auth/config/auth-startup-validation.ts`; `work-hub/server/src/auth/startup.rs` | Doc [auth-startup-config](algorithms/auth-startup-config.md); both, except the `M2M_TOKEN_HASHES` rows (`"only": "server"`: Work Hub has no M2M API) |
 | Local-request detection, container gateway | `server/src/auth/utils/localhost.util.ts`, `container-gateway.util.ts`; `work-hub/server/src/auth/local_request.rs` | Doc [local-request-detection](algorithms/local-request-detection.md); both |
 
 ## Cross-cutting rules
@@ -131,7 +155,7 @@ in Rust that must pass the Log Hub doc's rows unchanged. The rows' `NODE_ENV` is
   [upload-queue.md](upload-queue.md); other users of the pattern are listed in
   [db-tables.md](db-tables.md) (`otel_reclass_queue`, `team_repo_recompute_queue`).
 - **New list or analytics read** → read derived per-session tables, never stored transcripts
-  (`logs.body`); add it to the perf `-heavy` scenarios. See
+  (`log_blocks`); add it to the perf `-heavy` scenarios. See
   [server-conventions.md](server-conventions.md) § "Gotchas".
 - **A twin changed** → change every copy above in the same task; a hook copy also needs a hook
   version bump and `npm run build:hooks-installer` (`.claude/rules/hook.md`).

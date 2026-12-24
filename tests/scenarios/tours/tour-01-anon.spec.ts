@@ -22,7 +22,6 @@
 //   - client/src/viewer/__tests__/components/forgot-password-page.test.tsx («renders» cases)
 //   - client/src/viewer/__tests__/components/reset-password-page.test.tsx («renders» cases)
 import { randomBytes } from 'crypto';
-import type { Request } from '@playwright/test';
 import { test, expect } from '../fixtures';
 import { createApiKey } from '../helpers/api-key';
 import { ownRepoId, uploadPromptSession } from '../helpers/prompt-session';
@@ -76,30 +75,12 @@ test('@TOUR-01 anon: auth pages and guards @mode-a @mode-b @mode-c', async ({ st
             await held;
             await route.continue();
           });
-          // Every other API request of the signed-in page must be answered before the logout:
-          // one still in flight answers 401 after it, outside the row's expectedNetwork (red
-          // nightly #216 on slow runners: /sessions and /tool-monitoring of the Home page).
-          const inflight = new Set<Request>();
-          const isOtherApi = (r: Request): boolean => r.url().includes('/api/') && !/\/api\/v1\/invitations$/.test(r.url());
-          const onRequest = (r: Request): void => {
-            if (isOtherApi(r)) inflight.add(r);
-          };
-          const onDone = (r: Request): void => {
-            inflight.delete(r);
-          };
-          page.on('request', onRequest);
-          page.on('requestfinished', onDone);
-          page.on('requestfailed', onDone);
+          // No waiting for the page to go quiet: a 401 of a request sent before the logout is not
+          // judged (tour-kit), and after it the app must send nothing, whatever it was loading.
           const heldSent = page.waitForRequest('**/api/v1/invitations');
           await page.goto('/#/main');
           await expect(page.getByRole('button', { name: 'Edit email' })).toBeVisible();
           await heldSent;
-          await expect
-            .poll(() => [...inflight].map((r) => r.url()), { message: 'signed-in page requests still in flight', timeout: 30_000 })
-            .toEqual([]);
-          page.off('request', onRequest);
-          page.off('requestfinished', onDone);
-          page.off('requestfailed', onDone);
           const loggedOut = page.waitForResponse('**/api/v1/auth/logout');
           await page.getByRole('button', { name: 'Edit email' }).click();
           await loggedOut;

@@ -68,9 +68,10 @@ CLAUDE.md forbids stopping/restarting the dev server; ENV-B/ENV-C are separate p
 | S-PLAT-01 | Health, build version and security headers everywhere | API | P0 | 10 |
 | S-PLAT-02 | Static files of the built application: br/gzip/identity, Vary, cache, SPA fallback | API | P1 | 36 |
 | S-PLAT-03 | The server through an operator's eyes: cluster, System Info, a worker restart, file logs, Error Logs, archive | UI+API | P1 | 110 |
+| S-M2M-01 | A larger platform sets up Log Hub for its users with one token | UI+API+CLI | P0 | — (new feature) |
 | S-SITE-01 | The static site and the "Why Log Hub" deck: built, served under a base path, navigable, responsive, no leaks (a site check outside the scenario suite since 2026-12-08: `npm run test:site`) | UI | P1 | 0 |
 
-Total: P0: 15, P1: 12, P2: 1. Replaces about 820 tests. (S-REL-02, the signed release link, was dropped: the release download feature was removed by 2026-10-20-github-release-pipeline.)
+Total: P0: 16, P1: 12, P2: 1. Replaces about 820 tests. (S-REL-02, the signed release link, was dropped: the release download feature was removed by 2026-10-20-github-release-pipeline.)
 
 ---
 
@@ -482,7 +483,7 @@ Total: P0: 15, P1: 12, P2: 1. Replaces about 820 tests. (S-REL-02, the signed re
 - **Data/environment:** temp-project (`git init`, one commit), `.claude/settings.json` with user content: `{"permissions":{"allow":["Bash(git status)"]},"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"my-own-guard.sh"}]}]},"customKey":{"a":[1,2]}}`; `fake-claude`; a fake-log-hub that answers `log-echo`.
 - **Steps:**
   1. In an empty directory without `.git`: `install` -> exit 1 `.git directory not found`. A wrong subcommand -> exit 1 + usage. Without the hooks archive -> exit 1.
-  2. A directory with `.git` but without `.claude/`, non-TTY, the answer "n"/EOF: exit 1 `Aborted`; with the default answer, `.claude/` is created.
+  2. A directory with `.git` but without `.claude/`: in a terminal, the answer "n" -> exit 1 `Aborted`; without a terminal nothing is asked and `.claude/` is created (hook `5.2.3`+).
   3. `install --server-url http://127.0.0.1:<port>/ --api-key k-test-123456` (the trailing slash is stripped).
   4. What appeared: `.artisyn/marketplace/plugins/log-hub-hooks/` with `hooks/hooks.json`, `scripts/*.js` (all from the list, each exactly once), `scripts/version.json` and `.claude-plugin/plugin.json` with the same version; `.artisyn/config/log-hub.json` with the template's `serverUrl: ""`, **without** `apiKey` and **without** `otelReceiverPort`; `.artisyn/config/log-hub.local.json` with `apiKey`, `serverUrl` without the slash and `otelReceiverPort` in [25000, 65535] (installer `1.0.75`+); `.artisyn/config/.gitignore`; `.artisyn/config/otel-port.json`.
   5. Every `guardrail*` key in `log-hub.json` equals `false` (the installer turns them off by default); on a reinstall with an already existing `guardrail*` key the values do not change and no others are added. A legacy `otelReceiverPort` seeded into `log-hub.json` is removed by the reinstall; the port stays in `log-hub.local.json`.
@@ -660,6 +661,23 @@ Total: P0: 15, P1: 12, P2: 1. Replaces about 820 tests. (S-REL-02, the signed re
 - **Replaces:** `cluster-messages.spec.ts` (12), `worker-slot-registry.spec.ts` (25; the behaviour "the slot is kept, a restart with a delay" is steps 5-6, the pure backoff logic remains debatable, see below), `worker-stats-reporter.spec.ts` (13), `system-info.service.spec.ts` (12), `request-metrics.middleware.spec.ts` (12), `system-info.e2e-spec.ts` (11), `instance-count.spec.ts` (3), `trust-proxy.spec.ts` (5), `app-logger.spec.ts` (8), `sql-logger.spec.ts` (10), `logback-formatter.spec.ts` (4), `AdminSystemTab.test.tsx`/`AdminErrorLogsTab.test.tsx` (~6, the client components group), the Error Logs and Logs Archive parts of `admin-panel.e2e-spec.ts` (~4). It closes F.3 "the cluster has no e2e".
 - **What we lose:** the exact backoff schedule `1/2/4/8/16/30 s` and the stop threshold after 10 fast crashes (the pure arithmetic of `WorkerSlotRegistry`): **we recommend keeping one small unit file with ~6 cases** (the owner's decision, section 4); an unreachable DB in System Info (`connected=false`, `memoryBytes null`) and the active request counter not going negative are low-value edge cases, and the loss is acceptable; log rotation at the day change (`DailyRotateStream` switches the file at midnight) is not checked, only the name format.
 - **OS:** on Windows `cluster.schedulingPolicy` differs (no round-robin), so spreading the requests across the workers is not guaranteed; step 4 on Windows is relaxed to "at least one `-iN` file"; processes are killed with `taskkill`; `SIGTERM` is not equivalent.
+
+### S-M2M-01. A larger platform sets up Log Hub for its users with one token
+- **Layer:** UI+API+CLI (mode A, `@serial`; `tests/scenarios/platform/s-m2m-01.spec.ts`)
+- **Priority:** P0
+- **Data/environment:** a stand of its own that the scenario starts and restarts with other `M2M_TOKEN_HASHES` values; `npm ci` in `m2m/`; the `docker compose` CLI.
+- **Steps:**
+  1. The server runs without the variable; then with a malformed value; then with the value the real generator printed, passed through Docker Compose.
+  2. The calls of `m2m/README.md` in its order, starting with a `user` before any admin exists.
+  3. The installer command of the document in a repository without `.claude/`, without a terminal; then SessionStart, UserPromptSubmit and Stop of the installed hook.
+  4. A member without the disclosure acknowledgement; the same provisioning again; key rotation and revocation; every setting at each level; disabling; attempts to make an admin and to change an email; team rename, transfer, deletion, unlinking.
+  5. Rotation with two tokens; the log and the switch on Admin → M2M, with restarts; the variable removed.
+- **Check:**
+  - 404 without the variable; the malformed value stops the start with a message that names the variable and does not contain the value; a token with either secret part changed gives 401.
+  - The session of a person who never opened Log Hub belongs to them and is visible to the owner of the restricted team; a member without the acknowledgement stays hidden until they acknowledge at the first sign-in.
+  - A repeated run returns the same objects and creates nothing. The UI shows each changed setting. No route deletes an account or a session.
+  - The log has the changes, the failed call, the wrong tokens as one record with a count and both uses of the switch, survives restarts and contains no token or key. While the switch is off every call gives 403 and changes nothing, also after a restart.
+- **Replaces:** nothing (new feature). The first sign-in per auth mode is in S-AUTH-07 and S-AUTH-10, the answers of every route in the contract family `f28`.
 
 ### S-SITE-01. The static site, the "Why Log Hub" deck and the one-pager: built, served under a base path, navigable, responsive, no leaks
 - **Scenario audit 2026-12-08:** moved out of the scenario suite: `tests/site/s-site-01.spec.ts`, run by `npm run test:site` (`playwright.site.config.ts`) and in CI (job `site` of `checks.yml`); it is a build check of the published site, not a product test.

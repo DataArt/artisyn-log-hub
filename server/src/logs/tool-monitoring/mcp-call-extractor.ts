@@ -2,14 +2,15 @@
  * Tools/MCP monitoring — transcript tool calls and MCP call extraction (FR-3; impl-plan DD-9,
  * DD-10, DD-12).
  *
- * {@link collectToolUses} walks one `claude` / `claude-subagent` transcript (one tree node) and
- * returns its `tool_use` blocks in transcript order, each joined to its `tool_result`. The tree
- * builder uses it for the CLI calls (Bash / PowerShell) and the usefulness signals as well.
+ * {@link walkToolUses} walks one `claude` / `claude-subagent` transcript (one tree node): first its
+ * `tool_use` blocks in transcript order, then the `tool_result`s of the ones the visitor asks
+ * for. It keeps neither inputs nor results; the visitor takes what it needs. The tree builder
+ * uses it for the CLI calls (Bash / PowerShell) and the usefulness signals as well.
  *
  * {@link extractMcpCalls} turns the node's `mcp__<server>__<rest>` calls into DD-10 call records
  * plus their DD-9 outputs:
  * - `tool` = `<server>` (segment 1), `operation` = the remaining segments joined with `__`;
- * - status (via `classifyToolOutcome`): no `tool_result` → `no_result`; `is_error: true`
+ * - status: no `tool_result` → `no_result`; `is_error: true`
  *   (a failure or a rejection) → `error`; anything else → `ok`;
  * - a call moved to a background MCP task (`background-mcp.ts`) takes its status, end time and
  *   result text from the matching `<task-notification>`; without one it is `no_result`, with
@@ -25,16 +26,16 @@
  *
  * Pure: no DB, no Nest.
  */
-import {
-  computeToolResultBytes,
-  flattenToolResultText,
-} from '../claude-extractor';
-import { classifyToolOutcome, resolveToolDuration } from '../tool-stats';
+import type { LineSource } from '../body-blocks/line-source';
+import { computeToolResultBytes } from '../claude-extractor';
+import { ownString } from '../own-string';
+import { resolveToolDuration } from '../tool-stats';
 import {
   backgroundPendingText,
   collectBackgroundTaskNotifications,
   isBackgroundCandidate,
   matchBackgroundAckTaskId,
+  readBackgroundTaskResult,
   type BackgroundTaskNotification,
 } from '../background-mcp';
 import type {
@@ -78,7 +79,7 @@ export interface ToolUseNodeMeta {
   isSubagentLog: boolean;
 }
 
-/** The `tool_result` a `tool_use` got. */
+/** The `tool_result` a `tool_use` got. Can hold megabytes: take what is needed, do not keep it. */
 export interface TranscriptToolResult {
   /** `tool_result.is_error`, null when absent. */
   isError: boolean | null;
@@ -90,8 +91,7 @@ export interface TranscriptToolResult {
   resultTs: number | null;
   /** The carrying user line's `toolUseResult` object. */
   toolUseResult: AnyRecord | null;
-  /** The carrying user line's `toolDenialKind`. */
-  denialKind: string | null;
+
   /**
    * Set when the call was moved to a background MCP task (an `mcp__*` call whose non-error
    * result is the hand-off ack). `status` is the task notification's `<status>`, or null when
@@ -103,7 +103,7 @@ export interface TranscriptToolResult {
   backgroundEndTs?: number | null;
 }
 
-/** One `tool_use` of a node, in transcript order. */
+/** One `tool_use` of a node, in transcript order. Its `input` can hold a whole file. */
 export interface TranscriptToolUse {
   /** `tool_use.id`; null when the block has none. */
   id: string | null;
@@ -115,7 +115,17 @@ export interface TranscriptToolUse {
   cwd: string | null;
   /** 0-based position among the node's tool_uses (stable key for an id-less block). */
   seq: number;
-  result: TranscriptToolResult | null;
+}
+
+/** What {@link walkToolUses} calls. */
+export interface ToolUseVisitor {
+  /** Every `tool_use` in transcript order. Returns whether `result` is wanted for it. */
+  use(use: TranscriptToolUse): boolean;
+  /**
+   * After all `use` calls: the result of the `tool_use` with this `seq`, in the order of the
+   * result lines. Not called for a `tool_use` that got none.
+   */
+  result(seq: number, result: TranscriptToolResult): void;
 }
 
 /**
@@ -149,12 +159,13 @@ export function toolResultFullText(content: unknown): string {
 function joinBackground(
   name: string,
   result: TranscriptToolResult,
-  notifications: ReadonlyMap<string, BackgroundTaskNotification>,
+  entries: LineSource,
+  notifications: () => ReadonlyMap<string, BackgroundTaskNotification>,
 ): TranscriptToolResult {
   if (!isBackgroundCandidate(name, result.isError)) return result;
   const taskId = matchBackgroundAckTaskId(result.text);
   if (taskId === null) return result;
-  const notification = notifications.get(taskId);
+  const notification = notifications().get(taskId);
   if (notification === undefined) {
     const pending = backgroundPendingText(taskId);
     return {
@@ -165,7 +176,7 @@ function joinBackground(
       backgroundEndTs: null,
     };
   }
-  const text = notification.result ?? '';
+  const text = readBackgroundTaskResult(entries, notification) ?? '';
   return {
     ...result,
     content: text,
@@ -176,52 +187,27 @@ function joinBackground(
 }
 
 /**
- * The node's `tool_use` blocks in transcript order, each joined to its first `tool_result`.
- * Sidechain lines of a root log are skipped; a repeated `tool_use` id counts once.
+ * Walks the node's `tool_use` blocks in transcript order, then the first `tool_result` of each
+ * one the visitor wants. Sidechain lines of a root log are skipped; a repeated `tool_use` id
+ * counts once.
  */
-export function collectToolUses(
-  entries: readonly object[],
-  options: { isSubagentLog?: boolean } = {},
-): TranscriptToolUse[] {
-  const isSubagentLog = options.isSubagentLog === true;
-  const visible = entries.filter(
-    (line) => isSubagentLog || (line as AnyRecord)['isSidechain'] !== true,
-  );
+export function walkToolUses(
+  entries: LineSource,
+  isSubagentLog: boolean,
+  visitor: ToolUseVisitor,
+): void {
+  const isVisible = (rec: AnyRecord): boolean =>
+    isSubagentLog || rec['isSidechain'] !== true;
 
-  // Pass 1: the first tool_result per tool_use id.
-  const results = new Map<string, TranscriptToolResult>();
-  for (const line of visible) {
-    const rec = line as AnyRecord;
-    if (rec['type'] !== 'user') continue;
-    const content = asRecord(rec['message'])?.['content'];
-    if (!Array.isArray(content)) continue;
-    for (const block of content) {
-      const b = asRecord(block);
-      if (b === null || b['type'] !== 'tool_result') continue;
-      const id = asString(b['tool_use_id']);
-      if (id === null || results.has(id)) continue;
-      const isError = b['is_error'];
-      results.set(id, {
-        isError: typeof isError === 'boolean' ? isError : null,
-        content: b['content'],
-        text: toolResultFullText(b['content']),
-        resultTs: parseTs(rec['timestamp']),
-        toolUseResult: asRecord(rec['toolUseResult']),
-        denialKind: asString(rec['toolDenialKind']),
-      });
-    }
-  }
-
-  // Background-MCP task notifications, keyed by task id. Collected over every line: task ids
-  // are unique, and a notification line need not share its call's sidechain flag.
-  const notifications = collectBackgroundTaskNotifications(entries);
-
-  // Pass 2: tool_use blocks in transcript order.
-  const out: TranscriptToolUse[] = [];
+  // Pass 1: tool_use blocks in transcript order.
+  /** `tool_use` id → the call that waits for its first result. */
+  const waiting = new Map<string, { seq: number; name: string }>();
   const seenIds = new Set<string>();
+  let seq = 0;
   let cwd: string | null = null;
-  for (const line of visible) {
+  for (const line of entries) {
     const rec = line as AnyRecord;
+    if (!isVisible(rec)) continue;
     const lineCwd = asString(rec['cwd']);
     if (lineCwd !== null && lineCwd !== '') cwd = lineCwd;
     if (rec['type'] !== 'assistant') continue;
@@ -238,22 +224,48 @@ export function collectToolUses(
       }
       const name = asString(b['name']);
       if (name === null || name === '') continue;
-      const rawResult = id === null ? null : (results.get(id) ?? null);
-      out.push({
-        id,
-        name,
-        input: asRecord(b['input']) ?? {},
-        ts,
-        cwd,
-        seq: out.length,
-        result:
-          rawResult === null
-            ? null
-            : joinBackground(name, rawResult, notifications),
-      });
+      const input = asRecord(b['input']) ?? {};
+      const isWanted = visitor.use({ id, name, input, ts, cwd, seq });
+      if (isWanted && id !== null) waiting.set(id, { seq, name });
+      seq += 1;
     }
   }
-  return out;
+  if (waiting.size === 0) return;
+
+  // Background-MCP task notifications, keyed by task id. Collected over every line: task ids
+  // are unique, and a notification line need not share its call's sidechain flag.
+  let collected: ReadonlyMap<string, BackgroundTaskNotification> | null = null;
+  const notifications = () =>
+    (collected ??= collectBackgroundTaskNotifications(entries));
+
+  // Pass 2: the first tool_result per wanted tool_use id.
+  for (const line of entries.only(['user'])) {
+    const rec = line as AnyRecord;
+    if (rec['type'] !== 'user' || !isVisible(rec)) continue;
+    const content = asRecord(rec['message'])?.['content'];
+    if (!Array.isArray(content)) continue;
+    for (const block of content) {
+      const b = asRecord(block);
+      if (b === null || b['type'] !== 'tool_result') continue;
+      const id = asString(b['tool_use_id']);
+      const call = id === null ? undefined : waiting.get(id);
+      if (id === null || call === undefined) continue;
+      waiting.delete(id);
+      const isError = b['is_error'];
+      const result: TranscriptToolResult = {
+        isError: typeof isError === 'boolean' ? isError : null,
+        content: b['content'],
+        text: toolResultFullText(b['content']),
+        resultTs: parseTs(rec['timestamp']),
+        toolUseResult: asRecord(rec['toolUseResult']),
+      };
+      visitor.result(
+        call.seq,
+        joinBackground(call.name, result, entries, notifications),
+      );
+    }
+    if (waiting.size === 0) return;
+  }
 }
 
 /** `{ server, operation }` of an `mcp__<server>__<rest>` tool name, else null. */
@@ -270,7 +282,7 @@ export function parseMcpToolName(
 }
 
 /**
- * The DD-10 status of a transcript call (`classifyToolOutcome`): no result → `no_result`;
+ * The DD-10 status of a transcript call: no result → `no_result`;
  * `is_error: true` → `error` (a rejection too); anything else → `ok`. A call moved to a
  * background MCP task follows its notification: none → `no_result`, `completed` → `ok`,
  * any other status → `error`.
@@ -284,29 +296,24 @@ export function transcriptCallStatus(
     if (status === null) return 'no_result';
     return status === 'completed' ? 'ok' : 'error';
   }
-  const outcome = classifyToolOutcome({
-    isError: result.isError,
-    text: flattenToolResultText(result.content),
-    interrupted: result.toolUseResult?.['interrupted'] === true,
-    denialKind: result.denialKind ?? undefined,
-  });
-  if (outcome === 'failure' || result.isError === true) return 'error';
-  return 'ok';
+  return result.isError === true ? 'error' : 'ok';
 }
 
 /**
- * Duration of a transcript call in whole ms (`resolveToolDuration`), or null. Null too for a
- * background call without a notification: the ack time is only the hand-off, not the end.
+ * Duration of a transcript call issued at `assistantTs` in whole ms (`resolveToolDuration`), or
+ * null. Null too for a background call without a notification: the ack time is only the hand-off,
+ * not the end.
  */
 export function transcriptCallDurationMs(
-  use: TranscriptToolUse,
+  assistantTs: number | null,
+  result: TranscriptToolResult,
 ): number | null {
-  if (use.result?.background?.status === null) return null;
+  if (result.background?.status === null) return null;
   const resolved = resolveToolDuration({
-    toolUseResult: use.result?.toolUseResult ?? null,
-    assistantTs: use.ts,
-    resultTs: use.result?.resultTs ?? null,
-    backgroundEndTs: use.result?.backgroundEndTs ?? null,
+    toolUseResult: result.toolUseResult,
+    assistantTs,
+    resultTs: result.resultTs,
+    backgroundEndTs: result.backgroundEndTs ?? null,
   });
   return resolved === null ? null : Math.round(resolved.ms);
 }
@@ -326,63 +333,71 @@ export interface ExtractedMcpCall {
  * timestamp takes the last earlier one of the node (else the epoch).
  */
 export function extractMcpCalls(
-  entries: readonly object[],
+  entries: LineSource,
   nodeMeta: ToolUseNodeMeta,
 ): ExtractedMcpCall[] {
-  const uses = collectToolUses(entries, {
-    isSubagentLog: nodeMeta.isSubagentLog,
-  });
-  const out: ExtractedMcpCall[] = [];
+  /** By `seq`, in transcript order; `ts` is the call's own timestamp. */
+  const calls = new Map<number, ExtractedMcpCall & { ts: number | null }>();
   let lastTs = 0;
-  for (const use of uses) {
-    if (use.ts !== null) lastTs = use.ts;
-    const parsed = parseMcpToolName(use.name);
-    if (parsed === null) continue;
+  walkToolUses(entries, nodeMeta.isSubagentLog, {
+    // The call as it is without a result.
+    use(use) {
+      if (use.ts !== null) lastTs = use.ts;
+      const parsed = parseMcpToolName(use.name);
+      if (parsed === null) return false;
 
-    const inputJson = JSON.stringify(use.input);
-    const input = clampUtf8(inputJson);
-    const result = use.result;
-    const agentSaw = result === null ? null : clampUtf8(result.text);
-    const outBytes =
-      result === null ? 0 : computeToolResultBytes(result.content);
-
-    const hints: ToolCallHint[] = [];
-    if (agentSaw?.clamped === true || input.clamped) hints.push('truncated');
-    if (result !== null && result.text.trim() === '') hints.push('empty');
-    if (result !== null && result.text.includes(PERSISTED_OUTPUT_MARKER)) {
-      hints.push('persisted');
-    }
-
-    const output: ToolCallOutput = { input: input.text, encoding: 'utf8' };
-    if (agentSaw !== null) output.agentSaw = agentSaw.text;
-
-    out.push({
-      call: {
-        callId: use.id ?? `mcp-${use.seq}`,
-        channel: 'mcp',
-        tool: parsed.server,
-        operation: parsed.operation,
-        ts: new Date(use.ts ?? lastTs).toISOString(),
-        durationMs: transcriptCallDurationMs(use),
-        status: transcriptCallStatus(result),
-        hints,
-        source: 'transcript',
-        shell: null,
-        exitCode: null,
-        inBytes: Buffer.byteLength(inputJson, 'utf8'),
-        outBytes,
-        agentSawBytes: result === null ? null : outBytes,
-        toolUseId: use.id,
-        agentId: nodeMeta.agentId,
-        agentKind: nodeMeta.agentKind,
-        inputPreview: inputJson.slice(0, INPUT_PREVIEW_CHARS),
-        real: null,
-        cwd: null,
-        args: null,
-        signals: [],
-      },
-      output,
-    });
-  }
-  return out;
+      const inputJson = JSON.stringify(use.input);
+      const input = clampUtf8(inputJson);
+      calls.set(use.seq, {
+        ts: use.ts,
+        call: {
+          callId: use.id ?? `mcp-${use.seq}`,
+          channel: 'mcp',
+          tool: parsed.server,
+          operation: parsed.operation,
+          ts: new Date(use.ts ?? lastTs).toISOString(),
+          durationMs: null,
+          status: transcriptCallStatus(null),
+          hints: input.clamped ? ['truncated'] : [],
+          source: 'transcript',
+          shell: null,
+          exitCode: null,
+          inBytes: Buffer.byteLength(inputJson, 'utf8'),
+          outBytes: 0,
+          agentSawBytes: null,
+          toolUseId: use.id,
+          agentId: nodeMeta.agentId,
+          agentKind: nodeMeta.agentKind,
+          inputPreview: ownString(inputJson.slice(0, INPUT_PREVIEW_CHARS)),
+          real: null,
+          cwd: null,
+          args: null,
+          signals: [],
+        },
+        output: { input: input.text, encoding: 'utf8' },
+      });
+      return true;
+    },
+    result(seq, result) {
+      const extracted = calls.get(seq);
+      if (extracted === undefined) return;
+      const { call, output } = extracted;
+      const agentSaw = clampUtf8(result.text);
+      const hints: ToolCallHint[] = [];
+      if (agentSaw.clamped || call.hints.includes('truncated')) {
+        hints.push('truncated');
+      }
+      if (result.text.trim() === '') hints.push('empty');
+      if (result.text.includes(PERSISTED_OUTPUT_MARKER)) {
+        hints.push('persisted');
+      }
+      call.hints = hints;
+      call.durationMs = transcriptCallDurationMs(extracted.ts, result);
+      call.status = transcriptCallStatus(result);
+      call.outBytes = computeToolResultBytes(result.content);
+      call.agentSawBytes = call.outBytes;
+      output.agentSaw = agentSaw.text;
+    },
+  });
+  return [...calls.values()].map(({ call, output }) => ({ call, output }));
 }

@@ -1,7 +1,7 @@
 // Tour 2 — admin: the admin panel (impl-plan DD G5;
 // docs/qaa-overview/scenarios/06-ui-tab-walk.md §2.3 story 2, §1.5; checks per screen §2.2).
 //
-// The admin opens «Admin Panel» from the left menu and clicks through all nine tabs; the tab bar
+// The admin opens «Admin Panel» from the left menu and clicks through all its tabs; the tab bar
 // is compared with the registry (06 §2.4, layer B). Then an unknown `?tab=` deep link, and a plain
 // user, who has no «Admin Panel» link and is bounced from #/admin to #/main.
 //

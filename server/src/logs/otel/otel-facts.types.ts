@@ -29,32 +29,66 @@ export type OtelReasonKey =
 /** `session_stats.otel_state` (DD-28): an unknown hook value is stored as `unknown`. */
 export type OtelStateKey = (typeof OTEL_STATES)[number];
 
-/**
- * OTEL coverage of a repository / team scope (DD-29): roots with OTEL data (the `hasOtel`
- * predicate, or `otel_state` `ok` / `partial`) out of every root in scope, the distinct users of
- * the covered roots, and the other roots grouped by reason, most frequent first.
- */
+/** How many sessions have OpenTelemetry data, and why the others do not. */
 export interface OtelCoverage {
+  /** Sessions with OpenTelemetry data, or whose hook reported that it received some. */
   otelSessions: number;
+  /**
+   * All sessions that were running at some time in the period, with or without such data. The
+   * filters `model`, `ccVersion` and `calls` do not apply here; `repoId` and `userId` of a team do.
+   */
   totalSessions: number;
+  /** Different users who ran the sessions in `otelSessions`. */
   otelUsers: number;
-  reasons: { reason: OtelReasonKey; count: number }[];
+  /** Why the remaining sessions have no data, the most frequent reason first. */
+  reasons: {
+    /**
+     * What the Log Hub hook reported: `receiver-down` (its local receiver could not be reached),
+     * `managed-disabled` (telemetry is off in the managed settings of Claude Code),
+     * `managed-endpoint` (the managed settings send it elsewhere), `project-only` (it is set up
+     * in the project settings only), `not-configured`, `unknown`; or `no-status` when the hook
+     * reported nothing, as older ones do.
+     */
+    reason: OtelReasonKey;
+    /** Sessions with this reason. */
+    count: number;
+  }[];
 }
 
-/** The latest `otel-status` event of a root (DD-16, DD-28), as the session route returns it. */
+/** What the Log Hub hook last reported about receiving OpenTelemetry data in a session. */
 export interface OtelStatusDto {
+  /**
+   * `ok`: it receives data. `partial`: only a part of it. `none`: nothing. `unknown`: the hook sent
+   * a state this server does not know.
+   */
   state: OtelStateKey;
+  /** Why there is no data or only a part of it. Null when the hook gave no reason. */
   reason: Exclude<OtelReasonKey, 'no-status'> | null;
+  /** Further explanation of the hook in words, null when there is none. */
   detail: string | null;
+  /** What the hook has received from Claude Code in this session. */
   received: {
+    /** Number of log records. */
     logs: number;
+    /** Number of metric records. */
     metrics: number;
+    /** Number of trace spans. */
     spans: number;
+    /** Time the first of them arrived, ISO 8601. Null when nothing has. */
     firstAt: string | null;
   };
+  /** Version of Claude Code, null when not reported. */
   claudeVersion: string | null;
+  /** Version of the Log Hub hook, null when not reported. */
   hookVersion: string | null;
+  /**
+   * Version of the hook's local receiver, which can be older than the hook. Null when not reported.
+   */
   receiverVersion: string | null;
+  /**
+   * Whether the receiver also passes the data on to another OpenTelemetry endpoint: `ok`,
+   * `degraded` (with losses) or `off`. Null when not reported.
+   */
   forward: 'ok' | 'degraded' | 'off' | null;
 }
 
@@ -117,24 +151,30 @@ export type TeamOtelStackBy =
   | OtelModelEffortStackBy
   | OtelAttributionStackBy;
 
-/**
- * Cost of the scoped roots grouped by their reported plan (DD-9); `plan` null = not reported.
- * Never masked.
- */
+/** The calls made under one Anthropic plan. */
 export interface OtelPlanMixRow {
+  /** Name of the plan as Claude Code reported it, null when it reported none. */
   plan: string | null;
+  /** Sessions with calls in the period. */
   sessions: number;
+  /** Reported cost in millionths of a US dollar, as a decimal string. */
   costUsdMicros: string;
 }
 
-/**
- * The account a session's OTEL data reports (DD-10). `customBaseUrl` is sanitised on write and
- * null when masked for the caller.
- */
+/** The account under which a session ran, as Claude Code reported it. */
 export interface OtelSessionPlan {
+  /** Name of the Anthropic plan, null when not reported. */
   plan: string | null;
+  /** Type of the user's seat in the plan, null when not reported. */
   seatType: string | null;
+  /**
+   * Where the models run, such as the Anthropic API or a cloud provider. Null when not reported.
+   */
   provider: string | null;
+  /**
+   * Address of the API when it is not the standard one, without credentials and query. Null when it
+   * is, or when not reported.
+   */
   customBaseUrl: string | null;
 }
 
@@ -215,229 +255,504 @@ export interface TeamOtelFactsQuery extends Omit<
 // UI routes: response rows
 // ---------------------------------------------------------------------------
 
-/** One rolled chart bucket of one stack key. */
+/** One value of the chart: a time bucket for one of the things it is split by. */
 export interface OtelBucket {
-  /** ISO start of the rolled bucket. */
+  /**
+   * Start of the time bucket, ISO 8601. Buckets are aligned to the requested time zone; those
+   * without calls are left out.
+   */
   start: string;
-  /** The stack-by value (`''` for a NULL dimension; user / repository id for person / repository). */
+  /**
+   * What the bucket is for, according to `stackBy`: `main`, `subagent` or `hidden` for `structure`,
+   * a user id for `person`, a repository id for `repository`, otherwise the value itself, such as
+   * the model. Empty when Claude Code did not report it.
+   */
   key: string;
+  /** API calls. Can be 0 in an answer with `since`, when the calls have moved to another bucket. */
   calls: number;
+  /** Reported cost of these calls in millionths of a US dollar, as a decimal string. */
   costUsdMicros: string;
-  /** input + output + cache read + cache write. */
+  /**
+   * Tokens of these calls as a decimal string: input, output, cache read and cache write together.
+   */
   tokens: string;
-  /** Kind of the newest (max-`seq`) underlying row (DD-20). */
+  /**
+   * What the newest data did to it. `new`: seen for the first time. `update`: a value changed, such
+   * as the cost. `confirm`: the final upload confirmed what the live channel had sent. `fill`: the
+   * final upload brought something the live channel had missed. `reclass`: only its classification
+   * changed.
+   */
   changeKind: OtelChangeKind;
 }
 
+/** Totals over the period, with the filters applied. */
 export interface OtelRepoKpis {
+  /** Reported cost of all calls in millionths of a US dollar, as a decimal string. */
   totalCostUsdMicros: string;
+  /** Days with at least one call, in the requested time zone. */
   activeDays: number;
+  /**
+   * Cost per active day in millionths of a US dollar, as a decimal string. Null when there was
+   * none.
+   */
   perDayCostUsdMicros: string | null;
+  /**
+   * Average cost per session in millionths of a US dollar, as a decimal string. Null without
+   * sessions.
+   */
   perSessionCostUsdMicros: string | null;
+  /**
+   * Median cost of a session in millionths of a US dollar, as a decimal string. Null without
+   * sessions.
+   */
   medianSessionCostUsdMicros: string | null;
+  /** Number of API calls, sub-agents and utility calls included. */
   apiCalls: number;
+  /** Number of different models used. */
   modelCount: number;
+  /**
+   * Cost of utility calls, which Claude Code makes beside the conversation, for example to name a
+   * session, in millionths of a US dollar, as a decimal string. They are not in the transcript.
+   */
   hiddenCostUsdMicros: string;
+  /** Number of these utility calls. */
   hiddenCalls: number;
-  /** Hidden cost / total cost, 0..1; 0 when the total is 0. */
+  /** Part of the cost that went to utility calls, 0 to 1. 0 when the cost is 0. */
   hiddenShare: number;
+  /** Sessions with calls in the period; sub-agents are not counted separately. */
   sessions: number;
+  /** Different users with calls in the period. */
   users: number;
-  /** Total / users; null when `users` = 0 (DD-28). */
+  /**
+   * Average cost per user in millionths of a US dollar, as a decimal string. Null without users.
+   */
   perUserCostUsdMicros: string | null;
+  /** Input tokens as a decimal string, without those read from or written to the cache. */
   inputTokens: string;
+  /** Output tokens as a decimal string. */
   outputTokens: string;
+  /** Tokens read from the prompt cache, as a decimal string. */
   cacheReadTokens: string;
+  /** Tokens written to the prompt cache, as a decimal string. */
   cacheWriteTokens: string;
 }
 
-/** One cost-flow row (DD-28; `repository` is filled by the team route only, DD-29). */
+/** The calls with the same model, user and branch. */
 export interface OtelFlowRow {
+  /** Model, null when not reported and in the row `other`. */
   model: string | null;
+  /** Email address of the user, null in the row `other`. */
   userEmail: string | null;
+  /** Git branch of the session, null when unknown and in the row `other`. */
   branch: string | null;
+  /**
+   * URL of the repository. Only in the facts of a team; null in those of a repository and in the
+   * row `other`.
+   */
   repository: string | null;
   /**
-   * Effort level of the row's calls, null = not reported. Present only with `split=effort`
-   * (2026-12-11 effort-level-per-call); the folded `other` row has null.
+   * Effort level of the calls, null when not reported and in the row `other`. Present only with
+   * `split=effort`.
    */
   effort?: string | null;
-  /** The folded remainder beyond `OTEL_FLOWS_LIMIT`; its model / user / branch are null. */
+  /**
+   * True for the last row, which adds up everything beyond the 500 costliest rows. False for all
+   * others.
+   */
   other: boolean;
+  /** Reported cost of these calls in millionths of a US dollar, as a decimal string. */
   costUsdMicros: string;
+  /** Number of API calls. */
   calls: number;
+  /** Sessions with such calls. A session can be in several rows. */
   sessions: number;
 }
 
+/** The calls that one part of Claude Code made. */
 export interface OtelQuerySourceRow {
+  /**
+   * Name that Claude Code gives the source, such as `repl_main_thread` for the conversation,
+   * `agent:<name>` for a sub-agent or `generate_session_title`. Empty when not reported.
+   */
   querySource: string;
+  /** What the source is, in words. Null when Log Hub does not know it. */
   description: string | null;
-  /** False for a name the dictionary does not know — the UI shows a "new" chip (DD-21). */
+  /** False for a source that Log Hub does not know yet, as after an update of Claude Code. */
   known: boolean;
+  /**
+   * True for a source of utility calls, which are not in the transcript. A source that Log Hub does
+   * not know normally counts as one.
+   */
   hidden: boolean;
+  /** Number of API calls. */
   calls: number;
+  /** Sessions with such calls. */
   sessions: number;
+  /** Reported cost of these calls in millionths of a US dollar, as a decimal string. */
   costUsdMicros: string;
+  /** Part of the cost of all sources, 0 to 1. */
   share: number;
+  /** Part of this source's own cost that went to utility calls, 0 to 1. */
   hiddenShare: number;
+  /**
+   * Tokens sent per token of output: input, cache read and cache write tokens divided by output
+   * tokens. Null when there was no output.
+   */
   contextToOutput: number | null;
+  /** Models this source used, in alphabetical order. */
   models: string[];
 }
 
+/** A session with OpenTelemetry data in the period. */
 export interface OtelSessionRow {
+  /** Id that Claude Code gave the session. */
   sessionId: string;
+  /**
+   * Start of the session, ISO 8601; when that is unknown, the start of the 5 minutes with its first
+   * matching call in the period.
+   */
   startedAt: string;
+  /** First prompt of the session, null when unknown. */
   firstPrompt: string | null;
+  /** Email address of the user who ran the session, null when unknown. */
   userEmail: string | null;
+  /**
+   * Version of Claude Code, the highest one when it changed during the session. Null when not
+   * reported.
+   */
   ccVersion: string | null;
+  /** API calls of the session and its sub-agents in the period that match the filters. */
   calls: number;
+  /** Reported cost of these calls in millionths of a US dollar, as a decimal string. */
   costUsdMicros: string;
+  /**
+   * Part of that cost that went to utility calls, in millionths of a US dollar, as a decimal
+   * string.
+   */
   hiddenCostUsdMicros: string;
+  /** Whether the session also has trace spans, see the OpenTelemetry data of the session. */
   hasTraces: boolean;
+  /** True when OpenTelemetry data arrived in the last 10 minutes. */
   live: boolean;
+  /**
+   * Calls of the whole session that only the live channel has sent; the final upload has not
+   * confirmed them yet.
+   */
   unconfirmedCalls: number;
 }
 
-/** Realtime status counts of the scoped roots (DD-14). */
+/**
+ * State of the live channel, which sends data while a session runs. Covers sessions with data since
+ * the start of the period. The filters `model`, `ccVersion` and `calls` do not apply; `repoId` and
+ * `userId` of a team do.
+ */
 export interface OtelRealtimeCounts {
+  /** API calls that the final upload has not confirmed yet. */
   unconfirmedCalls: number;
+  /** Sessions that sent live data in the last 10 minutes. */
   realtimeSessions: number;
+  /**
+   * Sessions whose final upload is more than 10 minutes behind their live data, or has not come at
+   * all in that time.
+   */
   chunkDelayedSessions: number;
+  /** Sessions in which the live channel lost data. The final upload normally fills the gap. */
   gapSessions: number;
 }
 
+/** OpenTelemetry facts of a repository. */
 export interface RepoOtelFactsResponse {
+  /** Length of one chart bucket: the requested one, or what `auto` resolved to. */
   interval: OtelInterval;
+  /** The time zone of the request, `UTC` when it had none. */
   tz: string;
+  /** Time of the answer, ISO 8601. */
   generatedAt: string;
-  /** false → empty state A; true with `hasOtelInPeriod` false → empty state C. */
-  hasOtel: boolean;
-  hasOtelInPeriod: boolean;
-  slowUpdates: boolean;
-  hookVersion: string | null;
-  realtime: OtelRealtimeCounts;
-  buckets: OtelBucket[];
-  kpis: OtelRepoKpis;
-  /** The same KPIs over `[from − (to − from), from)`; null when that window has no buckets. */
-  kpisPrev: OtelRepoKpis | null;
-  flows: OtelFlowRow[];
-  querySources: OtelQuerySourceRow[];
-  filterOptions: { models: string[]; ccVersions: string[] };
-  /** ≤ `OTEL_SESSIONS_LIMIT`, newest first. */
-  sessions: OtelSessionRow[];
-  /** OTEL coverage of the roots active in the period (DD-29). */
-  coverage: OtelCoverage;
   /**
-   * Total cost by reported plan (2026-11-03 otel-cost-attribution, DD-9), cost descending,
-   * not reported last. Absent from older servers.
+   * Whether any session that started before the end of the period has OpenTelemetry data, also from
+   * before the period. When false, the lists are empty and the totals 0; only `coverage`, the hook
+   * version and, for a team, the repositories in `filterOptions` still say something. The filters
+   * `repoId` and `userId` of a team do not apply to it.
    */
+  hasOtel: boolean;
+  /** Whether there is data in the period, before the filters are applied. */
+  hasOtelInPeriod: boolean;
+  /**
+   * True when the hook version is unknown or below 2.29.0. Such a hook has no live channel, so data
+   * of running sessions arrives late.
+   */
+  slowUpdates: boolean;
+  /**
+   * Version of the Log Hub hook that last reported to the repository. With several members or
+   * repositories, which happens with `teamId` and for a team, the highest of their versions. Null
+   * when unknown.
+   */
+  hookVersion: string | null;
+  /** State of the live channel. */
+  realtime: OtelRealtimeCounts;
+  /** The chart: calls, cost and tokens by time and by `stackBy`. */
+  buckets: OtelBucket[];
+  /** Totals over the period. */
+  kpis: OtelRepoKpis;
+  /**
+   * The same totals for the period of the same length right before this one. Null when it has no
+   * data.
+   */
+  kpisPrev: OtelRepoKpis | null;
+  /**
+   * Cost by model, user and branch, costliest first: at most 500 rows and one more that adds up the
+   * rest.
+   */
+  flows: OtelFlowRow[];
+  /** Cost by the part of Claude Code that made the calls, costliest first. */
+  querySources: OtelQuerySourceRow[];
+  /** Values that the filters can take, from the calls of the period before filtering. */
+  filterOptions: {
+    /** Models, in alphabetical order. */
+    models: string[];
+    /** Versions of Claude Code, the newest first. */
+    ccVersions: string[];
+  };
+  /** Sessions with calls in the period, newest first, at most 200. */
+  sessions: OtelSessionRow[];
+  /** How many of the sessions active in the period have OpenTelemetry data. */
+  coverage: OtelCoverage;
+  /** Cost by Anthropic plan, costliest first; calls without a reported plan come last. */
   planMix?: OtelPlanMixRow[];
 }
 
-/** One `otel_calls` row as the session route returns it. */
+/** One API call. */
 export interface OtelCallRow {
+  /** Identifies the call within the session. */
   callKey: string;
+  /** Request id of the Anthropic API, null when not reported. */
   requestId: string | null;
+  /**
+   * Which part of Claude Code made the call, such as `repl_main_thread`. Null when not reported.
+   */
   querySource: string | null;
+  /** Model, null when not reported. */
   model: string | null;
+  /** Time Claude Code reported the call, ISO 8601. */
   eventTime: string;
+  /**
+   * `main`: the conversation. `subagent`: a sub-agent. `hidden`: a utility call that is not in the
+   * transcript, for example to name the session.
+   */
   structure: OtelStructure;
+  /** True while the transcript has not caught up with the call; `structure` may still change. */
   provisional: boolean;
-  /** `source_mask` has the chunk bit (a row without it is "unconfirmed"). */
+  /** Whether the final upload holds the call. False: only the live channel has sent it so far. */
   confirmed: boolean;
+  /** Reported cost in millionths of a US dollar, as a decimal string. Null when not reported. */
   costUsdMicros: string | null;
+  /** Input tokens, without those read from or written to the cache. */
   inputTokens: number;
+  /** Output tokens. */
   outputTokens: number;
+  /** Tokens read from the prompt cache. */
   cacheReadTokens: number;
+  /** Tokens written to the prompt cache. */
   cacheWriteTokens: number;
+  /** Id of the sub-agent that made the call. Null for the main thread and when not reported. */
   agentId: string | null;
+  /** Id shared by all calls that answer the same user prompt, null when not reported. */
   promptId: string | null;
-  /** `otel_calls.effort`, null = not reported (2026-12-11 effort-level-per-call). */
+  /** Effort level of the call, null when not reported. */
   effort: string | null;
+  /**
+   * What the newest data did to it. `new`: seen for the first time. `update`: a value changed, such
+   * as the cost. `confirm`: the final upload confirmed what the live channel had sent. `fill`: the
+   * final upload brought something the live channel had missed. `reclass`: only its classification
+   * changed.
+   */
   changeKind: OtelChangeKind;
 }
 
-/** One `otel_spans` row as the session route returns it. */
+/**
+ * One span of an OpenTelemetry trace: a timed step, such as an API request or the run of a tool.
+ */
 export interface OtelSpanRow {
+  /** OpenTelemetry id of the trace. */
   traceId: string;
+  /** OpenTelemetry id of the span. */
   spanId: string;
+  /** The span this one is a part of, null for the first span of a trace. */
   parentSpanId: string | null;
+  /**
+   * Kind of step: `claude_code.interaction` (one prompt and everything it caused),
+   * `claude_code.llm_request`, `claude_code.tool` with its parts `claude_code.tool.blocked_on_user`
+   * (waiting for permission) and `claude_code.tool.execution`, or another name that Claude Code
+   * reports.
+   */
   name: string;
+  /** Start of the step, ISO 8601. */
   startTime: string;
+  /** End of the step, ISO 8601. Null when it has not finished. */
   endTime: string | null;
+  /**
+   * Request id of the Anthropic API, for an API request; matches `requestId` of a call. Null
+   * otherwise.
+   */
   requestId: string | null;
+  /** Id of the sub-agent that did the step, null for the main thread and when not reported. */
   agentId: string | null;
+  /** Which part of Claude Code made the API request. Null when not reported. */
   querySource: string | null;
+  /**
+   * The span attribute `llm_request.context`: in which context Claude Code made the API request.
+   * Null when not reported.
+   */
   context: string | null;
+  /**
+   * Reported cost of the API request itself in millionths of a US dollar, as a decimal string. Null
+   * for a span without a matching call.
+   */
   costUsdMicros: string | null;
+  /**
+   * Cost of the span together with all spans below it, in millionths of a US dollar, as a decimal
+   * string. Null when none of them has a cost.
+   */
   rollupCostUsdMicros: string | null;
-  /** The matching call's structure is `hidden`; null when the span has no call. */
+  /**
+   * Whether it belongs to a utility call that is not in the transcript. Null when the span has no
+   * matching call.
+   */
   hidden: boolean | null;
+  /** Whether the final upload holds the span. False: only the live channel has sent it so far. */
   confirmed: boolean;
-  /** Null when the span carries none (never masked since 2026-12-09). */
+  /**
+   * All attributes of the span under the names Claude Code gave them, null when it has none.
+   * Attributes of more than 64 KiB are replaced by `_truncated` and `_bytes`, their size.
+   */
   attributes: Record<string, unknown> | null;
+  /**
+   * What the newest data did to it. `new`: seen for the first time. `update`: a value changed, such
+   * as the cost. `confirm`: the final upload confirmed what the live channel had sent. `fill`: the
+   * final upload brought something the live channel had missed. `reclass`: only its classification
+   * changed.
+   */
   changeKind: OtelChangeKind;
 }
 
+/**
+ * State of the live channel, which sends data while the session runs. The final upload brings the
+ * same data again and confirms it.
+ */
 export interface OtelSessionRealtimeStatus {
+  /** True when live data arrived in the last 10 minutes. */
   active: boolean;
+  /** API calls that the final upload has not confirmed yet. */
   unconfirmedCalls: number;
+  /** Trace spans that the final upload has not confirmed yet. */
   unconfirmedSpans: number;
   /**
-   * OTEL-reported cost of the unconfirmed calls, integer USD micros as a decimal string
-   * (2026-12-10 otel-loss-waf-heal, FR-7). Present whenever the root has OTEL data; absent
-   * without it and from older servers.
+   * Reported cost of the unconfirmed calls in millionths of a US dollar, as a decimal string.
+   * Missing when the session has no OpenTelemetry data.
    */
   unconfirmedCostUsdMicros?: string;
+  /** Time live data last arrived, ISO 8601. Null when it never did. */
   lastRealtimeAt: string | null;
+  /** Time of the last upload of the final data, ISO 8601. Null when there was none. */
   lastChunkAt: string | null;
+  /**
+   * True when the final upload is more than 10 minutes behind the live data, or has not come at all
+   * in that time.
+   */
   chunkDelayed: boolean;
+  /** True when the live channel lost data. The final upload normally fills the gap. */
   gap: boolean;
 }
 
+/** Which OpenTelemetry data the session has and how current it is. */
 export interface OtelSessionStatus {
+  /**
+   * Whether there is any OpenTelemetry data. When false, the lists of the answer are empty and
+   * `kpis`, `querySources` and `plan` are null; `otelStatus` can still say why there is none.
+   */
   hasOtel: boolean;
+  /** Whether there are trace spans; Claude Code sends them only when tracing is on. */
   hasSpans: boolean;
+  /** True when data arrived in the last 10 minutes. */
   live: boolean;
+  /** True when the session has never sent live data, so its data arrives late. */
   slowUpdates: boolean;
+  /**
+   * Why: `old-hook` (the version of the Log Hub hook has no live channel) or `realtime-off` (the
+   * hook has one, but no live data came). Null when `slowUpdates` is false.
+   */
   slowReason: OtelSlowReason | null;
+  /** Version of the Log Hub hook that sent the data, null when unknown. */
   otelHookVersion: string | null;
-  /** Always `false` since 2026-12-09 (no caller is masked); kept for older clients. */
+  /** Always false. Kept for older clients. */
   attributesMasked: boolean;
+  /** State of the live channel. */
   realtime: OtelSessionRealtimeStatus;
-  /** The root's latest `otel-status` event (DD-28); null when no hook ever reported one. */
+  /** What the hook last reported about receiving the data, null when it never reported anything. */
   otelStatus: OtelStatusDto | null;
-  /** The root has no OTEL API-call rows and its state is not `ok` (DD-30). */
+  /**
+   * True when Log Hub has no OpenTelemetry calls of this session and `otelStatus.state` is not
+   * `ok`. The cost Log Hub computes from the transcript then leaves out the utility calls, because
+   * a transcript does not hold them. False for a session you may not see.
+   */
   costExcludesUtilityCalls: boolean;
 }
 
+/** Totals over the whole session, sub-agents included. */
 export interface OtelSessionKpis {
+  /** Reported cost of all calls in millionths of a US dollar, as a decimal string. */
   totalCostUsdMicros: string;
+  /**
+   * Cost of utility calls, which Claude Code makes beside the conversation, for example to name a
+   * session, in millionths of a US dollar, as a decimal string.
+   */
   hiddenCostUsdMicros: string;
+  /** Number of these utility calls. */
   hiddenCalls: number;
+  /** Number of API calls, sub-agents and utility calls included. */
   apiCalls: number;
+  /** Cost of the sub-agents' calls in millionths of a US dollar, as a decimal string. */
   subagentCostUsdMicros: string;
-  /** Sub-agent cost / total cost, 0..1; 0 when the total is 0. */
+  /** Part of the cost that went to sub-agents, 0 to 1. 0 when the cost is 0. */
   subagentShare: number;
 }
 
+/** OpenTelemetry data of a session. */
 export interface SessionOtelResponse {
-  /** `v1.<seq>` — pass back as `since=` for a delta (DD-2). */
+  /** Pass it as `since` in the next request to get only what has changed after this answer. */
   cursor: string;
-  /** True for a snapshot; false for a `since=` delta. */
-  full: boolean;
-  interval: '5m' | '1h';
-  status: OtelSessionStatus;
-  buckets: OtelBucket[];
-  calls: OtelCallRow[];
-  spans: OtelSpanRow[];
-  /** Null in an empty delta. */
-  kpis: OtelSessionKpis | null;
-  querySources: OtelQuerySourceRow[] | null;
   /**
-   * The reported account (2026-11-03 otel-cost-attribution, DD-10), on snapshots and deltas;
-   * null when nothing was reported. Absent from older servers.
+   * True when the answer holds everything, false when it holds only the changes since the cursor of
+   * the request.
    */
+  full: boolean;
+  /** Length of one chart bucket: the requested one, or what `auto` resolved to. */
+  interval: '5m' | '1h';
+  /** Which data there is and how current it is. Always complete. */
+  status: OtelSessionStatus;
+  /**
+   * The chart: calls, cost and tokens by time and by `stackBy`. With `since`: only changed buckets,
+   * each with its full new value.
+   */
+  buckets: OtelBucket[];
+  /** API calls by time, oldest first. With `since`: only new and changed ones, each complete. */
+  calls: OtelCallRow[];
+  /**
+   * Trace spans by start time, oldest first. With `since`: only new and changed ones, each
+   * complete.
+   */
+  spans: OtelSpanRow[];
+  /**
+   * Totals over the whole session, also with `since`. Null when there is no data, or when nothing
+   * has changed since the cursor.
+   */
+  kpis: OtelSessionKpis | null;
+  /**
+   * Cost of the whole session by the part of Claude Code that made the calls, costliest first. Null
+   * in the same cases as `kpis`.
+   */
+  querySources: OtelQuerySourceRow[] | null;
+  /** The account under which the session ran, null when Claude Code reported none. */
   plan?: OtelSessionPlan | null;
 }
 
@@ -445,52 +760,109 @@ export interface SessionOtelResponse {
 // Team route (DD-29)
 // ---------------------------------------------------------------------------
 
+/** Totals over the period, with the filters applied. */
 export interface OtelTeamKpis extends OtelRepoKpis {
+  /** The same number as `perUserCostUsdMicros`. */
   perActivePersonCostUsdMicros: string | null;
+  /** Repositories of the team with calls in the period. */
   repositories: number;
+  /** Repositories with a session that sent data in the last 10 minutes. */
   repositoriesLive: number;
 }
 
+/** The calls of one person in the period. */
 export interface OtelTeamPersonRow {
+  /** Id of the user, for the filter `userId`. */
   userId: number;
+  /** Email address of the user. */
   email: string;
+  /** Sessions with calls in the period; sub-agents are not counted separately. */
   sessions: number;
+  /** Reported cost in millionths of a US dollar, as a decimal string. */
   costUsdMicros: string;
+  /**
+   * Part of that cost that went to utility calls, in millionths of a US dollar, as a decimal
+   * string.
+   */
   hiddenCostUsdMicros: string;
+  /** Input tokens as a decimal string, without those read from or written to the cache. */
   inputTokens: string;
+  /** Tokens read from the prompt cache, as a decimal string. */
   cacheReadTokens: string;
+  /** Tokens written to the prompt cache, as a decimal string. */
   cacheWriteTokens: string;
+  /** Models the person used. */
   models: string[];
-  /** How many of the team's repositories the person has sessions in. */
+  /** In how many repositories of the team the person had calls in the period. */
   repositories: number;
+  /** True when one of the person's sessions sent data in the last 10 minutes. */
   live: boolean;
-  /** Cost per bucket start, in the response's interval, as USD. */
+  /**
+   * Cost in US dollars over the period: one number for each time bucket that occurs in the chart,
+   * oldest first, 0 when the person had no calls in it.
+   */
   trend: number[];
 }
 
+/** The calls in one repository of the team in the period. */
 export interface OtelTeamRepositoryRow {
+  /** Id of the repository, for the filter `repoId`. */
   repoId: number;
+  /** Git remote URL of the repository. */
   repoUrl: string;
+  /** Different users with calls in the period. */
   people: number;
+  /** Sessions with calls in the period. A session in two repositories counts in both. */
   sessions: number;
+  /**
+   * Reported cost in millionths of a US dollar, as a decimal string. That of a session in two
+   * repositories counts in both.
+   */
   costUsdMicros: string;
+  /**
+   * Part of that cost that went to utility calls, in millionths of a US dollar, as a decimal
+   * string.
+   */
   hiddenCostUsdMicros: string;
+  /** Sessions that sent data in the last 10 minutes. */
   liveSessions: number;
 }
 
+/** OpenTelemetry facts of a team. */
 export interface TeamOtelFactsResponse extends Omit<
   RepoOtelFactsResponse,
   'sessions' | 'filterOptions' | 'kpis' | 'kpisPrev'
 > {
+  /** Totals over the period. */
   kpis: OtelTeamKpis;
+  /**
+   * The same totals for the period of the same length right before this one. Null when it has no
+   * data.
+   */
   kpisPrev: OtelTeamKpis | null;
-  /** Built from the caller's visible scope without the person / repository filters. */
+  /** Values that the filters can take, whatever the filters of this request are. */
   filterOptions: {
+    /** Models used in the period, in alphabetical order. */
     models: string[];
+    /** Versions of Claude Code used in the period, the newest first. */
     ccVersions: string[];
-    people: { userId: number; email: string }[];
-    repositories: { repoId: number; repoUrl: string }[];
+    /** Users with calls in the period, by email address. */
+    people: {
+      /** Value for the filter `userId`. */
+      userId: number;
+      /** Email address of the user. */
+      email: string;
+    }[];
+    /** All repositories of the team, also those without calls. */
+    repositories: {
+      /** Value for the filter `repoId`. */
+      repoId: number;
+      /** Git remote URL of the repository. */
+      repoUrl: string;
+    }[];
   };
+  /** Users with calls in the period, costliest first. */
   people: OtelTeamPersonRow[];
+  /** Repositories with calls in the period, costliest first. */
   repositories: OtelTeamRepositoryRow[];
 }

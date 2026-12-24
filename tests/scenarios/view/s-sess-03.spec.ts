@@ -41,6 +41,9 @@
 // manifest (of its own root with 30 sub-agents) and the sessions list (of its own 15-session
 // repository) gzip + Vary above 8192 bytes, identity below it and without
 // Accept-Encoding; a part is gzipped once and the streamed /logs answer not at all.
+// Step 15a (2026-12-23-large-transcript-ingest) opens a log of three blocks: the bar and the first
+// prompts while the rest loads, other tabs waiting for the whole log, a failed block with its retry,
+// and an upload in the middle of the loading, after which only the changed block is read again.
 // Steps 16–21 (2026-11-24 session-parts-disk-cache) check the parts disk cache under
 // <runDir>/upload-queue/part-cache: a read fills it and later reads are served from it (the bytes
 // do not come from Postgres), no pre-warm on upload and the old revision's file removed on the
@@ -81,10 +84,10 @@ import { standMode } from '../helpers/auth-mode';
 import { loadExpected, materializeGolden } from '../helpers/golden';
 import { ownRepoId, promptSessionBodies, uploadPromptSession, uploadSubagent, type PromptSession } from '../helpers/prompt-session';
 import { COUNTED_IMAGES, imageTranscript, JPEG_B64, PAYLOADS, payloadsIn, PNG_B64, visionTokens } from '../fixtures/binary/binary-payloads';
-import { holdSessionTreeLock } from '../helpers/ingest';
+import { holdSessionTreeLock, ndjson, postLogsAppend, postLogsInSlices, storeOldBody } from '../helpers/ingest';
 import { waitForQueueIdle } from '../helpers/queue';
 import { expectJsonGzipPair, rawGet } from '../helpers/raw-http';
-import { hms, infoValue, int, logTurns, num, openSession, turnMetric, uploadGoldenRepo, usd4 } from '../helpers/session-view';
+import { hms, infoValue, int, logTurns, num, openSession, selectSessionTab, turnMetric, uploadGoldenRepo, usd4 } from '../helpers/session-view';
 
 const HIDDEN_TEXTS = [
   'Side task: summarise the build log', // sidechain user line
@@ -411,6 +414,49 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     await expect(infoValue(page, 'Autonomous work time')).toHaveText(hms(310_000));
   });
 
+  await test.step('6a1. a compaction record without its token numbers: the session opens, both turns and the divider are shown, Max context comes from the usage', async () => {
+    const runId = randomBytes(4).toString('hex');
+    const s: PromptSession = {
+      sessionId: `ss03-compact-${runId}`,
+      prompt: `ss03 before compaction ${runId}`,
+      repoUrl: `https://git.arrakis.test/scn/${runId}/ss03-compact`,
+    };
+    const at = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const line = (n: string, parent: string | null, sec: number, rest: object) => ({
+      uuid: `${s.sessionId}-${n}`, parentUuid: parent && `${s.sessionId}-${parent}`, sessionId: s.sessionId,
+      timestamp: new Date(at.getTime() + sec * 1000).toISOString(), ...rest,
+    });
+    const prompt = (text: string) => ({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } });
+    const answer = (inputTokens: number) => ({
+      type: 'assistant',
+      message: { role: 'assistant', model: 'claude-sonnet-4-6', usage: { input_tokens: inputTokens, output_tokens: 5 }, content: [{ type: 'text', text: 'Done.' }] },
+    });
+    const claude = [
+      line('u1', null, 0, prompt(s.prompt)),
+      line('a1', 'u1', 5, answer(700)),
+      line('c1', 'a1', 10, { type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted', compactMetadata: { trigger: 'auto' } }),
+      line('u2', 'c1', 20, prompt(`ss03 after compaction ${runId}`)),
+      line('a2', 'u2', 25, answer(300)),
+    ];
+    const key = await createApiKey(owner.api);
+    const bodies = { artisyn: promptSessionBodies({ ...s, at }).artisyn, claude: claude.map((r) => JSON.stringify(r)).join('\n') + '\n' };
+    for (const type of ['artisyn', 'claude'] as const) {
+      const res = await api.post('/api/v2/logs', {
+        params: { sessionId: s.sessionId, type },
+        headers: { 'Content-Type': 'application/x-ndjson', 'X-API-Key': key.key },
+        data: bodies[type],
+      });
+      expect(res.status(), `upload ${type}`).toBe(201);
+    }
+    await waitForQueueIdle(db, owner.id);
+    const repoId = await ownRepoId(owner.api, s.repoUrl);
+
+    await openSession(page, owner, repoId, s.sessionId, { tab: 'logs' });
+    await expect(logTurns(page)).toHaveCount(2);
+    await expect(page.getByText('Context compacted')).toBeVisible();
+    await expect(page.getByText(/Max context\s*:?\s*700\b/)).toBeVisible();
+  });
+
   await test.step('6a2. transcript binary stub: the Images section of a stubbed upload shows the same size, W×H and ~tokens as an unstripped body stored before the change; the JPEG gets its dimensions and tokens too; the parts route still answers 304 on revalidation', async () => {
     const runId = randomBytes(4).toString('hex');
     const repoUrl = `https://git.arrakis.test/scn/${runId}/ss03-img`;
@@ -437,11 +483,7 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     }
     await waitForQueueIdle(db, owner.id);
     // A body stored before the change: the payloads written straight into the row (ingest would stub them).
-    await db.query(
-      `UPDATE logs l SET body = $2::jsonb FROM sessions s
-        WHERE s.id = l.session_id AND s.session_id = $1 AND l.log_type = 'claude'`,
-      [seeded, JSON.stringify(rowsOf.get(seeded))],
-    );
+    await storeOldBody(db, seeded, 'claude', rowsOf.get(seeded) ?? []);
     const repoId = await ownRepoId(owner.api, repoUrl);
     const partOf = (sessionId: string) =>
       `/api/v1/repositories/${repoId}/sessions/${encodeURIComponent(sessionId)}/logs/parts/${encodeURIComponent(sessionId)}/claude`;
@@ -1461,30 +1503,104 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     expect(pageErrors, pageErrors.join('\n')).toEqual([]);
   });
 
+  await test.step('15a. a log of three blocks loads block by block: bar and first prompts, Statistics waits, a failed block has a retry; an upload meanwhile → only the changed block is read again, one version is shown', async () => {
+    const tag = randomBytes(4).toString('hex');
+    const big: PromptSession = { sessionId: `ss03-blocks-${tag}`, prompt: `Block prompt 0 ${tag}`, repoUrl: `https://git.arrakis.test/scn/${tag}/ss03-blocks` };
+    const key = await createApiKey(owner.api);
+    await uploadPromptSession(api, key.key, big, { db, userId: owner.id });
+    const start = Date.now() - 3_600_000;
+    // Every pair holds 3 MB, so each is a block of its own.
+    const pair = (n: number) => [
+      {
+        type: 'user', uuid: `${big.sessionId}-p${n}`, sessionId: big.sessionId, timestamp: new Date(start + n * 60_000).toISOString(),
+        message: { role: 'user', content: [{ type: 'text', text: `Block prompt ${n} ${tag}` }] },
+      },
+      {
+        type: 'assistant', uuid: `${big.sessionId}-r${n}`, parentUuid: `${big.sessionId}-p${n}`, sessionId: big.sessionId,
+        timestamp: new Date(start + n * 60_000 + 30_000).toISOString(),
+        message: {
+          id: `msg-${tag}-${n}`, role: 'assistant', model: 'claude-sonnet-4-6', usage: { input_tokens: 10, output_tokens: 5 },
+          content: [{ type: 'text', text: `Answer ${n} ${'word '.repeat(600_000)}` }],
+        },
+      },
+    ];
+    const lines = [0, 1, 2].flatMap(pair);
+    await postLogsInSlices(api, key.key, { sessionId: big.sessionId, type: 'claude' }, Buffer.from(ndjson(lines)), 1.5 * 1024 * 1024);
+    await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000 });
+
+    const blocksRepoId = await ownRepoId(owner.api, big.repoUrl);
+    const requested: string[] = [];
+    let answer: 'hold' | 'fail' | 'pass' = 'fail';
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route(/\/logs\/parts\/[^/]+\/claude\?.*block=\d/, async (route) => {
+      const block = new URL(route.request().url()).searchParams.get('block') ?? '';
+      requested.push(block);
+      if (block === '2' && answer === 'fail') return route.abort();
+      if (block === '2' && answer === 'hold') await held;
+      return route.continue();
+    });
+    try {
+      const bar = page.getByTestId('session-log-load-bar');
+      await openSession(page, owner, blocksRepoId, big.sessionId, { tab: 'logs' });
+      await expect(bar).toContainText('The log is not complete: 5 of 9 MB loaded', { timeout: 30_000 });
+      await expect(bar).toContainText('The prompts below are only the first part of the log.');
+
+      answer = 'hold';
+      requested.length = 0;
+      await bar.getByTestId('session-log-retry').click();
+      await expect(bar).toContainText('Loading the log: 5 of 9 MB');
+      await expect(bar).toContainText('Block 2 of 3');
+      expect(requested, 'the blocks in hand are not read again').toEqual(['2']);
+      await expect(logTurns(page)).not.toHaveCount(0);
+      await expect(logTurns(page).filter({ hasText: `Answer 2` })).toHaveCount(0);
+      await selectSessionTab(page, 'usage');
+      await expect(page.getByTestId('session-parts-loading')).toBeVisible();
+      await selectSessionTab(page, 'logs');
+
+      // The last block grows before its answer is read: the page has the revision of the old one.
+      const more = { ...pair(3)[0], parentUuid: `${big.sessionId}-r2` };
+      const res = await postLogsAppend(api, { key: key.key, sessionId: big.sessionId, type: 'claude', startLine: lines.length, body: ndjson([more]) });
+      expect(res.status()).toBe(201);
+      await waitForQueueIdle(db, owner.id, { timeoutMs: 60_000 });
+      answer = 'pass';
+      release();
+      await expect(bar).toHaveCount(0, { timeout: 30_000 });
+      await expect(logTurns(page)).toHaveCount(4);
+      await expect(logTurns(page).last()).toContainText(`Block prompt 3 ${tag}`);
+      expect(requested.filter((block) => block !== '2'), 'the unchanged blocks are kept').toEqual([]);
+      await selectSessionTab(page, 'usage');
+      await expect(page.getByTestId('session-usage-tab')).toBeVisible({ timeout: 20_000 });
+      expect(pageErrors, pageErrors.join('\n')).toEqual([]);
+    } finally {
+      release();
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+    }
+  });
+
   // Steps 16–21 (2026-11-24 session-parts-disk-cache): the stand's cache is the default
   // <runDir>/upload-queue/part-cache, swept every second (modes.ts). Mode A has the 1 GB default
   // cap, so a file survives until a step removes it (DD-15).
   expect(stand.runDir, 'STAND_RUN_DIR (the cache lives under it)').not.toBe('');
   const cacheDir = path.join(stand.runDir, 'upload-queue', 'part-cache');
   const cacheFile = (logId: number, rev: string) => path.join(cacheDir, String(logId), `${rev}.json.gz`);
-  /** The stored row of one part; `bodyGz` is null until the gzip copy matches the revision. */
-  const logRow = async (sessionId: string, logType: string): Promise<{ id: number; rev: string; bodyGz: Buffer | null }> => {
-    const { rows } = await db.query<{ id: string; rev: string; body_gz: Buffer | null }>(
+  /** The stored row of one part; `gzReady` once every block has its gzip part. */
+  const logRow = async (sessionId: string, logType: string): Promise<{ id: number; rev: string; gzReady: boolean }> => {
+    const { rows } = await db.query<{ id: string; rev: string; gz_ready: boolean }>(
       `SELECT l.id::text AS id, l.body_rev::text AS rev,
-              CASE WHEN l.body_rev IS NOT NULL AND l.body_gz_rev = l.body_rev THEN l.body_gz END AS body_gz
+              l.body_block_count IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM log_blocks b WHERE b.log_id = l.id AND b.gz IS NULL) AS gz_ready
          FROM logs l JOIN sessions s ON s.id = l.session_id
         WHERE s.session_id = $1 AND l.log_type = $2`,
       [sessionId, logType],
     );
     expect(rows, `one ${logType} row of ${sessionId}`).toHaveLength(1);
-    return { id: Number(rows[0].id), rev: rows[0].rev, bodyGz: rows[0].body_gz };
+    return { id: Number(rows[0].id), rev: rows[0].rev, gzReady: rows[0].gz_ready };
   };
-  /** A cached row whose gzip copy is built (LOG_BODY_GZ_INTERVAL_MS, 1 s on the stand). */
+  /** A row whose gzip parts are built (LOG_BODY_GZ_INTERVAL_MS, 1 s on the stand). */
   const gzReadyRow = async (sessionId: string, logType: string) => {
-    await expect.poll(async () => (await logRow(sessionId, logType)).bodyGz !== null, { timeout: 30_000 }).toBe(true);
-    const row = await logRow(sessionId, logType);
-    if (row.bodyGz === null) throw new Error(`${sessionId}/${logType} has no current gzip copy`);
-    return { ...row, bodyGz: row.bodyGz };
+    await expect.poll(async () => (await logRow(sessionId, logType)).gzReady, { timeout: 30_000 }).toBe(true);
+    return logRow(sessionId, logType);
   };
   const mtimeOf = (file: string): number | null => {
     try {
@@ -1549,13 +1665,15 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
     }
   };
 
-  await test.step('16. a part read fills the cache: <logId>/<rev>.json.gz = body_gz, no temp file left; with body_gz overwritten in Postgres the reads still answer the original bytes (served from the file)', async () => {
+  await test.step('16. a part read fills the cache: <logId>/<rev>.json.gz is one gzip of the part, no temp file left; with the blocks overwritten in Postgres the reads still answer the original bytes (served from the file)', async () => {
     // Nothing in the browser may read parts behind the steps' backs from here on.
     await page.goto('about:blank');
     const row = await gzReadyRow(sid5, 'claude');
     const file = cacheFile(row.id, row.rev);
     const lines = await fetchPart(sid5, 'claude');
-    await readUntil(sid5, 'claude', () => readCacheFile(file)?.equals(row.bodyGz) ?? false, 'cache file = body_gz');
+    await readUntil(sid5, 'claude', () => readCacheFile(file) !== null, 'cache file written');
+    const cachedGz = readCacheFile(file) ?? Buffer.alloc(0);
+    expect(JSON.parse(zlib.gunzipSync(cachedGz).toString('utf8')) as unknown[], 'the cache file holds the lines').toEqual(lines);
     await expect.poll(() => tempFiles(path.dirname(file)), { message: 'no temp file left', timeout: 5_000 }).toEqual([]);
 
     // Admin view: the live scan sees the file and the cluster-summed counters see the fill and a
@@ -1572,29 +1690,35 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
         return (
           pc.current !== null &&
           pc.current.fileCount >= 1 &&
-          pc.current.sizeBytes >= row.bodyGz.length &&
+          pc.current.sizeBytes >= cachedGz.length &&
           pc.counters.hits >= 1 &&
           pc.counters.fills >= 1
         );
       }, { message: 'admin partCache: live size counts the file, counters show a fill and a hit', timeout: 30_000, intervals: [1_000] })
       .toBe(true);
 
-    // DD-16: the body guard fires only on UPDATE OF body, so body_gz can change under the same revision.
-    await db.query('UPDATE logs SET body_gz = $1 WHERE id = $2', [zlib.gzipSync('[]'), row.id]);
+    // The revision is on the logs row, so the blocks can change under the same revision.
+    const { rows: kept } = await db.query<{ block_no: number; body: string; gz: Buffer }>(
+      'SELECT block_no, body::text AS body, gz FROM log_blocks WHERE log_id = $1',
+      [row.id],
+    );
+    await db.query("UPDATE log_blocks SET body = '[]', gz = '' WHERE log_id = $1", [row.id]);
     try {
       const gz = await owner.api.get(partUrl(sid5, 'claude'), { headers: { 'Accept-Encoding': 'gzip' } });
       expect(gz.status()).toBe(200);
       expect(gz.headers()['etag']).toBe(`"${row.rev}"`);
       expect(gz.headers()['content-encoding']).toBe('gzip');
-      expect(gz.headers()['content-length'], 'the cached copy\'s length').toBe(String(row.bodyGz.length));
-      expect((await gz.json()) as unknown[], 'gzip read: the original lines, not the overwritten []').toEqual(lines);
+      expect(gz.headers()['content-length'], 'the cached copy\'s length').toBe(String(cachedGz.length));
+      expect((await gz.json()) as unknown[], 'gzip read: the original lines, not the overwritten blocks').toEqual(lines);
       const plain = await owner.api.get(partUrl(sid5, 'claude'), { headers: { 'Accept-Encoding': 'identity' } });
       expect(plain.status()).toBe(200);
       expect(plain.headers()['etag']).toBe(`"${row.rev}"`);
       expect(plain.headers()['content-encoding']).toBeUndefined();
       expect((await plain.json()) as unknown[], 'identity read: the original lines').toEqual(lines);
     } finally {
-      await db.query('UPDATE logs SET body_gz = $1 WHERE id = $2', [row.bodyGz, row.id]);
+      for (const block of kept) {
+        await db.query('UPDATE log_blocks SET body = $1::jsonb, gz = $2 WHERE log_id = $3 AND block_no = $4', [block.body, block.gz, row.id, block.block_no]);
+      }
     }
   });
 
@@ -1823,7 +1947,8 @@ test('@S-SESS-03b Logs parts cache: the 1 MB size cap evicts the least recently 
       (
         await db.query<{ id: string; rev: string; gz_len: number | null }>(
           `SELECT l.id::text AS id, l.body_rev::text AS rev,
-                  CASE WHEN l.body_rev IS NOT NULL AND l.body_gz_rev = l.body_rev THEN length(l.body_gz) END AS gz_len
+                  (SELECT CASE WHEN bool_and(b.gz IS NOT NULL) THEN sum(length(b.gz))::int END
+                     FROM log_blocks b WHERE b.log_id = l.id) AS gz_len
              FROM logs l JOIN sessions se ON se.id = l.session_id
             WHERE se.session_id = $1 AND l.log_type = 'claude'`,
           [s.sessionId],

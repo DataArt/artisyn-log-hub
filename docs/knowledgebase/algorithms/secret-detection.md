@@ -55,7 +55,7 @@ The context also carries the team patterns that apply (`{ id, name, regex, sever
 repo's secret-file globs, and a callback for a team pattern that hit the time limit.
 
 Before detection, `extractFields(line, lineIndex, openToolUses)` turns one stored transcript line
-(one element of `logs.body`) into fields (rule 6) and returns `{ fields, openToolUses,
+(one element of a stored body) into fields (rule 6) and returns `{ fields, openToolUses,
 gitStatusTexts }`; `detectKeyFiles(gitStatusText)` reads the git-status texts (rule 7);
 `validateTeamPattern({ regex, examplesMatch, examplesNoMatch })` is the save check of a team
 pattern (rule 8).
@@ -231,7 +231,7 @@ tokens (`glpat-…`): no provider document confirms a checksum format, so none i
 ### 6. Attribution: line → fields (FR-5)
 
 `extractFields` reads one line; the open-call map it is given is not mutated, the returned one
-replaces it. Every field gets `line` (the index in `logs.body`), `occurredAt` (the line's
+replaces it. Every field gets `line` (the index in the whole body), `occurredAt` (the line's
 `timestamp`) and `messageId` (`message.id`, else the line `uuid`). Empty texts are dropped, except
 an `out-of:file-read` result with a path (rule 1.4 / 9 need it).
 

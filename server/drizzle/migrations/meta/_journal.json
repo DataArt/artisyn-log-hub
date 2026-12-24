@@ -813,6 +813,27 @@
       "when": 1797681600000,
       "tag": "0115_api_keys_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 116,
+      "version": "7",
+      "when": 1797768000000,
+      "tag": "0116_m2m_log_server_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 117,
+      "version": "7",
+      "when": 1797854400000,
+      "tag": "0117_personal_access_tokens",
+      "breakpoints": true
+    },
+    {
+      "idx": 118,
+      "version": "7",
+      "when": 1797940800000,
+      "tag": "0118_log_blocks",
+      "breakpoints": true
     }
   ]
 }

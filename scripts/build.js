@@ -3,10 +3,11 @@
 //
 // Measured breakdown of the old serial chain (30.4s total):
 //   build:client 14.5s | build:server 8.2s | hooks-installer 3.5s | the other 8 steps 4.2s
-// build:client (vite → client/dist), build:server (ncc → dist) and the hooks-installer branch
-// (→ server/src/public/static) write to three disjoint trees, so they are run concurrently here.
+// build:client (vite → client/dist), build:server (ncc → dist, then the extraction thread entry)
+// and the hooks-installer branch (→ server/src/public/static) write to three disjoint trees, so they are run concurrently here.
 // Everything that consumes their output runs afterwards, in one process (scripts/build-assets.js).
-// Before the parallel block, build:help generates client/public/help/*.md from user-docs/.
+// Before the parallel block, build:help generates client/public/help/*.md from user-docs/ and
+// build:openapi generates client/public/openapi/v1.json from the server's sources.
 //
 // NOTE ON CONVENTIONS: .claude/skills/nodejs-script mandates synchronous child processes
 // (execFileSync/spawnSync). That rule is incompatible with the entire point of this script —
@@ -49,9 +50,9 @@ async function main() {
   // dist/ must be gone before ncc writes into it.
   await run('build:clean');
 
-  // client/public/help/*.md is generated from user-docs/ and must exist before vite copies
-  // client/public; the client's own prebuild re-runs it harmlessly.
-  await run('build:help');
+  // client/public/help/*.md and client/public/openapi/v1.json are generated and must exist before
+  // vite copies client/public; the client's own prebuild re-runs both harmlessly.
+  await Promise.all([run('build:help'), run('build:openapi')]);
 
   await Promise.all([
     runSeq(['install:hooks-installer', 'build:hooks-installer']),

@@ -14,64 +14,126 @@ import {
 } from './session-effort.sql';
 import { loadTreeCostRows, readTreeCost } from './session-tree-cost.sql';
 
-/** Calls, tokens and cost of one part of a level (`GET …/sessions/:sessionId/effort`). */
+// Calls, tokens and cost of one part of a level (`GET …/sessions/:sessionId/effort`).
+/** Calls, tokens and cost of one part of a session. */
 export interface SessionEffortPart {
+  /**
+   * Number of calls of the Claude API. 0 for a session recorded before Log Hub counted calls by
+   * effort level; its tokens and cost are still there.
+   */
   calls: number;
+  /** Input tokens, without the prompt cache. */
   inputTokens: number;
+  /** Output tokens. */
   outputTokens: number;
+  /** Tokens read from the prompt cache. */
   cacheReadTokens: number;
+  /** Tokens written to the prompt cache. */
   cacheWriteTokens: number;
-  /** USD; null when the session's total cost is null (some part unpriced). */
+  /**
+   * Cost in US dollars. Null when the cost of the whole session is unknown, because some model has
+   * no price.
+   */
   cost: number | null;
 }
 
-/** One effort level of the session tree. */
+// One effort level of the session tree.
+/** One effort level of a session. */
 export interface SessionEffortLevel {
-  /** null = not reported (also the OTEL excess of old sub-agents and unmatched utility calls). */
+  /**
+   * Effort level, such as `low`, `medium` or `high`. Null for calls whose level was not reported.
+   */
   effort: string | null;
+  /** The calls of the session itself. */
   lead: SessionEffortPart;
+  /** The calls of its sub-agents. */
   subagents: SessionEffortPart;
-  /** lead + subagents + utility calls + the old-sub-agent OTEL excess. */
+  /**
+   * All calls at this level. Can be more than `lead` and `subagents` together: it also has the
+   * calls outside the transcripts, such as generating the title, and cost that only OpenTelemetry
+   * reported for sub-agents.
+   */
   total: SessionEffortPart;
 }
 
-/** One (model, level) row of the session tree. */
+// One (model, level) row of the session tree.
+/** One model at one effort level. */
 export interface SessionEffortModelRow {
+  /** Id of the model. Null when it is unknown. */
   model: string | null;
+  /** Effort level. Null when it was not reported. */
   effort: string | null;
+  /**
+   * Number of calls of the Claude API. 0 for a session recorded before Log Hub counted calls by
+   * effort level; its tokens and cost are still there.
+   */
   calls: number;
+  /** Output tokens of these calls. */
   outputTokens: number;
+  /** Cost in US dollars. Null when the cost of the whole session is unknown. */
   cost: number | null;
 }
 
-/** One stream (the lead at one level, or one sub-agent at one level) above its model default. */
+// One stream (the lead at one level, or one sub-agent at one level) above its model default.
+/** The session itself or one of its sub-agents, running above the default level of its model. */
 export interface SessionEffortStream {
+  /** `lead` for the session itself, `subagent` for a sub-agent. */
   kind: 'lead' | 'subagent';
+  /** Id of the model. Null when it is unknown. */
   model: string | null;
+  /** The effort level it ran at. */
   effort: string;
+  /** The level the model uses when none is set. Null when Log Hub does not know it. */
   defaultEffort: string | null;
 }
 
-/** The above-default hint (FR-7): the measured numbers of the calls above their model default. */
+// The above-default hint (FR-7): the measured numbers of the calls above their model default.
+/** The calls that ran at a higher effort level than the default of their model. */
 export interface SessionEffortAboveDefault {
+  /** Output tokens of these calls. */
   outputTokens: number;
+  /** Cost of these calls in US dollars. Null when the cost of the session is unknown. */
   cost: number | null;
-  /** Share of the tree's output tokens. */
+  /** Their share of the output tokens of the session, 0 to 1. */
   outputShare: number;
-  /** Share of the tree's cost; null when the cost is null or zero. */
+  /** Their share of the cost of the session, 0 to 1. Null when that cost is unknown or 0. */
   costShare: number | null;
-  /** The distinct levels above default, low → max. */
+  /** The levels above the default that were used, from low to high. */
   levels: string[];
+  /**
+   * What ran at these levels: one entry for each level of the session itself and of each sub-agent.
+   */
   streams: SessionEffortStream[];
 }
 
-/** `GET /api/v1/repositories/:repoId/sessions/:sessionId/effort`. */
+// `GET /api/v1/repositories/:repoId/sessions/:sessionId/effort`.
+/** Cost of a session by effort level and model. */
 export interface SessionEffortResponse {
-  total: { cost: number | null; calls: number; outputTokens: number };
-  /** Most output tokens over transcript calls; null = not reported or nothing recorded. */
+  /** The whole session, sub-agents and calls outside the transcripts included. */
+  total: {
+    /** Cost in US dollars. Null when a model has no price or nothing is recorded. */
+    cost: number | null;
+    /**
+     * Number of calls of the Claude API. 0 for a session recorded before Log Hub counted calls by
+     * effort level; its tokens and cost are still there.
+     */
+    calls: number;
+    /** Output tokens of these calls. */
+    outputTokens: number;
+  };
+  /**
+   * The effort level with the most output tokens, sub-agents included. Null when it was not
+   * reported or nothing is recorded.
+   */
   dominantEffort: string | null;
+  /**
+   * One entry for each effort level the session ran at, from low to high; calls without a reported
+   * level are one more entry.
+   */
   levels: SessionEffortLevel[];
+  /** The same calls by model and effort level. */
   models: SessionEffortModelRow[];
+  /** The calls above the default level of their model. Null when there were none. */
   aboveDefault: SessionEffortAboveDefault | null;
 }
 

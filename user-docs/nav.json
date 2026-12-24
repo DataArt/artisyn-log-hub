@@ -76,10 +76,37 @@
         "description": "For admins who manage Claude Code through managed settings: which telemetry keys to set so OTEL data still reaches Log Hub, and how to verify it."
       },
       {
+        "slug": "access-tokens-admin",
+        "title": "Manage access tokens (admins)",
+        "description": "For admins: turn personal access tokens on for the server and for each user, limit their lifetime, revoke them, watch their use and know how long they stay."
+      },
+      {
         "slug": "security-hardening",
         "title": "Security hardening & configuration",
         "downloadable": true,
         "description": "Harden a Log Hub installation beyond a single local user: deployment checklist, authentication, TLS, data visibility, retention, backups and limits."
+      }
+    ]
+  },
+  {
+    "section": "Part of a larger solution",
+    "articles": [
+      {
+        "slug": "larger-solution",
+        "title": "Log Hub as part of a larger solution",
+        "description": "Build Log Hub into your own platform: its server sets up users, teams, keys and repositories over the M2M API, and people start working right away."
+      },
+      {
+        "slug": "m2m-api",
+        "title": "Connect a larger platform (M2M API)",
+        "description": "Let a larger platform manage Log Hub users, teams, keys and repositories with one token: turn the M2M API on, use its switch and read its log."
+      },
+      {
+        "slug": "m2m-guide",
+        "title": "M2M integration guide and API reference",
+        "downloadable": true,
+        "source": "../m2m/README.md",
+        "description": "For developers of a platform: generate the token, set up a user from nothing, install the hooks without a terminal, and every route with its errors."
       }
     ]
   },
@@ -120,6 +147,11 @@
         "slug": "budgets",
         "title": "Budgets",
         "description": "Set a daily, weekly or monthly spend budget for a repository or a team, read the Spend tab and its forecast, and get threshold notices in the app or by email."
+      },
+      {
+        "slug": "access-tokens",
+        "title": "Access tokens and the API",
+        "description": "Create a read-only personal access token, call the Log Hub API from a script, find every route in the API reference and let Claude answer from your data."
       },
       {
         "slug": "okf-tab",

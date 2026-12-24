@@ -1,20 +1,20 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { Response } from 'express';
-import { DRIZZLE } from '../database/database.constants';
-import type { DrizzleDb } from '../database/database.module';
+import { LogBodyText } from './body-blocks/log-body-text';
 import { stripArtisynBodyText } from './harness-viewer-projection';
+import type { PatRequest } from '../pat/pat.middleware';
 import type { TreeLogRowMeta } from './session-tree-logs-meta';
 import { LogStreamLimiter } from './streaming/log-stream-limiter';
 import {
   abortStream,
+  ClientStalledError,
   StreamAbortedError,
   writeChunk,
 } from './streaming/response-stream';
 
 /**
- * Streams session-log responses one log row at a time (impl-plan DD-1, DD-2, DD-4 of
- * 2026-11-23-session-logs-streaming), so a worker holds at most one row's text plus the
+ * Streams session-log responses one block at a time (impl-plan DD-2, DD-4 of
+ * 2026-11-23-session-logs-streaming), so a worker holds at most one block's text plus the
  * socket's buffer instead of the whole tree's bodies and the assembled JSON document.
  */
 @Injectable()
@@ -22,18 +22,9 @@ export class SessionLogsStreamService {
   private readonly logger = new Logger(SessionLogsStreamService.name);
 
   constructor(
-    @Inject(DRIZZLE) private readonly db: DrizzleDb,
+    private readonly bodies: LogBodyText,
     private readonly limiter: LogStreamLimiter,
   ) {}
-
-  /** DD-1: one row's body as text — `null` when the row is gone or its body is NULL. */
-  async readBodyText(logId: number): Promise<string | null> {
-    const result = await this.db.execute(
-      sql`SELECT body::text AS t FROM logs WHERE id = ${logId}`,
-    );
-    const row = (result.rows as unknown as { t: string | null }[])[0];
-    return row?.t ?? null;
-  }
 
   /**
    * Runs `write` under a `LogStreamLimiter` permit (DD-3). Call it after the access checks and
@@ -52,10 +43,14 @@ export class SessionLogsStreamService {
     res.on('close', onClose);
     let release: (() => void) | undefined;
     try {
-      release = await this.limiter.acquire(controller.signal);
+      const { pat } = res.req as PatRequest;
+      release = await this.limiter.acquire(controller.signal, {
+        pat: pat !== undefined,
+      });
       await write();
     } catch (err) {
       if (err instanceof StreamAbortedError) {
+        if (err instanceof ClientStalledError) this.logger.warn(err.message);
         abortStream(res);
         return;
       }
@@ -74,16 +69,16 @@ export class SessionLogsStreamService {
   }
 
   /**
-   * DD-4: writes the legacy `/logs` document, byte-identical to the former single-string
-   * answer:
+   * DD-4: writes the legacy `/logs` document:
    *
    * `{"main":<artisyn + claude merged>,"subagents":[<entry>,…],<tailJson>}`
    *
    * `rows` is `readTreeLogsMeta` output (root claude/artisyn rows, then `claude-subagent` rows in
    * `sessions.session_id` order). `tailJson` is the members after `subagents` without the leading
    * comma and the closing brace: `"subagentStats":…,"rootStats":…,…,"harnessSnapshot":…`.
-   * The caller has already answered 404 / 422 for a missing root claude row or NULL body; a row
-   * that changes under the stream (root claude gone) throws, which aborts the response.
+   * The caller has already answered 404 / 422 for a missing root claude row or NULL body; a
+   * root claude body that is gone since then is a 404 too. All bodies are read in one snapshot, so
+   * they are of one moment and of one version each.
    *
    * `stripPersonal` (FR-23, a viewer who is not the session owner): the artisyn body goes
    * through `stripArtisynBodyText`, so the owner's personal harness bodies never leave.
@@ -102,52 +97,80 @@ export class SessionLogsStreamService {
       (r) => r.isRoot && r.logType === 'artisyn' && !r.bodyIsNull,
     );
 
-    await writeChunk(res, '{"main":');
-
-    // Artisyn events (metadata) first, then claude events, without parsing either body: both
-    // are JSON arrays, joined by dropping artisyn's closing `]` and claude's opening `[`.
-    let artisynWritten = false;
-    if (rootArtisyn !== undefined) {
-      const raw = await this.readBodyText(rootArtisyn.logId);
-      const a =
-        (raw !== null && stripPersonal
-          ? stripArtisynBodyText(raw)
-          : raw
-        )?.trim() ?? null;
-      if (a !== null && a !== '' && a !== '[]') {
-        await writeChunk(res, a.slice(0, -1));
-        artisynWritten = true;
+    await this.bodies.snapshot(async (tx) => {
+      const claude = await this.bodies.head(tx, rootClaude.logId);
+      if (claude === null) {
+        throw new NotFoundException('Session logs not found');
       }
-    }
-    const c = (await this.readBodyText(rootClaude.logId))?.trim() ?? null;
-    if (c === null) {
-      throw new Error('Root claude log body vanished during the stream');
-    }
-    if (!artisynWritten) {
-      await writeChunk(res, c);
-    } else if (c === '[]') {
-      await writeChunk(res, ']');
-    } else {
-      await writeChunk(res, ',' + c.slice(1));
-    }
+      const artisyn =
+        rootArtisyn === undefined
+          ? null
+          : await this.bodies.head(tx, rootArtisyn.logId);
 
-    // `parentSessionId` is the DB-authoritative immediate parent (session/agent) — the only
-    // reliable source for the client's nesting tree; it is never derived from transcript content.
-    await writeChunk(res, ',"subagents":[');
-    let first = true;
-    for (const row of rows) {
-      if (row.logType !== 'claude-subagent' || row.bodyIsNull) continue;
-      const body = await this.readBodyText(row.logId);
-      if (body === null) continue;
-      await writeChunk(
-        res,
-        `${first ? '' : ','}{"sessionId":${JSON.stringify(row.sessionId)},"parentSessionId":${JSON.stringify(row.parentSessionId)},"agentDescription":${JSON.stringify(row.agentDescription)},"workflowPhase":${JSON.stringify(row.workflowPhase)},"logs":`,
-      );
-      await writeChunk(res, body);
-      await writeChunk(res, '}');
-      first = false;
-    }
+      // Artisyn events (metadata) first, then claude events, as one array.
+      await writeChunk(res, '{"main":');
+      if (!claude.isArray && artisyn?.isArray !== true) {
+        await writeChunk(res, await this.bodies.valueText(tx, claude.logId));
+      } else {
+        await writeChunk(res, '[');
+        const artisynWritten =
+          artisyn?.isArray === true &&
+          (await this.writeInner(
+            res,
+            this.bodies.innerText(
+              tx,
+              artisyn.logId,
+              stripPersonal ? stripArtisynBodyText : undefined,
+            ),
+          ));
+        if (claude.isArray) {
+          await this.writeInner(
+            res,
+            this.bodies.innerText(tx, claude.logId),
+            artisynWritten ? ',' : '',
+          );
+        }
+        await writeChunk(res, ']');
+      }
+
+      // `parentSessionId` is the DB-authoritative immediate parent (session/agent) — the only
+      // reliable source for the client's nesting tree; it is never derived from transcript content.
+      await writeChunk(res, ',"subagents":[');
+      let first = true;
+      for (const row of rows) {
+        if (row.logType !== 'claude-subagent' || row.bodyIsNull) continue;
+        const body = await this.bodies.head(tx, row.logId);
+        if (body === null) continue;
+        await writeChunk(
+          res,
+          `${first ? '' : ','}{"sessionId":${JSON.stringify(row.sessionId)},"parentSessionId":${JSON.stringify(row.parentSessionId)},"agentDescription":${JSON.stringify(row.agentDescription)},"workflowPhase":${JSON.stringify(row.workflowPhase)},"logs":`,
+        );
+        if (body.isArray) {
+          await writeChunk(res, '[');
+          await this.writeInner(res, this.bodies.innerText(tx, row.logId));
+          await writeChunk(res, ']');
+        } else {
+          await writeChunk(res, await this.bodies.valueText(tx, row.logId));
+        }
+        await writeChunk(res, '}');
+        first = false;
+      }
+    });
     await writeChunk(res, `],${tailJson}}`);
     res.end();
+  }
+
+  /** Writes `prefix` and the pieces; nothing, and `false`, when there is no piece. */
+  private async writeInner(
+    res: Response,
+    pieces: AsyncIterable<string>,
+    prefix = '',
+  ): Promise<boolean> {
+    let written = false;
+    for await (const piece of pieces) {
+      await writeChunk(res, written ? piece : prefix + piece);
+      written = true;
+    }
+    return written;
   }
 }

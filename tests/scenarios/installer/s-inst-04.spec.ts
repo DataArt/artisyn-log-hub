@@ -164,23 +164,36 @@ test('@S-INST-04 uninstall removes only the installer’s files and keys and kee
     expect(installed.code, installed.output).toBe(0);
     expect(readJson(settingsFile).hooks, 'install dropped only the legacy entry').toEqual(USER_HOOKS_AFTER_INSTALL);
     const callsAfterInstall = fakeClaudeCalls(fakeClaude.callsLog).length;
-    // FR-6 (hook 4.1.0): the install's bootstrap wrote the two Read deny rules into
+    // FR-6 (hook 4.1.0): the install's bootstrap wrote the Read deny rules into
     // settings.local.json; the user then adds a rule before, a rule after and an allow of their own.
     const denyRules = denyRulesOf(repo);
     const localAfterInstall = readJson<Record<string, unknown>>(localSettingsOf(repo));
-    expect(localAfterInstall.permissions, 'the install wrote the two deny rules').toEqual({ deny: denyRules });
+    expect(localAfterInstall.permissions, 'the install wrote the deny rules').toEqual({ deny: denyRules });
     const USER_LOCAL_PERMISSIONS = { allow: ['Bash(ls:*)'], deny: ['Bash(rm:*)', 'Read(./secrets/**)'] };
     fs.writeFileSync(
       localSettingsOf(repo),
       `${JSON.stringify({ ...localAfterInstall, permissions: { allow: USER_LOCAL_PERMISSIONS.allow, deny: [USER_LOCAL_PERMISSIONS.deny[0], ...denyRules, USER_LOCAL_PERMISSIONS.deny[1]] } }, null, 2)}\n`,
     );
 
-    await test.step('1. uninstall: .artisyn/marketplace and .artisyn/config (otel-port.json too) are gone, the plugin keys are removed', async () => {
+    // The files of the loghub-api skill (2026-12-22 pat-api-access-skill): both token files and the agent's scripts.
+    const homePatFile = path.join(home, '.artisyn', 'log-hub-pat.local');
+    const agentScript = path.join(repo, '.artisyn', 'loghub-api', 'sessions.cjs');
+    fs.writeFileSync(path.join(repo, '.artisyn', 'config', 'log-hub-pat.local'), 'lhp_repo');
+    fs.mkdirSync(path.dirname(homePatFile), { recursive: true });
+    fs.writeFileSync(homePatFile, 'lhp_home');
+    fs.mkdirSync(path.dirname(agentScript), { recursive: true });
+    fs.writeFileSync(agentScript, '// a script of the agent\n');
+
+    await test.step('1. uninstall: .artisyn/marketplace and .artisyn/config (otel-port.json and the token file too) are gone, the plugin keys are removed; the token file of the home directory, which it names, and the agent’s scripts stay', async () => {
       const res = await run(repo, ['uninstall']);
       expect(res.code, res.output).toBe(0);
-      expect(res.stdout).toContain('Removed 2 Log Hub Read deny rule(s) from .claude/settings.local.json');
+      expect(res.stdout).toContain('Removed 4 Log Hub Read deny rule(s) from .claude/settings.local.json');
       expect(fs.existsSync(path.join(repo, '.artisyn', 'marketplace'))).toBe(false);
       expect(fs.existsSync(path.join(repo, '.artisyn', 'config'))).toBe(false);
+      expect(res.stdout).toMatch(/Kept your personal access token file .*log-hub-pat\.local/);
+      expect(fs.readFileSync(homePatFile, 'utf8')).toBe('lhp_home');
+      expect(res.output).not.toContain('lhp_');
+      expect(fs.existsSync(agentScript)).toBe(true);
       const settings = readJson(settingsFile);
       expect(settings).not.toHaveProperty('enabledPlugins');
       expect(settings).not.toHaveProperty('extraKnownMarketplaces');
@@ -194,7 +207,7 @@ test('@S-INST-04 uninstall removes only the installer’s files and keys and kee
       expect(settings.env).toEqual({ MY_VAR: '1' });
       expect(fs.existsSync(localSettingsOf(repo)), 'uninstall never deletes settings.local.json').toBe(true);
       expect(otelKeysIn(readJson(localSettingsOf(repo)).env)).toEqual([]);
-      // FR-6: exactly the two installer-owned Read deny rules are gone; the user's rules and allow stay in place.
+      // FR-6: exactly the installer-owned Read deny rules are gone; the user's rules and allow stay in place.
       expect(readJson(localSettingsOf(repo)).permissions).toEqual(USER_LOCAL_PERMISSIONS);
     });
 

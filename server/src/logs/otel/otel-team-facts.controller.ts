@@ -15,6 +15,7 @@ import { SessionAuthGuard } from '../../auth/guards/session-auth.guard';
 import { RepositoriesService, type AuthUser } from '../repositories.service';
 import {
   enumParam,
+  OTEL_FACTS_QUERY,
   parseRepoOtelFactsQuery,
   repeatable,
   type RawQuery,
@@ -25,6 +26,8 @@ import type {
   TeamOtelFactsResponse,
   TeamOtelStackBy,
 } from './otel-facts.types';
+import { TEAM_OTEL_FACTS_EXAMPLE } from './otel.api-examples';
+import { PatReadable } from '../../pat/pat-readable.decorator';
 
 const TEAM_STACK_BY: readonly TeamOtelStackBy[] = [
   'person',
@@ -94,7 +97,51 @@ export class OtelTeamFactsController {
     private readonly reader: OtelFactsReader,
   ) {}
 
+  /**
+   * What Claude Code itself reported about its API calls through OpenTelemetry in a period: cost
+   * and tokens as a chart, totals compared with the period before, and the same calls by model,
+   * user, branch, source and repository. Single sessions are not listed. Costs are those that
+   * Claude Code reported, so they can differ from the costs Log Hub computes from transcripts. Only
+   * sessions with OpenTelemetry data are in the numbers; `coverage` tells how many have none.
+   * Deleted sessions are left out.
+   *
+   * Calls are assigned to the period by their own time, not by the start of the session, in steps
+   * of 5 minutes. Calls of sub-agents count for the session that started them. Covers the sessions
+   * of the team's members in all its repositories; a session in several of them counts once in the
+   * totals.
+   *
+   * In a team with restricted access only its owner and managers may read it, other members get a
+   * 403, and the sessions of members who have not yet acknowledged that the team can see them are
+   * left out. A team you are not a member of is a 404.
+   *
+   * @param teamId Team id, from `GET /api/v1/teams`. You must be a member of the team.
+   *
+   * @param teamId Team id, from `GET /api/v1/teams`. You must be a member of the team.
+   */
   @Get(':teamId/otel/facts')
+  @PatReadable({
+    summary: 'OpenTelemetry facts of a team',
+    tag: 'OpenTelemetry',
+    query: {
+      ...OTEL_FACTS_QUERY,
+      stackBy: {
+        description:
+          'What the chart buckets are split by; `structure` is main thread, sub-agent or hidden utility call, `model_effort` is the model together with the effort level.',
+        schema: { type: 'string', enum: TEAM_STACK_BY, default: 'person' },
+      },
+      repoId: {
+        description:
+          'Keeps the calls of this repository: a `repoId` from `filterOptions.repositories` of the answer. Can be repeated, up to 100 values: any of them matches. Without it: all repositories of the team.',
+        schema: { type: 'array', items: { type: 'integer', minimum: 1 } },
+      },
+      userId: {
+        description:
+          'Keeps the calls of this user, by user id. Can be repeated, up to 100 values: any of them matches. Without it: every member you may see.',
+        schema: { type: 'array', items: { type: 'integer', minimum: 1 } },
+      },
+    },
+    example: TEAM_OTEL_FACTS_EXAMPLE,
+  })
   async getTeamOtelFacts(
     @Req() req: Request,
     @Param('teamId', ParseIntPipe) teamId: number,

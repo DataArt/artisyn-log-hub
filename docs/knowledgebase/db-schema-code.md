@@ -5,7 +5,7 @@ description: "Drizzle schema location, DI wiring, how to add a table (hand-writt
 tags:
   - database
   - drizzle
-generated: { by: "human:denistsyplakov", at: "2026-11-03T00:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-23T18:00:00+04:00" }
 ---
 
 # DB Schema — Code Location and Structure
@@ -37,6 +37,25 @@ constructor(@Inject(DRIZZLE) private readonly db: DrizzleDb) {}
 ```
 
 `DRIZZLE` and `PG_POOL` constants are in `server/src/database/database.constants.ts`.
+
+### Ambient transaction
+
+`runInTransaction(fn)` (`server/src/database/ambient-transaction.ts`) runs `fn` with every injected
+`DRIZZLE` handle inside one transaction, with no `tx` parameter. A service's own `this.db.transaction`
+becomes a savepoint, a nested `runInTransaction` too. Code that uses `PG_POOL` directly stays outside.
+
+- Work that must not run before the commit goes through `afterCommit(fn)`: background kicks, cache
+  invalidation, log lines. Outside a transaction it runs at once; a rollback drops it. Fire-and-forget
+  work started directly would run on the transaction's connection and see uncommitted rows.
+- Inside a transaction `afterCommit` only registers the work and resolves at once.
+  `runInTransaction` awaits all of it after the commit, in order, before it returns; a failing step is
+  logged and does not fail the call. A nested `runInTransaction` hands its work to the outer one.
+- Today only the M2M API (`M2mWriteService.run`, so a change and its `m2m_log` row commit together),
+  its switch and the API-key rotation open one. A service they call must follow the `afterCommit` rule.
+- After a failed statement PostgreSQL refuses every further query of the transaction. Read what an
+  error answer needs before the insert, or after the rollback.
+- Recognise a unique violation with `isUniqueViolation` (`server/src/database/unique-violation.ts`):
+  Drizzle puts the SQLSTATE in `err.cause.code`.
 
 ## What the schema file exports
 

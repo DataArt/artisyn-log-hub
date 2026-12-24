@@ -821,7 +821,9 @@ realtime failure never touches chunk files.
 - **Sending** — a per-session timer sends at most one POST every
   `max(otelRealtimeIntervalMs, serverMinIntervalMs)`: the config value (default and floor
   `RT_MIN_INTERVAL_MS` = 5000) and the latest `minIntervalMs` from the server's response (honoured
-  up to `RT_SERVER_INTERVAL_CAP_MS` = 1 h). Body `{ sessionId, hookVersion, receiverId, batchSeq,
+  up to `RT_SERVER_INTERVAL_CAP_MS` = 1 h). For tests and diagnostics only (hook 5.3.0), the env var
+  `ARTISYN_OTEL_RT_MIN_INTERVAL_MS` (an integer 100…5000, read once at receiver start; anything
+  else is ignored) replaces the 5000 ms floor and default. Body `{ sessionId, hookVersion, receiverId, batchSeq,
   droppedLines, lines }`. `receiverId` is random per receiver start; `batchSeq` grows per session.
 - **Encoding** (plan 2026-12-10-otel-loss-waf-heal) — every batch to a non-loopback target is
   compressed, whatever its size: zstd (level 3, one-shot, must declare `Frame_Content_Size`) when

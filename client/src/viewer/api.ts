@@ -10,6 +10,15 @@ import type {
   LogHubReleaseState,
   PendingRegistration,
 } from '../models/admin';
+import type { OpenApiDocument } from '../models/openapi';
+import type {
+  AdminPatPage,
+  CreatedPersonalAccessToken,
+  PatAdminSettings,
+  PatStatus,
+  PatUsageReport,
+  PersonalAccessTokensResponse,
+} from '../models/personal-access-tokens';
 import type { UserSetting } from '../models/user-settings';
 import type {
   Team,
@@ -113,6 +122,7 @@ import type {
   HookRepositorySummary,
   HookStateDetail,
 } from '../models/hook-state';
+import type { M2mAdminState, M2mLogPage } from '../models/m2m';
 import type {
   BootstrapImportJobStatus,
   ExportImportJobStatus,
@@ -150,16 +160,18 @@ export function setUnauthorizedHandler(fn: () => void) {
 let logoutInProgress = false;
 
 // Set when the user leaves on purpose (logout / "Edit email", account deletion) and cleared by the
-// next successful sign-in. While it is set, a 401 from a request that was still in flight must not
-// re-identify: in Mode 1 a cookie-less `GET /auth/me` is logged in as user #1 by AutoIdentifyGuard,
-// which would silently swap the user who just signed out for somebody else.
+// next sign-in (AuthContext's `setUser` with a user). While it is set:
+// - a 401 from a request that was still in flight must not re-identify: in Mode 1 a cookie-less
+//   `GET /auth/me` is logged in as user #1 by AutoIdentifyGuard, which would silently swap the user
+//   who just signed out for somebody else;
+// - `apiFetch` sends nothing: a page that is mounting while the user signs out runs its query
+//   effects before React can unmount it, so its requests would go out without a session.
 let signedOutByUser = false;
 export function isSignedOutByUser(): boolean {
   return signedOutByUser;
 }
-function markSignedIn<T>(profile: T): T {
+export function markSignedIn(): void {
   signedOutByUser = false;
-  return profile;
 }
 
 export function clearLogoutGuard(): void {
@@ -221,6 +233,7 @@ async function apiFetch(
   input: RequestInfo | URL,
   init?: RequestInit,
 ): Promise<Response> {
+  if (signedOutByUser) throw new ApiError(401, 'Signed out');
   const res = await fetch(input, { ...init, credentials: 'include' });
   if (res.status === 401) {
     navigateToLogin();
@@ -245,7 +258,7 @@ export async function login(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, password }),
   });
-  if (res.ok) return markSignedIn(await (res.json() as Promise<UserProfile>));
+  if (res.ok) return res.json() as Promise<UserProfile>;
   throw await readApiError(res);
 }
 
@@ -275,7 +288,7 @@ export async function identify(email: string): Promise<UserProfile> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email }),
   });
-  if (res.ok) return markSignedIn(await (res.json() as Promise<UserProfile>));
+  if (res.ok) return res.json() as Promise<UserProfile>;
   throw await readApiError(res);
 }
 
@@ -301,7 +314,7 @@ export async function confirmEmail(token: string): Promise<UserProfile> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ token }),
   });
-  if (res.ok) return markSignedIn(await (res.json() as Promise<UserProfile>));
+  if (res.ok) return res.json() as Promise<UserProfile>;
   throw await readApiError(res);
 }
 
@@ -344,7 +357,7 @@ export async function resetPassword(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ token, password, passwordConfirm }),
   });
-  if (res.ok) return markSignedIn(await (res.json() as Promise<UserProfile>));
+  if (res.ok) return res.json() as Promise<UserProfile>;
   throw await readApiError(res);
 }
 
@@ -490,6 +503,43 @@ export async function updateApiKey(
 export async function deleteApiKey(id: number): Promise<void> {
   const res = await apiFetch(`/api/v1/api-keys/${id}`, { method: 'DELETE' });
   if (!res.ok && res.status !== 204) throw new ApiError(res.status);
+}
+
+// Personal access tokens
+
+export async function fetchPersonalAccessTokens(): Promise<PersonalAccessTokensResponse> {
+  const res = await apiFetch('/api/v1/personal-access-tokens');
+  if (!res.ok) throw await readApiError(res);
+  return res.json() as Promise<PersonalAccessTokensResponse>;
+}
+
+export async function createPersonalAccessToken(
+  name: string,
+  expiresAt: string | null,
+): Promise<CreatedPersonalAccessToken> {
+  const res = await apiFetch('/api/v1/personal-access-tokens', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, expiresAt }),
+  });
+  if (!res.ok) throw await readApiError(res);
+  return res.json() as Promise<CreatedPersonalAccessToken>;
+}
+
+export async function revokePersonalAccessToken(id: number): Promise<void> {
+  const res = await apiFetch(`/api/v1/personal-access-tokens/${id}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) throw await readApiError(res);
+}
+
+/** The OpenAPI document, a static file of the client build. */
+export const API_REFERENCE_URL = '/openapi/v1.json';
+
+export async function fetchApiReference(): Promise<OpenApiDocument> {
+  const res = await fetch(API_REFERENCE_URL);
+  if (!res.ok) throw new ApiError(res.status);
+  return res.json() as Promise<OpenApiDocument>;
 }
 
 // Repositories (from logs)
@@ -1943,6 +1993,26 @@ export interface SessionLogPart {
   agentDescription: string | null;
   workflowPhase: string | null;
   workflowRunId: string | null;
+  /**
+   * The blocks of the log in order. Absent from an older server and for a log that the server has
+   * not split yet: it is then read whole.
+   */
+  blocks?: SessionLogBlock[];
+}
+
+/** One block of a stored log, read with {@link fetchSessionLogBlock}. */
+export interface SessionLogBlock {
+  /** Changes with the content of the block; also the `ETag` of its answer. */
+  rev: string;
+  lines: number;
+  /** Size as JSON text, uncompressed. */
+  bytes: number;
+}
+
+/** The lines of one block and the revision they belong to (null: the answer named none). */
+export interface SessionLogBlockBody {
+  rev: string | null;
+  lines: SessionLogLine[];
 }
 
 /**
@@ -1974,6 +2044,16 @@ function sessionLogsBase(repoId: number, sessionId: string): string {
   return `/api/v1/repositories/${repoId}/sessions/${encodeURIComponent(sessionId)}/logs`;
 }
 
+function sessionLogPartPath(
+  repoId: number,
+  sessionId: string,
+  part: Pick<SessionLogPart, 'sessionId' | 'logType'>,
+): string {
+  return `${sessionLogsBase(repoId, sessionId)}/parts/${encodeURIComponent(
+    part.sessionId,
+  )}/${encodeURIComponent(part.logType)}`;
+}
+
 /** The parts manifest of one session tree (no log bodies). */
 export async function fetchSessionLogParts(
   repoId: number,
@@ -2002,12 +2082,36 @@ export async function fetchSessionLogPart(
   const q = new URLSearchParams();
   if (teamId != null) q.set('teamId', String(teamId));
   q.set('rev', part.rev);
-  const url = `${sessionLogsBase(repoId, sessionId)}/parts/${encodeURIComponent(
-    part.sessionId,
-  )}/${encodeURIComponent(part.logType)}?${q.toString()}`;
-  const res = await apiFetch(url);
+  const res = await apiFetch(
+    `${sessionLogPartPath(repoId, sessionId, part)}?${q.toString()}`,
+  );
   if (!res.ok) throw await readApiError(res);
   return res.json() as Promise<SessionLogLine[]>;
+}
+
+/**
+ * One block of a log (0-based). The caller compares `rev` with the one in the manifest: they
+ * differ when the log was uploaded again in between.
+ */
+export async function fetchSessionLogBlock(
+  repoId: number,
+  sessionId: string,
+  part: Pick<SessionLogPart, 'sessionId' | 'logType'>,
+  blockNo: number,
+  teamId?: number,
+  signal?: AbortSignal,
+): Promise<SessionLogBlockBody> {
+  const q = new URLSearchParams();
+  if (teamId != null) q.set('teamId', String(teamId));
+  q.set('block', String(blockNo));
+  const res = await apiFetch(
+    `${sessionLogPartPath(repoId, sessionId, part)}?${q.toString()}`,
+    { signal },
+  );
+  if (!res.ok) throw await readApiError(res);
+  // A proxy may turn the tag into a weak one: W/"<rev>".
+  const rev = /^(?:W\/)?"(.*)"$/.exec(res.headers.get('ETag') ?? '')?.[1];
+  return { rev: rev ?? null, lines: (await res.json()) as SessionLogLine[] };
 }
 
 /** OTEL liveness of the root session, as the parts manifest reports it (the Session Map's LIVE / Replay). */
@@ -2664,6 +2768,91 @@ export async function fetchLogHubRelease(): Promise<LogHubReleaseState> {
   const res = await apiFetch('/api/v1/admin/log-hub-release');
   if (!res.ok) throw new ApiError(res.status);
   return res.json() as Promise<LogHubReleaseState>;
+}
+
+export function fetchM2mAdminState(): Promise<M2mAdminState> {
+  return getJson('/api/v1/admin/m2m');
+}
+
+export async function setM2mEnabled(enabled: boolean): Promise<M2mAdminState> {
+  const res = await apiFetch('/api/v1/admin/m2m/enabled', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  });
+  if (!res.ok) throw await readApiError(res);
+  return res.json() as Promise<M2mAdminState>;
+}
+
+/** One page of the M2M log; `before` is the `nextBefore` of the page above it. */
+export function fetchM2mLog(before?: number): Promise<M2mLogPage> {
+  const query = before === undefined ? '' : `?before=${before}`;
+  return getJson(`/api/v1/admin/m2m/log${query}`);
+}
+
+export function fetchPatSettings(): Promise<PatAdminSettings> {
+  return getJson('/api/v1/admin/pat/settings');
+}
+
+export async function updatePatSettings(
+  settings: Pick<PatAdminSettings, 'enabled' | 'maxLifetimeDays'>,
+): Promise<PatAdminSettings> {
+  const res = await apiFetch('/api/v1/admin/pat/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(settings),
+  });
+  if (!res.ok) throw await readApiError(res);
+  return res.json() as Promise<PatAdminSettings>;
+}
+
+/** One page of all users' tokens; `cursor` is the `nextCursor` of the page before it. */
+export function fetchAdminPatTokens(params: {
+  userId?: number;
+  status?: PatStatus;
+  limit?: number;
+  cursor?: string;
+}): Promise<AdminPatPage> {
+  const query = new URLSearchParams();
+  for (const [name, value] of Object.entries(params)) {
+    if (value !== undefined) query.set(name, String(value));
+  }
+  return getJson(`/api/v1/admin/pat/tokens?${query}`);
+}
+
+export async function adminRevokePatToken(id: number): Promise<void> {
+  const res = await apiFetch(`/api/v1/admin/pat/tokens/${id}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) throw await readApiError(res);
+}
+
+export async function setUserPatAllowed(
+  userId: number,
+  allowed: boolean,
+): Promise<void> {
+  const res = await apiFetch(`/api/v1/admin/users/${userId}/pat-allowed`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ allowed }),
+  });
+  if (!res.ok) throw await readApiError(res);
+}
+
+export function fetchPatUsage(params: {
+  from: Date;
+  to: Date;
+  userId?: number;
+  tokenId?: number;
+}): Promise<PatUsageReport> {
+  const query = new URLSearchParams({
+    from: params.from.toISOString(),
+    to: params.to.toISOString(),
+  });
+  if (params.userId !== undefined) query.set('userId', String(params.userId));
+  if (params.tokenId !== undefined)
+    query.set('tokenId', String(params.tokenId));
+  return getJson(`/api/v1/admin/pat/usage?${query}`);
 }
 
 export async function fetchDataRetention(): Promise<DataRetentionStats> {

@@ -8,9 +8,14 @@
  * `expected.pointerCount` / `expected.truncated` / `expected.seq` has those compared too.
  * `input.bundleRoots` is passed as the `bundleRoots` option (pointer resolution, DD-P4), and
  * `input.externalSnapshots` as the `externalSnapshots` option (external KB roots, FR-9).
+ * Every row runs over the lines in memory and over a line file.
  */
 import type { ShellParsers } from '@loghub/bash-view';
 import { loadExamples } from '../../../../scripts/algo-docs/load-examples.cjs';
+import {
+  LINE_SOURCE_KINDS,
+  withLineSource,
+} from '../../../test/helpers/line-sources.helper';
 import {
   extractOkfAccess,
   extractOkfDetail,
@@ -124,50 +129,53 @@ beforeAll(async () => {
     throw new Error('server powershell parser failed to load');
 });
 
-it.each(rows)('$id', (row) => {
-  const { input, expected } = row;
-  const parsers: ShellParsers =
-    row.noParser === true
-      ? { bash: null, powershell: null }
-      : row.noPowerShellParser === true
-        ? { bash: loaded.bash, powershell: null }
-        : loaded;
-  const options = {
-    isSubagentLog: input.subagent === true,
-    ...(input.snapshotFiles !== undefined
-      ? { snapshotFiles: new Map(Object.entries(input.snapshotFiles)) }
-      : {}),
-    ...(input.bundleRoots !== undefined
-      ? { bundleRoots: input.bundleRoots }
-      : {}),
-    ...(input.externalSnapshots !== undefined
-      ? { externalSnapshots: input.externalSnapshots }
-      : {}),
-  };
-  const entries = toEntries(input);
-  const roots = input.roots ?? DEFAULT_ROOTS;
-  const detail = extractOkfDetail(entries, roots, parsers, options);
-  expect(detail.access).toEqual(expected.rows);
-  // `extractOkfAccess` is the `access` part of the same walk.
-  expect(extractOkfAccess(entries, roots, parsers, options)).toEqual(
-    expected.rows,
-  );
-  if (expected.events !== undefined) {
-    expect(detail.events).toEqual(expected.events);
-  }
-  if (expected.pointers !== undefined) {
-    expect(detail.pointers).toEqual(expected.pointers);
-  }
-  if (expected.eventCount !== undefined) {
-    expect(detail.events).toHaveLength(expected.eventCount);
-  }
-  if (expected.pointerCount !== undefined) {
-    expect(detail.pointers).toHaveLength(expected.pointerCount);
-  }
-  if (expected.truncated !== undefined) {
-    expect(detail.truncated).toBe(expected.truncated);
-  }
-  if (expected.seq !== undefined) {
-    expect(detail.seq).toEqual(expected.seq);
-  }
+describe.each(LINE_SOURCE_KINDS)('%s source', (kind) => {
+  it.each(rows)('$id', async (row) => {
+    const { input, expected } = row;
+    const parsers: ShellParsers =
+      row.noParser === true
+        ? { bash: null, powershell: null }
+        : row.noPowerShellParser === true
+          ? { bash: loaded.bash, powershell: null }
+          : loaded;
+    const options = {
+      isSubagentLog: input.subagent === true,
+      ...(input.snapshotFiles !== undefined
+        ? { snapshotFiles: new Map(Object.entries(input.snapshotFiles)) }
+        : {}),
+      ...(input.bundleRoots !== undefined
+        ? { bundleRoots: input.bundleRoots }
+        : {}),
+      ...(input.externalSnapshots !== undefined
+        ? { externalSnapshots: input.externalSnapshots }
+        : {}),
+    };
+    const entries = toEntries(input);
+    const roots = input.roots ?? DEFAULT_ROOTS;
+    const { detail, access } = await withLineSource(kind, entries, (lines) => ({
+      detail: extractOkfDetail(lines, roots, parsers, options),
+      access: extractOkfAccess(lines, roots, parsers, options),
+    }));
+    expect(detail.access).toEqual(expected.rows);
+    // `extractOkfAccess` is the `access` part of the same walk.
+    expect(access).toEqual(expected.rows);
+    if (expected.events !== undefined) {
+      expect(detail.events).toEqual(expected.events);
+    }
+    if (expected.pointers !== undefined) {
+      expect(detail.pointers).toEqual(expected.pointers);
+    }
+    if (expected.eventCount !== undefined) {
+      expect(detail.events).toHaveLength(expected.eventCount);
+    }
+    if (expected.pointerCount !== undefined) {
+      expect(detail.pointers).toHaveLength(expected.pointerCount);
+    }
+    if (expected.truncated !== undefined) {
+      expect(detail.truncated).toBe(expected.truncated);
+    }
+    if (expected.seq !== undefined) {
+      expect(detail.seq).toEqual(expected.seq);
+    }
+  });
 });

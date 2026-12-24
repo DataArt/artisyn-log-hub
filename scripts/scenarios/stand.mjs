@@ -19,6 +19,12 @@
 // before the stand and stopped with it; returned as `oidc` ({ url, issuer, clientId, clientSecret }).
 // stopStand(stand): killTree, then DROP SCHEMA ... CASCADE and the label is removed.
 //
+// A scenario that needs its own server starts (tests/scenarios/helpers/own-stand.ts) calls
+// startStand({ mode, extraEnv, ownerRunDir }) from its Playwright worker and restartStand(stand,
+// { extraEnv }) to start it again on the same schema and port. Such a stand leaves a record under
+// `<ownerRunDir>/own-stands/`, so stopStand() of the runner's stand also ends the ones whose worker
+// died before it could.
+//
 // coverage (SCENARIOS_COVERAGE=1, DD L1): the stand runs with NODE_V8_COVERAGE=
 // tmp/coverage/scenarios-<runId>/<mode>/v8 and the coverage-flush.cjs preload; stopStand() asks it to
 // flush (v8.takeCoverage) before the hard kill, and reportStandCoverage() turns the raw profiles into
@@ -43,6 +49,8 @@ import { startMockOidc } from '../../tests/scenarios/helpers/mock-oidc.ts';
 import { ROOT, SCENARIOS_TMP, STAND_DIR } from './build-stand.mjs';
 
 export const SCHEMA_LABELS_FILE = path.join(SCENARIOS_TMP, 'schemas.json');
+/** Labels of the stands scenarios start for themselves: another process, so a file of its own. */
+export const OWN_STAND_LABELS_FILE = path.join(SCENARIOS_TMP, 'schemas-own.json');
 export const ORPHAN_SCHEMA_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 export const HEALTH_TIMEOUT_MS = 120_000;
 export const COVERAGE_ROOT = path.join(ROOT, 'tmp', 'coverage');
@@ -179,6 +187,22 @@ export function standWorkerCount(raw) {
 /** Where a coverage stand writes: raw V8 profiles in `v8/`, the c8 report next to them (DD L1). */
 export function standCoverageDir(runId, mode, root = COVERAGE_ROOT) {
   return path.join(root, `scenarios-${runId}`, mode);
+}
+
+/** Below the ephemeral ranges of Windows (49152+), macOS (49152+) and Linux (32768+). */
+const RESTART_PORT_MIN = 20_000;
+const RESTART_PORT_COUNT = 10_000;
+
+/**
+ * A free port for a stand that a scenario restarts: outside the ephemeral ranges, so no outgoing
+ * connection of the parallel suite can be given it while the stand is down.
+ */
+export async function freeRestartPort() {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    const port = RESTART_PORT_MIN + crypto.randomInt(RESTART_PORT_COUNT);
+    if (await canListen(port)) return port;
+  }
+  throw new Error('No free port for a restartable stand');
 }
 
 /** A port the OS reports free right now (listen(0), then close). */
@@ -327,10 +351,82 @@ async function spawnStand(nodeArgs, { runDir, env, logFile, flags }) {
   return child;
 }
 
+/** The process env of a stand: its base env with `extraEnv` on top; a null or undefined value unsets. */
+export function mergeStandEnv(baseEnv, extraEnv = {}) {
+  const env = { ...baseEnv };
+  for (const [name, value] of Object.entries(extraEnv)) {
+    if (value === undefined || value === null) delete env[name];
+    else env[name] = value;
+  }
+  return env;
+}
+
+const OWN_STANDS_DIR = 'own-stands';
+
+/** Starts the stand's process and waits for /health. `flags`: 'w' starts a new log, 'a' appends. */
+async function launchStand(stand, flags) {
+  const { nodeArgs, baseEnv, extraEnv, healthTimeoutMs } = stand.launch;
+  stand.child = await spawnStand(nodeArgs, {
+    runDir: stand.runDir,
+    env: mergeStandEnv(baseEnv, extraEnv),
+    logFile: stand.logFile,
+    flags,
+  });
+  stand.pid = stand.child.pid;
+  if (stand.recordFile) {
+    fs.mkdirSync(path.dirname(stand.recordFile), { recursive: true });
+    fs.writeFileSync(stand.recordFile, JSON.stringify({ pid: stand.pid, schema: stand.schema }), 'utf8');
+  }
+  await waitForHealth(stand.url, stand.child, stand.logFile, healthTimeoutMs);
+}
+
+/**
+ * Stops the stand's process and starts it again on the same schema, port and run dir. `extraEnv`
+ * replaces the env values given before; without it they stay. When the new process does not become
+ * healthy this throws with the end of its log, and the schema stays, so the stand can be restarted
+ * again with other values.
+ */
+export async function restartStand(stand, { extraEnv } = {}) {
+  if (extraEnv !== undefined) stand.launch.extraEnv = extraEnv;
+  if (stand.coverageDir) {
+    // Keep the old process's coverage, then clear the flush handshake for the new one.
+    await flushStandCoverage(stand);
+    fs.rmSync(path.join(stand.coverageDir, 'flush'), { force: true });
+    fs.rmSync(path.join(stand.coverageDir, 'flush.done'), { force: true });
+  }
+  await stopProcess(stand.child);
+  await waitPortFree(stand.port);
+  fs.appendFileSync(stand.logFile, `\n[stand] restarting mode ${stand.mode} on schema ${stand.schema}\n`, 'utf8');
+  await launchStand(stand, 'a');
+}
+
+/**
+ * Ends the stands that scenarios started for themselves next to `stand` and did not stop, because
+ * their Playwright worker was killed. Returns their schemas.
+ */
+async function stopLeftoverOwnStands(stand) {
+  const dir = path.join(stand.runDir, OWN_STANDS_DIR);
+  if (!fs.existsSync(dir)) return [];
+  const schemas = [];
+  for (const name of fs.readdirSync(dir)) {
+    const file = path.join(dir, name);
+    const { pid, schema } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    killTree(pid);
+    await dropSchema(stand.databaseUrl, schema, OWN_STAND_LABELS_FILE);
+    fs.rmSync(file, { force: true });
+    schemas.push(schema);
+  }
+  return schemas;
+}
+
 /**
  * Starts a stand for `mode`. Returns { mode, url, port, schema, runId, runDir, logFile, pid, child,
  * adminEmail, oidc, mockOidc } (`adminEmail` is null outside modes D and E; `oidc` / `mockOidc` are
- * null outside mode E).
+ * null outside mode E). `extraEnv` goes on top of the mode's env (null unsets a variable).
+ * `ownerRunDir`: the run dir of the runner's stand, for a stand that a scenario starts for itself.
+ * `heapMb`: the V8 heap limit of the server process and of its extraction thread. The default is
+ * 4 GB (Node's own is far lower on some hosts): the parallel suite holds many sessions in flight;
+ * the budget of the whole stand is ~16 GB.
  * On any failure after CREATE SCHEMA the process is killed and the schema dropped before rethrowing.
  */
 export async function startStand({
@@ -342,8 +438,11 @@ export async function startStand({
   standDir = STAND_DIR,
   // `index.js` of the built (ncc) stand; `main.js` of the warm dev stand's server/dist-scn (--dev).
   entryFile = 'index.js',
-  labelsFile = SCHEMA_LABELS_FILE,
+  extraEnv = {},
+  ownerRunDir = null,
+  labelsFile = ownerRunDir ? OWN_STAND_LABELS_FILE : SCHEMA_LABELS_FILE,
   healthTimeoutMs = HEALTH_TIMEOUT_MS,
+  heapMb = 4096,
 } = {}) {
   if (!MODES[mode]) throw new Error(`Unknown stand mode "${mode}"`);
   const entry = path.join(standDir, entryFile);
@@ -361,10 +460,10 @@ export async function startStand({
     labels[schema] = { createdAt: new Date().toISOString(), mode, runId };
   });
 
-  let child = null;
+  let stand = null;
   let mockOidc = null;
   try {
-    const port = await freePort();
+    const port = ownerRunDir ? await freeRestartPort() : await freePort();
     const url = standUrl(port);
     const runDir = path.join(SCENARIOS_TMP, `run-${runId}`, mode);
     fs.mkdirSync(runDir, { recursive: true });
@@ -375,7 +474,7 @@ export async function startStand({
       mockOidc = await startMockOidc(client);
       oidc = { url: mockOidc.url, issuer: mockOidc.issuer, clientId: client.clientId, clientSecret: client.clientSecret };
     }
-    const env = {
+    const baseEnv = {
       ...passthroughEnv(),
       ...standEnv({
         mode,
@@ -397,32 +496,32 @@ export async function startStand({
       coverageDir = standCoverageDir(runId, mode);
       fs.rmSync(coverageDir, { recursive: true, force: true });
       fs.mkdirSync(path.join(coverageDir, 'v8'), { recursive: true });
-      env.NODE_V8_COVERAGE = path.join(coverageDir, 'v8');
-      env.STAND_COVERAGE_FLUSH_FILE = path.join(coverageDir, 'flush');
+      baseEnv.NODE_V8_COVERAGE = path.join(coverageDir, 'v8');
+      baseEnv.STAND_COVERAGE_FLUSH_FILE = path.join(coverageDir, 'flush');
     }
     // Opt-in cluster stand (SCENARIOS_STAND_WORKERS > 1): the production cluster mode, so the
     // upload queue, the drains and the requests spread over several processes. Unset or 1 keeps
     // the single process.
     const standWorkers = standWorkerCount(process.env.SCENARIOS_STAND_WORKERS);
     if (standWorkers > 1) {
-      env.CLUSTER_MODE = 'primary';
-      env.LOGHUB_WORKERS = String(standWorkers);
+      baseEnv.CLUSTER_MODE = 'primary';
+      baseEnv.LOGHUB_WORKERS = String(standWorkers);
     }
-    // A heap ceiling of 4 GB per process (Node's default is far lower on some hosts): the
-    // parallel suite holds many sessions in flight; the budget of the whole stand is ~16 GB.
-    const heapArgs = ['--max-old-space-size=4096'];
+    const heapArgs = [`--max-old-space-size=${heapMb}`];
     const nodeArgs = coverage ? [...heapArgs, '--require', COVERAGE_PRELOAD, entry] : [...heapArgs, entry];
 
     const logFile = path.join(runDir, 'stand.log');
-    child = await spawnStand(nodeArgs, { runDir, env, logFile, flags: 'w' });
-    await waitForHealth(url, child, logFile, healthTimeoutMs);
+    stand = {
+      mode, url, port, schema, runId, runDir, logFile, pid: null, child: null, databaseUrl, labelsFile, coverageDir, adminEmail,
+      oidc, mockOidc,
+      // public/static the stand serves: tmp/scenarios/stand/… for the built stand, server/dist-scn/… with --dev.
+      staticDir: path.join(standDir, 'public', 'static'),
+      entry,
+      launch: { nodeArgs, baseEnv, extraEnv, healthTimeoutMs },
+      recordFile: ownerRunDir ? path.join(ownerRunDir, OWN_STANDS_DIR, `${schema}.json`) : null,
+    };
+    await launchStand(stand, 'w');
     if (MODES[mode].restartOnce) {
-      // Keep the first process's coverage, then clear the flush handshake for the second one.
-      if (coverageDir) {
-        await flushStandCoverage({ child, coverageDir });
-        fs.rmSync(path.join(coverageDir, 'flush'), { force: true });
-        fs.rmSync(path.join(coverageDir, 'flush.done'), { force: true });
-      }
       // Seed while the first process still holds the port: a DB connection opened after it is freed
       // can be handed that very port as its ephemeral local port by Windows, and its TIME_WAIT then
       // fails the second start with EADDRINUSE. The first process only reads the admin at startup.
@@ -430,36 +529,32 @@ export async function startStand({
         await seedModeEPromotion(databaseUrl, schema, adminEmail);
         fs.appendFileSync(logFile, `\n[stand] restartOnce: demoted ${adminEmail} to user with API key ${MODE_E_SEED_KEY_NAME}\n`, 'utf8');
       }
-      await stopProcess(child);
-      await waitPortFree(port);
-      fs.appendFileSync(logFile, `\n[stand] restartOnce: restarting mode ${mode} on schema ${schema}\n`, 'utf8');
-      child = await spawnStand(nodeArgs, { runDir, env, logFile, flags: 'a' });
-      await waitForHealth(url, child, logFile, healthTimeoutMs);
+      await restartStand(stand);
     }
-    return {
-      mode, url, port, schema, runId, runDir, logFile, pid: child.pid, child, databaseUrl, labelsFile, coverageDir, adminEmail,
-      oidc, mockOidc,
-      // public/static the stand serves: tmp/scenarios/stand/… for the built stand, server/dist-scn/… with --dev.
-      staticDir: path.join(standDir, 'public', 'static'),
-    };
+    return stand;
   } catch (err) {
-    if (child) await stopProcess(child);
+    if (stand?.child) await stopProcess(stand.child);
     if (mockOidc) await mockOidc.stop().catch(() => {});
     await dropSchema(databaseUrl, schema, labelsFile).catch(() => {});
+    if (stand?.recordFile) fs.rmSync(stand.recordFile, { force: true });
     throw err;
   }
 }
 
-/** Waits (up to `timeoutMs`) until `port` can be listened on again, as the stand listens (all interfaces). */
+/** Whether `port` can be listened on now, as the stand listens (all interfaces). */
+function canListen(port) {
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.once('error', () => resolve(false));
+    srv.listen(port, () => srv.close(() => resolve(true)));
+  });
+}
+
+/** Waits (up to `timeoutMs`) until `port` can be listened on again. */
 async function waitPortFree(port, timeoutMs = 10_000) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const free = await new Promise((resolve) => {
-      const srv = net.createServer();
-      srv.once('error', () => resolve(false));
-      srv.listen(port, () => srv.close(() => resolve(true)));
-    });
-    if (free || Date.now() >= deadline) return;
+    if ((await canListen(port)) || Date.now() >= deadline) return;
     await delay(100);
   }
 }
@@ -469,6 +564,12 @@ async function stopProcess(child) {
   const exited = new Promise((resolve) => child.once('exit', resolve));
   killTree(child.pid);
   await Promise.race([exited, delay(10_000)]);
+}
+
+/** Kills the stand's process tree, as a crash would end it. The schema stays: restartStand starts it again. */
+export async function killStand(stand) {
+  if (stand.coverageDir) await flushStandCoverage(stand);
+  await stopProcess(stand.child);
 }
 
 async function dropSchema(databaseUrl, schema, labelsFile) {
@@ -549,4 +650,7 @@ export async function stopStand(stand) {
     await mock.stop().catch(() => {});
   }
   await dropSchema(stand.databaseUrl, stand.schema, stand.labelsFile);
+  if (stand.recordFile) fs.rmSync(stand.recordFile, { force: true });
+  const leftovers = await stopLeftoverOwnStands(stand);
+  if (leftovers.length) process.stderr.write(`[stand] stopped stands a scenario left behind: ${leftovers.join(', ')}\n`);
 }

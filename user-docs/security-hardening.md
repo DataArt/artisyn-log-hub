@@ -317,6 +317,50 @@ scheduled cleanup removes them after `EXPORT_IMPORT_JOB_TTL_MS` (default 30 minu
 - Old browsers that do not implement `SameSite` send the cookie on every cross-site request.
   Require a current browser for users of the web client.
 
+### 3.8 M2M API token
+
+With `M2M_TOKEN_HASHES` set, a platform's server can manage the installation through
+`/api/m2m/v1`. Without it the API is off. Setup, the admin page and the steps after a leak are in
+[Connect a larger platform](m2m-api.md).
+
+- **The token is an admin-level secret.** It manages every user and team and can issue API keys
+  for any account. It cannot get a password link, make someone an admin or change an email address,
+  and no route returns sessions, prompts or analytics. A thief could still reach a team's sessions
+  indirectly, through an account made its manager or owner. Keep the token only in the secret store of the platform's server, and call Log Hub over HTTPS.
+- Log Hub is configured with a hash value (salted SHA3-256 and Argon2id), never with the token. The
+  token is accepted only in the header `X-LogHub-M2M-Token` and only by the M2M API, which in turn
+  accepts no session cookie and no API key.
+- Failed tokens are throttled like failed API keys (§3.6) with the same `API_KEY_FAIL_LIMIT`, but
+  counted separately. A valid token is never throttled.
+- If only the platform needs the API, let the reverse proxy or firewall allow `/api/m2m/` from its
+  address only.
+- **Admin panel → M2M** has a switch that stops all tokens at the next call, and a log of changes,
+  failed calls and refused calls.
+- Some limits of the web app do not apply to the token. It can link a repository to a team before a
+  member has uploaded data, add members without an invitation, and request any number of
+  set-password emails. It can also record that a member acknowledged the team disclosure; proving
+  that the person agreed is the platform's responsibility.
+
+### 3.9 Personal access tokens
+
+Users can read their data over the API with a personal access token (`Authorization: Bearer lhp_…`).
+Tokens are off until an admin turns them on for the server **and** for the user. Switches, limits and
+the usage view are in [Manage access tokens](access-tokens-admin.md).
+
+- **A token only reads, but it reads everything its owner can see**, raw transcripts and secret-audit
+  reports included, and for a team owner or manager also members' sessions. It cannot create tokens or
+  API keys, change an account or open an admin route, even when its owner is an admin.
+- Tokens are stored as hashes, like API keys (§3.6), and shown once. They are accepted only in the
+  `Authorization` header, never in a URL.
+- **A token works in every `AUTH_MODE`, from every address that reaches the server.** In `none`,
+  where signing in works only from the server's own machine, a token also works from another one.
+- Revoking a token, turning a switch off or disabling the user works from the next request.
+- Prefer a short maximum lifetime. `PAT_MAX_LIFETIME_DAYS` sets an upper bound that admins cannot
+  exceed, and `PAT_ENABLED=false` turns tokens off whatever the admin panel says.
+- Failed tokens are throttled like failed API keys, with the same `API_KEY_FAIL_LIMIT` but a counter
+  of their own. `PAT_MAX_CONCURRENT_REQUESTS` limits the token requests that run at the same time.
+- Every request with a known token is written to the server log (§8).
+
 ## 4. Network exposure and TLS
 
 ### 4.1 Reverse proxy
@@ -339,7 +383,9 @@ The application limits request bodies itself: `POST /api/v2/logs` accepts up to
 small JSON APIs (turn-end advisor, session attribution, log echo) accept up to 1 MB; every other
 route accepts up to 500 KB. A larger body is answered with `413`. A gzip upload whose unpacked size
 is more than `LOGS_MAX_GZIP_RATIO` (default 100) times its packed size is refused with `413` once
-it passes 16 MiB unpacked, so a small "zip bomb" cannot fill memory. A `Content-Encoding` other
+it passes 16 MiB unpacked, so a small "zip bomb" cannot fill memory. Uploads are processed in blocks
+of about 4 MB, and one with a line over `LOGS_MAX_LINE_MB` (default 16) fails before that line is in
+memory, so a large upload cannot fill memory either. A `Content-Encoding` other
 than `gzip` or `identity` (for example `br` or `zstd`) on an upload route gets `415`. Every
 released hook stays within these rules.
 
@@ -429,6 +475,7 @@ maintainers or any other third party. A diagram of every port and outbound call 
   - A team repository shows only sessions uploaded by **current** members of the team. When a
     member leaves or is removed, the team stops seeing their sessions.
   - A team owner or manager can link a repository URL only when a current member has uploaded data for it.
+    A platform with an M2M token can link it earlier (§3.8).
   - **Unlink** removes only the team's link (and the team's own settings and budgets for it).
     It never deletes anybody's repositories or sessions.
 - **"Not yours" looks like "does not exist".** A repository, session, team or export job that the
@@ -453,9 +500,10 @@ Users are informed of this by a data-collection notice they must accept on first
 
 | Setting | Default | Effect |
 |---|---|---|
-| `SESSION_RETENTION_DAYS` | `30` | Sessions whose earliest log is older than this are permanently deleted. |
+| `SESSION_RETENTION_DAYS` | `30` | Sessions whose earliest log is older than this are permanently deleted. Revoked and expired access tokens and the hourly figures of their use are kept as long (§3.9). |
 | `SESSION_RETENTION_CHECK_INTERVAL_MS` | `1800000` | Purge job interval. |
 | `SESSION_RETENTION_PURGE_BATCH_SIZE` | `200` | Sessions purged per run. |
+| `M2M_LOG_RETENTION_DAYS` | `365` | Days the records of the M2M log are kept (§3.8). They contain email addresses and client addresses. |
 | `LOG_RETENTION_DAYS` | `5` | Days of server app log files kept, today included (`0` = no age limit). |
 | `SQL_LOG_RETENTION_DAYS` | `3` | Days of server SQL log files kept, today included (`0` = no age limit). |
 | `LOG_RETENTION_MAX_MB` | `100` | Cap on the total size of server log files; the oldest are deleted first, today's never (`0` = no cap). |
@@ -507,7 +555,7 @@ Uploaded import files are checked before any data is read:
 | `IMPORT_MAX_UPLOAD_BYTES` | 5 GiB | Size of the uploaded zip file |
 | `IMPORT_MAX_ENTRIES` | 20,000 | Number of files in the zip |
 | `IMPORT_MAX_UNCOMPRESSED_BYTES` | 20 GiB | Total uncompressed size |
-| `IMPORT_MAX_ENTRY_BYTES` | 400 MiB | Uncompressed size of one file |
+| `IMPORT_MAX_ENTRY_BYTES` | 2,500 MiB | Uncompressed size of one file. Fixed limits below it: 400 MiB for a `.json` file, 200 MiB for one line of a transcript |
 
 The file must have a `.zip` extension and start with a zip signature. A rejected upload is
 deleted and answered with `400`, for example
@@ -545,7 +593,12 @@ A value that is not a positive integer falls back to the default.
   Cognito subject mismatch, sign-in binding cleared. Each line has the acting and target user ids,
   the client address and a JSON `detail` with email addresses masked, for example
   `security event user_disabled actor=1 target=42 ip=203.0.113.7 detail={"email":"j***@example.com"}`.
-  They are not stored in the database; search the log for `security event`.
+  They are not stored in the database; search the log for `security event`. An event caused by an
+  M2M call has `actor=-`.
+- Calls of the M2M API are recorded in the database and shown in Admin panel → **M2M** (§3.8).
+- Every request with a known personal access token is one log line: token id, user id, method, path
+  without its query, and status, never the token. Admin panel → **Access Tokens** shows the number of
+  requests per hour (§3.9).
 - Requests without a session that end in `401` or `404` are counted and logged as one summary line
   per minute, not one line per request, so scanning traffic cannot flood the log. Every URL written
   to the log is cut at 512 characters, with control characters escaped.
@@ -588,15 +641,21 @@ Protect backups with the same controls as the live data (§6.1) and apply the sa
 | `COGNITO_*` | — | `cognito-oauth` settings (§3.2a). `COGNITO_CLIENT_SECRET` is a secret. |
 | `SMTP_*`, `ADMIN_CONTACT_EMAIL` | — | Email settings (§3.4): required in Mode 3 and `strict-managed` (where `ADMIN_CONTACT_EMAIL` is also the first admin), optional in Mode 2 (no password reset without `SMTP_HOST`), unused in Modes 1/4. `cognito-oauth` uses no SMTP but requires `ADMIN_CONTACT_EMAIL` as its admin account. |
 | `SESSION_RETENTION_DAYS` | `30` | Data retention (§6.2). |
+| `M2M_TOKEN_HASHES` | unset (the M2M API is off) | Hash values of the tokens a platform may use to manage the installation (§3.8). |
+| `M2M_LOG_RETENTION_DAYS` | `365` | Retention of the M2M log (§6.2). |
+| `PAT_ENABLED` | unset (the admin panel decides; off by default) | `false` forces personal access tokens off (§3.9). |
+| `PAT_MAX_LIFETIME_DAYS` | unset | Upper bound, in days, for the maximum lifetime of access tokens (§3.9). An invalid value stops the server at startup. |
+| `PAT_MAX_CONCURRENT_REQUESTS` | `1000` | Access-token requests served at the same time per worker; more get `429` (§3.9). |
 | `LOGS_MAX_BODY_MB` | `2500` (`128` in public mode) | Maximum unpacked log upload size (`POST /api/v2/logs`), §4.1. |
+| `LOGS_MAX_LINE_MB` | `16` | Longest line of an uploaded log, in MiB, 1-200 (§4.1). |
 | `REQUIRE_SECURE_CONFIG` | `false` | Public mode: refuses unsafe settings at startup and switches the limits below to their public values. |
 | `LOGS_MAX_GZIP_RATIO` | `100` | Largest unpacked/packed ratio of a gzip upload, checked past 16 MiB unpacked (§4.1). |
-| `API_KEY_FAIL_LIMIT` | `30` | Failed API-key attempts per client address per 10 minutes before `429` (§3.6). |
+| `API_KEY_FAIL_LIMIT` | `30` | Failed API-key attempts per client address per 10 minutes before `429` (§3.6). Failed M2M tokens (§3.8) and access tokens (§3.9) have the same limit and a counter of their own. |
 | `API_KEY_CACHE_TTL_SECONDS` | `60` | How long a validated key is trusted before its row is checked again (§3.6). |
 | `RATE_TRACKER_MAX_SOURCES` | `10000` | Client addresses each worker tracks in its rate counters; bounds their memory. IPv6 addresses are grouped by /64. |
 | `LOG_FILE_MAX_MB` | `50` | Size at which the daily app log file rotates (§8). |
 | `COGNITO_ALLOWED_PROVIDERS`, `COGNITO_PROVIDER_EMAIL_DOMAINS`, `COGNITO_EMAIL_FALLBACK` | unset, unset, `false` | Which Cognito identity providers may sign in, which email domain belongs to which provider, and the `email` claim fallback (§3.2a). |
-| `IMPORT_MAX_UPLOAD_BYTES`, `IMPORT_MAX_ENTRIES`, `IMPORT_MAX_UNCOMPRESSED_BYTES`, `IMPORT_MAX_ENTRY_BYTES` | 5 GiB, 20,000, 20 GiB, 400 MiB | Repository import limits (§6.4). |
+| `IMPORT_MAX_UPLOAD_BYTES`, `IMPORT_MAX_ENTRIES`, `IMPORT_MAX_UNCOMPRESSED_BYTES`, `IMPORT_MAX_ENTRY_BYTES` | 5 GiB, 20,000, 20 GiB, 2,500 MiB | Repository import limits (§6.4). |
 | `EXPORT_IMPORT_JOB_TTL_MS` | `1800000` | How long export files and import jobs are kept (§6.4). |
 | `AI_TOOL_VERSION_CHECK_ENABLED` | on | Outbound call to `registry.npmjs.org`. |
 | `MODEL_PRICING_FETCH_ENABLED` | on | Daily outbound call to `platform.claude.com` that keeps Anthropic model prices current. Only the value `false` turns it off. |

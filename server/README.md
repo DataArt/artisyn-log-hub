@@ -142,6 +142,7 @@ open-source release; see the changelog in the in-app help for the upgrade steps.
 | Variable | Default | Notes |
 |---|---|---|
 | `LOGS_MAX_BODY_MB` | `2500` | Body limit of `POST /api/v2/logs` only. Other routes accept at most 500 KB, and the hook's other API-key routes 1 MB. |
+| `LOGS_MAX_LINE_MB` | `16` | **New.** Longest line of an upload, in MiB (1-200), measured before images are replaced with stubs. A longer one fails the upload at once; the file is kept for a retry. |
 | `UPLOAD_QUEUE_DIR` | `upload-queue` | Where uploads are staged before the queue worker stores them. |
 | `UPLOAD_QUEUE_INTERVAL_MS`, `UPLOAD_QUEUE_LEASE_TIMEOUT_MS`, `UPLOAD_QUEUE_TICK_BUDGET_MS` | `1000`, `180000`, `500` | Queue worker timing. |
 | `UPLOAD_QUEUE_STATS_WINDOW_MS`, `UPLOAD_QUEUE_MEASUREMENT_RETENTION_MS`, `UPLOAD_QUEUE_MEASUREMENT_PRUNE_INTERVAL_MS` | 15 min, 7 days, 5 min | Admin queue statistics. |
@@ -149,7 +150,8 @@ open-source release; see the changelog in the in-app help for the upgrade steps.
 | `IMPORT_MAX_UPLOAD_BYTES` | 5 GiB | **New.** Largest repository zip accepted for import. |
 | `IMPORT_MAX_ENTRIES` | `20000` | **New.** Most entries in an import zip. |
 | `IMPORT_MAX_UNCOMPRESSED_BYTES` | 20 GiB | **New.** Total uncompressed size of an import zip. |
-| `IMPORT_MAX_ENTRY_BYTES` | 400 MiB | **New.** Uncompressed size of one entry in an import zip. |
+| `IMPORT_MAX_ENTRY_BYTES` | 2,500 MiB | Uncompressed size of one entry in an import zip (400 MiB before block storage). Fixed limits: 400 MiB for a `.json` entry, 200 MiB for one transcript line. |
+| `LOG_BLOCKS_MIGRATION_INTERVAL_MS` | 5 min | **New.** How often the job that moves old log bodies to blocks looks for work. |
 | `SESSION_PART_CACHE_ENABLED` | on | Disposable file cache of served session-log parts, so repeated reads skip the database. Only `false` turns it off. |
 | `SESSION_PART_CACHE_DIR` | `<UPLOAD_QUEUE_DIR>/part-cache` | Cache folder, relative to the working directory. Safe to delete at any time; it is not backed up. |
 | `SESSION_PART_CACHE_TTL_DAYS`, `SESSION_PART_CACHE_MAX_MB`, `SESSION_PART_CACHE_SWEEP_INTERVAL_MS` | `14`, `1024`, 3 h | Files not read for TTL days are removed; the total is capped at MAX_MB (least recently read first); the sweep runs at startup and every interval. |

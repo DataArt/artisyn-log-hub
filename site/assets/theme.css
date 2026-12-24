@@ -353,6 +353,11 @@ hr {
   margin: 8px 0 32px;
 }
 
+/* A section with one card: the card takes the whole row. */
+.cards.cards-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .card {
   display: flex;
   flex-direction: column;

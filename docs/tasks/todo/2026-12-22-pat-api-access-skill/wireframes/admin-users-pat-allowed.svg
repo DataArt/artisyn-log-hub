@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="560" viewBox="0 0 1280 560" font-family="Segoe UI, system-ui, sans-serif">
+<title>Admin Panel, Users tab: PATs allowed switch</title>
+<rect x="0" y="0" width="1280" height="560" rx="0" fill="#fff"/>
+<rect x="0" y="0" width="1280" height="48" rx="0" fill="#fafafa"/>
+<line x1="0" y1="48.5" x2="1280" y2="48.5" stroke="#e4e4e7" stroke-width="1"/>
+<circle cx="24" cy="24" r="8" fill="#334dcc"/>
+<text x="44" y="29" font-size="14" fill="#09090b" font-weight="600">Artisyn Log Hub</text>
+<text x="261" y="29" font-size="14" fill="#09090b" font-weight="600">Home</text>
+<text x="865" y="29" font-size="14" fill="#09090b" font-weight="600">All views</text>
+<circle cx="963" cy="24" r="8" fill="#1d5cff"/>
+<text x="963" y="28" font-size="11" fill="#fff" font-weight="700" text-anchor="middle">?</text>
+<text x="1166" y="29" font-size="14" fill="#71717a" text-anchor="end">admin@example.com</text>
+<text x="1189" y="29" font-size="14" fill="#09090b" font-weight="600">Logout</text>
+<rect x="0" y="91" width="320" height="27" rx="0" fill="#fafafa"/>
+<text x="12" y="109" font-size="12" fill="#a1a1aa" font-weight="600">TEAMS</text>
+<text x="34" y="142" font-size="14" fill="#71717a">Add Team</text>
+<text x="34" y="174" font-size="14" fill="#71717a">Import repo sessions</text>
+<line x1="12" y1="189.5" x2="308" y2="189.5" stroke="#e4e4e7" stroke-width="1"/>
+<text x="15" y="142" font-size="14" fill="#71717a">+</text>
+<text x="34" y="215" font-size="14" fill="#71717a">My API Keys</text>
+<rect x="0" y="227" width="320" height="32" rx="0" fill="#ececee"/>
+<text x="34" y="248" font-size="14" fill="#09090b" font-weight="600">Admin Panel</text>
+<rect x="320" y="49" width="5" height="511" rx="0" fill="#e0e0e3"/>
+<line x1="325" y1="85.5" x2="1280" y2="85.5" stroke="#e4e4e7" stroke-width="1"/>
+<text x="353" y="72" font-size="14" fill="#71717a" font-weight="600">System Info</text>
+<text x="450" y="72" font-size="14" fill="#71717a" font-weight="600">Repos</text>
+<text x="510" y="72" font-size="14" fill="#71717a" font-weight="600">Teams</text>
+<text x="572" y="72" font-size="14" fill="#09090b" font-weight="600">Users</text>
+<text x="628" y="72" font-size="14" fill="#71717a" font-weight="600">Error Logs</text>
+<text x="715" y="72" font-size="14" fill="#71717a" font-weight="600">Upload Queue</text>
+<text x="828" y="72" font-size="14" fill="#71717a" font-weight="600">Data Retention</text>
+<text x="946" y="72" font-size="14" fill="#71717a" font-weight="600">Auth</text>
+<text x="999" y="72" font-size="14" fill="#71717a" font-weight="600">Model Pricing</text>
+<text x="1109" y="72" font-size="14" fill="#71717a" font-weight="600">Access Tokens</text>
+<rect x="564" y="84" width="51" height="2" rx="0" fill="#09090b"/>
+<rect x="341.5" y="110.5" width="255" height="33" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<text x="354" y="132" font-size="14" fill="#71717a">Filter by email...</text>
+<rect x="609.5" y="120.5" width="13" height="13" rx="2" fill="#fff" stroke="#71717a"/>
+<text x="629" y="132" font-size="14" fill="#09090b">Show disabled users (0)</text>
+<text x="349" y="185" font-size="14" fill="#09090b" font-weight="600">Email</text>
+<text x="500" y="185" font-size="14" fill="#09090b" font-weight="600">Role</text>
+<text x="556" y="185" font-size="14" fill="#09090b" font-weight="600">Status</text>
+<text x="634" y="185" font-size="14" fill="#09090b" font-weight="600">Created</text>
+<text x="776" y="185" font-size="14" fill="#09090b" font-weight="600">Teams</text>
+<text x="828" y="185" font-size="14" fill="#09090b" font-weight="600">Last Activity</text>
+<text x="962" y="185" font-size="14" fill="#09090b" font-weight="600">PATs allowed</text>
+<text x="1064" y="185" font-size="14" fill="#09090b" font-weight="600">Actions</text>
+<line x1="341" y1="200.5" x2="1264" y2="200.5" stroke="#09090b" stroke-width="1"/>
+<text x="349" y="290" font-size="13" fill="#09090b">alice@example.com</text>
+<text x="500" y="290" font-size="13" fill="#09090b">user</text>
+<rect x="556" y="275" width="57.599999999999994" height="21" rx="10.5" fill="#dcfce7" stroke="#86d9a5"/>
+<text x="584.8" y="290" font-size="12" fill="#16a34a" font-weight="600" text-anchor="middle">active</text>
+<text x="634" y="290" font-size="13" fill="#09090b">2026.10.02 09:14:20</text>
+<text x="776" y="290" font-size="13" fill="#09090b">2</text>
+<text x="828" y="290" font-size="13" fill="#09090b">2026.12.22 14:05:11</text>
+<g>
+<rect x="962" y="275" width="36" height="20" rx="10" fill="#334dcc"/>
+<circle cx="988" cy="285" r="8" fill="#fff"/>
+</g>
+<rect x="1064.5" y="209.5" width="106" height="31" rx="6" fill="#fff" stroke="#09090b"/>
+<text x="1117.5" y="230" font-size="14" fill="#09090b" font-weight="600" text-anchor="middle">Make Admin</text>
+<rect x="1064.5" y="249.5" width="123" height="31" rx="6" fill="#fff" stroke="#09090b"/>
+<text x="1126" y="270" font-size="14" fill="#09090b" font-weight="600" text-anchor="middle">Reset Password</text>
+<rect x="1064.5" y="289.5" width="114" height="31" rx="6" fill="#fff" stroke="#09090b"/>
+<text x="1121.5" y="310" font-size="14" fill="#09090b" font-weight="600" text-anchor="middle">Rename Email</text>
+<rect x="1187.5" y="289.5" width="72" height="31" rx="6" fill="#fff" stroke="#dc2626"/>
+<text x="1223.5" y="310" font-size="14" fill="#dc2626" font-weight="600" text-anchor="middle">Disable</text>
+<rect x="1064.5" y="329.5" width="64" height="31" rx="6" fill="#dc2626"/>
+<text x="1096.5" y="350" font-size="14" fill="#fff" font-weight="600" text-anchor="middle">Delete</text>
+<line x1="341" y1="369.5" x2="1264" y2="369.5" stroke="#09090b" stroke-width="1"/>
+<text x="349" y="459" font-size="13" fill="#09090b">bob@example.com</text>
+<text x="500" y="459" font-size="13" fill="#09090b">user</text>
+<rect x="556" y="444" width="57.599999999999994" height="21" rx="10.5" fill="#dcfce7" stroke="#86d9a5"/>
+<text x="584.8" y="459" font-size="12" fill="#16a34a" font-weight="600" text-anchor="middle">active</text>
+<text x="634" y="459" font-size="13" fill="#09090b">2026.11.18 16:40:03</text>
+<text x="776" y="459" font-size="13" fill="#09090b">1</text>
+<text x="828" y="459" font-size="13" fill="#09090b">2026.12.20 08:30:47</text>
+<g>
+<rect x="962" y="444" width="36" height="20" rx="10" fill="#d4d4d8"/>
+<circle cx="972" cy="454" r="8" fill="#fff"/>
+</g>
+<rect x="1064.5" y="378.5" width="106" height="31" rx="6" fill="#fff" stroke="#09090b"/>
+<text x="1117.5" y="399" font-size="14" fill="#09090b" font-weight="600" text-anchor="middle">Make Admin</text>
+<rect x="1064.5" y="418.5" width="123" height="31" rx="6" fill="#fff" stroke="#09090b"/>
+<text x="1126" y="439" font-size="14" fill="#09090b" font-weight="600" text-anchor="middle">Reset Password</text>
+<rect x="1064.5" y="458.5" width="114" height="31" rx="6" fill="#fff" stroke="#09090b"/>
+<text x="1121.5" y="479" font-size="14" fill="#09090b" font-weight="600" text-anchor="middle">Rename Email</text>
+<rect x="1187.5" y="458.5" width="72" height="31" rx="6" fill="#fff" stroke="#dc2626"/>
+<text x="1223.5" y="479" font-size="14" fill="#dc2626" font-weight="600" text-anchor="middle">Disable</text>
+<rect x="1064.5" y="498.5" width="64" height="31" rx="6" fill="#dc2626"/>
+<text x="1096.5" y="519" font-size="14" fill="#fff" font-weight="600" text-anchor="middle">Delete</text>
+<line x1="341" y1="538.5" x2="1264" y2="538.5" stroke="#09090b" stroke-width="1"/>
+<rect x="955.5" y="164.5" width="100" height="374" rx="6" fill="none" stroke="#334dcc"/>
+<text x="349" y="551" font-size="12" fill="#334dcc">New column. Off by default for every user. Switching it off rejects the user's tokens without revoking them.</text>
+</svg>

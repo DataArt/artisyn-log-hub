@@ -12,6 +12,7 @@ import {
   SESSION_GROUPS,
   tabsOf,
   teamWideAccess,
+  visibleTabs,
   type TabRow,
   type TabVisibilityContext,
 } from '../../tab-ids';
@@ -119,6 +120,8 @@ export interface NavTreeInput {
   repos: readonly NavRepo[];
   context: NavContext;
   isAdmin: boolean;
+  /** The server has an M2M token: the admin M2M tab exists. */
+  m2mConfigured: boolean;
   helpNav: readonly NavHelpSection[];
   reports: readonly NavReportCategory[];
   analyticsViews: readonly NavAnalyticsView[];
@@ -430,7 +433,7 @@ export function buildNavTree(input: NavTreeInput): NavNode[] {
         rowLeaf(`apikeys/tab:${r.id}`, r, 'tab', {
           kind: 'route',
           path: routes.apiKeys,
-          state: { apiKeysTab: r.id },
+          search: { tab: r.id },
         }),
       ),
     ),
@@ -444,7 +447,7 @@ export function buildNavTree(input: NavTreeInput): NavNode[] {
         'admin',
         'Admin panel',
         'tab',
-        tabsOf('admin').map((r) =>
+        visibleTabs('admin', input).map((r) =>
           rowLeaf(`admin/tab:${r.id}`, r, 'tab', {
             kind: 'route',
             path: routes.admin,

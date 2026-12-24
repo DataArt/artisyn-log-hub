@@ -11,6 +11,8 @@ export const ROUTE = {
   forgotPassword: '/forgot-password',
   resetPassword: '/reset-password',
   confirmEmail: '/confirm-email',
+  // Linked from installed hooks, which can be old: never rename it, nor `/api-keys?tab=access-tokens`.
+  apiReference: '/api-reference',
   main: '/main',
   teams: '/teams',
   teamDetail: '/teams/:teamId',
@@ -45,6 +47,7 @@ export const ROUTE_ACCESS: Record<RoutePath, 'public' | 'auth' | 'admin'> = {
   [ROUTE.forgotPassword]: 'public',
   [ROUTE.resetPassword]: 'public',
   [ROUTE.confirmEmail]: 'public',
+  [ROUTE.apiReference]: 'public',
   [ROUTE.main]: 'auth',
   [ROUTE.teams]: 'auth',
   [ROUTE.teamDetail]: 'auth',

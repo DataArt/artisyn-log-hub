@@ -1,3 +1,4 @@
+import { rememberSsoReturnPath } from '../../lib/sso-return';
 import { Button } from '../../ui/button';
 
 /**
@@ -7,15 +8,19 @@ import { Button } from '../../ui/button';
 export function CognitoSignInButton({
   signInUrl,
   providerLabel,
+  returnPath,
 }: {
   signInUrl: string;
   providerLabel: string;
+  /** The app page to open after the sign-in. */
+  returnPath: string;
 }) {
   return (
     <Button
       type="button"
       className="w-full"
       onClick={() => {
+        rememberSsoReturnPath(returnPath);
         window.location.href = signInUrl;
       }}
     >

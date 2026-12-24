@@ -5,9 +5,10 @@
  * - {@link markTreeStale} / {@link markTreesStale}: ingest, import and the stats recompute set
  *   `sessions.tool_usage_version = NULL` on the touched node and its top ancestor. The background
  *   drain (`ToolUsageRebuildService`) picks them up.
- * - {@link rewriteTreeToolUsage}: rebuilds one tree — loads every node's transcript, the tree's
- *   `tool-calls` log(s) and the repository rows linked to the root's `artisyn` log, builds the
- *   rows (`buildTreeToolUsage`), replaces the rows of every tree node (delete-then-insert) and
+ * - {@link rewriteTreeToolUsage}: rebuilds one tree — parses the tree's `tool-calls` log(s), reads
+ *   the repository rows linked to the root's `artisyn` log, scans one node's transcript after
+ *   another (`scanToolUsageNode`, in the extraction thread), builds the rows
+ *   (`buildTreeToolUsage`), replaces the rows of every tree node (delete-then-insert) and
  *   merges the wrapper status into the linked repository rows (`writeToolWrapStatus`).
  */
 import { sql } from 'drizzle-orm';
@@ -16,12 +17,14 @@ import {
   sessionToolUsage,
   type ToolCallAgentKind,
 } from '../../database/schema/index';
-import { getServerBashParser } from '../okf/server-bash-parser';
+import type { LogBodyReader } from '../body-blocks/log-body-reader';
+import type { ExtractionThread } from '../extraction/extraction-thread.service';
 import { descendantSessionsCte, topAncestorIdsSql } from '../session-tree.sql';
+import { TranscriptExtraction } from '../transcript-extraction';
 import type { ResolvedMonitoredTools } from './tool-monitoring.types';
-import { parseToolCallsLog, type ParsedToolCallsLog } from './tool-calls-log';
 import {
   buildTreeToolUsage,
+  recognizedToolNames,
   type ToolUsageRow,
   type ToolUsageTreeNode,
 } from './tool-usage-builder';
@@ -76,23 +79,10 @@ interface TreeNodeRow {
   deleted: boolean;
 }
 
-interface TreeLogRow {
-  session_id: number | string;
-  log_type: string;
-  body: unknown;
-}
-
 interface LinkedRepoRow {
   id: number | string;
   user_id: number | string;
   repo_url: string;
-}
-
-function linesOf(body: unknown): object[] {
-  if (!Array.isArray(body)) return [];
-  return (body as unknown[]).filter(
-    (line): line is object => typeof line === 'object' && line !== null,
-  );
 }
 
 function agentKindOf(node: TreeNodeRow, isRoot: boolean): ToolCallAgentKind {
@@ -100,15 +90,6 @@ function agentKindOf(node: TreeNodeRow, isRoot: boolean): ToolCallAgentKind {
   return node.workflow_run_id !== null && node.workflow_run_id !== ''
     ? 'workflow'
     : 'subagent';
-}
-
-/** Every `tool-calls` body of the tree as one parsed log (a repeated `callId` keeps one line). */
-function parseTreeToolCalls(bodies: readonly unknown[]): ParsedToolCallsLog {
-  const items: unknown[] = [];
-  for (const body of bodies) {
-    if (Array.isArray(body)) items.push(...(body as unknown[]));
-  }
-  return parseToolCallsLog(items);
 }
 
 async function insertRows(
@@ -133,6 +114,17 @@ async function insertRows(
   }
 }
 
+/** Where {@link rewriteTreeToolUsage} reads the stored logs. */
+export interface ToolUsageSources {
+  /**
+   * The plain database handle, not the rebuild's transaction: that one holds no lock that keeps
+   * the bodies from changing, so each log is read in a snapshot of its own.
+   */
+  db: DrizzleDb;
+  bodyReader: LogBodyReader;
+  extractionThread: ExtractionThread;
+}
+
 /**
  * Rebuilds the `session_tool_usage` rows of the tree rooted at `rootId` (DD-8). Returns the
  * number of rows written. Run inside a transaction; the caller serialises rebuilds of the same
@@ -140,6 +132,7 @@ async function insertRows(
  */
 export async function rewriteTreeToolUsage(
   tx: DrizzleDb,
+  sources: ToolUsageSources,
   rootId: number,
   resolveMonitored: MonitoredToolsResolver,
 ): Promise<number> {
@@ -157,40 +150,21 @@ export async function rewriteTreeToolUsage(
   const liveNodes = nodeRows.filter((n) => !n.deleted);
   const liveIds = liveNodes.map((n) => Number(n.id));
 
-  const logRows =
-    liveIds.length === 0
-      ? []
-      : ((
-          await tx.execute(sql`
-            SELECT session_id, log_type, body
-            FROM logs
-            WHERE session_id = ANY(${idsLiteral(liveIds)}::int[])
-              AND log_type IN ('claude', 'claude-subagent', 'tool-calls')
-          `)
-        ).rows as unknown as TreeLogRow[]);
-
-  const transcripts = new Map<
-    number,
-    { lines: object[]; isSubagent: boolean }
-  >();
-  const toolCallBodies: unknown[] = [];
-  for (const row of logRows) {
-    if (row.log_type === 'tool-calls') {
-      toolCallBodies.push(row.body);
-      continue;
-    }
-    const id = Number(row.session_id);
-    const entry = transcripts.get(id) ?? {
-      lines: [],
-      isSubagent: row.log_type === 'claude-subagent',
-    };
-    entry.lines.push(...linesOf(row.body));
-    transcripts.set(id, entry);
-  }
-  const hasToolCallsLog = toolCallBodies.length > 0;
-  const toolCallsLog = hasToolCallsLog
-    ? parseTreeToolCalls(toolCallBodies)
-    : null;
+  const { db, bodyReader } = sources;
+  const extraction = new TranscriptExtraction(
+    bodyReader,
+    sources.extractionThread,
+  );
+  // Every `tool-calls` log of the tree as one parsed log (a repeated `callId` keeps one line).
+  const toolCallLogs = await bodyReader.logsOf(db, liveIds, ['tool-calls']);
+  const toolCallsLog =
+    toolCallLogs.length === 0
+      ? null
+      : await extraction.withLog(
+          db,
+          toolCallLogs.map((log) => log.logId),
+          (file) => extraction.run('tool-calls-log', file, null),
+        );
 
   const repoRows = (
     await tx.execute(sql`
@@ -212,26 +186,37 @@ export async function rewriteTreeToolUsage(
     for (const tool of resolved.tools) monitored.add(tool.name);
   }
 
-  const nodes: ToolUsageTreeNode[] = liveNodes.map((n) => {
-    const id = Number(n.id);
+  const toolNames = recognizedToolNames(monitored, toolCallsLog);
+  const transcripts = new Map(
+    (await extraction.transcriptsOf(db, liveIds)).map((t) => [
+      t.sessionRowId,
+      t,
+    ]),
+  );
+  const nodes: ToolUsageTreeNode[] = [];
+  for (const row of liveNodes) {
+    const id = Number(row.id);
     const isRoot = id === rootId;
+    const agentId = isRoot ? null : row.session_id;
+    const agentKind = agentKindOf(row, isRoot);
     const transcript = transcripts.get(id);
-    return {
-      sessionRowId: id,
-      isRoot,
-      agentId: isRoot ? null : n.session_id,
-      agentKind: agentKindOf(n, isRoot),
-      isSubagentLog: transcript?.isSubagent ?? !isRoot,
-      entries: transcript?.lines ?? [],
-    };
-  });
+    const scan =
+      transcript === undefined
+        ? null
+        : await extraction.withTranscript(db, transcript.logIds, (file) =>
+            extraction.run('tool-usage', file, {
+              node: {
+                agentId,
+                agentKind,
+                isSubagentLog: transcript.isSubagentLog,
+              },
+              toolNames,
+            }),
+          );
+    nodes.push({ sessionRowId: id, isRoot, agentId, agentKind, scan });
+  }
 
-  const rows =
-    nodes.length === 0
-      ? []
-      : buildTreeToolUsage(nodes, toolCallsLog, [...monitored], {
-          parser: await getServerBashParser(),
-        });
+  const rows = buildTreeToolUsage(nodes, toolCallsLog, toolNames);
 
   await tx.execute(
     sql`DELETE FROM session_tool_usage WHERE session_id = ANY(${idsLiteral(allIds)}::int[])`,

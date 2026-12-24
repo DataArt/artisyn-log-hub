@@ -6,16 +6,25 @@ import {
   OnModuleDestroy,
 } from '@nestjs/common';
 import { SchedulerRegistry } from '@nestjs/schedule';
-import { createHash } from 'crypto';
 import { eq, sql } from 'drizzle-orm';
 import { RebuildGovernor } from '../common/load-governor/rebuild-governor';
 import { NO_LOG_MARKER } from '../common/sql-logger';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
 import { uploadQueue, uploadQueueMeasurements } from '../database/schema/index';
-import { LogsService, type CheckUnchangedResult } from './logs.service';
+import { IngestTempFiles } from './body-blocks/ingest-temp-files.service';
+import { uploadLineLimit } from './body-blocks/line-reader';
+import { digestStagedBody, spoolUpload } from './ingest-body';
+import type { IngestProgress } from './ingest-progress';
+import {
+  LogsService,
+  type CheckUnchangedResult,
+  type IngestUploadParams,
+  type UpsertResult,
+} from './logs.service';
 import { SessionTombstoneService } from '../sessions/session-tombstone.service';
-import { parseNdjsonLinesTolerant } from './ndjson-parser';
+import type { DroppedNdjsonLine } from './ndjson-parser';
+import { UploadLease } from './upload-lease';
 import {
   getMeasurementPruneIntervalMs,
   getMeasurementRetentionMs,
@@ -25,10 +34,12 @@ import {
   COALESCED_LOG_TYPES,
   CONTENT_HASH_MISMATCH,
   UPLOAD_FULL_REASON,
+  type SupersedingRow,
+  uploadMaxAttempts,
   UploadQueueService,
 } from './upload-queue.service';
 import { FOREIGN_SESSION_WARNING } from './upload-warnings';
-import { classifyUploadError } from './upload-error';
+import { classifyUploadError, finalErrorMessage } from './upload-error';
 import { StagedBodyEmptyError, type StagedBodyRow } from './staged-body';
 import {
   deleteFailedOtelChunkRecord,
@@ -84,12 +95,18 @@ function stagedBodyRowOf(row: UploadQueueRawRow): StagedBodyRow {
   };
 }
 
-/**
- * Processing attempts per row before a transient database error (deadlock, serialization
- * failure, lock timeout, lost connection) is recorded as `failed`. Overridable via
- * `UPLOAD_QUEUE_MAX_ATTEMPTS`.
- */
-const DEFAULT_MAX_ATTEMPTS = 5;
+/** What the cleanups of a file's other queue rows need of a claimed row. */
+function supersedingRowOf(row: UploadQueueRawRow): SupersedingRow {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    sessionId: row.session_id,
+    logType: row.log_type,
+    receivedAt: new Date(row.received_at),
+    startLine: row.start_line,
+  };
+}
+
 /** A retried row waits `attempts × this` before it can be claimed again. */
 const RETRY_BACKOFF_SECONDS = 2;
 
@@ -101,7 +118,8 @@ const RETRY_BACKOFF_SECONDS = 2;
  * exhausted or set to 0, so a burst of many small rows (e.g. `claude-otel`
  * chunks) drains in the same tick instead of backing up at one row/tick.
  * Also: atomic cross-worker claim, in-memory same-process
- * overlap guard, and lease-timeout-based `processing ->
+ * overlap guard, a lease that is renewed while the row makes progress
+ * (`UploadLease`), and lease-timeout-based `processing ->
  * pending` crash recovery.
  */
 @Injectable()
@@ -136,6 +154,7 @@ export class UploadQueueSchedulerService
     private readonly schedulerRegistry: SchedulerRegistry,
     private readonly governor: RebuildGovernor,
     private readonly tombstones: SessionTombstoneService,
+    private readonly tempFiles: IngestTempFiles,
   ) {}
 
   /**
@@ -196,12 +215,6 @@ export class UploadQueueSchedulerService
     return Number.isFinite(raw) && raw >= 0 ? raw : 500;
   }
 
-  /** Attempts before a transient error is final; at least 1 (1 = no retry). */
-  private getMaxAttempts(): number {
-    const raw = Number(process.env.UPLOAD_QUEUE_MAX_ATTEMPTS);
-    return Number.isInteger(raw) && raw >= 1 ? raw : DEFAULT_MAX_ATTEMPTS;
-  }
-
   /**
    * Resets any `processing` row whose lease has expired back to `pending`.
    * Safe to run repeatedly and concurrently with
@@ -211,19 +224,19 @@ export class UploadQueueSchedulerService
    */
   async reclaimExpiredLeases(): Promise<void> {
     const leaseTimeoutMs = this.getLeaseTimeoutMs();
-    const maxAttempts = this.getMaxAttempts();
+    const maxAttempts = uploadMaxAttempts();
     // FR-10: a lost lease counts as an attempt. A row whose processing keeps killing or
     // stalling its worker (a poison upload) therefore reaches the attempt budget and is
     // quarantined as `failed` — never claimed again — instead of looping forever. It is
-    // `error_kind = 'file'`: shown to the uploader as a warning, never sent back as a
+    // `error_kind = 'refused'`: shown to the uploader as a warning, never sent back as a
     // re-send request (which would only bring the same body back).
     const update = sql`UPDATE upload_queue
           SET attempts = attempts + 1,
               status = (CASE WHEN attempts + 1 >= ${maxAttempts} THEN 'failed' ELSE 'pending' END)::upload_queue_status,
               error_message = CASE WHEN attempts + 1 >= ${maxAttempts}
-                THEN 'quarantined: lease lost ' || (attempts + 1)::text || ' times'
+                THEN 'worker stopped ' || (attempts + 1)::text || ' times'
                 ELSE error_message END,
-              error_kind = CASE WHEN attempts + 1 >= ${maxAttempts} THEN 'file' ELSE error_kind END,
+              error_kind = CASE WHEN attempts + 1 >= ${maxAttempts} THEN 'refused' ELSE error_kind END,
               updated_at = now()
           WHERE status = 'processing'
             AND updated_at < now() - (${leaseTimeoutMs}::text || ' milliseconds')::interval
@@ -545,28 +558,59 @@ export class UploadQueueSchedulerService
     // before it is setup, and the wait that preceded the claim is captured separately as
     // the queue latency (`finished_at - received_at`).
     const startedAt = new Date();
-
+    const lease = new UploadLease({
+      timeoutMs: this.getLeaseTimeoutMs(),
+      renew: () => this.renewLease(row),
+      logger: this.logger,
+      ident: `id=${row.id} sessionId=${row.session_id} logType=${row.log_type}`,
+    });
     try {
-      // FR-11: the one staged-file reader — a single file or a slice set, plain or gzip / zstd,
-      // per-user or legacy location, inflated per staged file under the ingest limits; the
+      await this.ingestRow(row, startedAt, lease);
+    } finally {
+      lease.stop();
+    }
+  }
+
+  /**
+   * Extends the lease of a row this worker has claimed. `false` when the claim is over: a lost
+   * lease raised `attempts`, or the row is gone.
+   */
+  private async renewLease(row: UploadQueueRawRow): Promise<boolean> {
+    const renewed = await this.db.execute(
+      sql`${sql.raw(NO_LOG_MARKER)}
+          UPDATE upload_queue SET updated_at = now()
+          WHERE id = ${row.id} AND status = 'processing' AND attempts = ${row.attempts}
+          RETURNING id`,
+    );
+    return renewed.rows.length > 0;
+  }
+
+  private async ingestRow(
+    row: UploadQueueRawRow,
+    startedAt: Date,
+    lease: UploadLease,
+  ): Promise<void> {
+    const { progress } = lease;
+    try {
+      // Pass 1. FR-11: the one staged-file reader — a single file or a slice set, plain or gzip /
+      // zstd, per-user or legacy location, inflated per staged file under the ingest limits; the
       // stale-pointer recovery lives there too. A body over a limit or corrupt past its magic
       // rejects here with a typed error that has no `code`, so the catch below fails the row as
       // `error_kind = 'file'` (the hook's broken-file warning). A missing file keeps its ENOENT
-      // and stays a `server` failure.
-      const staged = await this.uploadQueueService.readStagedBody(
+      // and stays a `server` failure; a line over `LOGS_MAX_LINE_MB` is `refused`.
+      const lineLimit = uploadLineLimit();
+      const staged = await this.uploadQueueService.openStagedBody(
         stagedBodyRowOf(row),
       );
-      const rawBody = staged.text;
+      const { sha256: bodySha256, blank } = await digestStagedBody(
+        staged.stream,
+        lineLimit,
+        progress,
+      );
       // The request path's synchronous empty-body 400 sees only plain blanks; a compressed body
       // that inflates to blank fails here with the same text.
-      if (staged.compressed && !rawBody.trim()) {
-        throw new StagedBodyEmptyError();
-      }
+      if (staged.compressed && blank) throw new StagedBodyEmptyError();
 
-      // DD-20 server hash skip: an unchanged whole-file upload is dropped before parsing.
-      const bodySha256 = createHash('sha256')
-        .update(rawBody, 'utf8')
-        .digest('hex');
       // DD-24 content integrity: a body that does not match the hash the hook declared was
       // torn or changed in flight — fail it (no retry) so the hook re-sends it on feedback.
       if (row.content_sha256 && row.content_sha256 !== bodySha256) {
@@ -587,7 +631,7 @@ export class UploadQueueSchedulerService
         await this.completeRow(row, startedAt, 'success');
         return;
       }
-      const uploadParams = {
+      const uploadParams: IngestUploadParams = {
         sessionId: row.session_id,
         logType: row.log_type,
         userId: row.user_id,
@@ -601,9 +645,12 @@ export class UploadQueueSchedulerService
       // An append row carries only a delta, so the whole-body hash skip does not apply to it
       // (traffic-optimization DD-8); `upsert` decides append / stale / upload-full instead.
       const isAppend = row.start_line !== null;
+      // DD-20 server hash skip: an unchanged whole-file upload is dropped before parsing.
       const unchanged: CheckUnchangedResult = isAppend
         ? 'process'
-        : await this.logsService.checkUnchanged(uploadParams, bodySha256);
+        : await progress.waitFor(
+            this.logsService.checkUnchanged(uploadParams, bodySha256),
+          );
       if (unchanged === 'foreign') {
         await this.rejectForeignSession(row, startedAt);
         return;
@@ -618,40 +665,11 @@ export class UploadQueueSchedulerService
         return;
       }
 
-      const { lines, dropped, totalLines } = parseNdjsonLinesTolerant(rawBody);
-      if (dropped.length > 0) {
-        // Torn records from an old hook (see MAX_DROPPED_LINE_RATIO): the rest
-        // of the session is ingested, the loss is recorded here.
-        const shown = dropped
-          .slice(0, 5)
-          .map(
-            (d) => `${d.lineNo} (${d.chars} chars): ${d.reason.slice(0, 120)}`,
-          )
-          .join('; ');
-        this.logger.warn(
-          `Upload queue ingested with ${dropped.length} malformed line(s) dropped of ${totalLines}: id=${row.id} sessionId=${row.session_id} logType=${row.log_type} fileName=${row.file_name}: ${shown}${dropped.length > 5 ? '; …' : ''}`,
-        );
-      }
-
-      const upsertResult = await this.logsService.upsert(
-        uploadParams.sessionId,
-        uploadParams.logType,
-        lines,
-        uploadParams.userId,
-        // `bodyBytes` (→ `repositories.max_upload_bytes`) is an indicator (FR-11): the row's
-        // `size_bytes` as staged — possibly compressed bytes, or `totalSize` for a chunked
-        // upload. Inflated bytes are deliberately not counted.
-        Number(row.size_bytes),
-        uploadParams.parentSessionId,
-        uploadParams.workflowRunId,
-        uploadParams.agentMeta,
-        row.start_line !== null
-          ? {
-              bodySha256: null,
-              receivedAt: new Date(row.received_at),
-              appendStartLine: row.start_line,
-            }
-          : { bodySha256, receivedAt: new Date(row.received_at) },
+      const upsertResult = await this.parseAndUpsert(
+        row,
+        uploadParams,
+        isAppend ? null : bodySha256,
+        progress,
       );
 
       if (upsertResult.status === 'upload-full') {
@@ -678,6 +696,16 @@ export class UploadQueueSchedulerService
         upsertResult.status === 'superseded' ? 'superseded' : 'success',
       );
     } catch (err) {
+      if (lease.lost) {
+        // The row is not this worker's any more: its lease runs out (or already has), which
+        // counts the attempt and puts the row back in the queue.
+        this.logger.warn(
+          `Upload queue processing stopped after its lease was lost: id=${row.id} sessionId=${row.session_id} logType=${row.log_type}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+        return;
+      }
       // Parse errors, upsert()/DB errors, and
       // file-read I/O errors are all classified identically. Logged via
       // Logger.error (this is the mechanism that surfaces the failure in the
@@ -688,7 +716,12 @@ export class UploadQueueSchedulerService
       // `Failed query: <SQL> params: <values>`, which carried the uploader's local paths and
       // hid the real reason in `err.cause`. The full Postgres fields go to the log instead.
       const classified = classifyUploadError(err);
-      let message = classified.summary;
+      const attempt = Number(row.attempts ?? 0) + 1;
+      const maxAttempts = uploadMaxAttempts();
+      const isFinal = !classified.retry || attempt >= maxAttempts;
+      let message = isFinal
+        ? finalErrorMessage(classified, attempt)
+        : classified.summary;
       if (classified.code === 'ENOENT') {
         message += ` (${await this.uploadQueueService.diagnoseMissingStagedBody(
           {
@@ -698,14 +731,12 @@ export class UploadQueueSchedulerService
           },
         )})`;
       }
-      const attempt = Number(row.attempts ?? 0) + 1;
-      const maxAttempts = this.getMaxAttempts();
       const ident = `id=${row.id} sessionId=${row.session_id} logType=${row.log_type} fileName=${row.file_name}`;
       const detail = classified.logDetail ? ` [${classified.logDetail}]` : '';
 
-      if (classified.kind === 'transient' && attempt < maxAttempts) {
+      if (!isFinal) {
         this.logger.warn(
-          `Upload queue processing hit a transient error, retrying (attempt ${attempt}/${maxAttempts}): ${ident}: ${message}${detail}`,
+          `Upload queue processing hit a temporary error, retrying (attempt ${attempt}/${maxAttempts}): ${ident}: ${message}${detail}`,
         );
         await this.db
           .update(uploadQueue)
@@ -717,9 +748,6 @@ export class UploadQueueSchedulerService
           })
           .where(eq(uploadQueue.id, row.id));
       } else {
-        if (classified.kind === 'transient') {
-          message += ` (after ${attempt} attempts)`;
-        }
         this.logger.error(
           `Upload queue processing failed (attempt ${attempt}/${maxAttempts}, kind=${classified.kind}): ${ident}: ${message}${detail}`,
           err instanceof Error ? err.stack : undefined,
@@ -730,7 +758,7 @@ export class UploadQueueSchedulerService
             status: 'failed',
             attempts: attempt,
             errorMessage: message,
-            errorKind: classified.kind === 'file' ? 'file' : 'server',
+            errorKind: classified.kind,
             updatedAt: new Date(),
           })
           .where(eq(uploadQueue.id, row.id));
@@ -756,6 +784,67 @@ export class UploadQueueSchedulerService
         );
       }
     }
+  }
+
+  /**
+   * Pass 2: parses the staged body into temporary files and stores it. The files are removed
+   * whatever the outcome.
+   */
+  private parseAndUpsert(
+    row: UploadQueueRawRow,
+    params: IngestUploadParams,
+    bodySha256: string | null,
+    progress: IngestProgress,
+  ): Promise<UpsertResult> {
+    return this.tempFiles.withScope(async (scope) => {
+      const staged = await this.uploadQueueService.openStagedBody(
+        stagedBodyRowOf(row),
+      );
+      const upload = await spoolUpload(
+        staged.stream,
+        uploadLineLimit(),
+        row.log_type,
+        scope,
+        progress,
+      );
+      if (upload.dropped.length > 0) {
+        this.warnDroppedLines(row, upload.dropped, upload.totalLines);
+      }
+      return this.logsService.upsert(params, {
+        upload,
+        scope,
+        // `bodyBytes` (→ `repositories.max_upload_bytes`) is an indicator (FR-11): the row's
+        // `size_bytes` as staged — possibly compressed bytes, or `totalSize` for a chunked
+        // upload. Inflated bytes are deliberately not counted.
+        bodyBytes: Number(row.size_bytes),
+        ingest: {
+          bodySha256,
+          receivedAt: new Date(row.received_at),
+          ...(row.start_line === null
+            ? {}
+            : { appendStartLine: row.start_line }),
+        },
+        progress,
+      });
+    });
+  }
+
+  /**
+   * Torn records from an old hook (see MAX_DROPPED_LINE_RATIO): the rest of the session is
+   * ingested, the loss is recorded here.
+   */
+  private warnDroppedLines(
+    row: UploadQueueRawRow,
+    dropped: readonly DroppedNdjsonLine[],
+    totalLines: number,
+  ): void {
+    const shown = dropped
+      .slice(0, 5)
+      .map((d) => `${d.lineNo} (${d.chars} chars): ${d.reason.slice(0, 120)}`)
+      .join('; ');
+    this.logger.warn(
+      `Upload queue ingested with ${dropped.length} malformed line(s) dropped of ${totalLines}: id=${row.id} sessionId=${row.session_id} logType=${row.log_type} fileName=${row.file_name}: ${shown}${dropped.length > 5 ? '; …' : ''}`,
+    );
   }
 
   /**
@@ -792,13 +881,7 @@ export class UploadQueueSchedulerService
     }
     // DD-16: the older queued uploads of a coalesced key are replaced by this one.
     try {
-      await this.uploadQueueService.deleteSupersededRows({
-        id: row.id,
-        userId: row.user_id,
-        sessionId: row.session_id,
-        logType: row.log_type,
-        receivedAt: new Date(row.received_at),
-      });
+      await this.uploadQueueService.deleteSupersededRows(supersedingRowOf(row));
     } catch (err) {
       this.logger.warn(
         `Failed to delete superseded upload queue rows after id=${row.id} sessionId=${row.session_id} logType=${row.log_type}: ${
@@ -809,13 +892,9 @@ export class UploadQueueSchedulerService
     // An older failed upload of the same file is healed by this one: drop it, so its warning
     // (the hook's broken-upload-file recommendation) clears instead of repeating forever.
     try {
-      await this.uploadQueueService.deleteHealedFailedRows({
-        id: row.id,
-        userId: row.user_id,
-        sessionId: row.session_id,
-        logType: row.log_type,
-        receivedAt: new Date(row.received_at),
-      });
+      await this.uploadQueueService.deleteHealedFailedRows(
+        supersedingRowOf(row),
+      );
     } catch (err) {
       this.logger.warn(
         `Failed to delete healed failed upload queue rows after id=${row.id} sessionId=${row.session_id} logType=${row.log_type}: ${
@@ -873,7 +952,7 @@ export class UploadQueueSchedulerService
    * (`error_kind = 'server'`, `error_message = UPLOAD_FULL_REASON`, `failure_delivered = false`)
    * without a retry, and records an `upload-full` measurement. The hook learns about it once
    * through `failedUploads` and re-sends the whole file; the row is deleted on delivery and is
-   * hidden from the pending warnings.
+   * hidden from the pending warnings. It replaces older requests for the same file.
    */
   private async failUploadFull(
     row: UploadQueueRawRow,
@@ -902,6 +981,17 @@ export class UploadQueueSchedulerService
         updatedAt: new Date(),
       })
       .where(eq(uploadQueue.id, row.id));
+    try {
+      await this.uploadQueueService.deleteRepeatedUploadFullRows(
+        supersedingRowOf(row),
+      );
+    } catch (err) {
+      this.logger.warn(
+        `Failed to delete repeated upload-full rows before id=${row.id} sessionId=${row.session_id}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
     try {
       await this.recordMeasurement(row, startedAt, new Date(), 'upload-full');
     } catch (err) {

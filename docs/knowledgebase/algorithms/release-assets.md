@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "Release assets: install kit, checksums, release notes and VirusTotal scopes"
 description: "Decides what a GitHub Release ships and what its page says: which install-kit files are filled with the version and which are copied byte for byte, the `SHA256SUMS` file people verify their download with, and the release notes with the change list and the per-file VirusTotal verdict."
 tags: [algorithm]
-generated: { by: "ai:claude", at: "2026-12-12T23:30:00+04:00" }
+generated: { by: "ai:claude", at: "2026-12-23T22:00:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -21,7 +21,7 @@ rejects, or a VirusTotal cell that claims a file was scanned when it was not.
 ## Code
 
 - Implementation:
-  - `scripts/release-kit.js` (`kitFiles`, `sha256sums`, `kitAssetNames`, `sourceMapsZipName`
+  - `scripts/release-kit.js` (`kitFiles`, `zipFiles`, `sha256sums`, `kitAssetNames`, `sourceMapsZipName`
     from `scripts/hook-release-names.js`, `repoRelativeMapSources`); its CLI is the `kit` job of
     `.github/workflows/release.yml`, which reads `release-template/` and writes the loose files,
     the install-kit zip, the hook source-maps zip (from a fresh, self-checked hook build) and
@@ -57,6 +57,13 @@ order:
 3. Any other template (e.g. `LOCAL-BUNDLE.md`, which belongs to the local test bundle) is never
    shipped.
 4. A missing template throws `release-template/<file> is missing`.
+
+**`zipFiles(files, {readme, generator})`** is what the install-kit zip holds, as `{zipName, content}`:
+the `kitFiles` result in its order, then `m2m/README.md` (`readme`) and `m2m/generate-token.js`
+(`generator`). The CLI passes `m2m/README.md` of the repository and the M2M token generator freshly
+bundled by `m2m/scripts/build.js`, both unchanged: placeholders are not filled in them. The `m2m/`
+files are in the zip only, never loose assets, so `SHA256SUMS` covers them through the zip's own line.
+In the zip everything is under one folder `artisyn-log-hub/`.
 
 **`sha256sums(files)`**: `files` is `[{name, content}]`. One line `<sha256 hex of content>  <name>\n`
 per file (two spaces, the `sha256sum -c` text format), sorted by `name` in plain code-unit order
@@ -160,6 +167,7 @@ joined with `\n`:
 
 - `kitFiles`: the full layout with filled and unfilled files: RA-01; a placeholder used twice and
   an unknown placeholder: RA-02; `LOCAL-BUNDLE.md` not shipped: RA-03; a missing template: RA-04.
+- `zipFiles`: the kit files under their zip names, then the `m2m/` folder: RA-40.
 - `sha256sums`: format and code-unit sort: RA-05; empty list: RA-06; the source-maps zip's own
   line: RA-31.
 - `kitAssetNames`: the covered files, both zips named by their own versions: RA-29; with the
@@ -193,13 +201,15 @@ In `args`, an object of the exact shape `{"$commits": <n>}` stands for `n` commi
 `{sha: "c<i>", subject: "s<i>"}` for `i` = 1 … n (newest first). Digests and checksums in the
 `renderNotes` rows are shortened: the function prints them as given.
 
-Rows (39): [`docs/algorithm-examples/release-assets.json`](../../algorithm-examples/release-assets.json) — test data for the table test; the rules above are enough to understand the algorithm.
+Rows (40): [`docs/algorithm-examples/release-assets.json`](../../algorithm-examples/release-assets.json) — test data for the table test; the rules above are enough to understand the algorithm.
 
 ## Mutations
 
 - Filling the placeholders of the installers or `.env.example` -> RA-01; naming the loose asset
   `.env.example` -> RA-01; replacing only the first occurrence -> RA-02; shipping every template
   in the map -> RA-03; silently skipping a missing template -> RA-04.
+- Leaving the `m2m/` files out of the zip, putting them at its root, filling their placeholders or using
+  the loose names in the zip -> RA-40.
 - One space or `name hash` order in `SHA256SUMS`, or a locale-aware / case-insensitive sort ->
   RA-05.
 - `parseSums` rejecting uppercase hex or the `*` marker, or keeping malformed lines -> RA-07.

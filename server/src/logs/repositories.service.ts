@@ -11,6 +11,7 @@ import {
   desc,
   eq,
   exists,
+  gt,
   gte,
   inArray,
   isNotNull,
@@ -19,6 +20,7 @@ import {
   or,
   sql,
 } from 'drizzle-orm';
+import { afterCommit } from '../database/ambient-transaction';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
 import type {
@@ -44,24 +46,19 @@ import {
 } from './cache-ratio.sql';
 import {
   EMPTY_HOOK_EDIT_RECORDS,
-  extractEditResultRecords,
-  extractGitRoots,
-  extractTimestampRange,
   selectEditResultRecordsForSession,
   type HookEditRecordIndex,
 } from './artisyn-extractor';
+import { LogBodyReader } from './body-blocks/log-body-reader';
 import { loadArtisynRootsBySessionIds } from './change-surface/changed-paths.sql';
 import { upsertSessionChangedPaths } from './change-surface/session-changed-paths-writer';
-import {
-  DEFAULT_FILE_CATEGORIES,
-  extractClaudeStats,
-  type FileCategory,
-} from './claude-extractor';
+import { DEFAULT_FILE_CATEGORIES, type FileCategory } from './claude-extractor';
+import { ExtractionThread } from './extraction/extraction-thread.service';
 import {
   upsertSessionCauseStatsRow,
   type CauseStatsScope,
 } from './session-cause-stats-writer';
-import { writeSessionFileStats } from './session-file-stats-writer';
+import { replaceSessionFileStats } from './session-file-stats-writer';
 import { getDescendantSessionIds, topAncestorIdsSql } from './session-tree.sql';
 import {
   teamLogsCondition,
@@ -77,7 +74,7 @@ import {
 import { upsertSessionToolStatsRows } from './session-tool-stats-writer';
 import { recomputeSessionCosts } from './session-cost/session-cost-writer';
 import { upsertSessionHarnessUsageRows } from './session-harness-usage-writer';
-import { rebuildOkfAccessForNodes } from './okf/okf-access-writer';
+import { rebuildNodeOkfAccess } from './okf/okf-access-writer';
 import type { TeamScope } from './team-scope';
 import {
   DEFAULT_TEAM_VIEW_CONFIG,
@@ -88,14 +85,26 @@ import {
   resolveUserTeamForUrl,
   upsertTeamRepoConfig,
 } from './team-repo-config';
-import { classifyTurnCauses, walkTurns } from './turn-walk';
+import { TranscriptExtraction } from './transcript-extraction';
 import { markTreesStale } from './tool-monitoring/tool-usage-writer';
 
 export interface RepoSettingsResponse {
+  /**
+   * The settings in force. In a team: the team's, else the defaults. For a user's own repository:
+   * the user's, else those of the user's team with the lowest id that links it, else the defaults;
+   * `sessionAttribution` always comes from that team.
+   */
   effectiveConfig: RepoConfigJson;
+  /** The settings stored for the team in `teamId`; null when it has none or there is no team. */
   teamConfig: RepoConfigJson | null;
+  /** The user's own stored settings of this repository; null when there are none. */
   userConfig: RepoConfigJson | null;
+  /**
+   * The team the answer is about: the requested one, or for a user's own repository the user's team
+   * with the lowest id that links it. Null when no team of the user links it.
+   */
   teamId: number | null;
+  /** Whether the user may change `teamConfig`, as the owner or a manager of the team. */
   canEditTeamConfig: boolean;
 }
 
@@ -151,12 +160,22 @@ function jsonDeepEqual(a: unknown, b: unknown): boolean {
   );
 }
 
+/** A session that can be exported. */
 export interface ExportSessionRow {
+  /** Id that Claude Code gave the session. */
   sessionId: string;
+  /** Text of the first prompt. Sessions without one are left out, so it is never null here. */
   firstPrompt: string | null;
+  /** When the session started, ISO 8601. */
   startTime: string;
+  /**
+   * Time of the last recorded activity, ISO 8601. If that is unknown: when the session was last
+   * updated in Log Hub.
+   */
   endTime: string;
+  /** Id of the user who recorded the session. */
   userId: number;
+  /** Email address of that user. */
   userEmail: string;
 }
 
@@ -200,7 +219,16 @@ const SESSION_ATTRIBUTION_TYPES = [
 
 @Injectable()
 export class RepositoriesService {
-  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDb) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DrizzleDb,
+    private readonly bodyReader: LogBodyReader,
+    private readonly extractionThread: ExtractionThread,
+  ) {}
+
+  /** Reads one stored log at a time and extracts from it in the extraction thread. */
+  private extraction(): TranscriptExtraction {
+    return new TranscriptExtraction(this.bodyReader, this.extractionThread);
+  }
 
   /** True when `userId` is the owner of `teamId`. */
   async isTeamOwner(userId: number, teamId: number): Promise<boolean> {
@@ -348,12 +376,25 @@ export class RepositoriesService {
     userId: number,
     repoUrl: string,
   ): Promise<RepositoryRow> {
-    await this.db
+    return (await this.addPersonalRepo(userId, repoUrl)).repo;
+  }
+
+  /**
+   * The user's repository row for a normalized URL, created when it is missing. An upload finds
+   * the same row by user and URL.
+   */
+  async addPersonalRepo(
+    userId: number,
+    repoUrl: string,
+  ): Promise<{ repo: RepositoryRow; created: boolean }> {
+    const [inserted] = await this.db
       .insert(repositories)
       .values({ repoUrl, userId })
       .onConflictDoNothing({
         target: [repositories.userId, repositories.repoUrl],
-      });
+      })
+      .returning();
+    if (inserted) return { repo: inserted, created: true };
 
     const [repo] = await this.db
       .select()
@@ -367,7 +408,43 @@ export class RepositoriesService {
         `Failed to resolve or create a repository for ${repoUrl}`,
       );
     }
-    return repo;
+    return { repo, created: false };
+  }
+
+  /**
+   * The user's own repository row, or null; with `lock`, locked until the transaction ends. The
+   * lock lets an upload link logs to the row meanwhile.
+   */
+  async findPersonalRepo(
+    userId: number,
+    repoId: number,
+    options: { lock: boolean },
+  ): Promise<RepositoryRow | null> {
+    const query = this.db
+      .select()
+      .from(repositories)
+      .where(and(eq(repositories.id, repoId), eq(repositories.userId, userId)));
+    const [repo] = await (options.lock ? query.for('no key update') : query);
+    return repo ?? null;
+  }
+
+  /** The user's own repository rows in ascending id order, for the M2M API only. */
+  async listPersonalRepos(
+    userId: number,
+    options: { afterId?: number; limit: number },
+  ): Promise<{ id: number; repoUrl: string }[]> {
+    const { afterId, limit } = options;
+    return this.db
+      .select({ id: repositories.id, repoUrl: repositories.repoUrl })
+      .from(repositories)
+      .where(
+        and(
+          eq(repositories.userId, userId),
+          afterId === undefined ? undefined : gt(repositories.id, afterId),
+        ),
+      )
+      .orderBy(asc(repositories.id))
+      .limit(limit);
   }
 
   /**
@@ -744,6 +821,25 @@ export class RepositoriesService {
   }
 
   /**
+   * The settings of a team's link, found by team and URL, without anyone's personal config: the
+   * link may be configured before a `repositories` row for the URL exists.
+   */
+  async getTeamRepoSettings(
+    teamId: number,
+    repoUrl: string,
+  ): Promise<RepoSettingsResponse> {
+    const teamConfig =
+      (await findTeamRepoConfig(this.db, teamId, repoUrl))?.config ?? null;
+    return {
+      effectiveConfig: teamConfig ?? DEFAULT_TEAM_VIEW_CONFIG,
+      teamConfig,
+      userConfig: null,
+      teamId,
+      canEditTeamConfig: true,
+    };
+  }
+
+  /**
    * The config in force for `userId` on `repoUrl`.
    *
    * - Team view (`teamId` given): team `teamId`'s config → `DEFAULT_TEAM_VIEW_CONFIG`; the
@@ -841,6 +937,9 @@ export class RepositoriesService {
 
     const names = new Set<string>();
     for (const category of fileCategories) {
+      if (!isJsonRecord(category)) {
+        throw new BadRequestException('Each category must be an object');
+      }
       const { name, patterns } = category;
 
       if (typeof name !== 'string' || name.trim() === '') {
@@ -906,6 +1005,9 @@ export class RepositoriesService {
     // `minSessionCostUsd` here (that lives in
     // turn-end-cost-advisor.service.ts's own gate resolution).
     if (config.turnEndCostAdvisor !== undefined) {
+      if (!isJsonRecord(config.turnEndCostAdvisor)) {
+        throw new BadRequestException('turnEndCostAdvisor must be an object');
+      }
       const { enabled, minSessionCostUsd } = config.turnEndCostAdvisor;
 
       if (typeof enabled !== 'boolean') {
@@ -931,6 +1033,9 @@ export class RepositoriesService {
     // user-scoped config row. Follows fileCategories' own validation shape exactly:
     // array, length cap, per-item required fields, name/key uniqueness.
     if (config.sessionAttribution !== undefined) {
+      if (!isJsonRecord(config.sessionAttribution)) {
+        throw new BadRequestException('sessionAttribution must be an object');
+      }
       const { enabled, attributes } = config.sessionAttribution;
 
       if (typeof enabled !== 'boolean') {
@@ -963,6 +1068,9 @@ export class RepositoriesService {
 
       const seenKeys = new Set<string>();
       for (const attribute of attributes) {
+        if (!isJsonRecord(attribute)) {
+          throw new BadRequestException('Each attribute must be an object');
+        }
         const { key, label, type, prompt } = attribute;
 
         if (
@@ -1116,24 +1224,39 @@ export class RepositoriesService {
       throw new ForbiddenException('Only the team owner can edit team config');
     }
 
-    // The stored `okf` section is kept as it is (`keepStoredOkf`), and the comparison below
-    // ignores it, so a body that differs only there skips the recompute.
-    const stored =
-      (await findTeamRepoConfig(this.db, targetTeamId, repo.repoUrl))?.config ??
-      null;
-
-    if (config === null) {
-      await deleteTeamRepoConfig(this.db, targetTeamId, repo.repoUrl);
-    } else {
-      this.validateConfig(config);
-      keepStoredOkf(config, stored);
-      await upsertTeamRepoConfig(this.db, targetTeamId, repo.repoUrl, config);
-    }
-
-    if (!sameConfigIgnoringOkf(stored, config)) {
-      await this.recomputeTeamScope(targetTeamId, repo.repoUrl);
+    if (await this.storeTeamConfig(targetTeamId, repo.repoUrl, config)) {
+      await afterCommit(() =>
+        this.recomputeTeamScope(targetTeamId, repo.repoUrl),
+      );
     }
     return this.getRepoSettings(userId, repoId, teamId);
+  }
+
+  /**
+   * Validates and stores (or, with `null`, deletes) the config of a team's link. Returns false, and
+   * writes nothing, when the stored config is already equal. Access and, after a change, the
+   * recompute of the team's derived stats are the caller's job.
+   */
+  async storeTeamConfig(
+    teamId: number,
+    repoUrl: string,
+    config: RepoConfigJson | null,
+  ): Promise<boolean> {
+    // The stored `okf` section is kept as it is (`keepStoredOkf`), and the comparison ignores it,
+    // so a body that differs only there changes nothing.
+    const stored =
+      (await findTeamRepoConfig(this.db, teamId, repoUrl))?.config ?? null;
+    if (config !== null) {
+      this.validateConfig(config);
+      keepStoredOkf(config, stored);
+    }
+    if (sameConfigIgnoringOkf(stored, config)) return false;
+    if (config === null) {
+      await deleteTeamRepoConfig(this.db, teamId, repoUrl);
+    } else {
+      await upsertTeamRepoConfig(this.db, teamId, repoUrl, config);
+    }
+    return true;
   }
 
   /** True when team `teamId` links `repoUrl` in `team_repositories`. */
@@ -1167,13 +1290,31 @@ export class RepositoriesService {
       throw new NotFoundException('Repository not found');
     }
 
-    // The stored `okf` section is kept as it is (`keepStoredOkf`), and the comparison below
-    // ignores it, so a body that differs only there skips the recompute.
+    await this.storeUserConfig(userId, repoId, config);
+    return this.getRepoSettings(userId, repoId);
+  }
+
+  /**
+   * Validates and stores (or, with `null`, deletes) the user's personal config of their repository
+   * row, then recomputes the user's derived stats. Returns false, and writes nothing, when the
+   * stored config is already equal. Access is the caller's job.
+   */
+  async storeUserConfig(
+    userId: number,
+    repoId: number,
+    config: RepoConfigJson | null,
+  ): Promise<boolean> {
+    // `okf` is treated as in `storeTeamConfig`.
     const [storedRow] = await this.db
       .select({ config: repoConfig.config })
       .from(repoConfig)
       .where(and(eq(repoConfig.repoId, repoId), eq(repoConfig.userId, userId)));
     const stored = storedRow?.config ?? null;
+    if (config !== null) {
+      this.validateConfig(config);
+      keepStoredOkf(config, stored);
+    }
+    if (sameConfigIgnoringOkf(stored, config)) return false;
 
     if (config === null) {
       await this.db
@@ -1182,8 +1323,6 @@ export class RepositoriesService {
           and(eq(repoConfig.repoId, repoId), eq(repoConfig.userId, userId)),
         );
     } else {
-      this.validateConfig(config);
-      keepStoredOkf(config, stored);
       await this.db.execute(
         sql`INSERT INTO repo_config (repo_id, user_id, config, updated_at)
             VALUES (${repoId}, ${userId}, ${JSON.stringify(config)}::jsonb, now())
@@ -1192,10 +1331,8 @@ export class RepositoriesService {
       );
     }
 
-    if (!sameConfigIgnoringOkf(stored, config)) {
-      await this.recomputeForRepo(repoId, { userId });
-    }
-    return this.getRepoSettings(userId, repoId);
+    await afterCommit(() => this.recomputeForRepo(repoId, { userId }));
+    return true;
   }
 
   /**
@@ -1434,12 +1571,7 @@ export class RepositoriesService {
       ]),
     ];
 
-    type SessionLogRow = {
-      sessionId: number;
-      sessionKey: string;
-      logType: string;
-      body: object[];
-    };
+    const extraction = this.extraction();
 
     // Backfill: extractTimestampRange's non-activity-line skip only runs at
     // upload time, so pre-existing `artisyn` logs still carry the old (unfiltered)
@@ -1449,38 +1581,30 @@ export class RepositoriesService {
     // Moved this block AHEAD of the per-node extraction below, because the same
     // bodies carry two more things the extraction now depends on: the repo roots (which
     // must be on the `logs` row before a changed path can be normalised against them) and
-    // the hook-derived per-call records. Reading them here costs nothing extra —
-    // the bodies are fetched either way.
-    const artisynRows = (await this.db
-      .select({
-        sessionId: sessions.id,
-        body: logs.body,
-      })
-      .from(sessions)
-      .innerJoin(logs, eq(logs.sessionId, sessions.id))
-      .where(
-        // Roots only: a descendant has no artisyn log by construction (that is exactly why
-        // it has no repo link), so widening this list would only grow the IN clause.
-        and(inArray(sessions.id, rootSessionIds), eq(logs.logType, 'artisyn')),
-      )) as { sessionId: number; body: object[] }[];
+    // the hook-derived per-call records.
+    //
+    // Roots only: a descendant has no artisyn log by construction (that is exactly why
+    // it has no repo link).
+    const artisynLogs = await this.bodyReader.logsOf(this.db, rootSessionIds, [
+      'artisyn',
+    ]);
 
     const rootsByRootId = new Map<number, string[]>();
     const hookRecordsByRootId = new Map<number, HookEditRecordIndex>();
 
-    for (const row of artisynRows) {
-      const { startTime, endTime } = extractTimestampRange(row.body);
-      const gitRoots = extractGitRoots(row.body);
+    for (const { logId, sessionRowId } of artisynLogs) {
+      const { startTime, endTime, gitRoots, editRecords } =
+        await extraction.withLog(this.db, [logId], (file) =>
+          extraction.run('artisyn-recompute', file, null),
+        );
 
       rootsByRootId.set(
-        row.sessionId,
+        sessionRowId,
         [gitRoots.root, gitRoots.worktreeRoot].filter(
           (root): root is string => root !== null,
         ),
       );
-      hookRecordsByRootId.set(
-        row.sessionId,
-        extractEditResultRecords(row.body),
-      );
+      hookRecordsByRootId.set(sessionRowId, editRecords);
 
       // Each group of columns is written only when this body actually carried it. The
       // timestamp pair keeps its original all-or-nothing rule; the roots are additive on
@@ -1500,12 +1624,7 @@ export class RepositoriesService {
       };
       if (Object.keys(columns).length === 0) continue;
 
-      await this.db
-        .update(logs)
-        .set(columns)
-        .where(
-          and(eq(logs.sessionId, row.sessionId), eq(logs.logType, 'artisyn')),
-        );
+      await this.db.update(logs).set(columns).where(eq(logs.id, logId));
     }
 
     // Every node of a tree resolves its roots and its hook records from the tree ROOT's
@@ -1516,134 +1635,91 @@ export class RepositoriesService {
       for (const nodeId of descendantIds) rootByNodeId.set(nodeId, rootId);
     }
 
-    const sessionRows = (await this.db
-      .select({
-        sessionId: sessions.id,
-        sessionKey: sessions.sessionId,
-        logType: logs.logType,
-        body: logs.body,
-      })
-      .from(sessions)
-      .innerJoin(logs, eq(logs.sessionId, sessions.id))
-      .where(
-        and(
-          inArray(sessions.id, sessionIdValues),
-          inArray(logs.logType, ['claude', 'claude-subagent']),
-        ),
-      )) as SessionLogRow[];
+    // After the loop above: it has refreshed the root columns of `logs`.
+    const okfRootsBySessionId = await loadArtisynRootsBySessionIds(
+      this.db,
+      sessionIdValues,
+    );
+    const transcripts = await extraction.transcriptsOf(
+      this.db,
+      sessionIdValues,
+    );
 
-    for (const row of sessionRows) {
-      const rootId = rootByNodeId.get(row.sessionId);
-      const isSubagent = row.logType === 'claude-subagent';
+    for (const node of transcripts) {
+      const { sessionRowId, sessionId, isSubagentLog } = node;
+      const rootId = rootByNodeId.get(sessionRowId);
       // Feeding the hook records back INTO extraction is what makes a
       // recompute reproduce the coverage instead of erasing it. A row merged into
       // `session_stats` after the fact would be wiped by this very loop.
       const hookEditRecords = selectEditResultRecordsForSession(
         (rootId === undefined ? undefined : hookRecordsByRootId.get(rootId)) ??
           EMPTY_HOOK_EDIT_RECORDS,
-        row.sessionKey,
-        isSubagent,
+        sessionId,
+        isSubagentLog,
       );
-      const stats = extractClaudeStats(
-        row.body,
-        '',
-        isSubagent,
-        hookEditRecords,
-      );
-      // One transaction, so a reader never sees the session's request ids deleted but not
-      // yet re-inserted.
-      await this.db.transaction(async (tx) => {
-        await upsertSessionStatsRow(tx, row.sessionId, stats);
-        await replaceSessionRequestIds(
-          tx,
-          row.sessionId,
-          stats.requestIds,
-          stats.requestCalls,
+      await extraction.withTranscript(this.db, node.logIds, async (file) => {
+        const stats = await extraction.run('claude-stats', file, {
+          isSubagentLog,
+          hookEditRecords,
+        });
+        // One transaction, so a reader never sees the session's request ids deleted but not
+        // yet re-inserted.
+        await this.db.transaction(async (tx) => {
+          await upsertSessionStatsRow(tx, sessionRowId, stats);
+          await replaceSessionRequestIds(
+            tx,
+            sessionRowId,
+            stats.requestIds,
+            stats.requestCalls,
+          );
+          await enqueueOtelReclass(tx, sessionRowId);
+          await replaceSessionCallTokens(tx, sessionRowId, stats.callTokens);
+          await recomputeSessionCosts(tx, [sessionRowId]);
+        });
+        // The changed paths and the `cs_*` counters are rebuilt on the same pass, so
+        // this endpoint is also the change-surface backfill for every session that predates the feature.
+        await upsertSessionChangedPaths(
+          this.db,
+          sessionRowId,
+          stats.changedPaths,
+          (rootId === undefined ? undefined : rootsByRootId.get(rootId)) ?? [],
         );
-        await enqueueOtelReclass(tx, row.sessionId);
-        await replaceSessionCallTokens(tx, row.sessionId, stats.callTokens);
-        await recomputeSessionCosts(tx, [row.sessionId]);
+        // The backfill path must populate the new per-tool table too, otherwise
+        // POST :repoId/recompute-all-sessions leaves tool analytics empty for old sessions.
+        await upsertSessionToolStatsRows(
+          this.db,
+          sessionRowId,
+          stats.toolStats,
+        );
+        // Same reasoning — without this, a pre-existing session's
+        // `session_harness_usage` rows stay stuck on whatever counting logic wrote them at
+        // upload time (e.g. the original self-report-based skill/rule counting), even after
+        // the extraction logic is fixed, until its `claude` log happens to be re-uploaded.
+        await upsertSessionHarnessUsageRows(
+          this.db,
+          sessionRowId,
+          stats.harnessUsage,
+        );
+        // FR-5: the same endpoint backfills the OKF access rows (scope-independent, so once per
+        // node here, not in the per-scope `writeFileStatsForTree`). Roots follow the one root
+        // rule: the node's own artisyn roots, else its tree root's.
+        await rebuildNodeOkfAccess(
+          this.db,
+          extraction,
+          node,
+          file,
+          okfRootsBySessionId.get(sessionRowId) ??
+            okfRootsBySessionId.get(rootId ?? sessionRowId) ??
+            [],
+        );
       });
-      // The changed paths and the `cs_*` counters are rebuilt on the same pass, so
-      // this endpoint is also the change-surface backfill for every session that predates the feature.
-      await upsertSessionChangedPaths(
-        this.db,
-        row.sessionId,
-        stats.changedPaths,
-        (rootId === undefined ? undefined : rootsByRootId.get(rootId)) ?? [],
-      );
-      // The backfill path must populate the new per-tool table too, otherwise
-      // POST :repoId/recompute-all-sessions leaves tool analytics empty for old sessions.
-      await upsertSessionToolStatsRows(this.db, row.sessionId, stats.toolStats);
-      // Same reasoning — without this, a pre-existing session's
-      // `session_harness_usage` rows stay stuck on whatever counting logic wrote them at
-      // upload time (e.g. the original self-report-based skill/rule counting), even after
-      // the extraction logic is fixed, until its `claude` log happens to be re-uploaded.
-      await upsertSessionHarnessUsageRows(
-        this.db,
-        row.sessionId,
-        stats.harnessUsage,
-      );
     }
-
-    // FR-5: the same endpoint backfills the OKF access rows of every node of the gathered trees
-    // (scope-independent, so once per tree here — not in the per-scope `writeFileStatsForTree`).
-    await this.recomputeOkfAccess(sessionIdValues, rootByNodeId);
 
     // Tools/MCP tab (DD-7): the same endpoint re-extracts the tool usage of every gathered tree,
     // through the background drain (which picks the marked trees up on its next tick).
     await markTreesStale(this.db, sessionIdValues);
 
-    return { recomputed: sessionRows.length };
-  }
-
-  /**
-   * Rebuilds `session_okf_access` for every node of the given trees from its stored
-   * `claude` / `claude-subagent` body (impl-plan DD-9). Roots follow the one root rule: the
-   * node's own artisyn roots, else its tree root's — the same lookup as `writeFileStatsForTree`.
-   * Runs after the artisyn bodies above have refreshed the `logs` root columns.
-   */
-  private async recomputeOkfAccess(
-    treeSessionIds: number[],
-    rootByNodeId: Map<number, number>,
-  ): Promise<void> {
-    if (treeSessionIds.length === 0) return;
-    const rootsBySessionId = await loadArtisynRootsBySessionIds(
-      this.db,
-      treeSessionIds,
-    );
-    // One tree at a time, so only that tree's bodies are held in memory.
-    const nodesByTreeRoot = new Map<number, number[]>();
-    for (const nodeId of treeSessionIds) {
-      const treeRootId = rootByNodeId.get(nodeId) ?? nodeId;
-      const nodes = nodesByTreeRoot.get(treeRootId) ?? [];
-      nodes.push(nodeId);
-      nodesByTreeRoot.set(treeRootId, nodes);
-    }
-    for (const [treeRootId, nodeIds] of nodesByTreeRoot) {
-      const bodyRows = await this.db
-        .select({
-          sessionId: logs.sessionId,
-          logType: logs.logType,
-          body: logs.body,
-        })
-        .from(logs)
-        .where(
-          and(
-            inArray(logs.sessionId, nodeIds),
-            inArray(logs.logType, ['claude', 'claude-subagent']),
-          ),
-        )
-        .orderBy(asc(logs.id));
-      await rebuildOkfAccessForNodes(
-        this.db,
-        bodyRows,
-        (nodeId) =>
-          rootsBySessionId.get(nodeId) ??
-          rootsBySessionId.get(treeRootId) ??
-          [],
-      );
-    }
+    return { recomputed: transcripts.length };
   }
 
   async setSessionFavorite(
@@ -1779,33 +1855,26 @@ export class RepositoriesService {
     // Sub-agent transcripts are fetched too: `session_cause_stats` is written for them on
     // upload (`logs.service.ts` step 3c), so a recompute that skipped them would leave
     // their cause rows pinned to an old threshold.
-    const logRows = (await this.db
-      .select({
-        sessionId: sessions.id,
-        logType: logs.logType,
-        body: logs.body,
-      })
-      .from(sessions)
-      .innerJoin(logs, eq(logs.sessionId, sessions.id))
-      .where(
-        and(
-          inArray(sessions.id, sessionIds),
-          inArray(logs.logType, ['claude', 'claude-subagent']),
-        ),
-      )) as { sessionId: number; logType: string; body: object[] }[];
-
     const threshold =
       readConfigThreshold(config) ?? DEFAULT_HIGH_CACHE_CREATION_THRESHOLD;
 
-    // `walkTurns` is threshold-free, so the transcript is parsed once per session.
-    for (const row of logRows) {
-      const walk = walkTurns(row.body, row.logType === 'claude-subagent');
+    const extraction = this.extraction();
+    for (const node of await extraction.transcriptsOf(this.db, sessionIds)) {
+      const [totals] = await extraction.withTranscript(
+        this.db,
+        node.logIds,
+        (file) =>
+          extraction.run('turn-causes', file, {
+            isSubagentLog: node.isSubagentLog,
+            causeThresholds: [threshold],
+          }),
+      );
       await upsertSessionCauseStatsRow(
         this.db,
-        row.sessionId,
+        node.sessionRowId,
         causeScope,
         threshold,
-        classifyTurnCauses(walk, threshold),
+        totals,
       );
     }
   }
@@ -1891,39 +1960,30 @@ export class RepositoriesService {
     scope: CauseStatsScope,
   ): Promise<void> {
     const { treeSessionIds, rootByNodeId } = tree;
-    const logRows = (await this.db
-      .select({ sessionId: logs.sessionId, body: logs.body })
-      .from(logs)
-      .where(
-        and(
-          inArray(logs.sessionId, treeSessionIds),
-          inArray(logs.logType, ['claude', 'claude-subagent']),
-        ),
-      )) as { sessionId: number; body: object[] }[];
-
-    if (logRows.length === 0) return;
+    const extraction = this.extraction();
+    const transcripts = await extraction.transcriptsOf(this.db, treeSessionIds);
+    if (transcripts.length === 0) return;
 
     const rootsBySessionId = await loadArtisynRootsBySessionIds(
       this.db,
       treeSessionIds,
     );
-    const scopes = [{ scope, categories }];
 
-    for (const row of logRows) {
-      const treeRootId = rootByNodeId.get(row.sessionId);
-      const roots =
-        rootsBySessionId.get(row.sessionId) ??
+    for (const { sessionRowId, logIds } of transcripts) {
+      const treeRootId = rootByNodeId.get(sessionRowId);
+      const repoRoots =
+        rootsBySessionId.get(sessionRowId) ??
         (treeRootId === undefined
           ? undefined
           : rootsBySessionId.get(treeRootId)) ??
         [];
-      await writeSessionFileStats(
-        this.db,
-        row.sessionId,
-        row.body,
-        roots,
-        scopes,
+      const [stats] = await extraction.withTranscript(this.db, logIds, (file) =>
+        extraction.run('file-stats', file, {
+          repoRoots,
+          fileCategories: [categories],
+        }),
       );
+      await replaceSessionFileStats(this.db, sessionRowId, [{ scope, stats }]);
     }
   }
 }

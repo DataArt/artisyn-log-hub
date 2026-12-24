@@ -28,6 +28,7 @@ import {
   globStaticPrefix,
   resolveRepoPath,
 } from '@loghub/okf-access';
+import { ownString } from '../own-string';
 import {
   OKF_POINTER_FILE_EXTENSIONS,
   OKF_POINTER_MAX_CHARS,
@@ -106,7 +107,8 @@ export function extractPointerSpans(text: string): OkfPointerSpan[] {
   const out: OkfPointerSpan[] = [];
   const seen = new Set<string>();
   for (const m of text.matchAll(SPAN_RE)) {
-    const span = normaliseSpan(m[1]);
+    // A copy: the spans outlive the text.
+    const span = normaliseSpan(ownString(m[1]));
     if (span === null || seen.has(span.text)) continue;
     seen.add(span.text);
     out.push(span);
@@ -172,7 +174,55 @@ export function isPartialResult(text: string, isError: boolean): boolean {
   return body === '' || body.startsWith('<persisted-output>');
 }
 
-/** DD-9: a pointer is new when the node's earlier text does not already name it. */
-export function isNewPointer(pointer: string, priorText: string): boolean {
-  return !priorText.includes(pointer);
+/** A pointer and how much of the node's text came before the read that named it. */
+export interface PriorTextQuery {
+  /** {@link OkfPointerSpan.text}. */
+  text: string;
+  /** Length of the node's earlier text, in characters. */
+  priorChars: number;
+}
+
+/**
+ * DD-9: a pointer is new when the node's earlier text does not already name it. Answers all
+ * queries of a node in one pass over its text, given as consecutive pieces, and holds one piece at
+ * a time.
+ */
+export function findNewPointers(
+  queries: readonly PriorTextQuery[],
+  textPieces: Iterable<string>,
+): boolean[] {
+  // Pointers not found yet, and the end of the first occurrence of the others.
+  const open = new Set<string>();
+  const firstEnd = new Map<string, number>();
+  let longest = 0;
+  let searchChars = 0;
+  for (const { text, priorChars } of queries) {
+    open.add(text);
+    longest = Math.max(longest, text.length);
+    searchChars = Math.max(searchChars, priorChars);
+  }
+
+  let position = 0;
+  /** End of the text before `position`: an occurrence can span two pieces. */
+  let tail = '';
+  for (const piece of searchChars > 0 ? textPieces : []) {
+    const window = tail + piece;
+    const windowStart = position - tail.length;
+    for (const text of open) {
+      const at = window.indexOf(text);
+      if (at < 0) continue;
+      firstEnd.set(text, windowStart + at + text.length);
+      open.delete(text);
+    }
+    position += piece.length;
+    if (open.size === 0 || position >= searchChars) break;
+    tail =
+      longest > 1
+        ? ownString(window.slice(Math.max(0, window.length - longest + 1)))
+        : '';
+  }
+
+  return queries.map(
+    ({ text, priorChars }) => (firstEnd.get(text) ?? Infinity) > priorChars,
+  );
 }

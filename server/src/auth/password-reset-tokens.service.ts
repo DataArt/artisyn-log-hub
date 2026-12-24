@@ -24,7 +24,8 @@ export function hashResetToken(token: string): string {
 }
 
 export type ConsumeResult =
-  | { status: 'ok'; userId: number }
+  /** `emailed`: the link was sent to the account's mailbox, so using it proves the mailbox. */
+  | { status: 'ok'; userId: number; emailed: boolean }
   | { status: 'unknown' }
   | { status: 'expired' }
   | { status: 'already_used' };
@@ -37,23 +38,28 @@ export class PasswordResetTokensService {
     @Inject(DRIZZLE) private readonly db: NodePgDatabase<typeof schema>,
   ) {}
 
-  /** Issues a token with no cooldown and no invalidation; returns its plain value. */
+  /**
+   * Issues a token for a link that is handed over, not emailed: no cooldown, earlier links keep
+   * working. Returns its plain value.
+   */
   async create(
     userId: number,
     ttlMs: number = RESET_LINK_TTL_MS,
     purpose: PasswordLinkPurpose = 'reset',
-  ): Promise<{ token: string }> {
+  ): Promise<{ token: string; expiresAt: Date }> {
     const token = generateResetToken();
+    const expiresAt = new Date(Date.now() + ttlMs);
     await this.db.insert(schema.passwordResetTokens).values({
       userId,
       token: hashResetToken(token),
-      expiresAt: new Date(Date.now() + ttlMs),
+      expiresAt,
       purpose,
     });
-    return { token };
+    return { token, expiresAt };
   }
 
   /**
+   * Issues a token for a link the caller emails to the account's own address.
    * Cooldown-check + invalidate-prior + issue-new in one DB transaction, so
    * two concurrent requests for the same account can't both pass the cooldown
    * check and each invalidate/reissue a token. Returns the new token's plain
@@ -144,6 +150,7 @@ export class PasswordResetTokensService {
         token: hashResetToken(token),
         expiresAt: new Date(Date.now() + ttlMs),
         purpose,
+        emailed: true,
       });
 
       return { status: 'issued', token };
@@ -187,7 +194,7 @@ export class PasswordResetTokensService {
       .set({ usedAt: new Date() })
       .where(and(eq(t.userId, updated[0].userId), isNull(t.usedAt)));
 
-    return { status: 'ok', userId: updated[0].userId };
+    return status;
   }
 
   private async find(token: string): Promise<TokenRow | undefined> {
@@ -203,5 +210,5 @@ function statusOf(row: TokenRow | undefined): ConsumeResult {
   if (!row) return { status: 'unknown' };
   if (row.usedAt) return { status: 'already_used' };
   if (row.expiresAt.getTime() < Date.now()) return { status: 'expired' };
-  return { status: 'ok', userId: row.userId };
+  return { status: 'ok', userId: row.userId, emailed: row.emailed };
 }

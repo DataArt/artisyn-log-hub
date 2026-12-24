@@ -118,7 +118,7 @@ test('@S-TEAM-01 owner creates a team, invites, a colleague accepts through the 
       await page.getByTestId('tab-team-members').click();
       const inviteBox = page.getByRole('tabpanel').locator('form').filter({ has: page.getByRole('button', { name: 'Invite' }) });
       const send = async (email: string) => {
-        const response = page.waitForResponse((r) => r.url().endsWith(`/api/v1/teams/${teamId}/invitations`));
+        const response = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(`/api/v1/teams/${teamId}/invitations`));
         await inviteBox.getByPlaceholder('Email address').fill(email);
         await inviteBox.getByRole('button', { name: 'Invite' }).click();
         const status = (await response).status();
@@ -189,7 +189,7 @@ test('@S-TEAM-01 owner creates a team, invites, a colleague accepts through the 
       await expect(page.getByRole('listitem').filter({ hasText: m1.email })).toContainText('accepted');
       await expect(page.getByRole('listitem').filter({ hasText: m2.email })).toContainText('declined');
       await page.getByPlaceholder('Email address to invite').fill(m2.email);
-      const response = page.waitForResponse((r) => r.url().endsWith(`/api/v1/teams/${teamId}/invitations`));
+      const response = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(`/api/v1/teams/${teamId}/invitations`));
       await page.getByRole('button', { name: 'Send invite' }).click();
       expect((await response).status()).toBe(201);
     });

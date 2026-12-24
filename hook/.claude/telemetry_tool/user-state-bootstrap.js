@@ -17,8 +17,8 @@
  * The state file's read-decide-write runs under `.bootstrap.lock`.
  *
  * Read deny rules (hook 4.1.0, FR-6) — a per-project step, outside the lock, that runs whatever the
- * per-user steps did: `Read(~/.artisyn/otel/registry.json)` and `Read(//<posix keyPath>)` (the
- * installed root's `.artisyn/config/log-hub.local.json`) are merged into `permissions.deny` of
+ * per-user steps did: the rules of `denyRuleStrings` (the receiver's registry, the installed root's
+ * `.artisyn/config/log-hub.local.json`, both personal access token files) are merged into `permissions.deny` of
  * `.claude/settings.local.json` in the installed root and, in session mode, in the launch dir when
  * it lies inside the root or is a linked worktree of it (`denyRuleTargetDirs`). Merge only
  * (`mergeDenyReadRules`, pure): user rules and keys kept, nothing duplicated, a bad file left
@@ -133,6 +133,10 @@ const DENY_REGISTRY_READ_RULE = 'Read(~/.artisyn/otel/registry.json)';
 // Where a repo's realtime key lives, relative to its installed root. Twin: `KEY_PATH_SEGMENTS` in
 // otel-register.js (not imported: otel-register.js requires this module).
 const DENY_KEY_PATH_SEGMENTS = ['.artisyn', 'config', 'log-hub.local.json'];
+// The personal access token of the `loghub-api` skill (pat-connect.js): in `.artisyn/config/` of a
+// repo, in `~/.artisyn/` outside one.
+const PAT_FILE_NAME = 'log-hub-pat.local';
+const DENY_HOME_PAT_READ_RULE = `Read(~/.artisyn/${PAT_FILE_NAME})`;
 const LOCAL_SETTINGS_SEGMENTS = ['.claude', 'settings.local.json'];
 
 // ---------------------------------------------------------------------------
@@ -298,19 +302,24 @@ function absoluteRulePath(p) {
 }
 
 /**
- * The `Read` deny rules for the files that hold or name a repo's Log Hub API key (hook 4.1.0,
- * FR-6): the shared receiver's registry and the repo's `log-hub.local.json` (`keyPath`, absolute).
- * A relative / missing `keyPath` yields only the registry rule.
- * Twin: the installer's uninstall rule-shape matcher (`install.ts`), which removes exactly these
- * two shapes — `DENY_REGISTRY_READ_RULE` and `Read(//<anything>/.artisyn/config/log-hub.local.json)`.
+ * The `Read` deny rules for the files that hold or name a Log Hub secret: the shared receiver's
+ * registry, the repo's `log-hub.local.json` (`keyPath`, absolute), and the personal access token
+ * file in the home directory and next to `keyPath`. A relative / missing `keyPath` yields only the
+ * two home rules.
+ * Twin: the installer's uninstall rule-shape matcher (`isInstallerDenyRule` in `install.ts`), which
+ * removes exactly these four shapes, for any repo path.
  * @param {*} keyPath
  * @returns {string[]}
  */
 function denyRuleStrings(keyPath) {
-  const rules = [DENY_REGISTRY_READ_RULE];
   const abs = absoluteRulePath(keyPath);
-  if (abs) rules.push(`Read(${abs})`);
-  return rules;
+  if (!abs) return [DENY_REGISTRY_READ_RULE, DENY_HOME_PAT_READ_RULE];
+  return [
+    DENY_REGISTRY_READ_RULE,
+    `Read(${abs})`,
+    DENY_HOME_PAT_READ_RULE,
+    `Read(${abs.replace(/[^/]*$/, PAT_FILE_NAME)})`,
+  ];
 }
 
 /**
@@ -813,7 +822,7 @@ function denyRuleTargetDirs(input) {
 /**
  * Merge `rules` into one `settings.local.json`. A missing file is created (with its `.claude/`); an
  * unreadable / unparsable / wrongly-shaped file is left byte-for-byte. No backup file: the change
- * is an additive merge of two strings, and a backup would litter subdirectory / worktree launch
+ * is an additive merge of a few strings, and a backup would litter subdirectory / worktree launch
  * dirs with files no uninstall removes. Throws on an I/O failure of the write.
  * @param {string} file
  * @param {string[]} rules
@@ -1031,7 +1040,7 @@ async function bootstrapUserState(opts = {}) {
 }
 
 /**
- * The deny-rule step (FR-6): `Read(~/.artisyn/otel/registry.json)` and `Read(//<keyPath>)` into
+ * The deny-rule step (FR-6): the rules of `denyRuleStrings` into
  * `.claude/settings.local.json` of each `denyRuleTargetDirs` dir — never `.claude/settings.json`,
  * never `.gitignore` / `info/exclude`. Fail-soft: a bad file or a failed write is one warning
  * (non-failure: it does not change `result.ok`). Never throws.
@@ -1053,7 +1062,7 @@ function ensureDenyRules(ctx) {
           written.push(file);
         } else if (outcome.status === 'invalid') {
           warn('deny-rules', `${file} was left unchanged because ${outcome.reason}, so the Read deny rules for the `
-            + 'Log Hub key files were not added — fix: correct the file (or delete it), the next session adds them', { failure: false });
+            + 'Log Hub key and token files were not added — fix: correct the file (or delete it), the next session adds them', { failure: false });
         }
       } catch (err) {
         warn('deny-rules', `could not write the Read deny rules to ${file} (${errorText(err)}) — fix: make the file `
@@ -1063,7 +1072,7 @@ function ensureDenyRules(ctx) {
     result.denyRulesWritten = written;
     if (!installer && written.length > 0) {
       try {
-        hookLog(HOOK_FILE, sessionId, 'result', `deny rules: added Read deny rules for the Log Hub key files to ${written.join(', ')}`, cwd);
+        hookLog(HOOK_FILE, sessionId, 'result', `deny rules: added Read deny rules for the Log Hub key and token files to ${written.join(', ')}`, cwd);
       } catch {
         // logging never fails the bootstrap
       }
@@ -1143,6 +1152,7 @@ module.exports = {
   isLockStale,
   acquireLock,
   DENY_REGISTRY_READ_RULE,
+  PAT_FILE_NAME,
   decideReceiverReplace,
   claimReceiverReplace,
   recordReceiverReplaceResult,

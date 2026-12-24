@@ -6,7 +6,8 @@
 // Modes are declared by tags in the test title (`@mode-a` … `@mode-e`); each
 // `mode-*` project greps its tag. The `corpus` project always runs on the mode-A stand.
 // `mode-a` and `corpus` leave out `@serial` tests; `mode-a-serial` / `corpus-serial` run only them
-// (so `--project mode-a` by hand no longer runs the serial tests — add `--project mode-a-serial`).
+// (so `--project mode-a` by hand no longer runs the serial tests — add `--project mode-a-serial`
+// and `--project mode-a-serial-hook`, which has the @serial hook tests).
 // The worker count comes from run.mjs (`--workers`); the default here stays 1.
 import { defineConfig, devices } from '@playwright/test';
 import * as path from 'path';
@@ -16,7 +17,7 @@ import { scaled } from './tests/timeout-scale';
 const ROOT = __dirname;
 const SCENARIOS_TMP = path.join(ROOT, 'tmp', 'scenarios');
 
-/** run.mjs names each invocation (`a`, `a-serial`, `corpus`, `corpus-serial`, `b-main`, `b-backoff`, `c`, `d`, `e`) so they do not overwrite each other's report. */
+/** run.mjs names each invocation (`a`, `a-serial`, `a-serial-hook`, `corpus`, `corpus-serial`, `b-main`, `b-backoff`, `c`, `d`, `e`) so they do not overwrite each other's report. */
 const reportLabel = process.env.STAND_REPORT_LABEL || 'local';
 
 const modeProject = (mode: StandMode) => ({
@@ -32,6 +33,8 @@ const modeProject = (mode: StandMode) => ({
  * `mode-a` + `corpus` with several workers, then `mode-a-serial` + `corpus-serial` with one.
  */
 const SERIAL_TAG = /@serial\b/;
+/** The hook scenarios: mode A runs its @serial ones on a stand of their own (run.mjs `modePasses`). */
+const HOOK_TITLE = /@S-HOOK-/;
 const CORPUS_DIR = path.join(ROOT, 'tests', 'scenarios', 'corpus');
 
 export default defineConfig({
@@ -57,7 +60,9 @@ export default defineConfig({
   },
   projects: [
     { ...modeProject('a'), grepInvert: SERIAL_TAG },
-    { ...modeProject('a'), name: 'mode-a-serial', grep: /(?=.*@mode-a\b)(?=.*@serial\b)/ },
+    // The two halves of mode A's @serial tests: HOOK_TITLE decides, so no test can miss both.
+    { ...modeProject('a'), name: 'mode-a-serial', grep: /(?=.*@mode-a\b)(?=.*@serial\b)/, grepInvert: HOOK_TITLE },
+    { ...modeProject('a'), name: 'mode-a-serial-hook', grep: /(?=.*@mode-a\b)(?=.*@serial\b)(?=.*@S-HOOK-)/ },
     modeProject('b'),
     // Mode C runs like mode A: a parallel project without @serial and a 1-worker serial one.
     { ...modeProject('c'), grepInvert: SERIAL_TAG },

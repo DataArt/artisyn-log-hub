@@ -76,6 +76,10 @@ jobs:
           node scripts/user-docs/generate-help.js --check
           npm run build:site -- --out tmp/site-check
 
+      # A route that the API reference cannot describe fails here, not only in the image build.
+      - name: API reference
+        run: node scripts/openapi/generate-openapi.js --check
+
       - name: Client typecheck
         working-directory: client
         run: bun run typecheck

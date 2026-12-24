@@ -10,6 +10,8 @@ import { sql } from 'drizzle-orm';
 import { RebuildGovernor } from '../../common/load-governor/rebuild-governor';
 import { DRIZZLE } from '../../database/database.constants';
 import type { DrizzleDb } from '../../database/database.module';
+import { LogBodyReader } from '../body-blocks/log-body-reader';
+import { ExtractionThread } from '../extraction/extraction-thread.service';
 import { descendantSessionsCte, topAncestorIdsSql } from '../session-tree.sql';
 import { ToolMonitorConfigService } from './tool-monitor-config.service';
 import {
@@ -36,7 +38,8 @@ const TICK_INTERVAL_NAME = 'tool-usage-rebuild-tick';
  *    `TOOL_USAGE_EXTRACTOR_VERSION` on every node of those trees (`SKIP LOCKED` again, so the
  *    claim never waits on an ingest) — BEFORE reading anything, so an upload that commits during
  *    the rebuild sets NULL again and the tree is re-run;
- * 2. rebuilds each tree in its own transaction, serialised per tree by an advisory lock. A tree
+ * 2. rebuilds each tree in its own transaction, serialised per tree by an advisory lock; one
+ *    transcript of the tree is read at a time and scanned in the extraction thread. A tree
  *    that fails is logged and keeps its version, so a poison tree cannot loop forever.
  *
  * Safe across a cluster: the claim uses `SKIP LOCKED` and the rebuild the per-tree lock.
@@ -55,6 +58,8 @@ export class ToolUsageRebuildService implements OnModuleInit, OnModuleDestroy {
     private readonly schedulerRegistry: SchedulerRegistry,
     private readonly configService: ToolMonitorConfigService,
     private readonly governor: RebuildGovernor,
+    private readonly bodyReader: LogBodyReader,
+    private readonly extractionThread: ExtractionThread,
   ) {}
 
   onModuleInit(): void {
@@ -126,8 +131,16 @@ export class ToolUsageRebuildService implements OnModuleInit, OnModuleDestroy {
           await tx.execute(
             sql`SELECT pg_advisory_xact_lock(hashtextextended(${'tool-usage-tree:' + rootId}, 0))`,
           );
-          await rewriteTreeToolUsage(tx, rootId, (userId, repoUrl) =>
-            this.configService.resolveMonitoredTools(userId, repoUrl),
+          await rewriteTreeToolUsage(
+            tx,
+            {
+              db: this.db,
+              bodyReader: this.bodyReader,
+              extractionThread: this.extractionThread,
+            },
+            rootId,
+            (userId, repoUrl) =>
+              this.configService.resolveMonitoredTools(userId, repoUrl),
           );
         });
         rebuilt++;

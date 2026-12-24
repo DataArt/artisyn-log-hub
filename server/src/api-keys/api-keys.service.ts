@@ -9,10 +9,12 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { comparePassword } from '../utils/password-hash';
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq, gt } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { runInTransaction } from '../database/ambient-transaction';
 import { DRIZZLE } from '../database/database.constants';
 import * as schema from '../database/schema';
+import { isUniqueViolation } from '../database/unique-violation';
 import { invalidateApiKeyCache } from '../cluster/api-key-cache-ipc';
 import { requestSourceKey } from '../common/bounded-counter';
 import { TooManyRequestsException } from '../auth/exceptions/too-many-requests.exception';
@@ -30,7 +32,8 @@ const PUBLIC_COLUMNS = {
   kind: schema.apiKeys.kind,
 };
 
-function toPublic(row: {
+/** An API key without its hashes. */
+export interface ApiKeyRow {
   id: number;
   name: string;
   slug: string;
@@ -38,7 +41,9 @@ function toPublic(row: {
   expiresAt: Date | null;
   formatVersion: number;
   kind: schema.ApiKeyKind;
-}) {
+}
+
+function toPublic(row: ApiKeyRow) {
   return {
     id: row.id,
     name: row.name,
@@ -74,21 +79,35 @@ export class ApiKeysService {
     expiresAt?: string,
     kind: schema.ApiKeyKind = 'hook',
   ) {
-    const existing = await this.db
-      .select({ id: schema.apiKeys.id })
-      .from(schema.apiKeys)
-      .where(
-        and(eq(schema.apiKeys.userId, userId), eq(schema.apiKeys.name, name)),
-      );
-    if (existing.length > 0) {
+    if (await this.findByName(userId, name)) {
       throw new ConflictException('API key name already exists');
     }
 
-    const issued = await issueApiKey();
-
     // Two creates with one name can both pass the check above: the unique (user_id, name)
     // index then refuses the second, answered as the same conflict, not a 500.
-    const rows = await this.db
+    const { key, ...row } = await this.issue(
+      userId,
+      name,
+      expiresAt ? new Date(expiresAt) : null,
+      kind,
+    ).catch((err: unknown) => {
+      if (isUniqueViolation(err)) {
+        throw new ConflictException('API key name already exists');
+      }
+      throw err;
+    });
+    return { ...toPublic(row), key };
+  }
+
+  /** Stores a new key and returns it with its value. A taken name is a raw unique violation. */
+  async issue(
+    userId: number,
+    name: string,
+    expiresAt: Date | null,
+    kind: schema.ApiKeyKind = 'hook',
+  ): Promise<ApiKeyRow & { key: string }> {
+    const issued = await issueApiKey();
+    const [row] = await this.db
       .insert(schema.apiKeys)
       .values({
         userId,
@@ -98,18 +117,88 @@ export class ApiKeysService {
         formatVersion: issued.formatVersion,
         partBHash: issued.partBHash,
         partBSalt: issued.partBSalt,
-        expiresAt: expiresAt ? new Date(expiresAt) : null,
+        expiresAt,
         kind,
       })
-      .returning(PUBLIC_COLUMNS)
-      .catch((err: unknown) => {
-        if (isUniqueViolation(err)) {
-          throw new ConflictException('API key name already exists');
-        }
-        throw err;
-      });
+      .returning(PUBLIC_COLUMNS);
+    return { ...row, key: issued.key };
+  }
 
-    return { ...toPublic(rows[0]), key: issued.key };
+  /** The user's key of this name, of either kind: names are unique across both. */
+  async findByName(userId: number, name: string): Promise<ApiKeyRow | null> {
+    const [row] = await this.db
+      .select(PUBLIC_COLUMNS)
+      .from(schema.apiKeys)
+      .where(
+        and(eq(schema.apiKeys.userId, userId), eq(schema.apiKeys.name, name)),
+      );
+    return row ?? null;
+  }
+
+  // The `*HookKey*` methods serve the M2M API. They never see a `vscode` key, which signs its
+  // holder in as the user.
+
+  /** The user's hook keys in id order, after `afterId`. */
+  async listHookKeys(
+    userId: number,
+    options: { afterId?: number; limit: number },
+  ): Promise<ApiKeyRow[]> {
+    const { afterId, limit } = options;
+    return this.db
+      .select(PUBLIC_COLUMNS)
+      .from(schema.apiKeys)
+      .where(
+        and(
+          eq(schema.apiKeys.userId, userId),
+          eq(schema.apiKeys.kind, 'hook'),
+          afterId === undefined ? undefined : gt(schema.apiKeys.id, afterId),
+        ),
+      )
+      .orderBy(asc(schema.apiKeys.id))
+      .limit(limit);
+  }
+
+  async findHookKey(userId: number, id: number): Promise<ApiKeyRow | null> {
+    const [row] = await this.db
+      .select(PUBLIC_COLUMNS)
+      .from(schema.apiKeys)
+      .where(this.isHookKey(userId, id));
+    return row ?? null;
+  }
+
+  /**
+   * Replaces a hook key by a new one with the same name. The row is replaced too, so the key gets a
+   * new id: a cached old value is re-checked by row id only and would survive a changed hash.
+   * `null` when the key does not exist, also when a concurrent call has just replaced it.
+   */
+  async rotateHookKey(
+    userId: number,
+    id: number,
+    expiresAt: Date | null,
+  ): Promise<(ApiKeyRow & { key: string }) | null> {
+    return runInTransaction(async () => {
+      const old = await this.deleteHookKey(userId, id);
+      return old === null ? null : this.issue(userId, old.name, expiresAt);
+    });
+  }
+
+  /** Returns the deleted key, or `null` when the user has no such hook key. */
+  async deleteHookKey(userId: number, id: number): Promise<ApiKeyRow | null> {
+    const [row] = await this.db
+      .delete(schema.apiKeys)
+      .where(this.isHookKey(userId, id))
+      .returning(PUBLIC_COLUMNS);
+    if (!row) return null;
+    invalidateApiKeyCache({ keyId: id });
+    return row;
+  }
+
+  private isHookKey(userId: number, id: number) {
+    return and(
+      eq(schema.apiKeys.id, id),
+      eq(schema.apiKeys.userId, userId),
+      eq(schema.apiKeys.kind, 'hook'),
+    );
   }
 
   async update(
@@ -357,11 +446,4 @@ export class ApiKeysService {
     apiKeyCache.set(rawKey, entry);
     return entry;
   }
-}
-
-/** True for a Postgres unique violation, also when Drizzle wraps it (`cause`). */
-function isUniqueViolation(err: unknown): boolean {
-  if (typeof err !== 'object' || err === null) return false;
-  if ('code' in err && err.code === '23505') return true;
-  return 'cause' in err && isUniqueViolation(err.cause);
 }

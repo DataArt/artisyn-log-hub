@@ -45,6 +45,8 @@
  *
  * Env only, both modes, for tests and diagnostics (hook 3.7.0): `ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS`
  * (20…60000) replaces the 1 s first step of the proxy-forward retry backoff.
+ * `ARTISYN_OTEL_RT_MIN_INTERVAL_MS` (hook 5.3.0; 100…5000) replaces the 5 s floor and default of the
+ * realtime send interval.
  *
  * `--shared` together with `--owner` or `--dir` exits 2. Shared mode reads `<stateDir>/token` at
  * start (no token ⇒ one receiver.log line and exit 0), serves `POST /artisyn/hello` (DD-9 HMAC
@@ -256,6 +258,12 @@ const EXIT_USAGE = 2;
 const RT_ROUTE = '/api/v2/otel-realtime';
 // Floor and default of `otelRealtimeIntervalMs`; the server's `minIntervalMs` can only raise it.
 const RT_MIN_INTERVAL_MS = 5000;
+// Optional override of RT_MIN_INTERVAL_MS, for tests and diagnostics only (hook 5.3.0): the
+// environment variable `ARTISYN_OTEL_RT_MIN_INTERVAL_MS`, an integer in
+// [RT_MIN_INTERVAL_ENV_FLOOR_MS, RT_MIN_INTERVAL_MS]; anything else keeps the default. It can only
+// shorten the interval, and the server's `minIntervalMs` still raises it.
+const RT_MIN_INTERVAL_ENV = 'ARTISYN_OTEL_RT_MIN_INTERVAL_MS';
+const RT_MIN_INTERVAL_ENV_FLOOR_MS = 100;
 const RT_REQUEST_TIMEOUT_MS = 5000;
 // Uncompressed bytes of the `lines` of one batch; the rest waits for the next send.
 const RT_MAX_BATCH_BYTES = 786432;
@@ -2380,14 +2388,31 @@ function nextRealtimeDelay(failures) {
 }
 
 /**
- * `otelRealtimeIntervalMs` clamped to at least `RT_MIN_INTERVAL_MS`; absent, `0` or invalid ⇒ the
- * floor (the documented default).
+ * The realtime interval floor: `ARTISYN_OTEL_RT_MIN_INTERVAL_MS` when it is an integer within
+ * [RT_MIN_INTERVAL_ENV_FLOOR_MS, RT_MIN_INTERVAL_MS] (100…5000), else RT_MIN_INTERVAL_MS.
+ * Never throws: a malformed value must not stop the receiver from starting.
+ * @param {*} raw
+ * @returns {number}
+ */
+function resolveRealtimeMinIntervalMs(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return RT_MIN_INTERVAL_MS;
+  const num = Number(raw.trim());
+  if (!Number.isInteger(num) || num < RT_MIN_INTERVAL_ENV_FLOOR_MS || num > RT_MIN_INTERVAL_MS) return RT_MIN_INTERVAL_MS;
+  return num;
+}
+
+// Resolved once per receiver process.
+const RT_EFFECTIVE_MIN_INTERVAL_MS = resolveRealtimeMinIntervalMs(process.env[RT_MIN_INTERVAL_ENV]);
+
+/**
+ * `otelRealtimeIntervalMs` clamped to at least the floor (`RT_MIN_INTERVAL_MS` or its env override);
+ * absent, `0` or invalid ⇒ the floor (the documented default).
  * @param {*} value
  * @returns {number}
  */
 function clampRealtimeInterval(value) {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return RT_MIN_INTERVAL_MS;
-  return Math.max(Math.floor(value), RT_MIN_INTERVAL_MS);
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return RT_EFFECTIVE_MIN_INTERVAL_MS;
+  return Math.max(Math.floor(value), RT_EFFECTIVE_MIN_INTERVAL_MS);
 }
 
 /**

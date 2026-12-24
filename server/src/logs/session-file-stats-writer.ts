@@ -3,7 +3,7 @@
  * (`LogsService.upsert()` Step 3b), import (`LogsService.importSession()`), the
  * claude-before-artisyn heal ({@link rewriteSessionTreeFileStats}) and the settings-save
  * recompute (`RepositoriesService.recomputeForRepo()`) all go through
- * {@link writeSessionFileStats}, so the four paths cannot drift apart.
+ * {@link replaceSessionFileStats}, so the four paths cannot drift apart.
  *
  * Rules shared by every caller:
  *
@@ -26,23 +26,21 @@
  *   writer for the same node must not hit a unique violation. Scopes that are not passed are
  *   never touched, so another user's default rows survive a re-ingest.
  */
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { asc, eq, inArray, sql } from 'drizzle-orm';
 import type { DrizzleDb } from '../database/database.module';
 import {
   type FileCategory,
-  logs,
   repoConfig,
   repositories,
 } from '../database/schema/index';
 import { resolveSessionRepoRoots } from './change-surface/changed-paths.sql';
-import {
-  DEFAULT_FILE_CATEGORIES,
-  extractFileStatsByCategory,
-} from './claude-extractor';
+import { DEFAULT_FILE_CATEGORIES } from './claude-extractor';
+import type { FileStatsByCategory } from './claude-derived-extract';
 import type { CauseStatsScope } from './session-cause-stats-writer';
-import { rebuildOkfAccessForNodes } from './okf/okf-access-writer';
+import { rebuildNodeOkfAccess } from './okf/okf-access-writer';
 import { getDescendantSessionIds } from './session-tree.sql';
 import { listTeamScopesForUrls } from './team-repo-config';
+import type { TranscriptExtraction } from './transcript-extraction';
 
 /** One config scope to write, with the categories that scope classifies by. */
 export interface FileStatsScopeEntry {
@@ -54,14 +52,15 @@ export interface FileStatsScopeEntry {
  * Rewrites the `session_file_stats` rows of one node for each given scope: delete the
  * scope's rows, then insert the categories that matched at least one read.
  */
-export async function writeSessionFileStats(
+export async function replaceSessionFileStats(
   db: DrizzleDb,
   sessionRowId: number,
-  lines: object[],
-  repoRoots: readonly string[],
-  scopes: readonly FileStatsScopeEntry[],
+  scopeStats: readonly {
+    scope: CauseStatsScope;
+    stats: FileStatsByCategory;
+  }[],
 ): Promise<void> {
-  for (const { scope, categories } of scopes) {
+  for (const { scope, stats } of scopeStats) {
     const isTeamScope = scope.teamId !== undefined;
     const scopeId = isTeamScope ? scope.teamId : scope.userId;
 
@@ -71,12 +70,7 @@ export async function writeSessionFileStats(
         : sql`DELETE FROM session_file_stats WHERE session_id = ${sessionRowId} AND user_id = ${scopeId}`,
     );
 
-    const statsByCategory = extractFileStatsByCategory(
-      lines,
-      repoRoots,
-      categories,
-    );
-    const rows = Object.entries(statsByCategory).filter(
+    const rows = Object.entries(stats).filter(
       ([, v]) => v.fileCount > 0 || v.byteCount > 0,
     );
     if (rows.length === 0) continue;
@@ -207,10 +201,12 @@ export async function resolveFileStatsScopes(
  * The claude-before-artisyn heal: once the tree root's `artisyn` log
  * lands (or links a repo, or learns a root), rebuild the file stats and the OKF access rows
  * of every node of the tree from its stored `claude` / `claude-subagent` body. Roots and
- * scopes are resolved once on the tree root — equivalent for every node.
+ * scopes are resolved once on the tree root — equivalent for every node. One transcript is read
+ * at a time; the caller holds the tree's ingest lock.
  */
 export async function rewriteSessionTreeFileStats(
   db: DrizzleDb,
+  extraction: TranscriptExtraction,
   rootSessionRowId: number,
   uploaderUserId: number,
 ): Promise<void> {
@@ -224,35 +220,8 @@ export async function rewriteSessionTreeFileStats(
     ]),
   ];
 
-  const bodyRows = await db
-    .select({
-      sessionId: logs.sessionId,
-      logType: logs.logType,
-      body: logs.body,
-    })
-    .from(logs)
-    .where(
-      and(
-        inArray(logs.sessionId, treeIds),
-        inArray(logs.logType, ['claude', 'claude-subagent']),
-      ),
-    )
-    .orderBy(asc(logs.id));
-  if (bodyRows.length === 0) return;
-
-  // A node normally has exactly one claude/claude-subagent log; group defensively so a node
-  // is written once from all of its lines rather than once per log (the last write winning).
-  const linesBySession = new Map<number, object[]>();
-  for (const row of bodyRows) {
-    const body: unknown = row.body;
-    if (!Array.isArray(body)) continue;
-    const lines = linesBySession.get(row.sessionId) ?? [];
-    for (const line of body as unknown[]) {
-      if (typeof line === 'object' && line !== null) lines.push(line);
-    }
-    linesBySession.set(row.sessionId, lines);
-  }
-  if (linesBySession.size === 0) return;
+  const transcripts = await extraction.transcriptsOf(db, treeIds);
+  if (transcripts.length === 0) return;
 
   const repoRoots = await resolveSessionRepoRoots(db, rootSessionRowId);
   const scopes = await resolveFileStatsScopes(
@@ -260,12 +229,22 @@ export async function rewriteSessionTreeFileStats(
     await resolveSessionTreeRepoUrls(db, rootSessionRowId),
     uploaderUserId,
   );
+  const fileCategories = scopes.map(({ categories }) => categories);
 
-  for (const [sessionRowId, lines] of linesBySession) {
-    await writeSessionFileStats(db, sessionRowId, lines, repoRoots, scopes);
+  for (const node of transcripts) {
+    await extraction.withTranscript(db, node.logIds, async (file) => {
+      const stats = await extraction.run('file-stats', file, {
+        repoRoots,
+        fileCategories,
+      });
+      await replaceSessionFileStats(
+        db,
+        node.sessionRowId,
+        scopes.map(({ scope }, i) => ({ scope, stats: stats[i] })),
+      );
+      // The OKF access rows (FR-3) depend on the same roots: a node ingested before its tree's
+      // artisyn log stored none (no root).
+      await rebuildNodeOkfAccess(db, extraction, node, file, repoRoots);
+    });
   }
-
-  // The OKF access rows (FR-3) depend on the same roots, so the heal rebuilds them from the
-  // same reparsed bodies: a node ingested before its tree's artisyn log stored none (no root).
-  await rebuildOkfAccessForNodes(db, bodyRows, () => repoRoots);
 }

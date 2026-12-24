@@ -6,36 +6,26 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { SchedulerRegistry } from '@nestjs/schedule';
-import { sql } from 'drizzle-orm';
-import { promisify } from 'util';
-import * as zlib from 'zlib';
 import { readPositiveIntEnv } from '../common/env-int';
 import { RebuildGovernor } from '../common/load-governor/rebuild-governor';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
-
-const gzipAsync = promisify(zlib.gzip);
+import { type BlockKey, LogBodyWriter } from './body-blocks/log-body-writer';
 
 const TICK_INTERVAL_NAME = 'log-body-gz-tick';
-
-/** gzip level of `logs.body_gz` (DD-9). */
-export const LOG_BODY_GZIP_LEVEL = 6;
 
 /** Tick interval when `LOG_BODY_GZ_INTERVAL_MS` is unset or invalid. */
 export const DEFAULT_LOG_BODY_GZ_INTERVAL_MS = 15_000;
 
-/** Outcome of building one row's compressed copy. */
+/** Outcome of compressing one block. */
 type BuildOutcome = 'none' | 'built' | 'failed';
 
 /**
- * Builder of the pre-compressed log bodies (impl-plan DD-9 / DD-10 / DD-14a of
- * 2026-11-23-session-logs-streaming).
- *
- * `logs.body_gz` holds the gzip (level {@link LOG_BODY_GZIP_LEVEL}) of `body::text` for the
- * `artisyn`, `claude` and `claude-subagent` rows; it is valid while `body_gz_rev = body_rev`.
- * Every body write bumps `body_rev` (trigger `logs_body_guard`), so the copy goes stale on its
- * own and this drain rebuilds it. Rows written before migration 0096 have `body_rev` NULL and
- * get a revision here.
+ * Compresses stored log bodies ahead of their readers. Each block of a body keeps its own gzip
+ * part (`log_blocks.gz`), and the read routes join the parts into one gzip stream. A written block
+ * has no part, so it is pending here again; the unchanged blocks of the body keep theirs. Blocks of
+ * every log type are compressed. A body that is still in `logs.body` gets its parts after it has
+ * moved to blocks.
  *
  * Triggers, one drain (the `ToolUsageRebuildService` pattern):
  * - the first tick on module init, then a `SchedulerRegistry` interval every
@@ -43,17 +33,12 @@ type BuildOutcome = 'none' | 'built' | 'failed';
  * - {@link notify}, the post-commit nudge from ingest and zip import. A nudge that arrives
  *   while a pass is running schedules one more pass right after it.
  *
- * Each unit of work, after `RebuildGovernor.admit()`, is one transaction that:
- * 1. claims ONE row matching the `idx_logs_body_gz_pending` predicate, newest first,
- *    `FOR UPDATE SKIP LOCKED` (safe across a cluster; an ingest of that row waits for it);
- * 2. reads `body::text` and `body_rev` (one body in memory at a time);
- * 3. gzips it;
- * 4. stores the copy with its revision, assigning one from `logs_body_rev_seq` when the row
- *    has none, guarded by `body_rev IS NOT DISTINCT FROM` the revision read.
+ * Each unit of work, after `RebuildGovernor.admit()`, is one transaction that locks ONE block
+ * (`FOR UPDATE SKIP LOCKED`, safe across a cluster; an ingest that rewrites this block waits for
+ * it), compresses its text and stores the part. So one block is in memory at a time.
  *
- * The update never touches `body`, so the trigger does not fire. A row whose build fails is
- * logged and skipped for the rest of the pass, so a poison row cannot spin the drain; it is
- * retried on the next pass.
+ * A block that fails is logged and skipped for the rest of the pass, so it cannot spin the drain;
+ * it is retried on the next pass.
  */
 @Injectable()
 export class LogBodyGzService implements OnModuleInit, OnModuleDestroy {
@@ -66,6 +51,7 @@ export class LogBodyGzService implements OnModuleInit, OnModuleDestroy {
     @Inject(DRIZZLE) private readonly db: DrizzleDb,
     private readonly schedulerRegistry: SchedulerRegistry,
     private readonly governor: RebuildGovernor,
+    private readonly bodyWriter: LogBodyWriter,
   ) {}
 
   onModuleInit(): void {
@@ -123,19 +109,19 @@ export class LogBodyGzService implements OnModuleInit, OnModuleDestroy {
       this.rerunRequested = false;
       const built = await this.drain();
       if (built > 0) {
-        this.logger.log(`Built compressed copies of ${built} log bod(ies)`);
+        this.logger.log(`Compressed ${built} block(s) of log bodies`);
       }
     } while (this.rerunRequested && !this.stopped);
   }
 
-  /** Builds every pending copy, one row per transaction. Returns the number built. */
+  /** Compresses every pending block, one per transaction. Returns the number compressed. */
   async drain(): Promise<number> {
-    const failedIds: number[] = [];
+    const failed: BlockKey[] = [];
     let built = 0;
     while (!this.stopped) {
       await this.governor.admit();
       if (this.stopped) break;
-      const outcome = await this.buildOne(failedIds);
+      const outcome = await this.buildOne(failed);
       if (outcome === 'none') break;
       if (outcome === 'built') built++;
     }
@@ -143,64 +129,24 @@ export class LogBodyGzService implements OnModuleInit, OnModuleDestroy {
     return built;
   }
 
-  /**
-   * Claims and builds one pending row (steps above). `failedIds` are skipped and receive the
-   * id of a row whose build fails.
-   */
-  private async buildOne(failedIds: number[]): Promise<BuildOutcome> {
-    const claim: { id: number | null } = { id: null };
+  /** Claims and compresses one block. Blocks in `failed` are skipped; a failed one joins them. */
+  private async buildOne(failed: BlockKey[]): Promise<BuildOutcome> {
+    const claim: { key: BlockKey | null } = { key: null };
     try {
       return await this.db.transaction(async (tx) => {
-        const skip = sql`${`{${failedIds.join(',')}}`}::bigint[]`;
-        const claimed = (
-          await tx.execute(sql`
-            SELECT id FROM logs
-            WHERE log_type IN ('artisyn', 'claude', 'claude-subagent')
-              AND body IS NOT NULL
-              AND (body_rev IS NULL OR body_gz_rev IS DISTINCT FROM body_rev)
-              AND id <> ALL(${skip})
-            ORDER BY id DESC
-            LIMIT 1
-            FOR UPDATE SKIP LOCKED
-          `)
-        ).rows as { id: number | string }[];
-        if (claimed.length === 0) return 'none';
-        const id = Number(claimed[0].id);
-        claim.id = id;
-
-        const read = (
-          await tx.execute(sql`
-            SELECT body::text AS t, body_rev::text AS rev FROM logs WHERE id = ${id}
-          `)
-        ).rows as { t: string | null; rev: string | null }[];
-        const text = read[0]?.t ?? null;
-        if (text === null) {
-          // Unreachable (the claim requires a body); skip it for the rest of the pass.
-          failedIds.push(id);
-          return 'failed';
-        }
-        const readRev = read[0].rev;
-
-        const gz = await gzipAsync(Buffer.from(text, 'utf8'), {
-          level: LOG_BODY_GZIP_LEVEL,
-        });
-
-        await tx.execute(sql`
-          UPDATE logs
-          SET body_rev = r.rev, body_gz = ${gz}, body_gz_rev = r.rev
-          FROM (
-            SELECT COALESCE(body_rev, nextval('logs_body_rev_seq')) AS rev
-            FROM logs WHERE id = ${id}
-          ) r
-          WHERE logs.id = ${id}
-            AND logs.body_rev IS NOT DISTINCT FROM ${readRev}::bigint
-        `);
+        claim.key = await this.bodyWriter.claimUncompressed(tx, failed);
+        if (claim.key === null) return 'none';
+        await this.bodyWriter.compress(tx, claim.key);
         return 'built';
       });
     } catch (err: unknown) {
-      if (claim.id === null) throw err;
-      failedIds.push(claim.id);
-      this.logFailure(`Log body gzip of row ${claim.id} failed`, err);
+      if (claim.key === null) throw err;
+      failed.push(claim.key);
+      const { logId, blockNo } = claim.key;
+      this.logFailure(
+        `Compressing block ${blockNo} of log ${logId} failed`,
+        err,
+      );
       return 'failed';
     }
   }

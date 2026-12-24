@@ -20,8 +20,10 @@
 //   Closes F.1 #2 (identify/azure = 404) and #10 (comparison with the real secret values).
 import { request as pwRequest, type APIRequestContext } from '@playwright/test';
 import { createHash, randomBytes } from 'crypto';
-import { test, expect } from '../fixtures';
-import { DEFAULT_ADMIN_CONTACT_EMAIL, DEFAULT_DATABASE_URL, SCENARIO_EMAIL_DOMAIN, type AuthMode } from '../modes';
+import { test, expect, loginPastBackoff } from '../fixtures';
+import { createM2mUser, m2mClient } from '../helpers/m2m';
+import { extractTokenFromEmailBody, findLatestMessageTo } from '../helpers/mailpit';
+import { DEFAULT_ADMIN_CONTACT_EMAIL, DEFAULT_DATABASE_URL, SCENARIO_EMAIL_DOMAIN, STAND_M2M_TOKEN, type AuthMode } from '../modes';
 
 type Call = { method: 'GET' | 'POST'; path: string };
 
@@ -408,4 +410,115 @@ test('@S-AUTH-07 mode matrix: what exists in this mode and what answers 404 @mod
       await anonymous.dispose();
     }
   });
+
+  // Mode E: S-AUTH-10, step 18.
+  if (stand.authMode !== 'cognito-oauth') {
+    await test.step('7. M2M (2026-12-23 m2m-platform-token AC-5): a user the platform created by email signs in for the first time by the path of this mode, into the same account; no second one appears', async () => {
+      const m2m = m2mClient(stand.url, STAND_M2M_TOKEN);
+      const runId = randomBytes(4).toString('hex');
+      const addr = (label: string) => `m2m-${label}-${runId}@${SCENARIO_EMAIL_DOMAIN}`;
+      const password = `M2m-${runId}-Pass1!`;
+      const anonymous = await pwRequest.newContext({ baseURL: stand.url });
+      const contexts = [anonymous];
+
+      const redeem = async (tokenSource: string) => {
+        const res = await anonymous.post('/api/v1/auth/reset-password', {
+          data: { token: extractTokenFromEmailBody(tokenSource), password, passwordConfirm: password },
+        });
+        expect(res.ok(), `reset-password: ${await res.text()}`).toBe(true);
+      };
+      const login = async (email: string) => {
+        const ctx = await pwRequest.newContext({ baseURL: stand.url });
+        contexts.push(ctx);
+        return { ctx, res: await loginPastBackoff(ctx, email, password) };
+      };
+      const expectSameAccount = async (ctx: APIRequestContext, user: { id: number; email: string }) => {
+        const me = await ctx.get('/api/v1/auth/me');
+        expect(me.status()).toBe(200);
+        expect(await me.json()).toMatchObject({ id: user.id, email: user.email });
+        const { rows } = await db.query<{ id: number }>('SELECT id FROM users WHERE lower(email) = lower($1)', [user.email]);
+        expect(rows).toEqual([{ id: user.id }]);
+      };
+      const expectSignIn = async (user: { id: number; email: string }) => {
+        const { ctx, res } = await login(user.email);
+        expect(res.ok(), `login ${user.email}: ${await res.text()}`).toBe(true);
+        await expectSameAccount(ctx, user);
+      };
+      const forgotPassword = async (email: string) => {
+        const res = await anonymous.post('/api/v1/auth/forgot-password', { data: { email } });
+        expect(res.status()).toBe(200);
+      };
+      const expectSignupTaken = async (email: string) => {
+        const res = await anonymous.post('/api/v1/auth/signup', { data: { email, password, passwordConfirm: password } });
+        expect(res.status(), 'a signup makes no second account').toBe(409);
+      };
+
+      /** The link an admin copies in the admin panel (Users → Reset Password). */
+      const adminLink = async (userId: number): Promise<string> => {
+        const res = await admin.api.post(`/api/v1/users/${userId}/reset-password-link`);
+        expect(res.status()).toBe(200);
+        const body: { resetUrl: string } = await res.json();
+        return body.resetUrl;
+      };
+
+      try {
+        // A password link is a sign-in as that person, and so is a changed address with "Forgot
+        // password?": the token can get neither in any mode.
+        const victim = await createM2mUser(m2m, { email: addr('nolink') });
+        await m2m.expectError(404, 'route_not_found', 'POST', `/users/${victim.id}/password-link`);
+        await m2m.expectError(404, 'route_not_found', 'PATCH', `/users/${victim.id}`, { email: addr('stolen') });
+        const { rows: links } = await db.query('SELECT 1 FROM password_reset_tokens WHERE user_id = $1', [victim.id]);
+        expect(links).toEqual([]);
+
+        if (stand.authMode === 'none') {
+          const user = await createM2mUser(m2m, { email: addr('plain'), sendSetPasswordEmail: true });
+          expect(user.emailDelivery).toBe('not_available');
+          expect((await anonymous.post('/api/v1/auth/identify', { data: { email: user.email.toUpperCase() } })).status()).toBe(200);
+          await expectSameAccount(anonymous, user);
+        }
+
+        if (stand.authMode === 'password') {
+          // No mail on this stand: an admin of Log Hub hands the link to the person.
+          const user = await createM2mUser(m2m, { email: addr('link'), sendSetPasswordEmail: true });
+          expect(user.emailDelivery).toBe('not_available');
+          await expectSignupTaken(user.email);
+          await redeem(await adminLink(user.id));
+          await expectSignIn(user);
+        }
+
+        if (stand.authMode === 'password-confirm') {
+          const emailed = await createM2mUser(m2m, { email: addr('emailed'), sendSetPasswordEmail: true });
+          expect(emailed.emailDelivery).toBe('sent');
+          await expectSignupTaken(emailed.email);
+          // The link reached the mailbox, so using it confirms the address too.
+          await redeem(await findLatestMessageTo(emailed.email));
+          await expectSignIn(emailed);
+
+          const forgot = await createM2mUser(m2m, { email: addr('forgot') });
+          await forgotPassword(forgot.email);
+          await redeem(await findLatestMessageTo(forgot.email));
+          await expectSignIn(forgot);
+
+          // A link handed over by an admin proves nothing about the mailbox.
+          const handed = await createM2mUser(m2m, { email: addr('handed') });
+          await redeem(await adminLink(handed.id));
+          expect((await login(handed.email)).res.ok(), 'the address is still to be confirmed').toBe(false);
+        }
+
+        if (stand.authMode === 'strict-managed') {
+          const emailed = await createM2mUser(m2m, { email: addr('emailed'), sendSetPasswordEmail: true });
+          expect(emailed.emailDelivery).toBe('sent');
+          await redeem(await findLatestMessageTo(emailed.email));
+          await expectSignIn(emailed);
+
+          const forgot = await createM2mUser(m2m, { email: addr('forgot') });
+          await forgotPassword(forgot.email);
+          await redeem(await findLatestMessageTo(forgot.email));
+          await expectSignIn(forgot);
+        }
+      } finally {
+        await Promise.all(contexts.map((c) => c.dispose()));
+      }
+    });
+  }
 });

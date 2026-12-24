@@ -3,7 +3,7 @@ type: Test Strategy
 title: Test Strategy Overview
 description: The test suites of this repo — scenarios on an isolated stand, API vs DB contracts, doc-driven algorithm units (the only unit tests left, since 2026-10-16), the legacy tests/e2e remainder — the canonical commands and health checks, the shared-DB rule, the 80 % scenario-coverage target and where a new test belongs.
 tags: [testing, strategy, overview]
-generated: { by: "claude-code", at: "2026-12-08T20:00:00+03:00" }
+generated: { by: "claude-code", at: "2026-12-24T02:10:00+04:00" }
 ---
 
 The repo's tests are organised around **user scenarios on an isolated stand**. The scenario suite
@@ -22,6 +22,7 @@ code. Start here, then open the suite you need:
 | Client vitest runner (algorithm tests) | Vitest | `client/src/**` | [client-unit-tests.md](./client-unit-tests.md) |
 | Hook `node:test` runner (algorithm tests) | `node --test` | `hook/.claude/telemetry_tool/__tests__/` | below |
 | **Legacy e2e** (specs not yet replaced by scenarios) | Playwright against the running dev app | `tests/e2e/` | [e2e-tests.md](./e2e-tests.md) |
+| Memory-limited check of very large transcripts, ingest timing of two images (manual, not a health check) | `node scripts/load-test/large-transcript.js` against a Docker image; options in its header | `scripts/load-test/` | [upload-queue.md](../upload-queue.md#memory-of-large-transcripts) |
 | Manual pre-prod run | `/big-prod-e2e-test` skill | `.claude/skills/big-prod-e2e-test/` | [big-prod-e2e-test.md](./big-prod-e2e-test.md) |
 
 Never add another unit, component or `*.e2e-spec.ts` test in any package (CLAUDE.md → "Test

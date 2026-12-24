@@ -144,7 +144,7 @@ export interface SystemTurnDurationEvent extends BaseEvent {
 export interface SystemCompactBoundaryEvent extends BaseEvent {
   subtype: 'compact_boundary';
   compactMetadata?: {
-    preTokens: number;
+    preTokens?: number;
     postTokens?: number;
     durationMs?: number;
     trigger?: string;

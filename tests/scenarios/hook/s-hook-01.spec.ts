@@ -114,6 +114,7 @@ import {
   startReceiver,
   stopReceiver,
   QUIET_HOOK_CONFIG,
+  FAST_REALTIME_MS,
   HOOK_SPAWN_SLACK_MS,
   type ReceiverProcess,
   type FakeLogHub,
@@ -869,7 +870,7 @@ test('@S-HOOK-01 a Stop run uploads the right files in the right order and never
       writeConfig(repo, { base: { ...QUIET_HOOK_CONFIG, serverUrl: oldHub.url, sendLogsTimeoutMs: 5000 }, local: { apiKey: API_KEY } });
       const otelDir = path.join(telemetryDir(repo), 'otel');
       fs.mkdirSync(otelDir, { recursive: true });
-      const started = await startReceiver(toolDir, { dir: otelDir, owner: { gitRoot: repo, repo: 'git@git.arrakis.test:scn/hook01/old-server.git' } });
+      const started = await startReceiver(toolDir, { dir: otelDir, owner: { gitRoot: repo, repo: 'git@git.arrakis.test:scn/hook01/old-server.git' }, realtimeMinIntervalMs: FAST_REALTIME_MS });
       receiver = started.receiver;
       const sid = 'rt-old-1';
       const turn = otelTurn('hk01', new Date(Date.now() - 6 * 60_000));
@@ -895,9 +896,9 @@ test('@S-HOOK-01 a Stop run uploads the right files in the right order and never
       await expect.poll(receiverLog, { timeout: 15_000, intervals: [200] }).toMatch(/rt-disable/);
       await post('/v1/logs', { resourceLogs: [{ resource, scopeLogs: [{ scope: { name: 'com.anthropic.claude_code.events' }, logRecords: callLines('rt-old-2', otelTurn('hk02', new Date())).map((l) => l.record) }] }] });
       // Negative window: nothing observable marks "no retry happened", so wait one receiver realtime
-      // interval (RT_MIN_INTERVAL_MS = 5 s, not tunable) plus a 1 s margin — a still-enabled
+      // interval (FAST_REALTIME_MS) plus a 1 s margin — a still-enabled
       // realtime path would have sent the second batch within it.
-      await new Promise((resolve) => setTimeout(resolve, 5_000 + 1_000));
+      await new Promise((resolve) => setTimeout(resolve, FAST_REALTIME_MS + 1_000));
       expect(realtime(), 'silence after the 404: no retry, no second session').toHaveLength(1);
       await stopReceiver(receiver);
 

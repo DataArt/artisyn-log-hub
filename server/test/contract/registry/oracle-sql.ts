@@ -8,6 +8,43 @@ export function isoSql(expr: string): string {
 }
 
 /**
+ * The whole body (a JSON array of lines) of the `logs` row aliased `log`, wherever it is stored: in
+ * `logs.body`, or in `log_blocks` once it has moved there.
+ */
+export function logBodySql(log: string): string {
+  return `coalesce(${log}.body,
+                  (SELECT jsonb_agg(be.line ORDER BY bb.block_no, be.n)
+                     FROM log_blocks bb
+                    CROSS JOIN jsonb_array_elements(bb.body) WITH ORDINALITY AS be(line, n)
+                    WHERE bb.log_id = ${log}.id))`;
+}
+
+/**
+ * Moves every body of the world out of `logs.body` into `log_blocks`, `linesPerBlock` lines a
+ * block. The world itself holds only bodies that have not moved. The checksum is that of the jsonb
+ * text, not of the canonical JSON the server writes: no reader computes it again.
+ */
+export function moveBodiesSql(linesPerBlock: number): string {
+  return `WITH line AS (
+      SELECT l.id AS log_id, (e.n - 1)::int AS n, e.line
+        FROM logs l CROSS JOIN jsonb_array_elements(l.body) WITH ORDINALITY AS e(line, n)
+    ), block AS (
+      SELECT log_id, n / ${linesPerBlock} AS block_no, min(n) AS first_line,
+             count(*)::int AS line_count, jsonb_agg(line ORDER BY n) AS body
+        FROM line GROUP BY log_id, n / ${linesPerBlock}
+    ), written AS (
+      INSERT INTO log_blocks (log_id, block_no, first_line, line_count, bytes, checksum, body)
+      SELECT log_id, block_no, first_line, line_count, octet_length(body::text),
+             encode(sha256(convert_to(body::text, 'UTF8')), 'hex'), body
+        FROM block
+      RETURNING log_id
+    )
+    UPDATE logs l
+       SET body = NULL,
+           body_block_count = (SELECT count(*) FROM written w WHERE w.log_id = l.id)`;
+}
+
+/**
  * USD cost of ONE session's own tokens (`stats` = a `session_stats` alias), priced with the
  * newest `model_pricing` row in effect today; NULL for a model without a price. Rates are USD per
  * million tokens; 5-minute and 1-hour cache writes have their own rates.

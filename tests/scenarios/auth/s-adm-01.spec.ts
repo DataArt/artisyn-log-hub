@@ -22,6 +22,9 @@ import { randomBytes } from 'crypto';
 import { test, expect, type ScenarioUser } from '../fixtures';
 import { inviteAndAccept, skipNewUserNudge } from '../helpers/teams';
 import { insertRow } from '../helpers/db-seed';
+import { ownStandTest } from '../helpers/own-stand';
+import { bearer, createPat, daysAhead, expectRefused, OWN_PATS, ownPats, readWith, savePatSettings, setPatAllowed } from '../helpers/pat';
+import type { AdminPatPage, PatAdminSettings, PatUsageReport } from '../../../client/src/models/personal-access-tokens';
 import { ADMIN_TABS } from '../../../client/src/viewer/tab-ids';
 
 const TAB_LABELS: Record<(typeof ADMIN_TABS)[number], string> = {
@@ -34,6 +37,8 @@ const TAB_LABELS: Record<(typeof ADMIN_TABS)[number], string> = {
   'data-retention': 'Data Retention',
   auth: 'Auth',
   'model-pricing': 'Model Pricing',
+  'access-tokens': 'Access Tokens',
+  m2m: 'M2M',
 };
 
 const tab = (page: Page, id: string) => page.getByTestId(`tab-admin-${id}`);
@@ -261,9 +266,12 @@ test('@S-ADM-01 admin panel only for admins, tabs and deep links work @mode-a @m
     await expect(card).toContainText('Size as of');
   });
 
-  await test.step('5. UI: all 9 tabs activate; no NaN / undefined / null on screen, no page errors', async () => {
-    await expect(page.getByRole('tab')).toHaveText(ADMIN_TABS.map((id) => TAB_LABELS[id]));
-    for (const id of ADMIN_TABS) {
+  await test.step('5. UI: all tabs activate; no NaN / undefined / null on screen, no page errors', async () => {
+    // The M2M tab exists only on a stand started with an M2M token.
+    const m2m = (await (await admin.api.get('/api/v1/admin/m2m')).json()) as { configured: boolean };
+    const shown = ADMIN_TABS.filter((id) => id !== 'm2m' || m2m.configured);
+    await expect(page.getByRole('tab')).toHaveText(shown.map((id) => TAB_LABELS[id]));
+    for (const id of shown) {
       await tab(page, id).click();
       await expect(tab(page, id), id).toHaveAttribute('data-state', 'active');
       const panel = page.getByRole('tabpanel');
@@ -409,5 +417,213 @@ test('@S-ADM-01 admin panel only for admins, tabs and deep links work @mode-a @m
     expect(saved.base).not.toBeNull();
     expect(saved.base?.tiers).toBeNull();
     expect(pageErrors).toEqual([]);
+  });
+});
+
+// --- 2026-12-22 pat-api-access-skill ---
+// The server switch and the limits of personal access tokens. On a stand of its own: it turns tokens
+// off, restarts the server with other env values and needs settings nobody has saved yet.
+const patTest = ownStandTest('a');
+
+patTest('@S-ADM-01 personal access tokens: server switch, maximum lifetime, list, usage, env limits @mode-a @serial', async ({
+  ownStand,
+  api,
+  db,
+  users,
+  page,
+}) => {
+  patTest.setTimeout(300_000);
+  const admin = await users.user('admin', { label: 'adm1-pat-admin' });
+  const ann = await users.user('user', { label: 'adm1-pat-ann' });
+  const bob = await users.user('user', { label: 'adm1-pat-bob' });
+  await skipNewUserNudge(page);
+  await admin.signIn(page);
+
+  const settingsCard = page.getByTestId('pat-settings');
+  const enabledSwitch = page.getByTestId('pat-enabled-switch');
+  const maxLifetime = page.getByTestId('pat-max-lifetime');
+  const saveMaximum = page.getByTestId('pat-max-lifetime-save');
+  const rows = page.getByTestId('admin-pat-row');
+  const openTab = async (view = '') => {
+    await page.goto(`/#/admin?tab=access-tokens${view}`);
+    await page.reload();
+    await expect(page.getByTestId('admin-access-tokens-tab')).toBeVisible({ timeout: 15_000 });
+  };
+  const adminTokens = async (params: Record<string, string | number>): Promise<AdminPatPage> => {
+    const res = await admin.api.get('/api/v1/admin/pat/tokens', { params });
+    expect(res.status()).toBe(200);
+    return res.json();
+  };
+
+  const settingsNow = async (): Promise<PatAdminSettings> => (await admin.api.get('/api/v1/admin/pat/settings')).json();
+
+  await patTest.step('14. AC-2: on a fresh server tokens are off, in the admin tab and for a user, who cannot create one', async () => {
+    expect(await settingsNow()).toEqual({ enabled: false, forcedOffByEnv: false, maxLifetimeDays: 365, envMaxLifetimeDays: null });
+    await openTab();
+    await expect(enabledSwitch).toHaveAttribute('data-state', 'unchecked');
+    await expect(settingsCard).toContainText('No one can create or use a token.');
+    await setPatAllowed(admin, ann, true);
+    await setPatAllowed(admin, bob, true);
+    expect((await ownPats(ann)).availability.state).toBe('disabled');
+    await expectRefused(ann.api.post(OWN_PATS, { data: { name: 'early', expiresAt: daysAhead(30) } }), 403, 'pat_disabled');
+  });
+
+  const { annPat, bobPat } = await patTest.step('15. AC-2 UI: switched on → creating works; switched off → the token gets 401; on again → the same token works', async () => {
+    await enabledSwitch.click();
+    await expect(settingsCard).toContainText('Turning this off rejects every token');
+    const annPat = await createPat(ann, 'ann report');
+    const bobPat = await createPat(bob, 'bob report');
+    expect((await readWith(api, annPat.token)).status()).toBe(200);
+    await enabledSwitch.click();
+    await expect(settingsCard).toContainText('No one can create or use a token.');
+    await expectRefused(readWith(api, annPat.token), 401, 'pat_disabled');
+    await enabledSwitch.click();
+    await expect(settingsCard).toContainText('Turning this off rejects every token');
+    expect((await readWith(api, annPat.token)).status()).toBe(200);
+    return { annPat, bobPat };
+  });
+
+  await patTest.step('16. AC-2, AC-12, AC-16 UI: no maximum → a token without expiry; a maximum of 30 days → longer ones are refused, and an older token gets 401 and is «expired»', async () => {
+    await maxLifetime.fill('');
+    await saveMaximum.click();
+    await expect.poll(async () => (await settingsNow()).maxLifetimeDays).toBeNull();
+    const old = await createPat(bob, 'forty days old', null);
+    expect(old.expiresAt).toBeNull();
+    await db.query(`UPDATE personal_access_tokens SET created_at = now() - interval '40 days' WHERE id = $1`, [old.id]);
+    expect((await readWith(api, old.token)).status()).toBe(200);
+
+    await maxLifetime.fill('30');
+    await saveMaximum.click();
+    await expect.poll(async () => (await settingsNow()).maxLifetimeDays).toBe(30);
+    await expectRefused(readWith(api, old.token), 401, 'pat_expired');
+    await expect(rows.filter({ hasText: 'forty days old' })).toContainText('expired');
+    expect((await ownPats(bob)).tokens.find((t) => t.id === old.id)?.status).toBe('expired');
+    for (const expiresAt of [daysAhead(60), null]) {
+      await expectRefused(ann.api.post(OWN_PATS, { data: { name: 'too long', expiresAt } }), 400, 'pat_lifetime_exceeded');
+    }
+  });
+
+  await patTest.step('17. AC-8 UI: the list has the tokens of both users with their status; it filters by user and status; Revoke → the token gets 401', async () => {
+    await openTab();
+    await expect(rows).toHaveCount(3);
+    const filterUser = page.getByTestId('admin-pat-user');
+    const filterStatus = page.getByTestId('admin-pat-status');
+    await filterUser.selectOption({ label: bob.email });
+    await expect(rows).toHaveCount(2);
+    await filterStatus.selectOption('active');
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText('bob report');
+    await page.getByRole('button', { name: `Revoke bob report of ${bob.email}` }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Revoke' }).click();
+    await expect(page.getByText('No tokens match the filters.')).toBeVisible();
+    await filterStatus.selectOption('revoked');
+    await expect(rows).toContainText('bob report');
+    await expectRefused(readWith(api, bobPat.token), 401, 'pat_revoked');
+    expect((await readWith(api, annPat.token)).status(), 'the other user’s token').toBe(200);
+    expect((await adminTokens({ userId: ann.id })).tokens.map((t) => t.name)).toEqual(['ann report']);
+  });
+
+  /** Requests of the last hours as the admin's usage route counts them. */
+  const usage = async (params: Record<string, string | number> = {}): Promise<PatUsageReport> => {
+    const from = new Date(Date.now() - 2 * 3_600_000).toISOString();
+    const to = new Date(Date.now() + 60_000).toISOString();
+    const res = await admin.api.get('/api/v1/admin/pat/usage', { params: { from, to, ...params } });
+    expect(res.status()).toBe(200);
+    return res.json();
+  };
+
+  await patTest.step('18. AC-10: 5 requests, 2 of them refused → within a minute the hour, for all users, the user and the token, and the UI show exactly that', async () => {
+    const carl = await users.user('user', { label: 'adm1-pat-carl' });
+    await setPatAllowed(admin, carl, true);
+    const pat = await createPat(carl, 'carl counted');
+    const firstHour = Math.floor(Date.now() / 3_600_000);
+    for (let i = 0; i < 3; i += 1) expect((await readWith(api, pat.token)).status()).toBe(200);
+    for (let i = 0; i < 2; i += 1) {
+      await expectRefused(api.get('/api/v1/admin/users', { headers: bearer(pat.token) }), 403, 'pat_route_not_allowed');
+    }
+    const lastHour = Math.floor(Date.now() / 3_600_000);
+    const mine = { requests: 5, refused: 2 };
+    await expect.poll(async () => (await usage({ tokenId: pat.id })).totals, { timeout: 60_000, intervals: [1000] }).toEqual(mine);
+
+    // Ann's and Bob's requests of the steps before: written by the same flush.
+    const others = [await usage({ userId: ann.id }), await usage({ userId: bob.id })];
+    const everyone = others.reduce(
+      (sum, { totals }) => ({ requests: sum.requests + totals.requests, refused: sum.refused + totals.refused }),
+      mine,
+    );
+    for (const [params, totals] of [[{ tokenId: pat.id }, mine], [{ userId: carl.id }, mine], [{}, everyone]] as const) {
+      const report = await usage(params);
+      expect(report.totals).toEqual(totals);
+      const sum = report.buckets.reduce((s, b) => ({ requests: s.requests + b.requests, refused: s.refused + b.refused }), { requests: 0, refused: 0 });
+      expect(sum, 'the hours add up to the totals').toEqual(totals);
+    }
+    for (const { hour } of (await usage({ tokenId: pat.id })).buckets) {
+      expect([firstHour, lastHour]).toContain(Date.parse(hour) / 3_600_000);
+    }
+
+    await openTab();
+    await page.getByTestId('admin-pat-view-usage').click();
+    await expect(page).toHaveURL(/view=usage/);
+    const requests = page.getByTestId('admin-pat-usage-requests');
+    const refused = page.getByTestId('admin-pat-usage-refused');
+    await expect(requests).toHaveText(String(everyone.requests));
+    await expect(refused).toHaveText(String(everyone.refused));
+    await expect(page.getByTestId('admin-pat-usage-chart')).toBeVisible();
+    await page.getByTestId('admin-pat-user').selectOption({ label: carl.email });
+    await expect(requests).toHaveText('5');
+    await expect(refused).toHaveText('2');
+    await page.getByTestId('admin-pat-usage-token').selectOption(String(pat.id));
+    await expect(requests).toHaveText('5');
+    await page.getByTestId('admin-pat-usage-period').selectOption('7');
+    await expect(requests).toHaveText('5');
+  });
+
+  await patTest.step('19. AC-2, AC-16: PAT_ENABLED=false and PAT_MAX_LIFETIME_DAYS=60 win over the admin: the switch is locked with the reason, a larger or empty maximum cannot be saved', async () => {
+    await savePatSettings(admin, true, 365);
+    await ownStand.restart({ PAT_ENABLED: 'false', PAT_MAX_LIFETIME_DAYS: '60' });
+    expect(await settingsNow()).toEqual({ enabled: false, forcedOffByEnv: true, maxLifetimeDays: 60, envMaxLifetimeDays: 60 });
+    await expectRefused(readWith(api, annPat.token), 401, 'pat_disabled');
+    await openTab();
+    await expect(enabledSwitch).toBeDisabled();
+    await expect(settingsCard).toContainText('Forced off by a server environment variable (PAT_ENABLED)');
+    await expect(settingsCard).toContainText('From 1 to 60, the limit set by the server environment');
+    for (const value of ['90', '']) {
+      await maxLifetime.fill(value);
+      await expect(maxLifetime).toHaveAttribute('aria-invalid', 'true');
+      await expect(saveMaximum).toBeDisabled();
+    }
+    const put = (enabled: boolean, maxLifetimeDays: number | null) =>
+      admin.api.put('/api/v1/admin/pat/settings', { data: { enabled, maxLifetimeDays } });
+    await expectRefused(put(true, 60), 409, 'pat_forced_off');
+    await expectRefused(put(false, 90), 400, 'pat_max_lifetime_above_env');
+    await expectRefused(put(false, null), 400, 'pat_max_lifetime_above_env');
+  });
+
+  await patTest.step('20. AC-20: PAT_MAX_CONCURRENT_REQUESTS=1: while one request runs, the next gets 429 with Retry-After and counts as refused; after it ends, requests pass again', async () => {
+    await ownStand.restart({ PAT_MAX_CONCURRENT_REQUESTS: '1' });
+    await savePatSettings(admin, true, 365);
+    const dora = await users.user('user', { label: 'adm1-pat-dora' });
+    await setPatAllowed(admin, dora, true);
+    const pat = await createPat(dora, 'dora parallel');
+    const teams = () => api.get('/api/v1/teams', { headers: bearer(pat.token) });
+    // The lock keeps the first request inside its handler for as long as the step needs.
+    const lock = await db.connect();
+    try {
+      await lock.query('BEGIN');
+      await lock.query('LOCK TABLE teams IN ACCESS EXCLUSIVE MODE');
+      const first = teams();
+      await expect
+        .poll(async () => (await db.query(`SELECT 1 FROM pg_locks WHERE relation = 'teams'::regclass AND NOT granted`)).rowCount, { timeout: 15_000 })
+        .toBeGreaterThan(0);
+      const second = await expectRefused(readWith(api, pat.token), 429, 'pat_too_many_requests');
+      expect(Number(second.headers()['retry-after'])).toBeGreaterThan(0);
+      await lock.query('ROLLBACK');
+      expect((await first).status()).toBe(200);
+    } finally {
+      await lock.query('ROLLBACK');
+      lock.release();
+    }
+    await expect.poll(async () => (await teams()).status()).toBe(200);
+    await expect.poll(async () => (await usage({ tokenId: pat.id })).totals.refused, { timeout: 60_000, intervals: [1000] }).toBe(1);
   });
 });

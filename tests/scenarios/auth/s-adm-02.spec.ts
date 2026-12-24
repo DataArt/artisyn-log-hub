@@ -27,8 +27,10 @@ import * as path from 'path';
 import { test, expect, loginPastBackoff } from '../fixtures';
 import { SCENARIO_EMAIL_DOMAIN } from '../modes';
 import { createApiKey } from '../helpers/api-key';
+import { createPat, daysAhead, expectRefused, OWN_PATS, ownPats, readWith, savePatSettings } from '../helpers/pat';
 import { postSessionLog } from '../helpers/prompt-session';
 import { hashResetToken } from '../helpers/reset-tokens';
+import { browserAs } from '../helpers/teams';
 
 const NEW_PASSWORD = 'Reset!Passw0rd#2468';
 
@@ -38,8 +40,9 @@ test('@S-ADM-02 admin manages users: role, reset link, e-mail change, deletion @
   db,
   users,
   page,
+  browser,
 }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(180_000);
   const runId = randomBytes(4).toString('hex');
   const a1 = await users.user('admin', { label: 'adm2-a1' });
   const a2 = await users.user('admin', { label: 'adm2-a2' });
@@ -330,6 +333,45 @@ test('@S-ADM-02 admin manages users: role, reset link, e-mail change, deletion @
     await expect(row(dis.email).getByTestId('admin-user-status')).toHaveText('active');
     expect(await freshSignIn(dis.email, dis.password)).toBe(200);
     await expect.poll(async () => (await disUpload(3)).status(), { timeout: 70_000, message: 'the key validates again (cache TTL)' }).toBe(201);
+  });
+
+  // --- 2026-12-22 pat-api-access-skill ---
+  await test.step('15. AC-9 UI: «PATs allowed» in the Users tab: without it a user cannot create an access token, and is told so; on → the token works; off → it gets 401 but stays active; on again → it works without a new one', async () => {
+    await savePatSettings(a1, true, 365);
+    const u5 = await users.user('user', { label: 'adm2-five' });
+    const create = { data: { name: 'five report', expiresAt: daysAhead(30) } };
+    await expectRefused(u5.api.post(OWN_PATS, create), 403, 'pat_user_not_allowed');
+    const { context, page: own } = await browserAs(browser, stand.url, u5, '/#/api-keys?tab=access-tokens');
+    try {
+      await expect(own.getByTestId('pat-unavailable')).toContainText('Access tokens are not enabled for you');
+      await expect(own.getByTestId('pat-create-form')).toHaveCount(0);
+
+      await page.goto('/#/admin?tab=all-users');
+      await page.reload();
+      const allowed = row(u5.email).getByTestId('admin-user-pat-allowed');
+      await expect(allowed).toHaveAttribute('data-state', 'unchecked', { timeout: 15_000 });
+      await allowed.click();
+      await expect(allowed).toHaveAttribute('data-state', 'checked');
+      await expect.poll(async () => (await ownPats(u5)).availability.state).toBe('available');
+      const pat = await createPat(u5, 'five report');
+      expect((await readWith(api, pat.token)).status()).toBe(200);
+
+      await allowed.click();
+      await expect.poll(async () => (await ownPats(u5)).availability.state).toBe('user_not_allowed');
+      await expectRefused(readWith(api, pat.token), 401, 'pat_user_not_allowed');
+      expect((await ownPats(u5)).tokens).toMatchObject([{ id: pat.id, status: 'active' }]);
+      await own.reload();
+      await expect(own.getByTestId('pat-rejected-list')).toContainText('five report');
+      await expect(own.getByTestId('pat-rejected-list')).toContainText('active');
+      const listed = await a1.api.get('/api/v1/admin/pat/tokens', { params: { userId: u5.id } });
+      expect(await listed.json()).toMatchObject({ tokens: [{ id: pat.id, status: 'active', userAllowed: false }] });
+
+      await expect(allowed).toBeEnabled();
+      await allowed.click();
+      await expect.poll(async () => (await readWith(api, pat.token)).status()).toBe(200);
+    } finally {
+      await context.close();
+    }
   });
 
   async function pwLogin(email: string, password: string): Promise<number> {

@@ -38,6 +38,7 @@ const SHIPPED = [
   'artisyn-hooks-installer/src',
   'artisyn-hooks-installer/package.json',
   'packages',
+  'm2m',
   'docs/changelog',
 ];
 

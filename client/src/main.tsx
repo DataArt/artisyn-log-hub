@@ -41,6 +41,7 @@ import {
   isEmbedMode,
   postEmbedMessage,
 } from './viewer/lib/embed-mode';
+import { clearSsoReturnPath, readSsoReturnPath } from './viewer/lib/sso-return';
 import { EmbedSignInFailed } from './viewer/components/EmbedSignInFailed';
 
 // Embed mode (2026-12-19 vscode-extension): reads `embed=vscode&as=<email>` from the hash once,
@@ -75,6 +76,11 @@ const ResetPasswordPage = lazyWithRetry(() =>
 const ConfirmEmailPage = lazyWithRetry(() =>
   import('./viewer/pages/auth-lazy-group').then((m) => ({
     default: m.ConfirmEmailPage,
+  })),
+);
+const ApiReferencePage = lazyWithRetry(() =>
+  import('./viewer/pages/auth-lazy-group').then((m) => ({
+    default: m.ApiReferencePage,
   })),
 );
 const MainPage = lazyWithRetry(() =>
@@ -310,11 +316,20 @@ function EmbedLayout() {
   );
 }
 
+// The index route: `/main`, or the page the user asked for before a single sign-on.
+function IndexRedirect() {
+  const [path] = useState(readSsoReturnPath);
+  useEffect(clearSsoReturnPath, []);
+  return <Navigate to={path} replace />;
+}
+
 function withSuspense(element: ReactElement) {
   return <Suspense fallback={<LazyFallback fullScreen />}>{element}</Suspense>;
 }
 
 const router = createHashRouter([
+  // Outside Bootstrap: the page needs no user and must not depend on `/auth/me`.
+  { path: ROUTE.apiReference, element: withSuspense(<ApiReferencePage />) },
   {
     element: <Bootstrap />,
     children: [
@@ -353,7 +368,7 @@ const router = createHashRouter([
           {
             element: <AppLayout />,
             children: [
-              { index: true, element: <Navigate to="/main" replace /> },
+              { index: true, element: <IndexRedirect /> },
               { path: ROUTE.main, element: withSuspense(<MainPage />) },
               { path: ROUTE.teams, element: withSuspense(<TeamsPage />) },
               {

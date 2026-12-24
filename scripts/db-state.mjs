@@ -85,7 +85,7 @@ async function readSchema(url) {
       FROM pg_attribute a
       JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
       LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-      WHERE n.nspname = 'public' AND a.attnum > 0 AND NOT a.attisdropped
+      WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a.attisdropped
       ORDER BY a.attrelid, a.attnum`)).rows;
     const constraints = (await client.query(`
       SELECT con.conrelid AS oid, con.conname AS name, con.contype AS type,
@@ -102,7 +102,12 @@ async function readSchema(url) {
       WHERE n.nspname = 'public'
         AND NOT EXISTS (SELECT 1 FROM pg_constraint con WHERE con.conindid = i.indexrelid)
       ORDER BY i.indrelid, ic.relname`)).rows;
-    return { enums, tables, columns, constraints, indexes };
+    const views = (await client.query(`
+      SELECT c.relname AS name, pg_get_viewdef(c.oid) AS def,
+        obj_description(c.oid, 'pg_class') AS comment
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public' AND c.relkind = 'v' ORDER BY c.relname`)).rows;
+    return { enums, tables, columns, constraints, indexes, views };
   } finally {
     await client.end();
   }
@@ -168,6 +173,10 @@ function render(schema, latestMigration) {
       out.push(`${i.def.replace(/ ON public\./, ' ON ').replace(/ USING btree /, ' ')};`);
     }
     out.push('');
+  }
+  for (const v of schema.views) {
+    if (v.comment) out.push(comment(v.comment, ''));
+    out.push(`CREATE VIEW ${q(v.name)} AS`, v.def, '');
   }
   return out.join('\n');
 }

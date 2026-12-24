@@ -322,13 +322,19 @@ export function treeEffortMixSql(): SQL {
   )`;
 }
 
-/** One `effortMix` entry of a session list row (`GET :repoId/sessions`). */
+// One `effortMix` entry of a session list row (`GET :repoId/sessions`).
+/** Calls of one model at one effort level. */
 export interface SessionEffortMixEntry {
-  /** null = unknown model. */
+  /** Id of the model. Null when it is unknown. */
   model: string | null;
-  /** null = not reported. */
+  /** Effort level, such as `low`, `medium` or `high`. Null when it was not reported. */
   effort: string | null;
+  /** Output tokens of these calls. */
   outputTokens: number;
+  /**
+   * Number of calls of the Claude API. 0 for a session recorded before Log Hub counted calls by
+   * effort level; its tokens are still there.
+   */
   calls: number;
 }
 

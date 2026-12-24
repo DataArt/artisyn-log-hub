@@ -171,6 +171,8 @@ export async function replaceSessionRequestIds(
   sessionRowId: number,
   ids: string[],
   calls?: ReadonlyMap<string, RequestCallFacts>,
+  /** Called after each inserted batch: a long transcript has tens of thousands of rows. */
+  onBatch?: () => void,
 ): Promise<void> {
   await db
     .delete(sessionRequestIds)
@@ -204,6 +206,7 @@ export async function replaceSessionRequestIds(
       .insert(sessionRequestIds)
       .values(rows.slice(i, i + REQUEST_IDS_BATCH))
       .onConflictDoNothing();
+    onBatch?.();
   }
 }
 

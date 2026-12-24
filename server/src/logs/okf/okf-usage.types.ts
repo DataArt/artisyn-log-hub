@@ -68,115 +68,225 @@ export type OkfFormatProblem =
   | 'deprecated'
   | 'past_stale_after';
 
+/** One file of a knowledge base. */
 export interface OkfUsageFile {
   /**
-   * Deepest bundle root above the file: a repo-relative root, or for an external KB its
-   * normalised absolute root (the external key, or a nested bundle's absolute root).
+   * Root folder of the knowledge base that holds the file. For one outside the repository: its
+   * absolute path.
    */
   bundle: string;
-  /** Repo-relative path, or `ext:<absolute bundle root>/<path in bundle>` for an external KB. */
+  /**
+   * Path from the root of the repository. For a knowledge base outside of it: `ext:<absolute root
+   * folder>/<path in the knowledge base>`.
+   */
   path: string;
+  /**
+   * Whether the file is in the snapshot. False for a file that was read but is not listed there.
+   */
   inSnapshot: boolean;
-  /** `index.md` / `log.md`: left out of hot files and of the format checks. */
+  /**
+   * Whether it is an `index.md` or `log.md`, which lists or records articles and is not one itself.
+   */
   index: boolean;
-  /** Distinct sessions (repo route) / agents (session route) with a read; 0 = never opened. */
+  /** Number of readers (see `unit`) that read it. 0 when nobody did. */
   units: number;
+  /** Number of reads. */
   reads: number;
-  /** Bytes returned / 4, not rounded. */
+  /**
+   * Estimated tokens these reads added to the context: a quarter of the returned bytes. Can have a
+   * fraction.
+   */
   tokens: number;
-  /** USD; null = it has reads and none has a cost. */
+  /**
+   * Estimated cost of these reads in US dollars, 0 without reads. Null when the file was read but
+   * no read has a known cost.
+   */
   cost: number | null;
 }
 
+/** One folder of a knowledge base. */
 export interface OkfUsageFolder {
+  /**
+   * Root folder of the knowledge base that holds the folder. For one outside the repository: its
+   * absolute path.
+   */
   bundle: string;
-  /** Folder key ending in `/`; a bundle root is listed too. */
+  /** Path of the folder, in the form of the file paths, ending in `/`. */
   path: string;
+  /**
+   * Number of readers that read or searched anything in the folder or below it. Reads of files that
+   * are not in the snapshot are not counted here.
+   */
   units: number;
-  /** Folder-level searches on exactly this folder. */
+  /**
+   * Searches over exactly this folder, which cannot be assigned to a file. Null when there were
+   * none.
+   */
   search: {
+    /** Number of readers that searched. */
     units: number;
+    /** Number of searches. */
     reads: number;
+    /** Estimated tokens the results added to the context: a quarter of the returned bytes. */
     tokens: number;
+    /** Estimated cost of the searches in US dollars. Null when none has a known cost. */
     cost: number | null;
   } | null;
 }
 
+/** Format version of one knowledge base. */
 export interface OkfUsageVersionRow {
+  /** Root folder of the knowledge base. For one outside the repository: its absolute path. */
   root: string;
+  /** Number of its files. */
   files: number;
-  /** Declared `okf_version`; null = not declared. */
+  /** Version that its `index.md` declares. Null when it declares none. */
   okfVersion: string | null;
+  /** Whether this version is older than `currentFormat`, not declared or not readable. */
   older: boolean;
-  /** Gitignored bundle (owner-only; never present in a team view). */
+  /** Whether git ignores the knowledge base. Such a one is never shown with `teamId`. */
   ignored: boolean;
-  /**
-   * The bundle lives outside the session repository (an external KB; `root` is its absolute
-   * root). Absent for in-repo rows.
-   */
+  /** Present, and true, when the knowledge base is outside the repository. */
   external?: true;
 }
 
 /** Stub reason of an external KB whose files were left out by the hook. */
 export type OkfExternalOmittedReason = 'max-files' | 'max-bundles';
 
-/** One external KB root of the view (`OkfUsageResponse.externalBundles`). */
+// One external KB root of the view (`OkfUsageResponse.externalBundles`).
+/** A knowledge base outside the repository. */
 export interface OkfUsageExternalBundle {
-  /** Normalised absolute root, `/` separators (also the label and the `bundle` filter value). */
+  /**
+   * Absolute path of its root folder on the computer of the user, with forward slashes. Use it as
+   * the `bundle` filter.
+   */
   key: string;
-  /** `takenAt` of the reference snapshot of this key. */
+  /** When its list of files was taken, ISO 8601. */
   takenAt: string;
-  /** Not tracked in git per the author's machine (gitignored, or a plain non-git folder). */
+  /** Whether git does not track the folder on the computer of the user. */
   ignored: boolean;
-  /** Left out by the hook: no files listed (`max-files` / `max-bundles`). */
+  /**
+   * Why the hook left out its files: `max-files` (the knowledge base has too many) or `max-bundles`
+   * (there are too many knowledge bases). Absent when the files are listed.
+   */
   omitted?: OkfExternalOmittedReason;
 }
 
+/** Problems in the headers of the articles. */
 export interface OkfUsageFormat {
+  /** Number of articles checked. */
   articles: number;
+  /** Number of `index.md` and `log.md` files, which are not checked. */
   indexFiles: number;
-  /** Distinct articles with at least one problem. */
+  /** Number of articles with at least one problem. */
   withProblems: number;
+  /** The articles by problem. An article with several problems is in several groups. */
   groups: {
+    /**
+     * The problem: `no_front_matter` (the file has no header), `no_type` (the header has no
+     * `type`), `v01_timestamp` (it uses the `timestamp` of format version 0.1), `deprecated` (the
+     * article is marked as deprecated) or `past_stale_after` (the date after which it counts as
+     * outdated has passed or cannot be read).
+     */
     problem: OkfFormatProblem;
-    files: { path: string; supersededBy?: string }[];
+    /** The articles with this problem. */
+    files: {
+      /** Path of the article, as in `files` of the answer. */
+      path: string;
+      /**
+       * For a deprecated article: the article that replaces it, as its header says. Absent when it
+       * names none.
+       */
+      supersededBy?: string;
+    }[];
   }[];
 }
 
+/** Which files of the knowledge bases were read, how often and at what cost. */
 export interface OkfUsageResponse {
+  /**
+   * What is counted as a reader: `agents` (the session itself and each of its sub-agents) in the
+   * answer for a session, `sessions` in the answer for a repository.
+   */
   unit: OkfUsageUnit;
-  /** null = no KB snapshot: the tab is one line and every other field is empty / zero. */
+  /**
+   * The list of knowledge base files that the figures are matched with: that of the session. For a
+   * repository, that of the last started session of the period on a branch named `main` or
+   * `master`, or on any branch when there is none. Null when the hook reported none; everything
+   * else is then empty.
+   */
   snapshot: {
+    /** Git branch the list was taken on. Null when unknown. */
     branch: string | null;
+    /** When the list was taken, ISO 8601. */
     takenAt: string;
+    /**
+     * Whether the list holds the headers of the files. Without them `versions` is empty and
+     * `format` is null. An old hook does not send them.
+     */
     hasMeta: boolean;
   } | null;
-  /** Every visible in-repo bundle root, also with a `bundle` filter (external roots: never). */
+  /**
+   * Root folders of the knowledge bases inside the repository, in alphabetical order. The `bundle`
+   * filter does not shorten this list.
+   */
   bundleRoots: string[];
   /**
-   * Every visible external KB root, by `key` ascending, also with a `bundle` filter; `[]` when
-   * none. Team views list only tracked, non-stub ones.
+   * Knowledge bases outside the repository that the hook reported for these sessions, also those
+   * nobody read, ordered by `key`. The `bundle` filter does not shorten this list.
    */
   externalBundles: OkfUsageExternalBundle[];
-  /** External roots the hook only counted (past its stub cap); 0 in team views. */
+  /**
+   * Number of further knowledge bases outside the repository that the hook only counted, because
+   * there were too many. Always 0 with `teamId`.
+   */
   externalBundlesDropped: number;
-  /** `OKF_CURRENT_FORMAT_VERSION`. */
+  /**
+   * Newest version of the Open Knowledge Format known to Log Hub, with which `versions` compares.
+   */
   currentFormat: string;
+  /** All reads together. */
   summary: {
+    /** Number of readers (see `unit`) that read or searched anything in a knowledge base. */
     unitsRead: number;
+    /** Number of all readers, also those that read none. */
     unitsTotal: number;
+    /** Number of reads and searches in the knowledge bases. */
     reads: number;
+    /**
+     * Estimated tokens these reads added to the context: a quarter of the returned bytes. Can have
+     * a fraction.
+     */
     tokens: number;
+    /**
+     * Estimated cost of these reads in US dollars. For each session and sub-agent: its cost of
+     * input, cache writes and cache reads, multiplied by the share that the tokens of the reads
+     * have in its input and cache write tokens. Null when no read has a known cost.
+     */
     cost: number | null;
+    /** Number of reads that `cost` leaves out, because the cost of the reader is unknown. */
     readsWithoutCost: number;
-    /** Σ `session_costs.cost` over every node of the same trees; null = unknown. */
+    /**
+     * Cost of the same sessions and their sub-agents in US dollars, to compare `cost` with. Calls
+     * outside the transcripts and parts without a known cost are left out, so it can be lower than
+     * `totalCost` in the session list. Null when no part has a known cost.
+     */
     spend: number | null;
   };
-  /** [] when `snapshot.hasMeta` is false. */
+  /** The knowledge bases with their format version. Empty when `snapshot.hasMeta` is false. */
   versions: OkfUsageVersionRow[];
-  /** null when `snapshot.hasMeta` is false. */
+  /** Problems in the headers of the articles. Null when `snapshot.hasMeta` is false. */
   format: OkfUsageFormat | null;
+  /**
+   * The files of the knowledge bases, also those nobody read, ordered by path. Files that were read
+   * but are not in the snapshot are here too.
+   */
   files: OkfUsageFile[];
+  /** The folders of the knowledge bases, ordered by path. */
   folders: OkfUsageFolder[];
+  /**
+   * Number of readers that read a file which is not in the snapshot, for example because it was
+   * moved or is on another branch.
+   */
   notInSnapshotUnits: number;
 }

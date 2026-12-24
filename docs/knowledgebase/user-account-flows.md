@@ -1,13 +1,13 @@
 ---
 type: "Reference"
 title: "User Account Flows (invite, password reset, consent, admin account actions)"
-description: "Account flows outside login itself: inviting someone before they sign up (force invite and auto-provisioning), self-service password reset (tokens, TTL, cooldown, enumeration safety), strict-managed set-password links (bootstrap admin, admin create user, resend link), the admin-generated reset link, the admin email rename, and the onboarding data-collection consent and new-user nudge."
+description: "Account flows outside login itself: inviting someone before they sign up (force invite and auto-provisioning), self-service password reset (tokens, TTL, cooldown, enumeration safety), strict-managed set-password links (bootstrap admin, admin create user, resend link), the admin-generated reset link, the admin email rename, accounts created through the M2M API, and the onboarding data-collection consent and new-user nudge."
 tags:
   - auth
   - server
   - client
   - users
-generated: { by: "human:denistsyplakov", at: "2026-11-19T00:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-23T18:00:00+04:00" }
 ---
 
 # User Account Flows
@@ -81,6 +81,9 @@ Self-service reset exists in the password modes (`password`, `password-confirm`,
   conditional update, so two concurrent resets cannot both succeed. Unknown → `400`, expired →
   `410`, already used → `409`. After a successful reset every other outstanding token of the user
   is retired and **all the user's sessions are deleted**.
+- **An emailed link confirms the email.** In `password-confirm` a reset through a link with
+  `password_reset_tokens.emailed` also stamps `email_confirmed_at`, so an account that somebody else
+  created needs no second confirmation. A handed-over link (admin-generated or M2M) does not.
 - There is **no auto-login** after a reset: the page says the password is set/changed and offers
   "Go to log in".
 - The emailed link is built only from `PUBLIC_BASE_URL`, never from the request `Host` header (see
@@ -159,6 +162,31 @@ Route `PATCH users/:id/email` on the `api/v1/admin` controller
 - The new email is lower-cased. An email already used by another user is a `409`; an unknown user
   id is a `404`.
 - An admin may rename their own email.
+
+## Accounts created through the M2M API
+
+`POST /api/m2m/v1/users` (`server/src/m2m/m2m-users.controller.ts`) creates an account without a
+password, before the first sign-in. The person later signs in to this same account, by email:
+
+| Mode | First sign-in |
+|---|---|
+| `none`, `azure-oauth`, `cognito-oauth` | the normal sign-in |
+| `strict-managed`, `password-confirm`, `password` with SMTP | the emailed set-password link (`sendSetPasswordEmail`) or "Forgot password?" |
+| `password` without SMTP | a link an admin makes in the admin panel (Reset Password) and hands over |
+
+- While there is no active admin, creating a user answers 409 `no_admin_yet`; otherwise the "first
+  user becomes admin" rule could make a wrong person the admin.
+- The link is issued in the transaction, the email goes out after the commit. A failed send keeps the
+  account (`emailDelivery: 'failed'`).
+- The M2M API has **no** route that returns a password link (owner's decision, 2026-12-23): whoever
+  holds a link signs in as that person. Do not add one; the link only goes to the person's mailbox.
+- Nor can it make someone an admin or change an email address (owner's decision, 2026-12-23): an admin
+  reads and changes more than the platform may, and a changed address plus "Forgot password?" is a
+  sign-in as that person. A `role` in the body is ignored; both stay in the admin panel.
+- An import placeholder counts as existing: 409 `user_exists` with `imported: true`.
+- A member added through M2M needs no invitation; a pending one becomes `accepted`
+  (`TeamsService.addMember`). Without `acknowledgedAccessMode` the disclosure stays unacknowledged, as
+  for a forced invite. The data-collection notice is always left to the person.
 
 ## Onboarding and data-collection consent
 

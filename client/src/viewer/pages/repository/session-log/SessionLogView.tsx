@@ -14,12 +14,14 @@ import { NoPricingBadge } from '../../../components/NoPricingBadge';
 import { getSessionLogsErrorMessage } from './session-logs-error';
 import { resolveTurnAnchor } from './turn-anchor';
 import { findTurnIndexForToolUse } from './tool-use-turn';
+import { LogLoadBar, RetryLogButton } from '../session-parts/LogLoadBar';
 import { useSessionParts } from '../session-parts/SessionPartsContext';
 import { useSecretLogMarkers } from '../secrets/useSecretLogMarkers';
 import { SecretLogMarkersProvider } from '../secrets/SecretLogMarkersContext';
 import { SecretLogStrip } from '../secrets/SecretLogStrip';
 
 interface Props {
+  /** The complete logs; until they are in, the view shows the part that is (`partialLogs`). */
   logsData: SessionLogsData | undefined;
   isLoading: boolean;
   error: Error | null;
@@ -53,7 +55,7 @@ interface Props {
 }
 
 export function SessionLogView({
-  logsData,
+  logsData: completeLogs,
   isLoading,
   error,
   agentParentMap,
@@ -70,7 +72,9 @@ export function SessionLogView({
   onOpenAnatomy,
 }: Props) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-  const { requestAll, allLoaded } = useSessionParts();
+  const { requestAll, allLoaded, partialLogs } = useSessionParts();
+  const logsData = completeLogs ?? partialLogs;
+  const isPartial = completeLogs === undefined && partialLogs !== undefined;
   const subagentLogsMap = useMemo(() => {
     const map = new Map<string, Record<string, unknown>[]>();
     for (const sa of logsData?.subagents ?? []) {
@@ -160,7 +164,7 @@ export function SessionLogView({
   // again after each consume. Once it acts, it always consumes the target so a later manual
   // return to Logs does not re-scroll.
   useEffect(() => {
-    if (targetTurnIndex == null || parsed === null) return;
+    if (targetTurnIndex == null || parsed === null || isPartial) return;
 
     const container = scrollContainerRef.current;
     const anchor = resolveTurnAnchor(visibleTurns, targetTurnIndex);
@@ -174,7 +178,7 @@ export function SessionLogView({
       }
     }
     onTargetTurnConsumed?.();
-  }, [targetTurnIndex, parsed, onTargetTurnConsumed]);
+  }, [targetTurnIndex, parsed, isPartial, onTargetTurnConsumed]);
 
   // The session-level counterpart of the per-turn check in `TurnHeader`: the rates
   // are loaded but this session's model has no `model_pricing` row, so every cost in this
@@ -208,20 +212,24 @@ export function SessionLogView({
     logsData?.subagentStats,
   ]);
 
-  if (isLoading) {
+  if (isLoading && !isPartial) {
     return (
-      <div className="flex h-full items-center justify-center">
-        <Loader2 className="animate-spin" />
+      <div className="flex h-full flex-col">
+        <LogLoadBar error={null} hasPrompts={false} />
+        <div className="flex min-h-0 flex-1 items-center justify-center">
+          <Loader2 className="animate-spin" />
+        </div>
       </div>
     );
   }
 
-  if (error) {
+  if (error && !isPartial) {
     return (
-      <div className="flex h-full items-center justify-center">
+      <div className="flex h-full flex-col items-center justify-center gap-3">
         <p className="text-sm text-muted-foreground">
           {getSessionLogsErrorMessage(error)}
         </p>
+        <RetryLogButton />
       </div>
     );
   }
@@ -233,6 +241,12 @@ export function SessionLogView({
   return (
     <SecretLogMarkersProvider value={secretMarkers}>
       <div className="flex h-full flex-col overflow-hidden">
+        {isPartial && (
+          <LogLoadBar
+            error={error === null ? null : getSessionLogsErrorMessage(error)}
+            hasPrompts
+          />
+        )}
         {secretMarkers !== null && <SecretLogStrip markers={secretMarkers} />}
         <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-auto">
           {unpricedModel != null && (
@@ -259,6 +273,11 @@ export function SessionLogView({
             hasStopFailure={parsed.hasStopFailure}
             subagentStats={logsData?.subagentStats}
           />
+          {isPartial && error === null && (
+            <p className="p-4 text-center text-sm text-muted-foreground">
+              Loading more…
+            </p>
+          )}
         </div>
       </div>
     </SecretLogMarkersProvider>

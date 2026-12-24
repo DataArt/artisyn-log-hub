@@ -5,7 +5,7 @@ description: "Current behaviour of the Claude Code hook: where its source lives 
 tags:
   - hooks
   - otel
-generated: { by: "claude-code", at: "2026-12-13T00:30:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-23T20:30:00+04:00" }
 ---
 
 # Hook System Overview
@@ -28,9 +28,10 @@ hook still installed on a user's machine does, is in [hook-api-versioning.md](ho
 |---|---|
 | `hook/.claude/telemetry_tool/` | **The source of truth.** Every hook module, `version.json`, and the algorithm tests (`__tests__/*.algo.test.js`, run by `npm test` in `hook/`, which builds first and runs them against the build). Edit only here — plus the repo-local `packages/` the hook imports as `@loghub/*`. |
 | `hook/scripts/build.js`, `hook/build/` | The hook build (hook `5.0.0`+, `npm run build` in `hook/`): minified thin entry files plus one shared `core.js` (hook `5.2.0`+; self-contained bundles per entry point in `5.0.0`/`5.1.0`), `wasm/`, `version.json`, `package.json` and linked source maps into the gitignored `hook/build/` — see "Build" below. |
+| `hook/skills/` | The Claude Code skills of the plugin (hook `5.3.0`+; today `loghub-api`). Plain Markdown, not built: the packer copies the folder to `skills/` in the plugin. An upgrade removes skill files that are no longer shipped. See [hook-installation.md](hook-installation.md#the-loghub-api-skill-and-its-token-file-hook-530). |
 | `scripts/build-hooks-installer.js` | Packs the plugin from the build: runs the hook build, checks that every entry point the plugin starts exists (`hooks.json` commands, spawned `__dirname, '<x>.js'` / `*_SCRIPT` names, `BIN_FILES`; `HOOK_JS_FILES` is now this entry-point list), **generates** `hooks/hooks.json` from its `HOOKS_JSON` constant (there is no hand-written `hooks.json` in the source; its event list is checked against `hook/INSTALL_HOOK.md`), writes `.claude-plugin/plugin.json` and `config-template/log-hub.json`, packs `hook/build/` without the `.map` files (`core.js` is a shipped non-entry file) plus `hook/README.md` (its audit section filled with the hook version and, from `LOGHUB_RELEASE_VERSION`, the release tag), `INSTALL_HOOK.md` and `HOW_HOOK_WORKS.md`, and prints the tarball size. Run via `npm run build:hooks-installer`. |
 | `artisyn-hooks-installer/` | The installer package (TypeScript). Its version tracks the bundled hook version; some hook modules have TS twins here (`user-state.ts`, `managed-settings.ts`). Tarballs go to `server/src/public/static/` (gitignored) and are served by the installer download route. An upgrade from 4.x replaces the plugin's `scripts/` content, so no 4.x module stays next to a bundle; `install` / `upgrade` refuse Node.js < 22. |
-| `<user repo>/.artisyn/marketplace/plugins/log-hub-hooks/` | The **installed** plugin: `scripts/` (the thin entries, `core.js`, `wasm/`, `version.json`, `package.json`), `hooks/hooks.json`, `.claude-plugin/plugin.json`, `config-template/`, and (hook `5.2.0`+) `README.md`, `INSTALL_HOOK.md`, `HOW_HOOK_WORKS.md`. Paths that hook logs and `hook.log` lines print (`scripts/…`) are these. |
+| `<user repo>/.artisyn/marketplace/plugins/log-hub-hooks/` | The **installed** plugin: `scripts/` (the thin entries, `core.js`, `wasm/`, `version.json`, `package.json`), `skills/` (hook `5.3.0`+), `hooks/hooks.json`, `.claude-plugin/plugin.json`, `config-template/`, and (hook `5.2.0`+) `README.md`, `INSTALL_HOOK.md`, `HOW_HOOK_WORKS.md`. Paths that hook logs and `hook.log` lines print (`scripts/…`) are these. |
 | This repo's `.artisyn/marketplace/plugins/log-hub-hooks/` | This repo **dogfoods** its own install: a git-tracked installed copy (a fresh clone must run its own hooks), loaded via `.claude/settings.json` `enabledPlugins`. Never edited by hand: `npm run build:hooks-installer` then `npm run refresh:dogfooded-hook` (`scripts/refresh-dogfooded-hook.js`) writes the packed plugin tree and removes the files the tarball no longer has (steps in `.claude/rules/hook.md`). |
 | `hook/HOW_HOOK_WORKS.md`, `hook/INSTALL_HOOK.md`, `hook/README.md` | Shipped, user-facing docs (offline-first: they must stay self-contained). `HOW_HOOK_WORKS.md` has the per-event payloads, config reference and upload mechanics in user terms; keep it in sync via the `update-install-instructions` skill. |
 
@@ -57,7 +58,8 @@ Detached processes that are **not** hook entry points: `prompt-upload-hook.js` (
 upload), `otel-receiver.js` (long-lived loopback OTLP receiver), `tool-wrap-tee.js` (stdout tee of
 a wrapped CLI tool), `post-turn-analysis-worker.js`, and `otel-ensure-receiver.js` (a user-level
 `SessionStart` hook that the bootstrap copies to `~/.artisyn/otel/bin/`; it is wired into the user
-settings in `proxy` mode only, by the installer).
+settings in `proxy` mode only, by the installer). `pat-connect.js` is started by the agent that follows
+the `loghub-api` skill, never by Claude Code itself.
 
 **`permissions.denyInsteadOfPrompting` (Claude Code 2.1.319).** With this setting a call that would
 have prompted is denied without a prompt. Observed for one denied Bash call:
@@ -92,12 +94,13 @@ defaults.
 The hook ships as bundles, not as its source modules. `hook/scripts/build.js` (`npm run build` in
 `hook/`, needs `npm install` there once; also run by `npm test` and `npm run build:hooks-installer`):
 
-- **Entry points** (`ENTRY_FILES`, 11): every script Node starts directly — the `hooks.json`
+- **Entry points** (`ENTRY_FILES`, 12): every script Node starts directly — the `hooks.json`
   commands, the scripts the hooks spawn by path (`prompt-upload-hook.js`,
   `post-turn-analysis-worker.js`, `otel-receiver.js`, `tool-wrap-tee.js`), the receiver files the
   bootstrap copies to `~/.artisyn/otel/bin/` (`otel-receiver.js`, `otel-ensure-receiver.js`,
-  together with `core.js` and `version.json` as one version-matched set, hook `5.2.0`+) and
-  the installer's bootstrap CLI (`user-state-bootstrap.js`). Each source starts with
+  together with `core.js` and `version.json` as one version-matched set, hook `5.2.0`+),
+  the installer's bootstrap CLI (`user-state-bootstrap.js`) and the skill's helper (`pat-connect.js`,
+  hook `5.3.0`+). Each source starts with
   `#!/usr/bin/env node`; the build fails when that set and `ENTRY_FILES` differ. A module that is
   only `require`d needs nothing — it goes into `core.js`.
 - **Output** (`hook/build/`, gitignored, same folder depth as the old `scripts/`, so `hooks.json`
@@ -321,7 +324,8 @@ rules you would not guess:
   `gitWithInput()` in `git-context.js`; anything else is ignored. Never read from the config files.
   The scenario helpers (`tests/scenarios/helpers/hook-process.ts`, `SCENARIO_HOOK_ENV`) set it to
   15000 so a loaded parallel run cannot drop the harness snapshot's git status fail-open. Its OTEL
-  receiver twin is `ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS` ([otel-receiver.md](otel-receiver.md)).
+  receiver twins are `ARTISYN_OTEL_FORWARD_BACKOFF_MIN_MS` and `ARTISYN_OTEL_RT_MIN_INTERVAL_MS`
+  ([otel-receiver.md](otel-receiver.md)).
 - **`~/.claude` means `claudeConfigDir()`** (`claude-config-dir.js`): `$CLAUDE_CONFIG_DIR` when set,
   else `~/.claude` — for transcripts, user skills, plugins and settings. Never hard-code `~/.claude`.
 - Windows, WSL and Git Bash path formats are normalised uniformly.

@@ -11,13 +11,17 @@ import { readPositiveIntEnv } from '../common/env-int';
 import { RebuildGovernor } from '../common/load-governor/rebuild-governor';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
+import { LogBodyReader, type StoredLog } from './body-blocks/log-body-reader';
 import { writeClaudeDerived } from './claude-derived-writer';
+import { ExtractionThread } from './extraction/extraction-thread.service';
+import { isTranscriptType } from './ingest-body';
 import {
   getDescendantSessionIds,
   lockSessionTreeForIngest,
 } from './session-tree.sql';
 import { ToolUsageRebuildService } from './tool-monitoring/tool-usage-rebuild.service';
 import { markTreeStale } from './tool-monitoring/tool-usage-writer';
+import { TranscriptExtraction } from './transcript-extraction';
 import { readTreeEditSha } from './tree-edit-sha';
 
 const TICK_INTERVAL_NAME = 'session-reextract-tick';
@@ -28,12 +32,13 @@ export const DEFAULT_SESSION_REEXTRACT_INTERVAL_MS = 15_000;
 /** Outcome of re-extracting one queued tree. */
 type ReextractOutcome = 'none' | 'done' | 'skipped' | 'failed';
 
-interface TranscriptRowMeta {
-  id: number | string;
-  session_row_id: number | string;
-  session_id: string;
-  log_type: 'claude' | 'claude-subagent';
-  user_id: number | string;
+/** A stored transcript log. */
+interface TranscriptLog extends StoredLog {
+  logType: 'claude' | 'claude-subagent';
+}
+
+function isTranscriptLog(log: StoredLog): log is TranscriptLog {
+  return isTranscriptType(log.logType);
 }
 
 /**
@@ -55,8 +60,8 @@ interface TranscriptRowMeta {
  *    because ingest upserts that row while it holds the tree lock, so the opposite order
  *    could deadlock;
  * 3. lock the queue row `FOR UPDATE SKIP LOCKED` (another worker may have taken it);
- * 4. for each `claude` / `claude-subagent` row of the tree, read ONE body at a time, parse it,
- *    call `writeClaudeDerived` and set `stats_edit_sha256` to the tree's current edit revision
+ * 4. for each `claude` / `claude-subagent` row of the tree, one after another, copy its body
+ *    block by block to a temporary file, call `writeClaudeDerived` on it and set `stats_edit_sha256` to the tree's current edit revision
  *    (the update does not touch `body`, so the `logs_body_guard` trigger does not fire);
  * 5. `markTreeStale` and delete the queue row.
  *
@@ -75,6 +80,8 @@ export class SessionReextractService implements OnModuleInit, OnModuleDestroy {
     private readonly schedulerRegistry: SchedulerRegistry,
     private readonly governor: RebuildGovernor,
     private readonly toolUsageRebuild: ToolUsageRebuildService,
+    private readonly bodyReader: LogBodyReader,
+    private readonly extractionThread: ExtractionThread,
   ) {}
 
   onModuleInit(): void {
@@ -211,46 +218,36 @@ export class SessionReextractService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** Steps 4–5: one transcript body in memory at a time. */
+  /** Steps 4–5: one block of one transcript in memory at a time. */
   private async reextractTree(tx: DrizzleDb, rootPk: number): Promise<void> {
     const descendants =
       (await getDescendantSessionIds(tx, [rootPk])).get(rootPk) ?? [];
     const treeIds = [rootPk, ...descendants];
-    const rows = (
-      await tx.execute(sql`
-        SELECT l.id, l.session_id AS session_row_id, s.session_id, l.log_type, l.user_id
-        FROM logs l
-        JOIN sessions s ON s.id = l.session_id
-        WHERE l.session_id = ANY(${`{${treeIds.join(',')}}`}::int[])
-          AND l.log_type IN ('claude', 'claude-subagent')
-          AND l.body IS NOT NULL
-        ORDER BY l.id
-      `)
-    ).rows as unknown as TranscriptRowMeta[];
+    const transcripts = (
+      await this.bodyReader.logsOf(tx, treeIds, ['claude', 'claude-subagent'])
+    ).filter(isTranscriptLog);
+    const extraction = new TranscriptExtraction(
+      this.bodyReader,
+      this.extractionThread,
+    );
 
-    for (const row of rows) {
-      const logId = Number(row.id);
-      const sessionRowId = Number(row.session_row_id);
-      const read = (
-        await tx.execute(
-          sql`SELECT body::text AS t FROM logs WHERE id = ${logId}`,
-        )
-      ).rows as { t: string | null }[];
-      const text = read[0]?.t ?? null;
-      if (text === null) continue;
-      const parsed: unknown = JSON.parse(text);
-      if (!Array.isArray(parsed)) continue;
-      const lines = parsed.filter(
-        (line): line is object => typeof line === 'object' && line !== null,
-      );
+    for (const {
+      logId,
+      sessionRowId,
+      sessionId,
+      logType,
+      userId,
+    } of transcripts) {
       const statsEditSha256 = await readTreeEditSha(tx, sessionRowId);
-      await writeClaudeDerived(tx, {
-        sessionRowId,
-        sessionId: row.session_id,
-        logType: row.log_type,
-        lines,
-        userId: Number(row.user_id),
-      });
+      await extraction.withTranscript(tx, [logId], (file) =>
+        writeClaudeDerived(tx, this.extractionThread, {
+          sessionRowId,
+          sessionId,
+          logType,
+          file,
+          userId,
+        }),
+      );
       await tx.execute(
         sql`UPDATE logs SET stats_edit_sha256 = ${statsEditSha256} WHERE id = ${logId}`,
       );

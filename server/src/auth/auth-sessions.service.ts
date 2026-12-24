@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { afterCommit } from '../database/ambient-transaction';
 import { DRIZZLE } from '../database/database.constants';
 import * as schema from '../database/schema';
 
@@ -24,6 +25,8 @@ import * as schema from '../database/schema';
  *    and raise `operator does not exist`, so the id is stringified first and
  *    the comparison stays text-to-text.
  *
+ * Inside an ambient transaction the deletion waits for the commit (`afterCommit`).
+ *
  * Every method swallows its errors: by the time these run,
  * the password change / account deletion has already committed, so a failure
  * to prune stale session rows must not turn a successful request into a 500.
@@ -44,6 +47,18 @@ export class AuthSessionsService {
     userId: number,
     keepSid: string,
   ): Promise<void> {
+    await afterCommit(() => this.pruneOtherSessions(userId, keepSid));
+  }
+
+  /** Signs the user out everywhere, including the current session. */
+  async deleteAllSessionsForUser(userId: number): Promise<void> {
+    await afterCommit(() => this.pruneAllSessions(userId));
+  }
+
+  private async pruneOtherSessions(
+    userId: number,
+    keepSid: string,
+  ): Promise<void> {
     try {
       await this.db.execute(
         sql`delete from auth_sessions
@@ -57,8 +72,7 @@ export class AuthSessionsService {
     }
   }
 
-  /** Signs the user out everywhere, including the current session. */
-  async deleteAllSessionsForUser(userId: number): Promise<void> {
+  private async pruneAllSessions(userId: number): Promise<void> {
     try {
       await this.db.execute(
         sql`delete from auth_sessions

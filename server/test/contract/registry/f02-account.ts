@@ -291,6 +291,76 @@ export const f02Account: ContractFamily = {
       },
     },
     {
+      // An emailed link proves the mailbox: it confirms the email too.
+      id: 'F02-reset-password-emailed-confirms',
+      route: 'POST /api/v1/auth/reset-password',
+      actor: 'anon',
+      body: {
+        token: '@pendingEmailedToken',
+        password: NEW_PASSWORD,
+        passwordConfirm: NEW_PASSWORD,
+      },
+      expect: { status: 200 },
+      write: {
+        watch: ['users', 'password_reset_tokens'],
+        delta: {
+          updated: [
+            {
+              table: 'users',
+              where: 'id = @pending.id',
+              changed: {},
+              anyChange: ['password_hash', 'email_confirmed_at'],
+            },
+            {
+              table: 'password_reset_tokens',
+              where: 'user_id = @pending.id',
+              changed: {},
+              anyChange: ['used_at'],
+              count: 2,
+            },
+          ],
+        },
+        after: [
+          '(SELECT email_confirmed_at IS NOT NULL FROM users WHERE id = @pending.id)',
+        ],
+      },
+    },
+    {
+      // A link that an admin or a platform handed over proves nothing.
+      id: 'F02-reset-password-handed-over',
+      route: 'POST /api/v1/auth/reset-password',
+      actor: 'anon',
+      body: {
+        token: '@pendingHandedOverToken',
+        password: NEW_PASSWORD,
+        passwordConfirm: NEW_PASSWORD,
+      },
+      expect: { status: 200 },
+      write: {
+        watch: ['users', 'password_reset_tokens'],
+        delta: {
+          updated: [
+            {
+              table: 'users',
+              where: 'id = @pending.id',
+              changed: {},
+              anyChange: ['password_hash'],
+            },
+            {
+              table: 'password_reset_tokens',
+              where: 'user_id = @pending.id',
+              changed: {},
+              anyChange: ['used_at'],
+              count: 2,
+            },
+          ],
+        },
+        after: [
+          '(SELECT email_confirmed_at IS NULL FROM users WHERE id = @pending.id)',
+        ],
+      },
+    },
+    {
       id: 'F02-reset-password-unknown-token',
       route: 'POST /api/v1/auth/reset-password',
       actor: 'anon',

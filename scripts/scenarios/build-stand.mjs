@@ -2,6 +2,7 @@
 // Builds the isolated scenario stand into tmp/scenarios/stand/ (impl-plan DD C1):
 //
 //   tmp/scenarios/stand/index.js               ncc bundle of server/src/main.ts (-s)
+//   tmp/scenarios/stand/extract-worker.js      extraction thread entry (scripts/build-extract-worker.js)
 //   tmp/scenarios/stand/public/                vite build --outDir + precompress (the SPA)
 //   tmp/scenarios/stand/public/static/         installer tarballs + installer-version.json
 //   tmp/scenarios/stand/drizzle/migrations/    copy of server/drizzle/migrations
@@ -42,10 +43,15 @@ export const INPUT_DIRS = ['client', 'server/src', 'server/drizzle', 'hook', 'ar
 export const BUILDER_FILES = [
   'scripts/scenarios/build-stand.mjs',
   'scripts/build-hooks-installer.js',
+  'scripts/build-extract-worker.js',
   'scripts/copy-native.js',
   'scripts/copy-wasm.js',
+  'm2m/README.md',
   'scripts/user-docs/generate-help.js',
   'scripts/user-docs/links.js',
+  'scripts/openapi/generate-openapi.js',
+  'scripts/openapi/static-value.js',
+  'scripts/openapi/type-schema.js',
   'scripts/build-origin.js',
   // build-origin.js reads the stand's version from here.
   'package.json',
@@ -155,14 +161,20 @@ export function buildStandFresh(standDir = STAND_DIR) {
   for (const leftover of ['src', 'test', 'drizzle.config.d.ts']) {
     fs.rmSync(path.join(standDir, leftover), { recursive: true, force: true });
   }
+
+  // 1b. The extraction thread's entry next to it (ExtractionThread).
+  process.stderr.write('[build-stand] build the extraction thread entry\n');
+  require(path.join(ROOT, 'scripts', 'build-extract-worker.js')).buildExtractWorker(standDir, { sourceMap: true });
   rebaseStandSourceMaps(standDir);
 
   // 2. Client SPA into <stand>/public, then precompressed in place.
   const publicDir = path.join(standDir, 'public');
   const clientDir = path.join(ROOT, 'client');
   const viteCli = path.join(clientDir, 'node_modules', 'vite', 'bin', 'vite.js');
-  // vite build is called directly (no bun prebuild), so generate client/public/help/*.md first.
+  // vite build is called directly (no bun prebuild), so generate the help pages and the OpenAPI
+  // document in client/public/ first.
   step('generate help', node, [path.join(ROOT, 'scripts', 'user-docs', 'generate-help.js')], ROOT);
+  step('generate openapi', node, [path.join(ROOT, 'scripts', 'openapi', 'generate-openapi.js')], ROOT);
   step('vite build', node, [viteCli, 'build', '--outDir', publicDir, '--emptyOutDir'], clientDir);
   step('precompress', node, [path.join(clientDir, 'scripts', 'precompress.cjs'), publicDir], ROOT);
 
