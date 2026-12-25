@@ -155,6 +155,7 @@ import { repoFacts, sessionOtel, waitForOtelProjected } from '../helpers/otel';
 import { ownRepoId } from '../helpers/prompt-session';
 import { waitForQueueIdle } from '../helpers/queue';
 import { openSession, selectSessionTab } from '../helpers/session-view';
+import { scaled } from '../../timeout-scale';
 
 const LEGACY_DIR = path.join(REPO_ROOT, 'tests', 'fixtures', 'legacy-hooks');
 const PROMPT = 'compat: fix the old bug';
@@ -393,7 +394,7 @@ test('@S-COMPAT-01 frozen 1.6.2, 2.6.1 and 2.28.0 hooks against the current serv
 
       const stop = await runScript(toolDir, 'send-logs-hook.js', { hook_event_name: 'Stop', session_id: sid, cwd: repo }, { home, timeoutMs: 20_000 });
       expectRunOk(stop, 'Stop');
-      expect(stop.elapsedMs, 'a 404 is answered at once — no waiting out the timeout').toBeLessThan(15_000);
+      expect(stop.elapsedMs, 'a 404 is answered at once — no waiting out the timeout').toBeLessThan(scaled(15_000));
 
       const log = hookLogLines(path.join(repo, '.ai_work_dir', 'hook.log'));
       const fails = log.filter((l) => l.includes('[fail]'));

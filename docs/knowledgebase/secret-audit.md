@@ -7,7 +7,7 @@ tags:
   - security
   - background-jobs
   - ingest
-generated: { by: "claude-code", at: "2026-12-24T02:10:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-25T15:30:00+04:00" }
 ---
 
 # Secret Audit
@@ -123,7 +123,7 @@ a drain schedules one more drain. The first drain starts at module init (it neve
   Group 3 rule. Never the value or a text snippet. NULL on key-file and file-read findings, and on
   rows written before version 2 (the bump 1 → 2 makes the backfill re-scan every transcript, so
   they are refilled). The migration `0104_secret_findings_context` only adds the column.
-- Team pattern hits carry `team_pattern_id`. A pattern that hits its 50 ms time limit is set
+- Team pattern hits carry `team_pattern_id`. A pattern that hits its time limit (`SECRET_PATTERN_TIME_LIMIT_MS`, default 50 ms) is set
   `disabled_reason = 'time-limit'` in the write transaction, its team version is bumped and the
   team's transcripts (this one included) are invalidated.
 
@@ -207,13 +207,14 @@ repository links, never a stored body.
   open occurrence, the "OK, this time" target).
 - **`others`**: per fingerprint, other users who are current members of a team (any access mode)
   that links the URL and that the caller is a current member of too; counts of people and root
-  sessions in that URL only.
+  sessions in that URL only. A session counts only when such a team's link does not hide it by its
+  session rules ([team-session-rules.md](team-session-rules.md)).
 - **Marked OK list**: the caller's `file` marks of the URL, marks covering a finding of the
   caller's in the repository, and marks that match none of the caller's findings any more.
 - **Session**: owner only; the tree's findings; `status` is `pending` while a transcript of the
   tree was never scanned (no state row or `config_key` NULL), so a re-scan does not flicker it.
 - **Team**: current members' own uploads in the team's repositories (`teamMemberRepoRowsSelect`)
-  and their sub-agents. The team owner and managers (`isTeamOwnerOrManager`, the co-owners) get
+  and their sub-agents, without the sessions hidden by the links' session rules (`teamTreeCte`). The team owner and managers (`isTeamOwnerOrManager`, the co-owners) get
   the aggregates and `perPerson` (every current member, zeros included) in **both** access modes;
   any other member gets the aggregates without `perPerson` in a `transparent` team and 404 in a
   `restricted` one (ADLC trainers included: they read prompts, not the secret table). Until
@@ -433,7 +434,9 @@ Pure helpers in `secrets/secret-ui.ts`, rendered by `SecretDiagnosis.tsx` (share
 ## Env vars
 
 `SECRET_REPO_VISIBILITY_CHECK` (default on; `off` disables the outbound visibility check),
-`SECRET_SCAN_INTERVAL_MS` (default 30000) and `SECRET_SCAN_BATCH` (default 20), optional, with
+`SECRET_SCAN_INTERVAL_MS` (default 30000), `SECRET_SCAN_BATCH` (default 20) and
+`SECRET_PATTERN_TIME_LIMIT_MS` (default 50; one team or repository pattern on one transcript, and the
+examples of the save check. It is wall-clock time and blocks the worker), optional, with
 commented lines in `release-template/.env.example` and `server/.env.example`. An unset or invalid
 value falls back to the default. Pacing under CPU load comes from the shared `REBUILD_*`
 governor settings.

@@ -315,7 +315,7 @@ every member can read the list. A pattern is saved only when its examples behave
 safety check: nested repeats such as `(a+)+` and back-references are refused. A pattern applies
 to the sessions of the team's **current members** in the team's **repositories**; adding,
 changing or removing one re-scans those sessions, and the page shows the re-scan progress. A
-pattern that takes too long on a transcript (50 ms) is switched off with the reason
+pattern that takes too long on a transcript (50 ms unless your admin set another limit) is switched off with the reason
 *time-limit*; edit it to switch it back on. Members see the list read-only.
 
 **What the team sees.** The team page's **Secrets** tab shows counts over all the team's

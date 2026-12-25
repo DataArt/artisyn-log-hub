@@ -504,6 +504,9 @@ machines and is the suite's only Linux run (the developer runs it on Windows).
 
 - Matrix: branch `main` and `release` (each entry checks out its branch, so they never affect each
   other) × `ubuntu-24.04` (amd64) and `ubuntu-24.04-arm` (arm64) × 3 runs = 12 jobs, fail-fast off.
+- **S-VSC-01 is left out** (`--grep '^(?!.*@S-VSC-)'`): VS Code needs a display, which the runners do
+  not have. The nightly run therefore says nothing about the extension; it is checked by the full
+  suite on a developer machine.
 - **Checking a fix before the merge:** "Run workflow" on the fix branch with `this_branch` ticked
   runs all 12 jobs on that branch (2 architectures × 6 runs) and leaves the issue alone. The nightly
   schedule never tests a fix branch, and `release` stays red until the fix is merged there too.
@@ -516,8 +519,11 @@ machines and is the suite's only Linux run (the developer runs it on Windows).
   `helpers/docker-laptop.ts`), because runners share IPs and hit the anonymous limits.
 - Each job installs the dependencies and Chromium, starts Postgres and Mailpit with
   `tests/scenarios/docker-compose.yml` (a `services:` container cannot take the Postgres flags) and
-  runs with `LOG_HUB_TEST_TIMEOUT_SCALE=3` (2 mode A workers), the modes one after another. Run
-  time is not a constraint here; the job timeout is 120 min. `--sequential` is passed only when the
+  runs with `LOG_HUB_TEST_TIMEOUT_SCALE=20` (2 mode A workers), the modes one after another: the
+  night checks behaviour, not speed. The scale covers the test and helper timeouts, the speed limits
+  and the stand's upload queue lease (150 ms × 20 = 3 s; unscaled, a slow runner lost it five times
+  in a row and the upload failed with «worker stopped 5 times») and its secret pattern time limit
+  (50 ms → 1 s). The job timeout is 360 min. `--sequential` is passed only when the
   checked-out runner knows it.
 - A red job uploads `scenarios-<branch>-<arch>-<run>` (suite log, `tmp/scenarios/test-results`,
   stand logs; 14 days) and a short summary. The `report` job, once per run, comments the summaries

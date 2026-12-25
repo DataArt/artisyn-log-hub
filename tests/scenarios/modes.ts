@@ -52,7 +52,9 @@ export const MODE_E_ALLOWED_PROVIDERS = [MODE_E_IDENTITY_PROVIDER, 'Partner'] as
 /** Fast-tick env (DD C4): schedulers tick in milliseconds, nothing reaches the network. */
 export const FAST_TICK_ENV: Readonly<Record<string, string>> = {
   UPLOAD_QUEUE_INTERVAL_MS: '50',
-  UPLOAD_QUEUE_LEASE_TIMEOUT_MS: '150',
+  // Not as low as the ticks: a job without progress for this long is stopped, and one step of a 6 MB
+  // body takes over 150 ms when the stands of all modes run at once (S-INGEST-03 step 14).
+  UPLOAD_QUEUE_LEASE_TIMEOUT_MS: '1000',
   UPLOAD_QUEUE_PARTIAL_UPLOAD_SWEEP_INTERVAL_MS: '200',
   SESSION_RETENTION_CHECK_INTERVAL_MS: '50',
   SESSION_COST_RECOMPUTE_INTERVAL_MS: '50',
@@ -151,6 +153,8 @@ export interface StandEnvInput {
   publicBaseUrl?: string;
   /** Required in mode E: the running mock OIDC provider and the per-run client credentials. */
   cognito?: StandCognitoInput;
+  /** Multiplier of the server's own deadlines (LOG_HUB_TEST_TIMEOUT_SCALE), default 1. */
+  timeoutScale?: number;
 }
 
 export interface StandCognitoInput {
@@ -180,6 +184,13 @@ export function standEnv(input: StandEnvInput): Record<string, string> {
   const env: Record<string, string> = {
     ...FAST_TICK_ENV,
     ...SUITE_LIMITS_ENV,
+    // The one deadline among the fast ticks; a machine with one slow CPU needs even more.
+    UPLOAD_QUEUE_LEASE_TIMEOUT_MS: String(
+      Math.round(Number(FAST_TICK_ENV.UPLOAD_QUEUE_LEASE_TIMEOUT_MS) * (input.timeoutScale ?? 1)),
+    ),
+    // Wall-clock limit of one secret pattern (production default 50 ms). A good pattern that meets
+    // a CPU stall is switched off for good, so a slow machine needs a wider limit.
+    SECRET_PATTERN_TIME_LIMIT_MS: String(Math.round(50 * (input.timeoutScale ?? 1))),
     AUTH_MODE: spec.authMode,
     // The stand server runs from server/dist-scn/, so it would load the developer's
     // server/.env.local with override and replace AUTH_MODE / SMTP_* above (CI has no such file).

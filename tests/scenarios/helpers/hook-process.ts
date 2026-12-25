@@ -35,6 +35,7 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import * as zlib from 'zlib';
+import { scaled } from '../../timeout-scale';
 
 /** Repository root (this file is tests/scenarios/helpers/hook-process.ts). */
 export const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
@@ -70,7 +71,7 @@ export const HOOK_BUILD_DIR = ((): string => {
  * this slack»; the logic itself is pinned by the hook's own log lines (`waited <n>ms`,
  * `elapsedMs=<n>`), which exclude the spawn.
  */
-export const HOOK_SPAWN_SLACK_MS = 5_000;
+export const HOOK_SPAWN_SLACK_MS = scaled(5_000);
 
 /**
  * Env every hook process these helpers spawn gets (before the caller's own `env`, which wins).
@@ -348,7 +349,8 @@ export interface HookRun {
 
 /** Spawns `node <script>` and collects its exit code, output and wall time. */
 function runNode(script: string, cwd: string, stdin: string | null, opts: RunOptions): Promise<HookRun> {
-  const { home, env, timeoutMs = 30_000, argv = [] } = opts;
+  const { home, env, argv = [] } = opts;
+  const timeoutMs = scaled(opts.timeoutMs ?? 30_000);
   return new Promise((resolve, reject) => {
     const startedAt = Date.now();
     const child = spawn(process.execPath, [script, ...argv], {
@@ -689,7 +691,7 @@ export async function freeLoopbackPort(): Promise<number> {
  * writes nothing, so it does not re-arm the receiver's idle timer.
  */
 export function waitForPort(port: number, { timeoutMs = 5000, intervalMs = 50 } = {}): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
+  const deadline = Date.now() + scaled(timeoutMs);
   return new Promise((resolve, reject) => {
     const attempt = () => {
       const socket = net.connect({ host: '127.0.0.1', port });
@@ -700,7 +702,7 @@ export function waitForPort(port: number, { timeoutMs = 5000, intervalMs = 50 } 
       socket.once('error', () => {
         socket.destroy();
         if (Date.now() >= deadline) {
-          reject(new Error(`nothing accepted a connection on 127.0.0.1:${port} within ${timeoutMs} ms`));
+          reject(new Error(`nothing accepted a connection on 127.0.0.1:${port} within ${scaled(timeoutMs)} ms`));
           return;
         }
         setTimeout(attempt, intervalMs);
@@ -894,7 +896,7 @@ async function confirmReceiverBind(
   const pid = receiver.child.pid;
   const listening = `listening on 127.0.0.1:${port}`;
   const ownLine = (l: string) => !/\bpid=\d+/.test(l) || l.includes(`pid=${pid}`);
-  const deadline = Date.now() + timeoutMs;
+  const deadline = Date.now() + scaled(timeoutMs);
   for (;;) {
     const lines = logLinesSince(logFile, offset);
     if (lines.some((l) => l.includes(listening) && ownLine(l))) return { ok: true };
@@ -907,7 +909,7 @@ async function confirmReceiverBind(
       return { ok: false, portTaken, reason };
     }
     if (Date.now() >= deadline) {
-      return { ok: false, portTaken: false, reason: `no "${listening}" line in ${logFile} within ${timeoutMs} ms; log: ${lines.slice(-5).join(' | ') || '(empty)'}` };
+      return { ok: false, portTaken: false, reason: `no "${listening}" line in ${logFile} within ${scaled(timeoutMs)} ms; log: ${lines.slice(-5).join(' | ') || '(empty)'}` };
     }
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
@@ -945,7 +947,7 @@ export async function startReceiver(
 /** Resolves with the exit code, or rejects after `timeoutMs`. */
 export function waitForExit(receiver: ReceiverProcess, timeoutMs = 5000): Promise<number | null> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`process did not exit within ${timeoutMs} ms`)), timeoutMs);
+    const timer = setTimeout(() => reject(new Error(`process did not exit within ${scaled(timeoutMs)} ms`)), scaled(timeoutMs));
     timer.unref();
     void receiver.exited.then((c) => {
       clearTimeout(timer);
@@ -1136,9 +1138,9 @@ export function clockShift(dirs: TempDirs): ClockShift {
           return false;
         }
       };
-      const deadline = Date.now() + 5000;
+      const deadline = Date.now() + scaled(5000);
       while (!applied()) {
-        if (Date.now() >= deadline) throw new Error(`clock offset ${offsetMs} ms not picked up by the child within 5000 ms`);
+        if (Date.now() >= deadline) throw new Error(`clock offset ${offsetMs} ms not picked up by the child within ${scaled(5000)} ms`);
         await new Promise((resolve) => setTimeout(resolve, 25));
       }
     },

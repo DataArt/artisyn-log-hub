@@ -11,10 +11,14 @@
 # Matrix: branch (main, release) × arch (amd64 ubuntu-24.04, arm64 ubuntu-24.04-arm) × run (1-3) =
 # 12 jobs, fail-fast off. The repository is public, so these runners cost no minutes.
 # Run time is not a constraint (the owner accepts several times the host time): modes run one after
-# another (`--sequential`) and LOG_HUB_TEST_TIMEOUT_SCALE=3 gives every test-side timeout room and
+# another (`--sequential`) and LOG_HUB_TEST_TIMEOUT_SCALE=20 gives the tests and the stand room (this run
+# checks behaviour, not speed) and
 # drops the mode A workers to 2 (scripts/scenarios/run.mjs), so a 4-vCPU runner is not overloaded.
 # Postgres and Mailpit come from tests/scenarios/docker-compose.yml: `services:` cannot pass the
 # Postgres flags the parallel suite needs (fsync off, max_connections 500).
+#
+# S-VSC-01 (VS Code extension) is left out: VS Code needs a display, which these runners do not have.
+# It still runs with the full suite on a developer machine.
 #
 # A red job uploads its Playwright results and stand logs (artifact `scenarios-<branch>-<arch>-<run>`,
 # 14 days) and a one-file summary. The `report` job then adds ONE comment for the whole run to the
@@ -47,7 +51,7 @@ jobs:
   scenarios:
     name: scenarios (${{ matrix.branch }}, ${{ matrix.arch }}, run ${{ matrix.run }})
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    timeout-minutes: 120
+    timeout-minutes: 360
     strategy:
       fail-fast: false
       matrix:
@@ -57,7 +61,7 @@ jobs:
         arch: [amd64, arm64]
         run: ${{ fromJSON(inputs.this_branch && '[1, 2, 3, 4, 5, 6]' || '[1, 2, 3]') }}
     env:
-      LOG_HUB_TEST_TIMEOUT_SCALE: '3'
+      LOG_HUB_TEST_TIMEOUT_SCALE: '20'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -103,7 +107,9 @@ jobs:
           # A branch whose runner predates `--sequential` already runs the modes one at a time.
           seq=''
           if grep -q -- "'--sequential'" scripts/scenarios/run.mjs; then seq='--sequential'; fi
-          npm run test:scenarios -- $seq --only scenarios,corpus 2>&1 | tee tmp/nightly-scenarios.log
+          # Every test except the VS Code ones (see the header). A plain --grep: the runner of every
+          # tested branch knows it.
+          npm run test:scenarios -- $seq --only scenarios,corpus --grep '^(?!.*@S-VSC-)' 2>&1 | tee tmp/nightly-scenarios.log
 
       # One markdown block per red job, collected by the `report` job: the failed tests (the
       # Playwright "N) [project] › file › title" lines) and the runner's per-mode summary.

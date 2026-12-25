@@ -35,6 +35,7 @@ import { hashResetToken } from '../helpers/reset-tokens';
 import { skipNewUserNudge } from '../helpers/teams';
 import { loginViaUi } from '../helpers/ui-auth';
 import { DATA_COLLECTION_NOTICE_SETTING, consentSettingValue } from '../helpers/notice-hash';
+import { scaled } from '../../timeout-scale';
 
 const BOOTSTRAP_SUBJECT = 'Set your Log Hub administrator password';
 const SET_PASSWORD_SUBJECT = 'Set your Log Hub password';
@@ -58,7 +59,7 @@ function distinctLoopbackAddresses(count: number): string[] {
 
 async function emailsWithSubject(email: string, subject: string, atLeast = 0): Promise<CapturedEmail[]> {
   // Wait for `atLeast` messages of this subject (other subjects to the same address may arrive too).
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + scaled(10_000);
   for (;;) {
     const matching = (await listEmailsTo(email, { settleMs: atLeast > 0 ? 0 : 750 })).filter(
       (m) => m.subject === subject,
