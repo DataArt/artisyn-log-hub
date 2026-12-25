@@ -140,7 +140,7 @@ A machine credential for the installation, not tied to a user.
 
 **Overlap with the sibling task**
 
-21. `R/docs/tasks/todo/2026-12-22-pat-api-access-skill` (GH-268) also adds an admin page/tab, a migration (0116 collision), the settings store above and a served OpenAPI document. Its uncommitted `impl-plan.md` and `research/` appeared in the working tree; I read only part of its `requirements.md`, so **check its plan before fixing the migration number and settings table**. The OpenAPI PoC is `R/docs/pocs/2026-12-23-1341-openapi-from-ts-types/`. Decide whether M2M gets OpenAPI too.
+21. `R/docs/tasks/done/2026-12-22-pat-api-access-skill` (GH-268) also adds an admin page/tab, a migration (0116 collision), the settings store above and a served OpenAPI document. Its uncommitted `impl-plan.md` and `research/` appeared in the working tree; I read only part of its `requirements.md`, so **check its plan before fixing the migration number and settings table**. The OpenAPI PoC is `R/docs/pocs/2026-12-23-1341-openapi-from-ts-types/`. Decide whether M2M gets OpenAPI too.
 
 # Not opened
 

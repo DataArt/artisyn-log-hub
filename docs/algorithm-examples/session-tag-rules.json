@@ -1,0 +1,344 @@
+[
+  {
+    "id": "ST-01",
+    "input": {"text":"env=stand and variant=v2 or not team.name=payments"},
+    "expected": {"ok":true,"expr":{"op":"or","items":[{"op":"and","items":[{"op":"tag","key":"env","value":"stand"},{"op":"tag","key":"variant","value":"v2"}]},{"op":"not","expr":{"op":"tag","key":"team.name","value":"payments"}}]},"print":"env=stand and variant=v2 or not team.name=payments"},
+    "note": "Rule 3: not takes team.name=payments, and takes its two neighbours, or joins the rest; no parentheses are needed to print it."
+  },
+  {
+    "id": "ST-02",
+    "input": {"text":"(a=1 or b=2) and c=3"},
+    "expected": {"ok":true,"expr":{"op":"and","items":[{"op":"or","items":[{"op":"tag","key":"a","value":"1"},{"op":"tag","key":"b","value":"2"}]},{"op":"tag","key":"c","value":"3"}]},"print":"(a=1 or b=2) and c=3"},
+    "note": "Rule 3: parentheses first; rule 6: or binds weaker than and, so they stay."
+  },
+  {
+    "id": "ST-03",
+    "input": {"text":"((a=1) and (b=2 and (c=3)))"},
+    "expected": {"ok":true,"expr":{"op":"and","items":[{"op":"tag","key":"a","value":"1"},{"op":"tag","key":"b","value":"2"},{"op":"tag","key":"c","value":"3"}]},"print":"a=1 and b=2 and c=3"},
+    "note": "Rule 4: the inner and joins the outer list; rule 6: no parentheses are left."
+  },
+  {
+    "id": "ST-04",
+    "input": {"text":"not (a=1 or b=2)"},
+    "expected": {"ok":true,"expr":{"op":"not","expr":{"op":"or","items":[{"op":"tag","key":"a","value":"1"},{"op":"tag","key":"b","value":"2"}]}},"print":"not (a=1 or b=2)"},
+    "note": "Rule 6: or binds weaker than not, so the parentheses stay."
+  },
+  {
+    "id": "ST-05",
+    "input": {"text":"NOT a=1 And b=2 oR c=3"},
+    "expected": {"ok":true,"expr":{"op":"or","items":[{"op":"and","items":[{"op":"not","expr":{"op":"tag","key":"a","value":"1"}},{"op":"tag","key":"b","value":"2"}]},{"op":"tag","key":"c","value":"3"}]},"print":"not a=1 and b=2 or c=3"},
+    "note": "Rule 1: keywords in any letter case; rule 6: printed in lower case."
+  },
+  {
+    "id": "ST-06",
+    "input": {"text":" env = dev\n and  a=1 "},
+    "expected": {"ok":true,"expr":{"op":"and","items":[{"op":"tag","key":"env","value":"dev"},{"op":"tag","key":"a","value":"1"}]},"print":"env=dev and a=1"},
+    "note": "Rule 1: whitespace, a line break included, only separates; it is also allowed around =."
+  },
+  {
+    "id": "ST-07",
+    "input": {"text":"a.b_c-d/e:9=x and \"env\"=\"dev\""},
+    "expected": {"ok":true,"expr":{"op":"and","items":[{"op":"tag","key":"a.b_c-d/e:9","value":"x"},{"op":"tag","key":"env","value":"dev"}]},"print":"a.b_c-d/e:9=x and env=dev"},
+    "note": "Rule 1: letters, digits and . _ - / : need no quotes; rule 6: unneeded quotes are dropped."
+  },
+  {
+    "id": "ST-08",
+    "input": {"text":"équipe=été"},
+    "expected": {"ok":true,"expr":{"op":"tag","key":"équipe","value":"été"},"print":"équipe=été"},
+    "note": "Rule 1: a letter of any alphabet needs no quotes."
+  },
+  {
+    "id": "ST-09",
+    "input": {"text":"\"my key\"=\"say \\\"hi\\\" C:\\\\x\""},
+    "expected": {"ok":true,"expr":{"op":"tag","key":"my key","value":"say \"hi\" C:\\x"},"print":"\"my key\"=\"say \\\"hi\\\" C:\\\\x\""},
+    "note": "Rule 1: backslash-quote is a quote and a double backslash is one backslash; spaces force the quotes when printing."
+  },
+  {
+    "id": "ST-10",
+    "input": {"text":"\"and\"=\"Not\""},
+    "expected": {"ok":true,"expr":{"op":"tag","key":"and","value":"Not"},"print":"\"and\"=\"Not\""},
+    "note": "Rule 1: a quoted keyword is plain text; rule 6: it needs the quotes in any letter case."
+  },
+  {
+    "id": "ST-11",
+    "input": {"text":"env=\"*\"","tags":{"env":["dev"]}},
+    "expected": {"ok":true,"expr":{"op":"tag","key":"env","value":"*"},"print":"env=\"*\"","match":false},
+    "note": "Rule 2: a quoted * is the one-character value *, which dev is not."
+  },
+  {
+    "id": "ST-12",
+    "input": {"text":"env=\"\"","tags":{"env":["dev"]}},
+    "expected": {"ok":true,"expr":{"op":"tag","key":"env","value":""},"print":"env=\"\"","match":false},
+    "note": "Rule 2: an empty value is allowed in quotes and equals only an empty value."
+  },
+  {
+    "id": "ST-13",
+    "input": {"expr":{"op":"and","items":[{"op":"tag","key":"a","value":"1"},{"op":"or","items":[{"op":"tag","key":"b","value":"2"}]},{"op":"and","items":[{"op":"tag","key":"c","value":"3"},{"op":"tag","key":"d","value":"4"}]}]}},
+    "expected": {"print":"a=1 and b=2 and c=3 and d=4"},
+    "note": "Rule 6: a group of one term prints as the term, and an and inside an and needs no parentheses."
+  },
+  {
+    "id": "ST-14",
+    "input": {"text":"env=stand and variant=v2 or not team.name=payments","tags":{"env":["stand"],"variant":["v2"],"team.name":["payments"]}},
+    "expected": {"match":true,"tested":[{"key":"env","value":"stand"},{"key":"variant","value":"v2"}]},
+    "note": "true and true or not true = true, through the and branch only: both of its tags are named."
+  },
+  {
+    "id": "ST-15",
+    "input": {"text":"env=stand and variant=v2 or not team.name=payments","tags":{"env":["stand"],"team.name":["payments"]}},
+    "expected": {"match":false,"tested":[]},
+    "note": "true and false or not true = false."
+  },
+  {
+    "id": "ST-16",
+    "input": {"text":"env=stand and variant=v2 or not team.name=payments","tags":{}},
+    "expected": {"match":true,"tested":[]},
+    "note": "false or not false = true; only not made it match, so no tag is named."
+  },
+  {
+    "id": "ST-17",
+    "input": {"text":"a=1 or b=2 and c=3","tags":{"a":["1"]}},
+    "expected": {"match":true,"tested":[{"key":"a","value":"1"}]},
+    "note": "Rule 3: a=1 or (b=2 and c=3) = true or false = true; read left to right it would be false."
+  },
+  {
+    "id": "ST-18",
+    "input": {"text":"(a=1 or b=2) and c=3","tags":{"a":["1"]}},
+    "expected": {"match":false,"tested":[]},
+    "note": "(true or false) and false = false."
+  },
+  {
+    "id": "ST-19",
+    "input": {"text":"not a=1 and b=2","tags":{"a":["1"]}},
+    "expected": {"match":false,"tested":[]},
+    "note": "Rule 3: (not true) and false = false; not over the whole and would give true."
+  },
+  {
+    "id": "ST-20",
+    "input": {"text":"env=stand","tags":{"env":["Stand"]}},
+    "expected": {"match":false,"tested":[]},
+    "note": "Rule 7: values are case-sensitive."
+  },
+  {
+    "id": "ST-21",
+    "input": {"text":"env=stand","tags":{"Env":["stand"]}},
+    "expected": {"match":false,"tested":[]},
+    "note": "Rule 7: keys are case-sensitive."
+  },
+  {
+    "id": "ST-22",
+    "input": {"text":"env=*","tags":{"env":["stand","dev"]}},
+    "expected": {"match":true,"tested":[{"key":"env","value":"dev"},{"key":"env","value":"stand"}]},
+    "note": "Rule 7: the key is present; rule 8: every value of it is named, in sorted order."
+  },
+  {
+    "id": "ST-23",
+    "input": {"text":"env=*","tags":{"variant":["v2"]}},
+    "expected": {"match":false,"tested":[]},
+    "note": "Rule 7: the key is absent."
+  },
+  {
+    "id": "ST-24",
+    "input": {"text":"env=dev and env=stand","tags":{"env":["dev","stand"]}},
+    "expected": {"match":true,"tested":[{"key":"env","value":"dev"},{"key":"env","value":"stand"}]},
+    "note": "Rule 7: the session has both values, so both tests are true."
+  },
+  {
+    "id": "ST-25",
+    "input": {"text":"not env=stand","tags":{"env":["dev","stand"]}},
+    "expected": {"match":false,"tested":[]},
+    "note": "Rule 7: env=stand is true although env has another value too; not true = false."
+  },
+  {
+    "id": "ST-26",
+    "input": {"text":"not env=stand","tags":{"env":["dev"]}},
+    "expected": {"match":true,"tested":[]},
+    "note": "not false = true; the present env=dev did not make it match."
+  },
+  {
+    "id": "ST-27",
+    "input": {"text":"not not env=dev","tags":{"env":["dev"]}},
+    "expected": {"match":true,"tested":[{"key":"env","value":"dev"}]},
+    "note": "Rule 8: under two nots the test has to be true, so its tag is named."
+  },
+  {
+    "id": "ST-28",
+    "input": {"text":"a=1 and b=2 or not c=3","tags":{"a":["1"]}},
+    "expected": {"match":true,"tested":[]},
+    "note": "true and false or not false = true through not c=3 only; a=1 belongs to a branch that failed."
+  },
+  {
+    "id": "ST-29",
+    "input": {"text":"a=1 or a=*","tags":{"a":["2","1"]}},
+    "expected": {"match":true,"tested":[{"key":"a","value":"1"},{"key":"a","value":"2"}]},
+    "note": "Rule 8: a=1 from the first test, 1 and 2 from the second, each named once."
+  },
+  {
+    "id": "ST-30",
+    "input": {"rules":["env=dev","env=stand","variant=*"],"tags":{"env":["stand"],"variant":["v2"]}},
+    "expected": {"first":{"index":1,"tags":[{"key":"env","value":"stand"}]}},
+    "note": "Rule 9: rule 0 is false, rule 1 is the first true one; rule 2 is not looked at."
+  },
+  {
+    "id": "ST-31",
+    "input": {"rules":["env=dev","env=stand"],"tags":{}},
+    "expected": {"first":null},
+    "note": "Rule 9: no rule is true."
+  },
+  {
+    "id": "ST-32",
+    "input": {"rules":[],"tags":{"env":["dev"]}},
+    "expected": {"first":null},
+    "note": "Rule 9: no rules, no match."
+  },
+  {
+    "id": "ST-33",
+    "input": {"text":""},
+    "expected": {"ok":false,"message":"Expression is empty","position":0},
+    "note": "Rule 5: nothing to read."
+  },
+  {
+    "id": "ST-34",
+    "input": {"text":"   "},
+    "expected": {"ok":false,"message":"Expression is empty","position":0},
+    "note": "Rule 5: whitespace only; the position is 0."
+  },
+  {
+    "id": "ST-35",
+    "input": {"text":"env"},
+    "expected": {"ok":false,"message":"Expected \"=\" after the tag key \"env\"","position":3},
+    "note": "Rule 5: the text ends at 3 where = is due."
+  },
+  {
+    "id": "ST-36",
+    "input": {"text":"env="},
+    "expected": {"ok":false,"message":"Expected a value or * after \"env=\"","position":4},
+    "note": "Rule 5: the text ends at 4 where the value is due."
+  },
+  {
+    "id": "ST-37",
+    "input": {"text":"env=dev b=1"},
+    "expected": {"ok":false,"message":"Expected \"and\" or \"or\"","position":8},
+    "note": "Rule 5: \"env=dev \" is 8 characters, b is at 8."
+  },
+  {
+    "id": "ST-38",
+    "input": {"text":"(env=dev"},
+    "expected": {"ok":false,"message":"Expected \"and\", \"or\" or \")\"","position":8},
+    "note": "Rule 5: the text ends at 8 with ( open."
+  },
+  {
+    "id": "ST-39",
+    "input": {"text":"env=dev)"},
+    "expected": {"ok":false,"message":"Unexpected \")\"","position":7},
+    "note": "Rule 5: ) at 7 closes nothing."
+  },
+  {
+    "id": "ST-40",
+    "input": {"text":"and env=dev"},
+    "expected": {"ok":false,"message":"Expected a tag key","position":0},
+    "note": "Rule 1: a bare and is the operator, not a key."
+  },
+  {
+    "id": "ST-41",
+    "input": {"text":"env=dev and"},
+    "expected": {"ok":false,"message":"Expected a tag key","position":11},
+    "note": "Rule 5: the text ends at 11 where a term is due."
+  },
+  {
+    "id": "ST-42",
+    "input": {"text":"env=dev and ()"},
+    "expected": {"ok":false,"message":"Expected a tag key","position":13},
+    "note": "Rule 5: \"env=dev and (\" is 13 characters; ) at 13 where a term is due."
+  },
+  {
+    "id": "ST-43",
+    "input": {"text":"env=Not"},
+    "expected": {"ok":false,"message":"Expected a tag value; write \"Not\" in double quotes to use it as one","position":4},
+    "note": "Rule 1: a keyword in any letter case is a value only in quotes."
+  },
+  {
+    "id": "ST-44",
+    "input": {"text":"env=\"dev"},
+    "expected": {"ok":false,"message":"Closing double quote is missing","position":4},
+    "note": "Rule 5: the position is the opening quote."
+  },
+  {
+    "id": "ST-45",
+    "input": {"text":"env=\"a\\nb\""},
+    "expected": {"ok":false,"message":"Only \\\" and \\\\ are allowed after a backslash","position":6},
+    "note": "Rule 1: env= (4), the quote (4), a (5), the backslash (6)."
+  },
+  {
+    "id": "ST-46",
+    "input": {"text":"env=\"a\u0000\""},
+    "expected": {"ok":false,"message":"A null character is not allowed","position":6},
+    "note": "Rule 1: env= (4), the quote (4), a (5), the null character (6)."
+  },
+  {
+    "id": "ST-47",
+    "input": {"text":"env=a&b"},
+    "expected": {"ok":false,"message":"Unexpected character \"&\"; write a key or value with special characters in double quotes","position":5},
+    "note": "Rule 1: & needs quotes; it is at 5."
+  },
+  {
+    "id": "ST-48",
+    "input": {"text":"env=a*"},
+    "expected": {"ok":false,"message":"Expected \"and\" or \"or\"","position":5},
+    "note": "Rule 2: * is a whole value, not a wildcard; after the value a comes * at 5."
+  },
+  {
+    "id": "ST-49",
+    "input": {"text":"*=dev"},
+    "expected": {"ok":false,"message":"Expected a tag key","position":0},
+    "note": "Rule 2: * stands only for a value."
+  },
+  {
+    "id": "ST-50",
+    "input": {"text":"\"\"=dev"},
+    "expected": {"ok":false,"message":"Tag key is empty","position":0},
+    "note": "Rule 2: a key has at least one character."
+  },
+  {
+    "id": "ST-51",
+    "input": {"text":"a=1 b=2 &"},
+    "expected": {"ok":false,"message":"Expected \"and\" or \"or\"","position":4},
+    "note": "Rule 5: the leftmost error (b at 4) is reported, not & at 8."
+  },
+  {
+    "id": "ST-52",
+    "input": {"text":["env=",["a",9996]]},
+    "expected": {"ok":true},
+    "note": "Rule 10: 4 + 9996 = 10000 characters, the limit itself."
+  },
+  {
+    "id": "ST-53",
+    "input": {"text":["env=",["a",9997]]},
+    "expected": {"ok":false,"message":"Expression must be at most 10000 characters","position":10000},
+    "note": "Rule 10: 10001 > 10000; the first character over the limit is at 10000."
+  },
+  {
+    "id": "ST-54",
+    "input": {"text":[["(",100],"a=1",[")",100]]},
+    "expected": {"ok":true,"print":"a=1"},
+    "note": "Rule 10: 100 levels, the limit itself."
+  },
+  {
+    "id": "ST-55",
+    "input": {"text":[["(",101],"a=1",[")",101]]},
+    "expected": {"ok":false,"message":"Expression must have at most 100 nesting levels","position":100},
+    "note": "Rule 10: the 101st ( is at 100."
+  },
+  {
+    "id": "ST-56",
+    "input": {"text":[["not ",101],"a=1"]},
+    "expected": {"ok":false,"message":"Expression must have at most 100 nesting levels","position":400},
+    "note": "Rule 10: not counts as a level; the 101st starts at 100 * 4 = 400."
+  },
+  {
+    "id": "ST-57",
+    "input": {"text":["a=1",[" and (not a=1)",101]]},
+    "expected": {"ok":true},
+    "note": "Rule 10: 101 groups side by side are never more than 2 levels deep."
+  }
+]

@@ -50,11 +50,12 @@ import {
 import { installBuiltPlugin, isRecord, QUIET_HOOK_CONFIG, runToken, tempDirs } from '../helpers/hook-process';
 import { ndjson, sessionRowCount, storedBody } from '../helpers/ingest';
 import { ownRepoId } from '../helpers/prompt-session';
+import { scaled } from '../../timeout-scale';
 
 /** The receiver's port inside the container (its own network namespace: no clash with the host). */
 const SHARED_PORT = 47555;
 /** DD-13 timing bound per hand-off hook run (DD-1: < 1000 ms wall time on a shared runner). */
-const HOOK_WALL_MS = 1000;
+const HOOK_WALL_MS = scaled(1000);
 /** The stand must have everything within this long after the first session (plan item). */
 const RECOVERY_WAIT_MS = 120_000;
 /** `HEARTBEAT_STALE_MS` of upload-queue.js. */
@@ -241,7 +242,7 @@ test('@S-HOOK-10 offline laptop: sessions queue without a network, survive a pow
         if (!current?.job) break;
         // Due now and created 25 h ago; written atomically (the receiver's watch picks it up).
         await laptop!.put(queuePath, JSON.stringify({ ...current.job, createdAt: new Date(Date.now() - DAY_MS - 60 * 60_000).toISOString(), nextAttemptAt: null }, null, 2));
-        const deadline = Date.now() + 15_000;
+        const deadline = Date.now() + scaled(15_000);
         while (Date.now() < deadline) {
           const state = await laptop!.uploadState();
           if (state.failed.some((f) => f.name === target!.name)) {

@@ -22,6 +22,7 @@
 import { spawn } from 'child_process';
 import * as path from 'path';
 import { REPO_ROOT } from './hook-process';
+import { scaled } from '../../timeout-scale';
 
 /** The Node LTS image the laptop runs (Active LTS line, full Debian image: has git). */
 export const LAPTOP_IMAGE = 'public.ecr.aws/docker/library/node:24-bookworm';
@@ -266,7 +267,7 @@ export class Laptop {
       const r = await docker(['kill', this.name]);
       if (r.code !== 0 && (await this.isRunning())) throw new Error(`docker kill ${this.name} failed: ${r.stderr.trim()}`);
     }
-    const deadline = Date.now() + 30_000;
+    const deadline = Date.now() + scaled(30_000);
     while (await this.isRunning()) {
       if (Date.now() > deadline) throw new Error(`${this.name} still runs after docker kill`);
       await new Promise((resolve) => setTimeout(resolve, 200));

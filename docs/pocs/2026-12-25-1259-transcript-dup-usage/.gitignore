@@ -1,0 +1,7 @@
+# dependencies
+node_modules/
+# build output
+dist/
+# runtime garbage
+*.log
+claude-home/

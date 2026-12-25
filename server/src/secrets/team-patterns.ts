@@ -9,9 +9,8 @@
  */
 import { Script, createContext } from 'vm';
 import { isPlaceholder, maskValue } from './secret-mask';
+import { resolveSecretPatternTimeLimitMs } from './secret-scan.constants';
 
-/** Per-transcript (per-call) time limit of one team pattern, in ms. */
-export const TEAM_PATTERN_TIMEOUT_MS = 50;
 /** Longest regex accepted. */
 export const TEAM_PATTERN_MAX_LENGTH = 1000;
 /** Most matches one pattern returns per call (a breakage guard far above honest use). */
@@ -168,7 +167,7 @@ function isTimeout(err: unknown): boolean {
 export function runTeamPattern(
   regex: string,
   texts: readonly string[],
-  timeoutMs: number = TEAM_PATTERN_TIMEOUT_MS,
+  timeoutMs: number = resolveSecretPatternTimeLimitMs(),
 ): TeamPatternRun {
   const context = createContext({
     source: regex,

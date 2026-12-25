@@ -5,6 +5,7 @@
  * that needs no target repository. Every job is polled to a terminal status.
  */
 import { expect, type APIRequestContext, type APIResponse } from '@playwright/test';
+import { scaled } from '../../timeout-scale';
 
 export type JobStatus = 'running' | 'done' | 'error' | 'staged';
 
@@ -37,13 +38,13 @@ const teamQuery = (teamId?: number) => (teamId !== undefined ? `?teamId=${teamId
 
 /** Polls `statusPath` until the job leaves `running`; fails on a non-200 or after `timeoutMs`. */
 export async function waitForJob(api: APIRequestContext, statusPath: string, timeoutMs = 30_000): Promise<JobStatusBody> {
-  const deadline = Date.now() + timeoutMs;
+  const deadline = Date.now() + scaled(timeoutMs);
   for (;;) {
     const res = await api.get(statusPath);
     expect(res.status(), `GET ${statusPath}`).toBe(200);
     const body = (await res.json()) as JobStatusBody;
     if (body.status === 'done' || body.status === 'error') return body;
-    if (Date.now() >= deadline) throw new Error(`Job ${statusPath} still ${body.status} after ${timeoutMs} ms`);
+    if (Date.now() >= deadline) throw new Error(`Job ${statusPath} still ${body.status} after ${scaled(timeoutMs)} ms`);
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
 }

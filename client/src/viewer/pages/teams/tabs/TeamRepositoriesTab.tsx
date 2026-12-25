@@ -10,6 +10,13 @@ import {
 } from '../../../api';
 import { Button } from '../../../ui/button';
 import { ConfirmDialog } from '../../../ui/confirm-dialog';
+import {
+  areSessionRulesPending,
+  isSessionFiltered,
+  SessionRulesStatus,
+  SessionRulesSummary,
+} from './SessionRulesSummary';
+import { SessionRulesDialog } from './session-rules/SessionRulesDialog';
 
 interface TeamRepositoriesTabProps {
   teamId: number;
@@ -26,14 +33,18 @@ export function TeamRepositoriesTab({
   // FR-4: the only action on a link is Unlink; no data of any user is deleted.
   const [repoToUnlink, setRepoToUnlink] = useState<TeamRepository | null>(null);
   const [unlinkError, setUnlinkError] = useState('');
+  const [repoToFilter, setRepoToFilter] = useState<TeamRepository | null>(null);
 
   const { data: repos = [] } = useQuery({
     queryKey: ['team-repos', teamId],
     queryFn: () => fetchTeamRepositories(teamId),
-    // A newly added repo's team stats are recomputed in the background; poll until every
-    // row is done so «Adding…» clears by itself (also after a page reload).
+    // After a change of the session rules the session count grows until they are applied. The
+    // background recompute of a new repository's statistics is not shown: it can take minutes and
+    // changes nothing in this list.
     refetchInterval: (query) =>
-      query.state.data?.some((r) => r.recomputePending) ? 3000 : false,
+      query.state.data?.some((r) => areSessionRulesPending(r.sessionRules))
+        ? 3000
+        : false,
   });
 
   const { data: myRepos = [] } = useQuery({
@@ -80,6 +91,7 @@ export function TeamRepositoriesTab({
             <thead>
               <tr className="border-b border-border text-muted-foreground text-left">
                 <th className="pb-2 font-medium">URL</th>
+                <th className="pb-2 font-medium">Visible sessions</th>
                 <th className="pb-2 font-medium w-20 text-right">Sessions</th>
                 {canManage && (
                   <th className="pb-2 font-medium text-right">Actions</th>
@@ -88,37 +100,45 @@ export function TeamRepositoriesTab({
             </thead>
             <tbody>
               {repos.map((r: TeamRepository) => {
-                const isOrphan = r.sessionCount === 0;
+                // Rules can hide every session, so a filtered link with none is no orphan.
+                const isOrphan =
+                  r.sessionCount === 0 && !isSessionFiltered(r.sessionRules);
                 return (
                   <tr
                     key={r.id}
                     data-testid="team-repo-row"
-                    className={
+                    className={`border-b border-border align-top ${
                       isOrphan
-                        ? 'border-l-2 border-orange-500 bg-orange-50 dark:bg-orange-950/20'
+                        ? 'border-l-2 border-l-orange-500 bg-orange-50 dark:bg-orange-950/20'
                         : ''
-                    }
+                    }`}
                   >
                     <td className="py-2 pl-2 pr-4">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate max-w-xs">{r.repoUrl}</span>
-                        {r.recomputePending && (
-                          <span
-                            className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground"
-                            title="Recalculating team statistics for this repository's sessions"
-                            data-testid="team-repo-recompute-pending"
-                          >
-                            <Loader2 className="size-3 animate-spin" />
-                            Adding…
-                          </span>
-                        )}
-                      </div>
+                      <span className="block max-w-xs truncate">
+                        {r.repoUrl}
+                      </span>
+                      <SessionRulesStatus rules={r.sessionRules} />
+                    </td>
+                    <td className="py-2 pr-4">
+                      <SessionRulesSummary rules={r.sessionRules} />
                     </td>
                     <td className="py-2 text-right w-20 tabular-nums">
                       {r.sessionCount}
                     </td>
                     {canManage && (
-                      <td className="py-2 text-right">
+                      <td className="space-x-2 whitespace-nowrap py-2 pl-4 text-right">
+                        {/* An older server has no session rules to edit. */}
+                        {r.sessionRules && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="text-xs"
+                            onClick={() => setRepoToFilter(r)}
+                            data-testid="team-repo-edit-rules"
+                          >
+                            Edit rules
+                          </Button>
+                        )}
                         <Button
                           variant="outline"
                           size="sm"
@@ -161,8 +181,6 @@ export function TeamRepositoriesTab({
             </Button>
           </form>
           {addRepoMut.isPending && (
-            // The link request itself; the team-stats recompute that follows runs in the
-            // background and shows as «Adding…» on the repository's row.
             <p
               className="flex items-center gap-2 text-xs text-muted-foreground"
               data-testid="team-repo-adding"
@@ -228,6 +246,16 @@ export function TeamRepositoriesTab({
             );
           })()}
         </>
+      )}
+
+      {repoToFilter?.sessionRules && (
+        <SessionRulesDialog
+          teamId={teamId}
+          linkId={repoToFilter.id}
+          repoUrl={repoToFilter.repoUrl}
+          saved={repoToFilter.sessionRules}
+          onClose={() => setRepoToFilter(null)}
+        />
       )}
 
       <ConfirmDialog

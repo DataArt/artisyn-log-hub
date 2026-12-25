@@ -176,4 +176,4 @@ The parser alone (`parseSessionLogs`, Node, same synthetic generator, one run ea
   `2026-12-24-light-transcript-copy`.
 - 2026-12-24: Closed by the owner. The PoC and the decision above replace `research.md`; the acceptance criteria
   were not worked through. Open points moved to `2026-12-24-light-transcript-copy`.
-- Measurements of the load tool: `docs/tasks/todo/2026-12-23-large-transcript-ingest/notes.md`.
+- Measurements of the load tool: `docs/tasks/done/2026-12-23-large-transcript-ingest/notes.md`.

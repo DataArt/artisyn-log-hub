@@ -6,7 +6,7 @@ tags:
   - server
   - api
   - auth
-generated: { by: "claude", at: "2026-12-23T20:30:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-25T15:30:00+04:00" }
 ---
 
 # Server HTTP API map
@@ -82,7 +82,8 @@ Most repository routes are only `session`-guarded; the real check is in the hand
   (owner = `userId` of the session's artisyn log); exceptions only with `?teamId`: the team
   owner or a manager, or a `team-with-prompts` caller (trainer) in a restricted team, and only for members who have
   acknowledged the disclosure, whose session is linked to one of the team's member rows. In a
-  transparent team a session is readable only while its owner is a current member. Refusals that
+  transparent team a session is readable only while its owner is a current member. A session that the
+  team link's session rules hide is 404 with that `?teamId`, for its owner too. Refusals that
   mean "not yours" are 404. Non-owners get the harness snapshot and system context through the
   FR-23 projection (`logs/harness-viewer-projection.ts`): bodies of the owner's user / plugin /
   org-synced skills, commands, workflows, untracked rules and user-scope MCP configs are stripped
@@ -91,7 +92,7 @@ Most repository routes are only `session`-guarded; the real check is in the hand
 - **Team access-mode gate** — every team-scoped read (`?teamId`) resolves one `TeamScope`
   (`RepositoriesService.resolveTeamScope`, type in `logs/team-scope.ts`): `accessMode`
   (`transparent` | `restricted`), `visibility` (`own-only` | `team-with-prompts`; the former
-  `team-no-prompts` was removed on 2026-12-09), `visibleUserIds`, `analyticsAllowed`. Role
+  `team-no-prompts` was removed on 2026-12-09), `visibleUserIds`, `filteredLinkIds`, `analyticsAllowed`. Role
   flags (manager, ADLC trainer) widen data visibility only in `restricted` teams (owner, manager
   and trainer all get `team-with-prompts`; trainer-only has `analyticsAllowed: false`); members who have not acknowledged the disclosure
   are invisible to everyone. Consequences per route kind:
@@ -104,6 +105,10 @@ Most repository routes are only `session`-guarded; the real check is in the hand
     false; the session-list support routes (`sessions/branches`, `session-attribution/values`,
     `session-tags/values`, `contexts`, `sessions/:sessionId/contexts`) are deliberately not
     analytics-gated;
+  - the **session rules** of the team's repository links (`filteredLinkIds`) are part of the same row
+    filter: every team-scoped read leaves the hidden sessions out, whatever the caller's role, and a
+    request for one of them answers as for a session outside the team. How a new team read must filter:
+    [team-session-rules.md](team-session-rules.md) § "Adding a team read";
   - any prompt hiding is a projection, not a `WHERE`; no team scope masks `firstPrompt` any
     more (a `null` there means the session has none). Members' e-mails are no longer masked
     for a manager either (tool monitoring, active-sessions analytics, OTEL facts).
@@ -220,6 +225,11 @@ Most repository routes are only `session`-guarded; the real check is in the hand
   (`team_repo_recompute_queue`); a changed user configuration recomputes before the answer. Every 400
   uses one of the codes in `m2m-errors.ts`; the reason is in `message`. A budget event of an M2M
   change has `M2M <token id>` as its actor.
+
+  `GET` / `PUT /teams/:teamId/repositories/:id/session-rules` (actions `session-rules.read` /
+  `session-rules.update`) use `TeamSessionRulesService` like the UI. An invalid expression is
+  `validation_failed` with the numbers `ruleIndex` and `position`; the exception filter passes both
+  through, here and in v1.
 - **Status conventions** — 404 (not 403) for a route inactive in the current auth mode and for
   resources the caller may not know exist: unknown and "not yours" (not the owner, not a member,
   a repo outside the team's shared rows, another user's job) answer the **same** 404 body on
@@ -366,7 +376,7 @@ controller itself. Several controllers share the `api/v1/repositories` prefix �
 | `logs/okf/okf-facts.controller.ts` | `/api/v2/okf-usage` | KB-access facts for a local skill (hook key) | `logs/okf/okf-usage.types.ts` · `f16` |
 | `logs/tool-monitoring/tool-monitoring-hook.controller.ts` | `/api/v2/tool-monitoring` | Monitored-tools config for the hook | `tool-monitoring.types.ts` · `f24` |
 | `logs/otel/otel-realtime.controller.ts` | `/api/v2/otel-realtime` | Realtime OTEL batch from the receiver | `OtelRealtimeDto` in the controller · `f25` |
-| `logs/repositories.controller.ts` | `/api/v1/repositories` | Repos, settings, hook state, sessions, session logs (+ delta), change surface, session OKF, timeline / work-time analytics | `logs/repositories.service.ts`, `logs/dto/`, client `models/repositories.ts` · `f14`, `f17`, `f19`, `f20` |
+| `logs/repositories.controller.ts` | `/api/v1/repositories` | Repos, settings, hook state, sessions, session logs (+ delta), change surface, session OKF, timeline / work-time analytics, a session's `team-visibility` | `logs/repositories.service.ts`, `logs/dto/`, client `models/repositories.ts` · `f14`, `f17`, `f19`, `f20` |
 | `logs/analytics/usage-analytics.controller.ts` | `/api/v1/repositories` | `analytics/{tools,tokens,productivity,active-sessions,claude-versions,budget-burn}` | `usage-analytics.types.ts`, `logs/budgets/budgets.types.ts` · `f20`, `f26` |
 | `logs/reports/reports.controller.ts` | `/api/v1/repositories` | `reports/*` (incl. repo `okf-usage`, `budget`) | `logs/reports/*.service.ts`, `logs/budgets/budgets.types.ts` · `f21`, `f26` |
 | `logs/budgets/budgets.controller.ts` (`RepositoryBudgetsController`) | `/api/v1/repositories` | `:repoId/budgets*` (CRUD, `events`) and `:repoId/spend*` (Spend tab, `spend/sessions`), personal or `?teamId` | `logs/budgets/budgets.types.ts`, client `viewer/api.ts` · `f26` |
@@ -382,7 +392,7 @@ controller itself. Several controllers share the `api/v1/repositories` prefix �
 | `secrets/secret-scan-admin.ts` (`SecretScanAdminController`) | `/api/v1/admin` | `secret-scan` (admin only, counts only) | `SecretScanAdminStatus` in the same file; [secret-audit.md](secret-audit.md) § Admin status · `f27` |
 | `secrets/secret-audit.controller.ts` (`SecretTeamController`) | `/api/v1/teams` | `:teamId/secrets/aggregates`, `:teamId/secret-patterns*` (incl. `test`) | `secrets/secret-audit.types.ts` · `f27` |
 | `sessions/session-retention.controller.ts` | `/api/v1/admin/retention` | Retention window + age/size series | `RetentionResponse` in the controller · `f18` |
-| `teams/teams.controller.ts` | `/api/v1/teams` | Teams, members, disclosure, team repos, invitations sent | `teams/dto/`, client `models/teams.ts` · `f10`–`f12` |
+| `teams/teams.controller.ts` | `/api/v1/teams` | Teams, members, disclosure, team repos and their session rules, invitations sent | `teams/dto/`, client `models/teams.ts` · `f10`–`f12` |
 | `logs/otel/otel-team-facts.controller.ts` | `/api/v1/teams` | Team OTEL tab | `otel-facts.types.ts` · `f25` |
 | `teams/invitations.controller.ts` | `/api/v1/invitations` | Invitations sent and received, respond | `teams/dto/` · `f13` |
 | `admin/admin.controller.ts` | `/api/v1/users` | Role change, reset-password link (404 in `strict-managed`) | `admin/dto/` · `f06` |
@@ -397,7 +407,7 @@ controller itself. Several controllers share the `api/v1/repositories` prefix �
 | `m2m/m2m-team-members.controller.ts` | `/api/m2m/v1/teams/:teamId/members` | M2M token: list, add (no invitation), flags / disclosure acknowledgement, remove | `M2mMember` in the controller, `m2m/dto/` · `f28` |
 | `m2m/m2m-team-repositories.controller.ts` | `/api/m2m/v1/teams/:teamId/repositories` | M2M token: list, link, unlink; no session counts | `M2mTeamRepository` in the controller · `f28` |
 | `m2m/m2m-team-settings.controller.ts` | `/api/m2m/v1/teams/:teamId` | M2M token: team budgets, team secret patterns | `m2m/dto/m2m-settings.ts` · `f28` |
-| `m2m/m2m-team-repository-settings.controller.ts` | `/api/m2m/v1/teams/:teamId/repositories/:id` | M2M token: settings, budgets and tool monitoring of a team link | `m2m/dto/m2m-settings.ts` · `f28` |
+| `m2m/m2m-team-repository-settings.controller.ts` | `/api/m2m/v1/teams/:teamId/repositories/:id` | M2M token: settings, session rules, budgets and tool monitoring of a team link | `m2m/dto/m2m-settings.ts` · `f28` |
 | `m2m/m2m-user-repository-settings.controller.ts` | `/api/m2m/v1/users/:userId/repositories/:repoId` | M2M token: settings, budgets, tool monitoring, secret patterns, secret files and the public toggle of a user's repository | `m2m/dto/m2m-settings.ts` · `f28` |
 | `m2m/m2m-admin.controller.ts` | `/api/v1/admin/m2m` | `admin`: M2M state, on/off switch, paged log | `M2mAdminState` in the controller, `M2mLogPage` in `m2m/m2m-log.service.ts` · `f28` |
 | `model-pricing/model-pricing-admin.controller.ts` | `/api/v1/admin/model-pricing` | Admin price table, overrides, fetch/import | `model-pricing/model-pricing.types.ts`, `dto/` · `f22` |
@@ -557,6 +567,12 @@ grep the controller.
   carry `tags` (a sub-agent gets its root's; deduped across sources, `otel` wins), the detail
   also `tagNoise`. `sessions` and `sessions/branches` accept repeatable `tag=<key>[:<value>]`
   (AND across keys, OR within a key, 400 on an empty key; helper `logs/tag-filter.sql.ts`).
+- `GET …/sessions/:sessionId/team-visibility` (web client only, no PAT) explains the session rules for
+  the session's root: one entry per filtered link of a team the caller **owns or manages**, else `[]`,
+  also for the session's owner. Access is that of the other session routes (404). The optional `teamId`
+  decides access only and does not narrow the entries, so `visible: false` is seen only in the
+  personal view or in another team's view. Each entry also has the link's policy, all its rules with
+  `matched`, and the OTEL tags they are checked against.
 - `GET …/sessions/export-scope` (statistics export) is repo owner or team owner / manager and
   bypasses the team access mode.
 - `PUT …/settings/team` is team owner or manager only; both settings PUTs trigger a recompute, except when
@@ -618,7 +634,17 @@ grep the controller.
   `repositories` row with that normalized URL (`toTeamRepoUrl`, FR-3); the repository import is
   the one path that links without that check.
 - `GET /api/v1/teams/:teamId/repositories` `sessionCount` counts the sessions of current members
-  on the URL.
+  on the URL, without those hidden by the link's session rules. Every member gets `sessionRules`
+  (`defaultPolicy`, `rules`, `status`: `applied` / `applying` / `failed`).
+- **Session rules** (`team-manager`: a plain member 403, others 404; web client only, no PAT;
+  [team-session-rules.md](team-session-rules.md)):
+  - `PUT :teamId/repositories/:linkId/session-rules` replaces the policy and all rules, 200 with the
+    stored ones; equal ones change nothing. Invalid expression: 400 with `ruleIndex` (0-based place in
+    `rules`) and `position` (0-based character offset). `:linkId` is the `team_repositories` id.
+  - `POST …/session-rules/preview` (200, saves nothing): `{ total, visible, visibleUntagged }` of the
+    last 30 days; the same 400.
+  - `GET …/session-rules/tag-values`: OTEL tags of all current members' sessions, the saved rules
+    ignored, plus what Log Hub never stores (`ignoredKeyPrefixes`, `maxKeyLength`, `maxValueLength`).
 - `GET /api/v1/teams/:teamId/otel/facts` is only `session`-guarded; membership and
   `analyticsAllowed` are checked in the handler.
 
@@ -673,7 +699,8 @@ grep the controller.
 **OTEL Live** (`session`; [otel-tabs.md](otel-tabs.md) § "Live view")
 
 - `GET /api/v1/otel/live/status` and `GET /api/v1/otel/live` take no repository or team id: they
-  cover the caller's own (No team) sessions plus every team the caller belongs to. They
+  cover the caller's own (No team) sessions plus every team the caller belongs to. A session hidden by
+  the session rules of all these teams is under No team. They
   **row-filter and never 403** — a team whose analytics the caller may not see is shown with only
   the caller's own sessions (`restricted: true`), and a well-formed `node` / `panel` key the caller
   cannot see, or one without data, answers 200 with `selected: 'home'`. Only a malformed key

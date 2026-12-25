@@ -57,6 +57,7 @@ import {
 import { promptSessionBodies } from '../helpers/prompt-session';
 import { skipNewUserNudge } from '../helpers/teams';
 import { waitForQueueIdle } from '../helpers/queue';
+import { scaled } from '../../timeout-scale';
 
 const MB = 1024 * 1024;
 
@@ -280,7 +281,7 @@ test('@S-INGEST-03 hostile and huge bodies: empty, malformed, NUL, four gzip sha
     const res = await postLogs(api, uploaderKey, { sessionId: s.sessionId, type: 'claude' }, ndjson(claude));
     expect(res.status()).toBe(201);
     await waitForQueueIdle(db, uploader.id, { timeoutMs: 30_000 });
-    expect(Date.now() - started, 'processed promptly').toBeLessThan(30_000);
+    expect(Date.now() - started, 'processed promptly').toBeLessThan(scaled(30_000));
     const { rows } = await db.query<{ commit_count: number }>(
       'SELECT ss.commit_count FROM session_stats ss JOIN sessions s ON s.id = ss.session_id WHERE s.session_id = $1',
       [s.sessionId],

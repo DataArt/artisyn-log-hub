@@ -74,6 +74,7 @@ import {
   type HookConfig,
   type TempDirs,
 } from '../helpers/hook-process';
+import { scaled } from '../../timeout-scale';
 
 const KEY = 'k-hook04-secret-key';
 /** A closed server: nothing listens on loopback port 1, so every connect gets ECONNREFUSED. */
@@ -138,7 +139,7 @@ function writeLlmDriver(dirs: TempDirs, toolDir: string): string {
 }
 
 async function waitFor(check: () => boolean, timeoutMs: number): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
+  const deadline = Date.now() + scaled(timeoutMs);
   while (Date.now() < deadline) {
     if (check()) return true;
     await new Promise((resolve) => setTimeout(resolve, 100));

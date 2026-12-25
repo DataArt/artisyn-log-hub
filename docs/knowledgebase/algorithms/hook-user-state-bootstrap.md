@@ -45,7 +45,7 @@ the files that hold or name the repo's API key.
   a twin in the installer's uninstall rule-shape matcher (`install.ts`), which removes exactly the
   two shapes it produces.
 - Test: `hook/.claude/telemetry_tool/__tests__/hook-user-state-bootstrap.algo.test.js`.
-- Design: task `docs/tasks/todo/2026-12-09-team-manager-co-owner/` (FR-10, FR-11, FR-15), task
+- Design: task `docs/tasks/done/2026-12-09-team-manager-co-owner/` (FR-10, FR-11, FR-15), task
   `2026-12-10-receiver-registry-no-apikey` (FR-6, FR-8); [../otel-receiver.md](../otel-receiver.md).
 
 ## Input and output

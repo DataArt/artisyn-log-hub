@@ -28,6 +28,7 @@ import {
   type AgentToolStep,
   type OkfUpload,
 } from './okf';
+import { scaled } from '../../timeout-scale';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -275,7 +276,7 @@ export async function waitForToolUsage(
   repoId: number,
   { minCalls, teamId, timeoutMs = 30_000 }: { minCalls: number; teamId?: number; timeoutMs?: number },
 ): Promise<ToolUsageSummary> {
-  const deadline = Date.now() + timeoutMs;
+  const deadline = Date.now() + scaled(timeoutMs);
   let last: ToolUsageSummary | null = null;
   for (;;) {
     const { status, body } = await fetchToolSummary(api, repoId, teamId);
@@ -284,7 +285,7 @@ export async function waitForToolUsage(
     if (body.pendingSessions === 0 && body.totals.calls >= minCalls) return body;
     if (Date.now() > deadline) {
       throw new Error(
-        `tool usage of repo ${repoId} not rebuilt in ${timeoutMs} ms: pending ${last.pendingSessions}, calls ${last.totals.calls} (want ≥ ${minCalls})`,
+        `tool usage of repo ${repoId} not rebuilt in ${scaled(timeoutMs)} ms: pending ${last.pendingSessions}, calls ${last.totals.calls} (want ≥ ${minCalls})`,
       );
     }
     await new Promise((resolve) => setTimeout(resolve, 500));

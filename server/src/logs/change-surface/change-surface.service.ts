@@ -13,10 +13,14 @@
  * with the report and the chart by construction.
  */
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { DRIZZLE } from '../../database/database.constants';
 import type { DrizzleDb } from '../../database/database.module';
 import * as schema from '../../database/schema/index';
+import {
+  teamSessionCondition,
+  type TeamRowScope,
+} from '../team-member-repos.sql';
 import { computeChangeSurface } from './change-surface-metrics';
 import type {
   ChangeSurfaceAggregate,
@@ -31,18 +35,11 @@ import {
 /**
  * The access narrowing the controller has already resolved.
  *
- * `visibleUserIds` mirrors `getSessionContexts`' `ownerCondition`: the `logs.user_id`
- * values the caller's team access mode lets them see — `[caller]` for a plain member of a
- * `restricted` team, the acknowledged members for its owner/manager/trainer. `null` means
- * "emit no user predicate at all" (the personal view, or a `transparent` team), which is
- * the exact SQL this service ran before access modes existed.
- *
- * It is a second layer only: the controller has already 403'd a session outside the scope
- * via `RepositoriesService.assertSessionVisible`.
+ * The team row filter (access mode and session rules), or `UNFILTERED_ROWS` in the personal
+ * view. It is a second layer only: the controller has already answered 404 for a session outside
+ * the scope via `RepositoriesService.assertSessionVisible`.
  */
-export interface ChangeSurfaceSessionScope {
-  visibleUserIds: number[] | null;
-}
+export type ChangeSurfaceSessionScope = TeamRowScope;
 
 @Injectable()
 export class ChangeSurfaceService {
@@ -131,10 +128,11 @@ export class ChangeSurfaceService {
       repoIds.length === 1
         ? eq(schema.logRepositories.repoId, repoIds[0])
         : inArray(schema.logRepositories.repoId, repoIds);
-    const ownerCondition =
-      scope.visibleUserIds === null
-        ? undefined
-        : inArray(schema.logs.userId, scope.visibleUserIds);
+    const ownerCondition = teamSessionCondition(scope, {
+      logsAlias: 'logs',
+      rootId: sql`${schema.logs.sessionId}`,
+      repoId: sql`${schema.logRepositories.repoId}`,
+    });
 
     const rows = await this.db
       .select({ id: schema.sessions.id })

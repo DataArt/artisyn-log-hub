@@ -5,7 +5,7 @@
  * **Scope (DD-17, Sessions-tab rules).** A row is in scope when its node belongs to a session
  * tree whose root's `artisyn` log is linked through `log_repositories` to one of `repoIds`, the
  * root is not deleted, and the root's uploader passes the caller's team access-mode row filter
- * (`scopedUserFilterSql`: `[caller]` in the personal view and for a plain member, the
+ * (`teamSessionFilterSql`: `[caller]` in the personal view and for a plain member, the
  * acknowledged members for an owner / manager / trainer, nothing in a `transparent` team). The
  * tree is walked downward from those roots with `descendantSessionsCte`, the same two-phase
  * shape the usage analytics use, so a sub-agent upload is reached only through its true root.
@@ -28,7 +28,7 @@ import type {
   ToolCallStatus,
   ToolUsageChannel,
 } from '../../database/schema/index';
-import { scopedUserFilterSql } from '../analytics/scoped-sessions.sql';
+import { teamSessionFilterSql } from '../team-member-repos.sql';
 import { descendantSessionsCte, topAncestorIdsSql } from '../session-tree.sql';
 import type { TeamScope } from '../team-scope';
 import type {
@@ -157,7 +157,11 @@ export function scopedTreeCtes(
       AND s.deleted = false
       AND l.start_time <= ${range.to}
       ${rootSessionSql(scope)}
-      ${scopedUserFilterSql(scope.teamScope, 'l')}
+      ${teamSessionFilterSql(scope.teamScope, {
+        logsAlias: 'l',
+        rootId: sql`s.id`,
+        repoId: sql`lr.repo_id`,
+      })}
   ),
   ${descendantSessionsCte(sql`ARRAY(SELECT id FROM scoped_roots)`)}`;
 }
@@ -267,7 +271,11 @@ export async function loadSummary(
       AND l.start_time <= ${range.to}
       AND COALESCE(l.end_time, l.start_time) >= ${range.from}
       ${rootSessionSql(scope)}
-      ${scopedUserFilterSql(scope.teamScope, 'l')}
+      ${teamSessionFilterSql(scope.teamScope, {
+        logsAlias: 'l',
+        rootId: sql`s.id`,
+        repoId: sql`lr.repo_id`,
+      })}
   `);
 
   const operations = (opsResult.rows as unknown as OperationSqlRow[]).map(

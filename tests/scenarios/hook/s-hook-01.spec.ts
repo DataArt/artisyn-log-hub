@@ -123,6 +123,7 @@ import {
 } from '../helpers/hook-process';
 import { callLines, otelTurn, spanLines } from '../fixtures/otel/otel-lines';
 import { imageTranscript, payloadsIn, stubbedRows, THINKING_SIGNATURE } from '../fixtures/binary/binary-payloads';
+import { scaled } from '../../timeout-scale';
 
 const API_KEY = 'k-test-123456';
 const HARNESS_TYPES = ['harness-snapshot-ref', 'harness-snapshot'];
@@ -518,7 +519,7 @@ test('@S-HOOK-01 a Stop run uploads the right files in the right order and never
       const fallbackLine = readHookLog(repo, 'send-logs-hook.js').at(-1) ?? '';
       const fallback = /\[result\] queued \(fallback\): lock busy job=(\S+) \(waited (\d+)ms/.exec(fallbackLine);
       expect(fallback, fallbackLine).not.toBeNull();
-      expect(Number(fallback![2])).toBeLessThan(1000);
+      expect(Number(fallback![2])).toBeLessThan(scaled(1000));
       expect(queuedJobs()).toEqual([fallback![1]]);
       expect(fallback![1]).toMatch(SESSION_END_JOB);
       fs.rmSync(lock);
@@ -548,7 +549,7 @@ test('@S-HOOK-01 a Stop run uploads the right files in the right order and never
       expect(queued![1]).toBe(handOffJob);
       // DD-1 aims at <= 500 ms; the hook's own measure stretches under the all-modes-at-once load
       // (595 ms seen 2026-12-08), so the bound only proves «no upload in the hand-off».
-      expect(Number(queued![2]), 'DD-1 elapsedMs bound').toBeLessThanOrEqual(2000);
+      expect(Number(queued![2]), 'DD-1 elapsedMs bound').toBeLessThanOrEqual(scaled(2000));
 
       const raw = fs.readFileSync(path.join(queueDir, handOffJob), 'utf8');
       expect(raw, 'the job never carries the API key').not.toContain(API_KEY);
@@ -627,7 +628,7 @@ test('@S-HOOK-01 a Stop run uploads the right files in the right order and never
       expect(queued![1]).toBe(added[0]);
       // DD-1 aims at <= 500 ms; the hook's own measure stretches under the all-modes-at-once load
       // (595 ms seen 2026-12-08), so the bound only proves «no upload in the hand-off».
-      expect(Number(queued![2]), 'DD-1 elapsedMs bound').toBeLessThanOrEqual(2000);
+      expect(Number(queued![2]), 'DD-1 elapsedMs bound').toBeLessThanOrEqual(scaled(2000));
       return added[0];
     };
     const runJobFile = (name: string) =>

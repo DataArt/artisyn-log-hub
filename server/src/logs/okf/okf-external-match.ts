@@ -1,6 +1,6 @@
 /**
  * OKF usage — matching accessed paths against EXTERNAL KB bundles (FR-9 of
- * `docs/tasks/todo/2026-12-11-okf-external-kb-bundles`). Pure: no DB, no I/O.
+ * `docs/tasks/done/2026-12-11-okf-external-kb-bundles`). Pure: no DB, no I/O.
  *
  * An access whose absolute path `resolveRepoPath` drops (outside every repo root) is tried
  * against the bundle roots of every external snapshot bound to the tree's root session: each

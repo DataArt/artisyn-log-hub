@@ -51,6 +51,7 @@ import {
   type ToolUsageSummary,
   type WrapperCallSpec,
 } from '../helpers/tool-monitoring';
+import { scaled } from '../../timeout-scale';
 
 interface ConfigView {
   level: 'personal' | 'team';
@@ -263,6 +264,11 @@ test('@S-REPO-17 Tools/MCP tab: configured tools, MCP and wrapped CLI calls, cal
   await test.step('4. DD-7: the rebuild drain processes the tree in the background', async () => {
     const summary = await waitForToolUsage(owner.api, repoId, { minCalls: 5 });
     expect(summary.pendingSessions).toBe(0);
+    // A tree stops being pending when its rebuild starts. The figures may still be those of the rebuild
+    // before the tool-calls log, so wait for a call that has the data of both logs.
+    await expect
+      .poll(async () => (await getCalls(owner)).items.find((c) => c.tool === 'ce')?.source, { timeout: scaled(30_000) })
+      .toBe('both');
   });
 
   await test.step('5. the tree figures add up, the calls list, call detail (full output vs what the agent saw, `cut`) and «Open in session»', async () => {
@@ -458,7 +464,7 @@ test('@S-REPO-17 Tools/MCP tab: configured tools, MCP and wrapped CLI calls, cal
       const body = buildToolCallsLog(wrapperCalls(tree), { hookVersion, os: 'win32', at: new Date() });
       await uploadToolCallsLog(api, ownerKey, sid('s1'), body, { db, userId: owner.id });
       await expect
-        .poll(async () => (await getConfig(owner)).wrapStatus?.hookVersion ?? null, { timeout: 30_000 })
+        .poll(async () => (await getConfig(owner)).wrapStatus?.hookVersion ?? null, { timeout: scaled(30_000) })
         .toBe(hookVersion);
     };
 

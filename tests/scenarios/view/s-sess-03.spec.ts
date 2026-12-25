@@ -193,11 +193,12 @@ interface LogEntry {
 
 /**
  * Timer requests that no view of this spec makes: the app-wide live-status poll
- * (LIVE_STATUS_POLL_MS, 10 s) and the sidebar's session-id refresh per branch (`fetchSessionIds`,
- * client/src/viewer/api.ts). A «no request» check ignores them: under parallel load a step can
+ * (LIVE_STATUS_POLL_MS, 10 s), the sidebar's session-id refresh per branch (useNewSessionPoll.ts) and
+ * the session list refresh (useRepositoryData.ts), both every SESSION_POLL_INTERVAL_MS (15 s).
+ * A «no request» check ignores them: under parallel load a step can
  * outlast a poll interval.
  */
-const BACKGROUND_POLLS = [/^\/api\/v1\/otel\/live\/status$/, /^\/api\/v1\/repositories\/\d+\/sessions\/ids$/];
+const BACKGROUND_POLLS = [/^\/api\/v1\/otel\/live\/status$/, /^\/api\/v1\/repositories\/\d+\/sessions(\/ids)?$/];
 const isBackgroundPoll = (url: string) => BACKGROUND_POLLS.some((re) => re.test(new URL(url).pathname));
 
 /** Sets a parts-cache file's mtime (= its last read, DD-15) `ms` into the past. */

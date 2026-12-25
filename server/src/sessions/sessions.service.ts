@@ -38,6 +38,7 @@ import {
   sessionToolStats,
   sessionToolUsage,
   sessions,
+  teamRepositorySessionMatches,
   turnEndAdvisorRuns,
   otelFailedChunks,
   userFavoriteSessions,
@@ -277,7 +278,7 @@ export class SessionsService {
   /**
    * Deletes all child data (session_stats, session_call_tokens, session_costs, session_effort_costs,
    * user_favorite_sessions, session_file_stats, session_okf_access, session_tool_usage,
-   * session_tags, secret_scan_state, secret_findings, logs and the DD-28 survivor tables) for the given session ids. Every
+   * session_tags, team_repository_session_matches, secret_scan_state, secret_findings, logs and the DD-28 survivor tables) for the given session ids. Every
    * `sessions`-keyed table would cascade on a hard delete of the `sessions` row, but a soft
    * delete keeps that row, so they are purged here.
    * Does NOT touch the `sessions` rows themselves or write audit log rows —
@@ -381,6 +382,10 @@ export class SessionsService {
     // c4. Delete session_tags — same reason as c2 (tags live on the root, which is in `ids`
     // whenever its tree is deleted).
     await tx.delete(sessionTags).where(inArray(sessionTags.sessionId, ids));
+    // c4b. Delete team_repository_session_matches — derived from the tags, same reason as c2.
+    await tx
+      .delete(teamRepositorySessionMatches)
+      .where(inArray(teamRepositorySessionMatches.sessionId, ids));
 
     // c5. Secret audit: the scan state first (the scan job claims and updates it, so a running
     // scan finds no row afterwards and writes nothing), then the derived findings. Both cascade

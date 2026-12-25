@@ -13,14 +13,19 @@ import {
   treeCostCtes,
   type TreeCostSqlRow,
 } from '../session-tree-cost.sql';
+import { loadFilteredLinkIds } from '../session-rules/session-rules.sql';
 import { descendantSessionsCte } from '../session-tree.sql';
+import {
+  teamSessionFilterSql,
+  type TeamRowScope,
+} from '../team-member-repos.sql';
 import { BUDGET_MIN_OFFSET } from './budget.constants';
 import type { BudgetScope } from './budget-scope';
 import type { BudgetPeriod, BudgetRow, PeriodBounds } from './budgets.types';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────────────────────
 
-/** `{…}::int[]` literal of integer ids that come from the DB (see `scopedUserFilterSql`). */
+/** `{…}::int[]` literal of integer ids that come from the DB (see `teamSessionCondition`). */
 function intArray(ids: readonly number[]): SQL {
   return sql`${`{${ids.map((n) => Math.trunc(n)).join(',')}}`}::int[]`;
 }
@@ -184,10 +189,10 @@ export async function loadAllBudgets(db: DrizzleDb): Promise<BudgetRow[]> {
 
 // ── Scope rows (DD-3) ────────────────────────────────────────────────────────────────────────
 
-/** The repositories and users a scope's spend is read from. `userIds: null` = no user filter. */
+/** The repositories a scope's spend is read from, and the row filter of its sessions. */
 export interface ScopeRows {
   repoIds: number[];
-  userIds: number[] | null;
+  rowScope: TeamRowScope;
 }
 
 /**
@@ -199,6 +204,8 @@ export interface ScopeRows {
  *   (`resolveExportVisibleUserIds`: `null` for a transparent team, else the owner plus every
  *   member who acknowledged the disclosure);
  * - `team`: the same over every URL in the team's `team_repositories`.
+ *
+ * Both team kinds also leave out the sessions hidden by the session rules of the team's links.
  *
  * `userFilterOverride` replaces the user filter (the DD-9 own-spend view passes `[callerId]`).
  */
@@ -214,7 +221,10 @@ export async function resolveScopeRows(
     `);
     return {
       repoIds: (result.rows as { id: unknown }[]).map((r) => toNumber(r.id)),
-      userIds: userFilterOverride ?? [scope.userId],
+      rowScope: {
+        visibleUserIds: userFilterOverride ?? [scope.userId],
+        filteredLinkIds: [],
+      },
     };
   }
 
@@ -233,7 +243,13 @@ export async function resolveScopeRows(
   const repoIds = (repoResult.rows as { id: unknown }[]).map((r) =>
     toNumber(r.id),
   );
-  if (userFilterOverride) return { repoIds, userIds: userFilterOverride };
+  const filteredLinkIds = await loadFilteredLinkIds(db, scope.teamId);
+  if (userFilterOverride) {
+    return {
+      repoIds,
+      rowScope: { visibleUserIds: userFilterOverride, filteredLinkIds },
+    };
+  }
 
   const teamResult = await db.execute(sql`
     SELECT t.access_mode, t.owner_id,
@@ -247,15 +263,15 @@ export async function resolveScopeRows(
     | { access_mode: string; owner_id: unknown; acknowledged: unknown[] | null }
     | undefined;
   if (team === undefined || team.access_mode === 'transparent') {
-    return { repoIds, userIds: null };
+    return { repoIds, rowScope: { visibleUserIds: null, filteredLinkIds } };
   }
-  const userIds = [
+  const visibleUserIds = [
     ...new Set([
       toNumber(team.owner_id),
       ...(team.acknowledged ?? []).map(toNumber),
     ]),
   ];
-  return { repoIds, userIds };
+  return { repoIds, rowScope: { visibleUserIds, filteredLinkIds } };
 }
 
 // ── Period trees (DD-4 / DD-5) ───────────────────────────────────────────────────────────────
@@ -307,7 +323,8 @@ interface PeriodTreeSqlRow extends Partial<TreeCostSqlRow> {
  * count once linked — whose anchor (`l.start_time` with a `claude` log, else
  * `COALESCE(otel_session_totals.first_call_at, l.start_time)`) falls in `[start, end)`. Each
  * row carries its `tree_costs` row ({@link treeCostCtes}) and the root's OTEL total, the two
- * inputs of `selectBudgetTreeCostMicros`.
+ * inputs of `selectBudgetTreeCostMicros`. A root linked to several of the repositories counts once,
+ * under the lowest repository id whose link does not hide it.
  *
  * `filters` narrow like `loadScopedRootSessions` does for `branches` / `users` (branch name or
  * `no branch`, user e-mail); empty lists narrow nothing.
@@ -319,12 +336,14 @@ export async function loadPeriodTrees(
   filters?: { branches: string[]; userEmails: string[] },
 ): Promise<PeriodTree[]> {
   if (rows.repoIds.length === 0) return [];
-  if (rows.userIds !== null && rows.userIds.length === 0) return [];
+  if (rows.rowScope.visibleUserIds?.length === 0) return [];
 
-  const userFilter =
-    rows.userIds === null
-      ? sql``
-      : sql`AND l.user_id = ANY(${intArray(rows.userIds)})`;
+  // In the WHERE of `scope_roots`, so it runs before DISTINCT ON picks the root's repository.
+  const rowFilter = teamSessionFilterSql(rows.rowScope, {
+    logsAlias: 'l',
+    rootId: sql`s.id`,
+    repoId: sql`lr.repo_id`,
+  });
   const branchFilter =
     filters && filters.branches.length > 0
       ? sql`AND COALESCE(l.git_branch, 'no branch') IN (${textList(filters.branches)})`
@@ -368,7 +387,7 @@ export async function loadPeriodTrees(
           (l.start_time >= ${start} AND l.start_time < ${end})
           OR (ost.first_call_at >= ${start} AND ost.first_call_at < ${end})
         )
-        ${userFilter}
+        ${rowFilter}
         ${branchFilter}
         ${emailFilter}
       ORDER BY s.id, lr.repo_id

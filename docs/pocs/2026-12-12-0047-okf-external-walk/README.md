@@ -6,7 +6,7 @@ description: "Measures the cost of a 1000-file / 100 MB and a 20000-file externa
 
 # PoC: external OKF KBs (walk-up, large-KB cost, git edge cases, key normalisation)
 
-**Task:** [2026-12-11-okf-external-kb-bundles](../../tasks/todo/2026-12-11-okf-external-kb-bundles/requirements.md)
+**Task:** [2026-12-11-okf-external-kb-bundles](../../tasks/done/2026-12-11-okf-external-kb-bundles/requirements.md)
 (FR-2 to FR-6, NFR "Large external KBs").
 
 ## Questions

@@ -171,7 +171,7 @@ export async function loadSessionTagDetail(
 /** The repository scope of a discovery / `contexts` read. */
 export interface RepoTagScope {
   repoIds: number[];
-  /** Team visible-users predicate on the `logs l` alias (`AND l.user_id = ANY(…)`), or empty. */
+  /** `teamSessionFilterSql` on the `logs l` / `log_repositories lr` aliases, or empty. */
   ownerFilter: SQL;
   startDate?: Date;
   endDate?: Date;
@@ -219,6 +219,16 @@ function scopedRootIdsSql(scope: RepoTagScope): SQL {
   `;
 }
 
+/** The ids of the root sessions in scope. */
+export async function loadScopedRootIds(
+  db: DrizzleDb,
+  scope: RepoTagScope,
+): Promise<number[]> {
+  if (scope.repoIds.length === 0) return [];
+  const result = await db.execute<{ id: number }>(scopedRootIdsSql(scope));
+  return result.rows.map((row) => row.id);
+}
+
 interface DiscoveryRow {
   key: string;
   value: string;
@@ -229,11 +239,12 @@ interface DiscoveryRow {
 /**
  * FR-8 discovery: every tag key on the root sessions in scope, each value with the number of
  * sessions carrying it (sorted by count, then value), plus the keys that are noisy on at least
- * one session in scope.
+ * one session in scope. `otelOnly` leaves out the tags from the settings of the hook.
  */
 export async function loadSessionTagValues(
   db: DrizzleDb,
   scope: RepoTagScope,
+  { otelOnly = false }: { otelOnly?: boolean } = {},
 ): Promise<SessionTagValuesResponse> {
   if (scope.repoIds.length === 0) return { tags: {}, noisyKeys: [] };
   const result = await db.execute(sql`
@@ -242,6 +253,7 @@ export async function loadSessionTagValues(
       SELECT DISTINCT st.session_id, st.key, st.value
       FROM session_tags st
       INNER JOIN scoped ON scoped.id = st.session_id
+      ${otelOnly ? sql`WHERE st.source = 'otel'` : sql``}
     ),
     noisy AS (
       SELECT DISTINCT key FROM (
@@ -256,7 +268,8 @@ export async function loadSessionTagValues(
     GROUP BY p.key, p.value
     ORDER BY p.key, COUNT(*) DESC, p.value
   `);
-  const tags: SessionTagValuesResponse['tags'] = {};
+  // Keys are free text, so one can be named like a member of Object.prototype.
+  const tags = Object.create(null) as SessionTagValuesResponse['tags'];
   const noisyKeys = new Set<string>();
   for (const row of result.rows as unknown as DiscoveryRow[]) {
     (tags[row.key] ??= []).push({

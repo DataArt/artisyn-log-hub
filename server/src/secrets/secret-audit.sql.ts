@@ -4,6 +4,10 @@
  * never a transcript body.
  */
 import { sql, type SQL } from 'drizzle-orm';
+import {
+  teamMemberRepoRowsSelect,
+  teamSessionRulesCondition,
+} from '../logs/team-member-repos.sql';
 
 /** The scanned transcript log types (`SECRET_SCAN_LOG_TYPES`) as a SQL list. */
 export const TRANSCRIPT_LOG_TYPES_SQL = sql.raw(
@@ -71,17 +75,23 @@ export function ownRepoTreeCte(userId: number, repoUrl: string): SQL {
  * CTEs (without `WITH RECURSIVE`) `team_roots(id, session_id, user_id, urls)` and
  * `team_tree(id, root_id, user_id, urls)`: the session trees of the current members of `teamId`
  * in the team's repositories (`teamMemberRepoRowsSelect` semantics: a member's own
- * `repositories` row of a team URL, and only the member's own uploads). `memberRepos` is that
- * select.
+ * `repositories` row of a team URL, and only the member's own uploads). A repository whose link's
+ * session rules hide the root does not count, also not in `urls`; `filteredLinkIds` comes from
+ * `loadFilteredLinkIds`.
  */
-export function teamTreeCte(memberRepos: SQL): SQL {
-  return sql`team_member_repos AS (${memberRepos}),
+export function teamTreeCte(teamId: number, filteredLinkIds: number[]): SQL {
+  const rules = teamSessionRulesCondition(
+    { filteredLinkIds },
+    { rootId: sql`s.id`, repoId: sql`mr.repo_id` },
+  );
+  return sql`team_member_repos AS (${teamMemberRepoRowsSelect(sql`tr.team_id = ${teamId}`)}),
   team_roots AS (
     SELECT s.id, s.session_id, l.user_id, array_agg(DISTINCT mr.repo_url) AS urls
       FROM team_member_repos mr
       JOIN log_repositories lr ON lr.repo_id = mr.repo_id
       JOIN logs l ON l.id = lr.log_id AND l.log_type = 'artisyn' AND l.user_id = mr.user_id
       JOIN sessions s ON s.id = l.session_id AND NOT s.deleted
+     ${rules === undefined ? sql`` : sql`WHERE ${rules}`}
      GROUP BY s.id, s.session_id, l.user_id
   ),
   team_tree_walk AS (

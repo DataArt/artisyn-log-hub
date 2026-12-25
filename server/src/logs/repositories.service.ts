@@ -59,10 +59,14 @@ import {
   type CauseStatsScope,
 } from './session-cause-stats-writer';
 import { replaceSessionFileStats } from './session-file-stats-writer';
+import { loadFilteredLinkIds } from './session-rules/session-rules.sql';
 import { getDescendantSessionIds, topAncestorIdsSql } from './session-tree.sql';
 import {
-  teamLogsCondition,
-  teamLogsFilterSql,
+  teamSessionCondition,
+  teamSessionFilterSql,
+  teamSessionRulesCondition,
+  UNFILTERED_ROWS,
+  type TeamRowScope,
   teamMemberRepoRowsSelect,
 } from './team-member-repos.sql';
 import { enqueueOtelReclass } from './otel/otel-facts-writer';
@@ -488,6 +492,7 @@ export class RepositoriesService {
         accessMode: 'restricted',
         visibility: 'own-only',
         visibleUserIds: [user.id],
+        filteredLinkIds: [],
         analyticsAllowed: true,
         isTeamOwner: false,
         isManager: false,
@@ -512,6 +517,7 @@ export class RepositoriesService {
         and(eq(teamMembers.teamId, teams.id), eq(teamMembers.userId, user.id)),
       )
       .where(eq(teams.id, teamId));
+    const filteredLinkIds = await loadFilteredLinkIds(this.db, teamId);
 
     const isTeamOwner = row?.ownerId === user.id;
     const isManager = row?.memberUserId != null && row.isManager === true;
@@ -526,6 +532,7 @@ export class RepositoriesService {
         accessMode: 'transparent',
         visibility: 'team-with-prompts',
         visibleUserIds: null,
+        filteredLinkIds,
         analyticsAllowed: true,
         isTeamOwner,
         isManager,
@@ -542,6 +549,7 @@ export class RepositoriesService {
         accessMode: 'restricted',
         visibility: 'own-only',
         visibleUserIds: [user.id],
+        filteredLinkIds,
         analyticsAllowed: false,
         isTeamOwner,
         isManager,
@@ -555,6 +563,7 @@ export class RepositoriesService {
       // A manager is a co-owner (2026-12-09): the owner's view, prompts included.
       visibility: 'team-with-prompts',
       visibleUserIds: await this.resolveAcknowledgedUserIds(teamId, user.id),
+      filteredLinkIds,
       analyticsAllowed: isTeamOwner || isManager,
       isTeamOwner,
       isManager,
@@ -626,6 +635,18 @@ export class RepositoriesService {
   }
 
   /**
+   * The row filter of the two export surfaces: {@link resolveExportVisibleUserIds} plus the
+   * session rules of the team's links. No predicate at all in the personal view.
+   */
+  async resolveExportScope(teamId: number | undefined): Promise<TeamRowScope> {
+    if (teamId === undefined) return UNFILTERED_ROWS;
+    return {
+      visibleUserIds: await this.resolveExportVisibleUserIds(teamId),
+      filteredLinkIds: await loadFilteredLinkIds(this.db, teamId),
+    };
+  }
+
+  /**
    * Guards a single-session route: throws `ForbiddenException` unless the caller may
    * read the session whose `sessions.id` is `sessionRowId`.
    *
@@ -636,18 +657,22 @@ export class RepositoriesService {
    * Consulting `visibleUserIds` rather than only `visibility === 'own-only'` is what
    * stops a team owner or an `adlc trainer` reading a session belonging to a member who
    * has not acknowledged the disclosure yet. A `null` `visibleUserIds`
-   * (a `transparent` team) skips the check entirely, preserving today's behaviour.
+   * (a `transparent` team) skips the owner check entirely, preserving today's behaviour.
+   *
+   * The session rules of the team's link come first, so a hidden session answers 404 to its own
+   * owner too. `repoIds` are the repository rows of the route's view: only their link decides.
    */
   async assertSessionVisible(
     user: AuthUser,
     scope: TeamScope,
     sessionRowId: number,
+    repoIds: number[],
   ): Promise<void> {
     // FR-1/FR-2: in a team view the session tree's root must be linked to a current member's
     // repository row of the team — whatever the access mode (a transparent team included).
     if (
       scope.teamId !== null &&
-      !(await this.isSessionSharedInTeam(scope, sessionRowId))
+      !(await this.isSessionSharedInTeam(scope, sessionRowId, repoIds))
     ) {
       throw sessionNotFound();
     }
@@ -681,24 +706,39 @@ export class RepositoriesService {
 
   /**
    * True when the tree of `sessionRowId` is in `scope.teamId`'s view: its top ancestor's
-   * `artisyn` log is linked to one of the team's member repository rows (FR-1/FR-2).
+   * `artisyn` log is linked to one of the team's member repository rows (FR-1/FR-2) whose
+   * link's session rules do not hide it. When the root is linked to one of `repoIds` (the view's
+   * repository), only that link counts: another link of the team may still allow the session, but
+   * not in this view.
    */
   async isSessionSharedInTeam(
     scope: TeamScope,
     sessionRowId: number,
+    repoIds: number[],
   ): Promise<boolean> {
     if (scope.teamId === null) return false;
-    const result = await this.db.execute(sql`
+    const rules = teamSessionRulesCondition(scope, {
+      rootId: sql`t.top_id`,
+      repoId: sql`lr.repo_id`,
+    });
+    const result = await this.db.execute<{
+      in_view: boolean;
+      visible: boolean;
+    }>(sql`
       WITH RECURSIVE ${topAncestorIdsSql(sql`${`{${sessionRowId}}`}::bigint[]`)}
-      SELECT 1
+      SELECT DISTINCT
+             lr.repo_id = ANY(${`{${repoIds.join(',')}}`}::int[]) AS in_view,
+             ${rules ?? sql`TRUE`} AS visible
         FROM top_ancestors t
         JOIN logs l ON l.session_id = t.top_id AND l.log_type = 'artisyn'
         JOIN log_repositories lr ON lr.log_id = l.id
         JOIN (${teamMemberRepoRowsSelect(sql`tr.team_id = ${scope.teamId}`)}) s
           ON s.repo_id = lr.repo_id
-       LIMIT 1
     `);
-    return result.rows.length > 0;
+    const inView = result.rows.filter((row) => row.in_view);
+    return (inView.length > 0 ? inView : result.rows).some(
+      (row) => row.visible,
+    );
   }
 
   /**
@@ -709,7 +749,8 @@ export class RepositoriesService {
    * `ownerCondition` is the team access-mode row filter: `logs.user_id IN
    * (visibleUserIds)` in a `restricted` team — which is `[user.id]` for a plain member,
    * and the acknowledged members for an owner/manager/trainer — and nothing at all in a
-   * `transparent` team, preserving the exact SQL that ran before access modes existed.
+   * `transparent` team, preserving the exact SQL that ran before access modes existed. It also
+   * leaves out the sessions hidden by the session rules of the team's link.
    * It stays gated on `teamId !== undefined`: the personal route is owner-only
    * (`assertRepoAccess` admits only the `repositories` row owner, whatever their app
    * role), so that gate is the whole personal-view rule and no extra row filter applies.
@@ -736,7 +777,13 @@ export class RepositoriesService {
           : eq(logs.gitBranch, branchParam);
 
     const ownerCondition =
-      teamId !== undefined ? teamLogsCondition(scope) : undefined;
+      teamId !== undefined
+        ? teamSessionCondition(scope, {
+            logsAlias: 'logs',
+            rootId: sql`${logs.sessionId}`,
+            repoId: sql`${logRepositories.repoId}`,
+          })
+        : undefined;
 
     // Callers that also need to resolve attribute
     // definitions (`attr=` filtering, orphan stripping) need the repo's `repoUrl` for
@@ -1429,7 +1476,8 @@ export class RepositoriesService {
    * team-member session listing: the privileged caller is meant to see every
    * member's sessions in the date range, not just their own.
    *
-   * The one team-access-mode rule that *does* reach here is the disclosure-acknowledgement
+   * The session rules of the team's link apply as everywhere, and the one team-access-mode rule
+   * that *does* reach here is the disclosure-acknowledgement
    * gate: in a `restricted` team a member who has not acknowledged
    * the disclosure is invisible to the team owner everywhere, exports included. See
    * {@link resolveExportVisibleUserIds}.
@@ -1461,17 +1509,15 @@ export class RepositoriesService {
         ? eq(logs.userId, filters.userId)
         : undefined;
 
-    // Acknowledged members only, in a `restricted` team.
-    const visibleUserIds =
-      teamId === undefined
-        ? null
-        : await this.resolveExportVisibleUserIds(teamId);
-    const visibilityCondition =
-      visibleUserIds === null
-        ? undefined
-        : visibleUserIds.length === 0
-          ? sql`false`
-          : inArray(logs.userId, visibleUserIds);
+    // Acknowledged members only, in a `restricted` team, and only sessions the team sees.
+    const visibilityCondition = teamSessionCondition(
+      await this.resolveExportScope(teamId),
+      {
+        logsAlias: 'logs',
+        rootId: sql`${logs.sessionId}`,
+        repoId: sql`${logRepositories.repoId}`,
+      },
+    );
 
     const rows = await this.db
       .selectDistinct({
@@ -1730,26 +1776,17 @@ export class RepositoriesService {
     teamId?: number,
   ): Promise<{ isFavorite: boolean }> {
     const userId = user.id;
-    // assertRepoAccess in the controller already verified the user can access the repo.
-    // SEC-60: the session must also be one this view shows — its tree root linked to the
-    // view's repository rows and visible to the caller — else the same 404 as an unknown id.
-    const [sessionRow] = await this.db
-      .select({ id: sessions.id })
-      .from(sessions)
-      .where(eq(sessions.sessionId, sessionId))
-      .limit(1);
-
-    if (
-      !sessionRow ||
-      !(await this.isSessionInView(user, repo, sessionRow.id, teamId))
-    ) {
-      throw sessionNotFound();
-    }
+    const sessionRowId = await this.requireSessionInView(
+      user,
+      repo,
+      sessionId,
+      teamId,
+    );
 
     if (favorite) {
       await this.db.execute(
         sql`INSERT INTO user_favorite_sessions (user_id, session_id)
-            VALUES (${userId}, ${sessionRow.id})
+            VALUES (${userId}, ${sessionRowId})
             ON CONFLICT DO NOTHING`,
       );
     } else {
@@ -1758,7 +1795,7 @@ export class RepositoriesService {
         .where(
           and(
             eq(userFavoriteSessions.userId, userId),
-            eq(userFavoriteSessions.sessionId, sessionRow.id),
+            eq(userFavoriteSessions.sessionId, sessionRowId),
           ),
         );
     }
@@ -1767,9 +1804,32 @@ export class RepositoriesService {
   }
 
   /**
+   * The `sessions.id` of a session named by its public id. SEC-60: it must be one the view of
+   * `repo` shows — its tree root linked to the view's repository rows and visible to the caller —
+   * else the same 404 as an unknown id. The caller has checked the access to `repo`
+   * ({@link assertRepoAccess}).
+   */
+  async requireSessionInView(
+    user: AuthUser,
+    repo: RepositoryRow,
+    sessionId: string,
+    teamId: number | undefined,
+  ): Promise<number> {
+    const [row] = await this.db
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(eq(sessions.sessionId, sessionId))
+      .limit(1);
+    if (!row || !(await this.isSessionInView(user, repo, row.id, teamId))) {
+      throw sessionNotFound();
+    }
+    return row.id;
+  }
+
+  /**
    * True when the tree of `sessionRowId` belongs to the view of `repo`: its top ancestor's
    * `artisyn` log is linked to one of the view's repository rows ({@link resolveRepoIds}) and,
-   * in a team view, passes the caller's team row filter (access mode).
+   * in a team view, passes the caller's team row filter (access mode and session rules).
    */
   private async isSessionInView(
     user: AuthUser,
@@ -1781,7 +1841,13 @@ export class RepositoriesService {
     if (repoIds.length === 0) return false;
     const scope = await this.resolveTeamScope(user, teamId);
     const rowFilter =
-      teamId === undefined ? sql`` : teamLogsFilterSql(scope, 'l');
+      teamId === undefined
+        ? sql``
+        : teamSessionFilterSql(scope, {
+            logsAlias: 'l',
+            rootId: sql`t.top_id`,
+            repoId: sql`lr.repo_id`,
+          });
     const result = await this.db.execute(sql`
       WITH RECURSIVE ${topAncestorIdsSql(sql`${`{${sessionRowId}}`}::bigint[]`)}
       SELECT 1

@@ -11,6 +11,9 @@
 // Exact amounts are read back from `GET R/spend` and every other surface is compared with it, so
 // the scenario does not depend on the price table.
 //
+// Step 8 covers AC-18 of 2026-12-22-team-repo-tag-subset: a team budget counts only the sessions
+// that the session rules of the team's repository let through.
+//
 // The browser runs in UTC and every budget uses `UTC`, so the Spend tab, the burn view and the
 // report all cover the same calendar month as the API calls.
 import type { Page } from '@playwright/test';
@@ -19,6 +22,7 @@ import { test, expect, type ScenarioUser } from '../fixtures';
 import { createApiKey } from '../helpers/api-key';
 import {
   amountForPercent,
+  createBudget,
   currentUtcMonthDays,
   getSpend,
   listBudgetEvents,
@@ -32,7 +36,7 @@ import {
 import { uploadOtelChunk, waitForOtelProjected } from '../helpers/otel';
 import { ownRepoId, uploadPromptSession } from '../helpers/prompt-session';
 import { downloadPdfText, openAnalytics, openReport, repoGet } from '../helpers/reports';
-import { skipNewUserNudge } from '../helpers/teams';
+import { addTeamRepo, createTeam, saveSessionRules, skipNewUserNudge } from '../helpers/teams';
 import { apiRequestLine } from '../fixtures/otel/otel-lines';
 
 test.use({ timezoneId: 'UTC' });
@@ -424,5 +428,23 @@ test('@S-BUDG-01 a repository budget: settings, spend, threshold notices, burn, 
     await expect(rows.first()).toHaveAttribute('data-event-type', 'deleted');
     for (let i = 0; i < events.length; i += 1) await expect(rows.nth(i)).toContainText('(deleted)');
     await expect(log.locator('[data-event-type="threshold_crossed"]').first()).toContainText('system · threshold job');
+  });
+
+  await test.step('8. AC-18 (2026-12-22 team-repo-tag-subset). a team and a team repository budget count both sessions; with the rule that denies B’s tag they count A only, and the personal spend stays', async () => {
+    const teamId = await createTeam(owner, `Budget-${runId}`);
+    const linkId = await addTeamRepo(owner, teamId, repoUrl);
+    const teamScopes = [{ teamId }, { teamId, repoId }];
+    for (const s of teamScopes) await createBudget(owner.api, s, { period: 'month', amountUsd: 1000 });
+    const expectTeamSpend = async (sessions: number, micros: number) => {
+      for (const s of teamScopes) {
+        const v = await getSpend(owner.api, s);
+        expect([v.budget?.label, v.sessions, v.spendMicros], JSON.stringify(s)).toEqual(['Monthly $1,000.00', sessions, micros]);
+        expect(v.forecast?.percentUsed, 'the budget is compared with the same spend').toBeCloseTo(micros / 1e7, 6);
+      }
+    };
+    await expectTeamSpend(2, spend);
+    await saveSessionRules(owner, teamId, linkId, 'allow', ['feature=budget-feature']);
+    await expectTeamSpend(1, spend - 2 * OTEL_COST_USD * 1e6);
+    expect((await getSpend(owner.api, scope)).spendMicros).toBe(spend);
   });
 });

@@ -85,7 +85,8 @@ test('@TOUR-06 team owner: teams tour @mode-a', async ({ stand, api, db, users, 
     go: async () => {
       await page.goto('/#/main');
       await page.getByRole('button', { name: 'Installed Hooks' }).waitFor();
-      await page.getByTitle(repoUrl, { exact: true }).filter({ visible: true }).last().click();
+      // By test id: «My Repos» and the Home page's recent repositories have links with the same title.
+      await page.getByTestId(`nav-hook-repo-${params.repoId}`).click();
       await expect(page).toHaveURL(new RegExp(`#/repos/${params.repoId}/hook-state$`));
     },
   });

@@ -46,6 +46,7 @@ import {
   standUrl,
 } from '../../tests/scenarios/modes.ts';
 import { startMockOidc } from '../../tests/scenarios/helpers/mock-oidc.ts';
+import { scaled, timeoutScale } from '../../tests/timeout-scale.ts';
 import { ROOT, SCENARIOS_TMP, STAND_DIR } from './build-stand.mjs';
 
 export const SCHEMA_LABELS_FILE = path.join(SCENARIOS_TMP, 'schemas.json');
@@ -263,7 +264,7 @@ export const HEALTH_PROBE_TIMEOUT_MS = 5000;
  * stand process is still alive and a single GET /health answers 2xx within `timeoutMs`. Unlike
  * the start-up wait it never retries. Returns `{ ok: true }` or `{ ok: false, reason }`.
  */
-export async function probeStandHealth(stand, timeoutMs = HEALTH_PROBE_TIMEOUT_MS) {
+export async function probeStandHealth(stand, timeoutMs = scaled(HEALTH_PROBE_TIMEOUT_MS)) {
   const child = stand.child;
   if (child && (child.exitCode !== null || child.signalCode !== null)) {
     return { ok: false, reason: `stand process exited (${child.exitCode ?? child.signalCode})` };
@@ -441,7 +442,7 @@ export async function startStand({
   extraEnv = {},
   ownerRunDir = null,
   labelsFile = ownerRunDir ? OWN_STAND_LABELS_FILE : SCHEMA_LABELS_FILE,
-  healthTimeoutMs = HEALTH_TIMEOUT_MS,
+  healthTimeoutMs = scaled(HEALTH_TIMEOUT_MS),
   heapMb = 4096,
 } = {}) {
   if (!MODES[mode]) throw new Error(`Unknown stand mode "${mode}"`);
@@ -486,6 +487,7 @@ export async function startStand({
         sessionSecret: mode === 'b' || mode === 'd' || mode === 'e' ? crypto.randomBytes(48).toString('hex') : undefined,
         mailpitSmtp,
         adminContactEmail: adminEmail ?? undefined,
+        timeoutScale: timeoutScale(),
         cognito: oidc
           ? { issuer: oidc.issuer, domain: oidc.url, clientId: oidc.clientId, clientSecret: oidc.clientSecret }
           : undefined,

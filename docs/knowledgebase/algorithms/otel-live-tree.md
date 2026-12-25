@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "OTEL Live tree: node keys, placement, retention and totals"
 description: "The header Live view shows what is running right now as a tree: Home → each team (and No team) → repository → session → agent, every node with its cost, tokens, calls, live counts and running time."
 tags: [algorithm]
-generated: { by: "human:denistsyplakov", at: "2026-11-05T11:57:20+04:00" }
+generated: { by: "claude-code", at: "2026-12-25T15:30:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -29,7 +29,7 @@ and how parents add up without counting a session twice.
   `otel-live.types.ts` (`OtelLiveTreeInput`, `OtelLiveTree`, `OtelLiveNode`).
 - Callers: `server/src/logs/otel/otel-live.reader.ts` (both `GET /api/v1/otel/live` routes); the
   rows come from `otel-live-read.sql.ts`, which already applies each team's user filter in SQL
-  (the tree re-checks it).
+  (the tree re-checks it) and the session rules of the team's links (the tree does not know them).
 - Twins: none. The client never parses or builds keys; `client/src/viewer/live/live-node-key.ts`
   only holds `HOME_LIVE_KEY` and a prefix check for the URL value before the first answer.
 - Test: `server/src/logs/otel/otel-live-tree.algo.spec.ts`.
@@ -74,7 +74,10 @@ over the in-tree nodes: `resolve(key)`, `rootIdsOf(key)`, `childrenOf(key)`,
    two caller teams link is placed under both teams.
 
 6. A placement with `teamId = null` goes under **No team** (`noteam`, label `No team`), with repo
-   key `repo:<repoId>@noteam`.
+   key `repo:<repoId>@noteam`. The SQL sends such a row for the caller's own root when its repository
+   is linked to none of the caller's teams, or when the
+   [session rules](../team-session-rules.md) hide the root from all of them. So the same repository
+   can be under a team and under No team, with different sessions.
 
 7. A team whose `userIds` is not null keeps only placements whose `userId` is in it; a
    `restricted` team node carries `restricted: true` (the 🔒). Repo and session nodes never do.

@@ -56,6 +56,7 @@ import { decideIngestSkip, isIngestSkippableType } from './ingest-skip';
 import { decideIngestAppend } from './ingest-append';
 import { INGEST_VERSION, type UpsertIngestMeta } from './ingest-version';
 import { rewriteSessionTreeFileStats } from './session-file-stats-writer';
+import { evaluateRootSessionRules } from './session-rules/session-rules-writer';
 import { TranscriptExtraction } from './transcript-extraction';
 import { LogBodyGzService } from './log-body-gz.service';
 import { SessionReextractService } from './session-reextract.service';
@@ -1120,6 +1121,15 @@ export class LogsService {
             userId,
           );
         }
+
+        // Step 5g — the teams' session rules for the newly linked repository. Last, because it
+        // locks team_repositories rows after everything else (see session-rules-writer.ts).
+        if (linksInserted > 0) {
+          await evaluateRootSessionRules(
+            tx,
+            await this.resolveTreeRootId(tx, sessionRowId),
+          );
+        }
       });
     } catch (error) {
       // An append row whose delta does not continue the stored body: the transaction rolled
@@ -1197,11 +1207,7 @@ export class LogsService {
     tx: DrizzleDb,
     sessionRowId: number,
   ): Promise<void> {
-    const result = await tx.execute<{ top_id: number }>(sql`
-      WITH RECURSIVE ${topAncestorIdsSql(sql`ARRAY[${sessionRowId}]::int[]`)}
-      SELECT top_id FROM top_ancestors
-    `);
-    const rootRowId = Number(result.rows[0]?.top_id ?? sessionRowId);
+    const rootRowId = await this.resolveTreeRootId(tx, sessionRowId);
     await tx
       .insert(sessionReextractQueue)
       .values({ sessionPk: rootRowId })
@@ -1209,6 +1215,18 @@ export class LogsService {
         target: sessionReextractQueue.sessionPk,
         set: { requestedAt: sql`now()` },
       });
+  }
+
+  /** The `sessions.id` of the root of the session's tree (its own id for a root). */
+  private async resolveTreeRootId(
+    tx: DrizzleDb,
+    sessionRowId: number,
+  ): Promise<number> {
+    const result = await tx.execute<{ top_id: number }>(sql`
+      WITH RECURSIVE ${topAncestorIdsSql(sql`ARRAY[${sessionRowId}]::int[]`)}
+      SELECT top_id FROM top_ancestors
+    `);
+    return Number(result.rows[0]?.top_id ?? sessionRowId);
   }
 
   /**
@@ -1272,6 +1290,7 @@ export class LogsService {
    *    owner), otherwise the log's own `resolvedUserId` (a new session).
    * 6. When `reassignToImporter` (`AUTH_MODE=none`), moves every `logs` and
    *    `logs_otel` row of the session to `targetUserId`.
+   * 7. When a repository was newly linked, evaluates the teams' session rules for the tree's root.
    *
    * Each log applies the keep-longer merge: an existing `(sessionId, logType)`
    * row is overwritten only when the incoming body has strictly more lines than
@@ -1365,18 +1384,20 @@ export class LogsService {
 
         // Step 5 — every log, in order, under its effective owner.
         const ownSession = ownerId !== null && ownerId === targetUserId;
+        let repoLinked = false;
         for (const log of input.logs) {
           const effectiveUserId =
             input.reassignToImporter || ownSession
               ? targetUserId
               : log.resolvedUserId;
-          await this.writeImportedLog(
+          const linked = await this.writeImportedLog(
             tx,
             sessionRowId,
             log,
             input,
             effectiveUserId,
           );
+          repoLinked ||= linked;
         }
 
         // Step 6 — single-user mode: the importer owns every log of the session.
@@ -1403,6 +1424,14 @@ export class LogsService {
           await markSessionScanRestart(tx, sessionRowId);
         }
 
+        // Step 7 — the teams' session rules, last for the same reason as upsert() Step 5g.
+        if (repoLinked) {
+          await evaluateRootSessionRules(
+            tx,
+            await this.resolveTreeRootId(tx, sessionRowId),
+          );
+        }
+
         return { status: 'ok' };
       },
     );
@@ -1419,7 +1448,7 @@ export class LogsService {
   /**
    * One log of `importSession()`: keep-longer merge, derived stats for a
    * written `claude` log, and the repo link for an `artisyn` log — all under
-   * `effectiveUserId`.
+   * `effectiveUserId`. Returns whether the log was newly linked to the repository.
    */
   private async writeImportedLog(
     tx: DrizzleTx,
@@ -1427,7 +1456,7 @@ export class LogsService {
     log: ImportSessionInput['logs'][number],
     input: ImportSessionInput,
     effectiveUserId: number,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const { logType } = log;
     const { canonical, extraction, snapshots } = log.upload;
     if (canonical === null) throw new Error('The imported log has no lines');
@@ -1524,7 +1553,7 @@ export class LogsService {
     // Repo-link mechanics (artisyn logs only), targeting the fixed importing
     // user + current repo's repoUrl rather than extracting git.repo from body
     // content. Runs regardless of `wrote` (see importSession()).
-    if (logType !== 'artisyn' || snapshots === null) return;
+    if (logType !== 'artisyn' || snapshots === null) return false;
     const source = input.scope.open(snapshots);
 
     // DD-14: import runs DD-9 steps 1-2 (store + bind) for artisyn logs, scoped to the
@@ -1570,15 +1599,16 @@ export class LogsService {
         ),
       );
 
-    if (repoRow) {
-      const linked = await tx
-        .insert(logRepositories)
-        .values({ logId, repoId: repoRow.id })
-        .onConflictDoNothing()
-        .returning({ repoId: logRepositories.repoId });
-      // A new repo link can change the secret scan's team patterns and secret-file list.
-      if (linked.length > 0) await markTreeScanPending(tx, sessionRowId);
-    }
+    if (!repoRow) return false;
+    const linked = await tx
+      .insert(logRepositories)
+      .values({ logId, repoId: repoRow.id })
+      .onConflictDoNothing()
+      .returning({ repoId: logRepositories.repoId });
+    if (linked.length === 0) return false;
+    // A new repo link can change the secret scan's team patterns and secret-file list.
+    await markTreeScanPending(tx, sessionRowId);
+    return true;
   }
 
   /**

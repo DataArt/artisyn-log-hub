@@ -21,10 +21,12 @@ import type {
 } from '../types';
 import {
   isoSql,
+  failedRulesRunSql,
   listedRootsSql,
   logBodySql,
   moveBodiesSql,
   ownCostSql,
+  sessionRuleStateSql,
   subagentOtelUsdSql,
   treeCostSql,
   treeCostWithOtelSubagentsSql,
@@ -2019,7 +2021,166 @@ const BLOCK_ROWS: ContractCase[] = [
   },
 ];
 
+// -------------------------------------------------------------------------------------------
+// Why a session is visible to a team or hidden from it (2026-12-22-team-repo-tag-subset).
+
+const VISIBILITY_ROUTE =
+  'GET /api/v1/repositories/:repoId/sessions/:sessionId/team-visibility';
+
+/**
+ * R1 in both teams: T1 denies all but `feature=checkout` (s01, s02); T2 allows all but
+ * `feature=billing` (s02, s04), and its check has reached s02 only.
+ */
+const BOTH_TEAMS_FILTERED = {
+  sql:
+    sessionRuleStateSql(1, 'deny', 'feature=checkout', [
+      [1, [{ key: 'feature', value: 'checkout' }]],
+      [2, [{ key: 'feature', value: 'checkout' }]],
+    ]) +
+    sessionRuleStateSql(2, 'allow', 'feature=billing', [
+      [2, [{ key: 'feature', value: 'billing' }]],
+      [4, [{ key: 'feature', value: 'billing' }]],
+    ]) +
+    failedRulesRunSql(2, 2),
+};
+
+type VisibilityRow = [
+  team: 'T1' | 'T2',
+  visible: boolean,
+  reason: 'rule' | 'default-policy' | 'not-checked-yet',
+  expression?: string,
+  matchedTags?: { key: string; value: string }[],
+];
+
+function visibilityCase(
+  id: string,
+  actor: CallCase['actor'],
+  session: 's01' | 's02' | 's03' | 's04',
+  rows: VisibilityRow[],
+  teamId?: string,
+): CallCase {
+  const values = rows.map(
+    ([team, visible, reason, expression, tags = []]) =>
+      `(${WORLD_V1.teams[team].id}, ${visible}, '${reason}', ${expression ? `'${expression}'` : 'NULL'}, '${JSON.stringify(tags)}'::jsonb)`,
+  );
+  return {
+    id: `F17-team-visibility-${id}`,
+    route: VISIBILITY_ROUTE,
+    actor,
+    params: { repoId: '@R1.id', sessionId: `@${session}.sessionId` },
+    ...(teamId ? { query: { teamId } } : {}),
+    arrange: BOTH_TEAMS_FILTERED,
+    expect: { status: 200, minRows: rows.length },
+    read: {
+      sql:
+        rows.length === 0
+          ? 'SELECT 1 WHERE false'
+          : `WITH otel_tags AS (
+                    SELECT st.key, st.value
+                      FROM session_tags st
+                     WHERE st.session_id = ${WORLD_V1.sessions[session === 's03' ? 's02' : session].id}
+                       AND st.source = 'otel')
+             SELECT t.id AS team_id, t.name AS team_name, tr.repo_url, g.visible, g.reason,
+                    g.expression::text AS expression, g.tags, tr.session_policy,
+                    (SELECT jsonb_agg(jsonb_build_object(
+                              'expression', r.expression,
+                              'matched', EXISTS (SELECT 1 FROM otel_tags o
+                                                  WHERE o.key || '=' || o.value = r.expression))
+                              ORDER BY r.position)
+                       FROM team_repository_session_rules r
+                      WHERE r.team_repository_id = tr.id) AS rules,
+                    (SELECT coalesce(jsonb_agg(jsonb_build_object('key', o.key, 'value', o.value)
+                              ORDER BY o.key COLLATE "C", o.value COLLATE "C"), '[]'::jsonb)
+                       FROM otel_tags o) AS session_tags
+               FROM (VALUES ${values.join(', ')}) AS g(team_id, visible, reason, expression, tags)
+               JOIN teams t ON t.id = g.team_id
+               JOIN team_repositories tr ON tr.team_id = t.id AND tr.id IN (1, 2)
+              ORDER BY t.name`,
+      shape: 'array',
+      fields: {
+        teamId: 'team_id',
+        teamName: 'team_name',
+        repoUrl: 'repo_url',
+        visible: 'visible',
+        reason: 'reason',
+        expression: 'expression',
+        matchedTags: { col: 'tags', as: 'json' },
+        defaultPolicy: 'session_policy',
+        rules: { col: 'rules', as: 'json' },
+        sessionTags: { col: 'session_tags', as: 'json' },
+      },
+      strict: true,
+    },
+  };
+}
+
+const S02_REASONS: VisibilityRow[] = [
+  [
+    'T1',
+    true,
+    'rule',
+    'feature=checkout',
+    [{ key: 'feature', value: 'checkout' }],
+  ],
+  [
+    'T2',
+    false,
+    'rule',
+    'feature=billing',
+    [{ key: 'feature', value: 'billing' }],
+  ],
+];
+
+const VISIBILITY_ROWS: ContractCase[] = [
+  visibilityCase('rule', 'owner', 's02', S02_REASONS),
+  // The team view decides only whether the session opens; both teams are still explained.
+  visibilityCase('rule-in-team', 'owner', 's02', S02_REASONS, '@T1.id'),
+  // s03 is the sub-agent of s02.
+  visibilityCase('subagent', 'owner', 's03', S02_REASONS),
+  visibilityCase('default-and-unchecked', 'owner', 's04', [
+    ['T1', false, 'default-policy'],
+    ['T2', false, 'not-checked-yet'],
+  ]),
+  // The manager of T2 is not in T1.
+  visibilityCase(
+    'manager',
+    'manager',
+    's01',
+    [['T2', true, 'default-policy']],
+    '@T2.id',
+  ),
+  visibilityCase('member', 'member', 's02', [], '@T1.id'),
+  // Hidden from the team: not found in its view, for the owner of the session too.
+  ...(['owner', 'member'] as const).map(
+    (actor): ContractCase => ({
+      id: `F17-team-visibility-hidden-${actor}`,
+      route: VISIBILITY_ROUTE,
+      actor,
+      params: { repoId: '@R1.id', sessionId: '@s04.sessionId' },
+      query: { teamId: '@T1.id' },
+      arrange: BOTH_TEAMS_FILTERED,
+      expect: { status: 404 },
+    }),
+  ),
+  // The admin role grants no session data.
+  ...(['outsider', 'admin'] as const).map(
+    (actor): ContractCase => ({
+      id: `F17-team-visibility-${actor}`,
+      route: VISIBILITY_ROUTE,
+      actor,
+      params: { repoId: '@R1.id', sessionId: '@s02.sessionId' },
+      arrange: BOTH_TEAMS_FILTERED,
+      expect: { status: 404 },
+    }),
+  ),
+];
+
 export const f17Sessions: ContractFamily = {
   ...STORED_AS_BEFORE,
-  cases: [...STORED_AS_BEFORE.cases, ...STORED_IN_BLOCKS, ...BLOCK_ROWS],
+  cases: [
+    ...STORED_AS_BEFORE.cases,
+    ...STORED_IN_BLOCKS,
+    ...BLOCK_ROWS,
+    ...VISIBILITY_ROWS,
+  ],
 };

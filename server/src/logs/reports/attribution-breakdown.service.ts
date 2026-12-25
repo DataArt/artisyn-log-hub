@@ -6,10 +6,8 @@ import type {
   SessionAttributionAttributeDef,
   SessionAttributionAttributeType,
 } from '../../database/schema/index';
-import {
-  scopedUserFilterSql,
-  textList,
-} from '../analytics/scoped-sessions.sql';
+import { textList } from '../analytics/scoped-sessions.sql';
+import { teamSessionFilterSql } from '../team-member-repos.sql';
 import {
   attributeFilterSql,
   isOrphanedValue,
@@ -403,9 +401,12 @@ export class AttributionBreakdownService {
     opts: AttributionBreakdownOptions,
   ): Promise<AttributionSessionRow[]> {
     const repoIdsLiteral = `{${repoIds.join(',')}}`;
-    // Team access mode — the ids this caller may read; nothing at all in a
-    // `transparent` team. See `scopedUserFilterSql`.
-    const ownerFilter = scopedUserFilterSql(opts.scope, 'l');
+    // Team access mode and session rules; nothing at all in a `transparent` team without rules.
+    const ownerFilter = teamSessionFilterSql(opts.scope, {
+      logsAlias: 'l',
+      rootId: sql`l.session_id`,
+      repoId: sql`lr.repo_id`,
+    });
     const branchFilter =
       opts.branches.length > 0
         ? sql`AND COALESCE(l.git_branch, 'no branch') IN (${textList(opts.branches)})`

@@ -93,7 +93,8 @@ export interface OtelLiveNode {
    */
   key: string;
   /**
-   * `home` is the root of the tree; `noteam` holds your sessions in repositories outside any team.
+   * `home` is the root of the tree; `noteam` holds your sessions in repositories outside any team,
+   * and those that the session rules hide from all your teams.
    */
   type: OtelLiveNodeType;
   /** The `key` of the node above it, null for `home`. */

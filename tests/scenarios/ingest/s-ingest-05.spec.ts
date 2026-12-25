@@ -34,6 +34,7 @@ import { waitForQueueIdle } from '../helpers/queue';
 import { rawGet } from '../helpers/raw-http';
 import { fakeAwsKeyId, waitForSessionSecrets } from '../helpers/secrets';
 import { skipNewUserNudge } from '../helpers/teams';
+import { scaled } from '../../timeout-scale';
 
 const MB = 1024 * 1024;
 const LEASE_MS = 3000;
@@ -216,7 +217,7 @@ test('@S-INGEST-05 a 300 MB transcript with a 256 MB heap: ingest, background jo
     await ownStand.restart(ENV);
     const watched = watchServer(owner);
     const jobDone = (message: string, done: () => Promise<boolean>) =>
-      expect.poll(done, { message: `${megabytes} MB: ${message}`, timeout: 180_000, intervals: [500] }).toBe(true);
+      expect.poll(done, { message: `${megabytes} MB: ${message}`, timeout: scaled(180_000), intervals: [500] }).toBe(true);
 
     await test.step(`${megabytes} MB: the ingest is done once, also when it is longer than the lease`, async () => {
       expect((await postLogs(api, key, { sessionId, type: 'artisyn' }, artisyn)).status()).toBe(201);
@@ -325,7 +326,7 @@ test('@S-INGEST-05 a 300 MB transcript with a 256 MB heap: ingest, background jo
       type: 'memory',
       description: `${megabytes} MB: peak ${Math.round(peakBytes / MB)} MB, slowest answer ${slowestMs} ms`,
     });
-    expect(slowestMs, `${megabytes} MB: the server answers meanwhile`).toBeLessThan(5000);
+    expect(slowestMs, `${megabytes} MB: the server answers meanwhile`).toBeLessThan(scaled(5000));
     return peakBytes;
   };
 

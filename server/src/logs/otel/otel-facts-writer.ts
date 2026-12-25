@@ -2,12 +2,14 @@
  * OTEL facts writer (2026-10-30 otel-tabs-traces) — the only code that writes `otel_calls`,
  * `otel_spans`, `otel_cost_buckets`, `otel_session_totals`, `otel_agent_totals`,
  * `otel_session_state` and `otel_reclass_queue` rows, and the `source='otel'` rows of
- * `session_tags` (`sessions.service.ts` purges them). Used by the realtime ingest route, the projection drain
+ * `session_tags` (`sessions.service.ts` purges them); a new tag also re-evaluates the teams' session
+ * rules for the root (`session-rules-writer.ts`). Used by the realtime ingest route, the projection drain
  * and the reclassification queue.
  *
  * Lock order (DD-2), the same for every writer: (realtime only) the advisory lock
  * `session-owner:<sessionId>` → `otel_session_state` `FOR UPDATE` ({@link lockOtelState}) → a
- * plain read of `sessions.deleted`. Writers never lock `sessions` or `logs_otel` rows. Every
+ * plain read of `sessions.deleted` → (only after a new tag) the locks of
+ * `evaluateRootSessionRules`. Writers never lock `sessions` or `logs_otel` rows. Every
  * write stamps the state's next `seq` on each row it inserts or changes; a write that changes
  * nothing leaves `seq` alone.
  *
@@ -17,6 +19,7 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { maxVersion } from '../../common/semver';
 import type { DrizzleDb } from '../../database/database.module';
+import { evaluateRootSessionRules } from '../session-rules/session-rules-writer';
 import { descendantSessionsCte, topAncestorIdsSql } from '../session-tree.sql';
 import {
   bucketStart5m,
@@ -1438,7 +1441,9 @@ function mergeOtelAccount(
  * (idempotent; `ON CONFLICT DO NOTHING` as the last guard); new pairs are inserted in extraction
  * order up to the cap — first written wins, later ones are ignored. A deleted root gets nothing
  * (checked in the INSERT itself, on top of {@link lockOtelState}'s check). Tag writes do not touch
- * `seq`: tags are not part of the OTEL tab's `since=` delta. Returns the number of rows inserted.
+ * `seq`: tags are not part of the OTEL tab's `since=` delta. When a pair was inserted, the root's
+ * matches with the teams' session rules are evaluated again in the same transaction. Returns the
+ * number of rows inserted.
  */
 async function upsertOtelTags(
   tx: DrizzleDb,
@@ -1475,7 +1480,9 @@ async function upsertOtelTags(
      LIMIT ${room}
     ON CONFLICT (session_id, key, value, source) DO NOTHING
   `);
-  return inserted.rowCount ?? 0;
+  const added = inserted.rowCount ?? 0;
+  if (added > 0) await evaluateRootSessionRules(tx, rootId);
+  return added;
 }
 
 /**

@@ -1200,6 +1200,16 @@
         "8412d3e2cfb00cee09e45d16b431e7a049eca705be845404aad03ee8987a326d",
         "d682598c69f2cb5d4bedd90386e02f5410e2179a615bfaf9631d0c9a2b605f5f"
       ]
+    },
+    {
+      "idx": 119,
+      "tag": "0119_team_session_rules",
+      "when": 1798027200000,
+      "sha256": "e0d3beaf8d478f0c1a81764a30cf43678280dd59b3c507b40af264d03364174a",
+      "acceptedHashes": [
+        "960c1df7cfa37a151e88e72479767e61e38d4ed65a1c2d86bba7f939263bf4c6",
+        "e0d3beaf8d478f0c1a81764a30cf43678280dd59b3c507b40af264d03364174a"
+      ]
     }
   ]
 }

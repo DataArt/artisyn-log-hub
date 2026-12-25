@@ -97,21 +97,25 @@ test('@S-TEAM-01 owner creates a team, invites, a colleague accepts through the 
       expect(((await res.json()) as { message: string }).message).toMatch(/uploaded/i);
     });
 
-    await test.step('4. UI: Repositories → pick the repository from «My repositories» → listed with 1 session; the background team recompute finishes («Adding…» goes away, recomputePending false)', async () => {
+    await test.step('4. UI: Repositories → pick the repository from «My repositories» → listed with 1 session; the background team recompute finishes (recomputePending false), also one that restarts interrupted three times', async () => {
       await page.getByTestId('tab-team-repositories').click();
       await page.getByRole('listitem').filter({ hasText: repoUrl }).getByText('+ Add').click();
       const row = page.getByRole('row').filter({ hasText: repoUrl });
       await expect(row.getByRole('cell', { name: '1', exact: true })).toBeVisible();
       // The row is listed right away; its team stats are recomputed in the background
-      // (team_repo_recompute_queue) and the row says «Adding…» until that is done.
-      await expect(row.getByTestId('team-repo-recompute-pending')).toHaveCount(0, { timeout: 60_000 });
-      const repos = (await (await owner.api.get(`/api/v1/teams/${teamId}/repositories`)).json()) as Array<{
-        repoUrl: string;
-        sessionCount: number;
-        repositoryId: number;
-        recomputePending: boolean;
-      }>;
-      expect(repos).toEqual([expect.objectContaining({ repoUrl, sessionCount: 1, repositoryId: ownerRepoId, recomputePending: false })]);
+      // (team_repo_recompute_queue).
+      const recomputed = () =>
+        expect
+          .poll(async () => (await owner.api.get(`/api/v1/teams/${teamId}/repositories`)).json(), { timeout: 60_000 })
+          .toEqual([expect.objectContaining({ repoUrl, sessionCount: 1, repositoryId: ownerRepoId, recomputePending: false })]);
+      await recomputed();
+      // A row whose three attempts were all cut off by restarts used to stay «processing» forever.
+      await db.query(
+        `INSERT INTO team_repo_recompute_queue (team_repository_id, status, attempts, updated_at)
+         SELECT id, 'processing', 3, now() - interval '2 hours' FROM team_repositories WHERE team_id = $1`,
+        [teamId],
+      );
+      await recomputed();
     });
 
     await test.step('5–6. UI: invite M1 (pending), again → «Pending invitation already exists»; invite M2', async () => {

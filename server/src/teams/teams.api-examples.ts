@@ -56,6 +56,11 @@ export const TEAM_REPOSITORIES_EXAMPLE = [
     repositoryId: 7,
     sessionCount: 128,
     recomputePending: false,
+    sessionRules: {
+      defaultPolicy: 'deny',
+      rules: [{ id: 5, expression: 'env=dev and not variant=*' }],
+      status: 'applied',
+    },
   },
 ];
 

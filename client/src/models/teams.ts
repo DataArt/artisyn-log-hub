@@ -45,6 +45,57 @@ export interface TeamMember {
   disclosureAcknowledgedAt: string | null;
 }
 
+/** Which sessions of a linked repository the team sees. */
+export interface SessionRules {
+  /** What happens to a session no rule matches; a matched one gets the opposite. */
+  defaultPolicy: 'allow' | 'deny';
+  /** Tag expressions, in their order (grammar: `@loghub/session-rules`). */
+  rules: { id: number; expression: string }[];
+  /** Until `applied`, the team sees only the sessions already checked; `failed` is retried. */
+  status: 'applied' | 'applying' | 'failed';
+}
+
+/** What saving or previewing session rules sends; it replaces the policy and all rules. */
+export interface SessionRulesBody {
+  defaultPolicy: SessionRules['defaultPolicy'];
+  rules: { expression: string }[];
+}
+
+/** What unsaved rules would show of the sessions of the last 30 days. */
+export interface SessionRulesPreview {
+  total: number;
+  visible: number;
+  /** Those of `visible` that have no OTEL tag. */
+  visibleUntagged: number;
+}
+
+/** The OTEL tags seen in a linked repository, and which tags Log Hub never stores. */
+export interface SessionRulesTagValues {
+  /** The values of each key, the most frequent first. */
+  tags: Record<string, { value: string; sessionCount: number }[]>;
+  ignoredKeyPrefixes: string[];
+  maxKeyLength: number;
+  maxValueLength: number;
+}
+
+/** Why a session is visible to, or hidden from, a team through one filtered repository link. */
+export interface TeamVisibilityEntry {
+  teamId: number;
+  teamName: string;
+  repoUrl: string;
+  visible: boolean;
+  reason: 'rule' | 'default-policy' | 'not-checked-yet';
+  /** The matching rule; null unless `reason` is `rule`. */
+  expression: string | null;
+  /** Empty when the rule matches only because a tag is absent. */
+  matchedTags: { key: string; value: string }[];
+  defaultPolicy: SessionRules['defaultPolicy'];
+  /** All rules of the link in their order, each checked against `sessionTags`. */
+  rules: { expression: string; matched: boolean }[];
+  /** The OTEL tags of the session, sorted. */
+  sessionTags: { key: string; value: string }[];
+}
+
 export interface TeamRepository {
   id: number;
   teamId: number;
@@ -57,6 +108,8 @@ export interface TeamRepository {
    * yet. Absent from servers older than migration 0082 — treat as false.
    */
   recomputePending?: boolean;
+  /** Absent from servers older than migration 0119 — treat as "allow all" without rules. */
+  sessionRules?: SessionRules;
 }
 
 export interface Invitation {

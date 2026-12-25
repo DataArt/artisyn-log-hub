@@ -5,6 +5,7 @@ import {
   type ParsedAttributeFilter,
 } from '../attribute-filter.sql';
 import { tagFilterSql, type TagFilter } from '../tag-filter.sql';
+import { teamSessionFilterSql } from '../team-member-repos.sql';
 import type { TeamScope } from '../team-scope';
 
 /**
@@ -31,7 +32,7 @@ export interface AnalyticsScope {
    * The caller's resolved team access-mode scope
    * (`RepositoriesService.resolveTeamScope()`), replacing the old
    * `teamVisibilityEnabled: boolean`. Its `visibleUserIds` drives the row filter
-   * ({@link scopedUserFilterSql}) and its `visibility` drives prompt masking in whichever
+   * ({@link teamSessionFilterSql}) and its `visibility` drives prompt masking in whichever
    * projection carries `firstPrompt` onto the wire.
    */
   scope: TeamScope;
@@ -125,31 +126,6 @@ export function textList(values: string[]): SQL {
   );
 }
 
-/**
- * The team access-mode row filter shared by Phase A here and by the four report services
- * that hand-write the same `WHERE` (`executive-summary`, `cache-read-ratio`,
- * `attribution-breakdown`, `attribution-usage`).
- *
- * Emits nothing when `visibleUserIds` is `null` — a `transparent` team — which is exactly
- * the SQL those queries produced before access modes existed. Otherwise it narrows to the
- * ids the caller may read: `[callerId]` in the personal view and for a plain member, and
- * the acknowledged members for an owner, `manager` or `adlc trainer`.
- *
- * `{…}::int[]` rather than a drizzle array placeholder: drizzle expands an array binding
- * into a comma-separated *parameter list*, which reaches Postgres as `($n)::int[]` and
- * fails with `malformed array literal` — the same trap {@link textList} documents. The ids
- * are integers straight out of `team_members.user_id`, so the literal is not user input.
- *
- * @param logsAlias the `logs` table alias used by the surrounding query.
- */
-export function scopedUserFilterSql(scope: TeamScope, logsAlias = 'l'): SQL {
-  if (scope.visibleUserIds === null) {
-    return sql``;
-  }
-  const idsLiteral = `{${scope.visibleUserIds.join(',')}}`;
-  return sql`AND ${sql.raw(logsAlias)}.user_id = ANY(${idsLiteral}::int[])`;
-}
-
 /** A Postgres `bigint[]` literal of session row ids, for the descendant CTE. */
 export function sessionIdsArray(rootIds: number[]): SQL {
   return sql`${`{${rootIds.join(',')}}`}::bigint[]`;
@@ -167,10 +143,13 @@ export async function loadScopedRootSessions(
   if (repoIds.length === 0) return [];
 
   const repoIdsLiteral = `{${repoIds.join(',')}}`;
-  // Team access mode: the ids this caller may read. `own-only` resolves to just
-  // their own id — the same rule the endpoints applied before access modes existed — and
-  // a `transparent` team emits no user predicate at all.
-  const ownerFilter = scopedUserFilterSql(scope.scope, 'l');
+  // Team row filter: the ids this caller may read (`own-only` resolves to just their own id, a
+  // `transparent` team emits no user predicate) and the session rules of the team's link.
+  const ownerFilter = teamSessionFilterSql(scope.scope, {
+    logsAlias: 'l',
+    rootId: sql`s.id`,
+    repoId: sql`lr.repo_id`,
+  });
   const branchFilter =
     scope.branches.length > 0
       ? sql`AND COALESCE(l.git_branch, 'no branch') IN (${textList(scope.branches)})`

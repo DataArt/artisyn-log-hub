@@ -171,8 +171,17 @@ import {
   type ChangeSurfaceTimelineBucket,
 } from './change-surface/change-surface.types';
 import type { TeamScope } from './team-scope';
-import { teamLogsCondition, teamLogsFilterSql } from './team-member-repos.sql';
+import {
+  teamSessionCondition,
+  teamSessionFilterSql,
+  teamSessionRulesCondition,
+  UNFILTERED_ROWS,
+} from './team-member-repos.sql';
 import { resolveRootSessionDbId } from './okf/okf-snapshot';
+import {
+  TeamSessionRulesService,
+  type TeamVisibilityEntry,
+} from './session-rules/team-session-rules.service';
 import { OkfUsageService } from './okf/okf-usage.service';
 import type { OkfUsageResponse } from './okf/okf-usage.types';
 import {
@@ -248,10 +257,12 @@ function parseOtelReasonFilter(
 }
 
 /**
- * The team access-mode row filter, as a raw-SQL fragment for the routes on this
- * controller that hand-write their `WHERE` instead of composing drizzle conditions.
+ * The team row filter (access mode and session rules), as a raw-SQL fragment for the routes on
+ * this controller that hand-write their `WHERE` instead of composing drizzle conditions. The
+ * query must alias the root's `artisyn` log as `l` and its `log_repositories` row as `lr`.
  *
- * Emits nothing (`sql``) outside a team view and in a `transparent` team — a `null`
+ * Without session rules it emits nothing (`sql``) outside a team view and in a `transparent`
+ * team — a `null`
  * `visibleUserIds` means "no user predicate at all", which keeps the SQL these routes
  * produced before access modes existed byte-identical. Inside a `restricted` team it is
  * `AND <alias>.user_id = ANY('{…}'::int[])`, matching the `{…}::int[]` literal form the
@@ -260,19 +271,19 @@ function parseOtelReasonFilter(
  * The `teamId !== undefined` guard is deliberate: the personal view is owner-only
  * (`assertRepoAccess` admits only the `repositories` row owner, whatever their app
  * role), so that gate is the whole personal-view rule and no extra row filter applies.
- *
- * @param logsAlias the `logs` table alias used by the surrounding query.
  */
 function teamScopeUserFilterSql(
   teamId: number | undefined,
   scope: TeamScope,
-  logsAlias: string,
 ): SQL {
   if (teamId === undefined) {
     return sql``;
   }
-  // Restricted-team user predicate (team-member-repos.sql.ts).
-  return teamLogsFilterSql(scope, logsAlias);
+  return teamSessionFilterSql(scope, {
+    logsAlias: 'l',
+    rootId: sql`l.session_id`,
+    repoId: sql`lr.repo_id`,
+  });
 }
 
 /**
@@ -598,6 +609,7 @@ export class RepositoriesController {
     private readonly transcriptWorkflows: TranscriptWorkflows,
     private readonly repositoryRemoval: RepositoryRemovalService,
     private readonly sessionEffortService: SessionEffortService,
+    private readonly teamSessionRules: TeamSessionRulesService,
   ) {}
 
   /**
@@ -1599,7 +1611,7 @@ export class RepositoriesController {
       user,
       teamId,
     );
-    const ownerBranchFilter = teamScopeUserFilterSql(teamId, scopeBranch, 'l');
+    const ownerBranchFilter = teamScopeUserFilterSql(teamId, scopeBranch);
 
     const dateRangeBranchFilter =
       startDate && endDate
@@ -1835,7 +1847,7 @@ export class RepositoriesController {
       user,
       teamId,
     );
-    const ownerValuesFilter = teamScopeUserFilterSql(teamId, scopeValues, 'l');
+    const ownerValuesFilter = teamScopeUserFilterSql(teamId, scopeValues);
 
     const dateRangeValuesFilter =
       startDate && endDate
@@ -2010,7 +2022,7 @@ export class RepositoriesController {
     );
     return {
       repoIds,
-      ownerFilter: teamScopeUserFilterSql(teamId, teamScope, 'l'),
+      ownerFilter: teamScopeUserFilterSql(teamId, teamScope),
       startDate,
       endDate,
       branch: branchParam,
@@ -2058,10 +2070,22 @@ export class RepositoriesController {
     // A route that names one session by id has no filtered form, so
     // an out-of-scope session 403s here instead of coming back as an empty list.
     const scope = await this.repositoriesService.resolveTeamScope(user, teamId);
-    await this.assertSessionVisibleBySessionId(user, scope, teamId, sessionId);
+    await this.assertSessionVisibleBySessionId(
+      user,
+      scope,
+      teamId,
+      sessionId,
+      repoIds,
+    );
 
     const ownerCondition =
-      teamId !== undefined ? teamLogsCondition(scope) : undefined;
+      teamId !== undefined
+        ? teamSessionCondition(scope, {
+            logsAlias: 'logs',
+            rootId: sql`${schema.logs.sessionId}`,
+            repoId: sql`${schema.logRepositories.repoId}`,
+          })
+        : undefined;
 
     // The session must have an artisyn log in this repository (visible to the caller); its
     // tags are read from its root session, where every tag lives.
@@ -2222,7 +2246,7 @@ export class RepositoriesController {
     const sessionDbId = await this.okfUsageService.findSessionDbId(
       repoIds,
       sessionId,
-      scope.visibleUserIds,
+      scope,
     );
     if (sessionDbId === null) return this.okfUsageService.emptyUsage('agents');
 
@@ -2262,9 +2286,42 @@ export class RepositoriesController {
     const sessionDbId = await this.sessionEffortService.findSessionDbId(
       repoIds,
       sessionId,
-      scope.visibleUserIds,
+      scope,
     );
     return this.sessionEffortService.getSessionEffort(sessionDbId);
+  }
+
+  /**
+   * Why the session is visible to, or hidden from, the teams the caller owns or manages (session
+   * rules of a team's repository link); empty for everyone else. A sub-agent follows its root.
+   * `teamId`, the team view the session is opened in, decides only whether the caller may open it.
+   */
+  @Get(':repoId/sessions/:sessionId/team-visibility')
+  async getSessionTeamVisibility(
+    @Req() req: Request,
+    @Param('repoId', ParseIntPipe) repoId: number,
+    @Param('sessionId') sessionId: string,
+    @Query('teamId', new ParseIntPipe({ optional: true })) teamId?: number,
+  ): Promise<TeamVisibilityEntry[]> {
+    if (teamId !== undefined && teamId <= 0) {
+      throw new BadRequestException('teamId must be a positive integer');
+    }
+    const user = req.user as AuthUser;
+    const repo = await this.repositoriesService.assertRepoAccess(
+      user,
+      repoId,
+      teamId,
+    );
+    const sessionRowId = await this.repositoriesService.requireSessionInView(
+      user,
+      repo,
+      sessionId,
+      teamId,
+    );
+    return this.teamSessionRules.visibilityReasons(
+      user.id,
+      await resolveRootSessionDbId(this.db, sessionRowId),
+    );
   }
 
   /**
@@ -2313,13 +2370,12 @@ export class RepositoriesController {
       teamScope,
       teamId,
       sessionId,
+      repoIds,
     );
 
     return {
       repoIds,
-      scope: {
-        visibleUserIds: teamId === undefined ? null : teamScope.visibleUserIds,
-      },
+      scope: teamId === undefined ? UNFILTERED_ROWS : teamScope,
       teamScope,
       repoUrl: repo.repoUrl,
     };
@@ -2338,6 +2394,7 @@ export class RepositoriesController {
     scope: TeamScope,
     teamId: number | undefined,
     sessionId: string,
+    repoIds: number[],
   ): Promise<void> {
     // Personal view: `assertRepoAccess` is the whole gate — it admits only the
     // `repositories` row owner (no app-role bypass), so no further narrowing applies.
@@ -2356,7 +2413,12 @@ export class RepositoriesController {
       return;
     }
 
-    await this.repositoriesService.assertSessionVisible(user, scope, row.id);
+    await this.repositoriesService.assertSessionVisible(
+      user,
+      scope,
+      row.id,
+      repoIds,
+    );
   }
 
   @Post(':repoId/sessions/:sessionId/favorite')
@@ -2390,7 +2452,8 @@ export class RepositoriesController {
   /**
    * Returns how many sessions and users a repository has. Counts every session recorded in it, also
    * those without a prompt, which the session list leaves out, and those of teammates whose
-   * sessions you may not see. A repository or team you have no access to is a 404.
+   * sessions you may not see. With `teamId`, sessions hidden from the team by its session rules are
+   * not counted. A repository or team you have no access to is a 404.
    */
   @Get(':repoId/summary')
   @PatReadable({
@@ -2416,14 +2479,17 @@ export class RepositoriesController {
 
     // Team view counts every team member's repository row of this URL — the same rows the
     // team's session list reads — so the header does not depend on whose row was opened.
-    // Deliberately not access-mode scoped: these are whole-repository counts. Personal view
-    // keeps counting `repoId` alone. Team rows are those owned by current members
+    // Deliberately not access-mode scoped: these are whole-repository counts, without the
+    // sessions the link's rules hide from the team. Personal view keeps counting `repoId`
+    // alone. Team rows are those owned by current members
     // (SEC-63).
     const repoIds = await this.repositoriesService.resolveRepoIds(
       repoId,
       repo.repoUrl,
       teamId,
     );
+
+    const scope = await this.repositoriesService.resolveTeamScope(user, teamId);
 
     const [result] = await this.db
       .select({
@@ -2440,6 +2506,10 @@ export class RepositoriesController {
         and(
           inArray(schema.logRepositories.repoId, repoIds),
           eq(schema.logs.logType, 'artisyn'),
+          teamSessionRulesCondition(scope, {
+            rootId: sql`${schema.sessions.id}`,
+            repoId: sql`${schema.logRepositories.repoId}`,
+          }),
         ),
       );
 
@@ -3297,19 +3367,22 @@ export class RepositoriesController {
     if (teamId === undefined) {
       conditions.push(eq(schema.logs.userId, user.id));
     } else if (timelineScope.visibleUserIds === null) {
-      // `transparent` team — every current member, the exact predicate this route ran
-      // before access modes existed.
+      // `transparent` team — every current member.
       const memberSubquery = this.db
         .select({ userId: schema.teamMembers.userId })
         .from(schema.teamMembers)
         .where(eq(schema.teamMembers.teamId, teamId));
       conditions.push(inArray(schema.users.id, memberSubquery));
-    } else {
-      // `restricted` — the acknowledged members an owner/manager may read, or
-      // just the caller's own id for anyone else.
-      conditions.push(
-        inArray(schema.logs.userId, timelineScope.visibleUserIds),
-      );
+    }
+    if (teamId !== undefined) {
+      // `restricted`: the acknowledged members an owner/manager may read. Any mode: the
+      // session rules of the team's link.
+      const teamCondition = teamSessionCondition(timelineScope, {
+        logsAlias: 'logs',
+        rootId: sql`${schema.logs.sessionId}`,
+        repoId: sql`${schema.logRepositories.repoId}`,
+      });
+      if (teamCondition) conditions.push(teamCondition);
     }
 
     if (branches.length > 0) {
@@ -4314,11 +4387,12 @@ export class RepositoriesController {
     const teamFilter =
       teamId === undefined
         ? sql`l.user_id = ${user.id}`
-        : workTimeScope.visibleUserIds === null
-          ? // `transparent` team — every current member, as before access modes existed.
-            sql`l.user_id IN (SELECT user_id FROM team_members WHERE team_id = ${teamId})`
-          : // `restricted` — the acknowledged members this caller may read.
-            sql`l.user_id = ANY(${`{${workTimeScope.visibleUserIds.join(',')}}`}::int[])`;
+        : sql`${
+            workTimeScope.visibleUserIds === null
+              ? // `transparent` team — every current member.
+                sql`l.user_id IN (SELECT user_id FROM team_members WHERE team_id = ${teamId})`
+              : sql`TRUE`
+          } ${teamScopeUserFilterSql(teamId, workTimeScope)}`;
 
     const branchFilter =
       branches.length > 0

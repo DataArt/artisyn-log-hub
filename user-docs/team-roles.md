@@ -2,7 +2,8 @@
 
 A team shares the sessions of its repositories between its members. Two settings decide who sees
 what: the team's **access mode** and each member's **role**. This page is the one place that
-describes both; other pages link here.
+describes both; other pages link here. For a single repository the team can also be shown
+[only a part of the sessions](#show-a-team-only-some-sessions-of-a-repository).
 
 ## The four roles
 
@@ -38,7 +39,9 @@ A manager can, like the owner:
 - invite people, cancel any pending invitation of the team and see the team's pending invitations;
 - remove members, and grant or take away the manager, ADLC trainer and **Can invite** flags of any
   member except the owner — other managers included;
-- add, unlink and remove team repositories; rename the team; change its access mode;
+- add, unlink and remove team repositories, and set their
+  [session rules](#show-a-team-only-some-sessions-of-a-repository); rename the team; change its access
+  mode;
 - change the team's repository settings, monitored tools, session attribution, secret patterns,
   budgets and retention;
 - export the team's sessions, and import sessions into the team;
@@ -71,6 +74,13 @@ In both modes:
   links);
 - the application's administrator role grants no access to team sessions — an administrator sees
   them only through a role they hold in the team.
+
+## Show a team only some sessions of a repository
+
+By default a team sees all sessions its members record in a linked repository. The team owner and managers
+can limit that by session tags, for example to the runs with `env=stand`. The rules hide the other sessions
+in every view of the team, for the owner and managers too, and never show more than the access mode and the
+role allow. How to write them, with examples: [Show a team only some sessions](session-rules.md).
 
 See also: [Data collection notice](data-collection-notice.md), [Secret audit](secret-audit.md),
 [Budgets](budgets.md) and [Working with the session list](session-list.md#team-repositories).

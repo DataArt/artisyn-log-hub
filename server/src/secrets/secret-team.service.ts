@@ -7,7 +7,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
-import { teamMemberRepoRowsSelect } from '../logs/team-member-repos.sql';
+import { loadFilteredLinkIds } from '../logs/session-rules/session-rules.sql';
 import { isoOrNull } from './secret-audit-rows';
 import {
   TRANSCRIPT_LOG_TYPES_SQL,
@@ -187,10 +187,10 @@ export class SecretTeamService {
   ) {}
 
   /**
-   * Aggregates over the current members' findings in the team's repositories: per rule and
-   * source, and per person. `canSeeTeam` is the owner or a manager (the co-owners,
-   * 2026-12-09): they get both, in either access mode. Any other member gets the aggregates
-   * of a `transparent` team only, and 404 in a `restricted` one.
+   * Aggregates over the current members' findings in the team's repositories, without the sessions
+   * that the links' session rules hide: per rule and source, and per person. `canSeeTeam` is the
+   * owner or a manager (the co-owners, 2026-12-09): they get both, in either access mode. Any
+   * other member gets the aggregates of a `transparent` team only, and 404 in a `restricted` one.
    */
   async aggregates(
     teamId: number,
@@ -200,9 +200,8 @@ export class SecretTeamService {
     if (accessMode !== 'transparent' && !canSeeTeam) {
       throw new NotFoundException('Team not found');
     }
-    const findingsCte = sql`WITH RECURSIVE ${teamTreeCte(
-      teamMemberRepoRowsSelect(sql`tr.team_id = ${teamId}`),
-    )},
+    const filteredLinkIds = await loadFilteredLinkIds(this.db, teamId);
+    const findingsCte = sql`WITH RECURSIVE ${teamTreeCte(teamId, filteredLinkIds)},
     tf AS (
       SELECT f.user_id, f.rule_id, f.source, f.fingerprint,
              ${findingOkSql(sql`m.repo_url = ANY(t.urls)`)} AS ok
@@ -271,11 +270,10 @@ export class SecretTeamService {
   }
 
   async listPatterns(teamId: number): Promise<TeamSecretPatternsResponse> {
+    const filteredLinkIds = await loadFilteredLinkIds(this.db, teamId);
     const rescan = (
       await this.db.execute(sql`
-        WITH RECURSIVE ${teamTreeCte(
-          teamMemberRepoRowsSelect(sql`tr.team_id = ${teamId}`),
-        )}
+        WITH RECURSIVE ${teamTreeCte(teamId, filteredLinkIds)}
         SELECT count(*) AS total, count(*) FILTER (WHERE NOT st.pending) AS done
           FROM team_tree t
           JOIN logs l ON l.session_id = t.id AND l.log_type IN ${TRANSCRIPT_LOG_TYPES_SQL}

@@ -7,6 +7,7 @@
  * the `db` fixture's pool, whose search_path is the stand's schema.
  */
 import type { Pool } from 'pg';
+import { scaled } from '../../timeout-scale';
 
 /** Statuses that mean "still being worked on". */
 const BUSY_STATUSES = new Set(['pending', 'processing']);
@@ -69,7 +70,7 @@ export async function waitForQueueIdle(
   userId: number,
   { timeoutMs = 15_000, pollIntervalMs = 100, allowFailed = false }: WaitForQueueIdleOptions = {},
 ): Promise<QueueStatusCounts> {
-  const deadline = Date.now() + timeoutMs;
+  const deadline = Date.now() + scaled(timeoutMs);
   let counts: QueueStatusCounts = {};
   for (;;) {
     counts = await queueStatusCounts(db, userId);
@@ -82,7 +83,7 @@ export async function waitForQueueIdle(
     if (!statuses.some((s) => BUSY_STATUSES.has(s))) return counts;
     if (Date.now() >= deadline) {
       throw new Error(
-        `upload_queue for user ${userId} not idle after ${timeoutMs} ms: own rows ${JSON.stringify(counts)}; ${await standBacklog(db)}`,
+        `upload_queue for user ${userId} not idle after ${scaled(timeoutMs)} ms: own rows ${JSON.stringify(counts)}; ${await standBacklog(db)}`,
       );
     }
     await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));

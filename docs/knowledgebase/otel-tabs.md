@@ -8,7 +8,7 @@ tags:
   - session-view
   - reports
   - teams
-generated: { by: "claude-code", at: "2026-12-11T20:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-25T15:30:00+04:00" }
 ---
 
 # OTEL Tabs
@@ -77,7 +77,10 @@ and spans attach to the root and are told apart by `agent_id`.
   1. (realtime only) the advisory lock `session-owner:<sessionId>`;
   2. `otel_session_state` `FOR UPDATE` (`lockOtelState(tx, rootId, { create })` creates the row
      with `INSERT … ON CONFLICT DO NOTHING` only for realtime and projection);
-  3. a plain read of `sessions.deleted` — `true` rolls the transaction back.
+  3. a plain read of `sessions.deleted` — `true` rolls the transaction back;
+  4. (only when a new session tag was inserted) the locks of the teams' session rules: the advisory
+     lock `session-rules:<rootId>`, then `team_repositories` rows `FOR SHARE`
+     ([team-session-rules.md](team-session-rules.md) § "Lock order").
 
   OTEL writers never lock `sessions` or `logs_otel` rows. The realtime path's only `sessions`
   write is an insert-if-missing after the advisory lock (the same order as the upload path). The
@@ -196,6 +199,9 @@ with none, the tick does not touch `session_request_ids`.
   scope, then `DISTINCT` roots — totals, KPIs, buckets, people and flows count a session once;
   only the `repositories` rows count it per repository. 403 for non-members and when
   `analyticsAllowed` is false.
+- In a team context both also leave out the sessions that the session rules of the team's link hide
+  ([team-session-rules.md](team-session-rules.md)); the filter runs in `scopedTreeCtes` and
+  `otelTeamRootsCtes`, before a session's repository is picked.
 - Masking (DD-22) is gone since 2026-12-09: the `team-no-prompts` scope it served was removed
   (a manager now sees prompts like the owner), so span `attributes`, `firstPrompt` and members'
   e-mails are never masked. `status.attributesMasked` stays on the wire, always `false`, for
@@ -484,8 +490,10 @@ by name). Each team's row filter comes from `resolveTeamScope`: `visibleUserIds`
 `analyticsAllowed`, else only the caller's own rows and the team node gets `restricted: true` (🔒).
 A root is placed under team T when its `artisyn` log (not deleted) links a repository whose URL is
 linked to T and the log owner passes T's filter; a root in two repos of a team sits under both repo
-nodes but counts once in the team. **No team** = roots linked to a repository the caller owns whose
-URL is linked to none of the caller's teams. Roots with no `log_repositories` link are not placed.
+nodes but counts once in the team. A team link whose session rules hide the root does not place it
+([team-session-rules.md](team-session-rules.md)). **No team** = the caller's own roots in a repository
+whose URL is linked to none of the caller's teams, plus the caller's own roots that the rules keep out
+of all of the caller's teams, so No team can show a repository that is linked to a team. Roots with no `log_repositories` link are not placed.
 One SQL statement places everything (per-team filters passed as a `scope_teams` VALUES CTE, plus
 its own multi-team `live_team_repo_ids` CTE). No root is masked for any caller since 2026-12-09
 (the `team-no-prompts` scope was removed): `firstPrompt`, `topTools` and tool-span event labels are
