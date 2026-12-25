@@ -94,6 +94,51 @@ export async function addTeamRepo(owner: ScenarioUser, teamId: number, repoUrl: 
   return linkId;
 }
 
+export interface SessionRules {
+  defaultPolicy: 'allow' | 'deny';
+  rules: Array<{ id: number; expression: string }>;
+  status: 'applied' | 'applying' | 'failed';
+}
+
+/** One link of `GET /api/v1/teams/:teamId/repositories`. */
+export async function teamRepoLink(
+  viewer: ScenarioUser,
+  teamId: number,
+  linkId: number,
+): Promise<{ id: number; repoUrl: string; sessionCount: number; sessionRules: SessionRules }> {
+  const res = await viewer.api.get(`/api/v1/teams/${teamId}/repositories`);
+  expect(res.status(), `repositories of team ${teamId}`).toBe(200);
+  const links: Array<{ id: number; repoUrl: string; sessionCount: number; sessionRules: SessionRules }> = await res.json();
+  const link = links.find((l) => l.id === linkId);
+  if (!link) throw new Error(`team ${teamId} has no repository link ${linkId}`);
+  return link;
+}
+
+/** Waits until the existing sessions of the link are checked against its saved session rules. */
+export async function waitForSessionRules(viewer: ScenarioUser, teamId: number, linkId: number): Promise<void> {
+  await expect
+    .poll(async () => (await teamRepoLink(viewer, teamId, linkId)).sessionRules.status, {
+      message: `session rules of link ${linkId} are applied`,
+      timeout: 30_000,
+    })
+    .toBe('applied');
+}
+
+/** Replaces the session rules of a link as the owner or a manager and waits until they are applied. */
+export async function saveSessionRules(
+  actor: ScenarioUser,
+  teamId: number,
+  linkId: number,
+  defaultPolicy: SessionRules['defaultPolicy'],
+  expressions: string[] = [],
+): Promise<void> {
+  const res = await actor.api.put(`/api/v1/teams/${teamId}/repositories/${linkId}/session-rules`, {
+    data: { defaultPolicy, rules: expressions.map((expression) => ({ expression })) },
+  });
+  expect(res.status(), `session rules of link ${linkId}: ${await res.text()}`).toBe(200);
+  await waitForSessionRules(actor, teamId, linkId);
+}
+
 /** `DELETE /api/v1/teams/:teamId/repositories/:linkId/link` — drops the link only, sessions stay. */
 export async function unlinkTeamRepo(owner: ScenarioUser, teamId: number, linkId: number) {
   const res = await owner.api.delete(`/api/v1/teams/${teamId}/repositories/${linkId}/link`);

@@ -12,6 +12,24 @@ export interface M2mRepositorySettingsBody {
   config: RepoConfigJson | null;
 }
 
+export interface M2mSessionRulesBody {
+  /**
+   * What the team sees of a session that no rule matches: `allow` shows it, `deny` hides it. A
+   * session that a rule matches gets the opposite.
+   */
+  defaultPolicy: 'allow' | 'deny';
+  /** The complete list, which replaces the stored one; at most 200 rules. */
+  rules: M2mSessionRule[];
+}
+
+export interface M2mSessionRule {
+  /**
+   * Condition on the OpenTelemetry tags of a session: `key=value` or `key=*`, combined with `and`,
+   * `or`, `not` and parentheses. At most 10000 characters.
+   */
+  expression: string;
+}
+
 export interface M2mToolMonitoringBody {
   /** True stops the monitoring of all tools of the repository; the list is kept. */
   paused: boolean;

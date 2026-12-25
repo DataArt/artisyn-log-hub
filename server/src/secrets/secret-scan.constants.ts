@@ -9,6 +9,9 @@ export const DEFAULT_SECRET_SCAN_INTERVAL_MS = 30_000;
 /** Transcripts claimed per drain pass when `SECRET_SCAN_BATCH` is unset or invalid. */
 export const DEFAULT_SECRET_SCAN_BATCH = 20;
 
+/** Time limit of one team or repository pattern, in ms, when `SECRET_PATTERN_TIME_LIMIT_MS` is unset or invalid. */
+export const DEFAULT_SECRET_PATTERN_TIME_LIMIT_MS = 50;
+
 /** Logs rows the backfill walks per pass, as a multiple of the scan batch. */
 export const SECRET_SCAN_BACKFILL_FACTOR = 50;
 
@@ -29,6 +32,14 @@ export function resolveSecretScanIntervalMs(): number {
   return readPositiveIntEnv(
     'SECRET_SCAN_INTERVAL_MS',
     DEFAULT_SECRET_SCAN_INTERVAL_MS,
+  );
+}
+
+/** `SECRET_PATTERN_TIME_LIMIT_MS` when it is a positive integer, else the default. */
+export function resolveSecretPatternTimeLimitMs(): number {
+  return readPositiveIntEnv(
+    'SECRET_PATTERN_TIME_LIMIT_MS',
+    DEFAULT_SECRET_PATTERN_TIME_LIMIT_MS,
   );
 }
 

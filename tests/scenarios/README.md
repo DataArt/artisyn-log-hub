@@ -65,6 +65,7 @@ not available" message — never a silent skip. It creates exactly one container
 | `STAND_STATIC_DIR` | runner → Playwright | `tmp/scenarios/stand/public/static` | the `public/static` the stand serves (installer tarball, `installer-version.json`, `latest-hook-version.json`): the built stand's, or `server/dist-scn/public/static` with `--dev`; read through `STAND_STATIC_DIR` of `helpers/hook-process.ts` |
 | `STAND_ENTRY`, `STAND_COVERAGE_DIR` | runner → Playwright | — | the server build and the coverage dir of the stand, for a scenario that starts a stand of its own (`helpers/own-stand.ts`) |
 | `STAND_ADMIN_EMAIL` | runner → Playwright | empty | mode D only: the stand's `ADMIN_CONTACT_EMAIL`, the strict-managed bootstrap admin (`admin-d-<runId>@arrakis.test`); the fixture exposes it as `stand.adminEmail` |
+| `LOG_HUB_TEST_TIMEOUT_SCALE` | you | not set (1) | a number ≥ 1 that multiplies the test, `expect` and helper timeouts, the speed limits and the stand's upload queue lease and secret pattern time limit; for a slow machine or a run that checks behaviour, not speed (the nightly one sets `20`). A `timeout:` written in a single call is not multiplied: use `scaled(ms)` there when it is too short |
 | `SCENARIOS_WORKERS` | you | not set (6; 2 when `LOG_HUB_TEST_TIMEOUT_SCALE` > 1) | workers of the mode A / mode C / corpus parallel invocation; a positive integer |
 | `SCENARIOS_STAND_WORKERS` | you | not set (1) | `2`…`8` starts every stand in the production cluster mode (`CLUSTER_MODE=primary`, `LOGHUB_WORKERS`). Opt-in: S-REPO-11 and S-INGEST-02 assert one-process behaviour and fail on a cluster stand |
 | `SCENARIOS_COVERAGE` | you | not set | `1` starts the stand with `NODE_V8_COVERAGE`; after each stand the runner writes a c8 report to `tmp/coverage/scenarios-<runId>/<mode>/report/` |
@@ -130,7 +131,7 @@ A mode A pass (and an `--only corpus` pass) and a mode C pass:
   their own report folder under `tmp/scenarios/report/`, and the step fails if either fails.
   Coverage is reported once per stand.
 - **Worker count:** `SCENARIOS_WORKERS` (a positive integer; anything else is a usage error, exit
-  2) if set, else 2 when `LOG_HUB_TEST_TIMEOUT_SCALE` is greater than 1 (a sandbox), else 6. The
+  2) if set, else 2 when `LOG_HUB_TEST_TIMEOUT_SCALE` is greater than 1 (a slow machine), else 6. The
   runner prints the count in its log. Modes B, D and E keep one worker and one invocation.
 - **`--grep`** is passed unchanged to the parallel invocation (its projects already leave
   `@serial` out); the serial invocation gets `(?=.*@serial\b)(?=.*(?:<grep>))`. A half that matches

@@ -86,6 +86,16 @@ export const M2M_ACTIONS = [
     label: 'Change repository settings',
   },
   {
+    id: 'session-rules.read',
+    group: 'Settings',
+    label: 'Read session rules',
+  },
+  {
+    id: 'session-rules.update',
+    group: 'Settings',
+    label: 'Change session rules',
+  },
+  {
     id: 'tool-monitoring.read',
     group: 'Settings',
     label: 'Read tool monitoring',

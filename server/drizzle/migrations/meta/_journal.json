@@ -834,6 +834,13 @@
       "when": 1797940800000,
       "tag": "0118_log_blocks",
       "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "7",
+      "when": 1798027200000,
+      "tag": "0119_team_session_rules",
+      "breakpoints": true
     }
   ]
 }

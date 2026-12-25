@@ -1,6 +1,6 @@
 # OpenAPI from the existing TypeScript types
 
-**Task:** [2026-12-22-pat-api-access-skill](../../tasks/todo/2026-12-22-pat-api-access-skill/requirements.md)
+**Task:** [2026-12-22-pat-api-access-skill](../../tasks/done/2026-12-22-pat-api-access-skill/requirements.md)
 (FR-5, the documented API).
 
 **Question:** can a complete OpenAPI document of the PAT-readable routes be built from the

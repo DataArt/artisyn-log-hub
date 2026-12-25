@@ -6,7 +6,7 @@ description: "Proves that normalising the payload cwd once at the hook entry poi
 
 # PoC — hook session anchor (launch repo for a session that moved)
 
-**Task:** [2026-12-10-hook-mixed-repo-anchor](../../tasks/todo/2026-12-10-hook-mixed-repo-anchor/requirements.md)
+**Task:** [2026-12-10-hook-mixed-repo-anchor](../../tasks/done/2026-12-10-hook-mixed-repo-anchor/requirements.md)
 
 ## Question
 

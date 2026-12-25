@@ -115,6 +115,7 @@ format where the two differ).
 | [okf-snapshot](okf-snapshot.md) | hook `okf-snapshot.js` | `node --test` |
 | [okf-metadata](okf-metadata.md) | `server/src/logs/okf/okf-metadata.ts` | jest |
 | [okf-usage-counting](okf-usage-counting.md) | `server/src/logs/okf/okf-usage-counting.ts` (`buildOkfUsageView`, `pickReferenceRoot`), `okf-paths.ts`, `okf-team-filter.ts`; display formats `client/.../lib/okf/okf-format.ts` | jest, vitest |
+| [session-tag-rules](session-tag-rules.md) | `packages/session-rules/src/*` (`@loghub/session-rules`; server and client: `parseTagExpression`, `printTagExpression`, `matchTagExpression`, `testedTags`, `firstMatch`) | jest |
 | [tool-monitor-name-validation](tool-monitor-name-validation.md) | `packages/tool-monitor/src/index.ts` (`@loghub/tool-monitor`; server and client); twin hook `tool-wrap-names.js` | jest, `node --test` |
 | [mcp-call-extraction](mcp-call-extraction.md) | `server/src/logs/tool-monitoring/mcp-call-extractor.ts` | jest |
 | [cli-command-recognition](cli-command-recognition.md) | `server/src/logs/tool-monitoring/cli-command-recognition.ts` | jest |
@@ -122,7 +123,6 @@ format where the two differ).
 | [tool-usefulness-signals](tool-usefulness-signals.md) | `server/src/logs/tool-monitoring/tool-call-signals.ts` | jest |
 | [tool-output-format](tool-output-format.md) | `client/.../repository/tools/output-format.ts` | vitest |
 | [tool-wrapper-fidelity](tool-wrapper-fidelity.md) | hook `tool-wrap-shims.js`, `tool-wrap-tee.js`, `tool-wrap-powershell.js` (real shells; skipped unless `LOGHUB_FIDELITY_TEST=1`, run from `scripts/tool-wrap-check/`'s verification project) | `node --test` |
-| [sandbox-prune-classification](sandbox-prune-classification.md) | `scripts/claude-docker/prune.mjs` | `node --test` (`npm run test:scripts`) |
 | [executable-config-guard](executable-config-guard.md) | `scripts/ci/config-guard.js` | `node --test` (`npm run test:scripts`) |
 | [security-scan-summary](security-scan-summary.md) | `scripts/ci/security-summary.js` | `node --test` (`npm run test:scripts`) |
 | [release-version](release-version.md) | `scripts/ci/release-version.js` | `node --test` (`npm run test:scripts`) |

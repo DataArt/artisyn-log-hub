@@ -9,6 +9,7 @@ import type {
   WriteSpec,
 } from '../types';
 import { M2M_HEADERS, callRecord, failedCall } from './f28-m2m-calls';
+import { sessionRuleStateSql } from './oracle-sql';
 
 const TEAM = '/api/m2m/v1/teams/:teamId';
 const TEAM_REPO = `${TEAM}/repositories/:id`;
@@ -290,6 +291,149 @@ const settingsCases: CallCase[] = [
       body: { config: OWNER_CONFIG },
       expect: { status: 200, bodyMatches: { userConfig: OWNER_CONFIG } },
       noDb: true,
+    },
+  ),
+];
+
+// --- session rules -------------------------------------------------------------------------
+
+const CHECKOUT_RULE = 'feature=checkout and not team.name=Fremen';
+const DENY_BUT_CHECKOUT = {
+  defaultPolicy: 'deny',
+  rules: [{ expression: CHECKOUT_RULE }],
+};
+/** s01 has the tag of the `not`, so only s02 matches. */
+const T1_R1_FILTERED = {
+  sql: sessionRuleStateSql(1, 'deny', CHECKOUT_RULE, [
+    [2, [{ key: 'feature', value: 'checkout' }]],
+  ]),
+};
+
+const sessionRulesCases: CallCase[] = [
+  call('team-repo-rules', `GET ${TEAM_REPO}/session-rules`, T1_R1_PARAMS, {
+    arrange: T1_R1_FILTERED,
+    ...wholeAnswer(
+      `SELECT to_jsonb(tr.session_policy) AS "defaultPolicy",
+              (SELECT jsonb_agg(jsonb_build_object('id', r.id, 'expression', r.expression))
+                 FROM team_repository_session_rules r WHERE r.team_repository_id = tr.id) AS rules,
+              '"applied"'::jsonb AS status
+         FROM team_repositories tr WHERE tr.id = 1`,
+      ['defaultPolicy', 'rules', 'status'],
+    ),
+  }),
+  call(
+    'team-repo-rules-foreign-link',
+    `GET ${TEAM_REPO}/session-rules`,
+    { teamId: '@T2.id', id: 1 },
+    failedCall(
+      'session-rules.read',
+      'GET /api/m2m/v1/teams/2/repositories/1/session-rules',
+      404,
+      'repository_not_found',
+    ),
+  ),
+  call(
+    'team-repo-rules-unknown-team',
+    `GET ${TEAM_REPO}/session-rules`,
+    { teamId: 999, id: 1 },
+    failedCall(
+      'session-rules.read',
+      'GET /api/m2m/v1/teams/999/repositories/1/session-rules',
+      404,
+      'team_not_found',
+    ),
+  ),
+  call('team-repo-rules-put', `PUT ${TEAM_REPO}/session-rules`, T1_R1_PARAMS, {
+    body: DENY_BUT_CHECKOUT,
+    expect: {
+      status: 200,
+      bodyMatches: { defaultPolicy: 'deny', status: 'applying' },
+    },
+    write: {
+      watch: [
+        'team_repositories',
+        'team_repository_session_rules',
+        'team_repository_session_matches',
+        'm2m_log',
+      ],
+      // The check of the sessions queues itself and is done before the answer.
+      derived: ['team_session_rules_queue'],
+      delta: {
+        updated: [
+          {
+            table: 'team_repositories',
+            where: 'id = 1',
+            changed: { session_policy: 'deny' },
+          },
+        ],
+        inserted: [
+          {
+            table: 'team_repository_session_rules',
+            where: 'id > 1000',
+            check: [
+              'team_repository_id = 1',
+              `$rules::jsonb = jsonb_build_array(jsonb_build_object('id', id, 'expression', '${CHECKOUT_RULE}'))`,
+            ],
+          },
+          {
+            table: 'team_repository_session_matches',
+            where: 'session_id = @s02.id',
+            check: ['team_repository_id = 1'],
+          },
+          callRecord(
+            'session-rules.update',
+            `${T1_R1} (deny all, 1 rule)`,
+            200,
+          ),
+        ],
+      },
+    },
+  }),
+  call(
+    'team-repo-rules-put-same',
+    `PUT ${TEAM_REPO}/session-rules`,
+    T1_R1_PARAMS,
+    {
+      arrange: T1_R1_FILTERED,
+      body: DENY_BUT_CHECKOUT,
+      expect: {
+        status: 200,
+        bodyMatches: {
+          defaultPolicy: 'deny',
+          rules: [{ id: 901, expression: CHECKOUT_RULE }],
+          status: 'applied',
+        },
+      },
+      noDb: true,
+    },
+  ),
+  call(
+    'team-repo-rules-put-invalid',
+    `PUT ${TEAM_REPO}/session-rules`,
+    T1_R1_PARAMS,
+    {
+      body: {
+        defaultPolicy: 'deny',
+        rules: [{ expression: 'env=stand' }, { expression: '(env=dev' }],
+      },
+      ...failedCall('session-rules.update', T1_R1, 400, 'validation_failed', {
+        ruleIndex: 1,
+        position: 8,
+      }),
+    },
+  ),
+  call(
+    'team-repo-rules-put-foreign-link',
+    `PUT ${TEAM_REPO}/session-rules`,
+    { teamId: '@T2.id', id: 1 },
+    {
+      body: DENY_BUT_CHECKOUT,
+      ...failedCall(
+        'session-rules.update',
+        'T2 Atreides',
+        404,
+        'repository_not_found',
+      ),
     },
   ),
 ];
@@ -1276,6 +1420,7 @@ const secretFileCases: CallCase[] = [
 
 export const M2M_SETTINGS_CASES: CallCase[] = [
   ...settingsCases,
+  ...sessionRulesCases,
   ...toolCases,
   ...budgetCases,
   ...patternCases,

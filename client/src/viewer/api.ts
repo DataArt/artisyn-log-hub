@@ -25,6 +25,11 @@ import type {
   TeamAccessMode,
   TeamMember,
   TeamRepository,
+  TeamVisibilityEntry,
+  SessionRules,
+  SessionRulesBody,
+  SessionRulesPreview,
+  SessionRulesTagValues,
   Invitation,
   PendingDisclosure,
   TeamOtelFactsParams,
@@ -190,6 +195,8 @@ export class ApiError extends Error {
   statusCode: number;
   code?: string;
   retryAfterSeconds?: number;
+  /** Session rules 400: the 0-based place of the invalid rule and of the character in it. */
+  invalidRule?: { index: number; position?: number };
   constructor(
     statusCode: number,
     message = '',
@@ -207,14 +214,20 @@ async function readApiError(res: Response): Promise<ApiError> {
   const body = (await res.json().catch(() => ({}))) as {
     message?: string;
     error?: string;
+    ruleIndex?: number;
+    position?: number;
   };
   const retryAfterHeader = res.headers.get('Retry-After');
-  return new ApiError(
+  const error = new ApiError(
     res.status,
     body.message ?? '',
     body.error,
     retryAfterHeader ? Number(retryAfterHeader) : undefined,
   );
+  if (body.ruleIndex !== undefined) {
+    error.invalidRule = { index: body.ruleIndex, position: body.position };
+  }
+  return error;
 }
 
 /**
@@ -1094,6 +1107,21 @@ export async function fetchSessionEffort(
   const res = await apiFetch(teamId ? `${base}?teamId=${teamId}` : base);
   if (!res.ok) throw new ApiError(res.status);
   return res.json() as Promise<SessionEffortResponse>;
+}
+
+/**
+ * Why the session is visible to, or hidden from, the teams the caller owns or manages: one entry
+ * per filtered repository link, an empty list for everyone else.
+ */
+export async function fetchSessionTeamVisibility(
+  repoId: number,
+  sessionId: string,
+  teamId?: number,
+): Promise<TeamVisibilityEntry[]> {
+  const base = `/api/v1/repositories/${repoId}/sessions/${encodeURIComponent(sessionId)}/team-visibility`;
+  const res = await apiFetch(teamId ? `${base}?teamId=${teamId}` : base);
+  if (!res.ok) throw new ApiError(res.status);
+  return res.json() as Promise<TeamVisibilityEntry[]>;
 }
 
 export interface RepoOkfUsageQueryParams {
@@ -2602,6 +2630,49 @@ export async function addTeamRepository(
     throw new ApiError(res.status, body.message ?? '');
   }
   return res.json() as Promise<TeamRepository>;
+}
+
+function sessionRulesUrl(teamId: number, linkId: number): string {
+  return `/api/v1/teams/${teamId}/repositories/${linkId}/session-rules`;
+}
+
+/** Replaces the policy and all rules of a team's repository link. */
+export async function saveSessionRules(
+  teamId: number,
+  linkId: number,
+  body: SessionRulesBody,
+): Promise<SessionRules> {
+  const res = await apiFetch(sessionRulesUrl(teamId, linkId), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw await readApiError(res);
+  return res.json() as Promise<SessionRules>;
+}
+
+/** Counts what unsaved rules would show; saves nothing. */
+export async function previewSessionRules(
+  teamId: number,
+  linkId: number,
+  body: SessionRulesBody,
+): Promise<SessionRulesPreview> {
+  const res = await apiFetch(`${sessionRulesUrl(teamId, linkId)}/preview`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw await readApiError(res);
+  return res.json() as Promise<SessionRulesPreview>;
+}
+
+export async function fetchSessionRulesTagValues(
+  teamId: number,
+  linkId: number,
+): Promise<SessionRulesTagValues> {
+  const res = await apiFetch(`${sessionRulesUrl(teamId, linkId)}/tag-values`);
+  if (!res.ok) throw new ApiError(res.status);
+  return res.json() as Promise<SessionRulesTagValues>;
 }
 
 /** FR-4: removes the team's link only; no repository, session or log of anyone is deleted. */

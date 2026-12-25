@@ -79,6 +79,10 @@ work time, token totals, cost, max context, and skills used. The toolbar below i
   member sees only **their own** sessions; the owner, managers and ADLC trainers see every
   member's sessions with prompts. In a **transparent** team everyone sees all members' sessions
   and analytics.
+- The team owner and managers can limit the repository to
+  [some sessions by their tags](session-rules.md). Then
+  sessions, also your own ones, can be missing in the team repository. You find your own in your
+  personal repository.
 - **Raw Logs** of another member's session are shown only where the team grants it: to every
   member of a transparent team, and to the team owner, managers and ADLC trainers of a restricted
   one.

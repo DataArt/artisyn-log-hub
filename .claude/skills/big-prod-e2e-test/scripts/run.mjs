@@ -32,7 +32,7 @@ import {
 import { checkLocalConfig, installHook } from './lib/hooks.mjs';
 import { buildPrevInstaller, installPrevHook } from './lib/legacy.mjs';
 import { judgeNodeMatrix, runNodeLtsMatrix } from './lib/node-lts.mjs';
-import { aiWorkDirHasSession, prepareWorktree } from './lib/worktree.mjs';
+import { WORKTREE_BRANCH, aiWorkDirHasSession, prepareWorktree } from './lib/worktree.mjs';
 import { acceptInvite, createTeam, invite, linkRepo, openTeam, setTransparent } from './lib/teams.mjs';
 import { SESSION_STATUS, needsVerification, runScenario } from './lib/sessions.mjs';
 import { VERIFY_STATUS, applyScriptedJudgements, verifySession } from './lib/verify.mjs';
@@ -64,12 +64,12 @@ const AC_PHASES = Object.freeze({
   'FR-UP': ['P5'],
   'FR-OLD': ['P5b', 'P9'],
   'FR-NODE': ['P5c'],
-  'FR-WT': ['P8'],
+  'FR-WT': ['P9'],
 });
 
 /** The repo whose run-dir copy goes through the FR-12 upgrade (a committed pre-split log-hub.json). */
 const UPGRADE_REPO = 'java-lib';
-/** The repo whose linked worktree S11 runs in (Design Decision 20). */
+/** The repo whose linked worktree S11 runs in. */
 const WORKTREE_REPO = 'ts-webapp';
 /** Every session the run knows: S1–S11 plus the legacy-hook session L1. */
 const ALL_SCENARIOS = Object.freeze([...SCENARIOS, LEGACY_SCENARIO]);
@@ -433,12 +433,12 @@ async function p5Hooks() {
     `${up.ok ? '' : `${up.problems.map((p) => `${UPGRADE_REPO}: ${p}`).join('; ')}; `}${configFilesDetail(UPGRADE_REPO, up)}`,
   );
 
-  // S11's linked worktree, with its own hook state and OTEL port (Design Decision 20).
+  // S11's linked worktree; its hook config, work dir and OTEL port are the main checkout's.
   try {
-    ctx.state.worktree = await prepareWorktree(ctx.runPaths, WORKTREE_REPO);
-    log('hooks', `${WORKTREE_REPO} worktree at ${ctx.state.worktree.dir} (OTEL port ${ctx.state.worktree.port})`);
+    ctx.state.worktree = prepareWorktree(ctx.runPaths, WORKTREE_REPO);
+    log('hooks', `${WORKTREE_REPO} worktree at ${ctx.state.worktree.dir}`);
   } catch (err) {
-    ctx.state.worktree = { dir: null, port: null, error: shortError(err) };
+    ctx.state.worktree = { dir: null, error: shortError(err) };
     log('hooks', `${WORKTREE_REPO} worktree could not be prepared — ${err.message}`);
   }
   saveState();
@@ -679,35 +679,9 @@ async function runOneSession(scenario, step) {
   return r;
 }
 
-/**
- * FR-WT (Design Decision 21): the S11 session is in the worktree's ai_work_dir/hook.log and not in
- * the main checkout's. Runs right after S11, before any later main-checkout session could sweep
- * the worktree transcript.
- */
-function checkWorktreeOverride(scenario, r) {
-  const sid = r?.expected?.session_id ?? null;
-  const wtDir = ctx.state.worktree?.dir ?? null;
-  const mainDir = ctx.runPaths.repoDir(scenario.repo);
-  if (!sid || !wtDir) {
-    ac('FR-WT', 'P8', false, `${scenario.id}: ${!wtDir ? `no worktree (${ctx.state.worktree?.error ?? 'not prepared'})` : `no session id (${r?.status ?? 'did not run'})`}`);
-    return;
-  }
-  const inWt = aiWorkDirHasSession(wtDir, sid);
-  const inMain = aiWorkDirHasSession(mainDir, sid);
-  ac(
-    'FR-WT',
-    'P8',
-    inWt && !inMain,
-    `${scenario.id} session ${sid}: ${inWt ? 'in' : 'NOT in'} the worktree ai_work_dir/hook.log, ${inMain ? 'ALSO in' : 'not in'} the main ${scenario.repo} hook.log`,
-  );
-}
-
 async function p8Sessions() {
   const step = 'sessions';
-  for (const scenario of SCENARIOS) {
-    const r = await runOneSession(scenario, step);
-    if (scenario.useWorktree) checkWorktreeOverride(scenario, r);
-  }
+  for (const scenario of SCENARIOS) await runOneSession(scenario, step);
 
   // L1: the legacy-hook session, only when P5b installed the previous-release hook.
   if (legacyHookReady()) {
@@ -764,6 +738,40 @@ async function p8Sessions() {
 function writeResult(id, r) {
   const { expected, ...result } = r;
   fs.writeFileSync(ctx.runPaths.resultFile(id), `${JSON.stringify(result, null, 2)}\n`);
+}
+
+/**
+ * FR-WT: the hook resolved the linked worktree to the main checkout. The S11 session is in the main
+ * ai_work_dir/hook.log, not in one of the worktree, and was ingested with the worktree's branch.
+ */
+async function checkWorktreeSession(apiFor) {
+  const scenario = SCENARIOS.find((s) => s.useWorktree);
+  const r = ctx.results[scenario.id];
+  const fail = (reason) => ac('FR-WT', 'P9', false, `${scenario.id}: ${reason}`);
+  const wtDir = ctx.state.worktree?.dir ?? null;
+  if (!wtDir) return fail(`no worktree (${ctx.state.worktree?.error ?? 'not prepared'})`);
+  const sid = r?.expected?.session_id ?? null;
+  if (!sid) return fail(`did not run, no session id (${r?.status ?? 'no result'})`);
+  const rid = ctx.state.repos[scenario.repo]?.repoId ?? null;
+  if (r.status === NOT_INGESTED || rid == null) return fail(`session ${sid} not ingested (${r.status})`);
+  let row;
+  try {
+    const api = await apiFor(scenario.owner);
+    row = (await api.getSessions(rid)).find((s) => s?.sessionId === sid);
+  } catch (err) {
+    return fail(`session list not readable — ${shortError(err)}`);
+  }
+  if (!row) return fail(`session ${sid} not ingested (not in the session list; ${r.status})`);
+
+  const inMain = aiWorkDirHasSession(ctx.runPaths.repoDir(scenario.repo), sid);
+  const inWt = aiWorkDirHasSession(wtDir, sid);
+  const branch = row.gitBranch ?? null;
+  ac(
+    'FR-WT',
+    'P9',
+    inMain && !inWt && branch === WORKTREE_BRANCH,
+    `${scenario.id} session ${sid}: ${inMain ? 'in' : 'NOT in'} the main ${scenario.repo} hook.log, ${inWt ? 'ALSO in' : 'not in'} the worktree hook.log, branch ${branch ?? 'none'}${branch === WORKTREE_BRANCH ? '' : ` (expected ${WORKTREE_BRANCH})`}`,
+  );
 }
 
 async function p9Verify() {
@@ -840,6 +848,8 @@ async function p9Verify() {
     verdictProblems.length === 0,
     verdictProblems.length ? verdictProblems.join('; ') : `${reached} verified session(s) have a valid verdict`,
   );
+
+  await checkWorktreeSession(apiFor);
 
   // FR-13: the session recorded by the previous-release hook is ingested and verified.
   const l1 = ctx.results[LEGACY_SCENARIO.id];

@@ -18,6 +18,7 @@ export default defineConfig({
       '@loghub/bash-view': path.resolve(dirname, '../packages/bash-view/src/index.ts'),
       '@loghub/binary-stub': path.resolve(dirname, '../packages/binary-stub/src/index.ts'),
       '@loghub/tool-monitor': path.resolve(dirname, '../packages/tool-monitor/src/index.ts'),
+      '@loghub/session-rules': path.resolve(dirname, '../packages/session-rules/src/index.ts'),
       '@loghub/recommendations': path.resolve(dirname, '../packages/recommendations/src/index.ts'),
       // User-doc sources (nav.json drives the in-app help menu); see user-docs/.
       '@loghub/user-docs': path.resolve(dirname, '../user-docs'),
@@ -37,9 +38,6 @@ export default defineConfig({
     fs: {
       allow: [searchForWorkspaceRoot(process.cwd()), path.resolve(dirname, '../packages'), path.resolve(dirname, '../user-docs')],
     },
-    // Set (e.g. to 0.0.0.0) inside the dev container so the published port reaches Vite;
-    // unset on the host, where Vite keeps its default.
-    host: process.env.LOG_HUB_VITE_HOST || undefined,
     // Pre-transform the lazy-tab barrels at startup. Each one pulls a large module graph, and on a
     // cold dev server parallel first requests for it (e2e workers) can fail with "Failed to fetch
     // dynamically imported module".

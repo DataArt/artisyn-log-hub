@@ -43,6 +43,8 @@ import { SummaryExploreChips } from './SummaryExploreChips';
 import type { LensId } from '../../session-lenses';
 
 export interface SessionSummaryTabProps {
+  /** Shown after the stat tiles: the rule by which the current team sees the session. */
+  teamRuleTile?: ReactNode;
   selectedSession: RepositorySession;
   parsedLogs: ParsedSession | null;
   logsQuery: SessionLogsQueryView;
@@ -98,6 +100,7 @@ function SkeletonBlocks() {
 }
 
 export function SessionSummaryTab({
+  teamRuleTile,
   selectedSession,
   parsedLogs,
   logsQuery,
@@ -262,6 +265,7 @@ export function SessionSummaryTab({
           sessionAttribution={logsQuery.data?.sessionAttribution}
           incomplete
           changeSurfaceLoading={changeSurfaceLoading}
+          teamRuleTile={teamRuleTile}
         />
       </>
     );
@@ -278,6 +282,7 @@ export function SessionSummaryTab({
           sessionAttribution={logsQuery.data?.sessionAttribution}
           incomplete={false}
           changeSurfaceLoading={changeSurfaceLoading}
+          teamRuleTile={teamRuleTile}
         />
         <SummaryNextCards
           cards={cards}

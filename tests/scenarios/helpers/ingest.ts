@@ -11,6 +11,7 @@ import { randomUUID } from 'crypto';
 import { gzipSync } from 'zlib';
 import type { APIRequestContext, APIResponse } from '@playwright/test';
 import type { Pool } from 'pg';
+import { scaled } from '../../timeout-scale';
 
 export type LogParams = Record<string, string | number>;
 
@@ -212,7 +213,7 @@ export interface StoredBlock {
  * so only then a changed `version` tells that an upload wrote the block.
  */
 export async function settledBlocks(db: Pool, sessionId: string, logType: string): Promise<StoredBlock[]> {
-  const deadline = Date.now() + 60_000;
+  const deadline = Date.now() + scaled(60_000);
   for (;;) {
     const { rows } = await db.query<StoredBlock & { ready: boolean }>(
       `SELECT b.line_count AS lines, b.checksum, b.xmin::text AS version, b.gz IS NOT NULL AS ready
@@ -221,7 +222,7 @@ export async function settledBlocks(db: Pool, sessionId: string, logType: string
       [sessionId, logType],
     );
     if (rows.every((r) => r.ready)) return rows.map(({ lines, checksum, version }) => ({ lines, checksum, version }));
-    if (Date.now() > deadline) throw new Error(`blocks of ${logType} ${sessionId} are not compressed after 60 s`);
+    if (Date.now() > deadline) throw new Error(`blocks of ${logType} ${sessionId} are not compressed after ${scaled(60_000)} ms`);
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
 }

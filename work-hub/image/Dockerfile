@@ -4,14 +4,15 @@
 # `npm run image` (work-hub/scripts/image.mjs):
 #   docker build -t artisyn-work-hub-default:<server crate version> work-hub/image
 #
-# Every download is verified against a pinned sha256 (same pins as docker-dev/Dockerfile):
+# Every download is verified against a pinned sha256 taken from the vendor's official source. To
+# bump one, change its *_VERSION and *_SHA256 args together:
 #   - Node: https://nodejs.org/dist/v<NODE_VERSION>/SHASUMS256.txt (node-v<v>-linux-x64.tar.xz)
 #   - Claude Code: platforms["linux-x64"].checksum of
 #     https://downloads.claude.ai/claude-code-releases/<CLAUDE_VERSION>/manifest.json
 #
 # The home directory is a per-workspace volume, so nothing the image needs lives under it: the
 # Claude Code binary goes to /usr/local/bin. libatomic1 is a runtime dependency of the Node
-# binary that docker-dev gets transitively and a minimal image does not.
+# binary that this minimal image does not get transitively, so it is installed explicitly.
 
 ARG UBUNTU_IMAGE=ubuntu:24.04
 

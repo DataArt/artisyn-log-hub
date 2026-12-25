@@ -179,17 +179,8 @@ start them yourself in the background — server `npm run start:dev` (from `serv
 client `bun run dev` (from `client/`, http://localhost:5173) — and restart them when needed. The scenario
 suite (`npm run test:scenarios`) needs neither: it starts its own isolated stand.
 
-This applies on the host. Inside a Claude sandbox container (`scripts/claude-docker`, see
-`docs/knowledgebase/docker-dev-container.md`) the server and client are already running — do not
-start them again.
-
 (Matches `project-env.json → appUrl` and `repo-health-checks.json → environmentNotes`; keep this
 note in sync with them.)
-
-## Claude sandboxes
-
-Optional Docker sandboxes for the developer (`scripts/claude-docker*`): read
-`docs/knowledgebase/docker-dev-container.md` before touching them.
 
 ## Work cycle
 

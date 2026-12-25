@@ -389,7 +389,7 @@ address.
 |---|---|---|---|
 | `GET /teams/:teamId/repositories` | query `limit?`, `cursor?` | list of Team repository | 404 `team_not_found` |
 | `POST /teams/:teamId/repositories` | `repoUrl`: `https://…`, `http://…`, `ssh://…` or `git@host:path`, at most 2000 characters | Team repository; 201 for a new link, 200 for an existing one | 400 `repo_url_not_remote`: a local path or another address without a git remote; 404 `team_not_found` |
-| `DELETE /teams/:teamId/repositories/:id` | | 204. The team's settings and budgets for the repository are deleted; sessions stay | 404 `team_not_found`, `repository_not_found` |
+| `DELETE /teams/:teamId/repositories/:id` | | 204. The team's settings, session rules and budgets for the repository are deleted; sessions stay | 404 `team_not_found`, `repository_not_found` |
 
 ### Users
 
@@ -465,6 +465,45 @@ repository `userConfig` is always `null` and `canEditTeamConfig` always `true`.
 After a change for a team repository the statistics are recalculated in the background; see
 `recomputePending`. For a user's repository the answer comes only after that, which can take long
 when there are many sessions.
+
+#### Session rules
+
+Which sessions of a team's repository the team sees, by the OpenTelemetry tags of the sessions. The rules
+apply to every member of the team, its owner included. A user's own view of the repository is not
+affected.
+
+| Route | Request | Answer |
+|---|---|---|
+| `GET <team repo>/session-rules` | | Session rules |
+| `PUT <team repo>/session-rules` | `{ defaultPolicy, rules }` | Session rules |
+
+- `defaultPolicy` is `allow` (the team sees every session, except those a rule matches; this is the
+  state of a new link) or `deny` (it sees only the sessions a rule matches). A session matches when any
+  rule matches it. Sessions without tags follow the policy, unless a rule asks for a missing tag, such
+  as `not env=dev`.
+- `rules` is the complete list, at most 200 of `{ "expression": "env=stand and not team.name=payments" }`.
+  An empty list leaves only the policy.
+- `expression`: `key=value`, or `key=*` for any value, combined with `and`, `or`, `not` and
+  parentheses; `not` binds first, then `and`, then `or`. Keys and values are compared exactly. A key or
+  value with characters other than letters, digits and `. _ - / :` goes in double quotes, with `\"`
+  and `\\` for a quote and a backslash. At most 10000 characters and 100 levels of nesting.
+- A session keeps at most 500 tags; one over that limit is not stored and cannot match.
+- **Session rules**: `defaultPolicy`, `rules` with the `id` of each rule, and `status`. A change gives all
+  rules new ids; an equal policy with equal rules changes nothing.
+- `status` is `applying` while the server checks the existing sessions after a change. Until then the
+  team does not see the sessions that are not checked yet, so its view starts empty and fills up.
+  `applied` means done, `failed` that the check failed; the server retries it by itself.
+- A 400 for an invalid expression also has `ruleIndex`, its place in `rules`, and `position`, the
+  character, both counted from 0.
+
+Example:
+
+```json
+{
+  "defaultPolicy": "deny",
+  "rules": [{ "expression": "env=stand and not variant=v2" }]
+}
+```
 
 #### Tool monitoring
 

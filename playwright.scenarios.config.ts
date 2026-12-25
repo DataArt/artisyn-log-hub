@@ -40,7 +40,7 @@ const CORPUS_DIR = path.join(ROOT, 'tests', 'scenarios', 'corpus');
 export default defineConfig({
   testDir: path.join(ROOT, 'tests', 'scenarios'),
   outputDir: path.join(SCENARIOS_TMP, 'test-results', reportLabel),
-  // ×LOG_HUB_TEST_TIMEOUT_SCALE (5 in a Claude sandbox, 1 on the host); per-test
+  // ×LOG_HUB_TEST_TIMEOUT_SCALE (unset = 1; higher on a slow machine); per-test
   // test.setTimeout() calls are scaled by the auto fixture in tests/scenarios/fixtures.
   timeout: scaled(60_000),
   expect: { timeout: scaled(10_000) },

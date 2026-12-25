@@ -8,6 +8,7 @@
  * to run mode B without it.
  */
 import { DEFAULT_MAILPIT_URL } from '../modes';
+import { scaled } from '../../timeout-scale';
 
 export const MAILPIT_URL = (process.env.MAILPIT_URL || DEFAULT_MAILPIT_URL).replace(/\/+$/, '');
 
@@ -52,7 +53,7 @@ export async function findLatestEmailTo(
   email: string,
   { timeoutMs = 10_000, pollIntervalMs = 250 }: { timeoutMs?: number; pollIntervalMs?: number } = {},
 ): Promise<CapturedEmail> {
-  const deadline = Date.now() + timeoutMs;
+  const deadline = Date.now() + scaled(timeoutMs);
   const query = encodeURIComponent(`to:"${email}"`);
 
   while (Date.now() < deadline) {
@@ -71,7 +72,7 @@ export async function findLatestEmailTo(
   }
 
   throw new Error(
-    `No Mailpit message found for ${email} within ${timeoutMs}ms at MAILPIT_URL=${MAILPIT_URL} — ` +
+    `No Mailpit message found for ${email} within ${scaled(timeoutMs)}ms at MAILPIT_URL=${MAILPIT_URL} — ` +
       'is Mailpit running (docker compose -f tests/scenarios/docker-compose.yml up -d)?',
   );
 }
@@ -105,11 +106,11 @@ export async function listEmailsTo(
     pollIntervalMs = 250,
   }: { atLeast?: number; settleMs?: number; timeoutMs?: number; pollIntervalMs?: number } = {},
 ): Promise<CapturedEmail[]> {
-  const deadline = Date.now() + timeoutMs;
+  const deadline = Date.now() + scaled(timeoutMs);
   let ids = await searchMessageIds(email);
   while (ids.length < atLeast) {
     if (Date.now() >= deadline) {
-      throw new Error(`Expected at least ${atLeast} Mailpit messages for ${email} within ${timeoutMs}ms, got ${ids.length}`);
+      throw new Error(`Expected at least ${atLeast} Mailpit messages for ${email} within ${scaled(timeoutMs)}ms, got ${ids.length}`);
     }
     await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
     ids = await searchMessageIds(email);

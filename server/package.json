@@ -31,6 +31,7 @@
     "@loghub/binary-stub": "file:../packages/binary-stub",
     "@loghub/okf-access": "file:../packages/okf-access",
     "@loghub/pricing": "file:../packages/pricing",
+    "@loghub/session-rules": "file:../packages/session-rules",
     "@loghub/tool-monitor": "file:../packages/tool-monitor",
     "@nestjs/common": "^11.2.10",
     "@nestjs/config": "^4.0.4",

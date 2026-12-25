@@ -233,8 +233,8 @@ export async function loginPastBackoff(
 }
 
 export const test = base.extend<TestFixtures, WorkerFixtures>({
-  // Specs call test.setTimeout(<ms>) with host timings; in a sandbox (LOG_HUB_TEST_TIMEOUT_SCALE)
-  // those are multiplied too, so one variable relaxes every timeout of the suite.
+  // Specs call test.setTimeout(<ms>) with fast-machine timings; LOG_HUB_TEST_TIMEOUT_SCALE (a slow
+  // machine) multiplies those too, so one variable relaxes every timeout of the suite.
   scaleTimeouts: [
     async ({}, use, testInfo) => {
       const scale = timeoutScale();

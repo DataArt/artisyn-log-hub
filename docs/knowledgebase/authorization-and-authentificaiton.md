@@ -4,7 +4,7 @@ title: "Authorization and Authentication"
 description: "The six configurable auth modes (incl. strict-managed admin-provisioned accounts and cognito-oauth AWS Cognito OIDC sign-in), their env vars, per-mode route gating, the auth security hardening (TRUST_PROXY, brute-force login delay, self-service password change and account deletion), how Mode 1's localhost gate works inside a container, the per-team access modes and the four team roles (owner, manager as co-owner, ADLC trainer as session reader, member) that decide whose sessions and prompts a caller may read and who manages the team, and the 2026-12-04 public-deploy hardening: Cognito provider policy and subject binding, session cookie name, user disable / admin rename rules, API-key format 2 and failed-key throttle, logged security events, team reads limited to current members' repository rows and 404-for-not-yours; the Mode 1 identity hint header X-LogHub-Identify-As used by the VS Code extension's frames; the M2M token (X-LogHub-M2M-Token) of a larger platform; and personal access tokens (Authorization: Bearer lhp_…) that read as their owner."
 tags:
   - auth
-generated: { by: "claude-code", at: "2026-12-23T20:30:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-25T15:30:00+04:00" }
 ---
 
 # Authorization and Authentication
@@ -871,6 +871,11 @@ member of a `restricted` team cannot.
 The access-mode table above is enforced by one resolved object and three query-side rules. Every
 team-scoped read path goes through them; none re-derives visibility on its own.
 
+On top of the access mode a team's repository link can hide sessions by their tags, from every member,
+the team owner and the session's owner included. The resolved scope lists such links in
+`filteredLinkIds`, and the shared fragment `teamSessionFilterSql` applies both rules at once. See
+[team-session-rules.md](team-session-rules.md), also for how to add a team read.
+
 ### The two-state scope
 
 `RepositoriesService.resolveTeamScope(user, teamId)` (`server/src/logs/repositories.service.ts`)
@@ -887,7 +892,7 @@ The former third state, `team-no-prompts` (manager without the trainer flag), wa
 - `visibleUserIds: null` means "emit no user predicate at all", so a `transparent` team runs the same
   SQL as an unrestricted query.
 - The caller's own id is always in `visibleUserIds`: a caller never loses sight of their own
-  sessions, acknowledged or not.
+  sessions, acknowledged or not. Only session rules can hide them, and only in the team's view.
 - A missing team row resolves to the restrictive default instead of throwing; authorization itself is
   `assertRepoAccess()` / `TeamAccessGuard`'s job, not the resolver's.
 - The two owner-or-manager export surfaces use `resolveExportVisibleUserIds(teamId)` instead, which
@@ -904,7 +909,7 @@ more: before the 2026-12-04 hardening an empty expansion fell back to `[repoId]`
 read a non-member's repository through their own team (SEC-01). `buildSessionListConditions()`
 combines that repo condition with the row filter
 `logs.user_id IN (visibleUserIds)`, which it adds only when a `teamId` is present and
-`visibleUserIds` is not `null`.
+`visibleUserIds` is not `null`, and with the session rules of the team's link, when it has any.
 
 Without a `teamId` only the requested row is used. The row filter is not applied there either: the
 personal view is owner-only (`assertRepoAccess()` admits only the `repositories` row owner), so that
@@ -921,7 +926,8 @@ gate is the whole rule.
   sessions" is a filtered list, but a request that names one session has no filtered form.
   `assertSessionVisible(user, scope, sessionRowId)` answers 404 `Session not found` (FR-6; it was a
   403) unless, in a team view, the session tree is linked to one of the team's current-member rows
-  **and** the session's uploader is the caller or is in `visibleUserIds`.
+  **and** the session's uploader is the caller or is in `visibleUserIds`. The session rules are checked
+  first, so a hidden session is 404 for its uploader too.
   That also stops an owner, manager or trainer from opening a session of a member who has not acknowledged the
   disclosure.
 - **Raw session logs stay owner-only outside the team grants.** The Raw Logs tab and

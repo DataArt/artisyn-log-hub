@@ -8,7 +8,7 @@ tags:
   - teams
   - notifications
   - reports
-generated: { by: "agent:claude", at: "2026-12-11T20:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-25T15:30:00+04:00" }
 ---
 
 # Budgets, Spend tab and threshold notices
@@ -69,9 +69,16 @@ for a scope, so the bar and the notices always agree (`resolveScopeRows` in `spe
   team).
 - `team`: the same over every URL in the team's `team_repositories`.
 
+Both team kinds also leave out the sessions that the links' session rules hide
+([team-session-rules.md](team-session-rules.md)): `ScopeRows.rowScope` carries `visibleUserIds` and
+`filteredLinkIds`, and the tag slices and the own-spend view use the same rows. Spend is computed when it
+is read, so a rule change needs no recalculation here. While its link is being recalculated the spend is
+lower for a while; notices that were already raised stay. A personal budget ignores the rules.
+
 **Root selection (DD-4, `loadPeriodTrees`).** `sessions s` joined to an `artisyn` log `l` that is
 linked through `log_repositories` to the scope's repo ids; `l.first_prompt IS NOT NULL`,
-`s.deleted = false`, `DISTINCT s.id`. There is **no** `claude`-log requirement, so OTEL-only
+`s.deleted = false`, `DISTINCT s.id`. A root linked to several of the repositories counts once, under
+the lowest repository id whose link does not hide it (the filter runs before the pick). There is **no** `claude`-log requirement, so OTEL-only
 roots count once linked. Anchor time = `l.start_time` when a `claude` log exists, else
 `COALESCE(otel_session_totals.first_call_at, l.start_time)`; a root is in the period when
 `period_start <= anchor < period_end`. A tree's whole cost lands on its anchor day.

@@ -1,6 +1,298 @@
 // F12 — teams: repositories (docs/qaa-overview/scenarios/05 §F12). A team repository is a URL
 // (`team_repositories.repo_url`); per-user `repositories` rows carry the data.
-import type { ContractFamily } from '../types';
+import type { Actor, CallCase, ContractFamily } from '../types';
+import { failedRulesRunSql, sessionRuleStateSql } from './oracle-sql';
+
+// --- session rules of a link (2026-12-22-team-repo-tag-subset) -------------------------------
+
+const RULES = '/api/v1/teams/:teamId/repositories/:linkId/session-rules';
+const T1_R1 = { teamId: '@T1.id', linkId: 1 };
+const T2_R1 = { teamId: '@T2.id', linkId: 2 };
+const RULE_TABLES = [
+  'team_repositories',
+  'team_repository_session_rules',
+  'team_repository_session_matches',
+  'team_session_rules_queue',
+];
+
+const ALLOW_ALL = { defaultPolicy: 'allow', rules: [] };
+/** Only s02 and s04 carry `feature=billing`; the `jira` tag of s06 comes from the hook settings. */
+const BILLING = 'feature=billing or jira=ARR-6';
+const DENY_BUT_BILLING = {
+  defaultPolicy: 'deny',
+  rules: [{ expression: BILLING }],
+};
+
+/** The routes under `session-rules`, each refused for everyone but the owner and the managers. */
+const ruleRefusals: CallCase[] = (
+  [
+    ['put', `PUT ${RULES}`, ALLOW_ALL],
+    ['preview', `POST ${RULES}/preview`, ALLOW_ALL],
+    ['tag-values', `GET ${RULES}/tag-values`, undefined],
+  ] as const
+).flatMap(([name, route, body]) =>
+  (
+    [
+      ['member', T1_R1, 403],
+      ['trainer', T2_R1, 403],
+      ['outsider', T1_R1, 404],
+      ['admin', T1_R1, 404],
+      ['anon', T1_R1, 401],
+      // The link belongs to the other team of the owner.
+      ['owner', { teamId: '@T1.id', linkId: 2 }, 404],
+    ] satisfies [Actor, CallCase['params'], number][]
+  ).map(([actor, params, status]) => ({
+    id: `F12-session-rules-${name}-refused-${actor}`,
+    route,
+    actor,
+    params,
+    ...(body ? { body } : {}),
+    expect: { status },
+  })),
+);
+
+const sessionRulesCases: CallCase[] = [
+  {
+    // T1's link of R1 shows only the checked sessions a rule matches; T1's other links stay as they
+    // are. The failed run has not reached s02, so s01 alone is counted (its artisyn and claude log).
+    id: 'F12-list-filtered',
+    route: 'GET /api/v1/teams/:teamId/repositories',
+    actor: 'member',
+    params: { teamId: '@T1.id' },
+    arrange: {
+      sql:
+        sessionRuleStateSql(1, 'deny', 'feature=checkout', [
+          [1, [{ key: 'feature', value: 'checkout' }]],
+          [2, [{ key: 'feature', value: 'checkout' }]],
+        ]) + failedRulesRunSql(1, 1),
+    },
+    expect: { status: 200, minRows: 3 },
+    read: {
+      sql: `SELECT * FROM (VALUES
+               (1, '{"defaultPolicy":"deny","status":"failed",
+                     "rules":[{"id":901,"expression":"feature=checkout"}]}'::jsonb,
+                (SELECT count(*) FROM logs WHERE session_id = 1)),
+               (3, '{"defaultPolicy":"allow","status":"applied","rules":[]}'::jsonb, 0),
+               (4, '{"defaultPolicy":"allow","status":"applied","rules":[]}'::jsonb,
+                (SELECT count(*) FROM logs WHERE session_id = 9))
+             ) AS g(id, rules, log_count)`,
+      shape: 'array',
+      sortBy: 'id',
+      fields: {
+        id: 'id',
+        sessionRules: { col: 'rules', as: 'json' },
+        sessionCount: { col: 'log_count', as: 'number' },
+      },
+    },
+  },
+  {
+    // The answer is made when the rules are saved; the check of the sessions follows it. The stand
+    // runs that check before it answers, so the matches are there and the queue is empty again.
+    id: 'F12-session-rules-put',
+    route: `PUT ${RULES}`,
+    actor: 'owner',
+    params: T1_R1,
+    body: DENY_BUT_BILLING,
+    expect: {
+      status: 200,
+      bodyMatches: { defaultPolicy: 'deny', status: 'applying' },
+    },
+    write: {
+      watch: RULE_TABLES,
+      delta: {
+        updated: [
+          {
+            table: 'team_repositories',
+            where: 'id = 1',
+            changed: { session_policy: 'deny' },
+          },
+        ],
+        inserted: [
+          {
+            table: 'team_repository_session_rules',
+            where: 'id > 1000',
+            check: [
+              'team_repository_id = 1',
+              'position = 0',
+              `expression = '${BILLING}'`,
+              `$rules::jsonb = jsonb_build_array(jsonb_build_object('id', id, 'expression', expression))`,
+            ],
+          },
+          {
+            table: 'team_repository_session_matches',
+            where: 'session_id IN (@s02.id, @s04.id)',
+            count: 2,
+            check: [
+              'team_repository_id = 1',
+              'rule_id > 1000',
+              `matched_tags = '[{"key":"feature","value":"billing"}]'`,
+            ],
+          },
+        ],
+      },
+    },
+  },
+  {
+    // Equal rules change nothing: the rule keeps its id and nothing is checked again.
+    id: 'F12-session-rules-put-same',
+    route: `PUT ${RULES}`,
+    actor: 'owner',
+    params: T1_R1,
+    arrange: {
+      sql: sessionRuleStateSql(1, 'deny', BILLING, [
+        [2, [{ key: 'feature', value: 'billing' }]],
+      ]),
+    },
+    body: DENY_BUT_BILLING,
+    expect: {
+      status: 200,
+      bodyMatches: {
+        defaultPolicy: 'deny',
+        rules: [{ id: 901, expression: BILLING }],
+        status: 'applied',
+      },
+    },
+    noDb: true,
+  },
+  {
+    // Back to "allow all": the rule and its match go, and there is nothing to check.
+    id: 'F12-session-rules-put-manager-clear',
+    route: `PUT ${RULES}`,
+    actor: 'manager',
+    params: T2_R1,
+    arrange: {
+      sql:
+        sessionRuleStateSql(2, 'deny', BILLING, [
+          [2, [{ key: 'feature', value: 'billing' }]],
+        ]) + failedRulesRunSql(2, 2),
+    },
+    body: ALLOW_ALL,
+    expect: { status: 200, bodyMatches: { ...ALLOW_ALL, status: 'applied' } },
+    write: {
+      watch: RULE_TABLES,
+      delta: {
+        updated: [
+          {
+            table: 'team_repositories',
+            where: 'id = 2',
+            changed: { session_policy: 'allow' },
+          },
+        ],
+        deleted: [
+          { table: 'team_repository_session_rules', where: 'id = 902' },
+          { table: 'team_repository_session_matches', where: 'rule_id = 902' },
+          {
+            table: 'team_session_rules_queue',
+            where: 'team_repository_id = 2',
+          },
+        ],
+      },
+    },
+  },
+  ...(
+    [
+      ['put', `PUT ${RULES}`],
+      ['preview', `POST ${RULES}/preview`],
+    ] as const
+  ).flatMap(([name, route]): CallCase[] => [
+    {
+      // Which rule is wrong and at which character, both from 0.
+      id: `F12-session-rules-${name}-invalid`,
+      route,
+      actor: 'owner',
+      params: T1_R1,
+      body: {
+        defaultPolicy: 'allow',
+        rules: [{ expression: 'feature=*' }, { expression: 'env=dev or not' }],
+      },
+      expect: { status: 400, bodyMatches: { ruleIndex: 1, position: 14 } },
+    },
+    {
+      id: `F12-session-rules-${name}-bad-policy`,
+      route,
+      actor: 'owner',
+      params: T1_R1,
+      body: { defaultPolicy: 'some', rules: [] },
+      expect: { status: 400 },
+    },
+  ]),
+  {
+    // The current members' s01, s02 and s06 are moved into the last 30 days, s04 stays older. The
+    // deny rule matches s02; s06 has a tag from the hook settings only, so it counts as untagged. The
+    // saved "deny all" and the member's missing disclosure in T2 play no part.
+    id: 'F12-session-rules-preview',
+    route: `POST ${RULES}/preview`,
+    actor: 'manager',
+    params: T2_R1,
+    arrange: {
+      sql: `UPDATE team_repositories SET session_policy = 'deny' WHERE id = 2;
+            UPDATE logs SET start_time = now() - interval '2 days', end_time = now() - interval '1 day'
+             WHERE session_id IN (1, 2, 6);`,
+    },
+    body: { defaultPolicy: 'allow', rules: [{ expression: BILLING }] },
+    expect: {
+      status: 200,
+      bodyMatches: { total: 3, visible: 2, visibleUntagged: 1 },
+    },
+    noDb: true,
+  },
+  {
+    // Only OTEL tags are offered, also those of sessions the saved rules hide.
+    id: 'F12-session-rules-tag-values',
+    route: `GET ${RULES}/tag-values`,
+    actor: 'manager',
+    params: T2_R1,
+    arrange: {
+      sql: `UPDATE team_repositories SET session_policy = 'deny' WHERE id = 2;`,
+    },
+    expect: {
+      status: 200,
+      minRows: 3,
+      bodyMatches: {
+        ignoredKeyPrefixes: [
+          'artisyn.',
+          'service.',
+          'telemetry.',
+          'host.',
+          'os.',
+          'process.',
+          'anthropic.',
+          'wsl.',
+          'user.',
+          'session.',
+          'organization.',
+          'terminal.',
+          'deployment.',
+          'k8s.',
+          'cloud.',
+          'container.',
+          'device.',
+          'faas.',
+          'aws.',
+          'gcp.',
+          'azure.',
+        ],
+        maxKeyLength: 64,
+        maxValueLength: 256,
+      },
+    },
+    read: {
+      sql: `SELECT v.key, jsonb_agg(jsonb_build_object('value', v.value, 'sessionCount', v.n)
+                                    ORDER BY v.n DESC, v.value) AS entries
+              FROM (SELECT st.key, st.value, count(*) AS n
+                      FROM session_tags st
+                     WHERE st.source = 'otel'
+                       AND st.session_id IN (1, 2, 4, 6)
+                     GROUP BY st.key, st.value) v
+             GROUP BY v.key`,
+      shape: 'map',
+      path: 'tags',
+      mapKey: 'key',
+      mapValue: { col: 'entries', as: 'json' },
+    },
+  },
+  ...ruleRefusals,
+];
 
 export const f12TeamRepos: ContractFamily = {
   id: 'F12',
@@ -31,7 +323,9 @@ export const f12TeamRepos: ContractFamily = {
                      EXISTS (SELECT 1 FROM team_repo_recompute_queue q
                               WHERE q.team_repository_id = tr.id
                                 AND q.status IN ('pending', 'processing'))
-                       AS recompute_pending
+                       AS recompute_pending,
+                     '{"defaultPolicy":"allow","rules":[],"status":"applied"}'::jsonb
+                       AS session_rules
                 FROM team_repositories tr
                WHERE tr.team_id = $1
                ORDER BY tr.repo_url`,
@@ -45,6 +339,7 @@ export const f12TeamRepos: ContractFamily = {
           repositoryId: 'repository_id',
           sessionCount: { col: 'log_count', as: 'number' },
           recomputePending: 'recompute_pending',
+          sessionRules: { col: 'session_rules', as: 'json' },
         },
         strict: true,
       },
@@ -316,5 +611,6 @@ export const f12TeamRepos: ContractFamily = {
       params: { teamId: '@T1.id', repoId: 3 },
       expect: { status: 404 },
     },
+    ...sessionRulesCases,
   ],
 };

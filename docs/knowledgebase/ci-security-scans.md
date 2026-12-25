@@ -3,7 +3,7 @@ type: reference
 title: CI Security Scans
 description: The report-only security workflows (security-scans, virustotal, security-report), their triggers, the SNYK_TOKEN/VIRUS_TOTAL_KEY secrets, fork behaviour, the unified row format and label table, the PR-description block, the ci-reports branch and badge, the .snyk policy, the config-guard allowlist, the FR-27 repository settings and the owner rollout; also lists checks.yml / release.yml and the release VirusTotal scopes
 tags: [ci, security, github-actions, snyk, virustotal, supply-chain]
-generated: { by: "claude-code", at: "2026-12-23T18:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-24T12:00:00+04:00" }
 ---
 
 # CI Security Scans
@@ -40,15 +40,15 @@ workflow that is not a required check (FR-30). `security-scans` uses no `paths-i
 
 | Job | Does | Rows |
 |---|---|---|
-| `changes` | Diffs `base.sha...head.sha`; outputs `docs_only` (every path under `docs/`) and `docker_changed` (`Dockerfile` or `docker-dev/Dockerfile`); on PRs uploads `pr-meta` | — |
+| `changes` | Diffs `base.sha...head.sha`; outputs `docs_only` (every path under `docs/`) and `docker_changed` (the root `Dockerfile`); on PRs uploads `pr-meta` | — |
 | `build-kit` | Builds the installer tarballs **without secrets** (`npm ci --ignore-scripts`, `npm run build:hooks-installer -- --static-dir …`), uploads artifact `installer-kit` | — |
 | `snyk-oss` | Snyk CLI (pinned, sha256-checked) `test` prod and `--dev` over `--all-projects`, plus the extracted tarballs; `snyk monitor` only on push to `main` and nightly; SARIF category `snyk-oss` | `snyk-oss/prod`, `/dev`, `/kit` |
 | `dependency-review` | `actions/dependency-review-action` (`warn-only`, GPL/AGPL `deny-licenses`; a dual-licensed package used under its non-GPL option goes into `allow-dependencies-licenses` by purl, today `pkg:cargo/self_cell` = "Apache-2.0 OR GPL-2.0-only" for AgentBook's egui); PRs only. The action has no path filter, so `scan-rows.js` drops changes whose manifest is under `docs/pocs/` (like Snyk's `--exclude=…pocs`) and notes "N PoC manifest(s) ignored" | `dependency-review/pr` |
 | `config-guard` | `node scripts/ci/config-guard.js` (executable-config guard, FR-4) | `config-guard/repo` |
 | `supply-chain` | `lockfile-lint` (every `resolved` URL is `registry.npmjs.org`) and `npm audit signatures`, over the npm lock files in `LOCK_DIRS` (root, `server`, `hook`, `artisyn-hooks-installer`, `m2m`) | `lockfile-lint/npm`, `npm-signatures/npm` |
 | `workflow-lint` | actionlint and zizmor (SARIF category `zizmor`) | `actionlint/workflows`, `zizmor/workflows` |
-| `dockerfile-lint` | hadolint over the Dockerfiles (config `.hadolint.yaml`: DL3008, apt version pinning, is ignored — mirrors drop old versions), `docker compose config` over the compose files | `hadolint/dockerfiles`, `compose/config` |
-| `node-runtime` | `scripts/ci/node-runtime-check.js`: Node version of `Dockerfile` and `docker-dev/Dockerfile` vs `is-my-node-vulnerable` and the latest patch on nodejs.org | `node-runtime/dockerfile`, `/docker-dev` |
+| `dockerfile-lint` | hadolint over the root `Dockerfile` (config `.hadolint.yaml`: DL3008, apt version pinning, is ignored — mirrors drop old versions), `docker compose config` over the compose files | `hadolint/dockerfiles`, `compose/config` |
+| `node-runtime` | `scripts/ci/node-runtime-check.js`: Node version of the root `Dockerfile` vs `is-my-node-vulnerable` and the latest patch on nodejs.org | `node-runtime/dockerfile` |
 | `container` | Snyk Container on the production image; nightly, dispatch, and PRs with `docker_changed`; SARIF category `snyk-container` | `snyk-container/image` |
 | `virustotal` | VirusTotal verdict of the installer tarballs for the nightly report; nightly and dispatch only (PRs use `virustotal.yml`) | `virustotal/installer-tgz`, `/hooks-tgz` |
 | `publish-results` | `needs:` every scan job, `if: always()`; nightly, dispatch and push on `main` only; pushes to `ci-reports` | — |
@@ -142,7 +142,6 @@ note is stripped to `[A-Za-z0-9 .,:;()/_@#+=%'-]`. Any other failure turns the r
 | `compose/config` | docker compose config | FR-8 | `dockerfile-lint` | same |
 | `snyk-container/image` | Snyk Container | FR-8 | `container` | nightly, dispatch, PR with `docker_changed` |
 | `node-runtime/dockerfile` | Node runtime (Dockerfile) | FR-35 | `node-runtime` | PR, push main, nightly |
-| `node-runtime/docker-dev` | Node runtime (docker-dev) | FR-35 | `node-runtime` | same |
 | `virustotal/installer-tgz` | VirusTotal — artisyn-hooks-installer.tgz | FR-29 | `vt-scan` (virustotal); `virustotal` (scans) | PR with path match; nightly, dispatch |
 | `virustotal/hooks-tgz` | VirusTotal — hooks.tar.gz | FR-29 | same | same |
 
@@ -287,10 +286,8 @@ server means editing this file in the same PR.
 - `.github/CODEOWNERS`: `@denistsyplakov` reviews `/.artisyn/config/`, `/.claude/settings.json`,
   `/.mcp.json`, `/hook/`, `/artisyn-hooks-installer/`, `/.github/`, `/.snyk`, `/scripts/ci/`.
 - `.github/dependabot.yml`: weekly `docker` updates for `/`, patch and minor only for `node` (a
-  major bump — the next LTS — is done by hand). `docker-dev/Dockerfile` pins Node via
-  `ARG NODE_VERSION` + `NODE_SHA256`, which Dependabot cannot bump; fix its `node-runtime` warning
-  by hand. A Node major bump also changes `node-version` in every workflow's `setup-node`
-  step (major only, currently `24`): see "Node.js version in CI" in
+  major bump — the next LTS — is done by hand). A Node major bump also changes `node-version` in every
+  workflow's `setup-node` step (major only, currently `26`): see "Node.js version in CI" in
   [Release Pipeline](release-pipeline.md).
 - `SECURITY.md`: GitHub private vulnerability reporting as a second reporting channel.
 - `pr-merge-checks.md`: the manual review list; CI covers some of its items but does not replace it.

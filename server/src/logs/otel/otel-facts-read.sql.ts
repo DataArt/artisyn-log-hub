@@ -22,11 +22,9 @@
  */
 import { sql, type SQL } from 'drizzle-orm';
 import type { DrizzleDb } from '../../database/database.module';
-import {
-  scopedUserFilterSql,
-  textList,
-} from '../analytics/scoped-sessions.sql';
+import { textList } from '../analytics/scoped-sessions.sql';
 import { topAncestorIdsSql } from '../session-tree.sql';
+import { teamSessionFilterSql } from '../team-member-repos.sql';
 import type { TeamScope } from '../team-scope';
 import {
   scopedTreeCtes,
@@ -1414,7 +1412,11 @@ export function otelTeamRootsCtes(
       JOIN team_repo_ids tri ON tri.repo_id = lr.repo_id
      WHERE s.deleted = false
        AND l.start_time <= ${to}
-       ${scopedUserFilterSql(scope.teamScope, 'l')}
+       ${teamSessionFilterSql(scope.teamScope, {
+         logsAlias: 'l',
+         rootId: sql`s.id`,
+         repoId: sql`lr.repo_id`,
+       })}
        ${repoFilter}
        ${userFilter}
   ),

@@ -478,6 +478,7 @@ export class ToolMonitoringController {
         user,
         scope.teamScope,
         detail.nodeRowId,
+        scope.repoIds,
       );
     } catch (err) {
       if (

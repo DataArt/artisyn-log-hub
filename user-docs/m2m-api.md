@@ -19,12 +19,21 @@ The token works for the whole installation, not only for what the platform creat
 | Create, disable and enable users, have a set-password email sent to the person | Make someone an admin, change an email address, delete a user account, or get a password link: the link goes only to the person's own mailbox |
 | Issue, rotate and revoke users' API keys for the hook | See or issue sign-in tokens of the VS Code extension |
 | Create, change and delete teams, manage their members and link repositories | Read sessions, prompts, logs, analytics or spend: no route returns them |
-| Change repository settings, tool monitoring, budgets, secret patterns and secret files | Accept the data-collection notice for a person |
+| Change repository settings, tool monitoring, budgets, secret patterns and secret files, and the [session rules](#session-rules-of-a-team-repository) of a team repository | Accept the data-collection notice for a person |
 | | Turn the M2M API on, or call any route outside `/api/m2m/v1` |
 
 The token cannot sign in as anyone, but it is still an admin-level secret. Someone who steals it could
 make their own account a manager or the owner of a team and read its sessions, or upload sessions with
 a key issued for another person. So keep it as safe as an admin password: only on the platform's server, never on a user's machine.
+
+### Session rules of a team repository
+
+The platform can read and replace the
+[session rules](session-rules.md) with which a team sees only
+some sessions of a repository. They are the same rules that the team owner edits in Log Hub, and the last
+change wins. The same applies as there: sessions without tags follow the default policy, a tag over the
+limit of 500 per session cannot match, and after a change the team's view starts empty and fills up while
+the rules are applied. The M2M log shows each change with the new policy and the number of rules.
 
 ## Turn it on
 

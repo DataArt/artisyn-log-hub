@@ -82,6 +82,7 @@ function scopeOf(team: ScopeTeamInput): TeamScope {
     accessMode: team.restricted ? 'restricted' : 'transparent',
     visibility: team.restricted ? 'own-only' : 'team-with-prompts',
     visibleUserIds: team.userIds,
+    filteredLinkIds: [],
     analyticsAllowed: !team.restricted,
     isTeamOwner: false,
     isManager: false,

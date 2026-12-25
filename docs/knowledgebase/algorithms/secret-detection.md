@@ -361,7 +361,7 @@ mask is `maskValue(match, 'team')` of the first kept match, never the value.
 
 **Scan** (`runTeamPattern`): each applicable pattern runs **once per `detectSecrets` call** (one
 transcript, or the new lines of an append) over all field texts, in a fresh `node:vm` context with
-`timeout` = `TEAM_PATTERN_TIMEOUT_MS` = 50 ms. Zero-length matches are skipped; at most 10 000
+`timeout` = `SECRET_PATTERN_TIME_LIMIT_MS` (default 50 ms). Zero-length matches are skipped; at most 10 000
 matches per call. On a timeout the pattern yields nothing for this call and
 `onTeamPatternTimeout(id)` is called (the scan disables it with reason `time-limit`). A match
 becomes a candidate with rule `team.<id>`, category `team`, rank 2, the pattern's own severity and

@@ -3,6 +3,9 @@
 // design → mode A only — the auth mode does not matter here, scenario audit 2026-12-08). Tags come from OTEL resource attributes (2026-11-24
 // otel-session-tags): R's OTEL chunk carries `feature` + `shared`, X's carries `shared`.
 //
+// A team allows sessions with `shared`, so both roots have a stored match of its session rule; R's
+// goes with R (2026-12-22-team-repo-tag-subset).
+//
 // Uploads go through POST /api/v2/logs (impl-plan DD SC3). Sub-agents are uploaded the way the
 // hook does (`type=claude-subagent` with `parentSessionId`); the grandchild G hangs under C1.
 //
@@ -45,7 +48,7 @@ import { waitForQueueIdle } from '../helpers/queue';
 import { insertRow } from '../helpers/db-seed';
 import { logRowCount, sessionRowCount } from '../helpers/ingest';
 import { sendRealtime, uploadOtelChunk, waitForOtelProjected } from '../helpers/otel';
-import { addTeamRepo, createTeam, removeTeamRepo } from '../helpers/teams';
+import { addTeamRepo, createTeam, removeTeamRepo, saveSessionRules } from '../helpers/teams';
 import { buildToolCallsLog, uploadToolCallsLog } from '../helpers/tool-monitoring';
 import { apiRequestLine, callLines, otelTurn, spanLines, withResource } from '../fixtures/otel/otel-lines';
 
@@ -72,6 +75,8 @@ const SURVIVOR_TABLES = [
   'session_prompt_watermark',
   // 2026-11-24 otel-session-tags: the root's tags.
   'session_tags',
+  // 2026-12-22 team-repo-tag-subset: the root's matches of session rules.
+  'team_repository_session_matches',
 ];
 
 const ROOT_COST = (10 * 3 + 5 * 15) / 1e6;
@@ -174,7 +179,7 @@ test('@S-SLIFE-07 deleting a root removes sub-agents, grandchildren, their data 
     expect(fav.ok(), `favorite ${fav.status()}`).toBe(true);
   });
 
-  await test.step('1b. R also owns survivor rows: a projected OTEL chunk (with tags), a Turn-End Advisor run, a `tool-calls` log', async () => {
+  await test.step('1b. R also owns survivor rows: a projected OTEL chunk (with tags), a Turn-End Advisor run, a `tool-calls` log, a match of a team’s session rule', async () => {
     await uploadOtelChunk(api, key.key, R.sessionId, withResource(otelLines('before'), { shared: sharedCtx, feature: onlyRCtx }), queue);
     await waitForOtelProjected(db, R.sessionId);
     await uploadOtelChunk(api, key.key, X.sessionId, withResource(otelLines('x', X.sessionId), { shared: sharedCtx }), queue);
@@ -184,7 +189,11 @@ test('@S-SLIFE-07 deleting a root removes sub-agents, grandchildren, their data 
     expect(await tagRows(sharedCtx)).toBe(2);
     expect((await advisorRun(key.key, R.sessionId)).status()).toBe(200);
     await uploadToolCallsLog(api, key.key, R.sessionId, toolCallsBody('c-before'), queue);
+    const teamId = await createTeam(owner, `sl07-rules-${run}`);
+    await saveSessionRules(owner, teamId, await addTeamRepo(owner, teamId, repoUrl), 'deny', ['shared=*']);
+    expect(await survivorRows([X.sessionId])).toMatchObject({ team_repository_session_matches: 1 });
     expect(await survivorRows(tree)).toMatchObject({
+      team_repository_session_matches: 1,
       logs_otel: 1,
       otel_session_state: 1,
       otel_calls: expect.any(Number),
@@ -206,6 +215,7 @@ test('@S-SLIFE-07 deleting a root removes sub-agents, grandchildren, their data 
 
   await test.step('3b. DD-28: the delete purged every survivor row of the tree (OTEL facts and chunks, advisor runs, tool-calls, …)', async () => {
     expect(await survivorRows(tree)).toEqual({});
+    expect(await survivorRows([X.sessionId])).toMatchObject({ team_repository_session_matches: 1 });
   });
 
   await test.step('4. tags: R’s rows are gone from session_tags and the repository’s tag reads; X keeps its shared tag', async () => {

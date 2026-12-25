@@ -34,10 +34,9 @@ or step failed or dev state changed, 2 usage or preflight error.
 `DATABASE_URL` → `postgresql://postgres:pw@localhost:5432/postgres`**. The resolved URL is what the
 preflight checks, what the fingerprint reads, what the stands use for their `scn_*` schemas and
 what the `contract` step receives as `DATABASE_URL`; every "`DATABASE_URL`" below means this
-resolved value. A Claude sandbox sets `TEST_DATABASE_URL` to its `log_hub_<name>_test` DB, so the
-fingerprint never sees the live sandbox backend's hook uploads and stale-schema cleanup in one
-sandbox never touches another ([docker-dev-container.md](../docker-dev-container.md)). On the host
-neither variable is usually set.
+resolved value. Set `TEST_DATABASE_URL` to use a separate test database: the fingerprint then
+never sees hook uploads of a live dev backend, and stale-schema cleanup never touches the dev DB.
+Usually neither variable is set.
 
 Health check: one check `scenarios` in `.claude/repo_config/repo-health-checks.json`
 (`npm run test:scenarios -- --only scenarios,corpus`: every mode at once, group `app`,
@@ -76,7 +75,7 @@ fails `probeStandHealth` between two of them makes the rest `stand-failed`:
 | `a-serial-hook` (mode A) | `mode-a-serial-hook` (`@serial` and `@S-HOOK-`) | 1, `skipWhenEmpty` |
 
 - `a-serial-hook` has a stand of its own since 2026-12-23: the hook tests were more than half of
-  the serial time. With 2 workers or fewer (a sandbox, the nightly runners) its project joins
+  the serial time. With 2 workers or fewer (a slow machine, the nightly runners) its project joins
   `a-serial` instead, so a small machine runs no third mode-A stand.
 - Product intervals are shortened where a step does not check the interval itself:
   `PAT_USAGE_FLUSH_INTERVAL_MS=500` on every stand (`modes.ts`; product 30 s) and
@@ -128,7 +127,7 @@ fails `probeStandHealth` between two of them makes the rest `stand-failed`:
   binds it) and confirm the bind from the receiver's "listening" log line. `waitForQueueIdle`'s
   timeout error names the stand-wide pending backlog. Receiver realtime (5 s), forward backoff,
   heartbeat stale window (15 s) and queue poll / backoff have no knob and stay real time.
-- Health check `scenarios`: 900 s, sized for the host; a sandbox run (timeout scale > 1, 2
+- Health check `scenarios`: 900 s, sized for a fast machine; a run on a slow one (timeout scale > 1, 2
   workers) can exceed it.
 - The catalogue audit of 2026-12-08 (duplicates, needless `@mode-c` tags, slow steps) is in
   `docs/tasks/todo/2026-12-07-scenarios-mode-a-speedup/research/scenario-catalogue-audit.md`
@@ -505,6 +504,9 @@ machines and is the suite's only Linux run (the developer runs it on Windows).
 
 - Matrix: branch `main` and `release` (each entry checks out its branch, so they never affect each
   other) × `ubuntu-24.04` (amd64) and `ubuntu-24.04-arm` (arm64) × 3 runs = 12 jobs, fail-fast off.
+- **S-VSC-01 is left out** (`--grep '^(?!.*@S-VSC-)'`): VS Code needs a display, which the runners do
+  not have. The nightly run therefore says nothing about the extension; it is checked by the full
+  suite on a developer machine.
 - **Checking a fix before the merge:** "Run workflow" on the fix branch with `this_branch` ticked
   runs all 12 jobs on that branch (2 architectures × 6 runs) and leaves the issue alone. The nightly
   schedule never tests a fix branch, and `release` stays red until the fix is merged there too.
@@ -517,8 +519,11 @@ machines and is the suite's only Linux run (the developer runs it on Windows).
   `helpers/docker-laptop.ts`), because runners share IPs and hit the anonymous limits.
 - Each job installs the dependencies and Chromium, starts Postgres and Mailpit with
   `tests/scenarios/docker-compose.yml` (a `services:` container cannot take the Postgres flags) and
-  runs with `LOG_HUB_TEST_TIMEOUT_SCALE=3` (2 mode A workers), the modes one after another. Run
-  time is not a constraint here; the job timeout is 120 min. `--sequential` is passed only when the
+  runs with `LOG_HUB_TEST_TIMEOUT_SCALE=20` (2 mode A workers), the modes one after another: the
+  night checks behaviour, not speed. The scale covers the test and helper timeouts, the speed limits
+  and the stand's upload queue lease (150 ms × 20 = 3 s; unscaled, a slow runner lost it five times
+  in a row and the upload failed with «worker stopped 5 times») and its secret pattern time limit
+  (50 ms → 1 s). The job timeout is 360 min. `--sequential` is passed only when the
   checked-out runner knows it.
 - A red job uploads `scenarios-<branch>-<arch>-<run>` (suite log, `tmp/scenarios/test-results`,
   stand logs; 14 days) and a short summary. The `report` job, once per run, comments the summaries

@@ -20,6 +20,7 @@ import * as path from 'path';
 import * as zlib from 'zlib';
 import { expect } from '@playwright/test';
 import { authedRequest, fakeHomeEnv, untar, type TempDirs } from './hook-process';
+import { scaled } from '../../timeout-scale';
 
 export interface InstallerCli {
   /** `<dir>/package/dist/index.js`. */
@@ -81,11 +82,10 @@ export interface InstallerRunOptions {
 
 /** `node <entry> ...args` in `cwd`. */
 export function runInstaller(cli: InstallerCli, cwd: string, args: string[], opts: InstallerRunOptions): Promise<InstallerRun> {
-  const { home, fakeClaudeDir, stdin = '', env = {}, timeoutMs = 90_000 } = opts;
+  const { home, fakeClaudeDir, stdin = '', env = {} } = opts;
+  const timeoutMs = scaled(opts.timeoutMs ?? 90_000);
   const childEnv: Record<string, string | undefined> = {
     ...process.env,
-    // Also blanks ARTISYN_PROJECT_ROOT (a dev sandbox container sets it container-wide), so the
-    // hook processes the installer starts never resolve their root from it.
     ...fakeHomeEnv(home),
     ...pathWithoutClaude(fakeClaudeDir),
     CLAUDECODE: '',

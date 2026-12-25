@@ -2166,8 +2166,8 @@ function repinOtherRepos(cwd: string, otelPort: number, ownedPorts: Set<number>)
 }
 
 // `OTEL_ENV_KEYS(port)` (the `env` block written into `.claude/settings.local.json`) and
-// `OTEL_ENDPOINT_KEYS` live in `./otel-env` — a pure module the dev-container provisioning script
-// also imports — and are re-exported from here for existing importers.
+// `OTEL_ENDPOINT_KEYS` live in `./otel-env`, a pure module, and are re-exported from here for
+// existing importers.
 export { OTEL_ENV_KEYS, OTEL_ENDPOINT_KEYS, OTEL_TRACE_ENV_KEYS, OTEL_TRACE_ENDPOINT_KEY };
 
 // Every port this project has on record as its own OTEL receiver port: the per-user shared port in

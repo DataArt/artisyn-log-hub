@@ -39,8 +39,8 @@ Source (prod); `snyk-oss/dev` Snyk Open Source (dev); `snyk-oss/kit` Snyk — in
 `lockfile-lint/npm` Lock-file registry; `npm-signatures/npm` npm registry signatures;
 `actionlint/workflows` actionlint; `zizmor/workflows` zizmor; `hadolint/dockerfiles` hadolint;
 `compose/config` docker compose config; `snyk-container/image` Snyk Container;
-`node-runtime/dockerfile` Node runtime (Dockerfile); `node-runtime/docker-dev` Node runtime
-(docker-dev); `virustotal/installer-tgz` VirusTotal — artisyn-hooks-installer.tgz;
+`node-runtime/dockerfile` Node runtime (Dockerfile);
+`virustotal/installer-tgz` VirusTotal — artisyn-hooks-installer.tgz;
 `virustotal/hooks-tgz` VirusTotal — hooks.tar.gz.
 
 Status text (`STATUS_TEXT`): `pass` ✅ pass, `warning` ⚠️ warning, `findings` ❌ findings,

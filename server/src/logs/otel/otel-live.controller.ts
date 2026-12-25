@@ -94,7 +94,7 @@ export class OtelLiveController {
     query: {
       node: {
         description:
-          'Which node of the tree to show in `view`: `home` (everything), `team:<team id>`, `noteam` (sessions outside any team), `repo:<repoId>` with the `repoId` of a repository node of this answer (in a team it can differ from your own repository id), `session:<rootId>` or `agent:<rootId>:<agent id>`, or the `key` of a node in the answer, which ends in `@<team id>` or `@noteam` to name one of several places in the tree. A node that is not there any more, or that you may not see, is replaced by `home`; a text that is no such key is a 400.',
+          'Which node of the tree to show in `view`: `home` (everything), `team:<team id>`, `noteam` (your sessions that no team of yours shows), `repo:<repoId>` with the `repoId` of a repository node of this answer (in a team it can differ from your own repository id), `session:<rootId>` or `agent:<rootId>:<agent id>`, or the `key` of a node in the answer, which ends in `@<team id>` or `@noteam` to name one of several places in the tree. A node that is not there any more, or that you may not see, is replaced by `home`; a text that is no such key is a 400.',
         schema: {
           type: 'string',
           default: 'home',

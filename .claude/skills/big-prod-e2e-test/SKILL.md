@@ -24,13 +24,14 @@ Background and the report layout: `docs/knowledgebase/test/big-prod-e2e-test.md`
   P10 visibility → P11 final → P12 teardown.
 - **AC rows:** `FR-2` … `FR-11`, `FR-FC1`, `FR-FC2`, plus `FR-LC` (local hook config, P5),
   `FR-UP` (upgrade over a committed `log-hub.json`, P5), `FR-OLD` (previous-release hook, P5b + P9),
-  `FR-WT` (S11 lands in the worktree's `ai_work_dir`, P8) and `FR-NODE` (hook algorithm tests and
+  `FR-WT` (S11's worktree session is in the main checkout's `hook.log`, not in the worktree's, and
+  is ingested with the branch `big-test-wt`, P9) and `FR-NODE` (hook algorithm tests and
   a hook smoke in a CommonJS, an ESM and a package.json-less repo on the engines floor plus every
   live Node.js LTS line, P5c).
 - **Sessions:** S1–S7 (plain edit + Bash, skill, subagent, workflow, rule, skill + subagent, MCP),
   S8 (Bash ok/error + a denied `Write`), S9 (background subagent + work time), S10 (an absolute
-  repo path in a Bash command shown repo-relative), S11 (the same at the root of a linked worktree
-  with `ARTISYN_PROJECT_ROOT`); every session starts at the project root (a subdirectory cwd is
+  repo path in a Bash command shown repo-relative), S11 (the same at the root of a linked
+  worktree, which the hook resolves to the main checkout); every session starts at the project root (a subdirectory cwd is
   out of scope for now), and L1 (a session recorded by the previous-release hook).
 - **Visibility rows:** V1–V7 (personal and team lists) and V8 (admin sees no repo; another
   user's session URL — the first of S1/S5/S6/S3 its owner can open — returns 404 with no session data)
@@ -96,7 +97,7 @@ Say this to the user in one short paragraph, then continue without waiting:
      `_state/sessions/<S#>.result.json` / `.attempt-<n>.stream.jsonl` / `.verify.stderr.log`,
      `_state/installer-<repo>.log`, `_state/prev-hook-build.log` (P5b), `_state/node-lts.json` (P5c), `_state/stand-up.log`,
      `_state/app-container.log` (server container output, e.g. a boot crash), the hook state in
-     `<repo>/.artisyn/ai_work_dir/` (and `ts-webapp-wt/` for S11) and `_state/run.log` as needed;
+     `<repo>/.artisyn/ai_work_dir/` (S11's is in `ts-webapp/`, not in `ts-webapp-wt/`) and `_state/run.log` as needed;
    - treat a verdict field with status `skipped` (only `cost`, when the telemetry cost did not
      arrive) as neither pass nor fail;
    - explain each failure: what was expected, what happened, the likely cause, and whether it

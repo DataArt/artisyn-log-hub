@@ -1,5 +1,5 @@
-import { inArray, sql, type SQL } from 'drizzle-orm';
-import { logs } from '../database/schema/index';
+import { sql, type SQL } from 'drizzle-orm';
+import { linkHidesRootSql } from './session-rules/session-rules.sql';
 import type { TeamScope } from './team-scope';
 
 /**
@@ -36,22 +36,73 @@ export function teamMemberRepoRowsSelect(teamFilter: SQL): SQL {
    WHERE ${teamFilter}`;
 }
 
-/**
- * The access-mode row filter of a resolved scope on the `logs` table (drizzle):
- * `logs.user_id IN visibleUserIds`, or `undefined` in a transparent team (every member's rows).
- */
-export function teamLogsCondition(scope: TeamScope): SQL | undefined {
-  return scope.visibleUserIds === null
-    ? undefined
-    : inArray(logs.userId, scope.visibleUserIds);
+/** The part of a {@link TeamScope} that filters rows. */
+export type TeamRowScope = Pick<
+  TeamScope,
+  'visibleUserIds' | 'filteredLinkIds'
+>;
+
+/** Emits no predicate: a personal route whose repository check already limits the rows. */
+export const UNFILTERED_ROWS: TeamRowScope = {
+  visibleUserIds: null,
+  filteredLinkIds: [],
+};
+
+/** Columns of the caller's query that the session rules of a link are checked against. */
+export interface SessionRulesColumns {
+  /** `sessions.id` of the ROOT session; `logs.session_id` of an `artisyn` log is one. */
+  rootId: SQL;
+  /** `repositories.id` the root is read through, normally `log_repositories.repo_id`. */
+  repoId: SQL;
+}
+
+export interface TeamSessionColumns extends SessionRulesColumns {
+  /** Alias (or name) of the `logs` table whose `user_id` is the session's owner. */
+  logsAlias: string;
 }
 
 /**
- * Raw-SQL form of {@link teamLogsCondition} for queries that alias `logs` (default `l`):
- * `AND <alias>.user_id = ANY('{…}'::int[])` (restricted team), or nothing at all.
+ * True for a (root, repository) pair that the session rules of the team's link do not hide;
+ * `undefined` when the scope has no filtered link. Only for a read that must ignore the access mode;
+ * every other team read uses {@link teamSessionFilterSql}.
  */
-export function teamLogsFilterSql(scope: TeamScope, logsAlias = 'l'): SQL {
-  return scope.visibleUserIds === null
-    ? sql``
-    : sql`AND ${sql.raw(logsAlias)}.user_id = ANY(${`{${scope.visibleUserIds.join(',')}}`}::int[])`;
+export function teamSessionRulesCondition(
+  scope: Pick<TeamRowScope, 'filteredLinkIds'>,
+  { rootId, repoId }: SessionRulesColumns,
+): SQL | undefined {
+  if (scope.filteredLinkIds.length === 0) return undefined;
+  // `{…}::int[]`, not an array binding: drizzle expands an array into a parameter list.
+  const linkIds = `{${scope.filteredLinkIds.join(',')}}`;
+  return sql`NOT EXISTS (
+    SELECT 1 FROM repositories rules_repo
+      JOIN team_repositories rules_link ON rules_link.repo_url = rules_repo.repo_url
+     WHERE rules_repo.id = ${repoId}
+       AND rules_link.id = ANY(${linkIds}::int[])
+       AND ${linkHidesRootSql(sql`rules_link.id`, rootId)}
+  )`;
+}
+
+/**
+ * The row filter of a team read, as a bare condition (`undefined` = no predicate):
+ *
+ * - access mode: the session's owner is in `visibleUserIds` (`null`, a transparent team: anyone);
+ * - session rules: the team's link of the repository does not hide the root.
+ */
+export function teamSessionCondition(
+  scope: TeamRowScope,
+  columns: TeamSessionColumns,
+): SQL | undefined {
+  const rules = teamSessionRulesCondition(scope, columns);
+  if (scope.visibleUserIds === null) return rules;
+  const owner = sql`${sql.raw(columns.logsAlias)}.user_id = ANY(${`{${scope.visibleUserIds.join(',')}}`}::int[])`;
+  return rules === undefined ? owner : sql`${owner} AND ${rules}`;
+}
+
+/** {@link teamSessionCondition} for a hand-written `WHERE`: `AND …`, or nothing at all. */
+export function teamSessionFilterSql(
+  scope: TeamRowScope,
+  columns: TeamSessionColumns,
+): SQL {
+  const condition = teamSessionCondition(scope, columns);
+  return condition === undefined ? sql`` : sql`AND ${condition}`;
 }

@@ -15,11 +15,16 @@ import { RepositoriesService } from '../logs/repositories.service';
 /** Sweep period when `TEAM_REPO_RECOMPUTE_INTERVAL_MS` is unset or invalid. */
 export const DEFAULT_TEAM_REPO_RECOMPUTE_INTERVAL_MS = 5_000;
 
-/** Attempts before a row is left as `failed`. */
+/** Quick attempts; after them the row is retried only every `EXHAUSTED_RETRY_MINUTES`. */
 const MAX_ATTEMPTS = 3;
+
+const EXHAUSTED_RETRY_MINUTES = 60;
 
 /** A `processing` row untouched for this long is reclaimed (its worker died or restarted). */
 const STALE_PROCESSING_MINUTES = 10;
+
+/** How often a running recompute touches its row, so a long one is not taken for a dead one. */
+const HEARTBEAT_MS = 60_000;
 
 const TICK_INTERVAL_NAME = 'team-repo-recompute-tick';
 
@@ -50,7 +55,9 @@ type ClaimedRow = {
  *   restart, a kick that lost a race, a retry). A tick that fires while a drain runs is skipped.
  * - Each row is claimed with `FOR UPDATE SKIP LOCKED` (safe across a cluster) and marked
  *   `processing`; on success it is deleted unless it was re-enqueued meanwhile (back to
- *   `pending`), on failure it returns to `pending` until `MAX_ATTEMPTS`, then stays `failed`.
+ *   `pending`), on failure it returns to `pending` until `MAX_ATTEMPTS`, then is `failed`.
+ * - A row out of quick attempts, failed or interrupted by restarts, is retried every
+ *   `EXHAUSTED_RETRY_MINUTES` until it succeeds: without it the team's statistics stay incomplete.
  */
 @Injectable()
 export class TeamRepoRecomputeService implements OnModuleInit, OnModuleDestroy {
@@ -141,10 +148,11 @@ export class TeamRepoRecomputeService implements OnModuleInit, OnModuleDestroy {
        WHERE tr.id = q.team_repository_id
          AND q.team_repository_id = (
            SELECT team_repository_id FROM team_repo_recompute_queue
-            WHERE (status = 'pending'
-                   OR (status = 'processing'
-                       AND updated_at < now() - make_interval(mins => ${STALE_PROCESSING_MINUTES})))
-              AND attempts < ${MAX_ATTEMPTS}
+            WHERE status = 'pending'
+               OR (status = 'processing' AND attempts < ${MAX_ATTEMPTS}
+                   AND updated_at < now() - make_interval(mins => ${STALE_PROCESSING_MINUTES}))
+               OR (attempts >= ${MAX_ATTEMPTS}
+                   AND updated_at < now() - make_interval(mins => ${EXHAUSTED_RETRY_MINUTES}))
             ORDER BY enqueued_at
             LIMIT 1
             FOR UPDATE SKIP LOCKED
@@ -156,6 +164,13 @@ export class TeamRepoRecomputeService implements OnModuleInit, OnModuleDestroy {
 
   private async process(row: ClaimedRow): Promise<void> {
     const started = Date.now();
+    const heartbeat = setInterval(() => {
+      this.touch(row.team_repository_id).catch((err: unknown) => {
+        this.logger.warn(
+          `Team ${row.team_id}: recompute heartbeat failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
+    }, HEARTBEAT_MS);
     try {
       await this.repositoriesService.recomputeTeamScope(
         row.team_id,
@@ -181,6 +196,15 @@ export class TeamRepoRecomputeService implements OnModuleInit, OnModuleDestroy {
         `Team ${row.team_id}: recompute of ${row.repo_url} failed (attempt ${row.attempts}): ${message}`,
         err instanceof Error ? err.stack : undefined,
       );
+    } finally {
+      clearInterval(heartbeat);
     }
+  }
+
+  private async touch(teamRepositoryId: number): Promise<void> {
+    await this.db.execute(sql`
+      UPDATE team_repo_recompute_queue SET updated_at = now()
+       WHERE team_repository_id = ${teamRepositoryId} AND status = 'processing'
+    `);
   }
 }

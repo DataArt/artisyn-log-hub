@@ -600,7 +600,7 @@ only when the trace answer is yes (`--otel-traces=yes`, the `[Y/n]` prompt, or t
 | `OTEL_TRACES_EXPORTER` | `"otlp"` | the value is `otlp` (same endpoint rule) |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | `"http://127.0.0.1:<port>/v1/traces"` | a loopback receiver URL (`OTEL_LOOPBACK_ENDPOINT_RE` now also matches `/v1/traces`) on an allocated or recorded port |
 
-`OTEL_ENV_KEYS` itself is unchanged (the dev-container provisioning imports it). The traces endpoint counts as an
+`OTEL_ENV_KEYS` itself is unchanged. The traces endpoint counts as an
 endpoint key (`isOtelEndpointKey`), and `isArtisynOwnedOtelValue` looks the expected value up in
 `{ ...OTEL_ENV_KEYS(0), ...OTEL_TRACE_ENV_KEYS(0) }`, so the merge, the stale-endpoint rewrite and the migration below
 treat the three keys exactly like the nine. When the answer is no, and on `uninstall`, only the **owned** trace keys

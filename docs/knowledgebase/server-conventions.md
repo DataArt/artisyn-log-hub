@@ -4,14 +4,16 @@ title: "Server Conventions"
 description: "Backend implementation patterns: DB query optimization, Argon2id password hashing, performance testing, and pino logging."
 tags:
   - server
-generated: { by: "human:denistsyplakov", at: "2026-12-04T20:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-25T15:30:00+04:00" }
 ---
 
 ## Gotchas
 
 - Never bind a JS array as one Drizzle parameter (`= ANY(${arr}::int[])`): Drizzle expands it into a
   parameter list and Postgres fails with `malformed array literal`. Use `textList()` or the
-  `{…}::int[]` literal of `scopedUserFilterSql()` in `server/src/logs/analytics/scoped-sessions.sql.ts`.
+  `{…}::int[]` literal of `teamSessionCondition()` in `server/src/logs/team-member-repos.sql.ts`.
+- A read that shows a team sessions filters with `teamSessionFilterSql()`, never with a hand-written
+  predicate on `visibleUserIds`: [team-session-rules.md](team-session-rules.md) § "Adding a team read".
 - List and analytics endpoints must never read stored transcripts (`log_blocks`, the view `log_body_blocks`) per request: the
   session list and analytics timeline took 13–29 s on a real instance and dropped below 1 s once they
   read the derived per-session tables (`docs/tasks/done/2026-10-31-session-list-slow-jsonb`, f085911).

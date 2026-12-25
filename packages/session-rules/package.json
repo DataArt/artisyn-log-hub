@@ -1,0 +1,12 @@
+{
+  "name": "@loghub/session-rules",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tag expressions of team repository session rules, shared by the Log Hub server and client: parse, print and evaluate",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "types": "./src/index.ts"
+}

@@ -1,6 +1,6 @@
 # PoC: bundled hook with tree-sitter and the server's OKF access extraction
 
-Task: [OKF external KB bundles](../../tasks/todo/2026-12-11-okf-external-kb-bundles/requirements.md)
+Task: [OKF external KB bundles](../../tasks/done/2026-12-11-okf-external-kb-bundles/requirements.md)
 (FR-1, FR-14..FR-19).
 
 ## Question

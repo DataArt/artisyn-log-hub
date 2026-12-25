@@ -10,6 +10,8 @@
  *   `computeOtelLiveness`.
  * - **Placement (DD-4).** One statement with a `scope_teams(team_id, user_ids)` VALUES CTE (the
  *   per-team row filters) and a multi-team `live_team_repo_ids` CTE, plus the No-team branch.
+ *   The session rules of a team's link take a root out of that team; the caller's own root that
+ *   no team shows goes to No team.
  * - **Totals (DD-6, DD-22).** `otel_session_totals` / `otel_agent_totals` by primary key; a root
  *   whose session row is missing or older than its newest bucket (`seq < MAX(otel_cost_buckets
  *   .seq)`, one backward step on `idx_otel_cost_buckets_session_seq`) is summed inline from
@@ -21,6 +23,7 @@
  */
 import { sql, type SQL } from 'drizzle-orm';
 import type { DrizzleDb } from '../../database/database.module';
+import { linkHidesRootSql } from '../session-rules/session-rules.sql';
 import { OTEL_SESSION_ENDED_MS } from './otel-facts.constants';
 import {
   microsText,
@@ -257,8 +260,10 @@ interface PlacementDbRow {
 
 /**
  * Where each of `rootIds` is placed (DD-4): one row per (root, team, team repository) whose URL
- * the root's `artisyn` log links to and whose uploader passes the team's row filter, plus one
- * row per (root, own repository) linked to no team of the caller (No team, `teamId` null).
+ * the root's `artisyn` log links to, whose uploader passes the team's row filter and whose link
+ * does not hide the root, plus the No-team rows (`teamId` null): one per (root, own repository)
+ * of the caller's own roots, when the repository is linked to no team of the caller or when the
+ * session rules keep the root out of all of the caller's teams.
  * Deleted sessions and roots with no repository link are not placed.
  */
 export async function loadOtelLivePlacements(
@@ -268,10 +273,18 @@ export async function loadOtelLivePlacements(
   rootIds: number[],
 ): Promise<OtelLivePlacementRow[]> {
   if (rootIds.length === 0) return [];
+  // Without a filtered link no rules SQL is emitted.
+  const hasRules = scopeTeams.some((t) => t.scope.filteredLinkIds.length > 0);
+  const linkAllows = hasRules
+    ? sql`AND NOT ${linkHidesRootSql(sql`tri.link_id`, sql`rl.root_id`)}`
+    : sql``;
+  const hiddenFromEveryTeam = hasRules
+    ? sql`OR NOT EXISTS (SELECT 1 FROM team_placed tp WHERE tp.root_id = rl.root_id)`
+    : sql``;
   const result = await db.execute(sql`
     WITH ${scopeTeamsCte(scopeTeams)},
     live_team_repo_ids AS (
-      SELECT tr.team_id, r.id AS repo_id,
+      SELECT tr.team_id, tr.id AS link_id, r.id AS repo_id,
              MIN(r.id) OVER (PARTITION BY tr.team_id, tr.repo_url) AS team_repo_id,
              tr.repo_url
         FROM team_repositories tr
@@ -294,7 +307,8 @@ export async function loadOtelLivePlacements(
         JOIN log_repositories lr ON lr.log_id = rl.log_id
         JOIN live_team_repo_ids tri ON tri.repo_id = lr.repo_id
         JOIN scope_teams st ON st.team_id = tri.team_id
-       WHERE st.user_ids IS NULL OR rl.user_id = ANY(st.user_ids)
+       WHERE (st.user_ids IS NULL OR rl.user_id = ANY(st.user_ids))
+         ${linkAllows}
     ),
     noteam_placed AS (
       SELECT DISTINCT rl.root_id, rl.user_id, NULL::int AS team_id, r.id AS repo_id, r.repo_url
@@ -303,11 +317,12 @@ export async function loadOtelLivePlacements(
         JOIN repositories r ON r.id = lr.repo_id
        WHERE r.user_id = ${callerId}
          AND rl.user_id = ${callerId}
-         AND NOT EXISTS (
+         AND (NOT EXISTS (
            SELECT 1
              FROM team_repositories tr2
              JOIN team_members tm2 ON tm2.team_id = tr2.team_id AND tm2.user_id = ${callerId}
             WHERE tr2.repo_url = r.repo_url)
+           ${hiddenFromEveryTeam})
     ),
     placed AS (
       SELECT * FROM team_placed

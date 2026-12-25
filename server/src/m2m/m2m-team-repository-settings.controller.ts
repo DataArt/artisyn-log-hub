@@ -15,16 +15,22 @@ import {
   RepositoriesService,
   type RepoSettingsResponse,
 } from '../logs/repositories.service';
+import {
+  TeamSessionRulesService,
+  type SessionRules,
+} from '../logs/session-rules/team-session-rules.service';
 import { TeamRepoRecomputeService } from '../teams/team-repo-recompute.service';
 import type {
   M2mBudgetBody,
   M2mRepositorySettingsBody,
+  M2mSessionRulesBody,
   M2mToolMonitoringBody,
 } from './dto/m2m-settings';
 import { M2mAction } from './m2m-actions';
 import type { M2mRequest } from './m2m-auth.middleware';
 import { M2mBudgetsService, type M2mBudgets } from './m2m-budgets.service';
 import { M2mCallerGuard } from './m2m-caller.guard';
+import { orNotFound } from './m2m-errors';
 import { M2mJsonBodyPipe } from './m2m-json-body.pipe';
 import { M2mIdPipe } from './m2m-paging';
 import {
@@ -32,6 +38,7 @@ import {
   repositorySettingsTarget,
 } from './m2m-repository-settings';
 import { M2mSettingLevelsService } from './m2m-setting-levels.service';
+import { teamRepositoryNotFound } from './m2m-team';
 import {
   M2mToolMonitoringService,
   type M2mToolMonitoring,
@@ -46,6 +53,7 @@ export class M2mTeamRepositorySettingsController {
     private readonly levels: M2mSettingLevelsService,
     private readonly repositories: RepositoriesService,
     private readonly teamRepoRecompute: TeamRepoRecomputeService,
+    private readonly sessionRules: TeamSessionRulesService,
     private readonly toolMonitoring: M2mToolMonitoringService,
     private readonly budgets: M2mBudgetsService,
     private readonly writes: M2mWriteService,
@@ -101,6 +109,61 @@ export class M2mTeamRepositorySettingsController {
       return {
         result: await this.repositories.getTeamRepoSettings(teamId, repoUrl),
         target: repositorySettingsTarget(label, config),
+        changed,
+      };
+    });
+  }
+
+  /**
+   * Returns which sessions of the repository the team sees: a policy and rules on session tags.
+   * `status` is `applying` while the existing sessions are checked after a change; until then the team
+   * does not see the unchecked ones. 404 `team_not_found` or `repository_not_found`.
+   *
+   * @param teamId Id of the team.
+   * @param id Id of the link, from the list of the team's repositories.
+   */
+  @Get('session-rules')
+  @M2mAction('session-rules.read')
+  async readSessionRules(
+    @Param('teamId', M2mIdPipe) teamId: number,
+    @Param('id', M2mIdPipe) id: number,
+  ): Promise<SessionRules> {
+    await this.levels.teamRepository(teamId, id)();
+    return orNotFound(teamRepositoryNotFound(), () =>
+      this.sessionRules.read(id),
+    );
+  }
+
+  /**
+   * Replaces the policy and all rules. After a change the server checks the existing sessions in the
+   * background. An equal policy with equal rules changes nothing.
+   *
+   * 400 for an invalid body; for an invalid expression `ruleIndex` is its place in `rules` and
+   * `position` the character, both counted from 0. 404 `team_not_found` or `repository_not_found`.
+   *
+   * @param teamId Id of the team.
+   * @param id Id of the link, from the list of the team's repositories.
+   */
+  @Put('session-rules')
+  @M2mAction('session-rules.update')
+  saveSessionRules(
+    @Req() req: M2mRequest,
+    @Param('teamId', M2mIdPipe) teamId: number,
+    @Param('id', M2mIdPipe) id: number,
+    @Body(M2mJsonBodyPipe) body: M2mSessionRulesBody,
+  ): Promise<SessionRules> {
+    const open = this.levels.teamRepository(teamId, id);
+    return this.writes.run(req, 'session-rules.update', async () => {
+      const { label } = await open(req);
+      const { value, changed } = await orNotFound(
+        teamRepositoryNotFound(),
+        () => this.sessionRules.save(id, body),
+      );
+      const { defaultPolicy, rules } = value;
+      const count = `${rules.length} rule${rules.length === 1 ? '' : 's'}`;
+      return {
+        result: value,
+        target: `${label} (${defaultPolicy} all, ${count})`,
         changed,
       };
     });

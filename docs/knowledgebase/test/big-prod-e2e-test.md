@@ -1,10 +1,10 @@
 ---
 type: Test Suite
 title: Big pre-prod e2e test (manual skill)
-description: Manual, reproducible pre-prod run of the whole product on a disposable amd64 docker stand. It covers UI onboarding, hook install (current and previous release, local config, upgrade), eleven isolated claude -p sessions plus a legacy-hook session verified in the UI with per-scenario checks (Bash tab, denied calls, cost, work time, context growth, workflow agents, system context, worktree override), a UI-configured file-categories check, and team and admin visibility, and writes a report with screenshot evidence.
+description: Manual, reproducible pre-prod run of the whole product on a disposable amd64 docker stand. It covers UI onboarding, hook install (current and previous release, local config, upgrade), eleven isolated claude -p sessions plus a legacy-hook session verified in the UI with per-scenario checks (Bash tab, denied calls, cost, work time, context growth, workflow agents, system context, linked worktree), a UI-configured file-categories check, and team and admin visibility, and writes a report with screenshot evidence.
 resource: .claude/skills/big-prod-e2e-test/scripts/run.mjs
 tags: [testing, e2e, pre-prod, docker, playwright, hook, manual]
-generated: { by: "claude-opus-5-5", at: "2026-12-11T00:00:00Z" }
+generated: { by: "claude-opus-5-5", at: "2026-12-24T00:00:00Z" }
 ---
 
 # Purpose
@@ -69,13 +69,13 @@ The S1–S11 and L1 scenario models are test data and live in `scripts/scenarios
 | P2 | `stand` | generated compose (`log-hub-big-test-<stamp>`, `127.0.0.1:3001`/`:5433`, `AUTH_MODE=password`, `PUBLIC_BASE_URL=http://localhost:3001`) up and ready; fails fast if the app container exits |
 | P3 | `repos` | five fixture repos copied (`dot-claude/` → `.claude/`), `git init`, fake `origin`, one commit |
 | P4 | `onboarding` | scripted Playwright signup of admin, U1, U2, U3 + consent + role check + "Give Me String" one-liner |
-| P5 | `hooks` | one-liner installer run in each repo with the isolated `CLAUDE_CONFIG_DIR`; `FR-LC`: `serverUrl` and `otelReceiverPort` live only in `log-hub.local.json`; `FR-UP`: java-lib (committed pre-split `log-hub.json`) upgrades cleanly; then prepares S11's linked worktree `ts-webapp-wt/` with its own OTEL port |
+| P5 | `hooks` | one-liner installer run in each repo with the isolated `CLAUDE_CONFIG_DIR`; `FR-LC`: `serverUrl` and `otelReceiverPort` live only in `log-hub.local.json`; `FR-UP`: java-lib (committed pre-split `log-hub.json`) upgrades cleanly; then prepares S11's linked worktree `ts-webapp-wt/`: the Claude settings are copied unchanged (the main checkout's OTEL endpoints), `.artisyn/` without `ai_work_dir` and `log-hub.local.json` |
 | P5b | `legacy-hook` | `FR-OLD`: `git archive` of `PREV_RELEASE_REF` into `_prev-src/`, `npm ci`, the old `build-hooks-installer.js` into `_prev-hook/` (versions checked), then `npx <file-url tgz> install` into `legacy-hook/` with U3's key. A failure is an `FR-OLD` fail (`infra: <step>: …`), not an infra stop; L1 is then not run |
 | P5c | `node-lts` | `FR-NODE`: the plugin installed into `js-cli` on Node `22.0.0` (the `engines` floor) plus every even line alive today per `nodejs/Release` `schedule.json` (LTS, or Current due to become LTS; fallback 22/24/26 when offline), each in `docker run --rm --network none` from `public.ecr.aws/docker/library/node:<tag>-bookworm`, which gets one tarball of `hook/`, `packages/`, `scripts/algo-docs`, `docs/knowledgebase/algorithms`, `docs/algorithm-examples` and the hook's dev dependencies for Linux (`prepareAlgo` makes it once, in the newest image, the only container with network: `npm ci` needs the npm registry): the hook algorithm tests and `scripts/node-lts/smoke.cjs` (SessionStart … SessionEnd stdin payloads; exit 0, clean stderr, `hook.log`, telemetry, OTEL receiver listening) in a CommonJS, an ESM (`"type": "module"`) and a package.json-less repo. Never stops the run; a failure is an `FR-NODE` fail. Matrix in `_state/node-lts.json` |
 | P6 | `teams` | `T-restricted` (U1 → U2) and `T-transparent` (U2 → U3): create, mode, invite, accept, manager (repos are linked in P9c) |
 | P7 | `smoke` | isolated `claude -p "Reply with OK"` must succeed |
-| P8 | sessions | S1–S11 `claude -p` sessions, retried up to 3× until the scenario is actually exercised; `FR-WT` right after S11; L1 last, only when P5b passed |
-| P9 | verify | wait for ingestion (and, for the `cost` check, up to 120 s for the telemetry cost), then a nested `claude -p` + Playwright MCP runs the scenario's verifier checks in the UI; `cost` and `workTime` are judged in JS; `FR-OLD` from L1 |
+| P8 | sessions | S1–S11 `claude -p` sessions, retried up to 3× until the scenario is actually exercised; L1 last, only when P5b passed |
+| P9 | verify | wait for ingestion (and, for the `cost` check, up to 120 s for the telemetry cost), then a nested `claude -p` + Playwright MCP runs the scenario's verifier checks in the UI; `cost` and `workTime` are judged in JS; `FR-WT`: the S11 id is in the main checkout's `ai_work_dir/hook.log`, not in the worktree's, and the ingested session has the branch `big-test-wt`; `FR-OLD` from L1 |
 | P9b | file-categories | U3 sets categories `sources` → `^src/` and `tests` → `^tests/` on dotnet-api through Settings → File Categories; API must return them (FR-FC1) and S7's `fileStatsByCategory` must have reads under both and equal, per category, the `{files, bytes}` computed from S7's own main transcript (FR-FC2): `files` = its `Read` calls, `bytes` = the `.length` of their `tool_result` text (line-number prefixes included, i.e. what entered the context, not the file size on disk), classified by the categories on repo-relative paths — `lib/filecategories.mjs` `expectedFileStats` mirrors the server's `extractFileStatsByCategory()` (`server/src/logs/claude-extractor.ts`); case `FC` |
 | P9c | team-repos | each team owner links the team repos through the Repositories tab, after ingestion: the server links only a URL a current member has uploaded sessions for (FR-3), so each repo first waits for its uploader's repository row; then waits for the team recompute. A repo that cannot be linked fails FR-7a and the run goes on to P10 |
 | P10 | visibility | rows V1–V8: personal "My Repos" lists, team session lists, and the admin row (no repo listed; the first of S1/S5/S6/S3 whose owner gets HTTP 200 on its logs, opened by the admin → 404, the server's "not yours answers like no such session" rule). A failed row whose every expected session is `fail: not ingested` (or whose repos have no repo id) stays `fail`, with its detail prefixed `blocked by <ids> (not ingested) — ` |
@@ -100,7 +100,7 @@ The session matrix:
 | S8 | js-cli (U2) | haiku | `--permission-mode default`: Bash `node --version` (ok), `node -e "process.exit(3)"` (error) and a denied `Write` of `denied.txt` |
 | S9 | ts-webapp (U1) | haiku | background subagent (`run_in_background`), the main thread acts after the `<task-notification>`; turn work time |
 | S10 | ts-webapp (U1) | haiku | `cat "{{REPO_ROOT}}/packages/core/src/index.ts"` (absolute path under the repo) shown repo-relative; started at the repo root |
-| S11 | ts-webapp (U1) | haiku | as S10, at the root of the linked worktree `ts-webapp-wt/` with `ARTISYN_PROJECT_ROOT` = the worktree root; must stay the last ts-webapp session |
+| S11 | ts-webapp (U1) | haiku | as S10, at the root of the linked worktree `ts-webapp-wt/`, which the hook resolves to the main checkout. Must stay the last ts-webapp session: a later one in the main checkout could sweep the worktree transcript and put the S11 id into the main `hook.log`, so `FR-WT` could pass for the wrong reason |
 | L1 | legacy-hook (U3) | haiku | a plain read, recorded by the previous-release hook (`LEGACY_SCENARIO`, outside `SCENARIOS`) |
 
 S1 also runs `cd "{{REPO_ROOT}}"; node --test tests/calc.test.js` for the Bash tab. Every scenario
@@ -113,7 +113,7 @@ call budget:
 | `model`, `harness`, `prompt` | Summary model; Harness usage rows (skills, rules, workflows, subagents, MCP); first prompt on Logs | all (L1: `model`, `prompt`) |
 | `cost` | Info tab "Telemetry total"; judged in JS against the stream's `total_cost_usd` (Δ below max($0.05, 1 %)), `skipped` when either side is missing | S1–S11 |
 | `bashTab` | Bash tab rows: status read from the opened call's detail-pane badge (`✓ ok` / `✗ error`), Working dir, FILES runs `node`, no absolute repo path | S1, S8 |
-| `contextGrowth` | Charts → Context Growth step with tool calls | S1 |
+| `contextGrowth` | Context Growth tab (`&tab=context-growth`): "Expand steps" on a turn, then a step with tool calls and its modal | S1 |
 | `agentsTable` | workflow agents table and the agent modal tabs | S4 |
 | `systemContext` | Anatomy tab (`&tab=sysctx`): the Skills and Instruction files drill-downs (skill name + source; file path suffix + Kind, a rule in the loaded or the on-demand group) | S2, S5 |
 | `denied` | the `Write` call, opened from its Files row, shows `⊘ rejected` in the call's modal with a denial text or title | S8 |
@@ -165,7 +165,7 @@ per run; `<stamp>` is UTC `YYYYMMDD-HHMMSS`):
 | `_report/<S#>/`, `_report/FC/`, `_report/visibility/` | verdicts and screenshots |
 | `node-service/`, `ts-webapp/`, `java-lib/`, `js-cli/`, `dotnet-api/` | the test repos (`js-cli` gets a generated `CLAUDE.md`; `java-lib` a committed pre-split `log-hub.json`) |
 | `legacy-hook/` | the repo with the previous-release hook (owner U3, session L1) |
-| `ts-webapp-wt/` | S11's linked worktree of `ts-webapp` (branch `big-test-wt`, own `.artisyn/` and OTEL port) |
+| `ts-webapp-wt/` | S11's linked worktree of `ts-webapp` (branch `big-test-wt`; no `log-hub.local.json` and no OTEL port of its own, hook state goes to `ts-webapp/`) |
 
 # Reading the report
 
@@ -311,20 +311,6 @@ stand is built from the working tree, so it always ships the current hook.
   tab showed no "Telemetry total". The run log says `telemetry cost not reported in time`. It does
   not fail the session. Check the repo's `.artisyn/ai_work_dir/telemetry/` and the OTEL receiver
   port in `log-hub.local.json`.
-- **S11's OTEL lands in the main checkout, or `hook.log` says the receiver "belongs to another
-  project"** (`409 owner-mismatch`, see [otel-receiver.md](../otel-receiver.md)): the worktree
-  reused the main checkout's OTEL port. `prepareWorktree` must give `ts-webapp-wt/` a fresh port in
-  both `log-hub.local.json` and `settings.local.json`. `FR-WT` fails when the S11 session id is not
-  in the worktree's `ai_work_dir/hook.log` or is also in the main one; a later ts-webapp session in
-  the main root also sweeps the worktree transcript, so S11 must stay the last ts-webapp session.
-- **S11 is `fail: not ingested` (logs HTTP 404) while `FR-WT` passes**: the worktree `hook.log`
-  shows `otel shared register … answered 400 reason=uploader-not-allowed` and the Stop /
-  SessionEnd jobs sit in `~/.artisyn/upload/failed/` with `failedReason: "uploader-not-allowed"`.
-  The plugin runs from the main checkout's marketplace (the user-level `extraKnownMarketplaces`
-  entry of the same `artisyn-<hash>` name wins over the worktree's relative one), while
-  `ARTISYN_PROJECT_ROOT` makes the job's `gitRoot` the worktree, so the shared uploader's
-  allow-list (`isAllowedUploader` in the hook's `otel-receiver.js`) rejects it. A product
-  defect, not a script one.
 - **S8's denied `Write` shows `✗ error` instead of `⊘ rejected`**: the result line lost its
   `toolDenialKind`, so the UI falls back to the plain `is_error` status. Check the line in the
   attempt stream / transcript (expected `toolDenialKind: "user-rejected"`) and whether the server

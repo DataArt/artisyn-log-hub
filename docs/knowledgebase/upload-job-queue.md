@@ -6,7 +6,7 @@ tags:
   - hooks
   - otel
   - upload
-generated: { by: "claude-code", at: "2026-12-11T12:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-24T17:00:00+04:00" }
 ---
 
 # Upload Job Queue
@@ -131,9 +131,10 @@ absolute path of the writing repo's `send-logs-hook.js`), `uploaderContract: 1`,
 
 - **The job never carries the API key.** The run reads it from the repo config, like any hook run.
 - `env` holds only the set keys of `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_ENABLE_TELEMETRY`,
-  `ARTISYN_PROJECT_ROOT`, `ARTISYN_MANAGED_SETTINGS_DIR` and every `OTEL_*` key without `HEADERS`.
+  `CLAUDE_PROJECT_DIR`, `ARTISYN_MANAGED_SETTINGS_DIR` and every `OTEL_*` key without `HEADERS`.
   `applyJobEnv` first deletes those keys from the run's env and then copies the job's in, so the
-  receiver's own env never leaks into another repo's run.
+  receiver's own env never leaks into another repo's run. Any other key in a job's `env` (a job
+  written by an older hook) is ignored.
 
 ## Uploader contract: `send-logs-hook.js --run-job <jobPath>` (DD-5, DD-9)
 

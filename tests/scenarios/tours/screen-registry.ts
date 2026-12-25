@@ -1198,6 +1198,7 @@ const HELP_ARTICLES: Array<[string, string]> = [
   ['all-views', 'All views'],
   ['session-list', 'Working with the Session List'],
   ['team-roles', 'Team roles and access modes'],
+  ['session-rules', 'Show a team only some sessions'],
   ['session-log', 'Session Log'],
   ['analytics-reports', 'Analytics & Reports'],
   ['budgets', 'Budgets'],

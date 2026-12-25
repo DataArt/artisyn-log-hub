@@ -6,7 +6,7 @@ description: "Which permissions.deny Read(...) strings in .claude/settings.local
 
 # PoC: Claude Code `Read(...)` deny rule paths
 
-Task: [Receiver Registry Without the API Key](../../tasks/todo/2026-12-10-receiver-registry-no-apikey/requirements.md) (FR-6).
+Task: [Receiver Registry Without the API Key](../../tasks/done/2026-12-10-receiver-registry-no-apikey/requirements.md) (FR-6).
 
 ## Question
 

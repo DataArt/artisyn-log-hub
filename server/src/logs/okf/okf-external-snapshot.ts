@@ -1,4 +1,4 @@
-// External OKF snapshots (plan of docs/tasks/todo/2026-12-11-okf-external-kb-bundles, FR-8 /
+// External OKF snapshots (plan of docs/tasks/done/2026-12-11-okf-external-kb-bundles, FR-8 /
 // FR-8a): the hook's inventory of an OKF knowledge base that lives OUTSIDE the session
 // repository, uploaded as one `okf-external-snapshot` artisyn line per external root (on the
 // session's first upload that sees the root and whenever its content id changes). Like the

@@ -6,7 +6,7 @@ tags:
   - server
   - client
   - export
-generated: { by: "claude-code", at: "2026-12-24T02:10:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-25T15:30:00+04:00" }
 ---
 
 # Session Export, Import and Statistics Export
@@ -38,7 +38,9 @@ owner-or-team-owner gate): repository access as for any read, and — when a `te
 caller must be that team's owner. There is no admin bypass. A plain team member cannot export or import, because both read or write every
 member's sessions. In a `restricted` team, members who have not acknowledged the disclosure are
 left out of the export (see
-[authorization-and-authentificaiton.md](authorization-and-authentificaiton.md)).
+[authorization-and-authentificaiton.md](authorization-and-authentificaiton.md)). An export with a
+`teamId` also leaves out the sessions hidden by the link's session rules
+([team-session-rules.md](team-session-rules.md)); an import evaluates the rules of the target URL's links.
 
 ### Export format
 

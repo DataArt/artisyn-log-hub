@@ -5,7 +5,7 @@ description: "Current behaviour of the Claude Code hook: where its source lives 
 tags:
   - hooks
   - otel
-generated: { by: "claude-code", at: "2026-12-23T20:30:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-24T17:00:00+04:00" }
 ---
 
 # Hook System Overview
@@ -276,12 +276,6 @@ rules you would not guess:
   every hook fires and writes to the main checkout's `.artisyn/ai_work_dir`, and OTEL export works
   as in the main checkout (the installer's OTEL keys are user-scope settings, which a worktree
   cannot skip). No fix needed.
-- **`ARTISYN_PROJECT_ROOT` override** (`project-root-override.js`): when set to a non-blank
-  directory **and** the hook's `cwd` is inside it, that directory replaces the `--git-common-dir`
-  root everywhere (config, `ai_work_dir`, transcript slug, OTEL owner, code inventory, `git.root`).
-  The Claude sandbox launcher sets it because the main checkout is not mounted
-  ([docker-dev-container.md](docker-dev-container.md)). The cwd-inside rule keeps child processes
-  in unrelated repos (test fixture repos) unaffected even when the variable is set container-wide.
 - **Session anchor** (hook 4.3.0, `resolveSessionCwd` in `hook-guards.js`, GH-236). A session
   belongs to the repo it was **launched** in. Every entry point — `telemetry-hook.js`,
   `lifecycle-hook.js` (all events), `send-logs-hook.js` (Stop / SessionEnd), `post-turn-analysis-hook.js`,
@@ -293,10 +287,9 @@ rules you would not guess:
     else the install root of the payload cwd), never against the current cwd, so it does not change
     when the session moves.
   - **Kept** (byte-identical values): a cwd in the launch repo's checkout (any subfolder, a non-git
-    folder under it), a strict linked worktree of it (`gitdir:` under `<root>/.git/worktrees/`), or
-    anything under an `ARTISYN_PROJECT_ROOT` that contains the launch dir (nested repos included).
+    folder under it) or a strict linked worktree of it (`gitdir:` under `<root>/.git/worktrees/`).
   - **Moved** → the cwd becomes the launch dir: a sibling repo, a non-git folder outside the launch
-    repo, a cwd outside the override, and also a **nested clone or submodule inside the launch repo**
+    repo, and also a **nested clone or submodule inside the launch repo**
     (its nearest `.git` differs, and `.git/modules/` does not pass the strict worktree check). Git
     then runs in the launch dir, so a worktree launch keeps its `worktreeRoot` / branch, and
     `hook.log`, state, telemetry, the register `gitRoot`, the upload job `cwd` / `gitRoot`, the
@@ -312,9 +305,8 @@ rules you would not guess:
     `PreToolUse` / `PostToolUse` of a session that never moves pay nothing extra. Otherwise the slow
     path runs `resolveInstalledRoot` once and decides "moved" from the fs.
   - **No launch repo → no-op (FR-6).** When the launch dir (`CLAUDE_PROJECT_DIR`, else the payload
-    `cwd`, else the process cwd) has no `.git` at or above it and no `ARTISYN_PROJECT_ROOT` contains
-    it, the hook was installed bypassing the installer: every entry point exits 0 silently — no
-    output, no `hook.log`, no `.artisyn/`, no uploads, no receiver, no bootstrap — wherever the
+    `cwd`, else the process cwd) has no `.git` at or above it, the hook was installed
+    bypassing the installer: every entry point exits 0 silently — no output, no `hook.log`, no `.artisyn/`, no uploads, no receiver, no bootstrap — wherever the
     script itself is installed. Empty or invalid stdin in a non-git process cwd is a no-op too.
   - Without `CLAUDE_PROJECT_DIR` the launch dir is the install root of the payload cwd; for a
     repo-local install (script root wins) a cwd in another repo is anchored at the script's repo.

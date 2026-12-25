@@ -129,6 +129,8 @@ interface Props {
    * disagree. Independent of `parsedLogs`/`incomplete`: attribution comes from a separate part
    * of the same `/logs` response, so it renders in both the incomplete and full-render branches. */
   sessionAttribution?: SessionLogsData['sessionAttribution'] | null;
+  /** The last tile: the rule by which the current team sees the session. */
+  teamRuleTile?: ReactNode;
 }
 
 /** `null` -> `'n/a'`, else an integer percentage — no dedicated percent formatter exists yet. */
@@ -146,6 +148,7 @@ export function SummaryExecutiveBand({
   incomplete,
   changeSurfaceLoading = false,
   sessionAttribution,
+  teamRuleTile,
 }: Props) {
   // --- Cost tile ---------------------------------------------------
   const model = summary.model ?? null;
@@ -341,6 +344,7 @@ export function SummaryExecutiveBand({
           loading={changeSurfaceLoading}
           accentClassName={TILE_ACCENT.changeSurface}
         />
+        {teamRuleTile}
         {attributionState !== 'off' && (
           <div className="flex w-full flex-wrap items-center gap-1.5">
             {attributionChips.map((chip) => (

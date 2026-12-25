@@ -74,11 +74,11 @@
 // append route and the SessionEnd flush; `contentSha256` covers the stripped body sent, while the
 // manifest and the append state stay over the raw file (an unchanged file is still skipped).
 //
-// Steps 12–15 cover the ARTISYN_PROJECT_ROOT override (git-context.js / project-root-override.js):
-// in a linked worktree it makes the worktree the project root, and it is ignored when unset or
-// when it does not contain the cwd. Steps 15b–15c (hook 4.3.0 session anchor): with the override
-// containing the launch dir, a cwd that leaves it is anchored at the override; a launch dir
-// (`CLAUDE_PROJECT_DIR`) outside any git checkout makes every entry script a silent no-op (FR-6).
+// Steps 12–14 cover a linked worktree (git-context.js): the main checkout is the project root (config,
+// work dir, `git.root`), `worktreeRoot` and the branch come from the worktree. Step 13 sets
+// ARTISYN_PROJECT_ROOT, which hooks before 5.5.0 read as a root override, and proves it is ignored.
+// Step 15c (hook 4.3.0 session anchor): a launch dir (`CLAUDE_PROJECT_DIR`) outside any git checkout
+// makes every entry script a silent no-op (FR-6).
 import { spawnSync } from 'child_process';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
@@ -123,6 +123,7 @@ import {
 } from '../helpers/hook-process';
 import { callLines, otelTurn, spanLines } from '../fixtures/otel/otel-lines';
 import { imageTranscript, payloadsIn, stubbedRows, THINKING_SIGNATURE } from '../fixtures/binary/binary-payloads';
+import { scaled } from '../../timeout-scale';
 
 const API_KEY = 'k-test-123456';
 const HARNESS_TYPES = ['harness-snapshot-ref', 'harness-snapshot'];
@@ -518,7 +519,7 @@ test('@S-HOOK-01 a Stop run uploads the right files in the right order and never
       const fallbackLine = readHookLog(repo, 'send-logs-hook.js').at(-1) ?? '';
       const fallback = /\[result\] queued \(fallback\): lock busy job=(\S+) \(waited (\d+)ms/.exec(fallbackLine);
       expect(fallback, fallbackLine).not.toBeNull();
-      expect(Number(fallback![2])).toBeLessThan(1000);
+      expect(Number(fallback![2])).toBeLessThan(scaled(1000));
       expect(queuedJobs()).toEqual([fallback![1]]);
       expect(fallback![1]).toMatch(SESSION_END_JOB);
       fs.rmSync(lock);
@@ -548,7 +549,7 @@ test('@S-HOOK-01 a Stop run uploads the right files in the right order and never
       expect(queued![1]).toBe(handOffJob);
       // DD-1 aims at <= 500 ms; the hook's own measure stretches under the all-modes-at-once load
       // (595 ms seen 2026-12-08), so the bound only proves «no upload in the hand-off».
-      expect(Number(queued![2]), 'DD-1 elapsedMs bound').toBeLessThanOrEqual(2000);
+      expect(Number(queued![2]), 'DD-1 elapsedMs bound').toBeLessThanOrEqual(scaled(2000));
 
       const raw = fs.readFileSync(path.join(queueDir, handOffJob), 'utf8');
       expect(raw, 'the job never carries the API key').not.toContain(API_KEY);
@@ -627,7 +628,7 @@ test('@S-HOOK-01 a Stop run uploads the right files in the right order and never
       expect(queued![1]).toBe(added[0]);
       // DD-1 aims at <= 500 ms; the hook's own measure stretches under the all-modes-at-once load
       // (595 ms seen 2026-12-08), so the bound only proves «no upload in the hand-off».
-      expect(Number(queued![2]), 'DD-1 elapsedMs bound').toBeLessThanOrEqual(2000);
+      expect(Number(queued![2]), 'DD-1 elapsedMs bound').toBeLessThanOrEqual(scaled(2000));
       return added[0];
     };
     const runJobFile = (name: string) =>
@@ -733,19 +734,15 @@ test('@S-HOOK-01 a Stop run uploads the right files in the right order and never
       expect(fs.existsSync(path.join(telemetry, '.upload.lock')), 'lock released').toBe(false);
     });
 
-    // Steps 12–15: the ARTISYN_PROJECT_ROOT override (a dev sandbox mounts one linked worktree and
-    // points the variable at it). A separate fake repo with a linked worktree, each with its own
-    // config whose API key tells which config the hook read; a third, unrelated dir has a config
-    // too, so reading it would show. The prompt_start line telemetry-hook.js writes carries
-    // `git.root`, and the Stop run uploads it in the artisyn body.
+    // Steps 12–14: a session in a linked worktree. The main repo and the worktree each have their own
+    // config whose API key tells which config the hook read. The prompt_start line telemetry-hook.js
+    // writes carries `git.root`, and the Stop run uploads it in the artisyn body.
     const mainRepo = makeFakeGitRepo(dirs, { remote: 'git@git.arrakis.test:scn/hook01/wt.git' });
     const worktree = path.join(dirs.make('hook-wt'), 'wt');
-    const elsewhere = dirs.make('hook-elsewhere');
-    const KEYS = { main: 'k-main-111111', worktree: 'k-worktree-222222', elsewhere: 'k-elsewhere-333333' };
+    const KEYS = { main: 'k-main-111111', worktree: 'k-worktree-222222' };
 
     /** UserPromptSubmit then Stop for `sid` in the worktree; returns this round's requests. */
-    const promptAndStop = async (sid: string, projectRoot: string): Promise<FakeRequest[]> => {
-      const env = { ARTISYN_PROJECT_ROOT: projectRoot };
+    const promptAndStop = async (sid: string, env: Record<string, string> = {}): Promise<FakeRequest[]> => {
       const input = { session_id: sid, cwd: worktree };
       hub!.requests.length = 0;
       const prompt = await runScript(toolDir, 'telemetry-hook.js', { ...input, hook_event_name: 'UserPromptSubmit', prompt: 'wt' }, { home, env });
@@ -766,65 +763,31 @@ test('@S-HOOK-01 a Stop run uploads the right files in the right order and never
       return gitInfo;
     };
 
-    await test.step('12. setup: a linked worktree of a fake repo; main repo, worktree and an unrelated dir each with its own config', async () => {
-      const add = spawnSync('git', ['worktree', 'add', '-q', '-b', 'sandbox', worktree], { cwd: mainRepo, encoding: 'utf8' });
+    await test.step('12. setup: a linked worktree of a fake repo; main repo and worktree each with its own config', async () => {
+      const add = spawnSync('git', ['worktree', 'add', '-q', '-b', 'wt-branch', worktree], { cwd: mainRepo, encoding: 'utf8' });
       expect(add.status, add.stderr).toBe(0);
       writeConfig(mainRepo, { base: { ...QUIET_HOOK_CONFIG, serverUrl: hub!.url, sendLogsTimeoutMs: 5000 }, local: { apiKey: KEYS.main } });
       writeConfig(worktree, { base: { ...QUIET_HOOK_CONFIG, serverUrl: hub!.url, sendLogsTimeoutMs: 5000 }, local: { apiKey: KEYS.worktree } });
-      writeConfig(elsewhere, { base: { ...QUIET_HOOK_CONFIG, serverUrl: hub!.url, sendLogsTimeoutMs: 5000 }, local: { apiKey: KEYS.elsewhere } });
     });
 
-    await test.step('13. ARTISYN_PROJECT_ROOT = the worktree → the worktree\'s config and work dir; uploaded git.root == the worktree', async () => {
-      const requests = await promptAndStop('wt-override', worktree);
+    /** The round of `sid` resolved to the main checkout; the worktree gave only its own root and branch. */
+    const expectMainCheckout = (requests: FakeRequest[], sid: string): void => {
       expect(requests.length).toBeGreaterThan(0);
-      for (const r of requests) expect(r.headers['x-api-key']).toBe(KEYS.worktree);
-      const gitInfo = uploadedGit(requests, 'wt-override');
-      expect(normalizePath(String(gitInfo.root))).toBe(normalizePath(worktree));
-      expect(normalizePath(String(gitInfo.worktreeRoot))).toBe(normalizePath(worktree));
-      expect(readHookLog(worktree, 'send-logs-hook.js').length).toBeGreaterThan(0);
-      expect(fs.existsSync(workDir(mainRepo)), 'nothing written into the main checkout').toBe(false);
-    });
-
-    await test.step('14. ARTISYN_PROJECT_ROOT unset → the same worktree resolves to the main fake repo, as before', async () => {
-      const requests = await promptAndStop('wt-unset', '');
-      expect(requests.length).toBeGreaterThan(0);
-      for (const r of requests) expect(r.headers['x-api-key']).toBe(KEYS.main);
-      const gitInfo = uploadedGit(requests, 'wt-unset');
+      for (const r of requests) expect(r.headers['x-api-key'], 'the main checkout’s config').toBe(KEYS.main);
+      const gitInfo = uploadedGit(requests, sid);
       expect(normalizePath(String(gitInfo.root))).toBe(normalizePath(mainRepo));
       expect(normalizePath(String(gitInfo.worktreeRoot))).toBe(normalizePath(worktree));
-      expect(readHookLog(mainRepo, 'send-logs-hook.js').length).toBeGreaterThan(0);
+      expect(gitInfo.branch).toBe('wt-branch');
+      expect(readHookLog(mainRepo, 'send-logs-hook.js').some((l) => l.includes(sid)), 'logged in the main work dir').toBe(true);
+      expect(fs.existsSync(workDir(worktree)), 'no work dir in the worktree').toBe(false);
+    };
+
+    await test.step('13. ARTISYN_PROJECT_ROOT = the worktree → ignored (hook 5.5.0): the main checkout\'s config, work dir and git.root; worktreeRoot == the worktree, no work dir in it', async () => {
+      expectMainCheckout(await promptAndStop('wt-override', { ARTISYN_PROJECT_ROOT: worktree }), 'wt-override');
     });
 
-    await test.step('15. ARTISYN_PROJECT_ROOT = a dir that does not contain the cwd → ignored, the main fake repo again', async () => {
-      const requests = await promptAndStop('wt-foreign', elsewhere);
-      expect(requests.length).toBeGreaterThan(0);
-      for (const r of requests) expect(r.headers['x-api-key']).toBe(KEYS.main);
-      const gitInfo = uploadedGit(requests, 'wt-foreign');
-      expect(normalizePath(String(gitInfo.root))).toBe(normalizePath(mainRepo));
-      expect(fs.existsSync(workDir(elsewhere)), 'nothing written into the unrelated dir').toBe(false);
-    });
-
-    await test.step('15b. session anchor (hook 4.3.0): ARTISYN_PROJECT_ROOT = the worktree with the launch dir in it, the cwd leaves it for a sibling repo → anchored at the override: the worktree’s config, work dir and git block, one move line; nothing read from or written into the sibling', async () => {
-      const sibling = makeFakeGitRepo(dirs, { remote: 'git@git.arrakis.test:scn/hook01/wt-sibling.git' });
-      writeConfig(sibling, { base: { ...QUIET_HOOK_CONFIG, serverUrl: hub!.url, sendLogsTimeoutMs: 5000 }, local: { apiKey: 'k-sibling-444444' } });
-      const env = { ARTISYN_PROJECT_ROOT: worktree, CLAUDE_PROJECT_DIR: worktree };
-      const input = { session_id: 'wt-leave', cwd: sibling };
-      hub!.requests.length = 0;
-      const prompt = await runScript(toolDir, 'telemetry-hook.js', { ...input, hook_event_name: 'UserPromptSubmit', prompt: 'leave' }, { home, env });
-      expect(prompt.code, prompt.stderr).toBe(0);
-      const stop = await runHook(toolDir, { ...input, hook_event_name: 'Stop' }, { home, env });
-      expect(stop.code, stop.stderr).toBe(0);
-      const requests = [...hub!.requests];
-      expect(requests.length).toBeGreaterThan(0);
-      for (const r of requests) expect(r.headers['x-api-key'], 'the override’s config').toBe(KEYS.worktree);
-      const gitInfo = uploadedGit(requests, 'wt-leave');
-      expect(normalizePath(String(gitInfo.root))).toBe(normalizePath(worktree));
-      expect(normalizePath(String(gitInfo.worktreeRoot))).toBe(normalizePath(worktree));
-      expect(gitInfo.branch).toBe('sandbox');
-      expect(fs.existsSync(workDir(sibling)), 'no work dir in the sibling').toBe(false);
-      const moved = readHookLog(worktree).filter((l) => l.includes('[wt-leave]') && l.includes('session moved out of launch repo'));
-      expect(moved, readHookLog(worktree).join('\n')).toHaveLength(1);
-      expect(moved[0]).toContain(`CLAUDE_PROJECT_DIR=${worktree}`);
+    await test.step('14. the variable unset → the same worktree resolves to the main checkout in the same way', async () => {
+      expectMainCheckout(await promptAndStop('wt-unset'), 'wt-unset');
     });
 
     await test.step('15c. FR-6 / AC-7 (hook 4.3.0): CLAUDE_PROJECT_DIR outside any git checkout, the cwd a configured repo → every entry script exits 0 with empty stdout and stderr; nothing uploaded, no hook.log, no work dir in the repo, no .artisyn/ in the launch dir or the home', async () => {

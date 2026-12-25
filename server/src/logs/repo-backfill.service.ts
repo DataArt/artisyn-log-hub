@@ -15,6 +15,12 @@ import {
 import { logBlocksText } from './body-blocks/log-body.sql';
 import { isRawLocalPath, toLocalRepoIdentity } from './local-repo-identity';
 import { normalizeRepoUrl } from './repo-url-normalizer';
+import {
+  applySessionUrlMove,
+  lockLinksOfUrls,
+  mergeLinkRules,
+  recalculateLinks,
+} from './session-rules/session-rules-url-move';
 
 type RepoRow = Record<string, unknown> & {
   id: number;
@@ -59,7 +65,7 @@ export class RepoBackfillService implements OnApplicationBootstrap {
   private async mergeRepoInto(
     survivorId: number,
     nonSurvivorId: number,
-    executor: SqlExecutor = this.db,
+    executor: SqlExecutor,
   ): Promise<number> {
     // Delete log_repositories links that would conflict with survivor
     const conflictResult = await executor.execute<{
@@ -244,7 +250,9 @@ export class RepoBackfillService implements OnApplicationBootstrap {
         }
 
         // Rewrite team_repositories in the owner's teams from each old URL to the identity,
-        // skipping rows whose team already lists the identity.
+        // skipping rows whose team already lists the identity. Locked first, in id order, like
+        // every writer of the teams' session rules.
+        await lockLinksOfUrls(tx, [...oldUrls, identity]);
         for (const oldUrl of oldUrls) {
           const updated = await tx.execute<{
             id: number;
@@ -273,6 +281,7 @@ export class RepoBackfillService implements OnApplicationBootstrap {
             teamRowsRewritten++;
           }
         }
+        await applySessionUrlMove(tx, oldUrls, identity);
       });
     }
 
@@ -320,49 +329,45 @@ export class RepoBackfillService implements OnApplicationBootstrap {
       linksRePointed: 0,
     };
 
-    // Step 3: For each group with duplicates, merge non-survivors into survivor
-    for (const groupRows of groups.values()) {
-      if (groupRows.length <= 1) continue;
-
-      const survivor = groupRows[0];
-      for (const nonSurvivor of groupRows.slice(1)) {
-        counts.linksRePointed += await this.mergeRepoInto(
-          survivor.id,
-          nonSurvivor.id,
-        );
-        counts.duplicatesDeleted++;
-      }
-    }
-
-    // Step 4: Update URLs that differ from canonical (survivors and ungrouped rows)
+    // Step 3: Per group, in one transaction: merge the duplicates into the survivor (the lowest
+    // id), then give it the canonical URL.
     for (const [key, groupRows] of groups) {
-      const survivor = groupRows[0]; // after dedup, only survivors remain
+      const survivor = groupRows[0];
       const canonicalUrl = key.slice(key.indexOf(':') + 1);
-
-      // Personal budgets are stored by URL (DD-13): every URL of the group, the merged
-      // duplicates' included, follows the canonical one.
       const staleUrls = [
         ...new Set(
           groupRows.map((r) => r.repoUrl).filter((u) => u !== canonicalUrl),
         ),
       ];
-      if (staleUrls.length > 0) {
-        await this.db.transaction(async (tx) => {
-          if (survivor.repoUrl !== canonicalUrl) {
-            await tx.execute(
-              sql`UPDATE repositories SET repo_url = ${canonicalUrl} WHERE id = ${survivor.id}`,
-            );
-          }
-          for (const staleUrl of staleUrls) {
-            await rewritePersonalRepoUrl(
-              tx,
-              survivor.userId,
-              staleUrl,
-              canonicalUrl,
-            );
-          }
-        });
-      }
+      // `(user_id, repo_url)` is unique, so a group with duplicates always has a stale URL.
+      if (staleUrls.length === 0) continue;
+
+      await this.db.transaction(async (tx) => {
+        for (const nonSurvivor of groupRows.slice(1)) {
+          counts.linksRePointed += await this.mergeRepoInto(
+            survivor.id,
+            nonSurvivor.id,
+            tx,
+          );
+          counts.duplicatesDeleted++;
+        }
+        if (survivor.repoUrl !== canonicalUrl) {
+          await tx.execute(
+            sql`UPDATE repositories SET repo_url = ${canonicalUrl} WHERE id = ${survivor.id}`,
+          );
+        }
+        // Personal budgets are stored by URL (DD-13): every URL of the group, the merged
+        // duplicates' included, follows the canonical one.
+        for (const staleUrl of staleUrls) {
+          await rewritePersonalRepoUrl(
+            tx,
+            survivor.userId,
+            staleUrl,
+            canonicalUrl,
+          );
+        }
+        await applySessionUrlMove(tx, staleUrls, canonicalUrl);
+      });
 
       if (survivor.repoUrl !== canonicalUrl) {
         this.logger.log(
@@ -372,7 +377,7 @@ export class RepoBackfillService implements OnApplicationBootstrap {
       }
     }
 
-    // Step 5: Log summary
+    // Step 4: Log summary
     if (
       counts.urlsNormalised === 0 &&
       counts.duplicatesDeleted === 0 &&
@@ -388,6 +393,47 @@ export class RepoBackfillService implements OnApplicationBootstrap {
     }
   }
 
+  /**
+   * Turns the links of one team whose URLs share the `canonical` form into one: the link that already
+   * has it survives, else the oldest one, rewritten in place. The others are deleted. Budgets (stored
+   * by URL, DD-13) and session rules follow. Returns the number of links rewritten or deleted.
+   */
+  private async mergeTeamLinks(
+    tx: DrizzleDb,
+    teamId: number,
+    urls: string[],
+    canonical: string,
+  ): Promise<number> {
+    const links = await lockLinksOfUrls(tx, [...urls, canonical], teamId);
+    const stale = links.filter((link) => link.repoUrl !== canonical);
+    if (stale.length === 0) return 0; // another worker did it
+    const survivor =
+      links.find((link) => link.repoUrl === canonical) ?? stale[0];
+
+    for (const link of stale) {
+      if (link.id === survivor.id) {
+        await tx.execute(
+          sql`UPDATE team_repositories SET repo_url = ${canonical} WHERE id = ${link.id}`,
+        );
+        await rewriteTeamRepoUrl(tx, teamId, link.repoUrl, canonical);
+        this.logger.log(
+          `team_repositories #${link.id} url normalised: "${link.repoUrl}" → "${canonical}"`,
+        );
+      } else {
+        await mergeLinkRules(tx, link.id, survivor.id);
+        await tx.execute(
+          sql`DELETE FROM team_repositories WHERE id = ${link.id}`,
+        );
+        await deleteTeamRepo(tx, teamId, link.repoUrl);
+        this.logger.log(
+          `team_repositories #${link.id} deleted (duplicate after normalise: "${link.repoUrl}" → "${canonical}")`,
+        );
+      }
+    }
+    await recalculateLinks(tx, [survivor.id]);
+    return stale.length;
+  }
+
   async backfillTeamRepoUrls(): Promise<void> {
     const result = await this.db.execute<{
       id: number;
@@ -398,46 +444,26 @@ export class RepoBackfillService implements OnApplicationBootstrap {
     );
     const rows = result.rows;
 
+    // The links of one team that share a canonical URL become one link in one transaction, so that
+    // no link holds the sessions of another before their session rules are merged.
+    const groups = new Map<
+      string,
+      { teamId: number; canonical: string; urls: string[] }
+    >();
+    for (const { teamId, repoUrl } of rows) {
+      const canonical = normalizeRepoUrl(repoUrl);
+      const key = `${teamId}:${canonical}`;
+      const group = groups.get(key);
+      if (group) group.urls.push(repoUrl);
+      else groups.set(key, { teamId, canonical, urls: [repoUrl] });
+    }
+
     let normalised = 0;
-    for (const row of rows) {
-      const canonical = normalizeRepoUrl(row.repoUrl);
-      if (row.repoUrl !== canonical) {
-        // Update in place; on conflict (canonical already exists for same team) delete this
-        // duplicate. The team-repo budgets (stored by URL, DD-13) follow in the same transaction.
-        const rewritten = await this.db.transaction(async (tx) => {
-          const updated = await tx.execute<{ id: number }>(
-            sql`UPDATE team_repositories SET repo_url = ${canonical}
-                WHERE id = ${row.id}
-                AND NOT EXISTS (
-                  SELECT 1 FROM team_repositories t2
-                  WHERE t2.team_id = (SELECT team_id FROM team_repositories WHERE id = ${row.id})
-                    AND t2.repo_url = ${canonical}
-                    AND t2.id <> ${row.id}
-                )
-                RETURNING id`,
-          );
-          if (updated.rows.length === 0) {
-            // Duplicate after normalisation — delete this row
-            await tx.execute(
-              sql`DELETE FROM team_repositories WHERE id = ${row.id}`,
-            );
-            await deleteTeamRepo(tx, row.teamId, row.repoUrl);
-            return false;
-          }
-          await rewriteTeamRepoUrl(tx, row.teamId, row.repoUrl, canonical);
-          return true;
-        });
-        if (!rewritten) {
-          this.logger.log(
-            `team_repositories #${row.id} deleted (duplicate after normalise: "${row.repoUrl}" → "${canonical}")`,
-          );
-        } else {
-          this.logger.log(
-            `team_repositories #${row.id} url normalised: "${row.repoUrl}" → "${canonical}"`,
-          );
-        }
-        normalised++;
-      }
+    for (const { teamId, canonical, urls } of groups.values()) {
+      if (urls.every((url) => url === canonical)) continue;
+      normalised += await this.db.transaction((tx) =>
+        this.mergeTeamLinks(tx, teamId, urls, canonical),
+      );
     }
 
     if (normalised === 0) {

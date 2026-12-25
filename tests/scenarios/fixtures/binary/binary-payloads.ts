@@ -1,6 +1,6 @@
 /**
  * binary-payloads.ts — a synthetic Claude Code transcript that carries base64 binary payloads in
- * every shape of docs/tasks/todo/2026-12-10-strip-transcript-images/research/binary-shapes.md, for
+ * every shape of docs/tasks/done/2026-12-10-strip-transcript-images/research/binary-shapes.md, for
  * the scenarios of the transcript binary stub (algorithm doc
  * docs/knowledgebase/algorithms/transcript-binary-stub.md): S-HOOK-01, S-COMPAT-01, S-INGEST-02,
  * S-REPO-09 and S-SESS-03.

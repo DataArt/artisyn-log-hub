@@ -31,6 +31,11 @@ export interface TeamScope {
   visibility: TeamVisibilityScope;
   /** Row filter on `logs.user_id`. `null` = emit no user predicate at all. */
   visibleUserIds: number[] | null;
+  /**
+   * The team's repository links that hide sessions by tag rules (policy `deny` or at least one
+   * rule). Empty in the personal view and for a team without such links: no rules SQL is emitted.
+   */
+  filteredLinkIds: number[];
   /** `false` ⇒ analytics/report routes throw 403 when `teamId` is present. */
   analyticsAllowed: boolean;
   isTeamOwner: boolean;

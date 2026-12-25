@@ -5,7 +5,7 @@ description: "Core ER diagram and the cross-table rules the DDL cannot show: ses
 tags:
   - database
   - schema
-generated: { by: "claude-code", at: "2026-12-24T02:10:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-25T15:30:00+04:00" }
 ---
 
 # Database Structure — current state
@@ -35,7 +35,8 @@ This article keeps only what the DDL does not say: how tables relate in behaviou
    │ CASCADE: repo_config,   │ CASCADE (user_id)           ▼
    │ repo_tool_monitor_config │                     team_repositories (team_id, repo_url) U
    │ harness_elements,       │                       │ CASCADE: team_repo_config, team_repo_tool_monitor_config,
-   │ repo_code_inventory     │                       │          team_repo_recompute_queue
+   │ repo_code_inventory     │                       │          team_repo_recompute_queue, team_session_rules_queue,
+   │                         │                       │          team_repository_session_rules, team_repository_session_matches
    │                         │
    └── log_repositories ──► logs (session_id, log_type) U
        (N:M, CASCADE)        │
@@ -48,7 +49,7 @@ This article keeps only what the DDL does not say: how tables relate in behaviou
    session_harness_usage, session_changed_paths, session_file_stats*, session_cause_stats*,
    session_okf_access, session_okf_event, session_okf_pointer, session_tool_usage,
    session_attribution, session_attribution_runs, session_tags (root only),
-   session_prompt_watermark, user_favorite_sessions, logs_otel, otel_api_calls,
+   team_repository_session_matches (root only), session_prompt_watermark, user_favorite_sessions, logs_otel, otel_api_calls,
    otel_calls, otel_spans, otel_cost_buckets, otel_session_state, otel_reclass_queue,
    otel_session_totals, otel_agent_totals
 
@@ -98,7 +99,8 @@ table stores the integer `sessions.id`.
   have a `session_tool_stats` row for `PowerShell` — see [okf-usage.md](okf-usage.md)
   § "Shell-figures backfill". Every other node is rebuilt only by `recompute-all-sessions`.
 - Repos and sessions are **private to their owner**; the owner is the `user_id` of the session's
-  logs. Team visibility comes from `team_repositories` (by URL) and `teams.access_mode`.
+  logs. Team visibility comes from `team_repositories` (by URL), `teams.access_mode` and the link's
+  session rules (§ "Team session rules").
 - `team_members` role flags: `is_manager` = co-owner (since 2026-12-09: manages the team like
   `teams.owner_id` except deleting the team, transferring ownership or acting on the owner's row,
   and in a `restricted` team sees prompts); `is_adlc_trainer` = session reader (all acknowledged
@@ -110,7 +112,7 @@ table stores the integer `sessions.id`.
 the OTEL facts (state row first, so a running writer finishes), `session_stats`,
 `session_call_tokens`, `session_costs`, `session_effort_costs`, `user_favorite_sessions`, `session_file_stats`,
 `session_okf_access`, `session_okf_event`, `session_okf_pointer`, `session_tool_usage`, `session_tags`,
-`secret_scan_state` (before `secret_findings`, so a running scan finds no row), `secret_findings`
+`team_repository_session_matches`, `secret_scan_state` (before `secret_findings`, so a running scan finds no row), `secret_findings`
 (explicitly — the kept `sessions` row means the FK cascade never fires), `logs` (cascading `log_repositories`),
 queued `upload_queue` rows, then clears the snapshot ids (and
 resets the OKF marker), deletes `session_okf_external_bundles` and sweeps orphan `harness_snapshots` /
@@ -131,7 +133,8 @@ both call it, then `purgeSessionChildData`.
 `RebuildGovernor`, first pass on start, then every `DELETED_SESSION_CLEANUP_INTERVAL_MS`, default
 60 000; `DELETED_SESSION_CLEANUP_BATCH` = 200 sessions per step) converges older data: (1) a live
 sub-agent whose parent is a tombstone is deleted the same way (`deleted_by_user_id` NULL);
-(2) a `deleted` session that still owns survivor rows (deleted before DD-28) is purged.
+(2) a `deleted` session that still owns survivor rows (deleted before DD-28) is purged; after a
+pass that finds none, step 2 pauses for an hour (`SURVIVOR_RECHECK_MS`), step 1 does not.
 `descendantSessionsCte` / `getDescendantSessionIds` walk live descendants only (`deleted =
 false`); the hard-delete paths (retention, admin repository removal) pass `includeDeleted`.
 
@@ -173,8 +176,8 @@ written before 0096 have no `repository_url` and are not cleared by a repository
   `AccountDeletionService` deals with owned teams first. `invitations.inviter_id/invitee_id` have
   no cascade either; account deletion removes those rows explicitly.
 - Team configs belong to the **link**, not to a member: `team_repo_config`,
-  `team_repo_tool_monitor_config` and `team_repo_recompute_queue` cascade with their
-  `team_repositories` row on every unlink/remove/team-delete path and survive a member's
+  `team_repo_tool_monitor_config`, `team_repo_recompute_queue` and the session-rules tables cascade
+  with their `team_repositories` row on every unlink/remove/team-delete path and survive a member's
   repository or account deletion.
 - `otel_cost_buckets.user_id` and `otel_session_state.user_id` are `SET NULL` (the facts stay with
   the session).
@@ -506,11 +509,26 @@ OKF thresholds) is **no longer read or written since 2026-11-21**: rows that hav
 settings save carries the stored section over unchanged whatever the request body holds, and
 nothing resolves it; a follow-up task removes it ([okf-usage.md](okf-usage.md)). Adding a repository to a team seeds the link's
 config from the owner's personal config and enqueues `team_repo_recompute_queue`, which
-`TeamRepoRecomputeService` drains with `FOR UPDATE SKIP LOCKED`.
+`TeamRepoRecomputeService` drains with `FOR UPDATE SKIP LOCKED`; after 3 failed or interrupted attempts a row
+is retried every 60 minutes until it succeeds.
 
 Monitored CLI tools live in separate tables (`repo_tool_monitor_config`,
 `team_repo_tool_monitor_config`). The settings PUTs replace the whole `RepoConfigJson` blob, so
 the tool list must stay outside it.
+
+### Team session rules
+
+Migration `0119_team_session_rules` (additive, no backfill): which sessions of a linked repository the
+team sees. Behaviour, locks and the read filter: [team-session-rules.md](team-session-rules.md).
+
+- `team_repositories.session_policy` (`allow` by default, or `deny`) and the ordered
+  `team_repository_session_rules`. A link is *filtered* when the policy is `deny` or it has a rule.
+- `team_repository_session_matches` is **derived data**: one row per (link, **root** session) that
+  matches a rule, written in the transaction that adds a tag or a repository link, or by the queue.
+  Whether a match hides or shows the session depends on the policy, read live. Not exported.
+- `team_session_rules_queue` has a row while a link's existing sessions are checked again. Roots above
+  `cursor_session_id` are hidden from the team until then, so the row is part of the access rule, not
+  only a job: never delete one by hand.
 
 ### user_settings
 
@@ -729,7 +747,9 @@ source)`; `session_id` is always the **root** (sub-agents read their root's tags
 deny-list, capped at 500 `otel` rows per root, first written wins. History is backfilled by the projection drain's light
 tag-only upgrade of v2 chunks (`upgradeTagsOnly`, no full re-projection; see `otel-tabs.md`). `source = 'config'` rows are the legacy hook `context` pairs migration 0099 copied
 from `contexts` / `log_contexts` (walked up to the root; orphan pairs dropped) before dropping
-those tables. Reads dedupe a pair stored under both sources (reported as `otel`); noise (> 10
+those tables. New `otel` rows
+also re-evaluate the teams' session rules for the root ([team-session-rules.md](team-session-rules.md));
+`config` rows never match a rule. Reads dedupe a pair stored under both sources (reported as `otel`); noise (> 10
 values of one key in a session) is derived at read time, never stored. Soft delete and the team
 cleanup delete the rows explicitly; hard delete cascades. Rules:
 [algorithms/otel-facts.md](algorithms/otel-facts.md) rule 13.

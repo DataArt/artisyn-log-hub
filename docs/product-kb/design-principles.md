@@ -1,11 +1,11 @@
 ---
 type: "Reference"
 title: "Product Design Principles"
-description: "Cross-cutting product rules every feature follows: show, don't limit — non-breaking anti-patterns are surfaced, not silently capped; observe, don't block — Log Hub never blocks the agent, containment is a sandbox outside it."
-tags: ["principles", "product", "ux", "limits", "sandbox"]
+description: "Cross-cutting product rules every feature follows: show, don't limit — non-breaking anti-patterns are surfaced, not silently capped; observe, don't block — Log Hub never blocks the agent, containment is a sandbox outside it; not a patch advisor — Log Hub does not warn about security patches of Claude Code, Node.js, the OS or other user software."
+tags: ["principles", "product", "ux", "limits", "sandbox", "security", "cve"]
 generated:
-  by: "claude-opus-5-5"
-  at: "2026-12-07T13:30:00+04:00"
+  by: "claude-opus-5-6"
+  at: "2026-12-25T18:00:00+04:00"
 ---
 
 # Product Design Principles
@@ -67,3 +67,28 @@ How to apply:
 - **In competitive analysis, a competitor's blocking feature is "out of scope by design", not a
   gap** (example: Grafana agento11y guards, 2026-12-07).
 - User-facing wording: the site's Questions page, "Does it stop anything?".
+
+## 3. Not a patch advisor
+
+Log Hub **does not warn users about security patches or vulnerabilities in the software on their
+machines**: Claude Code, Node.js, the operating system, and so on. It keeps no table of CVEs and does
+not match session versions against one.
+
+Why (owner decision, 2026-12-25): tracking vulnerabilities and rolling out patches is the job of the
+vendor's update channel and of the organisation's patch management and vulnerability scanners. It is
+not a function of Log Hub, which makes AI sessions visible.
+
+How to apply:
+
+- **Do not add CVE or "update urgently" warnings** for third-party software to the UI, the reports or
+  the hook. Dropped on this ground: the warning about CVE-2026-88968 in Claude Code (part B of task
+  `2026-12-01-sec-fixes-cc-cve-warning`, GH-185).
+- **Log Hub's own dependencies are a different matter.** Vulnerabilities in what Log Hub ships are
+  fixed in Log Hub, and its CI scans keep looking for them.
+- **The Claude Code version is the limit: check it, but go no deeper.** The "Outdated Claude Code
+  version" finding and the "Claude Code Version Usage" report stay. They compare a session's version
+  with the published releases and make no security claim
+  ([Claude Code Version Check](../knowledgebase/claude-version-check.md)).
+- **Older than this decision:** the hook and the installer warn about an end-of-life or unpatched
+  Node.js ([Node Version Check](../knowledgebase/algorithms/node-version-check.md)). The decision did
+  not say whether that warning stays; do not take it as a precedent for new ones.

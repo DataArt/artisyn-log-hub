@@ -40,6 +40,9 @@
 // 200 spans and 60 zero-cost calls to a session and reads the session / repository (test 1) and team (test 3) OTEL
 // answers on the wire: gzip + Vary to a gzip client, identity without Accept-Encoding.
 //
+// Task 2026-12-22-team-repo-tag-subset adds the last step of test 3: the session rules of a team's
+// repository follow tags as they arrive (AC-10, AC-11, AC-13 with Live, AC-14).
+//
 // Code facts that differ from the design text:
 //   - the team detail tabs are component state (no URL), so «a direct link shows No access» is
 //     the team-repository link `#/teams/:t/repos/:r?mtab=otel`: for a plain member or an ADLC
@@ -97,7 +100,7 @@ import { ownRepoId } from '../helpers/prompt-session';
 import { waitForQueueIdle } from '../helpers/queue';
 import { expectJsonGzipPair } from '../helpers/raw-http';
 import { openSession, selectSessionTab } from '../helpers/session-view';
-import { addTeamRepo, createTeam, inviteAndAccept, setMemberRoles, skipNewUserNudge } from '../helpers/teams';
+import { addTeamRepo, createTeam, inviteAndAccept, saveSessionRules, setMemberRoles, skipNewUserNudge } from '../helpers/teams';
 import { shiftSessionTree } from '../helpers/time-shift';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -1408,6 +1411,37 @@ test('@S-OTEL-01 live session tab: realtime batches, highlight, delta polls, pau
     expect(Number(snap.kpis!.totalCostUsdMicros)).toBe(await telemetryCost(db, gapSid));
   });
 
+  await test.step('DD-5 (idle root). OTEL data that came after the last transcript is finalised once the session has been quiet for 10 minutes; a session whose transcript has no request ids stays provisional', async () => {
+    const send = async (name: string, withRequestIds: boolean): Promise<string> => {
+      const sid = `otel01-${run}-${name}`;
+      const t = otelTurn(`${name}${run}`, base);
+      await uploadTranscript(
+        api,
+        key.key,
+        { sessionId: sid, prompt: `${name} session ${run}`, repoUrls: [repoUrl], branch: 'main', at: base, requestIds: withRequestIds ? t.transcriptRequestIds : [] },
+        queue,
+      );
+      await sendRealtime(api, key.key, { sessionId: sid, receiverId: `rcv-${name}-${run}`, batchSeq: 1, lines: [apiRequestLine(sid, t.calls.main1)] });
+      await waitForOtelProjected(db, sid);
+      expect((await sessionOtel(owner, repoId, sid)).calls.map((c) => c.provisional), `${name}: provisional before the quiet time`).toEqual([true]);
+      return sid;
+    };
+    const noIds = await send('idlenoids', false);
+    const withIds = await send('idleids', true);
+    await db.query(
+      `UPDATE otel_session_state SET rt_last_at = now() - interval '11 minutes'
+        WHERE session_id IN (SELECT id FROM sessions WHERE session_id = ANY($1::text[]))`,
+      [[noIds, withIds]],
+    );
+    await expect
+      .poll(async () => (await sessionOtel(owner, repoId, withIds)).calls.map((c) => c.provisional), {
+        message: 'the projection tick finalises the idle root',
+        timeout: 20_000,
+      })
+      .toEqual([false]);
+    expect((await sessionOtel(owner, repoId, noIds)).calls.map((c) => c.provisional)).toEqual([true]);
+  });
+
   await test.step('FR-10b. with a mocked clock, OTEL_IDLE_STOP_MS (10 min) without input pauses the indicator («idle»)', async () => {
     const fresh = await page.context().newPage();
     await fresh.clock.install();
@@ -1734,6 +1768,104 @@ test('@S-OTEL-01 team OTEL tab: two repositories, shared session counted once, r
     await uploadOtelChunk(api, owner.apiKey, shared, bulkOtelLines(shared, `t${run}`, floor5m(new Date(Date.now() - 6 * HOUR_MS))), { db, userId: owner.user.id });
     await waitForOtelProjected(db, shared);
     await expectJsonGzipPair(stand.url, owner.user, `/api/v1/teams/${teamId}/otel/facts?${bulkFactsQuery()}`, true);
+  });
+
+  await test.step('AC-10, AC-11, AC-13, AC-14 (2026-12-22 team-repo-tag-subset). session rules of a team repository follow tags as they arrive: only OTEL tags count, the stored match names the tags, a realtime batch with a new tag hides the session at once, and Live shows it to its owner outside the team', async () => {
+    const url = `https://git.arrakis.test/scn/${run}/rules`;
+    const upload = (name: string) => {
+      const sid = `otel01-${run}-rules-${name}`;
+      return uploadTranscript(
+        api,
+        member.apiKey,
+        { sessionId: sid, prompt: `rules ${name} ${run}`, repoUrls: [url], branch: 'main', at: plus(new Date(), -120), requestIds: [`${sid}-req-1`] },
+        { db, userId: member.user.id },
+      ).then(() => sid);
+    };
+    const call = (sid: string, n: number, tags: Record<string, string>) =>
+      apiRequestLine(sid, {
+        requestId: `${sid}-req-${n}`, querySource: 'repl_main_thread', model: MODEL_A, at: plus(new Date(), -60 + n), costUsd: 0.01, input: 10, output: 1, resourceAttributes: tags,
+      });
+    const chunk = async (sid: string, n: number, tags: Record<string, string>) => {
+      await uploadOtelChunk(api, member.apiKey, sid, [call(sid, n, tags)], { db, userId: member.user.id });
+      await waitForOtelProjected(db, sid);
+    };
+    const live = await upload('live');
+    const rulesTeam = await createTeam(owner.user, `OTEL rules ${run}`);
+    await inviteAndAccept(owner.user, member.user, rulesTeam, 'restricted');
+    const link = await addTeamRepo(owner.user, rulesTeam, url);
+    const repoId = await ownRepoId(member.user.api, url);
+    const teamList = async () => {
+      const res = await owner.user.api.get(`/api/v1/repositories/${repoId}/sessions?teamId=${rulesTeam}`);
+      expect(res.status()).toBe(200);
+      return ((await res.json()) as Array<{ sessionId: string }>).map((s) => s.sessionId).sort();
+    };
+    /** The stored match rows of the team, joined to names and session ids as an analytics query does (AC-11). */
+    const matches = async () =>
+      (
+        await db.query<{ team: string; session_id: string; expression: string; matched_tags: Array<{ key: string; value: string }>; version: string }>(
+          `SELECT t.name AS team, s.session_id, r.expression, m.matched_tags, m.xmin::text AS version
+             FROM team_repository_session_matches m
+             JOIN team_repository_session_rules r ON r.id = m.rule_id
+             JOIN team_repositories tr ON tr.id = m.team_repository_id
+             JOIN teams t ON t.id = tr.team_id
+             JOIN sessions s ON s.id = m.session_id
+            WHERE t.id = $1
+            ORDER BY s.session_id`,
+          [rulesTeam],
+        )
+      ).rows;
+    const liveTeamOf = async (user: ScenarioUser, sid: string): Promise<number | null | 'absent'> => {
+      const res = await user.api.get('/api/v1/otel/live?tz=UTC');
+      expect(res.status(), await res.text()).toBe(200);
+      const { nodes } = (await res.json()) as { nodes: Array<{ type: string; sessionUuid: string | null; teamId: number | null }> };
+      const node = nodes.find((n) => n.type === 'session' && n.sessionUuid === sid);
+      return node ? node.teamId : 'absent';
+    };
+
+    // AC-14: a negated rule matches a session without the tag; there is nothing to name in the row.
+    await saveSessionRules(owner.user, rulesTeam, link, 'deny', ['not env=stand']);
+    const realtime = (batchSeq: number, tags: Record<string, string>) =>
+      sendRealtime(api, member.apiKey, { sessionId: live, receiverId: `rcv-rules-${run}`, batchSeq, lines: [call(live, batchSeq, tags)] });
+    await realtime(1, { env: 'dev' });
+    const [before] = await matches();
+    expect(before).toMatchObject({ session_id: live, expression: 'not env=stand', matched_tags: [] });
+    expect(await teamList()).toEqual([live]);
+    expect(await liveTeamOf(member.user, live)).toBe(rulesTeam);
+    expect(await liveTeamOf(owner.user, live)).toBe(rulesTeam);
+
+    // Known tags again, by both channels: the match is not even written again.
+    await realtime(2, { env: 'dev' });
+    await chunk(live, 3, { env: 'dev' });
+    expect(await matches(), 'no new tag, no new evaluation').toEqual([before]);
+
+    // The synchronous realtime answer already carries the change, without a recalculation (AC-13).
+    await realtime(3, { env: 'stand' });
+    expect(await matches()).toEqual([]);
+    expect(await teamList()).toEqual([]);
+    expect(await liveTeamOf(member.user, live), 'its owner sees it under "No team"').toBeNull();
+    expect(await liveTeamOf(owner.user, live)).toBe('absent');
+
+    // AC-10, AC-11: a tag that is not from OTEL never matches; `variant=*` stores the actual value.
+    await saveSessionRules(owner.user, rulesTeam, link, 'allow', ['env=stand and variant=*']);
+    const old = await upload('config');
+    const { rows } = await db.query<{ id: number }>('SELECT id FROM sessions WHERE session_id = $1', [old]);
+    for (const [key, value] of [['env', 'stand'], ['variant', 'v1']]) {
+      await insertRow(db, 'session_tags', { session_id: rows[0].id, key, value, source: 'config' });
+    }
+    await chunk(old, 1, { feature: 'other' });
+    const both = await upload('both');
+    await chunk(both, 1, { env: 'stand', variant: 'v2' });
+    expect(await teamList()).toEqual([old, live].sort());
+    const stored = await matches();
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({ team: `OTEL rules ${run}`, session_id: both, expression: 'env=stand and variant=*' });
+    expect([...stored[0].matched_tags].sort((a, b) => a.key.localeCompare(b.key))).toEqual([
+      { key: 'env', value: 'stand' },
+      { key: 'variant', value: 'v2' },
+    ]);
+    // The same through a recalculation of the existing sessions.
+    await saveSessionRules(owner.user, rulesTeam, link, 'deny', ['env=stand']);
+    expect(await teamList()).toEqual([both, live].sort());
   });
 });
 

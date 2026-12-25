@@ -6,7 +6,7 @@ tags:
   - repositories
   - ingest
   - hooks
-generated: { by: "claude-code", at: "2026-12-11T12:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-25T15:30:00+04:00" }
 ---
 
 # Repository Identity
@@ -29,8 +29,8 @@ object `{ repo, branch, user, root, worktreeRoot }`, where `repo` is `git.remote
 | Not a git repo (`git: null`) | — | The session's cwd, a **local path** (hooks `2.21.0`–`4.2.x` only; hook `4.3.0`+ sends nothing at all for a non-git launch) |
 
 Hooks older than `2.21.0` send no `cwd`, so a non-git folder from them gets no repository at all.
-Hook `4.3.0`+ is a silent no-op when the session is launched outside any git checkout (and outside
-`ARTISYN_PROJECT_ROOT`) — no line, no upload — and anchors a session that `cd`s into a non-git
+Hook `4.3.0`+ is a silent no-op when the session is launched outside any git checkout
+— no line, no upload — and anchors a session that `cd`s into a non-git
 folder at its launch repo, so it never sends `git: null` either. The server keeps the `cwd` path
 for older hooks; already stored non-git sessions stay as they are. See
 [hook-api-versioning.md](hook-api-versioning.md) § "Telemetry tail sweep and the top-level `cwd`
@@ -130,6 +130,17 @@ ingest already created for that user. Per group, in one transaction:
 - `team_repositories.repo_url` is rewritten from each old URL to the identity in teams where the
   owner is a member or the owner, skipping teams that already list the identity.
 
+**Team session rules.** All three phases that move sessions or links to another URL do it in one
+transaction per group with `logs/session-rules/session-rules-url-move.ts`:
+
+- `migrateLocalRepoIdentities()` and `backfillRepoUrls()` call `applySessionUrlMove`;
+  `backfillTeamRepoUrls()` joins the links of one team that share a canonical URL (`mergeTeamLinks`).
+- When a team linked both URLs, the link that receives the sessions never gets wider. With two different
+  filters it becomes "deny all" without rules, and a warning is logged.
+- Every link with rules of the affected URLs is recalculated, and hides the sessions until then.
+
+Details: [team-session-rules.md](team-session-rules.md) § "Startup URL merges".
+
 **Idempotent.** Identity rows are excluded from detection, so a second start finds nothing and logs
 `Local repo identity migration: nothing to do`.
 
@@ -142,6 +153,7 @@ the hook does not know the owner's email, so it cannot build the identity.
 
 ## Related
 
+- [team-session-rules.md](team-session-rules.md) — which sessions of a linked URL a team sees
 - [db-tables.md](db-tables.md) — `repositories`, `log_repositories`, `team_repositories`
 - [hook-api-versioning.md](hook-api-versioning.md) — the additive `cwd` field
 - [server-endpoint-map.md](server-endpoint-map.md) — `GET /api/v1/repositories/:repoId` (optional `teamId`)
