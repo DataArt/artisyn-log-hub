@@ -1656,6 +1656,29 @@ export const f28M2m: ContractFamily = {
       noDb: true,
     },
     {
+      // The ids are what the M2M log and its filter show.
+      id: 'F28-admin-state-actions',
+      route: 'GET /api/v1/admin/m2m',
+      actor: 'admin',
+      expect: { status: 200 },
+      read: {
+        sql: `SELECT unnest(string_to_array(
+                'team.list team.read team.create team.update team.transfer-ownership ' ||
+                'team.delete user.list user.read user.create user.disable user.enable ' ||
+                'api-key.list api-key.issue api-key.rotate api-key.revoke member.list ' ||
+                'member.add member.update member.remove repository.list repository.link ' ||
+                'repository.unlink repository.add repository-settings.read ' ||
+                'repository-settings.update session-rules.read session-rules.update ' ||
+                'tool-monitoring.read tool-monitoring.update budget.list budget.create ' ||
+                'budget.update budget.delete secret-pattern.list secret-pattern.create ' ||
+                'secret-pattern.update secret-pattern.delete secret-files.read ' ||
+                'secret-files.update secret-files.reset secret-visibility.update status.read', ' ')) AS id`,
+        shape: 'array',
+        path: 'actions',
+        fields: { id: 'id' },
+      },
+    },
+    {
       id: 'F28-admin-state-member',
       route: 'GET /api/v1/admin/m2m',
       actor: 'member',

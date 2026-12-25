@@ -41,6 +41,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
     let results: unknown[] | undefined;
     let field: string | undefined;
     let code: string | undefined;
+    let ruleIndex: number | undefined;
+    let position: number | undefined;
     let existing: object | undefined;
     // The thrower logs these answers itself as one count per window (FR-29 failed-key 429s).
     let aggregatedLog = false;
@@ -87,6 +89,13 @@ export class HttpExceptionFilter implements ExceptionFilter {
         }
         if (typeof resp['code'] === 'string') {
           code = resp['code'];
+        }
+        // Session rules 400: which rule is invalid, and at which character.
+        if (typeof resp['ruleIndex'] === 'number') {
+          ruleIndex = resp['ruleIndex'];
+        }
+        if (typeof resp['position'] === 'number') {
+          position = resp['position'];
         }
         // M2M 409: the object that already exists, with its id and current attributes.
         if (typeof resp['existing'] === 'object' && resp['existing'] !== null) {
@@ -151,6 +160,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
         ...(results ? { results } : {}),
         ...(field !== undefined ? { field } : {}),
         ...(code !== undefined ? { code } : {}),
+        ...(ruleIndex !== undefined ? { ruleIndex } : {}),
+        ...(position !== undefined ? { position } : {}),
         ...(existing !== undefined ? { existing } : {}),
       });
     };

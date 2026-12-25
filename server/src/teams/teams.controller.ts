@@ -8,6 +8,7 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Put,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -19,6 +20,12 @@ import {
   TeamManagerOrNotFoundGuard,
 } from '../common/guards/team-manager.guard';
 import { TeamOwnerGuard } from '../common/guards/team-owner.guard';
+import {
+  TeamSessionRulesService,
+  type SessionRules,
+  type SessionRulesPreview,
+  type SessionRulesTagValues,
+} from '../logs/session-rules/team-session-rules.service';
 import { AcknowledgeDisclosureDto } from './dto/acknowledge-disclosure.dto';
 import { AddRepoDto } from './dto/add-repo.dto';
 import { CreateTeamDto } from './dto/create-team.dto';
@@ -42,7 +49,10 @@ type AuthUser = { id: number; role: 'admin' | 'user' };
 @Controller('api/v1/teams')
 @UseGuards(SessionAuthGuard)
 export class TeamsController {
-  constructor(private readonly teamsService: TeamsService) {}
+  constructor(
+    private readonly teamsService: TeamsService,
+    private readonly sessionRules: TeamSessionRulesService,
+  ) {}
 
   @Post()
   @HttpCode(201)
@@ -229,6 +239,42 @@ export class TeamsController {
   ) {
     const user = req.user as AuthUser;
     return this.teamsService.addTeamRepository(teamId, dto.repoUrl, user.id);
+  }
+
+  /** Replaces the policy and all session rules of the link; equal ones change nothing. */
+  @Put(':teamId/repositories/:linkId/session-rules')
+  @UseGuards(TeamManagerGuard)
+  async saveSessionRules(
+    @Param('teamId', ParseIntPipe) teamId: number,
+    @Param('linkId', ParseIntPipe) linkId: number,
+    @Body() body: unknown,
+  ): Promise<SessionRules> {
+    await this.teamsService.assertTeamLink(teamId, linkId);
+    return (await this.sessionRules.save(linkId, body)).value;
+  }
+
+  /** How many sessions of the last 30 days the team would see with the rules of the body. */
+  @Post(':teamId/repositories/:linkId/session-rules/preview')
+  @HttpCode(200)
+  @UseGuards(TeamManagerGuard)
+  async previewSessionRules(
+    @Param('teamId', ParseIntPipe) teamId: number,
+    @Param('linkId', ParseIntPipe) linkId: number,
+    @Body() body: unknown,
+  ): Promise<SessionRulesPreview> {
+    await this.teamsService.assertTeamLink(teamId, linkId);
+    return this.sessionRules.preview(linkId, body);
+  }
+
+  /** The tags a rule can be built from. */
+  @Get(':teamId/repositories/:linkId/session-rules/tag-values')
+  @UseGuards(TeamManagerGuard)
+  async getSessionRulesTagValues(
+    @Param('teamId', ParseIntPipe) teamId: number,
+    @Param('linkId', ParseIntPipe) linkId: number,
+  ): Promise<SessionRulesTagValues> {
+    await this.teamsService.assertTeamLink(teamId, linkId);
+    return this.sessionRules.tagValues(linkId);
   }
 
   @Delete(':teamId/repositories/:repoId/link')

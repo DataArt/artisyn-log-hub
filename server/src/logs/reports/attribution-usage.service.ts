@@ -3,12 +3,8 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE } from '../../database/database.constants';
 import type { DrizzleDb } from '../../database/database.module';
 import type { SessionAttributionRunOutcome } from '../session-attribution/session-attribution.service';
-import {
-  dayKey,
-  num,
-  scopedUserFilterSql,
-  textList,
-} from '../analytics/scoped-sessions.sql';
+import { dayKey, num, textList } from '../analytics/scoped-sessions.sql';
+import { teamSessionFilterSql } from '../team-member-repos.sql';
 import type { TeamScope } from '../team-scope';
 
 /**
@@ -232,9 +228,12 @@ export class AttributionUsageService {
     opts: AttributionUsageOptions,
   ): Promise<AttributionUsageRunRow[]> {
     const repoIdsLiteral = `{${repoIds.join(',')}}`;
-    // Team access mode — the ids this caller may read; nothing at all in a
-    // `transparent` team. See `scopedUserFilterSql`.
-    const ownerFilter = scopedUserFilterSql(opts.scope, 'l');
+    // Team access mode and session rules; nothing at all in a `transparent` team without rules.
+    const ownerFilter = teamSessionFilterSql(opts.scope, {
+      logsAlias: 'l',
+      rootId: sql`l.session_id`,
+      repoId: sql`lr.repo_id`,
+    });
     const branchFilter =
       opts.branches.length > 0
         ? sql`AND COALESCE(l.git_branch, 'no branch') IN (${textList(opts.branches)})`

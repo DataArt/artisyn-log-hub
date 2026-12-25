@@ -10,6 +10,8 @@
 //
 // Needs `npm ci` in m2m/ (the generator's build) and the `docker compose` CLI (no daemon).
 //
+// Step 12b: session rules of a team repository (2026-12-22-team-repo-tag-subset, AC-17).
+//
 // Covered elsewhere: the first sign-in per auth mode (S-AUTH-07 step 7, S-AUTH-10 step 18), the
 // token on session, analytics, admin and hook routes (contract rows F28-token-on-*), every route's
 // answers and errors (contract family f28).
@@ -436,6 +438,39 @@ test('@S-M2M-01 M2M API: a platform sets up users, teams, keys, settings and hoo
       } finally {
         await context.close();
       }
+    });
+
+    await test.step('12b. AC-17 (2026-12-22 team-repo-tag-subset). the platform sets the session rules of the team repository: the owner sees the rule and only the sessions it allows; an invalid expression names its place and changes nothing', async () => {
+      const rules = `/teams/${ids.team}/repositories/${ids.teamRepo}/session-rules`;
+      const applied = () => expect.poll(async () => (await m2m.expectCall(200, 'GET', rules)).status, { timeout: 30_000 }).toBe('applied');
+      expect(await m2m.expectCall(200, 'GET', rules)).toEqual({ defaultPolicy: 'allow', rules: [], status: 'applied' });
+      expect(await teamSessions(lead)).toEqual(expect.arrayContaining([annSession, ben.sessionId]));
+
+      const saved = await m2m.expectCall(200, 'PUT', rules, { defaultPolicy: 'deny', rules: [{ expression: 'env=dev and not variant=v2' }] });
+      const rule = { id: expect.any(Number), expression: 'env=dev and not variant=v2' };
+      expect(saved).toEqual({ defaultPolicy: 'deny', rules: [rule], status: 'applying' });
+      await applied();
+      expect(await teamSessions(lead)).toEqual([]);
+
+      const refused = await m2m.expectError(400, 'validation_failed', 'PUT', rules, {
+        defaultPolicy: 'allow',
+        rules: [{ expression: 'env=dev' }, { expression: 'env=dev and' }],
+      });
+      expect(refused).toMatchObject({ ruleIndex: 1, position: expect.any(Number) });
+      expect(await m2m.expectCall(200, 'GET', rules)).toEqual({ defaultPolicy: 'deny', rules: [rule], status: 'applied' });
+
+      const { context, page: leadPage } = await browserAs(browser, stand.url, lead, `/#/teams/${ids.team}`);
+      try {
+        await leadPage.getByTestId('tab-team-repositories').click();
+        await expect(leadPage.getByTestId('team-repo-session-rules')).toContainText('Deny all');
+        await expect(leadPage.getByTestId('team-repo-session-rule')).toHaveText(['env=dev and not variant=v2']);
+      } finally {
+        await context.close();
+      }
+
+      await m2m.expectCall(200, 'PUT', rules, { defaultPolicy: 'allow', rules: [] });
+      await applied();
+      expect(await teamSessions(lead)).toEqual(expect.arrayContaining([annSession, ben.sessionId]));
     });
 
     await test.step('13. AC-7, AC-17, a user’s own repository: added before any upload it is in the user’s UI with all its settings; the first upload uses the same repository', async () => {

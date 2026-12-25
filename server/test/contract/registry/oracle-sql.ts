@@ -136,6 +136,42 @@ export function listedRootsSql(repoParam: string): string {
                              AND lc.repo_id = ${repoParam}))`;
 }
 
+/**
+ * Statements for `arrange`: one session rule on the team link `linkId`, as a finished
+ * recalculation leaves it. The rule gets the id `900 + linkId`. `matches`: the matching roots
+ * (`sessions.id`) with their matched tags. The world has no filtered link, because every other row
+ * reads its team views unfiltered.
+ */
+export function sessionRuleStateSql(
+  linkId: number,
+  policy: 'allow' | 'deny',
+  expression: string,
+  matches: [rootId: number, tags: { key: string; value: string }[]][],
+): string {
+  const ruleId = 900 + linkId;
+  const rows = matches.map(
+    ([rootId, tags]) =>
+      `(${linkId}, ${rootId}, ${ruleId}, '${JSON.stringify(tags)}')`,
+  );
+  return `
+    UPDATE team_repositories SET session_policy = '${policy}' WHERE id = ${linkId};
+    INSERT INTO team_repository_session_rules (id, team_repository_id, position, expression)
+    VALUES (${ruleId}, ${linkId}, 0, '${expression}');
+    INSERT INTO team_repository_session_matches (team_repository_id, session_id, rule_id, matched_tags)
+    VALUES ${rows.join(', ')};`;
+}
+
+/**
+ * A recalculation of the link that has checked the roots up to `cursor` and failed; its next attempt
+ * is far away, so nothing goes on with it during the row.
+ */
+export function failedRulesRunSql(linkId: number, cursor: number): string {
+  return `
+    INSERT INTO team_session_rules_queue
+           (team_repository_id, status, cursor_session_id, attempts, next_attempt_at)
+    VALUES (${linkId}, 'failed', ${cursor}, 3, now() + interval '1 day');`;
+}
+
 // ---------------------------------------------------------------------------------------------
 // OKF usage (2026-11-21 OKF tab minimal) — shared by F19 (session route) and F21 (repo route).
 // Written from docs/knowledgebase/algorithms/okf-usage-counting.md, one metric at a time.

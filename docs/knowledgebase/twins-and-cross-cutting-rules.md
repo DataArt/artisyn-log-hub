@@ -6,7 +6,7 @@ tags:
   - twins
   - invariants
   - backward-compatibility
-generated: { by: "claude-code", at: "2026-12-23T20:30:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-25T15:30:00+04:00" }
 ---
 
 # Twins Registry and Cross-Cutting Rules
@@ -153,7 +153,11 @@ in Rust that must pass the Log Hub doc's rows unchanged. The rows' `NODE_ENV` is
 - **New background job or queue** → a queue table claimed with `FOR UPDATE SKIP LOCKED` by every
   cluster worker, a lease that returns lapsed `processing` rows, transient-error retry. Copy
   [upload-queue.md](upload-queue.md); other users of the pattern are listed in
-  [db-tables.md](db-tables.md) (`otel_reclass_queue`, `team_repo_recompute_queue`).
+  [db-tables.md](db-tables.md) (`otel_reclass_queue`, `team_repo_recompute_queue`,
+  `team_session_rules_queue`).
+- **New read that shows a team sessions** → `teamSessionFilterSql` with the root session and the
+  repository, before any "own session" shortcut or one-repository-per-session pick. See
+  [team-session-rules.md](team-session-rules.md) § "Adding a team read".
 - **New list or analytics read** → read derived per-session tables, never stored transcripts
   (`log_blocks`); add it to the perf `-heavy` scenarios. See
   [server-conventions.md](server-conventions.md) § "Gotchas".

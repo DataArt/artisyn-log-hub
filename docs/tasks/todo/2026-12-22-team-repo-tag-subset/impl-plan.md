@@ -133,7 +133,7 @@ status: 'applied' | 'applying' | 'failed' }`; request body
 | `PUT /api/v1/teams/:teamId/repositories/:linkId/session-rules` (new) | owner / manager; plain member 403, others 404 | body above, replaces everything | 200 `SessionRules`; 400 `{ message, ruleIndex, position }` |
 | `POST /api/v1/teams/:teamId/repositories/:linkId/session-rules/preview` (new) | same | body above, not saved | 200 `{ total, visible, visibleUntagged }`; same 400 |
 | `GET /api/v1/teams/:teamId/repositories/:linkId/session-rules/tag-values` (new) | same | none | 200 `{ tags: Record<key, { value, sessionCount }[]>, ignoredKeyPrefixes: string[], maxKeyLength: number, maxValueLength: number }`: `otel` tags of all current members' sessions, rules ignored; the prefixes are those of keys Log Hub never stores (`OTEL_TAG_DENY_PREFIXES`), and a longer key or value (64 / 256 characters) is not stored either |
-| `GET /api/v1/repositories/:repoId/sessions/:sessionId/team-visibility?teamId=` (new) | same access as the session's other routes: 404 when the caller cannot open it | optional `teamId`, the team view the session is opened in; it decides access only and does not narrow the entries | 200 `{ teamId, teamName, repoUrl, visible, reason: 'rule' \| 'default-policy' \| 'not-checked-yet', expression: string \| null, matchedTags: { key, value }[] }[]`: one entry per filtered link the caller owns or manages, else `[]` |
+| `GET /api/v1/repositories/:repoId/sessions/:sessionId/team-visibility?teamId=` (new) | same access as the session's other routes: 404 when the caller cannot open it | optional `teamId`, the team view the session is opened in; it decides access only and does not narrow the entries | 200 `{ teamId, teamName, repoUrl, visible, reason: 'rule' \| 'default-policy' \| 'not-checked-yet', expression: string \| null, matchedTags: { key, value }[], defaultPolicy, rules: { expression, matched }[], sessionTags: { key, value }[] }[]`: one entry per filtered link the caller owns or manages, else `[]` |
 | `GET /api/m2m/v1/teams/:teamId/repositories/:id/session-rules` (new) | M2M caller, action `session-rules.read` | none | 200 `SessionRules`; 404 `team_not_found` / `repository_not_found` |
 | `PUT /api/m2m/v1/teams/:teamId/repositories/:id/session-rules` (new) | M2M caller, action `session-rules.update` | body above | 200 `SessionRules`; 400 `validation_failed` with `ruleIndex`, `position`; same 404 |
 
@@ -205,8 +205,8 @@ status: 'applied' | 'applying' | 'failed' }`; request body
   value over the stored length, gets an amber hint instead, saying that Log Hub never stores it and the rule cannot match; Save is still possible.
 - The count reloads after a pause in typing and is replaced by the hint while a rule is incomplete. With no
   OTEL tags a hint says so and typing still works.
-- **Summary banner** (`session-summary-visibility-banner.svg`): one line per entry of the team-visibility
-  route; nothing is rendered for an empty list.
+- **Summary tile** (changed after the first try, see FR-12): a "Team rule" stat tile with the expression,
+  from the entries of the team-visibility route for the current team; nothing for an empty list.
 
 ## Implementation Chunks
 

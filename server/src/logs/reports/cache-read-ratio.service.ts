@@ -9,7 +9,7 @@ import {
   parseGroupByAttrKey,
   type ParsedAttributeFilter,
 } from '../attribute-filter.sql';
-import { scopedUserFilterSql } from '../analytics/scoped-sessions.sql';
+import { teamSessionFilterSql } from '../team-member-repos.sql';
 import { cacheReadRatio } from '../cache-ratio.sql';
 import type { CacheThresholdSource } from '../repositories.service';
 import type { CauseStatsScope } from '../session-cause-stats-writer';
@@ -623,9 +623,12 @@ export class CacheReadRatioService {
     opts: CacheReadRatioOptions,
   ): Promise<CacheRatioSessionRow[]> {
     const repoIdsLiteral = `{${repoIds.join(',')}}`;
-    // Team access mode — the ids this caller may read; nothing at all in a
-    // `transparent` team. See `scopedUserFilterSql`.
-    const ownerFilter = scopedUserFilterSql(opts.scope, 'l');
+    // Team access mode and session rules; nothing at all in a `transparent` team without rules.
+    const ownerFilter = teamSessionFilterSql(opts.scope, {
+      logsAlias: 'l',
+      rootId: sql`l.session_id`,
+      repoId: sql`lr.repo_id`,
+    });
     // `IN (list of bound params)` rather than `= ANY($n::text[])`: drizzle expands an
     // array placeholder into a comma-separated *parameter list*, so the `::text[]` form
     // reaches Postgres as `($6)::text[]` with a plain string bound to it and fails with

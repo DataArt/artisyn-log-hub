@@ -4,11 +4,8 @@ import { eq, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE } from '../../database/database.constants';
 import type { DrizzleDb } from '../../database/database.module';
 import * as schema from '../../database/schema';
-import {
-  num,
-  scopedUserFilterSql,
-  textList,
-} from '../analytics/scoped-sessions.sql';
+import { num, textList } from '../analytics/scoped-sessions.sql';
+import { teamSessionFilterSql } from '../team-member-repos.sql';
 import {
   attributeFilterSql,
   type ParsedAttributeFilter,
@@ -923,9 +920,13 @@ export class ExecutiveSummaryService {
     opts: ExecutiveSummaryOptions,
   ): Promise<ExecutiveSummaryReport> {
     const repoIdsLiteral = `{${repoIds.join(',')}}`;
-    // Team access mode — the ids this caller may read; nothing at all in a
-    // `transparent` team. See `scopedUserFilterSql`.
-    const ownerFilter = scopedUserFilterSql(opts.scope, 'l');
+    // Team access mode and session rules; nothing at all in a `transparent` team without rules.
+    // Every section's query aliases `logs` as `l` and reads its `artisyn` row, i.e. the root.
+    const ownerFilter = teamSessionFilterSql(opts.scope, {
+      logsAlias: 'l',
+      rootId: sql`l.session_id`,
+      repoId: sql`lr.repo_id`,
+    });
     // `IN (list of bound params)` rather than `= ANY($n::text[])`: drizzle expands an
     // array placeholder into a comma-separated *parameter list*, so the `::text[]` form
     // reaches Postgres as `($6)::text[]` with a plain string bound to it and fails with

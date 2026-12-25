@@ -20,8 +20,16 @@ A scope has at most one budget per period: one daily, one weekly and one monthly
 budget of the same period is refused with *A month budget already exists for this scope*.
 
 Team spend counts the sessions of members who acknowledged the team notice, in the team's
-repositories, as far as the team's access mode makes them visible to the team. Who may see a
-team budget:
+repositories, as far as the team's access mode makes them visible to the team. Sessions that the
+[session rules](session-rules.md) of a team repository hide
+from the team do not count, also not for the team owner. Sessions without tags follow the default policy
+of these rules. A personal budget of the same repository still counts all of the owner's sessions.
+
+A change of the rules changes the spend of past days too, because Log Hub computes it from the sessions
+the team sees. While new rules are being applied, the spend starts low and fills up. A notice that was
+already sent stays.
+
+Who may see a team budget:
 
 - **Team owner and managers** see and change the team's budgets (see
   [Team roles and access modes](team-roles.md)).

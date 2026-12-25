@@ -3,7 +3,7 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { DrizzleDb } from '../database/database.module';
 import * as schema from '../database/schema';
 import {
@@ -12,6 +12,7 @@ import {
   type RepositoriesService,
   type RepositoryRow,
 } from './repositories.service';
+import { teamSessionRulesCondition } from './team-member-repos.sql';
 
 /** What a caller admitted to a session's raw logs may read them by. */
 export interface SessionLogsAccess {
@@ -32,7 +33,8 @@ export interface SessionLogsAccess {
  * - whatever `assertRepoAccess` throws;
  * - 404 when the session is not linked (through its artisyn log) to this repo — or, in a team
  *   view, to one of the team's rows for the same `repoUrl` owned by a current member — or
- *   has been soft-deleted;
+ *   has been soft-deleted, or — in a team view, its owner included — is hidden by the session
+ *   rules of the team's link;
  * - 404 when the session's owner is not visible to the caller (FR-6: "not yours" answers
  *   like "no such session");
  * - 403 when the owner is visible but the caller's team role does not reach raw logs.
@@ -62,10 +64,13 @@ export async function resolveSessionLogsAccess(
       ? eq(schema.logRepositories.repoId, repoIds[0])
       : inArray(schema.logRepositories.repoId, repoIds);
 
+  const scope = await repositoriesService.resolveTeamScope(user, teamId);
+
   // Step 1: verify session belongs to this repo (or any team-member repo with the
   // same repoUrl) via the artisyn log's repo link.
   // (Only artisyn logs are linked in log_repositories; claude logs share the session row.)
-  // Also reject if the session has been soft-deleted.
+  // Also reject if the session has been soft-deleted, or is hidden by the team link's session
+  // rules: checked here, before the owner shortcut of step 1b.
   const [sessionCheck] = await db
     .select({
       sessionRowId: schema.sessions.id,
@@ -83,6 +88,10 @@ export async function resolveSessionLogsAccess(
         repoCondition,
         eq(schema.logs.logType, 'artisyn'),
         eq(schema.sessions.deleted, false),
+        teamSessionRulesCondition(scope, {
+          rootId: sql`${schema.sessions.id}`,
+          repoId: sql`${schema.logRepositories.repoId}`,
+        }),
       ),
     );
 
@@ -123,7 +132,6 @@ export async function resolveSessionLogsAccess(
     if (teamId === undefined || ownerId === undefined) {
       throw sessionNotFound();
     }
-    const scope = await repositoriesService.resolveTeamScope(user, teamId);
 
     if (scope.accessMode === 'transparent') {
       if (!(await isCurrentMember(db, teamId, ownerId))) {

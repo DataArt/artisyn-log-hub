@@ -13,6 +13,10 @@ import {
   type TreeEffortSplitRow,
 } from './session-effort.sql';
 import { loadTreeCostRows, readTreeCost } from './session-tree-cost.sql';
+import {
+  teamSessionFilterSql,
+  type TeamRowScope,
+} from './team-member-repos.sql';
 
 // Calls, tokens and cost of one part of a level (`GET …/sessions/:sessionId/effort`).
 /** Calls, tokens and cost of one part of a session. */
@@ -309,13 +313,14 @@ export class SessionEffortService {
   async findSessionDbId(
     repoIds: number[],
     sessionId: string,
-    visibleUserIds: number[] | null,
+    scope: TeamRowScope,
   ): Promise<number | null> {
     if (repoIds.length === 0) return null;
-    const ownerFilter =
-      visibleUserIds === null
-        ? sql``
-        : sql`AND l.user_id = ANY(${`{${visibleUserIds.join(',')}}`}::int[])`;
+    const ownerFilter = teamSessionFilterSql(scope, {
+      logsAlias: 'l',
+      rootId: sql`l.session_id`,
+      repoId: sql`lr.repo_id`,
+    });
     const result = await this.db.execute(sql`
       SELECT s.id
       FROM sessions s

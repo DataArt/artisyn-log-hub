@@ -133,7 +133,8 @@ address (`live=`), so **Back** closes it and a link to it opens the same node. C
 Esc. Like the OTEL tabs, it uses OTEL data only.
 
 **The tree** on the left: **Home** → each of your teams (by name) and **No team** (your own
-repositories that are linked to none of your teams) → repositories → sessions (owner email on
+sessions that none of your teams shows: the repository is linked to no team of yours, or the teams'
+[session rules](session-rules.md) leave the session out) → repositories → sessions (owner email on
 the first line, the start of the first prompt on the second) → their agents (the main agent and
 sub-agents). Live rows are shown normally; sessions and agents that stopped in the last 2 hours
 stay, greyed with an **ended** chip. Click a row to show it in the middle; hover a row and click ⓘ
@@ -451,6 +452,10 @@ Where tags show up:
   by**.
 - **Spend** — a **Tag: &lt;key&gt;** slice that splits cost by the key's values plus "(untagged)".
 - The repository header lists the tags used in the current period, branch and user scope.
+- **Team repositories** — the team owner and managers can use tags to
+  [show the team only some sessions](session-rules.md) of a
+  repository, for example only those with `env=stand`. Sessions without tags follow the default policy of
+  the repository there.
 
 Rules:
 
@@ -467,7 +472,8 @@ Rules:
   timestamp, a build number — creates a new tag per value. Log Hub still records it but marks the
   key with a warning (more than 10 values of one key in a session) that tells you to remove it
   from `OTEL_RESOURCE_ATTRIBUTES`. A session keeps at most 500 tag pairs; when it reaches that
-  limit the session header says so.
+  limit the session header says so. Tags over the limit are not stored, so no filter, grouping or team
+  rule can match them.
 
 Older hooks set labels in a `context` list of `log-hub.json` (or `CTX_*` variables in an old
 `.env`). The hook no longer reads it; labels recorded that way were kept and now show as tags. Move

@@ -53,6 +53,7 @@ import { type SpooledUpload, spoolUpload } from './ingest-body';
 import { IngestProgress } from './ingest-progress';
 import { NdjsonTolerance } from './ndjson-parser';
 import { loadHarnessSnapshot } from './harness-snapshot';
+import { teamSessionCondition } from './team-member-repos.sql';
 import {
   projectHarnessSnapshotForViewer,
   stripArtisynLine,
@@ -1261,18 +1262,16 @@ export class RepositoryExportImportService {
     // and therefore deliberately does NOT take `buildSessionListConditions`' per-caller
     // `ownerCondition`. The one access-mode rule that does reach it is the
     // disclosure-acknowledgement gate — a member who has not acknowledged the disclosure is
-    // invisible to the team owner, exports included. `null` (a `transparent` team, or
-    // the personal view) emits no user predicate at all.
-    const visibleUserIds =
-      teamId === undefined
-        ? null
-        : await this.repositoriesService.resolveExportVisibleUserIds(teamId);
-    const visibilityCondition =
-      visibleUserIds === null
-        ? undefined
-        : visibleUserIds.length === 0
-          ? sql`false`
-          : inArray(logs.userId, visibleUserIds);
+    // invisible to the team owner, exports included. The session rules of the team's link
+    // apply too: the export holds only sessions the team sees.
+    const visibilityCondition = teamSessionCondition(
+      await this.repositoriesService.resolveExportScope(teamId),
+      {
+        logsAlias: 'logs',
+        rootId: sql`${logs.sessionId}`,
+        repoId: sql`${logRepositories.repoId}`,
+      },
+    );
 
     const scopeCondition = this.buildScopeCondition(scope, filters);
 

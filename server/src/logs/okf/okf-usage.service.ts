@@ -23,6 +23,10 @@ import {
   type ScopedRootSession,
 } from '../analytics/scoped-sessions.sql';
 import { descendantSessionsCte } from '../session-tree.sql';
+import {
+  teamSessionFilterSql,
+  type TeamRowScope,
+} from '../team-member-repos.sql';
 import { loadBoundOkfExternalSnapshots } from './okf-external-snapshot';
 import {
   toCountingExternal,
@@ -185,14 +189,15 @@ export class OkfUsageService {
   async findSessionDbId(
     repoIds: number[],
     sessionId: string,
-    visibleUserIds: number[] | null,
+    scope: TeamRowScope,
   ): Promise<number | null> {
     if (repoIds.length === 0) return null;
     const repoIdsLiteral = `{${repoIds.join(',')}}`;
-    const ownerFilter =
-      visibleUserIds === null
-        ? sql``
-        : sql`AND l.user_id = ANY(${`{${visibleUserIds.join(',')}}`}::int[])`;
+    const ownerFilter = teamSessionFilterSql(scope, {
+      logsAlias: 'l',
+      rootId: sql`l.session_id`,
+      repoId: sql`lr.repo_id`,
+    });
     const result = await this.db.execute(sql`
       SELECT s.id
       FROM sessions s

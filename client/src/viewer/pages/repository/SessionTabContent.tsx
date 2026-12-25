@@ -11,6 +11,7 @@ import { SessionLogView } from './session-log/SessionLogView';
 import { RawLogsTab } from './session-log/RawLogsTab';
 import { SessionUsageTab } from './session-log/usage/SessionUsageTab';
 import { SessionSummaryTab } from './session-log/summary/SessionSummaryTab';
+import { SummaryTeamRuleTile } from './session-log/summary/SummaryTeamRuleTile';
 import { useAiToolVersions } from '../../hooks/useAiToolVersions';
 import { AdvisorTab } from './AdvisorTab';
 import type { SessionUsage } from './session-log/usage/session-usage-derive';
@@ -131,6 +132,15 @@ export function SessionTabContent({
 
   return sessionTab === 'summary' ? (
     <SessionSummaryTab
+      teamRuleTile={
+        teamId !== undefined && (
+          <SummaryTeamRuleTile
+            repoId={repoId}
+            sessionId={selectedSession.sessionId}
+            teamId={teamId}
+          />
+        )
+      }
       selectedSession={selectedSession}
       parsedLogs={parsedLogs}
       logsQuery={logsQuery}

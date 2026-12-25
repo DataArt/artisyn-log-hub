@@ -57,6 +57,10 @@ shape and change surface, the **Detected issues** findings (for example "Low cac
 **Extended details** with token, cache and sub-agent figures, and **Where to look next** (see
 above).
 
+If you own or manage a team that limits this repository by
+[session rules](session-rules.md) and open the session in that
+team, a **Team rule** tile shows the rule that lets the team see it (**Allow all** when no rule does).
+
 ### Info
 
 Session metadata in collapsible sections, plus the token and cost table:

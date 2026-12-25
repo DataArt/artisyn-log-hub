@@ -38,6 +38,11 @@ import {
   resolveUserTeamForUrl,
   seedTeamRepoConfig,
 } from '../logs/team-repo-config';
+import {
+  isFiltered,
+  TeamSessionRulesService,
+  type SessionRules,
+} from '../logs/session-rules/team-session-rules.service';
 import { UsersService } from '../users/users.service';
 import { SecretScanService } from '../secrets/secret-scan.service';
 import { TeamRepoRecomputeService } from './team-repo-recompute.service';
@@ -74,12 +79,19 @@ interface PageOptions {
 
 /**
  * The background team-scope recompute queued when a repository is linked has not finished
- * (a `failed` row does not count: it is not going to finish).
+ * (a `failed` row does not count: it is only retried once in a while).
  */
 const RECOMPUTE_PENDING = sql<boolean>`EXISTS (
   SELECT 1 FROM team_repo_recompute_queue q
    WHERE q.team_repository_id = team_repositories.id
      AND q.status IN ('pending', 'processing'))`;
+
+/** Of a repository linked while the list was being read. */
+const NO_SESSION_RULES: SessionRules = {
+  defaultPolicy: 'allow',
+  rules: [],
+  status: 'applied',
+};
 
 function teamNameTaken(cause: unknown): ConflictException {
   return new ConflictException('Team name already taken', {
@@ -96,6 +108,7 @@ export class TeamsService {
     private readonly teamRepoRecompute: TeamRepoRecomputeService,
     private readonly configService: ConfigService,
     private readonly secretScan: SecretScanService,
+    private readonly sessionRules: TeamSessionRulesService,
   ) {}
 
   /** Without `accessMode` the team is `restricted` (the column default). */
@@ -616,7 +629,20 @@ export class TeamsService {
    * (FR-1: a non-member's rows of the same URL never count).
    */
   async getTeamRepositories(teamId: number) {
-    return this.db
+    const links = await this.db
+      .select({ id: schema.teamRepositories.id })
+      .from(schema.teamRepositories)
+      .where(eq(schema.teamRepositories.teamId, teamId));
+    const rulesByLink = await this.sessionRules.readMany(
+      links.map((link) => link.id),
+    );
+    const filteredIds = [...rulesByLink]
+      .filter(([, rules]) => isFiltered(rules))
+      .map(([linkId]) => linkId);
+    const visibleCounts =
+      await this.sessionRules.visibleSessionCounts(filteredIds);
+
+    const rows = await this.db
       .select({
         /**
          * Id of the link between the team and the repository. It is not a repository id: use
@@ -634,11 +660,6 @@ export class TeamsService {
          * recorded a session in the repository yet.
          */
         repositoryId: min(schema.repositories.id),
-        /**
-         * Number of sessions that the current members recorded in the repository, also those you
-         * may not see and those without a prompt or a transcript, which the session list leaves
-         * out. Sub-agents are not counted.
-         */
         sessionCount: countDistinct(schema.logRepositories.logId),
         /**
          * Whether Log Hub is still computing the statistics of the repository with the settings of
@@ -670,6 +691,26 @@ export class TeamsService {
         schema.teamRepositories.addedAt,
       )
       .orderBy(asc(schema.teamRepositories.repoUrl));
+
+    return rows.map((row) => ({
+      ...row,
+      /**
+       * Number of sessions that the current members recorded in the repository, also those you
+       * may not see and those without a prompt or a transcript, which the session list leaves
+       * out. Sub-agents and the sessions that `sessionRules` hide from the team are not counted.
+       */
+      sessionCount: filteredIds.includes(row.id)
+        ? (visibleCounts.get(row.id) ?? 0)
+        : row.sessionCount,
+      /** Which sessions of the repository the team sees: a policy and rules on session tags. */
+      sessionRules: rulesByLink.get(row.id) ?? NO_SESSION_RULES,
+    }));
+  }
+
+  /** 404 unless `linkId` is a repository link of the team. */
+  async assertTeamLink(teamId: number, linkId: number): Promise<void> {
+    const [link] = await this.listTeamLinks(teamId, { linkId, limit: 1 });
+    if (!link) throw new NotFoundException('Repository not found');
   }
 
   /** The team's links without anything derived from session data. */

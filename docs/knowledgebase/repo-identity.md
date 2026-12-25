@@ -6,7 +6,7 @@ tags:
   - repositories
   - ingest
   - hooks
-generated: { by: "claude-code", at: "2026-12-24T17:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-25T15:30:00+04:00" }
 ---
 
 # Repository Identity
@@ -130,6 +130,17 @@ ingest already created for that user. Per group, in one transaction:
 - `team_repositories.repo_url` is rewritten from each old URL to the identity in teams where the
   owner is a member or the owner, skipping teams that already list the identity.
 
+**Team session rules.** All three phases that move sessions or links to another URL do it in one
+transaction per group with `logs/session-rules/session-rules-url-move.ts`:
+
+- `migrateLocalRepoIdentities()` and `backfillRepoUrls()` call `applySessionUrlMove`;
+  `backfillTeamRepoUrls()` joins the links of one team that share a canonical URL (`mergeTeamLinks`).
+- When a team linked both URLs, the link that receives the sessions never gets wider. With two different
+  filters it becomes "deny all" without rules, and a warning is logged.
+- Every link with rules of the affected URLs is recalculated, and hides the sessions until then.
+
+Details: [team-session-rules.md](team-session-rules.md) § "Startup URL merges".
+
 **Idempotent.** Identity rows are excluded from detection, so a second start finds nothing and logs
 `Local repo identity migration: nothing to do`.
 
@@ -142,6 +153,7 @@ the hook does not know the owner's email, so it cannot build the identity.
 
 ## Related
 
+- [team-session-rules.md](team-session-rules.md) — which sessions of a linked URL a team sees
 - [db-tables.md](db-tables.md) — `repositories`, `log_repositories`, `team_repositories`
 - [hook-api-versioning.md](hook-api-versioning.md) — the additive `cwd` field
 - [server-endpoint-map.md](server-endpoint-map.md) — `GET /api/v1/repositories/:repoId` (optional `teamId`)

@@ -84,9 +84,12 @@ session tags.
 - FR-11 (strict isolation — owner's decision, 2026-12-25): while a rule or policy change is being
   applied, the team sees only the sessions already checked under the new rules, for both default
   policies.
-- FR-12 (reason — owner's decision, 2026-12-25): a banner at the top of the session's Summary tab, and
-  the API behind it, show why the session is visible to or hidden from a team, only to that team's
-  owner and managers.
+- FR-12 (reason — owner's decision, 2026-12-25, changed the same day after trying it): a "Team rule" tile
+  next to Cost on the session's Summary tab shows only the expression that lets the session into the
+  team it is opened in, only to that team's owner and managers. Other teams are never mentioned and the
+  personal view has no tile. The API behind it still gives the reason, also for a hidden session.
+  A click on the tile opens a dialog with all rules, which of them match and why, and the session's
+  tags. Ten and more long rules must not break the tile, the dialog or the Repositories tab.
 - FR-13 (machine-to-machine API — owner's decision, 2026-12-25): `/api/m2m/v1/teams/...` reads and
   changes a link's policy and rules.
 - FR-14 (budgets — owner's decision, 2026-12-25): a budget on a filtered link counts only the
@@ -98,7 +101,7 @@ session tags.
 
 ![Session rules dialog: a tag typed by hand that no session has yet (FR-4, AC-21)](wireframes/session-rules-editor-new-value.svg)
 
-![Session Summary tab: banner with the reason a session is visible or hidden (FR-12)](wireframes/session-summary-visibility-banner.svg)
+![Session Summary tab: the first idea, a banner with the reason; replaced by the "Team rule" tile (FR-12)](wireframes/session-summary-visibility-banner.svg)
 
 ![Team Repositories tab: policy and expression on filtered links, applying and failed states (FR-7, FR-11)](wireframes/team-repositories-filtered-links.svg)
 
@@ -136,8 +139,8 @@ session tags.
       matching; a batch that leaves the tag set unchanged causes no re-evaluation.
 - [ ] AC-15 (FR-11): during a recalculation, under either default policy, no team view shows a session
       not yet checked under the new rules.
-- [ ] AC-16 (FR-12): the team's owner and managers see the banner with the result and the reason on the
-      Summary tab; a plain member gets it neither in the UI nor in the API.
+- [ ] AC-16 (FR-12): the team's owner and managers see the "Team rule" tile on the Summary tab of a session
+      opened in the team; a plain member gets the rule neither in the UI nor in the API.
 - [ ] AC-17 (FR-13): policy and rules can be read and replaced through the machine-to-machine API, with
       the same validation as in the UI.
 - [ ] AC-18 (FR-14): after a rule change is applied, the budget's spent amount for the current period
@@ -203,9 +206,9 @@ session tags.
 - A new tag and the session's re-evaluation are committed together, so no team view shows the session
   by its old result once the tag is stored; until its first tag arrives a session is untagged and
   follows the default policy.
-- The Summary banner has one line per filtered link of the session whose team the viewer owns or
-  manages, and is absent when there is none.
-- The banner gives no access to hidden sessions: a hidden session of another member still answers 404,
+- The Summary tile is absent when the current team does not limit the repository; it reads "Allow all"
+  when the policy, not a rule, lets the session in.
+- The API gives no access to hidden sessions: a hidden session of another member still answers 404,
   so "hidden" is seen only by a viewer who can open the session outside that team.
 - API, reason: a session route returns, for the links the caller owns or manages, `{ teamId, teamName,
   repoUrl, visible, reason: 'rule' | 'default-policy' | 'not-checked-yet', expression, matchedTags }[]`; it is

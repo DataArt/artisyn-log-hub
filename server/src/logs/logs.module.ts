@@ -73,6 +73,8 @@ import { SessionLogsDeltaService } from './session-logs-delta.service';
 import { SessionLogsStreamService } from './session-logs-stream.service';
 import { SessionLogPartsService } from './session-log-parts.service';
 import { SessionReextractService } from './session-reextract.service';
+import { TeamSessionRulesQueueService } from './session-rules/team-session-rules-queue.service';
+import { TeamSessionRulesService } from './session-rules/team-session-rules.service';
 import { ToolMonitorConfigService } from './tool-monitoring/tool-monitor-config.service';
 import { ToolMonitoringHookController } from './tool-monitoring/tool-monitoring-hook.controller';
 import { ToolMonitoringController } from './tool-monitoring/tool-monitoring.controller';
@@ -210,6 +212,10 @@ import { WorkflowsBackfillService } from './workflows-backfill.service';
     // Re-extracts a tree's transcript stats after its artisyn edit records changed (2026-11-23
     // session-logs-streaming DD-22); LogsService nudges it after the ingest commit. Governed.
     SessionReextractService,
+    // Checks the sessions of a team's repository link again after its session rules changed. Governed.
+    TeamSessionRulesQueueService,
+    // Session rules of a team's repository link, for the teams and M2M controllers.
+    TeamSessionRulesService,
     // One worker thread per process for the synchronous transcript extractors.
     ExtractionThread,
     // Budgets: scope access (DD-2), CRUD + event log, the caller-independent spend read model
@@ -227,6 +233,8 @@ import { WorkflowsBackfillService } from './workflows-backfill.service';
     UploadQueueService,
     BudgetsService,
     ToolMonitorConfigService,
+    TeamSessionRulesQueueService,
+    TeamSessionRulesService,
   ],
 })
 export class LogsModule implements NestModule {

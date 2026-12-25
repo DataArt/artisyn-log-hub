@@ -1323,9 +1323,99 @@ export const teamRepositories = pgTable(
     addedAt: timestamp('added_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
+    // What the team sees of a session that no session rule of the link matches.
+    sessionPolicy: varchar('session_policy', { length: 8 })
+      .$type<'allow' | 'deny'>()
+      .notNull()
+      .default('allow'),
   },
-  (table) => [unique().on(table.teamId, table.repoUrl)],
+  (table) => [
+    unique().on(table.teamId, table.repoUrl),
+    check(
+      'team_repositories_session_policy_check',
+      sql`${table.sessionPolicy} IN ('allow', 'deny')`,
+    ),
+  ],
 );
+
+/**
+ * Migration 0119: the ordered tag rules of a team repository link. An expression is parsed by
+ * `@loghub/session-rules`; a save replaces the whole list of the link.
+ */
+export const teamRepositorySessionRules = pgTable(
+  'team_repository_session_rules',
+  {
+    id: serial('id').primaryKey(),
+    teamRepositoryId: integer('team_repository_id')
+      .notNull()
+      .references(() => teamRepositories.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    expression: text('expression').notNull(),
+  },
+  (table) => [
+    unique('team_repository_session_rules_link_position_unique').on(
+      table.teamRepositoryId,
+      table.position,
+    ),
+  ],
+);
+
+/**
+ * Migration 0119: the ROOT sessions that match a rule of a team repository link, with the first
+ * matching rule and the tags that made it match. Written by `session-rules-writer.ts`. Soft delete
+ * (`purgeSessionChildData`) removes the rows explicitly; a hard delete and an unlink cascade.
+ */
+export const teamRepositorySessionMatches = pgTable(
+  'team_repository_session_matches',
+  {
+    teamRepositoryId: integer('team_repository_id')
+      .notNull()
+      .references(() => teamRepositories.id, { onDelete: 'cascade' }),
+    sessionId: integer('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    ruleId: integer('rule_id')
+      .notNull()
+      .references(() => teamRepositorySessionRules.id, { onDelete: 'cascade' }),
+    matchedTags: jsonb('matched_tags')
+      .$type<{ key: string; value: string }[]>()
+      .notNull()
+      .default([]),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.teamRepositoryId, table.sessionId] }),
+    index('idx_team_repository_session_matches_session').on(table.sessionId),
+    index('idx_team_repository_session_matches_rule').on(table.ruleId),
+  ],
+);
+
+/**
+ * Migration 0119: background queue of the recalculation that follows a change of a link's session
+ * rules. No row = the rules are applied; until then the team sees only the root sessions up to
+ * `cursorSessionId`. Cascaded with the link.
+ */
+export const teamSessionRulesQueue = pgTable('team_session_rules_queue', {
+  teamRepositoryId: integer('team_repository_id')
+    .primaryKey()
+    .references(() => teamRepositories.id, { onDelete: 'cascade' }),
+  status: varchar('status', { length: 16 }).notNull().default('pending'),
+  rulesVersion: integer('rules_version').notNull().default(1),
+  cursorSessionId: integer('cursor_session_id').notNull().default(0),
+  attempts: integer('attempts').notNull().default(0),
+  lastError: text('last_error'),
+  nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  enqueuedAt: timestamp('enqueued_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
 
 /**
  * Migration 0082: background queue of the team-scope recompute that follows adding a

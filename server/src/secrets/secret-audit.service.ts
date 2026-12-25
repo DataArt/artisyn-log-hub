@@ -12,6 +12,7 @@ import {
   sessionNotFound,
   type RepositoryRow,
 } from '../logs/repositories.service';
+import { linkHidesRootSql } from '../logs/session-rules/session-rules.sql';
 import {
   descendantSessionsCte,
   topAncestorIdsSql,
@@ -265,7 +266,7 @@ export class SecretAuditService {
   /**
    * Per fingerprint: how many other people / root sessions hold it in this repository URL — only
    * people who are current members of a team (any access mode) that has the URL and that the
-   * caller is a current member of too.
+   * caller is a current member of too, and only sessions that such a team's link does not hide.
    */
   private async othersByFingerprint(
     userId: number,
@@ -276,8 +277,8 @@ export class SecretAuditService {
     if (fingerprints.length === 0) return out;
     const rows = (
       await this.db.execute(sql`
-        WITH RECURSIVE shared_users AS (
-          SELECT DISTINCT tm2.user_id
+        WITH RECURSIVE shared_links AS (
+          SELECT tr.id AS link_id, tm2.user_id
             FROM team_repositories tr
             JOIN team_members tm1 ON tm1.team_id = tr.team_id AND tm1.user_id = ${userId}
             JOIN team_members tm2 ON tm2.team_id = tr.team_id AND tm2.user_id <> ${userId}
@@ -288,9 +289,10 @@ export class SecretAuditService {
             FROM repositories r
             JOIN log_repositories lr ON lr.repo_id = r.id
             JOIN logs l ON l.id = lr.log_id AND l.log_type = 'artisyn' AND l.user_id = r.user_id
-            JOIN shared_users su ON su.user_id = l.user_id
+            JOIN shared_links sl ON sl.user_id = l.user_id
             JOIN sessions s ON s.id = l.session_id AND NOT s.deleted
            WHERE r.repo_url = ${repoUrl}
+             AND NOT ${linkHidesRootSql(sql`sl.link_id`, sql`s.id`)}
         ),
         other_tree AS (
           SELECT o.id, o.session_id, o.id AS root_id, o.user_id, 0 AS depth FROM other_roots o

@@ -1,14 +1,14 @@
 ---
 type: "Reference"
 title: "Repo-Local Packages (packages/)"
-description: "The packages/ folder convention for TypeScript code shared by server, client and hook (@loghub/pricing, @loghub/bash-view, @loghub/tool-monitor, @loghub/binary-stub, @loghub/okf-access; client-only @loghub/recommendations): how the server consumes it (file: link, Node 24 type stripping, jest transform, ncc), how the client consumes it (Vite/tsconfig alias), how the hook consumes it (esbuild alias into its bundle, file: dev dependency for its tests), Docker, the rules a package must follow (including structural types for parser-backed packages), and how to add one."
+description: "The packages/ folder convention for TypeScript code shared by server, client and hook (@loghub/pricing, @loghub/bash-view, @loghub/tool-monitor, @loghub/binary-stub, @loghub/okf-access, @loghub/session-rules; client-only @loghub/recommendations): how the server consumes it (file: link, Node 24 type stripping, jest transform, ncc), how the client consumes it (Vite/tsconfig alias), how the hook consumes it (esbuild alias into its bundle, file: dev dependency for its tests), Docker, the rules a package must follow (including structural types for parser-backed packages), and how to add one."
 tags:
   - server
   - client
   - build
   - pricing
   - hook
-generated: { by: "claude-code", at: "2026-12-12T17:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-25T12:00:00+04:00" }
 ---
 
 # Repo-Local Packages (`packages/`)
@@ -24,6 +24,7 @@ their `.ts` sources directly.
 | `@loghub/binary-stub` (`packages/binary-stub/`) | The transcript binary-payload rule: `stripBinaryPayloads` (base64 `source` / `toolUseResult.file` → `{data/base64:"", bytes, width?, height?}` stub), `imageDimensions` (PNG/JPEG sniffed from bytes, own base64 decoder, `JPEG_SCAN_MAX_B64_CHARS` cap), `readBinaryInfo` (stub first, base64 fallback), types `BinaryInfo`, `BinaryHolder`. The hook bundles it; `hook/.claude/telemetry_tool/binary-stub.js` re-exports it and adds the hook-only `stripNdjsonBinary` / `stripUploadBody` | [packages/binary-stub/README.md](../../packages/binary-stub/README.md), [algorithms/transcript-binary-stub.md](algorithms/transcript-binary-stub.md) |
 | `@loghub/tool-monitor` (`packages/tool-monitor/`) | CLI tool monitoring rules: `TOOL_DENYLIST` (name + role), `validateToolName`, `normalizeToolName`, `denylistRole` and the constants `TOOL_NAME_MAX`, `CAPTURE_LIMIT_BYTES`, `STDIN_CAPTURE_LIMIT_BYTES`, `MAX_MONITORED_TOOLS`. The hook bundles it; `hook/.claude/telemetry_tool/tool-wrap-names.js` re-exports it next to the hook-only tool-wrap constants | [packages/tool-monitor/README.md](../../packages/tool-monitor/README.md), [algorithms/tool-monitor-name-validation.md](algorithms/tool-monitor-name-validation.md) |
 | `@loghub/okf-access` (`packages/okf-access/`) | The path-producing stage of the OKF access extraction: `extractOkfAccessPaths` (absolute paths per tool call, before root matching), `toolResultBytes`, and the lexical path helpers `resolveRepoPath`, `collapseDots`, `msysToWindows`, `collapseRepoRelative`, `toAbsolute`, `globStaticPrefix`, `normaliseExternalKey` (external KB key). Server only so far (re-exported by `path-normalise.ts`); uses `@loghub/bash-view` through a relative source import | [packages/okf-access/README.md](../../packages/okf-access/README.md), [algorithms/okf-access-extraction.md](algorithms/okf-access-extraction.md) |
+| `@loghub/session-rules` (`packages/session-rules/`) | The tag expressions of team-repository session rules: `parseTagExpression` (message and position for an invalid text), `printTagExpression`, `matchTagExpression`, `testedTags`, `firstMatch`, and the limits `MAX_EXPRESSION_LENGTH`, `MAX_NESTING_LEVELS`, `MAX_RULES_PER_LINK`. Server and client | [packages/session-rules/README.md](../../packages/session-rules/README.md), [algorithms/session-tag-rules.md](algorithms/session-tag-rules.md) |
 | `@loghub/recommendations` (`packages/recommendations/`) | The curated startup-context recommendations catalog: `CATALOG` (entry ids `startup.*`, stable, never reused), `CATALOG_VERSION`, `matchRecommendations(facts)` and the contract types `StartupFacts`, `CatalogEntry`, `RecommendationRow`. **Client only for now** (alias, no server `file:` dependency) — the System context anatomy tab's Recommendations modal; planned to be shared with the server by `2026-11-02-session-antipatterns` (ids `session.*`) | [packages/recommendations/README.md](../../packages/recommendations/README.md), [algorithms/startup-recommendations.md](algorithms/startup-recommendations.md), [sysctx-anatomy-tab.md](sysctx-anatomy-tab.md) |
 
 ## Hook

@@ -18,6 +18,7 @@ export default defineConfig({
       '@loghub/bash-view': path.resolve(dirname, '../packages/bash-view/src/index.ts'),
       '@loghub/binary-stub': path.resolve(dirname, '../packages/binary-stub/src/index.ts'),
       '@loghub/tool-monitor': path.resolve(dirname, '../packages/tool-monitor/src/index.ts'),
+      '@loghub/session-rules': path.resolve(dirname, '../packages/session-rules/src/index.ts'),
       '@loghub/recommendations': path.resolve(dirname, '../packages/recommendations/src/index.ts'),
       // User-doc sources (nav.json drives the in-app help menu); see user-docs/.
       '@loghub/user-docs': path.resolve(dirname, '../user-docs'),
