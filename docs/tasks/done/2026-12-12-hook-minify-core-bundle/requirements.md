@@ -6,7 +6,8 @@ description: "Ship the hook as thin minified entry files plus one shared minifie
 
 # 2026-12-12: Hook Bundles: Minify and Share Common Code via core.js
 
-**Status:** todo
+**Status:** done
+**Archived:** 2026-12-25
 **Priority:** medium
 **Type:** feature
 **Module(s):** hook (build and packaging), installer, docs

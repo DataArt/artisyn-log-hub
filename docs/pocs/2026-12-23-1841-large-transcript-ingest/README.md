@@ -12,7 +12,7 @@ generated: { by: "claude-code", at: "2026-12-23T19:00:00+04:00" }
 
 # PoC: bounded-memory ingest of large transcripts
 
-**Task:** [2026-12-23-large-transcript-ingest](../../tasks/todo/2026-12-23-large-transcript-ingest/requirements.md)
+**Task:** [2026-12-23-large-transcript-ingest](../../tasks/done/2026-12-23-large-transcript-ingest/requirements.md)
 (the choice between Node and Rust, and the storage format).
 
 **Questions**

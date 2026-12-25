@@ -6,7 +6,8 @@ description: "Users create Atlassian-style read-only personal access tokens (adm
 
 # 2026-12-22: Personal Access Tokens and an API Access Skill
 
-**Status:** todo
+**Status:** done
+**Archived:** 2026-12-25
 **Priority:** medium
 **Type:** feature
 **Module(s):** server | client | hook

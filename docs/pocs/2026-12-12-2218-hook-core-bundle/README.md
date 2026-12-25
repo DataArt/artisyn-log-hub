@@ -11,7 +11,7 @@ generated: { by: "claude-code", at: "2026-12-12T23:30:00+04:00" }
 
 # PoC: thin hook entries + one shared `core.js`
 
-Task: [Hook Bundles: Minify and Share Common Code via core.js](../../tasks/todo/2026-12-12-hook-minify-core-bundle/requirements.md).
+Task: [Hook Bundles: Minify and Share Common Code via core.js](../../tasks/done/2026-12-12-hook-minify-core-bundle/requirements.md).
 
 ## Question
 

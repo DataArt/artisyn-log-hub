@@ -6,7 +6,8 @@ description: "Store, process and serve every log body in 4 MB blocks instead of 
 
 # 2026-12-23: Bounded-Memory Ingest of Very Large Session Transcripts
 
-**Status:** todo
+**Status:** done
+**Archived:** 2026-12-25
 **Priority:** high
 **Type:** bug
 **Module(s):** server, client

@@ -6,7 +6,8 @@ description: "The shared OTEL receiver stops writing the Log Hub API key to ~/.a
 
 # 2026-12-10: Receiver Registry Without the API Key
 
-**Status:** todo
+**Status:** done
+**Archived:** 2026-12-25
 **Priority:** high
 **Type:** bug
 **Module(s):** hook, installer

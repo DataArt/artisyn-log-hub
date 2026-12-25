@@ -13,7 +13,7 @@ generated: { by: "claude-code", at: "2026-12-23T20:55:00+04:00" }
 
 # PoC: storage of log bodies in blocks
 
-**Task:** [2026-12-23-large-transcript-ingest](../../tasks/todo/2026-12-23-large-transcript-ingest/requirements.md).
+**Task:** [2026-12-23-large-transcript-ingest](../../tasks/done/2026-12-23-large-transcript-ingest/requirements.md).
 Follows the [ingest PoC](../2026-12-23-1841-large-transcript-ingest/README.md), which chose 4 MB blocks.
 
 ## Questions and answers

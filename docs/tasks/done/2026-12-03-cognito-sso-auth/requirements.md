@@ -6,7 +6,8 @@ description: "New AUTH_MODE that signs users in through an AWS Cognito user pool
 
 # 2026-12-03: Sign-In via AWS Cognito (Artisyn Portal User Pools)
 
-**Status:** todo
+**Status:** done
+**Archived:** 2026-12-25
 **Priority:** medium
 **Type:** feature
 **Module(s):** server | client | release-template

@@ -6,7 +6,8 @@ description: "Rework session context into universal session tags (key=value with
 
 # 2026-11-24: Session Tags from OTEL Resource Attributes
 
-**Status:** todo
+**Status:** done
+**Archived:** 2026-12-25
 **Priority:** medium
 **Type:** feature
 **Module(s):** server | client | hook | installer

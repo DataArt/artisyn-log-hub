@@ -6,7 +6,8 @@ description: "Transcripts carry base64 screenshots, PDFs and other binaries nobo
 
 # 2026-12-10: Strip Base64 Binary Payloads From Session Transcripts
 
-**Status:** todo
+**Status:** done
+**Archived:** 2026-12-25
 **Priority:** medium
 **Type:** bug
 **Module(s):** hook, server, client

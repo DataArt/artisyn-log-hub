@@ -6,7 +6,7 @@ tags:
   - server
   - client
   - analytics
-generated: { by: "claude-code", at: "2026-11-25T12:30:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-25T18:00:00+04:00" }
 ---
 
 # Claude Code Version Check
@@ -15,6 +15,9 @@ Log Hub compares the Claude Code CLI version each session ran against the npm `s
 releases of `@anthropic-ai/claude-code` that were current **when that session started**, and shows
 the result in two places: a finding on the session Summary tab and the "Claude Code Version Usage"
 report.
+
+The check says "outdated", never "vulnerable": warning about CVEs in Claude Code is out of scope by
+design, see "Not a patch advisor" in [Product Design Principles](../product-kb/design-principles.md).
 
 | Piece | File |
 |---|---|

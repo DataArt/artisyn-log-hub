@@ -19,7 +19,7 @@ Paths are relative to the repository root. `L/` = `server/src/logs/`. Items mark
 - `requirements.md` has no open questions. `open_questions_ru.md` items 13–28 are all marked "Решено"; every "Ответ" is blank, i.e. no objection recorded.
 - To measure while planning: memory and time for a 2,500 MB body on the AC-1 host.
 
-## Wireframes (`docs/tasks/todo/2026-12-23-large-transcript-ingest/wireframes/`)
+## Wireframes (`docs/tasks/done/2026-12-23-large-transcript-ingest/wireframes/`)
 - **`logs-tab-large-transcript.svg`**
   - Bar text: "Loading the log: 212 of 350 MB" / "Block 53 of 88. Prompts appear as they load."
   - Turns render progressively, "Loading more…" at the end; the bar disappears when done. Ordinary transcripts look as today.

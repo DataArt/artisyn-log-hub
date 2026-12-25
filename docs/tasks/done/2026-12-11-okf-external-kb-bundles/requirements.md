@@ -6,7 +6,8 @@ description: "When the agent opens an .md file outside the session repository, t
 
 # 2026-12-11: OKF Tabs: Knowledge Bases Outside the Session Repository
 
-**Status:** todo
+**Status:** done
+**Archived:** 2026-12-25
 **Priority:** medium
 **Type:** feature
 **Module(s):** hook (incl. its build and packaging), installer, server, client

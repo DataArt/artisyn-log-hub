@@ -6,7 +6,8 @@ description: "A team manager becomes a full co-owner (everything except acting o
 
 # 2026-12-09: Team Adjustments: Manager as Co-Owner, Trainer as Session Reader, Hook 4.0 Self-Bootstrap
 
-**Status:** todo
+**Status:** done
+**Archived:** 2026-12-25
 **Priority:** medium
 **Type:** feature
 **Module(s):** server, client, hook, artisyn-hooks-installer, docs

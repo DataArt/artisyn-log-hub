@@ -6,7 +6,8 @@ description: "When Claude Code is started in the repo where the hook is installe
 
 # 2026-12-10: Hook Breaks When a Session Moves From the Harness Repo Into Another Repo
 
-**Status:** todo
+**Status:** done
+**Archived:** 2026-12-25
 **Priority:** medium
 **Type:** bug
 **Module(s):** hook

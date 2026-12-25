@@ -1,6 +1,6 @@
 /**
  * OKF usage — external KB bundles on the read side (FR-10 – FR-12 of
- * `docs/tasks/todo/2026-12-11-okf-external-kb-bundles`). Pure: no DB, no I/O.
+ * `docs/tasks/done/2026-12-11-okf-external-kb-bundles`). Pure: no DB, no I/O.
  *
  * A stored `okf-external-snapshot` body lists bundles with ABSOLUTE roots and files relative to
  * each bundle's own root. The counting module (`okf-usage-counting.ts`) works on access keys, so

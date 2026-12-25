@@ -8,7 +8,7 @@
 // file: `<repo>/tmp/okf-external-path-scan.json` (tmp/ is gitignored) — it holds real paths, so it
 // must never be committed or quoted outside tmp/.
 //
-// Usage (from anywhere):  node docs/tasks/todo/2026-12-11-okf-external-kb-bundles/research/scan-transcript-paths.mjs [--max 400]
+// Usage (from anywhere):  node docs/tasks/done/2026-12-11-okf-external-kb-bundles/research/scan-transcript-paths.mjs [--max 400]
 //
 // Notes:
 // - `.mjs` (file name fixed by the task) → ESM imports; otherwise follows nodejs-script conventions

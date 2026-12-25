@@ -10,7 +10,7 @@ generated:
 
 # jose 6 in Log Hub's CommonJS server toolchain
 
-Task: [2026-12-03-cognito-sso-auth](../../tasks/todo/2026-12-03-cognito-sso-auth/requirements.md)
+Task: [2026-12-03-cognito-sso-auth](../../tasks/done/2026-12-03-cognito-sso-auth/requirements.md)
 
 ## Question
 
