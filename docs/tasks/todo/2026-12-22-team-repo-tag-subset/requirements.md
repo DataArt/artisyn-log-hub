@@ -73,6 +73,18 @@ session tags.
   (e.g. dev team: deny all + allow `env=dev`; stand team: deny all + allow `env=stand`).
 - FR-7 (visibility of the rule): the team's repository list shows that a link is filtered (policy +
   the expression text), so a member understands why sessions are missing.
+- FR-8 (tag source — owner's decision, 2026-12-25): rules look only at OTEL session tags
+  (`session_tags`, `source='otel'`); tags from any other source are ignored.
+- FR-9 (stored assignment — owner's decision, 2026-12-25): a session's tags are write-only (they are
+  only ever added, never changed or removed), so the session-to-team match is remembered rather than
+  evaluated on every read: a table records which session belongs to which team and why (which tags
+  matched).
+
+![Session rules dialog: default policy, expression constructor, matched-session count (FR-1 to FR-4)](wireframes/session-rules-editor.svg)
+
+![Session rules dialog: value suggestions and a refused incomplete rule (FR-4, AC-6)](wireframes/session-rules-editor-invalid.svg)
+
+![Team Repositories tab: policy and expression on filtered links (FR-7)](wireframes/team-repositories-filtered-links.svg)
 
 ## Acceptance Criteria
 
@@ -96,6 +108,10 @@ session tags.
 - [ ] AC-8 (FR-6): one repository linked to the dev team (allow `env=dev`) and the stand team (allow
       `env=stand`) splits its tagged sessions between the teams.
 - [ ] AC-9 (FR-7): a filtered link shows its policy and expression in the team's repository list.
+- [ ] AC-10 (FR-8): a session whose matching tag comes only from a non-OTEL source is not matched by
+      a rule on that tag.
+- [ ] AC-11 (FR-9): for a session matched by a rule, the stored assignment names the session, the
+      team and the tags that matched.
 
 ## Open Questions
 
@@ -111,6 +127,73 @@ session tags.
 - Do team-level configs, budgets and recompute stay per link, and how does a budget keyed by
   repo URL apply to a tag-scoped link?
 - Backward compatibility: older hooks / installs without OTEL produce no tags.
+- Is a session's stored team assignment decided once and then kept, or re-evaluated whenever a new
+  OTEL tag arrives for the session, so that it can be both added to a team and removed from it (e.g.
+  a session matched by `not env=stand` that later receives `env=stand`)?
+- Should a session be evaluated only when it is first linked to a repository that has a filtered
+  team link and when an OTEL batch actually adds a new tag, with no rule work for any other batch?
+- When a manager changes the default policy or the rules, does the change apply to all existing
+  sessions of the link or only to sessions that arrive later?
+- While existing sessions are being recalculated after a rule change, what does the team see: the
+  previous complete result until the new one is ready (then switched in one step), or only the
+  sessions already evaluated under the new rules?
+- If a recalculation fails, or a second rule change is saved while one is running, should the newer
+  save replace the running recalculation, a failed one be retried, and the team's repository list
+  show the "applying rules" / "failed" state?
+- Should recalculation after a rule change run in the background in batches, resume after a server
+  restart, and read only the stored session tags (never transcripts or OTEL data)?
+- Is the stored assignment kept per session and team-repository link, rather than per session and
+  team, and is a session that reaches one team through several linked repositories visible when at
+  least one of those links allows it?
+- Which sessions get a stored assignment row: every session of a filtered link (with the result
+  "visible" or "hidden"), or only the sessions matched by a rule?
+- Should links with "allow all" and no rules store no assignment rows and be read exactly as today,
+  so that the upgrade needs no processing of existing sessions?
+- What should be stored as the reason when no tag matched: a session visible or hidden by the default
+  policy, or matched only through `not` (the tag is absent)?
+- For a session matched by a rule, including a deny rule, is it enough to store the first matching
+  rule and only the tags that the rule tests, rather than all matching rules or the session's full
+  tag set?
+- Should the reason a session is in or out of a team be shown in the UI or returned by the API, and
+  to whom, or is it kept only for diagnosis?
+- Should assignment rows be deleted together with the team-repository link and with the session
+  (including soft-deleted and expired sessions)?
+- Where should the policy and rules be stored: in their own column and table attached to
+  `team_repositories`, or in the existing `team_repo_config` settings, which older clients overwrite
+  as a whole?
+- Which form of a rule is the stored original: the expression text, or a structured tree from which
+  the text is generated?
+- Which API routes should the feature have: is one route that replaces a link's policy and rules
+  (owner / manager only, 400 with a message for an invalid expression), one preview route for unsaved
+  rules, and new policy and rules fields in the team's repository list (readable by every member)
+  enough?
+- Should the machine-to-machine API (`/api/m2m/v1/teams/...`), which already manages other link
+  settings, also read and change the rules, or is that out of scope?
+- Which period should the matched-session count in the rule editor cover, given that the team's
+  repository settings have no period selector: a fixed last 30 days, or a period the manager picks?
+- What should the count in the rule editor show: how many sessions the rules match, or how many of
+  the total the team will see under the whole unsaved policy (e.g. "N of M sessions will be visible,
+  K of them untagged")?
+- Should tag suggestions and the count in the rule editor ignore the link's current policy and rules,
+  which means owners and managers see tag values and counts of sessions hidden from the team?
+- Should the constructor suggest only OTEL tags, and what should it show when the repository has no
+  OTEL tags yet or no uploaded data: a hint with free text still available?
+- Does "free text" in the constructor mean typing only a key or a value, or typing the whole
+  expression, which is then parsed back into the constructor?
+- How should an expression write a tag key or value that contains spaces, `=`, parentheses or quotes,
+  or that equals `and`, `or`, `not` or `*`: in double quotes with backslash escapes?
+- Are tag keys and values in an expression compared case-sensitively, and are the words `and`, `or`,
+  `not` accepted in any letter case?
+- Should the rules also apply to every one of these team surfaces: a session or its raw logs opened
+  by direct link with the team selected (404 when hidden), session export (statistics and ZIP), tool
+  monitoring, tag / branch / attribute value lists, secret audit, and the session count in the team's
+  repository list?
+- If rules affect budgets, does saving a rule recalculate the current period's spent amount, and do
+  budget notices and events already recorded stay unchanged?
+- In the Live view, where should a member's own running session appear when the rules exclude it from
+  all of their teams: under "No team", or nowhere?
+- In a team view, is a session excluded by the rules hidden from its own owner too, so that the owner
+  sees it only in their personal views?
 
 ## Notes
 

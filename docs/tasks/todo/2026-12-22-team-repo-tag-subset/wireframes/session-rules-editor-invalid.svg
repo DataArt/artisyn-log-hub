@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="620" viewBox="0 0 880 620" font-family="Segoe UI, system-ui, sans-serif">
+<title>Session rules dialog: value suggestions open, incomplete rule refused with a message</title>
+<rect x="0" y="0" width="880" height="620" rx="0" fill="#d4d4d8"/>
+<rect x="40.5" y="24.5" width="800" height="572" rx="8" fill="#fff" stroke="#e4e4e7"/>
+<path d="M808 42 l8 8 M816 42 l-8 8" stroke="#71717a" stroke-width="1.5"/>
+<text x="64" y="62" font-size="18" fill="#09090b" font-weight="600">Session rules</text>
+<text x="64" y="84" font-size="14" fill="#71717a">https://github.com/example/shop-web</text>
+<text x="64" y="118" font-size="13" fill="#09090b" font-weight="600">Default policy</text>
+<rect x="64.5" y="128.5" width="371" height="56" rx="6" fill="#f5f7ff" stroke="#334dcc"/>
+<circle cx="82" cy="148" r="7" fill="#fff" stroke="#334dcc" stroke-width="1.5"/>
+<circle cx="82" cy="148" r="3.5" fill="#334dcc"/>
+<text x="98" y="153" font-size="14" fill="#09090b" font-weight="600">Allow all</text>
+<text x="98" y="173" font-size="11.5" fill="#71717a">The team sees every session, except those a deny rule matches.</text>
+<rect x="444.5" y="128.5" width="371" height="56" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<circle cx="462" cy="148" r="7" fill="#fff" stroke="#a1a1aa" stroke-width="1.5"/>
+
+<text x="478" y="153" font-size="14" fill="#09090b" font-weight="600">Deny all</text>
+<text x="478" y="173" font-size="11.5" fill="#71717a">The team sees no session, except those an allow rule matches.</text>
+<text x="64" y="214" font-size="13" fill="#09090b" font-weight="600">Deny rules</text>
+<text x="142" y="214" font-size="12" fill="#71717a">A session is hidden when any rule matches it.</text>
+<rect x="64.5" y="226.5" width="751" height="46" rx="6" fill="#fafafa" stroke="#e4e4e7"/>
+<text x="80" y="254" font-size="13" fill="#09090b" font-weight="600">Rule 1</text>
+<text x="140" y="254" font-size="13" fill="#09090b" font-family="Consolas, ui-monospace, monospace">env=dev</text>
+<text x="740" y="254" font-size="12" fill="#71717a" text-anchor="end">Edit</text>
+<text x="800" y="254" font-size="12" fill="#71717a" text-anchor="end">Remove</text>
+<rect x="64.5" y="282.5" width="751" height="192" rx="6" fill="#fafafa" stroke="#dc2626"/>
+<text x="80" y="306" font-size="13" fill="#09090b" font-weight="600">Rule 2</text>
+<text x="800" y="306" font-size="12" fill="#71717a" text-anchor="end">Remove rule</text>
+<rect x="164.5" y="326.5" width="15" height="15" rx="3" fill="#fff" stroke="#a1a1aa"/><text x="186" y="339" font-size="13" fill="#71717a">not</text>
+<rect x="224.5" y="318.5" width="169" height="31" rx="6" fill="#fff" stroke="#e4e4e7"/><text x="234" y="339" font-size="13" fill="#09090b" font-family="Consolas, ui-monospace, monospace">variant</text><path d="M376 332 l4 4 l4 -4" fill="none" stroke="#71717a" stroke-width="1.5"/>
+<text x="407" y="339" font-size="14" fill="#09090b">=</text>
+<rect x="426.5" y="318.5" width="189" height="31" rx="6" fill="#fff" stroke="#dc2626"/><text x="436" y="339" font-size="13" fill="#a1a1aa" font-family="Consolas, ui-monospace, monospace">Pick or type a value</text><path d="M598 332 l4 4 l4 -4" fill="none" stroke="#71717a" stroke-width="1.5"/>
+<path d="M632 330 l8 8 M640 330 l-8 8" stroke="#71717a" stroke-width="1.5"/>
+<rect x="164.5" y="358.5" width="63" height="27" rx="6" fill="#fff" stroke="#e4e4e7"/><text x="196" y="376.5" font-size="12" fill="#09090b" font-weight="600" text-anchor="middle">+ Term</text>
+<rect x="236.5" y="358.5" width="71" height="27" rx="6" fill="#fff" stroke="#e4e4e7"/><text x="272" y="376.5" font-size="12" fill="#09090b" font-weight="600" text-anchor="middle">+ Group</text>
+<text x="80" y="406" font-size="12" fill="#71717a" font-weight="600">Expression</text>
+<rect x="80.5" y="414.5" width="719" height="30" rx="4" fill="#f4f4f5" stroke="#e4e4e7"/>
+<text x="92" y="434" font-size="13" fill="#09090b" font-family="Consolas, ui-monospace, monospace">variant=</text>
+<text x="80" y="463" font-size="12" fill="#dc2626">Rule 2 is not complete: pick a value for "variant".</text>
+<rect x="426.5" y="352.5" width="189" height="88" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<rect x="430" y="356" width="182" height="26" rx="4" fill="#ececee"/>
+<text x="438" y="374" font-size="13" fill="#09090b" font-family="Consolas, ui-monospace, monospace">v1</text>
+<text x="438" y="402" font-size="13" fill="#09090b" font-family="Consolas, ui-monospace, monospace">v2</text>
+<text x="438" y="430" font-size="13" fill="#09090b" font-family="Consolas, ui-monospace, monospace">*</text>
+<text x="604" y="430" font-size="11" fill="#71717a" text-anchor="end">any value</text>
+<rect x="64.5" y="486.5" width="99" height="27" rx="6" fill="#fff" stroke="#e4e4e7"/><text x="114" y="504.5" font-size="12" fill="#09090b" font-weight="600" text-anchor="middle">+ Add rule</text>
+<line x1="40" y1="526.5" x2="840" y2="526.5" stroke="#e4e4e7"/>
+<text x="64" y="562" font-size="14" fill="#71717a">Fix rule 2 to see how many sessions match</text>
+<rect x="656.5" y="542.5" width="73" height="33" rx="6" fill="#fff" stroke="#e4e4e7"/><text x="693" y="563.5" font-size="14" fill="#09090b" font-weight="600" text-anchor="middle">Cancel</text>
+<rect x="738.5" y="542.5" width="77" height="33" rx="6" fill="#99a6e6" stroke="#99a6e6"/><text x="777" y="563.5" font-size="14" fill="#fff" font-weight="600" text-anchor="middle">Save</text>
+</svg>

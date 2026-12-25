@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="672" viewBox="0 0 880 672" font-family="Segoe UI, system-ui, sans-serif">
+<title>Session rules dialog: default policy, expression constructor, expression text and matched-session count</title>
+<rect x="0" y="0" width="880" height="672" rx="0" fill="#d4d4d8"/>
+<rect x="40.5" y="24.5" width="800" height="624" rx="8" fill="#fff" stroke="#e4e4e7"/>
+<path d="M808 42 l8 8 M816 42 l-8 8" stroke="#71717a" stroke-width="1.5"/>
+<text x="64" y="62" font-size="18" fill="#09090b" font-weight="600">Session rules</text>
+<text x="64" y="84" font-size="14" fill="#71717a">https://github.com/example/shop-api</text>
+<text x="64" y="118" font-size="13" fill="#09090b" font-weight="600">Default policy</text>
+<rect x="64.5" y="128.5" width="371" height="56" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<circle cx="82" cy="148" r="7" fill="#fff" stroke="#a1a1aa" stroke-width="1.5"/>
+
+<text x="98" y="153" font-size="14" fill="#09090b" font-weight="600">Allow all</text>
+<text x="98" y="173" font-size="11.5" fill="#71717a">The team sees every session, except those a deny rule matches.</text>
+<rect x="444.5" y="128.5" width="371" height="56" rx="6" fill="#f5f7ff" stroke="#334dcc"/>
+<circle cx="462" cy="148" r="7" fill="#fff" stroke="#334dcc" stroke-width="1.5"/>
+<circle cx="462" cy="148" r="3.5" fill="#334dcc"/>
+<text x="478" y="153" font-size="14" fill="#09090b" font-weight="600">Deny all</text>
+<text x="478" y="173" font-size="11.5" fill="#71717a">The team sees no session, except those an allow rule matches.</text>
+<text x="64" y="214" font-size="13" fill="#09090b" font-weight="600">Allow rules</text>
+<text x="142" y="214" font-size="12" fill="#71717a">A session is visible when any rule matches it.</text>
+<rect x="64.5" y="226.5" width="751" height="290" rx="6" fill="#fafafa" stroke="#e4e4e7"/>
+<text x="80" y="250" font-size="13" fill="#09090b" font-weight="600">Rule 1</text>
+<text x="800" y="250" font-size="12" fill="#71717a" text-anchor="end">Remove rule</text>
+<rect x="80.5" y="262.5" width="719" height="118" rx="6" fill="#fff" stroke="#a1a1aa" stroke-dasharray="4 3"/>
+<text x="788" y="282" font-size="11" fill="#71717a" text-anchor="end">Group</text>
+<rect x="164.5" y="278.5" width="15" height="15" rx="3" fill="#fff" stroke="#a1a1aa"/><text x="186" y="291" font-size="13" fill="#71717a">not</text>
+<rect x="224.5" y="270.5" width="169" height="31" rx="6" fill="#fff" stroke="#e4e4e7"/><text x="234" y="291" font-size="13" fill="#09090b" font-family="Consolas, ui-monospace, monospace">env</text><path d="M376 284 l4 4 l4 -4" fill="none" stroke="#71717a" stroke-width="1.5"/>
+<text x="407" y="291" font-size="14" fill="#09090b">=</text>
+<rect x="426.5" y="270.5" width="189" height="31" rx="6" fill="#fff" stroke="#e4e4e7"/><text x="436" y="291" font-size="13" fill="#09090b" font-family="Consolas, ui-monospace, monospace">stand</text><path d="M598 284 l4 4 l4 -4" fill="none" stroke="#71717a" stroke-width="1.5"/>
+<path d="M632 282 l8 8 M640 282 l-8 8" stroke="#71717a" stroke-width="1.5"/>
+<rect x="92.5" y="306.5" width="63" height="31" rx="6" fill="#fff" stroke="#e4e4e7"/><text x="102" y="327" font-size="13" fill="#09090b">and</text><path d="M138 320 l4 4 l4 -4" fill="none" stroke="#71717a" stroke-width="1.5"/>
+<rect x="164.5" y="314.5" width="15" height="15" rx="3" fill="#fff" stroke="#a1a1aa"/><text x="186" y="327" font-size="13" fill="#71717a">not</text>
+<rect x="224.5" y="306.5" width="169" height="31" rx="6" fill="#fff" stroke="#e4e4e7"/><text x="234" y="327" font-size="13" fill="#09090b" font-family="Consolas, ui-monospace, monospace">variant</text><path d="M376 320 l4 4 l4 -4" fill="none" stroke="#71717a" stroke-width="1.5"/>
+<text x="407" y="327" font-size="14" fill="#09090b">=</text>
+<rect x="426.5" y="306.5" width="189" height="31" rx="6" fill="#fff" stroke="#e4e4e7"/><text x="436" y="327" font-size="13" fill="#09090b" font-family="Consolas, ui-monospace, monospace">v2</text><path d="M598 320 l4 4 l4 -4" fill="none" stroke="#71717a" stroke-width="1.5"/>
+<path d="M632 318 l8 8 M640 318 l-8 8" stroke="#71717a" stroke-width="1.5"/>
+<rect x="164.5" y="344.5" width="63" height="27" rx="6" fill="#fff" stroke="#e4e4e7"/><text x="196" y="362.5" font-size="12" fill="#09090b" font-weight="600" text-anchor="middle">+ Term</text>
+<text x="240" y="363" font-size="12" fill="#71717a">Ungroup</text>
+<rect x="92.5" y="388.5" width="63" height="31" rx="6" fill="#fff" stroke="#e4e4e7"/><text x="102" y="409" font-size="13" fill="#09090b">or</text><path d="M138 402 l4 4 l4 -4" fill="none" stroke="#71717a" stroke-width="1.5"/>
+<rect x="164.5" y="396.5" width="15" height="15" rx="3" fill="#334dcc" stroke="#334dcc"/><path d="M168 404 l3 3 l5 -6" fill="none" stroke="#fff" stroke-width="2"/><text x="186" y="409" font-size="13" fill="#09090b">not</text>
+<rect x="224.5" y="388.5" width="169" height="31" rx="6" fill="#fff" stroke="#e4e4e7"/><text x="234" y="409" font-size="13" fill="#09090b" font-family="Consolas, ui-monospace, monospace">team.name</text><path d="M376 402 l4 4 l4 -4" fill="none" stroke="#71717a" stroke-width="1.5"/>
+<text x="407" y="409" font-size="14" fill="#09090b">=</text>
+<rect x="426.5" y="388.5" width="189" height="31" rx="6" fill="#fff" stroke="#e4e4e7"/><text x="436" y="409" font-size="13" fill="#09090b" font-family="Consolas, ui-monospace, monospace">payments</text><path d="M598 402 l4 4 l4 -4" fill="none" stroke="#71717a" stroke-width="1.5"/>
+<path d="M632 400 l8 8 M640 400 l-8 8" stroke="#71717a" stroke-width="1.5"/>
+<rect x="164.5" y="426.5" width="63" height="27" rx="6" fill="#fff" stroke="#e4e4e7"/><text x="196" y="444.5" font-size="12" fill="#09090b" font-weight="600" text-anchor="middle">+ Term</text>
+<rect x="236.5" y="426.5" width="71" height="27" rx="6" fill="#fff" stroke="#e4e4e7"/><text x="272" y="444.5" font-size="12" fill="#09090b" font-weight="600" text-anchor="middle">+ Group</text>
+<text x="80" y="470" font-size="12" fill="#71717a" font-weight="600">Expression</text>
+<rect x="80.5" y="478.5" width="719" height="30" rx="4" fill="#f4f4f5" stroke="#e4e4e7"/>
+<text x="92" y="498" font-size="13" fill="#09090b" font-family="Consolas, ui-monospace, monospace">env=stand and variant=v2 or not team.name=payments</text>
+<rect x="64.5" y="530.5" width="99" height="27" rx="6" fill="#fff" stroke="#e4e4e7"/><text x="114" y="548.5" font-size="12" fill="#09090b" font-weight="600" text-anchor="middle">+ Add rule</text>
+<text x="176" y="549" font-size="12" fill="#71717a">Keys and values are suggested from the OTEL tags seen in this repository; you can also type your own.</text>
+<line x1="40" y1="576.5" x2="840" y2="576.5" stroke="#e4e4e7"/>
+<text x="64" y="612" font-size="14" fill="#09090b" font-weight="600">57 sessions</text>
+<text x="146" y="612" font-size="14" fill="#71717a">of the current period match these rules</text>
+<rect x="656.5" y="592.5" width="73" height="33" rx="6" fill="#fff" stroke="#e4e4e7"/><text x="693" y="613.5" font-size="14" fill="#09090b" font-weight="600" text-anchor="middle">Cancel</text>
+<rect x="738.5" y="592.5" width="77" height="33" rx="6" fill="#334dcc" stroke="#334dcc"/><text x="777" y="613.5" font-size="14" fill="#fff" font-weight="600" text-anchor="middle">Save</text>
+</svg>
