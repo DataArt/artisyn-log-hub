@@ -16,20 +16,16 @@ description: "Allow/deny rules on a team-repository link, built from session-tag
 
 ## Description
 
-Raw idea (from a colleague's request):
+A team-repository link can be limited to a subset of the repository's sessions by session tag.
 
-Team repository link limited to a subset of sessions by session tag. Use case: the same
-repository is run under the same account on a dev machine and on a test stand (the stand runs and
-compares different versions on the same tasks). They want the dev sessions to belong to one Log Hub
-team ("dev team") and the stand sessions to another team ("stand team"). Today a team sees a
-repository whole (`team_repositories` by `repo_url`); there is no way to put only a subset of a
-repo's sessions into a team. Idea: a team-repo link may carry a session tag selector (`key=value`
-from `OTEL_RESOURCE_ATTRIBUTES` session tags, e.g. `env=stand`), so the team sees only the matching
-sessions of that repository.
+Use case: the same repository is run under the same account on a dev machine and on a test stand
+(the stand runs and compares different versions on the same tasks); the dev sessions should belong
+to one Log Hub team ("dev team") and the stand sessions to another ("stand team"). Today a team sees
+a repository whole (`team_repositories` by `repo_url`). The goal is strict isolation between teams.
 
-Owner's concern: sounds interesting but fragile (the tag is set per machine in
-`.claude/settings.local.json`, sessions without the tag, a tag that changes mid-session, OTEL not
-reaching the server, untagged history) — needs a short discussion with the requester before design.
+Known fragility: the tag is set per machine in `.claude/settings.local.json` (through
+`OTEL_RESOURCE_ATTRIBUTES`), it can be missing (OTEL not reaching the server, untagged history) and
+it can change mid-session.
 
 Workaround available today: tag sessions with `env=dev` / `env=stand` and filter / group by tag
 (`user-docs/otel-tab.md`, "Tagging sessions"). That separates the sessions in views, but not team
@@ -62,9 +58,11 @@ session tags.
     of its values.
 - FR-4 (constructor UI): the team owner / manager edits the policy and the rules in the team's
   repository settings with an expression constructor: pick key and value from the tags already seen
-  in that repository (free text also allowed), add terms with `and` / `or` / `not`, group them; the
-  built expression is shown as text, and the editor shows how many sessions of the current period
-  it matches before saving.
+  in that repository or type them by hand, including a tag no session has yet, add terms with `and` / `or` / `not`, group them; the
+  built expression is shown as text, and before saving the editor shows what the whole unsaved
+  policy gives for the last 30 days: "N of M sessions will be visible, K of them untagged". Tag
+  suggestions and the count ignore the link's current policy and rules, so owners and managers see
+  tag values and counts of sessions hidden from the team.
 - FR-5 (scope of effect): the rules apply to every team view of that repository — session list,
   analytics, reports, spend, OTEL / live views, team aggregates and anything else that reads the
   repository's sessions through the team. A member's own personal views of their own sessions are
@@ -77,14 +75,32 @@ session tags.
   (`session_tags`, `source='otel'`); tags from any other source are ignored.
 - FR-9 (stored assignment — owner's decision, 2026-12-25): a session's tags are write-only (they are
   only ever added, never changed or removed), so the session-to-team match is remembered rather than
-  evaluated on every read: a table records which session belongs to which team and why (which tags
-  matched).
+  evaluated on every read: a table records which session matched a rule of which team's link and why
+  (which tags matched). Only matched sessions get a row.
+- FR-10 (re-evaluation — owner's decision, 2026-12-25): the match is re-evaluated whenever a new OTEL
+  tag arrives for the session, so a session can both appear in a team and disappear from it; this is
+  expected and is not shown specially. A cheap comparison (e.g. a hash of the session's tag set)
+  skips the work when the tags have not changed.
+- FR-11 (strict isolation — owner's decision, 2026-12-25): while a rule or policy change is being
+  applied, the team sees only the sessions already checked under the new rules, for both default
+  policies.
+- FR-12 (reason — owner's decision, 2026-12-25): a banner at the top of the session's Summary tab, and
+  the API behind it, show why the session is visible to or hidden from a team, only to that team's
+  owner and managers.
+- FR-13 (machine-to-machine API — owner's decision, 2026-12-25): `/api/m2m/v1/teams/...` reads and
+  changes a link's policy and rules.
+- FR-14 (budgets — owner's decision, 2026-12-25): a budget on a filtered link counts only the
+  sessions the team sees; saving a rule or policy recalculates the current period's spent amount.
 
-![Session rules dialog: default policy, expression constructor, matched-session count (FR-1 to FR-4)](wireframes/session-rules-editor.svg)
+![Session rules dialog: default policy, expression constructor, visible-session count (FR-1 to FR-4)](wireframes/session-rules-editor.svg)
 
 ![Session rules dialog: value suggestions and a refused incomplete rule (FR-4, AC-6)](wireframes/session-rules-editor-invalid.svg)
 
-![Team Repositories tab: policy and expression on filtered links (FR-7)](wireframes/team-repositories-filtered-links.svg)
+![Session rules dialog: a tag typed by hand that no session has yet (FR-4, AC-21)](wireframes/session-rules-editor-new-value.svg)
+
+![Session Summary tab: banner with the reason a session is visible or hidden (FR-12)](wireframes/session-summary-visibility-banner.svg)
+
+![Team Repositories tab: policy and expression on filtered links, applying and failed states (FR-7, FR-11)](wireframes/team-repositories-filtered-links.svg)
 
 ## Acceptance Criteria
 
@@ -100,7 +116,7 @@ session tags.
 - [ ] AC-5 (FR-3): a session that has both `env=dev` and `env=stand` matches both `env=dev` and
       `env=stand`.
 - [ ] AC-6 (FR-4): the constructor offers the repository's known tag keys / values, shows the
-      expression text and the matched-session count, and refuses an invalid expression with a
+      expression text and "N of M sessions will be visible, K of them untagged", and refuses an invalid expression with a
       message.
 - [ ] AC-7 (FR-5): with a rule in place, the session list, analytics, reports, spend and OTEL views
       of the team all agree on the same set of sessions; the owner's personal views still show all
@@ -112,89 +128,108 @@ session tags.
       a rule on that tag.
 - [ ] AC-11 (FR-9): for a session matched by a rule, the stored assignment names the session, the
       team and the tags that matched.
+- [ ] AC-12 (FR-2, FR-9): after a rule or policy is changed and the recalculation finishes, sessions
+      that existed before the change follow the new rules in every team view.
+- [ ] AC-13 (FR-5): a member's own running session that the rules exclude from all of their teams is
+      shown under "No team" in the Live view.
+- [ ] AC-14 (FR-10): a session matched by `not env=stand` that later receives `env=stand` stops
+      matching; a batch that leaves the tag set unchanged causes no re-evaluation.
+- [ ] AC-15 (FR-11): during a recalculation, under either default policy, no team view shows a session
+      not yet checked under the new rules.
+- [ ] AC-16 (FR-12): the team's owner and managers see the banner with the result and the reason on the
+      Summary tab; a plain member gets it neither in the UI nor in the API.
+- [ ] AC-17 (FR-13): policy and rules can be read and replaced through the machine-to-machine API, with
+      the same validation as in the UI.
+- [ ] AC-18 (FR-14): after a rule change is applied, the budget's spent amount for the current period
+      equals the team's spend over the sessions it sees.
+- [ ] AC-19 (FR-10, FR-11): "allow all" + deny `env=stand`: a user who already has `env=stand` sessions
+      of the repository joins the team, and those sessions never appear in a team view.
+- [ ] AC-20 (FR-5): a session linked to two repositories of one team, allowed by one link and denied by
+      the other, is absent from the views and budget of the denying repository and counted once in
+      team-wide views.
+- [ ] AC-21 (FR-4, FR-10): "allow all" + deny `tag1=value1`, typed by hand and saved while no session
+      has this tag: the first session that gets `tag1=value1` afterwards is absent from every team
+      view as soon as the tag is stored, with no further action by the owner or manager.
+
+## Common sense considerations
+
+- A rule or policy change applies to all existing sessions of the link, not only to new ones.
+- A session is evaluated when it is first linked to a repository with a filtered link; an OTEL batch
+  that adds no new tag does no rule work.
+- Recalculation after a rule change runs in background batches, resumes after a server restart and
+  reads only `session_tags`, never transcripts or OTEL chunks.
+- A newer rule save replaces a running recalculation, a failed one is retried, and the team's
+  repository list shows the "applying rules" / "failed" state.
+- An assignment is keyed by root session and team-repository link.
+- In views and budgets of one repository only that repository's link decides; in team-wide views a
+  session linked to several repositories of the team is counted once when at least one link allows it,
+  and is attributed only to a repository whose link allows it.
+- Every session whose repository URL equals the link's URL is evaluated, whether or not its owner is
+  a team member, so a member joining the team needs no evaluation.
+- Sessions that reach the link's URL through a repository URL merge or rewrite stay hidden from the
+  team until they are evaluated.
+- A checked session that matched no rule gets no row: the recalculation stores its progress per link,
+  and the team sees no session that the progress has not reached yet.
+- Links with "allow all" and no rules store no assignment rows and are read as today; the upgrade
+  processes no existing sessions.
+- The stored reason is the first matching rule plus the session's tags that this rule tests; for a
+  match only through `not` the tag list is empty. A session without a row is there or not because of
+  the default policy, and the reason says so.
+- Assignment rows are deleted with the link and with the session, including soft-delete and
+  retention purge.
+- The policy and rules live in their own column and table attached to `team_repositories`, not in
+  `team_repo_config`, because older clients overwrite that blob as a whole.
+- The expression text is the stored original of a rule; the constructor is built from it.
+- API, replace: `PUT /api/v1/teams/:teamId/repositories/:linkId/session-rules` (owner / manager only),
+  body `{ defaultPolicy: 'allow' | 'deny', rules: { expression: string }[] }`, 200 with the saved
+  value, 400 `{ message, ruleIndex, position }` for an invalid expression.
+- API, preview of unsaved rules: `POST .../session-rules/preview` (owner / manager only), same body,
+  returns `{ total, visible, visibleUntagged }`.
+- API, tag suggestions: `GET .../session-rules/tag-values` (owner / manager only), returns the values
+  of each key with session counts.
+- API, repository list: each item gains `sessionRules: { defaultPolicy, rules: { id, expression }[],
+  status: 'applied' | 'applying' | 'failed' }`, readable by every member; `recomputePending` keeps its
+  meaning.
+- Machine-to-machine API: `GET` / `PUT /api/m2m/v1/teams/:teamId/repositories/:id/session-rules` with
+  the same body and the same `sessionRules` answer, action ids `session-rules.read` and
+  `session-rules.update`.
+- The visible-session count covers a fixed last 30 days, because the repository settings have no
+  period selector.
+- The constructor suggests only OTEL tags; with no OTEL tags or no uploaded data it shows a hint and
+  free text still works.
+- Free text means typing a key or a value, not the whole expression.
+- A key or value not seen in the repository yet is marked "not seen yet" as a hint; it is not an error
+  and does not block saving.
+- A new tag and the session's re-evaluation are committed together, so no team view shows the session
+  by its old result once the tag is stored; until its first tag arrives a session is untagged and
+  follows the default policy.
+- The Summary banner has one line per filtered link of the session whose team the viewer owns or
+  manages, and is absent when there is none.
+- The banner gives no access to hidden sessions: a hidden session of another member still answers 404,
+  so "hidden" is seen only by a viewer who can open the session outside that team.
+- API, reason: a session route returns, for the links the caller owns or manages, `{ teamId, teamName,
+  repoUrl, visible, reason: 'rule' | 'default-policy' | 'not-checked-yet', expression, matchedTags }[]`; it is
+  an empty list for everyone else.
+- A key or value with characters outside letters, digits and `. _ - / :`, or equal to a keyword or
+  `*`, is written in double quotes with backslash escapes.
+- Keys and values are compared exactly and case-sensitively, like the existing tag filter; `and`,
+  `or`, `not` are accepted in any letter case.
+- The rules also cover sessions and raw logs opened by direct link with the team selected (404 when
+  hidden), session export (statistics and ZIP), tool monitoring, tag / branch / attribute value
+  lists, secret audit and the session count in the team's repository list.
+- Team spend totals exclude the cost of hidden sessions, as FR-5 and AC-7 already require.
+- In team views an excluded session is hidden from its owner too; in the Live view the owner's own
+  excluded session appears under "No team".
+- Untagged sessions follow the default policy; the constructor has no "untagged" condition.
+- Team configs stay on the link.
+- Budget notices already sent and budget events already recorded stay as history.
+- Older hooks and installs without OTEL produce no tags, so their sessions follow the default policy.
 
 ## Open Questions
 
-- Is this worth building, or is the tag filter enough? Discuss with the requester first (owner's
-  note: "interesting but fragile").
-- Untagged sessions (OTEL not delivered, tag not yet set, history before tagging) follow the default
-  policy (visible under "allow all", hidden under "deny all"). Is an explicit "untagged" atom
-  needed in the constructor?
-- Tags can arrive after the session is first seen (OTEL re-read): a session may appear in / vanish
-  from a team view later. Acceptable, or shown somehow?
-- Does a rule also hide the session's cost from team totals (spend, budgets), or only the session
-  rows?
-- Do team-level configs, budgets and recompute stay per link, and how does a budget keyed by
-  repo URL apply to a tag-scoped link?
-- Backward compatibility: older hooks / installs without OTEL produce no tags.
-- Is a session's stored team assignment decided once and then kept, or re-evaluated whenever a new
-  OTEL tag arrives for the session, so that it can be both added to a team and removed from it (e.g.
-  a session matched by `not env=stand` that later receives `env=stand`)?
-- Should a session be evaluated only when it is first linked to a repository that has a filtered
-  team link and when an OTEL batch actually adds a new tag, with no rule work for any other batch?
-- When a manager changes the default policy or the rules, does the change apply to all existing
-  sessions of the link or only to sessions that arrive later?
-- While existing sessions are being recalculated after a rule change, what does the team see: the
-  previous complete result until the new one is ready (then switched in one step), or only the
-  sessions already evaluated under the new rules?
-- If a recalculation fails, or a second rule change is saved while one is running, should the newer
-  save replace the running recalculation, a failed one be retried, and the team's repository list
-  show the "applying rules" / "failed" state?
-- Should recalculation after a rule change run in the background in batches, resume after a server
-  restart, and read only the stored session tags (never transcripts or OTEL data)?
-- Is the stored assignment kept per session and team-repository link, rather than per session and
-  team, and is a session that reaches one team through several linked repositories visible when at
-  least one of those links allows it?
-- Which sessions get a stored assignment row: every session of a filtered link (with the result
-  "visible" or "hidden"), or only the sessions matched by a rule?
-- Should links with "allow all" and no rules store no assignment rows and be read exactly as today,
-  so that the upgrade needs no processing of existing sessions?
-- What should be stored as the reason when no tag matched: a session visible or hidden by the default
-  policy, or matched only through `not` (the tag is absent)?
-- For a session matched by a rule, including a deny rule, is it enough to store the first matching
-  rule and only the tags that the rule tests, rather than all matching rules or the session's full
-  tag set?
-- Should the reason a session is in or out of a team be shown in the UI or returned by the API, and
-  to whom, or is it kept only for diagnosis?
-- Should assignment rows be deleted together with the team-repository link and with the session
-  (including soft-deleted and expired sessions)?
-- Where should the policy and rules be stored: in their own column and table attached to
-  `team_repositories`, or in the existing `team_repo_config` settings, which older clients overwrite
-  as a whole?
-- Which form of a rule is the stored original: the expression text, or a structured tree from which
-  the text is generated?
-- Which API routes should the feature have: is one route that replaces a link's policy and rules
-  (owner / manager only, 400 with a message for an invalid expression), one preview route for unsaved
-  rules, and new policy and rules fields in the team's repository list (readable by every member)
-  enough?
-- Should the machine-to-machine API (`/api/m2m/v1/teams/...`), which already manages other link
-  settings, also read and change the rules, or is that out of scope?
-- Which period should the matched-session count in the rule editor cover, given that the team's
-  repository settings have no period selector: a fixed last 30 days, or a period the manager picks?
-- What should the count in the rule editor show: how many sessions the rules match, or how many of
-  the total the team will see under the whole unsaved policy (e.g. "N of M sessions will be visible,
-  K of them untagged")?
-- Should tag suggestions and the count in the rule editor ignore the link's current policy and rules,
-  which means owners and managers see tag values and counts of sessions hidden from the team?
-- Should the constructor suggest only OTEL tags, and what should it show when the repository has no
-  OTEL tags yet or no uploaded data: a hint with free text still available?
-- Does "free text" in the constructor mean typing only a key or a value, or typing the whole
-  expression, which is then parsed back into the constructor?
-- How should an expression write a tag key or value that contains spaces, `=`, parentheses or quotes,
-  or that equals `and`, `or`, `not` or `*`: in double quotes with backslash escapes?
-- Are tag keys and values in an expression compared case-sensitively, and are the words `and`, `or`,
-  `not` accepted in any letter case?
-- Should the rules also apply to every one of these team surfaces: a session or its raw logs opened
-  by direct link with the team selected (404 when hidden), session export (statistics and ZIP), tool
-  monitoring, tag / branch / attribute value lists, secret audit, and the session count in the team's
-  repository list?
-- If rules affect budgets, does saving a rule recalculate the current period's spent amount, and do
-  budget notices and events already recorded stay unchanged?
-- In the Live view, where should a member's own running session appear when the rules exclude it from
-  all of their teams: under "No team", or nowhere?
-- In a team view, is a session excluded by the rules hidden from its own owner too, so that the owner
-  sees it only in their personal views?
+None.
 
 ## Notes
 
 <!-- Append timestamped notes here as work progresses -->
+- Original request and the owner's first reaction: [notes.md](notes.md).

@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="600" viewBox="0 0 1280 600" font-family="Segoe UI, system-ui, sans-serif">
-<title>Team page, Repositories tab: policy and tag expression on filtered links</title>
-<rect x="0" y="0" width="1280" height="600" rx="0" fill="#fff"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="700" viewBox="0 0 1280 700" font-family="Segoe UI, system-ui, sans-serif">
+<title>Team page, Repositories tab: policy and tag expression on filtered links, applying and failed states</title>
+<rect x="0" y="0" width="1280" height="700" rx="0" fill="#fff"/>
 <rect x="0" y="0" width="1280" height="48" rx="0" fill="#fafafa"/>
 <line x1="0" y1="48.5" x2="1280" y2="48.5" stroke="#e4e4e7"/>
 <circle cx="24" cy="24" r="8" fill="#334dcc"/>
@@ -12,7 +12,7 @@
 <text x="900" y="29" font-size="14" fill="#09090b" font-weight="600">All views</text>
 <text x="1165" y="29" font-size="14" fill="#71717a" text-anchor="end">owner@example.com</text>
 <text x="1189" y="29" font-size="14" fill="#09090b" font-weight="600">Edit email</text>
-<rect x="320" y="49" width="5" height="551" rx="0" fill="#e0e0e3"/>
+<rect x="320" y="49" width="5" height="651" rx="0" fill="#e0e0e3"/>
 <rect x="0" y="90" width="320" height="28" rx="0" fill="#fafafa"/>
 <text x="12" y="109" font-size="12" fill="#a1a1aa" font-weight="600">TEAMS</text>
 <rect x="0" y="121" width="320" height="32" rx="0" fill="#ececee"/>
@@ -20,9 +20,10 @@
 <text x="32" y="171" font-size="12" fill="#71717a">https://github.com/example/shop-api</text>
 <text x="32" y="195" font-size="12" fill="#71717a">https://github.com/example/shop-web</text>
 <text x="32" y="219" font-size="12" fill="#71717a">https://github.com/example/shop-docs</text>
-<text x="34" y="246" font-size="14" fill="#71717a">Add Team</text>
-<line x1="12" y1="262.5" x2="308" y2="262.5" stroke="#e4e4e7"/>
-<text x="34" y="288" font-size="14" fill="#71717a">My API Keys</text>
+<text x="32" y="243" font-size="12" fill="#71717a">https://github.com/example/shop-infra</text>
+<text x="34" y="270" font-size="14" fill="#71717a">Add Team</text>
+<line x1="12" y1="286.5" x2="308" y2="286.5" stroke="#e4e4e7"/>
+<text x="34" y="312" font-size="14" fill="#71717a">My API Keys</text>
 <text x="349" y="95" font-size="20" fill="#09090b" font-weight="600">Stand team</text>
 <text x="464" y="92" font-size="14" fill="#71717a">you own this team</text>
 <text x="377" y="148" font-size="14" fill="#71717a" font-weight="600">Members</text>
@@ -50,6 +51,8 @@
 <rect x="1194.5" y="207.5" width="61" height="31" rx="6" fill="#fff" stroke="#09090b"/><text x="1225" y="227.5" font-size="12" fill="#09090b" font-weight="600" text-anchor="middle">Unlink</text>
 <line x1="349" y1="275.5" x2="1256" y2="275.5" stroke="#e4e4e7"/>
 <text x="358" y="304" font-size="14" fill="#09090b">https://github.com/example/shop-web</text>
+<path d="M364 317.5 a5 5 0 1 0 5 5" fill="none" stroke="#71717a" stroke-width="1.5"/>
+<text x="376" y="327" font-size="12" fill="#71717a">Applying rules…</text>
 <rect x="640" y="289" width="72" height="20" rx="10" fill="#52525b"/>
 <text x="676" y="303" font-size="11" fill="#fff" font-weight="600" text-anchor="middle">Allow all</text>
 <text x="720" y="303" font-size="12" fill="#71717a">except sessions that match</text>
@@ -67,10 +70,21 @@
 <rect x="1106.5" y="389.5" width="79" height="31" rx="6" fill="#fff" stroke="#09090b"/><text x="1146" y="409.5" font-size="12" fill="#09090b" font-weight="600" text-anchor="middle">Edit rules</text>
 <rect x="1194.5" y="389.5" width="61" height="31" rx="6" fill="#fff" stroke="#09090b"/><text x="1225" y="409.5" font-size="12" fill="#09090b" font-weight="600" text-anchor="middle">Unlink</text>
 <line x1="349" y1="429.5" x2="1256" y2="429.5" stroke="#e4e4e7"/>
-<rect x="349.5" y="446.5" width="847" height="33" rx="6" fill="#fff" stroke="#e4e4e7"/>
-<text x="362" y="468" font-size="14" fill="#71717a">Paste repository URL…</text>
-<rect x="1206.5" y="446.5" width="49" height="31" rx="6" fill="#334dcc" stroke="#334dcc"/><text x="1231" y="466.5" font-size="14" fill="#fff" font-weight="600" text-anchor="middle">Add</text>
-<line x1="349" y1="512.5" x2="1256" y2="512.5" stroke="#c7d2fe"/>
-<text x="349" y="536" font-size="12" fill="#334dcc">Wireframe note: every member sees the policy and the expressions; "Edit rules" and "Unlink" are shown only to the owner and managers.</text>
-<text x="349" y="556" font-size="12" fill="#334dcc">A link with "allow all" and no rules reads "All sessions", as today.</text>
+<text x="358" y="458" font-size="14" fill="#09090b">https://github.com/example/shop-infra</text>
+<text x="358" y="481" font-size="12" fill="#dc2626">Applying rules failed, retrying</text>
+<rect x="640" y="443" width="72" height="20" rx="10" fill="#d97706"/>
+<text x="676" y="457" font-size="11" fill="#fff" font-weight="600" text-anchor="middle">Deny all</text>
+<text x="720" y="457" font-size="12" fill="#71717a">except sessions that match</text>
+<rect x="640.5" y="470.5" width="75.4" height="22" rx="4" fill="#f4f4f5" stroke="#e4e4e7"/>
+<text x="648" y="486" font-size="12" fill="#09090b" font-family="Consolas, ui-monospace, monospace">env=stand</text>
+<text x="1040" y="458" font-size="14" fill="#09090b" text-anchor="end">6</text>
+<rect x="1106.5" y="438.5" width="79" height="31" rx="6" fill="#fff" stroke="#09090b"/><text x="1146" y="458.5" font-size="12" fill="#09090b" font-weight="600" text-anchor="middle">Edit rules</text>
+<rect x="1194.5" y="438.5" width="61" height="31" rx="6" fill="#fff" stroke="#09090b"/><text x="1225" y="458.5" font-size="12" fill="#09090b" font-weight="600" text-anchor="middle">Unlink</text>
+<line x1="349" y1="506.5" x2="1256" y2="506.5" stroke="#e4e4e7"/>
+<rect x="349.5" y="523.5" width="847" height="33" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<text x="362" y="545" font-size="14" fill="#71717a">Paste repository URL…</text>
+<rect x="1206.5" y="523.5" width="49" height="31" rx="6" fill="#334dcc" stroke="#334dcc"/><text x="1231" y="543.5" font-size="14" fill="#fff" font-weight="600" text-anchor="middle">Add</text>
+<line x1="349" y1="589.5" x2="1256" y2="589.5" stroke="#c7d2fe"/>
+<text x="349" y="613" font-size="12" fill="#334dcc">Wireframe note: every member sees the policy and the expressions; "Edit rules" and "Unlink" are shown only to the owner and managers.</text>
+<text x="349" y="633" font-size="12" fill="#334dcc">A link with "allow all" and no rules reads "All sessions", as today. While rules are applied (or a failed run is retried), "Sessions" counts only sessions already checked.</text>
 </svg>

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="880" height="672" viewBox="0 0 880 672" font-family="Segoe UI, system-ui, sans-serif">
-<title>Session rules dialog: default policy, expression constructor, expression text and matched-session count</title>
+<title>Session rules dialog: default policy, expression constructor, expression text and visible-session count</title>
 <rect x="0" y="0" width="880" height="672" rx="0" fill="#d4d4d8"/>
 <rect x="40.5" y="24.5" width="800" height="624" rx="8" fill="#fff" stroke="#e4e4e7"/>
 <path d="M808 42 l8 8 M816 42 l-8 8" stroke="#71717a" stroke-width="1.5"/>
@@ -50,8 +50,8 @@
 <rect x="64.5" y="530.5" width="99" height="27" rx="6" fill="#fff" stroke="#e4e4e7"/><text x="114" y="548.5" font-size="12" fill="#09090b" font-weight="600" text-anchor="middle">+ Add rule</text>
 <text x="176" y="549" font-size="12" fill="#71717a">Keys and values are suggested from the OTEL tags seen in this repository; you can also type your own.</text>
 <line x1="40" y1="576.5" x2="840" y2="576.5" stroke="#e4e4e7"/>
-<text x="64" y="612" font-size="14" fill="#09090b" font-weight="600">57 sessions</text>
-<text x="146" y="612" font-size="14" fill="#71717a">of the current period match these rules</text>
+<text x="64" y="606" font-size="14" fill="#09090b" font-weight="600">57 of 214 sessions will be visible, 12 of them untagged</text>
+<text x="64" y="625" font-size="12" fill="#71717a">Last 30 days, with the unsaved policy and rules above</text>
 <rect x="656.5" y="592.5" width="73" height="33" rx="6" fill="#fff" stroke="#e4e4e7"/><text x="693" y="613.5" font-size="14" fill="#09090b" font-weight="600" text-anchor="middle">Cancel</text>
 <rect x="738.5" y="592.5" width="77" height="33" rx="6" fill="#334dcc" stroke="#334dcc"/><text x="777" y="613.5" font-size="14" fill="#fff" font-weight="600" text-anchor="middle">Save</text>
 </svg>

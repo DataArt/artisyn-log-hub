@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="620" viewBox="0 0 880 620" font-family="Segoe UI, system-ui, sans-serif">
+<title>Session Summary tab: banner with the reason a session is visible to or hidden from a team</title>
+<rect x="0" y="0" width="880" height="620" fill="#f4f4f5"/>
+<text x="40" y="32" font-size="13" fill="#52525b" font-weight="600">Opened in the team by its owner or manager</text>
+<rect x="40.5" y="44.5" width="800" height="236" rx="8" fill="#fff" stroke="#e4e4e7"/>
+<text x="64" y="74" font-size="14" fill="#09090b" font-weight="600">Summary</text>
+<text x="152" y="74" font-size="14" fill="#71717a">Statistics</text>
+<text x="240" y="74" font-size="14" fill="#71717a">Call Tree</text>
+<text x="324" y="74" font-size="14" fill="#71717a">Context Growth</text>
+<text x="452" y="74" font-size="14" fill="#71717a">Dashboard</text>
+<text x="552" y="74" font-size="14" fill="#71717a">OTEL</text>
+<text x="616" y="74" font-size="14" fill="#71717a">More</text>
+<line x1="40" y1="88.5" x2="840" y2="88.5" stroke="#e4e4e7"/>
+<rect x="60" y="86" width="68" height="3" fill="#334dcc"/>
+<rect x="64.5" y="104.5" width="752" height="64" rx="6" fill="#f5f7ff" stroke="#c7d0f5"/>
+<circle cx="84" cy="127" r="5" fill="#16a34a"/>
+<text x="100" y="132" font-size="14" fill="#09090b"><tspan font-weight="600">Visible to Stand team</tspan></text>
+<text x="100" y="151" font-size="12.5" fill="#71717a">Allow rule <tspan fill="#09090b" font-family="Consolas, ui-monospace, monospace">env=stand</tspan> matched. Session tags: <tspan fill="#09090b" font-family="Consolas, ui-monospace, monospace">env=stand</tspan></text>
+<rect x="64.5" y="190.5" width="182" height="66" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<text x="78.5" y="214" font-size="12" fill="#71717a">Cost</text>
+<text x="78.5" y="238" font-size="16" fill="#09090b" font-weight="600" font-family="Consolas, ui-monospace, monospace">$4.2000</text>
+<rect x="254.5" y="190.5" width="182" height="66" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<text x="268.5" y="214" font-size="12" fill="#71717a">Peak context</text>
+<text x="268.5" y="238" font-size="16" fill="#09090b" font-weight="600" font-family="Consolas, ui-monospace, monospace">120,000</text>
+<rect x="444.5" y="190.5" width="182" height="66" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<text x="458.5" y="214" font-size="12" fill="#71717a">Turns</text>
+<text x="458.5" y="238" font-size="16" fill="#09090b" font-weight="600" font-family="Consolas, ui-monospace, monospace">12 prompts</text>
+<rect x="634.5" y="190.5" width="182" height="66" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<text x="648.5" y="214" font-size="12" fill="#71717a">Code impact</text>
+<text x="648.5" y="238" font-size="16" fill="#09090b" font-weight="600" font-family="Consolas, ui-monospace, monospace">340 lines</text>
+<text x="40" y="300" font-size="13" fill="#52525b" font-weight="600">Own session, opened in the personal view by a person who manages both teams</text>
+<rect x="40.5" y="312.5" width="800" height="280" rx="8" fill="#fff" stroke="#e4e4e7"/>
+<text x="64" y="342" font-size="14" fill="#09090b" font-weight="600">Summary</text>
+<text x="152" y="342" font-size="14" fill="#71717a">Statistics</text>
+<text x="240" y="342" font-size="14" fill="#71717a">Call Tree</text>
+<text x="324" y="342" font-size="14" fill="#71717a">Context Growth</text>
+<text x="452" y="342" font-size="14" fill="#71717a">Dashboard</text>
+<text x="552" y="342" font-size="14" fill="#71717a">OTEL</text>
+<text x="616" y="342" font-size="14" fill="#71717a">More</text>
+<line x1="40" y1="356.5" x2="840" y2="356.5" stroke="#e4e4e7"/>
+<rect x="60" y="354" width="68" height="3" fill="#334dcc"/>
+<rect x="64.5" y="372.5" width="752" height="108" rx="6" fill="#f5f7ff" stroke="#c7d0f5"/>
+<circle cx="84" cy="395" r="5" fill="#16a34a"/>
+<text x="100" y="400" font-size="14" fill="#09090b"><tspan font-weight="600">Visible to Stand team</tspan></text>
+<text x="100" y="419" font-size="12.5" fill="#71717a">Allow rule <tspan fill="#09090b" font-family="Consolas, ui-monospace, monospace">env=stand</tspan> matched. Session tags: <tspan fill="#09090b" font-family="Consolas, ui-monospace, monospace">env=stand</tspan></text>
+<circle cx="84" cy="439" r="5" fill="#a1a1aa"/>
+<text x="100" y="444" font-size="14" fill="#09090b"><tspan font-weight="600">Hidden from Dev team</tspan></text>
+<text x="100" y="463" font-size="12.5" fill="#71717a">Default policy is "Deny all" and no allow rule matched.</text>
+<rect x="64.5" y="502.5" width="182" height="66" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<text x="78.5" y="526" font-size="12" fill="#71717a">Cost</text>
+<text x="78.5" y="550" font-size="16" fill="#09090b" font-weight="600" font-family="Consolas, ui-monospace, monospace">$4.2000</text>
+<rect x="254.5" y="502.5" width="182" height="66" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<text x="268.5" y="526" font-size="12" fill="#71717a">Peak context</text>
+<text x="268.5" y="550" font-size="16" fill="#09090b" font-weight="600" font-family="Consolas, ui-monospace, monospace">120,000</text>
+<rect x="444.5" y="502.5" width="182" height="66" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<text x="458.5" y="526" font-size="12" fill="#71717a">Turns</text>
+<text x="458.5" y="550" font-size="16" fill="#09090b" font-weight="600" font-family="Consolas, ui-monospace, monospace">12 prompts</text>
+<rect x="634.5" y="502.5" width="182" height="66" rx="6" fill="#fff" stroke="#e4e4e7"/>
+<text x="648.5" y="526" font-size="12" fill="#71717a">Code impact</text>
+<text x="648.5" y="550" font-size="16" fill="#09090b" font-weight="600" font-family="Consolas, ui-monospace, monospace">340 lines</text>
+</svg>
