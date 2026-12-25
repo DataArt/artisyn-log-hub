@@ -6,7 +6,8 @@ description: "Delete the unused docker-dev Claude sandbox, the hook's ARTISYN_PR
 
 # 2026-12-11: Remove the Docker Claude Sandbox and the ARTISYN_PROJECT_ROOT Override
 
-**Status:** todo
+**Status:** done
+**Archived:** 2026-12-24
 **Priority:** medium
 **Type:** feature
 **Module(s):** hook, scripts, ci, docs, tests

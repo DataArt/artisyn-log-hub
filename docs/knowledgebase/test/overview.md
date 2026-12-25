@@ -103,8 +103,8 @@ and this table mirror it. How the commands behave and how to run them: [Build an
 - **Scenarios** (`npm run test:scenarios`, check `scenarios`, 900 s, `finalOnly`). One check on
   purpose: all modes A–E run at the same time, each on stands of its own; mode A runs a 6-worker
   parallel invocation and a 1-worker `@serial` one on two stands at once (`SCENARIOS_WORKERS`
-  overrides the 6); `--sequential` runs the modes one at a time. The 900 s is a host budget — a
-  sandbox run with a timeout scale can exceed it. The stand is built once; each stand has its own
+  overrides the 6); `--sequential` runs the modes one at a time. The 900 s is for a fast machine — a
+  run on a slow one with `LOG_HUB_TEST_TIMEOUT_SCALE` can exceed it. The stand is built once; each stand has its own
   port and `scn_*` schema and never touches the dev server. Needs Postgres and, for modes B and D,
   Mailpit (`docker compose -f tests/scenarios/docker-compose.yml up -d`). Modes D
   (`strict-managed`) and E (`cognito-oauth`) restart their stand once on the same schema before the

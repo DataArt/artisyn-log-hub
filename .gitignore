@@ -22,10 +22,10 @@ server/perf-tests/*.js
 /server/export-import/
 # Local dev postgres cluster (bind-mounted by server/artisyn-log-run-local/docker-compose.yml).
 /server/artisyn-log-run-local/data/
-# Shared Claude profile of the dev sandboxes (login, history), mounted into every container
-# by scripts/claude-docker.mjs as CLAUDE_CONFIG_DIR.
+# Local Claude profile (login token, history) that may still be on a developer machine: never
+# commit it.
 /docker-dev/claude-home/
-# Claude sandbox worktrees (scripts/claude-docker.mjs)
+# Local git worktrees
 /.worktrees/
 /Claude.local.md
 /.playwright-work-folder/
@@ -36,7 +36,7 @@ artisyn-hooks-installer/node_modules/
 artisyn-hooks-installer/dist/
 server/src/public/static/*.tgz
 server/src/public/static/*.tar.gz
-# Written by build-hooks-installer.js and on every backend start (a fresh sandbox worktree has no
+# Written by build-hooks-installer.js and on every backend start (a fresh worktree has no
 # local ignore file for it).
 server/src/public/static/installer-version.json
 /artisyn-hooks-installer/dist/

@@ -52,7 +52,6 @@ const { loadConfig } = require('./env-context');
 const { gitWithInput } = require('./git-context');
 const { classifyServerUrl, nearestGitDir, resolveInstalledRoot } = require('./hook-guards');
 const { exitIfSelfCheck } = require('./hook-log');
-const { projectRootOverride } = require('./project-root-override');
 const { proxyAgentFor, requestHostname } = require('./proxy-agent');
 const { PAT_FILE_NAME } = require('./user-state-bootstrap');
 
@@ -144,8 +143,7 @@ function normalizeServerUrl(value) {
  * @returns {{ root: string|null, tokenFile: string, scriptsDir: string }}
  */
 function resolvePlace(cwd) {
-  const inRepository = projectRootOverride(cwd) !== null || nearestGitDir(cwd) !== null;
-  const root = inRepository ? resolveInstalledRoot(cwd) : null;
+  const root = nearestGitDir(cwd) !== null ? resolveInstalledRoot(cwd) : null;
   const base = path.join(root || os.homedir(), '.artisyn');
   return {
     root,

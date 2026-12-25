@@ -49,10 +49,8 @@ function defineRows() {
       : fs.mkdtempSync(path.join(os.tmpdir(), 'loghub-fidelity-'));
   fs.mkdirSync(runDir, { recursive: true });
 
-  // Each row's project is its own root: git must not climb into the verification project's repo,
-  // and no ARTISYN_PROJECT_ROOT of the caller may redirect the work dir.
+  // Each row's project is its own root: git must not climb into the verification project's repo.
   process.env.GIT_CEILING_DIRECTORIES = runDir;
-  delete process.env.ARTISYN_PROJECT_ROOT;
 
   const binDir = prepareBin(project, runDir, FIXTURE_TOOLS);
   const base = baseEnvironment();

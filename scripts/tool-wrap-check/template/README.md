@@ -15,10 +15,9 @@ anything. The rows and their expected results are documented in the repo's
 |---|---|
 | `bin/` | Fixture tools: `zz` (20 000 lines, exit code from `$ZZ_EXIT`, `zz args …`), `zzbin` (bytes 0–255), `zzin` (stdin to stdout and stderr), `zzsleep` (sleeps), `zzc.cmd` (Windows) |
 | `run-check.mjs` | The runner (below) |
-| `check.config.json` | Paths of the Log Hub repo, its hook and the Claude profile for the live run |
+| `check.config.json` | Path of the Log Hub repo and the image name for `check:linux` |
 | `linux/Dockerfile` | Linux image for `check:linux` (`node:22.24.0-bookworm`) |
-| `linux/live-settings.json` | Hook registrations for the live session (`claude --settings`) |
-| `runs/<timestamp>-<kind>/` | One folder per run: shims, records, `fidelity-results.json`, `live.json` |
+| `runs/<timestamp>-<kind>/` | One folder per run: shims, records, `fidelity-results.json` |
 | `.loghub-tool-wrap-check` | Marker: the generator only writes into a folder that has it (or an empty one) |
 
 ## How to run
@@ -27,24 +26,12 @@ anything. The rows and their expected results are documented in the repo's
 npm run check                                   # this machine: Git Bash, PowerShell 5.1, PowerShell 7 (when installed)
 npm run check:linux                             # Linux container, node:22.24.0-bookworm (GNU tools)
 npm run check:linux -- --image node:22-alpine   # Linux container, busybox tools
-npm run check:linux-live                        # live `claude -p` session in log-hub-dev:latest
 ```
 
 - `check` / `check:linux` run the repo's `hook/.claude/telemetry_tool/__tests__/tool-wrap-fidelity.algo.test.js`
   with `LOGHUB_FIDELITY_TEST=1`. In the container the repo is mounted read-only at `/repo` and
   this project read-write at `/work`; the container is started with `--rm` (only the container is
   removed, never a host file). Without Docker the Linux runs print one message and exit 2.
-- `check:linux-live` uses the shared sandbox profile (`docker-dev/claude-home` of the repo, or
-  `--claude-home DIR`), mounted read-write because Claude refreshes its token; the profile is
-  never copied or changed by these scripts. It seeds `.artisyn/ai_work_dir/tool-wrap/config-cache.json`
-  with `zz`, `ls` and `find`, asks Claude to run `zz | head -1`, `ls /nonexistent` and
-  `find /nonexistent`, and checks the wrapper's records: `zz` with `consumerClosed: true`, `ls`
-  with a non-zero exit code. `find` is reported for information only: Claude Code's Bash tool
-  defines `find` and `grep` as shell functions (its embedded bfs / ugrep), and a shell function
-  always wins over a PATH shim, so those two are seen through the transcript only (`no wrapper`).
-  It spends a small amount of real Claude credits. The hook it runs is the repo's `hook/build/`
-  (hook 5.0.0+: the bundles as they ship), built by the generator; after a hook change rebuild it with
-  `node hook/scripts/build.js` in the repo.
 
 ## Reading the results
 
@@ -53,7 +40,6 @@ npm run check:linux-live                        # live `claude -p` session in lo
   `runs/<timestamp>-<kind>/fidelity-results.json`; the shims and records of every row are in the
   row's folder next to it.
 - `wrapper overhead` is the median wall time of `find /nonexistent` with and without the wrapper.
-- The live run prints one line per check and writes `runs/<timestamp>-live/live.json`.
 - Exit code: 0 = all passed, 1 = a failure, 2 = the environment is missing.
 
 Old `runs/` folders are never removed automatically — delete them by hand when no longer needed.

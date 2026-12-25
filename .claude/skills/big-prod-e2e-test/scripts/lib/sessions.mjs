@@ -18,7 +18,7 @@ import {
   readTranscriptLines,
   workTimeWindow,
 } from './evidence.mjs';
-import { envFor, promptFor } from '../scenarios.mjs';
+import { promptFor } from '../scenarios.mjs';
 
 /** Statuses runScenario can leave in result.json; verification (P9) settles the final one. */
 export const SESSION_STATUS = Object.freeze({
@@ -39,7 +39,7 @@ const WORK_TIME_SLACK_S = 2;
  * `claude -p` argv for a scenario session (the prompt goes on stdin). The permission flags are the
  * scenario's `permissionArgs` (S8) or DEFAULT_PERMISSION_ARGS. `mcpConfigFile` is given only for a
  * scenario with its own MCP server (S7); `--strict-mcp-config` stays, so that file is the only MCP
- * source the session sees. `settingsFile` is given for a `rootSettings` scenario (S10/S11).
+ * source the session sees. `settingsFile` is given for a `rootSettings` scenario.
  */
 export function sessionArgs(scenario, mcpConfigFile = null, settingsFile = null) {
   return [
@@ -98,18 +98,13 @@ function samePathKey(p) {
 }
 
 /**
- * `cwd: true` evidence (Design Decision 12): the transcript cwd is the session cwd, it is not the
- * session root, and — when the scenario sets ARTISYN_PROJECT_ROOT — the child env carried it with
- * the root as its value.
+ * `cwd: true` evidence (Design Decision 12): the transcript cwd is the session cwd and it is not
+ * the session root.
  */
-export function cwdOk({ transcriptCwd, sessionCwd, root, scenarioEnv = {}, childEnv = {} }) {
+export function cwdOk({ transcriptCwd, sessionCwd, root }) {
   if (!transcriptCwd) return false;
   const got = samePathKey(transcriptCwd);
-  if (got !== samePathKey(sessionCwd) || got === samePathKey(root)) return false;
-  if (Object.prototype.hasOwnProperty.call(scenarioEnv, 'ARTISYN_PROJECT_ROOT')) {
-    return samePathKey(childEnv.ARTISYN_PROJECT_ROOT) === samePathKey(root);
-  }
-  return true;
+  return got === samePathKey(sessionCwd) && got !== samePathKey(root);
 }
 
 function readJsonFile(file) {
@@ -150,16 +145,14 @@ function readLines(file) {
 }
 
 /**
- * One `claude -p` attempt: spawn (shell, cwd = `root/cwdRel`, isolated env plus the scenario's
- * filled env, filled prompt on stdin, tree-kill on timeout), then parse the stream and the local
- * transcripts. The root is `o.rootDir` (the worktree for S11) or the run's repo dir.
+ * One `claude -p` attempt: spawn (shell, cwd = `root/cwdRel`, isolated env, filled prompt on
+ * stdin, tree-kill on timeout), then parse the stream and the local transcripts. The root is `o.rootDir` (the worktree for S11) or the run's repo dir.
  */
 async function runAttempt(scenario, n, runPaths, env, o) {
   const streamFile = runPaths.attemptStream(scenario.id, n);
   const stderrFile = runPaths.attemptStderr(scenario.id, n);
   const root = o.rootDir ?? runPaths.repoDir(scenario.repo);
   const sessionCwd = scenario.cwdRel ? path.join(root, scenario.cwdRel) : root;
-  const childEnv = { ...env, ...envFor(scenario, root) };
   const prompt = promptFor(scenario, root);
   // One command string: with `shell: true` node only concatenates args anyway (DEP0190); args with
   // a path are quoted; the prompt goes on stdin to avoid cmd.exe quoting.
@@ -172,7 +165,7 @@ async function runAttempt(scenario, n, runPaths, env, o) {
   const command = [o.claudeCmd, ...sessionArgs(scenario, mcpFile, settingsFile)].join(' ');
   const res = await runAsync(command, [], {
     cwd: sessionCwd,
-    env: childEnv,
+    env,
     input: prompt,
     shell: true,
     timeoutMs: o.timeoutMs,
@@ -223,13 +216,7 @@ async function runAttempt(scenario, n, runPaths, env, o) {
     const transcripts = findTranscripts(runPaths.claudeConfigDir, stream.sessionId);
     if (transcripts) {
       harness = extractHarness(readTranscriptLines(transcripts), transcripts.subagents.length);
-      harness.cwdOk = cwdOk({
-        transcriptCwd: harness.cwd,
-        sessionCwd,
-        root,
-        scenarioEnv: scenario.env,
-        childEnv,
-      });
+      harness.cwdOk = cwdOk({ transcriptCwd: harness.cwd, sessionCwd, root });
       workWindow = workTimeWindow(readTranscriptLines({ main: transcripts.main, subagents: [] }));
       attempt.transcript = transcripts.main;
     } else {

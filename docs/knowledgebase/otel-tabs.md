@@ -139,7 +139,8 @@ between the transcript commit and the tick stays provisional instead of being ta
 that transcript. Each tick also enqueues idle roots that are still provisional (with
 `otel_seq` `NULL`: everything written so far is covered)
 (`GREATEST(rt_last_at, chunk_last_at) < now() − OTEL_SESSION_ENDED_MS` and the tree has request
-ids), so backfilled history never stays provisional.
+ids), so backfilled history never stays provisional. The candidates are a separate cheap query:
+with none, the tick does not touch `session_request_ids`.
 
 ## Spans, cost and rollups (DD-10, DD-11)
 

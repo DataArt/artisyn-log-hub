@@ -120,7 +120,7 @@ export const SERIAL_SUFFIX = '-serial';
 export const SERIAL_HOOK_SUFFIX = '-serial-hook';
 /** Measured 2026-12-08 on a 32-CPU host: 6 workers on a one-process stand, 3.3 min, all green. */
 export const DEFAULT_WORKERS = 6;
-/** Worker count when LOG_HUB_TEST_TIMEOUT_SCALE > 1 (a Claude sandbox: slower, shared machine). */
+/** Worker count when LOG_HUB_TEST_TIMEOUT_SCALE > 1 (a slow or shared machine). */
 export const SCALED_WORKERS = 2;
 
 /**
@@ -646,8 +646,8 @@ function installSignalHandlers() {
 }
 
 // The database the runner (preflight, fingerprints, stand, contract step) uses. TEST_DATABASE_URL
-// wins so a dev container can point tests at a test DB while its live DATABASE_URL stays on the
-// dev DB; on the host neither is usually set and the default applies.
+// wins, so tests can use a separate test database while DATABASE_URL stays on the live dev DB;
+// usually neither is set and the default applies.
 export function resolveRunnerDatabaseUrl(env = process.env) {
   return env.TEST_DATABASE_URL || env.DATABASE_URL || DEFAULT_DATABASE_URL;
 }

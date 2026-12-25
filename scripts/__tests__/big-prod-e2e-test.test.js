@@ -811,7 +811,6 @@ describe('scenarios', () => {
       assert.ok(Object.isFrozen(s), `${s.id} frozen`);
       assert.ok(s.permissionArgs === null || Array.isArray(s.permissionArgs), `${s.id}.permissionArgs`);
       assert.equal(typeof s.cwdRel, 'string', `${s.id}.cwdRel`);
-      assert.equal(typeof s.env, 'object', `${s.id}.env`);
       assert.equal(typeof s.useWorktree, 'boolean', `${s.id}.useWorktree`);
       assert.equal(typeof s.rootSettings, 'boolean', `${s.id}.rootSettings`);
       assert.equal(typeof s.expect, 'object', `${s.id}.expect`);
@@ -825,7 +824,6 @@ describe('scenarios', () => {
     const s3 = byId.S3;
     assert.equal(s3.permissionArgs, null);
     assert.equal(s3.cwdRel, '');
-    assert.deepEqual({ ...s3.env }, {});
     assert.equal(s3.useWorktree, false);
     assert.equal(s3.rootSettings, false);
     assert.deepEqual([...s3.verifyChecks], [...DEFAULT_VERIFY_CHECKS]);
@@ -888,9 +886,7 @@ describe('scenarios', () => {
       assert.deepEqual({ ...s.expect.bashPaths }, { read: 'packages/core/src/index.ts' });
     }
     assert.equal(byId.S10.useWorktree, false);
-    assert.deepEqual({ ...byId.S10.env }, {});
     assert.equal(byId.S11.useWorktree, true);
-    assert.deepEqual({ ...byId.S11.env }, { ARTISYN_PROJECT_ROOT: '{{REPO_ROOT}}' });
     assert.equal(SCENARIOS.filter((s) => s.useWorktree).length, 1, 'only S11 runs in the worktree');
     assert.equal(SCENARIOS.at(-1).id, 'S11', 'S11 stays the last session (ts-webapp sweep ordering)');
   });
@@ -913,8 +909,8 @@ describe('scenarios', () => {
     assert.deepEqual(users, ['S1', 'S10', 'S11']);
   });
 
-  test('promptFor / envFor fill every {{REPO_ROOT}} with the forward-slash root', async () => {
-    const { SCENARIOS, LEGACY_SCENARIO, promptFor, envFor } = await load('scenarios.mjs');
+  test('promptFor fills every {{REPO_ROOT}} with the forward-slash root', async () => {
+    const { SCENARIOS, LEGACY_SCENARIO, promptFor } = await load('scenarios.mjs');
     const { PROMPT_PREFIX_LEN } = await load('lib/config.mjs');
     const { promptPrefix } = await load('lib/visibility.mjs');
     const byId = Object.fromEntries(SCENARIOS.map((s) => [s.id, s]));
@@ -931,14 +927,11 @@ describe('scenarios', () => {
 
     const s11 = promptFor(byId.S11, 'D:\\runs\\ts-webapp-wt');
     assert.ok(s11.includes('cat "D:/runs/ts-webapp-wt/packages/core/src/index.ts"'), s11);
-    assert.deepEqual(envFor(byId.S11, 'D:\\runs\\ts-webapp-wt'), { ARTISYN_PROJECT_ROOT: 'D:/runs/ts-webapp-wt' });
-    assert.deepEqual(envFor(byId.S10, 'D:\\x'), {});
 
     // A prompt without the placeholder is returned unchanged and needs no root.
     assert.equal(promptFor(byId.S2, undefined), byId.S2.prompt);
     assert.equal(promptFor(LEGACY_SCENARIO, ''), LEGACY_SCENARIO.prompt);
     assert.throws(() => promptFor(byId.S1, ''), /needs a session root/);
-    assert.throws(() => envFor(byId.S11, null), /needs a session root/);
   });
 });
 

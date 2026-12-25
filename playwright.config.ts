@@ -3,7 +3,7 @@ import { scaled } from './tests/timeout-scale';
 
 export default defineConfig({
   testDir: './tests/e2e',
-  // ×LOG_HUB_TEST_TIMEOUT_SCALE (5 in a Claude sandbox, 1 on the host).
+  // ×LOG_HUB_TEST_TIMEOUT_SCALE (unset = 1; higher on a slow machine).
   timeout: scaled(30_000),
   expect: { timeout: scaled(5_000) },
   fullyParallel: true,

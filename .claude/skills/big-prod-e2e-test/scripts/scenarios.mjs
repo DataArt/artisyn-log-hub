@@ -1,7 +1,7 @@
 // Session matrix S1–S11 plus the legacy-hook session L1. Sessions run sequentially in
 // this order; L1 is kept outside SCENARIOS (LEGACY_SCENARIO) and runs after them.
 //
-// Each entry: { id, title, repo, owner, model, prompt, requires, mcp, permissionArgs, cwdRel, env,
+// Each entry: { id, title, repo, owner, model, prompt, requires, mcp, permissionArgs, cwdRel,
 //               useWorktree, rootSettings, expect, verifyChecks }
 //   owner          — key in USERS; the repo's owner per REPOS unless the entry sets it (L1)
 //   model          — `claude --model` alias
@@ -16,14 +16,12 @@
 //                    call must open; `bashError` — a Bash result with is_error; `denied` — tool names
 //                    whose call was refused by the permission system; `background` — a background
 //                    Agent plus a main-thread tool call after its <task-notification>; `cwd` — the
-//                    transcript cwd is `root/cwdRel` (and ARTISYN_PROJECT_ROOT reached the child when
-//                    `env` sets it); `noHarness` — no skill, rule, workflow or MCP call and zero subagents.
+//                    transcript cwd is `root/cwdRel`, below the root; `noHarness` — no skill, rule, workflow or MCP call and zero subagents.
 //   mcp            — MCP server names the session is started with (`--mcp-config`); [] for no MCP.
 //   permissionArgs — claude argv replacing the default permission flags; null = the runner's default
 //   cwdRel         — session cwd relative to the session root; '' = the root itself
-//   env            — extra child env; values may use `{{REPO_ROOT}}` (filled by envFor())
 //   useWorktree    — run in the linked worktree of the repo instead of its main checkout (S11)
-//   rootSettings   — pass the root's project settings with `--settings` (cwd below the root, S10/S11)
+//   rootSettings   — pass the root's project settings with `--settings` (for a cwd below the root; none today)
 //   expect         — static per-check expected blocks copied into expected.json (bash, sysctx,
 //                    agents, bashPaths, denied). `sysctx` (Anatomy tab) always has three lists, an
 //                    empty list asks for nothing:
@@ -59,7 +57,6 @@ function scenario(s) {
     mcp: Object.freeze([...(s.mcp ?? [])]),
     permissionArgs: s.permissionArgs ? Object.freeze([...s.permissionArgs]) : null,
     cwdRel: s.cwdRel ?? '',
-    env: Object.freeze({ ...(s.env ?? {}) }),
     useWorktree: s.useWorktree === true,
     rootSettings: s.rootSettings === true,
     expect: deepFreeze(structuredClone(s.expect ?? {})),
@@ -208,14 +205,15 @@ export const SCENARIOS = Object.freeze([
     verifyChecks: [...DEFAULT_VERIFY_CHECKS, 'bashPaths'],
     expect: { bashPaths: { read: 'packages/core/src/index.ts' } },
   }),
+  // Stays the last ts-webapp session: a later one in the main checkout could sweep this transcript
+  // and put the S11 id into the main hook.log, so FR-WT could pass for the wrong reason.
   scenario({
     id: 'S11',
-    title: 'linked worktree with ARTISYN_PROJECT_ROOT',
+    title: 'linked worktree',
     repo: 'ts-webapp',
     model: 'haiku',
     prompt: BASH_PATHS_PROMPT,
     useWorktree: true,
-    env: { ARTISYN_PROJECT_ROOT: REPO_ROOT_PLACEHOLDER },
     requires: { bash: 1 },
     verifyChecks: [...DEFAULT_VERIFY_CHECKS, 'bashPaths'],
     expect: { bashPaths: { read: 'packages/core/src/index.ts' } },
@@ -245,11 +243,6 @@ function fillRepoRoot(text, rootAbs) {
 /** The scenario prompt with every `{{REPO_ROOT}}` replaced by `rootAbs` (forward slashes). */
 export function promptFor(scenario, rootAbs) {
   return fillRepoRoot(scenario.prompt, rootAbs);
-}
-
-/** The scenario's extra child env with `{{REPO_ROOT}}` filled the same way as promptFor. */
-export function envFor(scenario, rootAbs) {
-  return Object.fromEntries(Object.entries(scenario.env ?? {}).map(([k, v]) => [k, fillRepoRoot(v, rootAbs)]));
 }
 
 export function scenarioById(id) {

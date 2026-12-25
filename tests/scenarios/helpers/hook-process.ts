@@ -216,9 +216,7 @@ export function makeFakeHome(dirs: TempDirs): string {
 /**
  * Env that points a child hook at `<fakeHome>/.claude`: `os.homedir()` reads HOME / USERPROFILE,
  * and a blank CLAUDE_CONFIG_DIR neutralises one the developer's shell may export. The OTEL
- * endpoint variables Claude Code exports to hooks are blanked for the same reason, and so is
- * ARTISYN_PROJECT_ROOT (a dev sandbox container sets it container-wide; a scenario that tests the
- * override passes it explicitly through `env`).
+ * endpoint variables Claude Code exports to hooks are blanked for the same reason.
  */
 export function fakeHomeEnv(fakeHome: string): Record<string, string> {
   return {
@@ -230,7 +228,6 @@ export function fakeHomeEnv(fakeHome: string): Record<string, string> {
     OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: '',
     OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: '',
     ARTISYN_HOOK_SERVICE: '',
-    ARTISYN_PROJECT_ROOT: '',
     // Claude Code sets it for hooks and the hook's installed-root lookup reads it (hook 3.5.0), so
     // one inherited from a Claude Code session running the suite must not redirect the fake repo.
     CLAUDE_PROJECT_DIR: '',

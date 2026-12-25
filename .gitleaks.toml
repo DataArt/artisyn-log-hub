@@ -16,7 +16,7 @@ description = "Private key, keystore or bare API key file committed"
 path = '''(?i)(?:^|/)(?:[^/]+\.(?:key|pem|p12|pfx|jks|keystore|ppk)|id_(?:rsa|dsa|ecdsa|ed25519))$'''
 
 [[allowlists]]
-description = "Public PGP fingerprint of the git-core PPA signing key (docker-dev/Dockerfile)"
+description = "Public PGP fingerprint of the git-core PPA signing key, in the git history only (a Dockerfile that has since been removed)"
 regexTarget = "match"
 regexes = ['''^GIT_PPA_KEY_FPR=[0-9A-F]{40}$''']
 

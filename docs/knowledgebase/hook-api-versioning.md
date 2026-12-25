@@ -6,7 +6,7 @@ tags:
   - hooks
   - api
   - otel
-generated: { by: "claude-code", at: "2026-12-23T20:30:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-24T17:00:00+04:00" }
 ---
 
 # Hook API Versioning (v2 logs upload, v1 removed)
@@ -536,16 +536,6 @@ application code, and an un-updated install keeps uploading exactly what it alwa
 | `git.root` | `getGitRoot()` — `git rev-parse --git-common-dir` | The repo root of the machine that ran the session. Without it the server cannot tell a repo-relative path from an absolute one, so **no** path can be normalised |
 | `git.worktreeRoot` | `git rev-parse --show-toplevel` | `--git-common-dir` deliberately returns the **primary** checkout's root, so a session run inside a *linked worktree* would otherwise have every path classified out-of-repo |
 
-**`ARTISYN_PROJECT_ROOT` override (hook `2.23.0`+).** When the env variable is set and the session
-`cwd` is inside it, `getGitRoot()` returns that directory instead of the `--git-common-dir` root
-(`project-root-override.js`, applied in `resolveRootFromCommonDir`). The Claude sandbox launcher sets
-it to the sandbox's linked worktree, so a sandbox upload has **`git.root` equal to
-`git.worktreeRoot`** (both the worktree). This is not a format change — same keys, same types — and
-the server needs no branch: `resolveSessionRepoRoots()` simply sees one root instead of two, and
-paths inside the worktree still normalise. Without the variable (every host session, including a
-host session inside a linked worktree) the values are exactly as above. See
-[`docker-dev-container.md`](docker-dev-container.md).
-
 The server extracts both with `extractGitRoots(lines)` — a copy of `extractGitBranch`'s shape — into
 `logs.git_repo_root` / `logs.git_worktree_root`, exactly as `git_branch` is stored today. Note the
 pre-existing shape: the uploaded `repo` is `git.remote || git.root`, so before this change the root
@@ -620,11 +610,10 @@ ways a hostile repository on a developer laptop could redirect uploads, run code
 through the hook. The guards live in `hook-guards.js` and `safe-spawn.js`; the installer copies the
 URL and `telemetryDir` rules in `artisyn-hooks-installer/src/hardening.ts`.
 
-- **Installed root (FR-19).** Config is read from one root only: `ARTISYN_PROJECT_ROOT` (when it
-  contains `cwd`), else the git root of a repo-local install (`<root>/.artisyn/marketplace/…`),
-  else `CLAUDE_PROJECT_DIR`'s git root, else `cwd`'s git root (callers outside Claude Code). A
-  nested or cloned repository the session `cd`s into no longer supplies config, and
-  `resolveTelemetryDir` uses the same root. Upload jobs carry `CLAUDE_PROJECT_DIR` (`JOB_ENV_KEYS`),
+- **Installed root (FR-19).** Config is read from one root only: the git root of a repo-local
+  install (`<root>/.artisyn/marketplace/…`), else `CLAUDE_PROJECT_DIR`'s git root, else `cwd`'s
+  git root (callers outside Claude Code). A nested or cloned repository the session `cd`s into no
+  longer supplies config, and `resolveTelemetryDir` uses the same root. Upload jobs carry `CLAUDE_PROJECT_DIR` (`JOB_ENV_KEYS`),
   and an `--otel-sweep` run drops the receiver's inherited one, so a receiver started by another
   project's session never redirects a job.
 - **Session anchor (hook `4.3.0`+).** The installed root fixes config, but until `4.3.0` the
@@ -634,11 +623,10 @@ URL and `telemetryDir` rules in `artisyn-hooks-installer/src/hardening.ts`.
   job refused as `uploader-not-allowed`. Since `4.3.0` every entry point resolves the payload `cwd`
   once (`resolveSessionCwd` in `hook-guards.js`) against the **launch repo** — `resolveInstalledRoot`
   of the launch dir (`CLAUDE_PROJECT_DIR`, else the install root), never of the current cwd. A cwd
-  in the launch repo (any subfolder, a strict linked worktree, a non-git folder under it, anything
-  under an `ARTISYN_PROJECT_ROOT` that contains the launch dir) is kept as is; any other cwd — a
-  sibling repo, **a nested clone or submodule inside the launch repo** — is replaced by the launch
+  in the launch repo (any subfolder, a strict linked worktree, a non-git folder under it) is kept
+  as is; any other cwd — a sibling repo, **a nested clone or submodule inside the launch repo** — is replaced by the launch
   dir, so git runs there and a worktree launch keeps its `worktreeRoot` / branch. A launch dir with
-  no `.git` at or above it and outside any override makes every entry point a silent no-op (exit 0,
+  no `.git` at or above it makes every entry point a silent no-op (exit 0,
   no output, no file, no upload). Details: [hook-system-overview.md](hook-system-overview.md)
   § "Path resolution".
 - **`serverUrl` / `apiKey` merge unchanged (backward compatibility).** Both config files are read
@@ -722,8 +710,8 @@ Both inputs end up on the **same** repository row, so mixing old and new hooks i
 not split it. The identity format and the backfill are in [repo-identity.md](repo-identity.md).
 
 **Hook `4.3.0`+ sends nothing for a non-git launch.** A session whose launch dir
-(`CLAUDE_PROJECT_DIR`, else the payload `cwd`) is not inside a git checkout and not under
-`ARTISYN_PROJECT_ROOT` is a silent no-op for every entry point, so these hooks never send a
+(`CLAUDE_PROJECT_DIR`, else the payload `cwd`) is not inside a git checkout is a
+silent no-op for every entry point, so these hooks never send a
 `git: null` + `cwd` line. A `4.3.0` session that `cd`s into a non-git folder outside its launch
 repo is anchored at the launch repo and sends its `git` block. Only hooks `2.21.0`–`4.2.x` still
 send the top-level `cwd`; the server keeps handling it for them, and already stored non-git
@@ -1214,4 +1202,5 @@ user's machine. Only facts not already covered by the sections above; current be
 | `5.2.3` | **Installer without a terminal** (GH-280): a missing `.claude/` folder is created without a question when stdin is not a terminal; in a terminal the question stays. The hook scripts are unchanged; the version is raised so that the `?v=<hook version>` suffix of the install command changes and npx downloads the new installer. No server API change | Asks `Create it now? [Y/n]` even without a terminal; on a closed stdin it exits 0 with nothing installed |
 | `5.3.0` | **Skill `loghub-api`** and its helper `pat-connect.js` (GH-268): an agent reads the user's data over the [public API](public-api.md) with a personal access token. The plugin gets a `skills/` folder; the bootstrap merges two more `Read` deny rules (`log-hub-pat.local`). The skill needs the server capability `pat-1` and says `server_too_old` without it. Installed skills keep using `/openapi/v1.json`, `#/api-reference`, `#/api-keys?tab=access-tokens`, `GET /api/v1/sessions/retention-days` and `pat.enabled` of `/health/version`, so none of them may be renamed or removed. No change to a hook route | Has no such skill; everything else works as before |
 | `5.4.0` | **`loghub-api` skill finds its way faster**: `pat-connect.js` gets `routes` and `describe` (search `/openapi/v1.json` by words and by `operationId`) and `--token-file` (a token file of the user's own); `prepare` copies the API client `loghub-client.cjs` into the scripts folder; the skill says what "how long" and "latest" mean; a connection that worked is saved in `.artisyn/loghub-api/connection.json` and read when the skill loads (`pat-connect.js saved`). Installed skills now also name the `operationId` `getAnalyticsWorkTime` as an example. No change to a hook route | The agent downloads and searches the API document itself; a token must be in `log-hub-pat.local` |
+| `5.5.0` | **`ARTISYN_PROJECT_ROOT` is no longer read** by any hook script (`project-root-override.js` is gone). A session in a linked worktree always uses the main checkout's config, work dir and `git.root`; `git.worktreeRoot` and `git.branch` still come from the worktree — the same values a worktree session without the variable already sent. For anyone who set it: `serverUrl` and the API key must be in the main checkout's config, the `loghub-api` token file is looked up there too, telemetry left unsent in the worktree's own work dir is not picked up by new sessions, and a launch dir outside any git checkout is always a silent no-op. **Upload jobs** (`schema: 1`, compatible both ways): `env` no longer carries the variable; a job queued by an older hook with the variable set still uploads the worktree's telemetry folder (`job.telemetryDir`), but with the main checkout's config, and is dropped when that config has no `serverUrl` or API key. The `session context:` line of `hook.log` loses its `ARTISYN_PROJECT_ROOT=` field. No payload shape, receiver or server change | Hooks `2.23.0`–`5.4.0` keep honouring the variable: with it set and the `cwd` inside it, config, work dir and `git.root` are that directory's (for a worktree, `git.root` equals `git.worktreeRoot`). The server accepts both |
 | `3.5.0` | Config only from the installed root, `requireHttps` only from `log-hub.local.json`, http warning / `requireHttps` refusal, `telemetryDir` inside the root, unapproved project MCP servers never probed, shell-free probes and `claude -p` with a minimal probe env, model allow-pattern, metadata-only personal snapshot entries (see "Hostile-repository hardening" above) | Reads config at the payload `cwd`'s git root (a nested repo can redirect it), probes every `.mcp.json` server (through a shell on Windows), sends full personal skill / rule / user MCP bodies (a hardened server strips them for non-owners) |

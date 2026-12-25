@@ -28,15 +28,14 @@ that pins the image tag, and Docker pulls it.
 
 Every `actions/setup-node` step in `.github/workflows/` (`checks.yml`, `release.yml`,
 `security-scans.yml`, `security-report.yml`, `virustotal.yml`) uses `node-version: 26`, the same
-major line as the `Dockerfile` (`node:26.15.1-slim` build stages, `node:26.15.1-alpine3.24` runtime) and
-`docker-dev/Dockerfile` (`ARG NODE_VERSION=26.15.1`). Checks and builds therefore run on the major
-line the product runs on.
+major line as the `Dockerfile` (`node:26.15.1-slim` build stages, `node:26.15.1-alpine3.24` runtime).
+Checks and builds therefore run on the major line the product runs on.
 
 - CI pins only the major line, not the patch: `setup-node` resolves it to the latest 26.x on each
   run, so CI gets Node security patches without a manual bump. The exact patch is pinned in the
-  two Dockerfiles, where the `node-runtime` scan checks it (see [CI Security Scans](ci-security-scans.md)).
+  `Dockerfile`, where the `node-runtime` scan checks it (see [CI Security Scans](ci-security-scans.md)).
 - Dependabot does not bump `node-version`. On a move to the next LTS major, change all of these
-  in one PR: every `node-version` in `.github/workflows/`, both Dockerfiles, `@types/node` and the
+  in one PR: every `node-version` in `.github/workflows/`, the `Dockerfile`, `@types/node` and the
   Node.js row in `user-docs/third-party-components.md`.
 - This is the Node that **builds and checks** Log Hub. The hook runs with the user's own `node`
   from PATH (`engines: >=22`, every current LTS line, see

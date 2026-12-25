@@ -1,7 +1,5 @@
-// Pure OTEL env definitions shared by the installer (`install.ts`) and the dev-container
-// provisioning script (`docker-dev/provision.mjs`), which imports this file at runtime through
-// Node's type stripping. Keep it free of imports and use erasable TypeScript syntax only (no
-// enums, namespaces or parameter properties), or that runtime import breaks.
+// Pure OTEL env definitions shared by the installer's modules (`install.ts`, `user-settings.ts`,
+// `foreign-otel.ts`). Keep it free of imports, so any of them can use it without an import cycle.
 
 // The `env` block the installer writes into the gitignored `.claude/settings.local.json` (never the
 // committed `.claude/settings.json`: the port is per-checkout, so a committed endpoint would point
@@ -38,9 +36,9 @@ export function OTEL_ENV_KEYS(port: number): Record<string, string> {
 export const OTEL_ENDPOINT_KEYS = ['OTEL_EXPORTER_OTLP_LOGS_ENDPOINT', 'OTEL_EXPORTER_OTLP_METRICS_ENDPOINT'] as const;
 
 // Opt-in trace export (the `--otel-traces` install answer, stored as `otelTraces` in
-// `log-hub.json`). Kept out of `OTEL_ENV_KEYS` on purpose: the dev-container provisioning imports
-// that function and must stay unaffected. Merged into the same `env` block only when the answer is
-// yes; stripped (only while still Artisyn-owned) when it is no and on uninstall.
+// `log-hub.json`). Kept out of `OTEL_ENV_KEYS` on purpose: those keys are always written, these
+// are merged into the same `env` block only when the answer is yes, and stripped (only while still
+// Artisyn-owned) when it is no and on uninstall.
 export function OTEL_TRACE_ENV_KEYS(port: number): Record<string, string> {
   return {
     CLAUDE_CODE_ENHANCED_TELEMETRY_BETA: '1',

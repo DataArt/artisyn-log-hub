@@ -14,7 +14,7 @@ const SITE_TMP = path.join(ROOT, 'tmp', 'site-test');
 export default defineConfig({
   testDir: path.join(ROOT, 'tests', 'site'),
   outputDir: path.join(SITE_TMP, 'test-results'),
-  // ×LOG_HUB_TEST_TIMEOUT_SCALE (5 in a Claude sandbox, 1 on the host); the spec scales its own
+  // ×LOG_HUB_TEST_TIMEOUT_SCALE (unset = 1; higher on a slow machine); the spec scales its own
   // test.setTimeout() call.
   timeout: scaled(60_000),
   expect: { timeout: scaled(10_000) },
