@@ -1,0 +1,8 @@
+{
+  "name": "poc-transcript-dup-usage",
+  "private": true,
+  "version": "0.0.0",
+  "devDependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.358"
+  }
+}
