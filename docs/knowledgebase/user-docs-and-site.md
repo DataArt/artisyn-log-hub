@@ -7,7 +7,7 @@ tags:
   - client
   - build
   - site
-generated: { by: "claude-code", at: "2026-12-25T15:30:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-26T14:00:00+04:00" }
 ---
 
 # User Docs and Site
@@ -139,6 +139,14 @@ gitignored via `tmp`). ESM `.mjs` because unified/remark are ESM-only; otherwise
 explicit exit codes (0 written, 1 validation/build failure, 2 bad arguments or refused `--out`).
 `--out` must be inside the repository and not its root; an existing folder is emptied only when it
 carries the script's marker file `.loghub-site-output` (or is empty).
+
+**Tables and code blocks.** `rehypeTables` (`build-site.mjs`) estimates the width a table needs and
+gives it the class `records-<width>`; below that container width `theme.css` shows each row as a
+record: short columns side by side on top, long ones (`td.long`) under them over the full width. The
+steps `RECORD_WIDTHS` and the `@container docs` blocks of `theme.css` must match. Code names in cells
+break only after a separator. `rehypeCodeBlocks` shrinks text drawings to the column (`--cols`); other
+code blocks wrap. S-SITE-01 fails on a table that is
+cut at 375 or 1280 px and on a diagram that Mermaid cannot draw (a `;` in a sequence message breaks it).
 
 Pipeline: `unified` + `remark-parse` + `remark-gfm` + `remark-rehype` + `rehype-slug` +
 `rehype-stringify` (root devDependencies; no `rehype-raw`, raw HTML is not rendered). Steps:

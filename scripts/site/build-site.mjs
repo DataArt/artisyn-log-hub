@@ -246,6 +246,108 @@ function rehypeToc() {
   };
 }
 
+/** A code name in a table cell longer than this may break, but only after a separator. */
+const CELL_CODE_NOWRAP_MAX = 26;
+/** Container widths (px) below which theme.css can show a table as records; keep in sync with it. */
+const RECORD_WIDTHS = [360, 480, 600, 680, 750, 840, 960];
+
+const isElement = (node, ...tags) => node.type === 'element' && tags.includes(node.tagName);
+
+/** Splits a long name after its separators (`_ / . , - = :`) with <wbr>, so that it never breaks mid-word. */
+function breakableText(value) {
+  const parts = value.split(/(?<=[^_/.,\-=:\\\s][_/.,\-=:\\])(?=[^_/.,\-=:\\\s])/);
+  return parts.flatMap((part, i) => [
+    ...(i > 0 ? [{ type: 'element', tagName: 'wbr', properties: {}, children: [] }] : []),
+    { type: 'text', value: part },
+  ]);
+}
+
+/**
+ * rehype plugin: makes the tables readable at every width. Code names break only after a separator,
+ * and a table gets the class `records-<width>`: below that container width theme.css shows each row
+ * as a record — the short columns side by side on top, every long column (`td.long`) under them over
+ * the full width. A first column that needs the room (`td.record-name`) gets a line of its own above them.
+ * Cells carry their column name (`data-label`) for that layout.
+ */
+function rehypeTables() {
+  return (tree) => {
+    walk(tree, (table) => {
+      if (!isElement(table, 'table')) return;
+      const rows = [];
+      walk(table, (node) => {
+        if (isElement(node, 'tr')) rows.push(node.children.filter((c) => isElement(c, 'td', 'th')));
+      });
+      const labels = (rows[0] ?? []).map((cell) => hastText(cell).trim());
+      const proseWidth = labels.length <= 3 ? 320 : labels.length <= 5 ? 190 : 160;
+      const topColumns = [];
+      const longest = labels.map((_, col) => Math.max(...rows.map((row) => (row[col] ? hastText(row[col]).trim().length : 0))));
+      const longColumns = longest.map((length, col) => col > 0 && length > 60);
+      const numbered = longest[0] <= 3;
+      // Only a row number is short: the first long column stands next to it.
+      if (numbered && longColumns.slice(1).every(Boolean)) longColumns[1] = false;
+      const shortCount = longColumns.filter((long) => !long).length;
+      // A list of code names wraps well in half the width; a sentence does not.
+      const nameIsProse = rows.slice(1).some((row) => hastText(row[0]).trim().length > 60 && !row[0].children.some((c) => isElement(c, 'code')));
+      const plainText = labels.length <= 3 || /^(notes|description)$/i.test(labels[labels.length - 1]);
+      const labelLong = nameIsProse || !plainText || longColumns.filter(Boolean).length > 1;
+      const lead = !numbered && shortCount > 1 && (nameIsProse || shortCount > 2);
+      let needed = 0;
+      for (let col = 0; col < labels.length; col++) {
+        let width = 0;
+        for (const row of rows) {
+          const cell = row[col];
+          if (!cell) continue;
+          const length = hastText(cell).trim().length;
+          const word = Math.max(...hastText(cell).trim().split(/\s+/).map((w) => w.length));
+          const short = cell.tagName === 'th' ? word * 8.5 : Math.min(length * 8, 90);
+          width = Math.max(width, cell.tagName === 'td' && (longColumns[col] || length > 60) ? proseWidth : short);
+          walk(cell, (node) => {
+            if (!isElement(node, 'code')) return;
+            const code = hastText(node);
+            if (code.length <= CELL_CODE_NOWRAP_MAX) {
+              node.properties = { ...node.properties, className: ['nowrap'] };
+              width = Math.max(width, code.length * 8.8 + 14);
+            } else {
+              node.children = node.children.flatMap((c) => (c.type === 'text' ? breakableText(c.value) : [c]));
+              const pieces = node.children.flatMap((c) => hastText(c).split(/\s+/));
+              // The name of a row should not fall into several pieces.
+              const longestPiece = Math.max(...pieces.map((p) => p.length), col === 0 ? CELL_CODE_NOWRAP_MAX : 0);
+              width = Math.max(width, longestPiece * 8.8 + 14);
+            }
+          });
+          if (cell.tagName !== 'td') continue;
+          const className = longColumns[col] ? ['long'] : lead && col === 0 ? ['record-name'] : [];
+          // The first column names the record; a single column of notes explains itself.
+          const label = col > 0 && (!longColumns[col] || labelLong) ? { dataLabel: labels[col] } : {};
+          cell.properties = { ...cell.properties, ...(className.length > 0 ? { className } : {}), ...label };
+        }
+        if (!longColumns[col] && !(lead && col === 0)) topColumns.push(col === 0 && numbered ? '2rem' : 'minmax(0, 1fr)');
+        needed += width + 21;
+      }
+      // A matrix of short marks (RACI) keeps several values on a line even on a phone.
+      const matrix = topColumns.length > 3 && longest.every((length, col) => col === 0 || length <= 14);
+      const at = RECORD_WIDTHS.find((w) => w >= needed) ?? RECORD_WIDTHS[RECORD_WIDTHS.length - 1];
+      table.properties = { ...table.properties, className: [`records-${at}`, ...(matrix ? ['records-many'] : [])], style: `--top: ${topColumns.join(' ') || 'minmax(0, 1fr)'}` };
+    });
+  };
+}
+
+/**
+ * rehype plugin: text drawings (box characters) keep their lines and shrink to the column width
+ * (`--cols`, their longest line); every other code block wraps its long lines.
+ */
+function rehypeCodeBlocks() {
+  return (tree) => {
+    walk(tree, (node) => {
+      if (!isElement(node, 'pre') || (node.properties?.className ?? []).includes('mermaid')) return;
+      const text = hastText(node);
+      if (!/[\u2500-\u257F]/.test(text)) return;
+      const cols = Math.max(...text.split('\n').map((line) => [...line].length));
+      node.properties = { ...node.properties, className: ['drawing'], style: `--cols: ${cols}` };
+    });
+  };
+}
+
 function renderMarkdown(md, fromFile, nav, errors) {
   const file = unified()
     .use(remarkParse)
@@ -255,6 +357,8 @@ function renderMarkdown(md, fromFile, nav, errors) {
     .use(remarkRehype)
     .use(rehypeSlug)
     .use(rehypeToc)
+    .use(rehypeTables)
+    .use(rehypeCodeBlocks)
     .use(rehypeStringify)
     .processSync(md);
   return { html: String(file), toc: file.data.toc || [], diagrams: file.data.hasDiagram === true };
