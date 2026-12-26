@@ -315,8 +315,10 @@ every member can read the list. A pattern is saved only when its examples behave
 safety check: nested repeats such as `(a+)+` and back-references are refused. A pattern applies
 to the sessions of the team's **current members** in the team's **repositories**; adding,
 changing or removing one re-scans those sessions, and the page shows the re-scan progress. A
-pattern that takes too long on a transcript (50 ms unless your admin set another limit) is switched off with the reason
-*time-limit*; edit it to switch it back on. Members see the list read-only.
+pattern that takes too long on a transcript is switched off with the reason *time-limit*; edit it
+to switch it back on. The limit is 50 ms; whoever runs the server can change it with
+`SECRET_PATTERN_TIME_LIMIT_MS` (see [Server settings](server-configuration.md)). Members see the
+list read-only.
 
 **What the team sees.** The team page's **Secrets** tab shows counts over all the team's
 repositories, and only counts: findings per rule and source, how many distinct secrets, how many
