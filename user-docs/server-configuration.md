@@ -49,6 +49,7 @@ The main settings are below. The full list, with the security relevance of each 
 | `MODEL_PRICING_FETCH_ENABLED` | on | `false` turns off the outbound pricing-page fetch. |
 | `BUDGET_CHECK_INTERVAL_MS` | `300000` | How often the budget threshold job runs, in milliseconds (5 minutes). |
 | `BUDGET_CHECK_ENABLED` | on | `false` turns off the budget threshold job: no new budget notices or emails. |
+| `SECRET_PATTERN_TIME_LIMIT_MS` | `50` | Longest time one team or repository [secret pattern](secret-audit.md#teams) may run on one transcript, in milliseconds. A pattern that takes longer is switched off with the reason *time-limit*. Raise it when a slow or busy server switches off good patterns, but keep it small: the server process does nothing else while a pattern runs. |
 
 Mode-specific settings (SMTP for Modes 2/3 and `strict-managed`, `AZURE_*` for Mode 4) are
 described in [Security Hardening & Configuration](security-hardening.md) §3.2–§3.4. What
