@@ -3,7 +3,9 @@
 The server is configured with environment variables. In a release install they live in the
 `.env` file of the install directory; restart the app (`docker compose up -d`) after a change.
 
-The main settings are below. The full list, with the security relevance of each variable, is in
+The main settings are below, the rarely needed ones in
+[Background jobs and performance tuning](#background-jobs-and-performance-tuning). Settings that
+matter for security, with their security relevance, are in
 [Security Hardening & Configuration — Configuration reference](security-hardening.md#10-configuration-reference).
 
 | Variable | Default | Notes |
@@ -57,6 +59,66 @@ described in [Security Hardening & Configuration](security-hardening.md) §3.2�
 [Authentication modes](authentication-modes.md#strict-managed-admin-provisioned-users); the
 `cognito-oauth` setup, step by step, in
 [Authentication modes — AWS Cognito](authentication-modes.md#aws-cognito-cognito-oauth).
+
+## Background jobs and performance tuning
+
+You rarely need these: the defaults suit a normal install. They go into `.env` like the settings
+above. Times are in milliseconds unless the table says otherwise. A value that is not a positive
+number falls back to the default, except where noted.
+
+**Background work under load.** Rebuilds, backfills and similar jobs give way to normal requests
+when the CPU is busy.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `REBUILD_SLOWDOWN_CPU_PERCENT` | `60` | Below this CPU load background work runs at once; above it each step waits a little. |
+| `REBUILD_PAUSE_CPU_PERCENT` | `99` | At or above this CPU load background work pauses. |
+| `REBUILD_MAX_DELAY_MS` | `10000` | Longest wait before one step while the load is between the two values above. |
+| `REBUILD_HARD_CAP_MS` | `300000` | Paused work runs anyway after this time (5 minutes). |
+| `REBUILD_LOAD_SAMPLE_MS` | `2000` | How often the CPU load is measured. |
+
+**Upload queue.**
+
+| Variable | Default | Notes |
+|---|---|---|
+| `UPLOAD_QUEUE_MAX_ATTEMPTS` | `5` | How many times an upload is tried before it is marked as failed. `1` = no retry. |
+| `UPLOAD_QUEUE_INTERVAL_MS` | `1000` | How often each worker process looks for waiting uploads. |
+| `UPLOAD_QUEUE_TICK_BUDGET_MS` | `500` | How long one such pass keeps taking further uploads. At least one is processed per pass, also with `0`. |
+| `UPLOAD_QUEUE_LEASE_TIMEOUT_MS` | `180000` | An upload whose processing shows no progress for this long is taken over and tried again (3 minutes). Do not set it low: slow but healthy uploads would be stopped. |
+| `UPLOAD_QUEUE_PARTIAL_UPLOAD_TTL_MS` | `86400000` | An upload sent in parts that gets no new part for this long is deleted (24 hours). |
+| `UPLOAD_QUEUE_PARTIAL_UPLOAD_SWEEP_INTERVAL_MS` | `600000` | How often such unfinished uploads are looked for. |
+| `UPLOAD_QUEUE_STATS_WINDOW_MS` | `900000` | Period of the worker figures in **Admin → Upload Queue** (15 minutes). |
+| `UPLOAD_QUEUE_MEASUREMENT_RETENTION_MS` | `604800000` | How long the measurements behind those figures are kept; also the period of the average speed (7 days). |
+| `UPLOAD_QUEUE_MEASUREMENT_PRUNE_INTERVAL_MS` | `300000` | How often old measurements are deleted. |
+
+**Job intervals.** A shorter interval shows results sooner and costs more database work.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `SECRET_SCAN_INTERVAL_MS` | `30000` | [Secret audit](secret-audit.md): how often transcripts waiting for a scan are looked for. A scan also starts right after an upload. |
+| `SECRET_SCAN_BATCH` | `20` | Secret audit: transcripts per pass (a count). |
+| `TOOL_USAGE_REBUILD_INTERVAL_MS` | `15000` | Rebuild of the data of the Tools/MCP tab; also right after an upload. |
+| `TOOL_USAGE_REBUILD_BATCH` | `20` | Sessions per pass of that rebuild (a count). |
+| `SESSION_COST_RECOMPUTE_INTERVAL_MS` | `10000` | Recalculation of stored session costs after a price change. |
+| `TEAM_REPO_RECOMPUTE_INTERVAL_MS` | `5000` | Recalculation of team figures after a repository is added to a team or its session rules change. |
+| `OTEL_PROJECTION_INTERVAL_MS` | `5000` | Processing of received OpenTelemetry data for the OTEL tabs. |
+| `OTEL_REALTIME_MIN_INTERVAL_MS` | `5000` | Shortest time between two live OpenTelemetry sends of one hook. Lower values count as `5000`; raise it to reduce traffic. |
+| `LOG_BODY_GZ_INTERVAL_MS` | `15000` | Creation of the compressed copies of session logs. |
+| `LOG_BLOCKS_MIGRATION_INTERVAL_MS` | `300000` | Passes of the [upgrade to block storage](#upgrade-to-block-storage), with a retry of logs that failed. |
+| `WORKFLOWS_BACKFILL_INTERVAL_MS` | `15000` | Filling in of workflow data for sessions stored by earlier versions. |
+| `SESSION_REEXTRACT_INTERVAL_MS` | `15000` | Repeated extraction of session data that is out of date. |
+| `DELETED_SESSION_CLEANUP_INTERVAL_MS` | `60000` | Cleanup of data that arrived for deleted sessions. |
+| `EXPORT_IMPORT_CLEANUP_INTERVAL_MS` | `300000` | Cleanup of expired export files and import jobs. |
+| `TURN_END_ADVISOR_ORPHAN_CLEANUP_INTERVAL_MS` | `1800000` | Cleanup of cost advisor records that have no session. |
+| `TURN_END_ADVISOR_ORPHAN_RETENTION_MS` | `86400000` | How long such records are kept before that cleanup (24 hours). |
+| `AI_TOOL_VERSION_CHECK_INTERVAL_MS` | `3600000` | How often the server checks whether the npm version check is due. The request itself is made at most once per 24 h. |
+
+**Requests.**
+
+| Variable | Default | Notes |
+|---|---|---|
+| `SESSION_LOGS_MAX_CONCURRENT_STREAMS` | `2` | Session logs each worker process sends at the same time; further requests wait in line. |
+| `API_GZIP_MIN_BYTES` | `8192` | API answers of at least this size, in bytes, are sent compressed. |
 
 ## Very large transcripts
 
