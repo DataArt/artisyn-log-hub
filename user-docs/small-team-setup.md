@@ -353,8 +353,8 @@ More on the proxy (HSTS, body limits, `TRUST_PROXY` values): [Security Hardening
 2. Open **Admin Panel → Users** and check that your account has the `admin` role. If someone
    was faster, see [Check that you are the admin](install-server.md#check-that-you-are-the-admin).
 3. Send the address to your teammates. Each one signs up with their work email (Mode 3: and
-   confirms it). In `strict-managed` you create the accounts instead: **Admin Panel → Users →
-   + Create user** (email, role, optional team); each teammate gets a set-password email.
+   confirms it). In `strict-managed` you create the accounts instead: **Admin Panel →
+   Users → + Create user** (email, role, optional team); each teammate gets a set-password email.
 4. Optional: create a team and add your repositories to it — see
    [Team repositories](session-list.md#team-repositories). Repositories are private to their
    owner until shared through a team.
