@@ -1185,6 +1185,7 @@ const HELP_ARTICLES: Array<[string, string]> = [
   ['getting-started', 'Your first session'],
   ['authentication-modes', 'Authentication modes'],
   ['server-configuration', 'Server settings'],
+  ['internal-variables', 'Internal variables (do not change)'],
   ['larger-solution', 'Log Hub as part of a larger solution'],
   ['m2m-api', 'Connect a larger platform (M2M API)'],
   ['m2m-guide', 'Log Hub as a module of a larger platform: the M2M API'],

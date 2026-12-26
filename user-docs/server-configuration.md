@@ -7,11 +7,14 @@ The main settings are below, the rarely needed ones in
 [Background jobs and performance tuning](#background-jobs-and-performance-tuning). Settings that
 matter for security, with their security relevance, are in
 [Security Hardening & Configuration — Configuration reference](security-hardening.md#10-configuration-reference).
+Variables that exist only for tests or internal use, and that you must not change, are listed for
+information in [Internal variables](internal-variables.md).
 
 | Variable | Default | Notes |
 |---|---|---|
 | `DATABASE_URL` | — | **Required.** PostgreSQL connection string. |
 | `PORT` | `3000` | HTTP listen port. |
+| `ENV_NAME` | `local` | Name of this installation, shown in square brackets before the app name at the top of every page, for example to tell a test server from the real one. |
 | `AUTH_MODE` | `password` | See [Authentication modes](authentication-modes.md). The release install sets `none`; the example configuration of a source checkout sets `password-confirm`. |
 | `PASSWORD_POLICY` | `long` | Password strength in Modes 2/3 and `strict-managed`: `any`, `mid` or `long`. |
 | `SESSION_SECRET` | generated | Optional. Generated and stored in the database when unset. |
