@@ -126,6 +126,7 @@ async function sendBootstrapEmail(
     host: process.env.SMTP_HOST ?? '',
     port: Number(process.env.SMTP_PORT),
     secure: process.env.SMTP_SECURE === 'true',
+    requireTls: process.env.SMTP_REQUIRE_TLS === 'true',
     user: process.env.SMTP_USER,
     password: process.env.SMTP_PASSWORD,
   });

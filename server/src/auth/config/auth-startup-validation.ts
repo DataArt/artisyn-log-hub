@@ -127,8 +127,8 @@ function validateMode4(): void {
 
 /**
  * SMTP block shared by Modes 2/3: SMTP_HOST, SMTP_FROM and SMTP_PORT (an
- * integer 1–65535) must be set. SMTP_USER/SMTP_PASSWORD/SMTP_SECURE stay
- * optional (SMTP_SECURE unset or empty = false).
+ * integer 1–65535) must be set. SMTP_USER/SMTP_PASSWORD/SMTP_SECURE/SMTP_REQUIRE_TLS
+ * stay optional (the last two unset or empty = false).
  */
 function validateSmtpBlock(): void {
   requireNonEmpty('SMTP_HOST', process.env.SMTP_HOST);

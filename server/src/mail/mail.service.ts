@@ -8,7 +8,11 @@ import {
   setPasswordEmail,
   setPasswordOnRequestEmail,
 } from './password-link-emails';
-import { createSmtpTransport } from './smtp-transport';
+import {
+  createSmtpTransport,
+  isSmtpLoginExposed,
+  type SmtpTransportEnv,
+} from './smtp-transport';
 
 export type EmailDelivery = 'sent' | 'failed';
 
@@ -23,6 +27,7 @@ export class MailService implements OnModuleInit {
   private readonly logger = new Logger(MailService.name);
   private readonly transporter: nodemailer.Transporter | null;
   private readonly from: string | undefined;
+  private readonly loginExposed: boolean = false;
 
   constructor(private readonly configService: ConfigService) {
     // A transporter exists only when SMTP applies to the active auth mode and
@@ -43,13 +48,17 @@ export class MailService implements OnModuleInit {
 
     // createSmtpTransport sets short timeouts: an unreachable relay fails fast
     // and send() then reports 'failed' to its caller.
-    this.transporter = createSmtpTransport({
+    const env: SmtpTransportEnv = {
       host: this.configService.get<string>('SMTP_HOST') ?? '',
       port: Number(this.configService.get<string>('SMTP_PORT')),
       secure: this.configService.get<string>('SMTP_SECURE', 'false') === 'true',
+      requireTls:
+        this.configService.get<string>('SMTP_REQUIRE_TLS', 'false') === 'true',
       user: this.configService.get<string>('SMTP_USER'),
       password: this.configService.get<string>('SMTP_PASSWORD'),
-    });
+    };
+    this.transporter = createSmtpTransport(env);
+    this.loginExposed = isSmtpLoginExposed(env);
   }
 
   /**
@@ -74,6 +83,11 @@ export class MailService implements OnModuleInit {
    */
   async onModuleInit(): Promise<void> {
     if (!this.transporter) return;
+    if (this.loginExposed) {
+      this.logger.warn(
+        'SMTP_USER and SMTP_PASSWORD may be sent to the relay unencrypted: TLS is used only if the relay offers it. Set SMTP_REQUIRE_TLS=true (STARTTLS, usually port 587) or SMTP_SECURE=true (TLS from the start, usually port 465).',
+      );
+    }
     try {
       await this.transporter.verify();
     } catch (err) {
