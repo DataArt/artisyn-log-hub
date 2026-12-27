@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "commit": "7f2aef6a59e12c88c8013343358699c4c98e1b60",
-  "date": "2026-12-27T10:12:00.127Z",
+  "commit": "520961c018c3fb2612b9499a53c8186ed5bd4014",
+  "date": "2026-12-27T16:25:14.591Z",
   "ref": "main",
   "rows": [
     {
@@ -18,7 +18,7 @@
       "fixable": 0,
       "note": "7 medium, 1 low",
       "version": "1.1308.3",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/52092822272"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/52136948818"
     },
     {
       "tool": "snyk-oss",
@@ -34,7 +34,7 @@
       "fixable": 0,
       "note": "2 high, 11 medium, 1 low",
       "version": "1.1308.3",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/52092822272"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/52136948818"
     },
     {
       "tool": "snyk-oss",
@@ -50,7 +50,7 @@
       "fixable": 0,
       "note": "no issues",
       "version": "1.1308.3",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/52092822272"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/52136948818"
     },
     {
       "tool": "config-guard",
@@ -65,7 +65,7 @@
       },
       "fixable": 0,
       "note": "",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/52092822272"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/52136948818"
     },
     {
       "tool": "lockfile-lint",
@@ -81,7 +81,7 @@
       "fixable": 0,
       "note": "ok",
       "version": "5.1.0",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/52092822272"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/52136948818"
     },
     {
       "tool": "npm-signatures",
@@ -97,7 +97,7 @@
       "fixable": 0,
       "note": "ok",
       "version": "11.21.3",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/52092822272"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/52136948818"
     },
     {
       "tool": "actionlint",
@@ -113,7 +113,7 @@
       "fixable": 0,
       "note": "ok",
       "version": "1.7.12",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/52092822272"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/52136948818"
     },
     {
       "tool": "zizmor",
@@ -129,7 +129,7 @@
       "fixable": 0,
       "note": "no issues",
       "version": "1.31.1",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/52092822272"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/52136948818"
     },
     {
       "tool": "hadolint",
@@ -145,7 +145,7 @@
       "fixable": 0,
       "note": "no issues",
       "version": "2.15.1",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/52092822272"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/52136948818"
     },
     {
       "tool": "compose",
@@ -161,7 +161,7 @@
       "fixable": 0,
       "note": "ok",
       "version": "2.38.2",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/52092822272"
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/52136948818"
     },
     {
       "tool": "snyk-container",
@@ -175,7 +175,7 @@
         "low": 0
       },
       "fixable": 0,
-      "note": "no issues",
+      "note": "as of 2026-12-27 10:12 UTC: no issues",
       "version": "1.1308.3",
       "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/52092822272"
     },
@@ -183,7 +183,7 @@
       "tool": "node-runtime",
       "scope": "dockerfile",
       "label": "Node runtime (Dockerfile)",
-      "status": "pass",
+      "status": "error",
       "counts": {
         "critical": 0,
         "high": 0,
@@ -191,9 +191,8 @@
         "low": 0
       },
       "fixable": 0,
-      "note": "26.15.1 is the latest patch",
-      "version": "26.15.1",
-      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/52092822272"
+      "note": "is-my-node-vulnerable exit 1: Request to Github returned http status 503. Aborting...",
+      "link": "https://github.com/DataArt/artisyn-log-hub/actions/runs/52136948818"
     },
     {
       "tool": "virustotal",
@@ -207,7 +206,7 @@
         "low": 0
       },
       "fixable": 0,
-      "note": "0/74 engines",
+      "note": "as of 2026-12-27 10:12 UTC: 0/74 engines",
       "link": "https://www.virustotal.com/gui/file/a10dbf95084d2cc12989b3b55597a5ffa52497e6f084f986138b6811e9043255"
     },
     {
@@ -222,7 +221,7 @@
         "low": 0
       },
       "fixable": 0,
-      "note": "0/74 engines",
+      "note": "as of 2026-12-27 10:12 UTC: 0/74 engines",
       "link": "https://www.virustotal.com/gui/file/4576781330d1f30fcd0f9451e6ca340da208ce3918b765593fd8711be77bd5af"
     }
   ]
