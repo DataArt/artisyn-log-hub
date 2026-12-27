@@ -64,7 +64,8 @@ export function useRepositoryData({
         viewMode === 'user' ||
         isTagViewMode(viewMode) ||
         !!sessionId),
-    retry: false,
+    // No `retry: false`: a `?session=` link has no other source for its session, so one dropped
+    // request would leave the pane empty for good. The client default does not retry a 4xx.
   });
 
   const sessions = sessionsQuery.data;
@@ -133,7 +134,6 @@ export function useRepositoryData({
     queryKey: ['repo-summary', repoId, teamId],
     queryFn: () => fetchRepositorySummary(repoId, teamId),
     enabled: !isInvalidId,
-    retry: false,
   });
 
   // The repository-header tag chips (FR-5 / FR-8): discovery over the sessions this view shows.

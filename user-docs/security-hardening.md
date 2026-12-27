@@ -179,7 +179,7 @@ optionally `COGNITO_SCOPES`, `COGNITO_IDENTITY_PROVIDER`, `COGNITO_EMAIL_CLAIM`,
 ### 3.4 Email (SMTP)
 
 Settings: `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SECURE`,
-`ADMIN_CONTACT_EMAIL`. The rule depends on the auth mode:
+`SMTP_REQUIRE_TLS`, `ADMIN_CONTACT_EMAIL`. The rule depends on the auth mode:
 
 - **Modes 1 and 4** (`none`, `azure-oauth`) and `cognito-oauth` never use SMTP.
 - **Mode 2** (`password`): SMTP is optional.
@@ -197,10 +197,17 @@ Settings: `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USER`, `SMTP_PASSWORD`, `
   first start the server emails a set-password link to `ADMIN_CONTACT_EMAIL`; if that email
   cannot be sent, the server does not start
   ([Strict managed](authentication-modes.md#strict-managed-admin-provisioned-users)).
-- `SMTP_USER`/`SMTP_PASSWORD` are optional (anonymous relay); `SMTP_SECURE` is optional
-  (unset = `false`).
+- `SMTP_USER`/`SMTP_PASSWORD` are optional (anonymous relay); `SMTP_SECURE` and
+  `SMTP_REQUIRE_TLS` are optional (unset = `false`).
 
-Use `SMTP_SECURE=true` (implicit TLS, usually port 465) or a relay that enforces STARTTLS.
+When the relay needs a login, set one of these two:
+
+- `SMTP_REQUIRE_TLS=true`: the relay must upgrade the connection to TLS (STARTTLS, usually
+  port 587). If it does not, the login and the email are not sent.
+- `SMTP_SECURE=true`: TLS from the start of the connection (usually port 465).
+
+With neither, TLS is used only if the relay offers it. Someone on the network between the server and
+the relay can remove that offer and read the password, so the server logs a warning at startup.
 
 Links in emails (sign-up confirmation, resend, password reset, an admin's resend of a pending
 registration, set-password links in `strict-managed`) are built only from `PUBLIC_BASE_URL` — never from the request's `Host` header,

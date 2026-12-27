@@ -206,7 +206,8 @@ SMTP_PORT=587
 SMTP_FROM=loghub@example.com
 #SMTP_USER=
 #SMTP_PASSWORD=
-#SMTP_SECURE=false
+# With a login: refuse a relay without TLS (or SMTP_SECURE=true for port 465).
+#SMTP_REQUIRE_TLS=true
 ADMIN_CONTACT_EMAIL=you@example.com
 ```
 
@@ -231,7 +232,8 @@ SMTP_PORT=587
 SMTP_FROM=loghub@example.com
 #SMTP_USER=
 #SMTP_PASSWORD=
-#SMTP_SECURE=false
+# With a login: refuse a relay without TLS (or SMTP_SECURE=true for port 465).
+#SMTP_REQUIRE_TLS=true
 ADMIN_CONTACT_EMAIL=you@example.com
 ```
 
@@ -259,7 +261,8 @@ SMTP_PORT=587
 SMTP_FROM=loghub@example.com
 #SMTP_USER=
 #SMTP_PASSWORD=
-#SMTP_SECURE=false
+# With a login: refuse a relay without TLS (or SMTP_SECURE=true for port 465).
+#SMTP_REQUIRE_TLS=true
 # Required: this address becomes the admin.
 ADMIN_CONTACT_EMAIL=you@example.com
 ```

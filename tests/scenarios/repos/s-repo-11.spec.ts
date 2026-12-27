@@ -660,9 +660,11 @@ test('@S-REPO-11 import conflicts: the longer log wins; bootstrap import creates
     };
     // On Windows renaming a dir fails with EPERM/EBUSY while anything (the virus scanner reading
     // the export zips written seconds ago) holds a file inside it open: retry for a few seconds.
+    // Whatever is at `to` goes first: the file below, or the empty dir a sweep has just made there.
     const renameDir = async (from: string, to: string) => {
       for (let attempt = 0; ; attempt += 1) {
         try {
+          fs.rmSync(to, { recursive: true, force: true });
           fs.renameSync(from, to);
           return;
         } catch (err) {
@@ -672,10 +674,23 @@ test('@S-REPO-11 import conflicts: the longer log wins; bootstrap import creates
         }
       }
     };
+    // A sweep between the rename and the write makes the dir again, and the write fails with
+    // EISDIR: remove that empty dir and write again.
+    const putFile = () => {
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          fs.writeFileSync(stagingDir, 'not a directory');
+          return;
+        } catch (err) {
+          if (attempt >= 5 || !fs.statSync(stagingDir, { throwIfNoEntry: false })?.isDirectory()) throw err;
+          fs.rmdirSync(stagingDir);
+        }
+      }
+    };
     await renameDir(stagingDir, backupDir);
     const t0 = Date.now();
     try {
-      fs.writeFileSync(stagingDir, 'not a directory');
+      putFile();
       await expect
         .poll(() => sweepErrors(t0), { message: 'the first failed sweep logs an ERROR', timeout: 10_000 })
         .toBe(1);
@@ -684,7 +699,6 @@ test('@S-REPO-11 import conflicts: the longer log wins; bootstrap import creates
       await new Promise((resolve) => setTimeout(resolve, 2000 + 1000));
       expect(await sweepErrors(t0), 'one ERROR for repeated identical sweep failures').toBe(1);
     } finally {
-      fs.rmSync(stagingDir, { force: true });
       await renameDir(backupDir, stagingDir);
     }
     await exportRepo(owner.api, repoA);

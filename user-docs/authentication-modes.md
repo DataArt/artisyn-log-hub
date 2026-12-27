@@ -138,7 +138,7 @@ To install a server in this mode step by step, see
 |---|---|
 | `PUBLIC_BASE_URL` | The address people open, for example `https://loghub.internal`. Every way in is an emailed link built from it, so it is required in every environment, not only in production. |
 | `ADMIN_CONTACT_EMAIL` | The email address of the first admin. The login page names it as the person who creates accounts. |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` | The mail relay. It must be reachable when the app starts. `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_SECURE` are optional, as in Mode 3. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` | The mail relay. It must be reachable when the app starts. `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SECURE` and `SMTP_REQUIRE_TLS` are optional, as in Mode 3. |
 
 `ALLOWED_EMAIL_DOMAINS` is optional: when set, the admin can create accounts, and rename an
 account's email, only for those domains (the `ADMIN_CONTACT_EMAIL` account itself is not checked).

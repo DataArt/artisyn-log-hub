@@ -70,7 +70,8 @@ SMTP_PORT=587
 SMTP_FROM=loghub@example.com
 #SMTP_USER=
 #SMTP_PASSWORD=
-#SMTP_SECURE=false
+# With a login: refuse a relay without TLS (or SMTP_SECURE=true for port 465).
+#SMTP_REQUIRE_TLS=true
 ```
 
 Inside a company network you can start on plain `http://` instead: set
@@ -111,7 +112,7 @@ Later starts print nothing like it and send no email. If the app stops instead, 
 | `PUBLIC_BASE_URL environment variable is required for AUTH_MODE=strict-managed …` or `… must be an absolute http(s) URL` | Set `PUBLIC_BASE_URL` to the full address, with `https://` or `http://`. |
 | `ADMIN_CONTACT_EMAIL environment variable is required …` / `… must be a valid email address` | Set `ADMIN_CONTACT_EMAIL` to your address. |
 | `SMTP relay <host>:<port> is unreachable; AUTH_MODE=strict-managed requires a working relay` | Check `SMTP_HOST` / `SMTP_PORT` and that the VM can reach the relay (firewall, VPN). |
-| `Strict-managed bootstrap: the set-password email to … could not be sent (…)` | The relay refused the email — check `SMTP_FROM`, `SMTP_USER` / `SMTP_PASSWORD`, `SMTP_SECURE`. Nothing was created; the next start tries again. |
+| `Strict-managed bootstrap: the set-password email to … could not be sent (…)` | The relay refused the email — check `SMTP_FROM`, `SMTP_USER` / `SMTP_PASSWORD`, `SMTP_SECURE`, `SMTP_REQUIRE_TLS`. Nothing was created; the next start tries again. |
 
 After a fix, run `docker compose up -d` again.
 

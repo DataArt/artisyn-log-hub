@@ -19,6 +19,9 @@ import { request as pwRequest, type APIResponse } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
 import { test, expect, loginPastBackoff } from '../fixtures';
+import { createApiKey } from '../helpers/api-key';
+import { ownRepoId, uploadPromptSession } from '../helpers/prompt-session';
+import { openSession } from '../helpers/session-view';
 
 // helmet joins CSP directives with ';' and no spaces (server/src/common/security-headers.ts).
 // frame-ancestors admits only the app itself and desktop VS Code webviews (FRAME_ANCESTORS);
@@ -36,7 +39,7 @@ function expectSecurityHeaders(res: APIResponse, what: string) {
   expect(h['content-security-policy'], `${what}: CSP`).toBe(EXPECTED_CSP);
 }
 
-test('@S-PLAT-01 health, build version and security headers everywhere @mode-a @mode-c', async ({ api, users, stand, browser }) => {
+test('@S-PLAT-01 health, build version and security headers everywhere @mode-a @mode-c', async ({ api, db, users, stand, browser }) => {
   await test.step('1. GET /health without a session → 200, status ok, database up', async () => {
     const res = await api.get('/health');
     expect(res.status()).toBe(200);
@@ -206,6 +209,31 @@ test('@S-PLAT-01 health, build version and security headers everywhere @mode-a @
       await expect(page.getByRole('heading', { name: 'Teams', exact: true })).toBeVisible();
       await expect(page.getByText('Unexpected Application Error')).toHaveCount(0);
       expect(hits, 'the chunk was requested again after the failed load').toBeGreaterThanOrEqual(2);
+    } finally {
+      await context.close();
+    }
+  });
+
+  await test.step('10a. A link to a session whose session list request dies on the network opens the session all the same', async () => {
+    const user = await users.user('user', { label: 'plat01-link' });
+    const run = Date.now().toString(36);
+    const sessionId = `plat01-link-${run}`;
+    const repoUrl = `https://git.arrakis.test/scn/${run}/link`;
+    const { key } = await createApiKey(user.api);
+    await uploadPromptSession(api, key, { sessionId, prompt: `link ${run}`, repoUrl }, { db, userId: user.id });
+    const repoId = await ownRepoId(user.api, repoUrl);
+    const context = await browser.newContext({ baseURL: stand.url });
+    try {
+      let hits = 0;
+      await context.route(`**/api/v1/repositories/${repoId}/sessions`, async (route) => {
+        hits += 1;
+        if (hits === 1) await route.abort('internetdisconnected');
+        else await route.continue();
+      });
+      const page = await context.newPage();
+      await openSession(page, user, repoId, sessionId);
+      await expect(page.locator('[role="group"][aria-label="Session tabs"]').first()).toBeVisible({ timeout: 15_000 });
+      expect(hits, 'the session list was requested again after the failed request').toBeGreaterThanOrEqual(2);
     } finally {
       await context.close();
     }
