@@ -1,5 +1,17 @@
 {
-  "snyk-oss/prod": [],
+  "snyk-oss/prod": [
+    {
+      "severity": "high",
+      "id": "SNYK-JS-NODEMAILER-24785823",
+      "title": "Selection of Less-Secure Algorithm During Negotiation ('Algorithm Downgrade')",
+      "package": "nodemailer",
+      "version": "10.6.11",
+      "fixedIn": [
+        "11.4.1"
+      ],
+      "project": "server/package-lock.json"
+    }
+  ],
   "snyk-oss/dev": [
     {
       "severity": "high",
@@ -8,6 +20,17 @@
       "package": "formidable",
       "version": "3.5.4",
       "fixedIn": [],
+      "project": "server/package-lock.json"
+    },
+    {
+      "severity": "high",
+      "id": "SNYK-JS-NODEMAILER-24785823",
+      "title": "Selection of Less-Secure Algorithm During Negotiation ('Algorithm Downgrade')",
+      "package": "nodemailer",
+      "version": "10.6.11",
+      "fixedIn": [
+        "11.4.1"
+      ],
       "project": "server/package-lock.json"
     },
     {
