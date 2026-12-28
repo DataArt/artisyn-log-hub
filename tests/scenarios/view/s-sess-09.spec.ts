@@ -229,7 +229,7 @@ test('@S-SESS-09 Windows change surface: scattered change, a file outside the re
     await expect(tile).toContainText(`Concentration ${X.concentration} / 100`);
     await expect(tile).toContainText(X.band!);
     // The session-level lines keep the outside file: all eight calls.
-    await expect(summaryTile(page, 'Code impact')).toContainText(`${E.lines.written} lines`);
+    await expect(summaryTile(page, 'Code impact')).toContainText(`${E.lines.added + E.lines.removed} lines`);
     await expect(summaryTile(page, 'Code impact')).toContainText(`+${E.lines.added} / −${E.lines.removed}`);
     const group = page.getByTestId('summary-finding-group').filter({ hasText: /change surface/i });
     const findings = group.getByTestId('summary-finding');

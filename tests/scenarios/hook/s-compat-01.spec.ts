@@ -1447,12 +1447,30 @@ test('@S-COMPAT-01 hook 4.1.0 next to the frozen 4.0.0: keyless registry across 
       return rtKeys(sid)[before];
     };
 
+    /**
+     * The `realtime` of `sid` in registry.json, for `expect.poll`; the receiver's log tail while it
+     * is not there. On Windows the receiver's tmp + rename fails with EPERM when this test (or a virus
+     * scanner) is reading registry.json at that moment; the receiver logs `registry-error` and writes
+     * again only after the next change. So after such a line — and only then — one more record is routed.
+     */
+    let persistErrorsSeen = 0;
+    const persistedRealtime = async (sid: string): Promise<unknown> => {
+      const realtime = registry()[sid]?.realtime;
+      if (realtime) return realtime;
+      const errors = (receiverLog().match(/registry-error/g) ?? []).length;
+      if (errors > persistErrorsSeen) {
+        persistErrorsSeen = errors;
+        await routes(sid);
+      }
+      return `${sid} is not in registry.json; receiver.log: ${receiverLog().slice(-1500)}`;
+    };
+
     let legacy: ReceiverProcess | undefined;
 
     await test.step('26. FR-5: the frozen 4.0.0 receiver loads a registry.json the 4.1.0 receiver wrote (keyPath, apiKey "") without an error and routes its session; it accepts a 4.1.0 register body (keyPath, no apiKey) and persists no key from it', async () => {
       await startReceiverFrom(hook41);
       await sessionStart(hook41, repoN, 'mn-1');
-      await expect.poll(() => registry()['mn-1']?.realtime ?? null, { timeout: 15_000 }).toMatchObject({ apiKey: '', keySource: 'keyPath' });
+      await expect.poll(() => persistedRealtime('mn-1'), { timeout: 15_000 }).toMatchObject({ apiKey: '', keySource: 'keyPath' });
       await stopAnswering();
 
       const logBefore = receiverLog().length;
@@ -1494,7 +1512,7 @@ test('@S-COMPAT-01 hook 4.1.0 next to the frozen 4.0.0: keyless registry across 
       expect(starts(), 'a 4.0.0 hook never restarts a receiver').toBe(startsBefore);
       expect(await streamsWith('ml-1')).toBe('k-legacy');
       expect(await streamsWith('mn-2')).toBe('k-new');
-      await expect.poll(() => isRecord(registry()['ml-1']), { timeout: 15_000 }).toBe(true);
+      await expect.poll(() => persistedRealtime('ml-1'), { timeout: 15_000 }).toMatchObject({ apiKey: '', keySource: 'register' });
       const raw = fs.readFileSync(registryFile, 'utf8');
       expect(raw).not.toContain('k-legacy');
       expect(raw).not.toContain('k-new');
@@ -1517,7 +1535,7 @@ test('@S-COMPAT-01 hook 4.1.0 next to the frozen 4.0.0: keyless registry across 
       expect(await helloVersion()).toBe('4.0.0');
       await routes('mn-4');
       // The 4.0.0 receiver persists the register's realtime as sent: no apiKey in the 4.1.0 body.
-      await expect.poll(() => registry()['mn-4']?.realtime ?? null, { timeout: 15_000 }).toMatchObject({ apiKey: '' });
+      await expect.poll(() => persistedRealtime('mn-4'), { timeout: 15_000 }).toMatchObject({ apiKey: '' });
     });
 
     await test.step('30. FR-8: the 4.0.0 receiver started mid-session is replaced at the next UserPromptSubmit re-arm once 60 s passed since the last attempt; both the 4.0.0 hook’s session and the 4.1.0 one keep routing without the 4.0.0 hook re-registering', async () => {

@@ -1105,9 +1105,16 @@ const STORED_AS_BEFORE: ContractFamily = {
       read: {
         sql: `SELECT b.git_branch, count(*) AS session_count, max(b.end_time)::text AS latest_end,
                      sum(b.work_time) AS work_time, sum(b.lines_own) AS lines_own,
-                     sum(b.lines_own + b.lines_kids) AS lines_all, sum(b.tree_cost) AS tree_cost
+                     sum(b.lines_own + b.lines_kids) AS lines_all, sum(b.tree_cost) AS tree_cost,
+                     sum(b.added) AS added, sum(b.removed) AS removed
                 FROM (SELECT r.git_branch, r.end_time, ss.work_time_ms AS work_time,
                              ss.lines_changed AS lines_own,
+                             ss.lines_added + coalesce((SELECT sum(k.lines_added) FROM sessions c
+                                         JOIN session_stats k ON k.session_id = c.id
+                                        WHERE c.parent_session_id = r.session_id), 0) AS added,
+                             ss.lines_removed + coalesce((SELECT sum(k.lines_removed) FROM sessions c
+                                         JOIN session_stats k ON k.session_id = c.id
+                                        WHERE c.parent_session_id = r.session_id), 0) AS removed,
                              coalesce((SELECT sum(k.lines_changed) FROM sessions c
                                          JOIN session_stats k ON k.session_id = c.id
                                         WHERE c.parent_session_id = r.session_id), 0) AS lines_kids,
@@ -1125,6 +1132,8 @@ const STORED_AS_BEFORE: ContractFamily = {
           totalWorkTimeMs: { col: 'work_time', as: 'number' },
           totalLinesChanged: { col: 'lines_all', as: 'number' },
           totalLinesChangedOwn: { col: 'lines_own', as: 'number' },
+          totalLinesAdded: { col: 'added', as: 'number' },
+          totalLinesRemoved: { col: 'removed', as: 'number' },
           totalCost: { col: 'tree_cost', as: 'numeric' },
         },
         strict: true,

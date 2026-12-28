@@ -160,22 +160,18 @@ function readEnv(env) {
 //   click       { testId } | { roles: [...], name } (exact accessible name) | { text } | { css } — first match
 //   sessionTab  { id }  a session tab by its id, opened from "More ▾" when it is not in the row
 //   select      { trigger: RegExp, option }  open the combobox whose text matches, pick the option label
+//   view        { view }  pick an analytics view by its id (URL `av`) in the view selector, then close it
 //   scroll      scroll the biggest scrollable content pane (not one starting in the left quarter,
 //               i.e. the session list) by up to one pane height
 //   wait        { testId } | { css }  wait until the target is visible (no click)
 // A target that is not found fails the item with its id; nothing is skipped silently.
 
-/** Every analytics view label (client/src/viewer/pages/repository/analytics/analytics-state.ts VIEW_OPTIONS). */
-const VIEW_LABELS = ['Work Time', 'Cost', 'Files & Tools', 'Vision', 'MCP Invocations', 'Productivity', 'Log Lines',
-  'Cache Read Ratio', 'Change Surface', 'Tool Analytics', 'Token Breakdown', 'Productivity Counters', 'Active Sessions'];
-const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const VIEW_TRIGGER = new RegExp(`^(${VIEW_LABELS.map(escapeRe).join('|')})$`);
 const GROUP_TRIGGER = /^(No grouping|Group by .+)$/;
 
 const clickName = (name) => ({ do: 'click', roles: ['radio', 'button', 'tab'], name, label: `click "${name}"` });
 const clickTestId = (testId) => ({ do: 'click', testId, label: `click ${testId}` });
 const sessionTab = (id) => ({ do: 'sessionTab', id, label: `session tab ${id}` });
-const pickView = (option) => ({ do: 'select', trigger: VIEW_TRIGGER, option, label: `view "${option}"` });
+const pickView = (view) => ({ do: 'view', view, label: `view "${view}"` });
 const pickGroup = (option) => ({ do: 'select', trigger: GROUP_TRIGGER, option, label: `group "${option}"` });
 const at = (ms, action) => ({ ...action, at: ms });
 
@@ -261,7 +257,7 @@ function buildCatalog(cfg) {
       [at(1500, pickGroup('Group by branch')), at(3500, pickGroup('Group by Workflow Stages'))],
       'Grouping cost by branch and workflow stage', 'Repository → Analytics'),
     clip('clip-analytics-metrics', `${R}?mtab=analytics&ar=1m`, 8000,
-      [at(1000, pickView('Cost')), at(3500, pickView('Cache Read Ratio')), at(6000, pickView('Productivity'))],
+      [at(1000, pickView('cost')), at(3500, pickView('cache-read-ratio')), at(6000, pickView('productivity'))],
       'Thirteen metrics, one chart', 'Repository → Analytics'),
     clip('clip-call-tree', sess(A, 'call-tree'), 6000,
       [at(1500, { do: 'click', css: CALL_TREE_COLLAPSED, label: 'expand collapsed row 1' }),
@@ -616,6 +612,20 @@ async function runAction(page, guardId, a) {
         throw new Error(`action "${a.label}": option not found`);
       }
       await option.click();
+      break;
+    }
+    case 'view': {
+      const target = (testId) => findTarget(page, { testId, label: a.label });
+      await (await target('analytics-view-selector')).click();
+      const popup = page.getByTestId('view-selector-popup');
+      await (await target(`view-selector-item-view:${a.view}`)).click();
+      // A view with metrics only opens its branch: take its first metric.
+      if (await popup.isVisible()) {
+        const metric = popup.locator(`[data-testid^="view-selector-item-metric:${a.view}/"]`).first();
+        if (await metric.isVisible()) await metric.click();
+      }
+      await popup.waitFor({ state: 'hidden', timeout: TARGET_TIMEOUT });
+      await page.waitForURL((url) => url.hash.includes('av=' + a.view), { timeout: TARGET_TIMEOUT });
       break;
     }
     case 'scroll': {

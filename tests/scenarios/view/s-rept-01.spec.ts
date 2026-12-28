@@ -47,6 +47,8 @@ interface ExecutiveSummary {
   activeUsers: number;
   avgCostPerSession: number;
   totalLinesChanged: number;
+  totalLinesAdded: number;
+  totalLinesRemoved: number;
   avgCostPerLine: number;
   avgLinesPerHour: number;
   avgSessionLengthMs: number;
@@ -91,7 +93,7 @@ test('@S-REPT-01 executive summary: totals, filters, period, PDF @mode-a', async
     await expect(kpiTile(page, 'Total Sessions')).toContainText(String(t.rootSessions));
     await expect(kpiTile(page, 'Active Users / Team Size')).toContainText('1');
     await expect(kpiTile(page, 'Avg Cost / Session')).toContainText(usd4(t.avgCostPerSessionUsd));
-    await expect(kpiRowValues(page, 'Total Lines Changed').first()).toHaveText(String(t.lines.written));
+    await expect(kpiRowValues(page, 'Total Lines Changed').first()).toHaveText(String(t.lines.added + t.lines.removed));
     await expect(kpiRowValues(page, 'Avg Cost / Line').first()).toHaveText(`${usd4(t.avgCostPerLineUsd)}/line`);
     await expect(kpiRowValues(page, 'Avg Lines / Hour').first()).toHaveText(Math.round(t.avgLinesPerHour).toLocaleString('en-US'));
     await expect(page.getByText(`${t.excludedSessionCount} sessions excluded from cost`).first()).toBeVisible();
@@ -164,6 +166,7 @@ test('@S-REPT-01 executive summary: totals, filters, period, PDF @mode-a', async
     expect(r.totalCost).toBeCloseTo(t.costUsd, 6);
     expect(r.avgCostPerSession).toBeCloseTo(t.avgCostPerSessionUsd, 6);
     expect(r.totalLinesChanged).toBe(t.lines.written);
+    expect([r.totalLinesAdded, r.totalLinesRemoved]).toEqual([t.lines.added, t.lines.removed]);
     expect(r.avgCostPerLine).toBeCloseTo(t.avgCostPerLineUsd, 6);
     expect(r.avgLinesPerHour).toBeCloseTo(t.avgLinesPerHour, 4);
     expect(r.avgSessionLengthMs).toBe(t.avgSessionLengthMs);

@@ -45,6 +45,8 @@ interface TimelineRow {
   totalCost: number | null;
   linesChanged: number;
   linesChangedOwn: number;
+  linesAdded: number;
+  linesRemoved: number;
   filesEditedWritten: number;
   filesEditedWrittenOwn: number;
   workTimeMs: number;
@@ -78,6 +80,7 @@ test('@S-SLIFE-09 session metrics count the whole agent tree, not just the root 
   const nodeLines = (key: string) => node(key).lines!;
   const treeLines = R.lines.written;
   const branchLines = treeLines + P.lines.written;
+  const branchDiff = R.lines.added + R.lines.removed + P.lines.added + P.lines.removed;
   const branchOwn = R.lines.writtenOwn + P.lines.writtenOwn;
   const totalCost = R.costUsd! + P.costUsd!;
 
@@ -122,12 +125,14 @@ test('@S-SLIFE-09 session metrics count the whole agent tree, not just the root 
     const p = rows.find((x) => x.sessionId === loaded.plainId)!;
     expect(r.linesChanged).toBe(treeLines);
     expect(r.linesChangedOwn).toBe(root.lines.writtenOwn);
+    expect([r.linesAdded, r.linesRemoved], 'diff lines of the tree').toEqual([root.lines.added, root.lines.removed]);
     expect(r.filesEditedWritten).toBe(['a', 'b', 'd'].reduce((n, k) => n + nodeLines(k).filesEditedWritten, 0));
     expect(r.filesEditedWrittenOwn).toBe(0);
     expect(r.totalCost).toBeCloseTo(root.costUsd!, 6);
     expect(r.workTimeMs).toBe(root.workTimeMs);
     expect(p.linesChanged).toBe(plain.lines.written);
     expect(p.linesChangedOwn).toBe(plain.lines.written);
+    expect([p.linesAdded, p.linesRemoved]).toEqual([plain.lines.added, plain.lines.removed]);
     expect(p.totalCost).toBeCloseTo(plain.costUsd!, 6);
   };
 
@@ -143,6 +148,8 @@ test('@S-SLIFE-09 session metrics count the whole agent tree, not just the root 
       sessionCount: 2,
       totalLinesChanged: branchLines,
       totalLinesChangedOwn: branchOwn,
+      totalLinesAdded: R.lines.added + P.lines.added,
+      totalLinesRemoved: R.lines.removed + P.lines.removed,
       totalWorkTimeMs: R.workTimeMs + P.workTimeMs,
     });
     expect(main.totalCost).toBeCloseTo(totalCost, 6);
@@ -152,7 +159,7 @@ test('@S-SLIFE-09 session metrics count the whole agent tree, not just the root 
     expect(first.exec.totalSessions).toBe(2);
     expect(first.exec.totalLinesChanged).toBe(branchLines);
     expect(first.exec.totalCost).toBeCloseTo(totalCost, 6);
-    expect(first.exec.avgCostPerLine).toBeCloseTo(totalCost / branchLines, 6);
+    expect(first.exec.avgCostPerLine).toBeCloseTo(totalCost / branchDiff, 6);
   });
 
   await test.step('5. UI: R shows «+sub-agents» by the cost, Code impact = tree lines next to Delegation 3 agents, and B under A in the Agent Tree', async () => {
@@ -162,7 +169,7 @@ test('@S-SLIFE-09 session metrics count the whole agent tree, not just the root 
     const band = page.getByTestId('summary-executive-band');
     await expect(band).toBeVisible();
     await expect(page.getByText('+sub-agents').first()).toBeVisible();
-    await expect(band).toContainText(`${treeLines} lines`);
+    await expect(band).toContainText(`${R.lines.added + R.lines.removed} lines`);
     await expect(band).toContainText('3 agents');
 
     await selectSessionTab(page, 'agent-tree');

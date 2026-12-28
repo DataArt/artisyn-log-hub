@@ -12,10 +12,7 @@ import { ProductivityChart } from './ProductivityChart';
 import { LogLinesBarChart } from './LogLinesBarChart';
 import { CacheRatioBarChart } from './CacheRatioBarChart';
 import { CacheRatioScopeSummary } from './CacheRatioScopeSummary';
-import {
-  isUsageAnalyticsView,
-  UsageAnalyticsPanel,
-} from './UsageAnalyticsPanel';
+import { UsageAnalyticsPanel } from './UsageAnalyticsPanel';
 import { ChangeSurfaceBarChart } from './ChangeSurfaceBarChart';
 import { BudgetBurnView } from './BudgetBurnView';
 import type { ChangeSurfaceMetricKey } from './change-surface-metrics';
@@ -24,7 +21,7 @@ import type {
   VisionMetricKey,
   ProductivityMetricKey,
 } from './metrics';
-import type { AnalyticsState } from './analytics-state';
+import { type AnalyticsState, isUsageAnalyticsView } from './analytics-state';
 
 // Chart area for RepositoryAnalytics — picks the right chart/table for the active
 // view and layout. Split out of RepositoryAnalytics.tsx (component-size split).

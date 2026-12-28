@@ -2015,7 +2015,6 @@ export function parseSessionLogs(
         allToolCalls: [],
         toolCalls: [],
         rulesInjected: [],
-        linesChanged: 0,
         effortMix: [],
         effortStream,
       });
@@ -2214,26 +2213,6 @@ export function parseSessionLogs(
     const allToolCalls = buildAllToolCalls(rawToolCalls, resultIndex);
     const toolCalls = allToolCalls.filter((c) => c.section === 'tool');
 
-    // Lines changed: count lines written by Edit/Write tool calls
-    let linesChanged = 0;
-    for (const call of rawToolCalls) {
-      if (call.name === 'Edit') {
-        const s = call.input.new_string as string | undefined;
-        if (typeof s === 'string') linesChanged += s.split('\n').length;
-      } else if (call.name === 'Write') {
-        const s = call.input.content as string | undefined;
-        if (typeof s === 'string') linesChanged += s.split('\n').length;
-      } else if (call.name === 'MultiEdit') {
-        const edits = call.input.edits;
-        if (Array.isArray(edits)) {
-          for (const edit of edits) {
-            const s = (edit as Record<string, unknown> | null)?.['new_string'];
-            if (typeof s === 'string') linesChanged += s.split('\n').length;
-          }
-        }
-      }
-    }
-
     // Skills
     const seenSkills = new Set<string>();
     const skills: SkillInvocation[] = [];
@@ -2388,7 +2367,6 @@ export function parseSessionLogs(
       allToolCalls,
       toolCalls,
       rulesInjected,
-      linesChanged,
       effortMix: effortMixOf(turnEvents, uuidSet),
       effortStream,
     });
@@ -2636,9 +2614,6 @@ export function parseSessionLogs(
   }
   const skillsUsed = Array.from(skillNamesSet);
 
-  // linesChanged: sum across all turns
-  const linesChanged = turns.reduce((n, t) => n + t.linesChanged, 0);
-
   // imageStats: aggregate across all turns
   const imageStats: ImageStats = { count: 0, totalBytes: 0, estInputTokens: 0 };
   for (const turn of turns) {
@@ -2719,7 +2694,6 @@ export function parseSessionLogs(
     maxContextTokens,
     skillsUsed,
     fileStats,
-    linesChanged,
     imageStats,
     deferredTools,
     effortMix: treeEffortMix(turns, subagentLogsOption, subagentStats),

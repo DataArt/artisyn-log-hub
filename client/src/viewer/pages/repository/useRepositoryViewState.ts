@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import type {
@@ -62,6 +62,8 @@ export function useRepositoryViewState({
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  // Lives here because `RepositoryAnalytics` is remounted on every view change.
+  const analyticsReturnFocusRef = useRef(false);
 
   const mainTab: MainTab = (() => {
     const m = searchParams.get('mtab');
@@ -321,6 +323,7 @@ export function useRepositoryViewState({
     closeSession,
     handleAnalyticsSessionClick,
     handleAnalyticsStateChange,
+    analyticsReturnFocusRef,
     targetToolUseId,
     clearTargetToolUse,
   };

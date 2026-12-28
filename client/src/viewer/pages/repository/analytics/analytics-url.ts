@@ -1,4 +1,5 @@
-import type { AnalyticsState } from './analytics-state';
+import { type AnalyticsState, DEFAULT_STATE } from './analytics-state';
+import { DEFAULT_METRIC, isMetricOfView, isMetricView } from './view-metrics';
 import {
   parseTagParams,
   TAG_PARAM,
@@ -7,6 +8,22 @@ import {
 
 /** URL param of the analytics effort-level filter (repeatable; empty value = not reported). */
 export const EFFORT_FILTER_PARAM = 'aeff';
+
+/** URL param of the current view's metric (absent = the view's default metric). */
+export const METRIC_PARAM = 'am';
+
+/**
+ * `metric` when it is a non-default metric of `view`, else undefined. A `cat:*` key is kept as it
+ * is: the file categories are known only once the timeline data has loaded.
+ */
+function nonDefaultMetric(
+  view: AnalyticsState['view'],
+  metric: string | null | undefined,
+): string | undefined {
+  if (!metric || !isMetricView(view)) return undefined;
+  if (metric === DEFAULT_METRIC[view]) return undefined;
+  return isMetricOfView(view, metric) ? metric : undefined;
+}
 
 // Builds Partial<AnalyticsState> from the current URL search params.
 export function analyticsFromParams(
@@ -63,6 +80,11 @@ export function analyticsFromParams(
     av === 'budget-burn'
   )
     out.view = av;
+  const metric = nonDefaultMetric(
+    out.view ?? DEFAULT_STATE.view,
+    p.get(METRIC_PARAM),
+  );
+  if (metric !== undefined) out.metric = metric;
   const al = p.get('al');
   if (al === 'horizontal') out.layout = 'horizontal';
   return out;
@@ -96,6 +118,10 @@ export function applyAnalyticsToParams(
   for (const e of state.efforts) p.append(EFFORT_FILTER_PARAM, e ?? '');
   if (state.view && state.view !== 'work-time') p.set('av', state.view);
   else p.delete('av');
+  // A metric left over from another view is not written.
+  const metric = nonDefaultMetric(state.view, state.metric);
+  if (metric !== undefined) p.set(METRIC_PARAM, metric);
+  else p.delete(METRIC_PARAM);
   if (state.layout === 'horizontal') p.set('al', 'horizontal');
   else p.delete('al');
 }

@@ -1668,10 +1668,9 @@ export const sessionStats = pgTable('session_stats', {
     .$type<Record<string, number>>()
     .notNull()
     .default({}),
-  // Productivity counters. Diff-based and deliberately ADDITIVE to `linesChanged`
-  // above, which measures a different thing (lines *written* by Edit/Write, no delta, no
-  // removals) and keeps its semantics, values and consumers untouched — `costPerLine`
-  // still divides by `linesChanged`, so no historical figure shifts.
+  // Diff-based lines of the Edit/Write calls and of the shell commands: the line figure of
+  // every page, `costPerLine` included. `linesChanged` above counts lines *written* by
+  // Edit/Write (no delta, no removals) and is kept for the API only.
   linesAdded: integer('lines_added').notNull().default(0),
   linesRemoved: integer('lines_removed').notNull().default(0),
   commitCount: integer('commit_count').notNull().default(0),
@@ -1684,6 +1683,17 @@ export const sessionStats = pgTable('session_stats', {
     .notNull()
     .default(0),
   diffLinesTotalCalls: integer('diff_lines_total_calls').notNull().default(0),
+  // File changes by shell commands (migration 0120), from the diff that Claude Code records with
+  // a Bash result. The two line columns are a part of `linesAdded` / `linesRemoved`.
+  // `shellCalls` > 0 with `shellChangeCalls` = 0 can mean "changed nothing" or "Claude Code
+  // recorded no diffs": the transcript does not tell them apart.
+  shellCalls: integer('shell_calls').notNull().default(0),
+  shellChangeCalls: integer('shell_change_calls').notNull().default(0),
+  shellLinesAdded: integer('shell_lines_added').notNull().default(0),
+  shellLinesRemoved: integer('shell_lines_removed').notNull().default(0),
+  shellFilesWithoutLines: integer('shell_files_without_lines')
+    .notNull()
+    .default(0),
   // Per-`service_tier` token split; messages lacking the field land in an 'unknown' key.
   tokenByServiceTier: jsonb('token_by_service_tier')
     .$type<Record<string, ServiceTierTokens>>()
@@ -1762,7 +1772,7 @@ export const sessionStats = pgTable('session_stats', {
  * Session tree roots whose claude / claude-subagent stats must be re-extracted because the
  * tree's artisyn edit records changed (migration 0096). Written by `LogsService` on artisyn
  * ingest, drained by `SessionReextractService`. An old `requestedAt` marks the session's
- * derived figures as lagging.
+ * derived figures as lagging; one in 2099 is a history backfill (migration 0120), taken last.
  */
 export const sessionReextractQueue = pgTable('session_reextract_queue', {
   sessionPk: integer('session_pk')
@@ -1960,9 +1970,8 @@ export const sessionHarnessUsage = pgTable(
  * NULL when the path could not be resolved against a repo root — `outside_repo`
  * distinguishes "outside the repo" from "repo root never learned".
  *
- * `change_kind` is `added | modified`. `deleted` is accepted for
- * forward compatibility but never written: deletions happen through `Bash rm`, not through
- * the Edit/Write tools. It must never be read as diff *coverage* — that is
+ * `change_kind` is `added | modified | deleted`; `deleted` comes only from the recorded file
+ * changes of a shell command. It must never be read as diff *coverage* — that is
  * `diff_covered_calls` out of `edit_calls`.
  */
 export const sessionChangedPaths = pgTable(
@@ -1982,7 +1991,7 @@ export const sessionChangedPaths = pgTable(
     fileKind: varchar('file_kind', { length: 16 }), // 'source' | 'test' | 'config' | 'docs' | 'other'
     extension: varchar('extension', { length: 32 }), // lowercased, no dot; '' when none
     outsideRepo: boolean('outside_repo').notNull().default(false),
-    changeKind: varchar('change_kind', { length: 16 }).notNull(), // 'added' | 'modified' ('deleted' reserved)
+    changeKind: varchar('change_kind', { length: 16 }).notNull(), // 'added' | 'modified' | 'deleted'
     editCalls: integer('edit_calls').notNull().default(0),
     diffCoveredCalls: integer('diff_covered_calls').notNull().default(0),
     linesAdded: integer('lines_added').notNull().default(0),

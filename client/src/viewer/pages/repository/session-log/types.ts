@@ -451,7 +451,6 @@ export interface PromptTurn {
   toolCalls: ToolCallDetail[];
   unmatchedSubagentIds?: string[];
   rulesInjected: RuleInjection[];
-  linesChanged: number;
   workflows?: WorkflowRun[];
   /**
    * Effort levels of this turn's own assistant calls (deduplicated by `message.id`, no
@@ -485,7 +484,6 @@ export interface SessionSummary {
   maxContextTokens: number | null;
   skillsUsed: string[];
   fileStats: FileStats;
-  linesChanged: number;
   imageStats: ImageStats;
   deferredTools: string[];
   /** Primary model used in the session (from first assistant event with a model field) */

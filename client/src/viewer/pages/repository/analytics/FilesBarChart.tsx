@@ -6,7 +6,9 @@ import {
   type FilesMetricKey,
   type FilesMetricDef,
   buildFilesMetrics,
+  diffLines,
 } from './metrics';
+import { DEFAULT_METRIC } from './view-metrics';
 import { ViewportPopover } from '../../../components/ViewportPopover';
 import { PROMPT_HIDDEN_LABEL } from '../../../lib/access-mode-copy';
 import {
@@ -53,7 +55,7 @@ function resolveMetricValue(
   key: FilesMetricKey,
 ): number {
   if (key === 'filesEditedWritten') return session.filesEditedWritten ?? 0;
-  if (key === 'linesChanged') return session.linesChanged ?? 0;
+  if (key === 'linesChanged') return diffLines(session);
   const catMatch = /^cat:(.+):(files|bytes)$/.exec(key);
   if (catMatch) {
     const [, cat, field] = catMatch;
@@ -264,7 +266,8 @@ export function FilesBarChart({
 
   const metric =
     filesMetrics.find((m) => m.key === activeMetric) ??
-    filesMetrics[filesMetrics.length - 2];
+    filesMetrics.find((m) => m.key === DEFAULT_METRIC.files) ??
+    filesMetrics[0];
 
   useEffect(() => {
     const el = containerRef.current;

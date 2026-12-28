@@ -2,6 +2,7 @@
 // that consumes it (a hook record is an input to extraction). Nothing is
 // imported the other way, so this introduces no cycle.
 import type { HookEditRecord } from './claude-extractor';
+import { parseShellChanges } from '@loghub/tool-monitor';
 // Type-only import — the harness inventory extractors below consume an already-loaded,
 // already-validated `HarnessSnapshotBody` (DD-9/DD-10); they never read artisyn lines
 // themselves for this purpose any more.
@@ -708,7 +709,8 @@ export function extractEditResultRecords(
     if (typeof toolUseId !== 'string' || toolUseId === '') continue;
 
     const payload = readEditResultPayload(rec);
-    if (payload === null) continue;
+    const shellChanges = parseShellChanges(rec['shell_result']);
+    if (payload === null && shellChanges === null) continue;
 
     const agentIdRaw = rec['agent_id'];
     const agentId =
@@ -721,7 +723,18 @@ export function extractEditResultRecords(
           index.byAgentId.set(agentId, new Map()).get(agentId)!);
 
     if (target.has(toolUseId)) continue;
-    target.set(toolUseId, { toolUseId, agentId, ...payload });
+    target.set(toolUseId, {
+      toolUseId,
+      agentId,
+      ...(payload ?? {
+        added: null,
+        removed: null,
+        changeKind: null,
+        filePath: null,
+      }),
+      // Absent, not null: the records are hashed, and a new key would change every stored hash.
+      ...(shellChanges === null ? {} : { shellChanges }),
+    });
     index.total += 1;
   }
 

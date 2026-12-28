@@ -30,7 +30,7 @@ type SortKey =
   | 'branch'
   | 'sessionCount'
   | 'totalWorkTimeMs'
-  | 'totalLinesChanged'
+  | 'linesChanged'
   | 'totalCost';
 
 export function BranchSummaryReport({
@@ -68,7 +68,10 @@ export function BranchSummaryReport({
   });
 
   const rows = useMemo(() => {
-    const all = query.data ?? [];
+    const all = (query.data ?? []).map((r) => ({
+      ...r,
+      linesChanged: r.totalLinesAdded + r.totalLinesRemoved,
+    }));
     const filtered =
       params.branches.length > 0
         ? all.filter(
@@ -104,7 +107,7 @@ export function BranchSummaryReport({
     r.branch ?? 'no branch',
     String(r.sessionCount),
     formatReportDuration(r.totalWorkTimeMs),
-    String(r.totalLinesChanged),
+    String(r.linesChanged),
     formatCost(r.totalCost),
   ]);
 
@@ -196,7 +199,7 @@ export function BranchSummaryReport({
                 <Header label="Branch" sortField="branch" />
                 <Header label="Sessions" sortField="sessionCount" />
                 <Header label="Work time" sortField="totalWorkTimeMs" />
-                <Header label="Lines changed" sortField="totalLinesChanged" />
+                <Header label="Lines changed" sortField="linesChanged" />
                 <Header label="Cost" sortField="totalCost" />
               </tr>
             </thead>
@@ -213,7 +216,7 @@ export function BranchSummaryReport({
                   <td className="px-3 py-2">
                     {formatReportDuration(r.totalWorkTimeMs)}
                   </td>
-                  <td className="px-3 py-2">{r.totalLinesChanged}</td>
+                  <td className="px-3 py-2">{r.linesChanged}</td>
                   <td className="px-3 py-2">{formatCost(r.totalCost)}</td>
                 </tr>
               ))}

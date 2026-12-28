@@ -2,10 +2,8 @@
  * "Productivity Counters" report — diff-based lines added/removed, commits and pull
  * requests, with published coverage.
  *
- * This page deliberately shows NO written-lines figure. `session_stats.lines_changed` (labelled
- * "Lines changed (written)") is a different measure — lines written by Edit/Write with no delta
- * and no removals, roughly 3x the diff-based added count — and the requirement forbids the two
- * appearing on the same page. It stays in the Productivity and Executive Summary reports.
+ * The added and removed lines are the same measure that the Productivity and Executive Summary
+ * reports show as one "lines changed" figure.
  */
 import { useQuery } from '@tanstack/react-query';
 import { fetchProductivityCountersReport } from '../../../api';

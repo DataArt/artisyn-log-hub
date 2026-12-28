@@ -1,0 +1,218 @@
+[
+  {
+    "id": "VS-01",
+    "input": {
+      "query": "cost line",
+      "tree": [
+        {"id":"code","label":"Code changes","children":[
+          {"id":"files","label":"Files & Tools","synonyms":["files","tools"],"description":"Edits and lines changed per session","children":[
+            {"id":"files/edits","label":"Edit/write calls"},
+            {"id":"files/lines","label":"Lines changed"}
+          ]},
+          {"id":"productivity","label":"Productivity","description":"Efficiency per autonomous hour","children":[
+            {"id":"productivity/perHour","label":"Lines per hour"},
+            {"id":"productivity/perLine","label":"Cost per line","description":"Model cost spent per line of code"}
+          ]}
+        ]},
+        {"id":"activity","label":"Activity","children":[
+          {"id":"log","label":"Log Lines","synonyms":["volume"],"description":"Number of records in the session log"}
+        ]}
+      ]
+    },
+    "expected": {
+      "visible": ["code","productivity","productivity/perLine"],
+      "expanded": ["code","productivity"],
+      "firstMatch": "productivity/perLine"
+    },
+    "note": "Only the metric \"Cost per line\" has both words; its parents are shown and opened, its sibling is hidden."
+  },
+  {
+    "id": "VS-02",
+    "input": {
+      "query": "tools",
+      "tree": [
+        {"id":"code","label":"Code changes","children":[
+          {"id":"files","label":"Files & Tools","synonyms":["files","tools"],"description":"Edits and lines changed per session","children":[
+            {"id":"files/edits","label":"Edit/write calls"},
+            {"id":"files/lines","label":"Lines changed"}
+          ]},
+          {"id":"productivity","label":"Productivity","description":"Efficiency per autonomous hour","children":[
+            {"id":"productivity/perHour","label":"Lines per hour"},
+            {"id":"productivity/perLine","label":"Cost per line","description":"Model cost spent per line of code"}
+          ]}
+        ]},
+        {"id":"activity","label":"Activity","children":[
+          {"id":"log","label":"Log Lines","synonyms":["volume"],"description":"Number of records in the session log"}
+        ]}
+      ]
+    },
+    "expected": {
+      "visible": ["code","files","files/edits","files/lines"],
+      "expanded": ["code","files"],
+      "firstMatch": "files"
+    },
+    "note": "The view matches by label, so both its metrics are shown although neither has the word."
+  },
+  {
+    "id": "VS-03",
+    "input": {
+      "query": "Code changes",
+      "tree": [
+        {"id":"code","label":"Code changes","children":[
+          {"id":"files","label":"Files & Tools","synonyms":["files","tools"],"description":"Edits and lines changed per session","children":[
+            {"id":"files/edits","label":"Edit/write calls"},
+            {"id":"files/lines","label":"Lines changed"}
+          ]},
+          {"id":"productivity","label":"Productivity","description":"Efficiency per autonomous hour","children":[
+            {"id":"productivity/perHour","label":"Lines per hour"},
+            {"id":"productivity/perLine","label":"Cost per line","description":"Model cost spent per line of code"}
+          ]}
+        ]},
+        {"id":"activity","label":"Activity","children":[
+          {"id":"log","label":"Log Lines","synonyms":["volume"],"description":"Number of records in the session log"}
+        ]}
+      ]
+    },
+    "expected": {
+      "visible": ["code","files","files/edits","files/lines","productivity","productivity/perHour","productivity/perLine"],
+      "expanded": ["code","files","productivity"],
+      "firstMatch": "code"
+    },
+    "note": "The group matches (upper case ignored), so its whole branch is shown and opened."
+  },
+  {
+    "id": "VS-04",
+    "input": {
+      "query": "lines",
+      "tree": [
+        {"id":"code","label":"Code changes","children":[
+          {"id":"files","label":"Files & Tools","synonyms":["files","tools"],"description":"Edits and lines changed per session","children":[
+            {"id":"files/edits","label":"Edit/write calls"},
+            {"id":"files/lines","label":"Lines changed"}
+          ]},
+          {"id":"productivity","label":"Productivity","description":"Efficiency per autonomous hour","children":[
+            {"id":"productivity/perHour","label":"Lines per hour"},
+            {"id":"productivity/perLine","label":"Cost per line","description":"Model cost spent per line of code"}
+          ]}
+        ]},
+        {"id":"activity","label":"Activity","children":[
+          {"id":"log","label":"Log Lines","synonyms":["volume"],"description":"Number of records in the session log"}
+        ]}
+      ]
+    },
+    "expected": {
+      "visible": ["code","files","files/edits","files/lines","productivity","productivity/perHour","activity","log"],
+      "expanded": ["code","files","productivity","activity"],
+      "firstMatch": "files"
+    },
+    "note": "files matches by its description and comes before its metric files/lines. \"Cost per line\" has \"line\", not \"lines\", so it is hidden."
+  },
+  {
+    "id": "VS-05",
+    "input": {
+      "query": "productivity cost",
+      "tree": [
+        {"id":"code","label":"Code changes","children":[
+          {"id":"files","label":"Files & Tools","synonyms":["files","tools"],"description":"Edits and lines changed per session","children":[
+            {"id":"files/edits","label":"Edit/write calls"},
+            {"id":"files/lines","label":"Lines changed"}
+          ]},
+          {"id":"productivity","label":"Productivity","description":"Efficiency per autonomous hour","children":[
+            {"id":"productivity/perHour","label":"Lines per hour"},
+            {"id":"productivity/perLine","label":"Cost per line","description":"Model cost spent per line of code"}
+          ]}
+        ]},
+        {"id":"activity","label":"Activity","children":[
+          {"id":"log","label":"Log Lines","synonyms":["volume"],"description":"Number of records in the session log"}
+        ]}
+      ]
+    },
+    "expected": {
+      "visible": [],
+      "expanded": [],
+      "firstMatch": null
+    },
+    "note": "productivity has only the first word and its metric only the second; fields of two nodes are not combined."
+  },
+  {
+    "id": "VS-06",
+    "input": {
+      "query": "og",
+      "tree": [
+        {"id":"code","label":"Code changes","children":[
+          {"id":"files","label":"Files & Tools","synonyms":["files","tools"],"description":"Edits and lines changed per session","children":[
+            {"id":"files/edits","label":"Edit/write calls"},
+            {"id":"files/lines","label":"Lines changed"}
+          ]},
+          {"id":"productivity","label":"Productivity","description":"Efficiency per autonomous hour","children":[
+            {"id":"productivity/perHour","label":"Lines per hour"},
+            {"id":"productivity/perLine","label":"Cost per line","description":"Model cost spent per line of code"}
+          ]}
+        ]},
+        {"id":"activity","label":"Activity","children":[
+          {"id":"log","label":"Log Lines","synonyms":["volume"],"description":"Number of records in the session log"}
+        ]}
+      ]
+    },
+    "expected": {
+      "visible": [],
+      "expanded": [],
+      "firstMatch": null
+    },
+    "note": "Two characters match only as a prefix of a word; \"Log\" merely contains them."
+  },
+  {
+    "id": "VS-07",
+    "input": {
+      "query": "",
+      "tree": [
+        {"id":"code","label":"Code changes","children":[
+          {"id":"files","label":"Files & Tools","synonyms":["files","tools"],"description":"Edits and lines changed per session","children":[
+            {"id":"files/edits","label":"Edit/write calls"},
+            {"id":"files/lines","label":"Lines changed"}
+          ]},
+          {"id":"productivity","label":"Productivity","description":"Efficiency per autonomous hour","children":[
+            {"id":"productivity/perHour","label":"Lines per hour"},
+            {"id":"productivity/perLine","label":"Cost per line","description":"Model cost spent per line of code"}
+          ]}
+        ]},
+        {"id":"activity","label":"Activity","children":[
+          {"id":"log","label":"Log Lines","synonyms":["volume"],"description":"Number of records in the session log"}
+        ]}
+      ]
+    },
+    "expected": {
+      "visible": ["code","files","files/edits","files/lines","productivity","productivity/perHour","productivity/perLine","activity","log"],
+      "expanded": [],
+      "firstMatch": null
+    },
+    "note": "Empty query: everything is shown, nothing is opened or highlighted."
+  },
+  {
+    "id": "VS-08",
+    "input": {
+      "query": "   ",
+      "tree": [
+        {"id":"code","label":"Code changes","children":[
+          {"id":"files","label":"Files & Tools","synonyms":["files","tools"],"description":"Edits and lines changed per session","children":[
+            {"id":"files/edits","label":"Edit/write calls"},
+            {"id":"files/lines","label":"Lines changed"}
+          ]},
+          {"id":"productivity","label":"Productivity","description":"Efficiency per autonomous hour","children":[
+            {"id":"productivity/perHour","label":"Lines per hour"},
+            {"id":"productivity/perLine","label":"Cost per line","description":"Model cost spent per line of code"}
+          ]}
+        ]},
+        {"id":"activity","label":"Activity","children":[
+          {"id":"log","label":"Log Lines","synonyms":["volume"],"description":"Number of records in the session log"}
+        ]}
+      ]
+    },
+    "expected": {
+      "visible": ["code","files","files/edits","files/lines","productivity","productivity/perHour","productivity/perLine","activity","log"],
+      "expanded": [],
+      "firstMatch": null
+    },
+    "note": "Only whitespace is an empty query."
+  }
+]

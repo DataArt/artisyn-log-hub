@@ -208,9 +208,8 @@ export function computeSessionInfoDerived(
     const { totalWorkTimeMs } = parsedLogs.summary;
     // The numerator is tree-scoped while `totalWorkTimeMs` already is (children run
     // inside the root's span), so both sides of this ratio share one scope.
-    const linesChanged =
-      codeImpact?.linesTree ?? parsedLogs.summary.linesChanged;
-    if (totalWorkTimeMs !== 0) {
+    const linesChanged = codeImpact?.linesTree ?? null;
+    if (totalWorkTimeMs !== 0 && linesChanged !== null) {
       productivityLines =
         Math.round(
           linesChanged / (totalWorkTimeMs / 3_600_000),
@@ -403,9 +402,8 @@ function computeTokensCostDerived(
   }
 
   // `session.totalCost` covers the whole tree (main + every sub-agent), so its
-  // denominator must too; the root-only line count used to inflate this figure on any
-  // delegating session.
-  const costPerLineDenominator = codeImpact?.linesTree ?? summary.linesChanged;
+  // denominator must too.
+  const costPerLineDenominator = codeImpact?.linesTree ?? 0;
   const costPerLine =
     session.totalCost != null && costPerLineDenominator > 0
       ? session.totalCost / costPerLineDenominator

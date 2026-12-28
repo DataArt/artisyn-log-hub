@@ -798,9 +798,9 @@ export function check({ dir = GOLDEN_DIR } = {}) {
           eq(`${at}.tools.${tool}.failureRate`, t.successes + t.failures === 0 ? 0 : t.failures / (t.successes + t.failures), t.failureRate);
         }
       }
-      if (exp.costPerLineUsd !== undefined) eq(`${at}.costPerLineUsd`, exp.costUsd / exp.lines.written, exp.costPerLineUsd, DISPLAY_TOL);
+      if (exp.costPerLineUsd !== undefined) eq(`${at}.costPerLineUsd`, exp.costUsd / (exp.lines.added + exp.lines.removed), exp.costPerLineUsd, DISPLAY_TOL);
       if (exp.linesPerAutonomousHour !== undefined) {
-        eq(`${at}.linesPerAutonomousHour`, (exp.lines.written * 3600000) / exp.workTimeMs, exp.linesPerAutonomousHour);
+        eq(`${at}.linesPerAutonomousHour`, ((exp.lines.added + exp.lines.removed) * 3600000) / exp.workTimeMs, exp.linesPerAutonomousHour);
       }
       const cs = exp.changeSurface;
       let folders = cs.folders;
@@ -895,6 +895,7 @@ export function check({ dir = GOLDEN_DIR } = {}) {
     eq(`repo.costByBranch.${b}`, sum(list.filter((r) => r.costUsd !== null), (r) => r.costUsd), repo.costByBranch[b]);
     eq(`repo.sessionsByBranch.${b}`, list.length, repo.sessionsByBranch[b]);
     eq(`repo.workTimeMsByBranch.${b}`, sum(list, (r) => r.workTimeMs), repo.workTimeMsByBranch[b]);
+    eq(`repo.linesChangedByBranch.${b}`, sum(list, (r) => r.lines.added + r.lines.removed), repo.linesChangedByBranch[b]);
     eq(`repo.linesWrittenByBranch.${b}`, sum(list, (r) => r.lines.written), repo.linesWrittenByBranch[b]);
   }
   eq('repo.costByBranch keys', Object.keys(byBranch).sort(), Object.keys(repo.costByBranch).sort());
@@ -968,8 +969,8 @@ export function check({ dir = GOLDEN_DIR } = {}) {
   }
   eq('repo.toolCalls', sum(Object.values(tools), (t) => t.calls), repo.toolCalls);
   eq('repo.avgCostPerSessionUsd', sum(priced, (r) => r.costUsd) / roots.length, repo.avgCostPerSessionUsd);
-  eq('repo.avgCostPerLineUsd', sum(priced, (r) => r.costUsd) / repo.lines.written, repo.avgCostPerLineUsd);
-  eq('repo.avgLinesPerHour', (repo.lines.written * 3600000) / repo.workTimeMs, repo.avgLinesPerHour);
+  eq('repo.avgCostPerLineUsd', sum(priced, (r) => r.costUsd) / (repo.lines.added + repo.lines.removed), repo.avgCostPerLineUsd);
+  eq('repo.avgLinesPerHour', ((repo.lines.added + repo.lines.removed) * 3600000) / repo.workTimeMs, repo.avgLinesPerHour);
 
   return { checks, failures };
 }

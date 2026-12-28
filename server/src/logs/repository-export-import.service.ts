@@ -958,6 +958,11 @@ export class RepositoryExportImportService {
           turnCount: statsRow.turnCount,
           diffLinesCoveredCalls: statsRow.diffLinesCoveredCalls,
           diffLinesTotalCalls: statsRow.diffLinesTotalCalls,
+          shellCalls: statsRow.shellCalls,
+          shellChangeCalls: statsRow.shellChangeCalls,
+          shellLinesAdded: statsRow.shellLinesAdded,
+          shellLinesRemoved: statsRow.shellLinesRemoved,
+          shellFilesWithoutLines: statsRow.shellFilesWithoutLines,
           tokenByServiceTier: statsRow.tokenByServiceTier,
           fileStats: fileStatsRows.map((f) => ({
             categoryName: f.categoryName,

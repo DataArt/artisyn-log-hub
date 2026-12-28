@@ -99,13 +99,13 @@ export function ExecutiveSummaryPdfDocument({
           <View style={pdfStyles.tableRow}>
             <Text style={pdfStyles.metricCell}>Total Lines Changed</Text>
             <Text style={pdfStyles.valueCell}>
-              {data.totalLinesChanged.toLocaleString()}
+              {(data.totalLinesAdded + data.totalLinesRemoved).toLocaleString()}
             </Text>
           </View>
           <View style={pdfStyles.tableRow}>
             <Text style={pdfStyles.metricCell}>Avg Cost / Line</Text>
             <Text style={pdfStyles.valueCell}>
-              {data.totalLinesChanged > 0
+              {data.avgCostPerLine > 0
                 ? COST_PER_LINE_FORMAT(data.avgCostPerLine)
                 : '–'}
             </Text>
@@ -241,7 +241,7 @@ export function ExecutiveSummaryPdfDocument({
                       0,
                     ) / Math.max(data.totalSessions, 1)
                   ).toFixed(1),
-                  data.totalLinesChanged > 0
+                  data.avgCostPerLine > 0
                     ? COST_PER_LINE_FORMAT(data.avgCostPerLine)
                     : '–',
                   data.avgLinesPerHour > 0

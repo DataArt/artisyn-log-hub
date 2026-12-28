@@ -49,7 +49,7 @@ The answer is `skip` only when all of these hold, else `process`:
    always processed).
 2. A stored row exists and its `bodySha256` is not NULL.
 3. `stored.bodySha256 = incoming.bodySha256`.
-4. `stored.ingestVersion = INGEST_VERSION` (currently 1; the rows assume 1 — bumping the
+4. `stored.ingestVersion = INGEST_VERSION` (currently 2; the rows assume 2 — bumping the
    constant means updating the rows).
 5. `stored.userId = incoming.userId`.
 6. For `claude` and `claude-subagent` only: `stored.statsEditSha256 = incoming.treeEditSha256`

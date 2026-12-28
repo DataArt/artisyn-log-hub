@@ -270,7 +270,7 @@ Tables: `session_changed_paths`, `session_stats.cs_*`, `repo_code_inventory`, `s
 |---|---|---|
 | GET .../analytics/timeline | R `sessions`,`logs`,`session_stats`,`model_pricing` | sessions for the period by day, cost/tokens, filters `teamId,branches,users,attr` |
 | GET .../analytics/work-time | R `session_stats.work_time_ms` | the sum and the breakdown (`groupBy`) == `SUM(work_time_ms)`/`GROUP BY` |
-| GET .../analytics/tools | R `session_tool_stats` | tool counters == `SUM(count) GROUP BY tool_name` |
+| GET .../analytics/tools | R `session_tool_stats`, `session_file_stats` | tool counters == `SUM(count) GROUP BY tool_name`; file categories == `SUM(file_count), SUM(byte_count) GROUP BY category_name` over the tree; activity per time bucket |
 | GET .../analytics/tokens | R `session_stats` | token sums by model |
 | GET .../analytics/productivity | R `session_stats` | sums of `files_edited_written, lines_added/removed, commit_count, pr_count, turn_count` |
 | GET .../analytics/active-sessions | R | top N (`limit`) by activity |
@@ -278,7 +278,7 @@ Tables: `session_changed_paths`, `session_stats.cs_*`, `repo_code_inventory`, `s
 
 ### F21. Reports (10)
 
-Controller: `ReportsController`. Some of them are "twins" of analytics (`tool-analytics`, `token-usage`, `productivity-counters`, `active-sessions`, `claude-versions`) on the same services: in the registry the twins' `sameExpectedAs` points at the analytics row, and **the expected SQL is not duplicated**.
+Controller: `ReportsController`. Some of them are "twins" of analytics (`token-usage`, `productivity-counters`, `active-sessions`, `claude-versions`) on the same services: in the registry the twins' `sameExpectedAs` points at the analytics row, and **the expected SQL is not duplicated**.
 
 | Method+path | DB | Notes |
 |---|---|---|
@@ -287,7 +287,8 @@ Controller: `ReportsController`. Some of them are "twins" of analytics (`tool-an
 | GET .../reports/harness-usage | R `session_harness_usage`,`harness_elements` | counters per element |
 | GET .../reports/attribution-breakdown | R `session_attribution` | a breakdown by attribute value |
 | GET .../reports/attribution-usage | R `session_attribution` + usage | the same, `outcome` is repeatable |
-| GET .../reports/tool-analytics, token-usage, productivity-counters, active-sessions, claude-versions | as F20 | twins, 5 of them |
+| GET .../reports/tool-analytics | as F20 | own reads of `tools` and `fileCategories`; no `activity`, no `activityBuckets` |
+| GET .../reports/token-usage, productivity-counters, active-sessions, claude-versions | as F20 | twins, 4 of them |
 
 ### F22. Pricing and tool versions (2)
 

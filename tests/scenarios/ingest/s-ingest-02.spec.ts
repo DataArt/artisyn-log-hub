@@ -661,6 +661,81 @@ test('@S-INGEST-02 first v2 upload: repository, branch, user, context; re-upload
       .toBe(0);
   });
 
+  await test.step('15a. Files changed by shell commands count: the transcript’s bashEditDiff, then the hook’s shell_result for a call without one; git checkout and unknown shapes do not', async () => {
+    const sidShell = `sess-shell-${run}`;
+    const id = (n: number) => `toolu_sh${n}_${run}`;
+    const commands = ['sed -i s/a/b/ src/a.ts', 'git checkout main -- src/b.ts', 'node gen.mjs', 'npm run format'];
+    const diff = (filePath: string, lines: string[], extra: object = {}) => ({
+      stdout: '',
+      stderr: '',
+      bashEditDiff: { files: [{ filePath, hunks: [{ oldStart: 1, lines }] }], changedFiles: [filePath], moreFiles: 0, ...extra },
+    });
+    const results: (object | string)[] = [
+      diff('src/a.ts', ['-old', '+new', '+more'], { changedFiles: ['src/a.ts', 'src/old.ts'], deletedFiles: ['src/old.ts'], moreFiles: 3 }),
+      diff('src/b.ts', ['-x', '+y']),
+      'plain text, as in a workflow agent',
+      { stdout: '', stderr: '', bashEditDiff: { files: 'unknown shape' } },
+    ];
+    const lines = [
+      { type: 'user', uuid: `${sidShell}-u0`, sessionId: sidShell, timestamp: at('16:10:00'), message: { role: 'user', content: 'Change files by commands' } },
+      ...commands.flatMap((command, i) => [
+        {
+          type: 'assistant', uuid: `${sidShell}-a${i}`, sessionId: sidShell, timestamp: at(`16:1${i + 1}:00`),
+          message: {
+            id: `msg-${sidShell}-${i}`, role: 'assistant', model: 'claude-sonnet-4-6', usage: { input_tokens: 10, output_tokens: 5 },
+            content: [{ type: 'tool_use', id: id(i), name: 'Bash', input: { command } }],
+          },
+        },
+        {
+          type: 'user', uuid: `${sidShell}-r${i}`, sessionId: sidShell, timestamp: at(`16:1${i + 1}:30`), toolUseResult: results[i],
+          message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id(i), content: 'ok' }] },
+        },
+      ]),
+    ];
+    const artisyn = (extra: object[] = []) =>
+      [
+        { event: 'prompt_start', timestamp: at('16:10:00'), session_id: sidShell, prompt: 'Change files by commands', git: { repo: httpsUrl, branch: 'main' } },
+        ...extra,
+      ].map((l) => JSON.stringify(l)).join('\n');
+    const stats = async () =>
+      (
+        await db.query<Record<string, number>>(
+          `SELECT ss.lines_added AS added, ss.lines_removed AS removed, ss.shell_calls AS calls, ss.shell_change_calls AS changes,
+                  ss.shell_lines_added AS "shellAdded", ss.shell_lines_removed AS "shellRemoved", ss.shell_files_without_lines AS missing
+             FROM session_stats ss JOIN sessions s ON s.id = ss.session_id WHERE s.session_id = $1`,
+          [sidShell],
+        )
+      ).rows[0];
+    await send(key.key, sidShell, 'artisyn', artisyn());
+    await send(key.key, sidShell, 'claude', lines.map((l) => JSON.stringify(l)).join('\n'));
+    await queueA();
+    // moreFiles 3 = the named src/old.ts and two unnamed files.
+    await expect
+      .poll(stats, { timeout: 30_000 })
+      .toEqual({ added: 2, removed: 1, calls: 4, changes: 1, shellAdded: 2, shellRemoved: 1, missing: 3 });
+
+    const hook = (n: number, file: string, added: number) => ({
+      hook_event_name: 'PostToolUse', timestamp: at('16:14:00'), session_id: sidShell, tool_name: 'Bash', tool_use_id: id(n),
+      shell_result: { files: [{ filePath: file, added, removed: 0, changeKind: 'added' }], unnamedFiles: 0 },
+    });
+    // The record of the first call is ignored (the transcript has one), as is that of git checkout.
+    await send(key.key, sidShell, 'artisyn', artisyn([hook(0, 'src/a.ts', 100), hook(1, 'src/b.ts', 100), hook(2, 'src/gen.ts', 7)]));
+    await queueA();
+    await expect
+      .poll(stats, { timeout: 30_000 })
+      .toEqual({ added: 9, removed: 1, calls: 4, changes: 2, shellAdded: 9, shellRemoved: 1, missing: 3 });
+    const paths = await db.query<{ path: string; kind: string; added: number }>(
+      `SELECT p.raw_path AS path, p.change_kind AS kind, p.lines_added AS added FROM session_changed_paths p JOIN sessions s ON s.id = p.session_id
+        WHERE s.session_id = $1 ORDER BY p.raw_path`,
+      [sidShell],
+    );
+    expect(paths.rows).toEqual([
+      { path: 'src/a.ts', kind: 'modified', added: 2 },
+      { path: 'src/gen.ts', kind: 'added', added: 7 },
+      { path: 'src/old.ts', kind: 'deleted', added: 0 },
+    ]);
+  });
+
   await test.step('16. Rows without derived data converge: the backfill restores the workflows, the gzip drain the gzip part of the body block', async () => {
     const stored = await db.query<{ log_id: number; session_pk: number; workflows: unknown }>(
       `SELECT l.id AS log_id, s.id AS session_pk, ss.workflows

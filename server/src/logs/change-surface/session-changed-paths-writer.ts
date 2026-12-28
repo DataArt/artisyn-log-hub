@@ -67,11 +67,18 @@ export function buildChangedPathFacts(
       // `added` wins: the file was created somewhere in this session, whatever any later
       // call did to it.
       if (raw.createdByAnyCall) existing.changeKind = 'added';
+      else if (raw.deletedByAnyCall && existing.changeKind !== 'added') {
+        existing.changeKind = 'deleted';
+      }
       continue;
     }
 
     const fileKind: FileKind | null = classifyFileKind(normalised.relPath);
-    const changeKind: ChangeKind = raw.createdByAnyCall ? 'added' : 'modified';
+    const changeKind: ChangeKind = raw.createdByAnyCall
+      ? 'added'
+      : raw.deletedByAnyCall
+        ? 'deleted'
+        : 'modified';
 
     byPathKey.set(normalised.pathKey, {
       pathKey: normalised.pathKey,
@@ -295,6 +302,7 @@ export async function renormaliseSessionChangedPaths(
       linesAdded: row.linesAdded,
       linesRemoved: row.linesRemoved,
       createdByAnyCall: row.changeKind === 'added',
+      deletedByAnyCall: row.changeKind === 'deleted',
     });
     rawBySession.set(row.sessionId, list);
   }

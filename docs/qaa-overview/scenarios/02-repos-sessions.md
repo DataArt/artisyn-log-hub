@@ -504,7 +504,7 @@ Count by priority: P0 = REPO-01, 03, 05, 07, 09, 11, 12, SESS-06, 07, 08, 09, 10
   1. `GET .../analytics/timeline?startDate=..&endDate=..`: for R `linesChanged = 40+10+25 = 75`, `linesChangedOwn = 0`; the tree's `filesEditedWritten` is 3 (union or sum, as the KB defines), `totalCost` = the cost of the root + C1 + C2 + G (the grandchild included); for P `linesChanged === linesChangedOwn = 7`. Sub-agents are not returned as timeline rows (the list has R and P).
   2. `GET .../sessions/branches`: `main.totalLinesChanged = 75 + 7 = 82`, `totalLinesChangedOwn = 7`; `totalWorkTimeMs` = the union of the intervals (10:00-10:40 = 40 min + P), not the sum (not 1+30+30+15 min).
   3. `GET .../sessions/R/logs`: the `subagentStats` of C1, C2, G have their own `linesChanged` (40, 10, 25); their sum equals the tree's `linesChanged` from item 1; G is nested under C1.
-  4. `GET .../reports/executive-summary`: `totalLinesChanged` = 82 and `avgCostPerLine` = the total cost of the trees / 82 (both on the same scale).
+  4. `GET .../reports/executive-summary`: `totalLinesChanged` = 82 and `avgCostPerLine` = the total cost of the trees / their added plus removed lines (both on the same scale).
   5. UI: open R: the header has a "+sub-agents" label next to the cost; on Summary the "Delegation" and "Code impact" tiles agree (no "95% delegated, 0 lines"): lines = 75; the Agent Tree in Charts shows G under C1.
   6. Call all four endpoints again: the numbers did not change, nothing is recomputed or duplicated (idempotent; reopening does not double).
 - **Check:** 75 versus 0, 82 versus 7, time as a union, the sum of the sub-nodes equals the tree, the ratio on one scale, no double counting on repeat.

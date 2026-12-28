@@ -373,9 +373,15 @@ at its default — row presence is **not** a "has transcript" signal.
 - Invariants (test-enforced, not constraints): `cache_write_5m_tokens + cache_write_1h_tokens =
   cache_write_tokens`; `*_fast` columns are **subsets** of `input_tokens` / `output_tokens`, so
   cost adds a surcharge on the total rather than a separate fast term.
-- `lines_changed` (lines written) and `lines_added` / `lines_removed` (diff-based) measure
-  different things (~3x apart) and are never shown together; diff coverage is
-  `diff_lines_covered_calls` of `diff_lines_total_calls`.
+- `lines_added` / `lines_removed` (diff-based) are the line figure of every page; `lines_changed`
+  (lines written, ~3x apart) is kept for API clients only. They include the shell commands'
+  part, `shell_lines_added` / `shell_lines_removed`
+  ([algorithms/shell-file-changes.md](algorithms/shell-file-changes.md)). Coverage of the file tools
+  is `diff_lines_covered_calls` of `diff_lines_total_calls`; shell files with unknown lines are in
+  `shell_files_without_lines`.
+- Migration `0120` filled `shell_calls` for old rows and queued the trees with shell calls under
+  Claude Code 2.1.269+ into `session_reextract_queue` with `requested_at` in 2099, so new uploads
+  go first.
 - `cs_*` change-surface counters are own-scope set sizes, so they are **not** summed over a tree
   (absent from `treeMetricsSumColumns()`); tree figures are recomputed from
   `session_changed_paths` ([change-surface.md](change-surface.md)).

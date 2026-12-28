@@ -6,7 +6,7 @@ tags:
   - metrics
   - sub-agents
   - aggregation
-generated: { by: "claude-code", at: "2026-12-11T20:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-28T18:00:00+04:00" }
 ---
 
 # Session Metric Scope (root vs tree)
@@ -141,7 +141,8 @@ here, not in a copy of the query.
   root's own figure** (see the double-count trap below).
 
 Counters it sums: `lines_changed`, `files_edited_written`, `lines_added`, `lines_removed`,
-`diff_lines_covered_calls`, `diff_lines_total_calls`, `image_count`, `mcp_calls_total` — each as
+`diff_lines_covered_calls`, `diff_lines_total_calls`, the five `shell_*` counters, `image_count`,
+`mcp_calls_total` — each as
 `COALESCE(SUM(...), 0)` — plus `BOOL_OR(ds.depth = 0) AS root_counted` and
 `COUNT(*) FILTER (WHERE ds.depth > 0) AS descendant_count`. The shape, if you ever need to read
 it rather than call it:
@@ -202,11 +203,11 @@ already receives.
 `client/.../session-log/tree-code-impact.ts` → `computeTreeCodeImpact({ usage, subagentStats })`
 is the one place the session-detail page turns that walk plus the `/logs` payload into the
 own/tree pair (`linesTree`/`linesOwn`, `filesTree`/`filesOwn`, `descendants`, and the
-diff-coverage pair). For the written-lines/files figures it prefers `subagentStats` when the map
+diff-coverage pair). For the file-call figures it prefers `subagentStats` when the map
 is non-empty (`source: 'stats'`, the same `session_stats` data the server rollups sum, so the Info
 tab and the analytics pages cannot disagree) and falls back to the walked tree totals otherwise
-(`source: 'walk'`). The **diff pair** (`linesAdded`, `linesRemoved`, `diffCoveredCalls`,
-`diffTotalCalls`) is never walked — it is always server-sourced (`/logs` `rootStats` plus the
+(`source: 'walk'`). The **line figures** (`linesTree`, `linesOwn`, `linesAdded`, `linesRemoved`,
+`diffCoveredCalls`, `diffTotalCalls`, `shell`) are never walked — they are always server-sourced (`/logs` `rootStats` plus the
 `subagentStats` sum, see §5). It is derived once per render in `SessionDetailPane.tsx` and
 threaded into the tabs — do not recompute it per tab.
 
@@ -214,7 +215,7 @@ The raw material is available on the session page: the `/logs` endpoint returns 
 `subagents[]` (every descendant, with its DB-authoritative `parentSessionId`) plus
 `subagentStats` (per-child `session_stats` figures). `subagentStats` carries the
 token fields **plus** `linesChanged`, `filesEditedWritten`, `linesAdded`, `linesRemoved`,
-`diffLinesCoveredCalls`, `diffLinesTotalCalls`, each strictly that child's own transcript (never
+`diffLinesCoveredCalls`, `diffLinesTotalCalls` and the `shell*` counters, each strictly that child's own transcript (never
 its own descendants), so summing the map counts every node exactly once — extending it further
 is still the cheap way to give the client a tree-scoped counter without re-parsing child
 transcripts.
@@ -295,11 +296,16 @@ the post-rollup world.
   and rejected calls still show as uncovered, and a surface must keep publishing coverage rather
   than render a confident `+0 / −0`. **Historical rows keep their old values until recomputed** —
   the fix is at ingest.
-- **Bash file diffs are never read.** Only Edit / Write calls feed the diff-based counters
-  (`isEditWriteTool` in `claude-extractor.ts`). Files a Bash command changes are not counted. So
-  Claude Code 2.1.330's change on self-hosted runners (Bash skips the file diff unless something
-  needs it, and the managed setting `bashEditDiffEnabled: true` brings every diff back) has no
-  effect on Log Hub's numbers, and the file-change views do not depend on a Bash diff.
+- **Files changed by shell commands count when Claude Code recorded the change.** The rule and what
+  is left out (git commands that move the working tree, ignored files, background commands):
+  [algorithms/shell-file-changes.md](algorithms/shell-file-changes.md). Their lines are in
+  `lines_added` / `lines_removed`; the `shell_*` columns say which part it is and how many files
+  have no line counts. Claude Code records these changes only in the `auto` and
+  `bypassPermissions` modes or with `bashEditDiffEnabled: true` in the user or managed settings,
+  and the transcript does not tell "changed nothing" from "not recorded". So a session with shell
+  calls and no recorded change shows a note that names the setting (`formatShellChangesNote`).
+  The hook never changes that setting. Measured on this repository's own sessions, shell commands
+  made 18–45 % of the changed lines per week.
 - **Commits and PRs count Bash and PowerShell calls.** `session_stats.commit_count` / `pr_count`
   (server: `shellInvocationsOf` / `countShellInvocations` in `claude-extractor.ts` over
   `countCommits` / `countPullRequests` in `tool-stats.ts`) and the session Usage tab's Commits /
@@ -327,18 +333,16 @@ the post-rollup world.
   as `subagentStats` — and `computeTreeCodeImpact` sums `rootStats` + every `subagentStats[*]`
   entry. That equals the server tree rollup in `session-tree-metrics.sql.ts` by construction.
   When `rootStats` is `null` (the root has no qualifying `session_stats` row) the pair is `null`
-  and renders as "no diff data", never `+0 / −0`. The written-lines/files fields stay walk-based.
+  and renders as "no diff data", never `+0 / −0`. The file-call fields stay walk-based.
 - **Background agents can outlive the root's last assistant event.** The "root span already
   contains its children" assumption behind the temporal class holds for synchronous delegation.
   An agent still running when the root session ends is not covered by the root's `work_time_ms`.
 - **`files_edited_written` counts Edit/Write/MultiEdit *calls*, not distinct files** despite the
   name. Rolling it up over the tree makes it a tree-wide call count, not a file count.
-- **The lines-changed formula is not a diff.** It sums `new_string` / `content` line counts of
-  Edit/Write/MultiEdit — i.e. *lines written*. Deleting 80 lines counts ~0; a one-line change
-  inside a 200-line replacement counts 200; a `Write` counts the whole file every time. This is
-  deliberate and frozen (see the comment on `session_stats.lines_added`), but it means the metric
-  is only meaningful *because* it is a consistent proxy — and a root-only proxy of delegated work
-  is not consistent with anything.
+- **"Lines changed" is `lines_added + lines_removed` everywhere in the UI**, cost per line and lines
+  per hour included. `lines_changed` (lines *written*: the length of the new text of
+  Edit/Write/MultiEdit, about 3x the added lines) is still stored and returned as `linesChanged` /
+  `totalLinesChanged` for API clients, and no page shows it.
 
 ## 6. Scope status
 
@@ -354,15 +358,15 @@ lines/files violation listed here is closed; the counters deliberately left root
 | Session Summary tab | Code impact tile | tree, with diff coverage as the secondary | `session-summary-derive.ts:253`, `SummaryExecutiveBand.tsx:202` |
 | Session Summary / Usage tab | lines added/removed, tool calls | tree | `session-usage-derive.ts` (one walk, root + every descendant transcript) |
 | Session Info / Summary | cost, tokens, delegation share | tree | server rollup + `session-info-derive.ts` |
-| Analytics timeline API | `linesChanged`, `filesEditedWritten` | tree; `*Own` additive | `repositories.controller.ts:2365-2370` ← `treeMetricsCte()` |
+| Analytics timeline API | `linesAdded`, `linesRemoved`, `linesChanged`, `filesEditedWritten` | tree; `*Own` additive | `repositories.controller.ts:2365-2370` ← `treeMetricsCte()` |
 | Analytics / Reports pages | linesPerHour, costPerLine | tree ÷ tree | `analytics/metrics.ts:177-193` — unchanged code, fixed by the payload |
 | Analytics / Reports pages | lines / files totals | tree | `ProductivityChart.tsx:204`, `ProductivityReport.tsx:76,99`, `FilesBarChart.tsx:49-50`, `HorizontalBarChart.tsx:63-64` |
-| Branch summary API | `totalLinesChanged` | tree; `totalLinesChangedOwn` additive | `repositories.controller.ts:1086-1110` ← `loadTreeMetricsByRoot` |
+| Branch summary API | `totalLinesAdded`, `totalLinesRemoved`, `totalLinesChanged` | tree; `totalLinesChangedOwn` additive | `repositories.controller.ts:1086-1110` ← `loadTreeMetricsByRoot` |
 | Branch summary API / list | `totalWorkTimeMs` | root — and that IS the tree value | temporal (§2). Do not "fix" it |
-| Executive summary report | `totalLinesChanged`, `costPerLine`, `linesPerHour` | tree ÷ tree | `executive-summary.service.ts:480`, `:580`, `:376-377`, `:790-793` |
+| Executive summary report | `totalLinesAdded`, `totalLinesRemoved`, `costPerLine`, `linesPerHour` | tree ÷ tree | `executive-summary.service.ts:480`, `:580`, `:376-377`, `:790-793` |
 | `/logs` `subagentStats` | per-child lines/files/diff counters | per-node **by design** | one entry per recursive descendant, so the client sums each node once |
 | Repo productivity analytics | lines added/removed, commits, PRs | tree | `productivity-analytics.service.ts:76-98` (now on `treeMetricsCte()`) |
-| Active sessions / token / tool analytics, cache-ratio, harness usage | all | tree | `descendantSessionsCte` consumers |
+| Active sessions / token breakdown / usage ranking, cache-ratio, harness usage | all | tree | `descendantSessionsCte` consumers |
 | Turn-End Cost Advisor prompt | `toolUsage` / `fileUsage` | server: descendants-only (`ds.depth > 0`, excludes the root's own rows); tree-wide is restored on the hook side, which additively merges in the root session's own always-fresh local usage before building the prompt | `turn-end-cost-advisor.service.ts` `loadToolUsage()`/`loadFileUsage()` ← `descendantSessionsCte`; `post-turn-analysis-worker.js` `mergeToolUsage()`/`mergeFileUsage()` |
 | Session Summary tile + 3 detectors | change surface | tree — **union**, not `SUM` (§2b) | `change-surface.service.ts` ← `descendantSessionsCte` |
 | Change surface tab | change surface + per-path rows | tree — union | `SessionChangeSurfaceTab.tsx` |
@@ -388,7 +392,7 @@ examples to copy:
   UI change, not a SQL one. `image_total_bytes` and the per-server MCP map have no rollup yet.
 - **`lines_added` / `lines_removed` now cover delegated `Edit`/`MultiEdit` work, but
   `Write` never will.** The workflow-agent gap is closed at ingest by diffing the Edit input
-  (§5). Two things remain: **historical rows keep their old zeros until recomputed**, and a
+  (§5), and for shell commands by the hook's `shell_result` (hook 5.6.0+). Two things remain: **historical rows keep their old zeros until recomputed**, and a
   `Write` call is permanently uncoverable from a transcript that has no patch, since the input
   carries no prior file contents. Keep publishing coverage
   (`diff_lines_covered_calls` / `diff_lines_total_calls`) rather than a confident `+0 / −0`.
@@ -398,7 +402,7 @@ Worked example — session `0f7b2795-…` (row `103657`), a Workflow-driven sess
 | | root | tree | root-only figure | shown now |
 |---|---|---|---|---|
 | Edit/Write/MultiEdit calls | 0 | 116 | 0 | 116 |
-| lines changed | 0 | 19 457 | **0** | **19 457** |
+| lines written (`lines_changed`) | 0 | 19 457 | **0** | **19 457** |
 | descendant sessions | — | 22 | 22 | 22 |
 | lines added/removed (diff-based) | 0 | 0 | `+0 / −0` | `no diff data (0 of 116 calls)` |
 
@@ -430,7 +434,7 @@ shows `0` again, which is why every test fixture for these metrics must be a **d
 
 ## Usage analytics charts
 
-The repository Analytics tab's view dropdown offers four transcript-derived views next to the D3
+The repository Analytics tab's view selector offers four transcript-derived views next to the D3
 charts. They are **tables**, not charts, and each is backed by its own endpoint rather than the
 shared `analytics/timeline` payload: `client/src/viewer/pages/repository/analytics/UsageAnalyticsPanel.tsx`
 owns their queries. They honour the tab's date-range, branch and user selectors. The `groupBy`
@@ -442,9 +446,9 @@ hold most tool calls on delegating sessions, so a root-only figure reads as near
 
 | View (`av` param) | Shows |
 |---|---|
-| Tool Analytics (`tools`) | Every tool ranked by calls, with success rate, a separate `unresolved` count, ≈median/max with "over N of M calls" coverage, a main-vs-sub-agent toggle and an MCP-per-server rollup |
+| Usage Ranking (`tools`) | Three ranked tables. **Tools**: every tool by calls, with success rate, a separate `unresolved` count, ≈median/max with "over N of M calls" coverage and a main-vs-sub-agent toggle. **MCP servers**: the per-server rollup. **File categories**: reads and characters read per category (`session_file_stats`). Every row has an Activity bar chart over the period ([algorithms/usage-activity-buckets.md](algorithms/usage-activity-buckets.md)); the report `tool-analytics` has the same tables without the charts |
 | Token Breakdown (`tokens`) | Input / output / cache-read / cache-creation, with `ephemeral_5m` and `ephemeral_1h` shown separately and never summed, groupable by `service_tier` (including an `unknown` bucket) or by UTC day |
-| Productivity Counters (`productivity-counters`) | Diff-based lines added/removed, commits and pull requests, with a published coverage footnote |
+| Productivity Counters (`productivity-counters`) | Diff-based lines added/removed, each split into "via Edit/Write" and "via shell", commits and pull requests, with a published coverage footnote |
 | Active Sessions (`active-sessions`) | Sessions in the range, most recently active first, with per-session work time, turns, tokens, cost, tools, lines and top tool |
 
 Display rules these views follow, and which new views should reuse:
@@ -460,15 +464,13 @@ Display rules these views follow, and which new views should reuse:
   [algorithms/tool-call-outcome.md](algorithms/tool-call-outcome.md).
 - **No summed "total tool time" anywhere.** One assistant message can issue several `tool_use`
   blocks that run concurrently, so their durations overlap in wall-clock time. Rows with such calls
-  get an "overlapping" badge instead (`ToolAnalyticsView.tsx`, `parallelBatchCalls`).
+  get an "overlapping" badge instead (`ToolsRankingTable.tsx`, `parallelBatchCalls`).
 - **Repository-scope medians are approximate and say so.** They are interpolated from fixed
   duration buckets (per-session medians cannot be averaged) and are prefixed `≈`. The session
   Statistics tab (`session-log/usage/`, computed client-side from the already-fetched `/logs`
   payload) computes an exact median from the raw data and shows no prefix.
-- **Never mix diff-based and written line counts.** "Lines added/removed (diff-based)" and "Lines
-  changed (written)" must never appear on the same view, chart, report page or PDF. They differ by
-  roughly 3x and measure different things (see `db-tables.md` § session_stats). This is a hard
-  requirement, not a convention.
+- **One line measure.** Every view shows lines by the recorded diffs. Do not bring the written-lines
+  count (`lines_changed`) back into a view: it differs by roughly 3x.
 
 **Attributes as a Group by dimension.** Any chart or report with a "Group by" control (the
 Analytics tab's dropdown and the Reports tab's parameter strip) can also group by a resolved session

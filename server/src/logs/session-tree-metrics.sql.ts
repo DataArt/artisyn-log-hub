@@ -60,12 +60,20 @@ export interface SessionTreeMetrics {
   linesChanged: number;
   /** Count of Edit/Write/MultiEdit **calls**, not of distinct files. */
   filesEditedWritten: number;
-  /** Diff-based counters, parsed from `toolUseResult.structuredPatch` at ingest. */
+  /** Diff-based lines of the Edit/Write/MultiEdit calls and of the shell commands. */
   linesAdded: number;
   linesRemoved: number;
   /** How many Edit/Write/MultiEdit calls carried a parsable diff, out of how many total. */
   diffLinesCoveredCalls: number;
   diffLinesTotalCalls: number;
+  /** `Bash` / `PowerShell` calls, and those of them with recorded file changes. */
+  shellCalls: number;
+  shellChangeCalls: number;
+  /** The part of `linesAdded` / `linesRemoved` that shell commands made. */
+  shellLinesAdded: number;
+  shellLinesRemoved: number;
+  /** Files changed by shell commands whose lines are unknown. */
+  shellFilesWithoutLines: number;
   imageCount: number;
   mcpCallsTotal: number;
   /**
@@ -89,6 +97,11 @@ export const EMPTY_TREE_METRICS: SessionTreeMetrics = {
   linesRemoved: 0,
   diffLinesCoveredCalls: 0,
   diffLinesTotalCalls: 0,
+  shellCalls: 0,
+  shellChangeCalls: 0,
+  shellLinesAdded: 0,
+  shellLinesRemoved: 0,
+  shellFilesWithoutLines: 0,
   imageCount: 0,
   mcpCallsTotal: 0,
   rootCounted: false,
@@ -104,6 +117,11 @@ export interface TreeMetricsSqlRow {
   lines_removed: string | number | null;
   diff_lines_covered_calls: string | number | null;
   diff_lines_total_calls: string | number | null;
+  shell_calls: string | number | null;
+  shell_change_calls: string | number | null;
+  shell_lines_added: string | number | null;
+  shell_lines_removed: string | number | null;
+  shell_files_without_lines: string | number | null;
   image_count: string | number | null;
   mcp_calls_total: string | number | null;
   root_counted: boolean | null;
@@ -123,6 +141,11 @@ function treeMetricsSumColumns(): SQL {
         COALESCE(SUM(ss.lines_removed), 0)              AS lines_removed,
         COALESCE(SUM(ss.diff_lines_covered_calls), 0)   AS diff_lines_covered_calls,
         COALESCE(SUM(ss.diff_lines_total_calls), 0)     AS diff_lines_total_calls,
+        COALESCE(SUM(ss.shell_calls), 0)                AS shell_calls,
+        COALESCE(SUM(ss.shell_change_calls), 0)         AS shell_change_calls,
+        COALESCE(SUM(ss.shell_lines_added), 0)          AS shell_lines_added,
+        COALESCE(SUM(ss.shell_lines_removed), 0)        AS shell_lines_removed,
+        COALESCE(SUM(ss.shell_files_without_lines), 0)  AS shell_files_without_lines,
         COALESCE(SUM(ss.image_count), 0)                AS image_count,
         COALESCE(SUM(ss.mcp_calls_total), 0)            AS mcp_calls_total`;
 }
@@ -200,6 +223,11 @@ export function mapTreeMetricsRow(row: TreeMetricsSqlRow): SessionTreeMetrics {
     linesRemoved: num(row.lines_removed),
     diffLinesCoveredCalls: num(row.diff_lines_covered_calls),
     diffLinesTotalCalls: num(row.diff_lines_total_calls),
+    shellCalls: num(row.shell_calls),
+    shellChangeCalls: num(row.shell_change_calls),
+    shellLinesAdded: num(row.shell_lines_added),
+    shellLinesRemoved: num(row.shell_lines_removed),
+    shellFilesWithoutLines: num(row.shell_files_without_lines),
     imageCount: num(row.image_count),
     mcpCallsTotal: num(row.mcp_calls_total),
     rootCounted: row.root_counted === true,

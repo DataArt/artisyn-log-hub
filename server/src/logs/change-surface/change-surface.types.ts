@@ -31,9 +31,7 @@ export type ChangeBand = 'focused' | 'mixed' | 'scattered';
 /**
  * How a path came to be touched.
  *
- * `deleted` is never emitted today (deletions happen through `Bash rm`, not through
- * `EDIT_WRITE_TOOL_NAMES`); it exists for forward compatibility so the column and the
- * breakdown do not need a migration when that changes.
+ * `deleted` comes only from the recorded file changes of a shell command.
  */
 export type ChangeKind = 'added' | 'modified' | 'deleted';
 
@@ -162,11 +160,16 @@ export interface ChangeSurfaceAggregate {
   byFileKind: ChangeSurfaceFileKindRow[];
   /** Changed files by what happened to them. */
   byChangeKind: {
-    /** Number of new files. */
+    /**
+     * Number of files created in the scope, also those deleted later.
+     */
     added: number;
     /** Number of changed files that existed before. */
     modified: number;
-    /** Always 0: files are deleted by shell commands, which Log Hub does not count. */
+    /**
+     * Number of deleted files. Known only when Claude Code recorded the file changes of the shell
+     * command that deleted them. A file that was also created in the same scope counts in `added`.
+     */
     deleted: number;
   };
   /** Changed files by folder, the most files first. */
@@ -241,11 +244,12 @@ export interface ChangeSurfaceFileRow {
    */
   extension: string | null;
   /**
-   * What happened to the file. `deleted` does not occur, because deletions by shell commands are
-   * not counted.
+   * What happened to the file. When several edits did different things, `added` wins, then
+   * `deleted`, whatever their order. `deleted` is known only when Claude Code recorded the file
+   * changes of the shell command.
    */
   changeKind: ChangeKind;
-  /** Number of edits of the file. */
+  /** Number of edits of the file, by the file tools and by shell commands. */
   editCalls: number;
   /** Number of these edits whose added and removed lines are known. */
   diffCoveredCalls: number;
@@ -471,4 +475,6 @@ export interface RawChangedPath {
   linesRemoved: number;
   /** Drives `changeKind`. */
   createdByAnyCall: boolean;
+  /** A shell command deleted the file. A creation by any call wins. */
+  deletedByAnyCall: boolean;
 }

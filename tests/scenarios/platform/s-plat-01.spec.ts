@@ -239,11 +239,11 @@ test('@S-PLAT-01 health, build version and security headers everywhere @mode-a @
     }
   });
 
-  await test.step('11. AC-5, AC-6 (2026-12-22 pat-api-access-skill): signed out, #/api-reference shows version 1.0 and every route of /openapi/v1.json, and loads nothing from another host', async () => {
+  await test.step('11. AC-5, AC-6 (2026-12-22 pat-api-access-skill): signed out, #/api-reference shows version 1.1 and every route of /openapi/v1.json, and loads nothing from another host', async () => {
     const res = await api.get('/openapi/v1.json');
     expect(res.status()).toBe(200);
     const doc: { info: { version: string }; paths: Record<string, { get: { operationId: string } }> } = await res.json();
-    expect(doc.info.version).toBe('1.0');
+    expect(doc.info.version).toBe('1.1');
     const routes = Object.entries(doc.paths);
     expect(routes.length).toBeGreaterThan(50);
 
@@ -257,7 +257,7 @@ test('@S-PLAT-01 health, build version and security headers everywhere @mode-a @
       const page = await context.newPage();
       await page.goto('/#/api-reference');
       const reference = page.getByTestId('api-reference');
-      await expect(reference).toContainText('version 1.0', { timeout: 15_000 });
+      await expect(reference).toContainText('version 1.1', { timeout: 15_000 });
       for (const [routePath, { get }] of routes) {
         await expect(page.getByTestId(`api-route-${get.operationId}`), routePath).toContainText(routePath);
       }

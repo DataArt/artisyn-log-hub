@@ -22,6 +22,7 @@ import {
 import {
   formatCount,
   formatDiffCoverageNote,
+  formatLinesBySource,
   NO_VALUE,
 } from '@/lib/usage-analytics-format';
 import type { TreeCodeImpact } from '../tree-code-impact';
@@ -57,14 +58,25 @@ function formatNullableCount(n: number | null | undefined): string {
   return n === null || n === undefined ? NO_VALUE : formatCount(n);
 }
 
+function linesBySource(
+  all: number | null | undefined,
+  shell: number | undefined,
+): string | undefined {
+  return all == null || shell === undefined
+    ? undefined
+    : formatLinesBySource(all, shell);
+}
+
 function StatTile({
   label,
   value,
   hint,
+  detail,
 }: {
   label: string;
   value: string;
   hint?: string;
+  detail?: string;
 }) {
   return (
     <div className="rounded-md border px-4 py-3 min-w-[150px]">
@@ -81,6 +93,9 @@ function StatTile({
         )}
       </div>
       <div className="mt-1 font-mono text-lg font-bold">{value}</div>
+      {detail && (
+        <div className="mt-0.5 text-xs text-muted-foreground">{detail}</div>
+      )}
     </div>
   );
 }
@@ -140,12 +155,20 @@ export function SessionUsageTab({
               <StatTile
                 label="Lines added (diff-based)"
                 value={formatNullableCount(codeImpact?.linesAdded)}
-                hint="Lines prefixed + in each Edit/Write result's structured diff. A different measure from the written-lines metric in Repository Analytics, which counts lines written with no delta and no removals."
+                hint="Lines prefixed + in the recorded diffs of Edit, Write and MultiEdit calls and of shell commands. Git commands that move the working tree, such as git checkout or git pull, are not counted."
+                detail={linesBySource(
+                  codeImpact?.linesAdded,
+                  codeImpact?.shell?.shellLinesAdded,
+                )}
               />
               <StatTile
                 label="Lines removed (diff-based)"
                 value={formatNullableCount(codeImpact?.linesRemoved)}
-                hint="Lines prefixed - in each Edit/Write result's structured diff. The written-lines metric has no removal counterpart."
+                hint="Lines prefixed - in the same diffs."
+                detail={linesBySource(
+                  codeImpact?.linesRemoved,
+                  codeImpact?.shell?.shellLinesRemoved,
+                )}
               />
               <StatTile
                 label="Commits"
@@ -163,6 +186,7 @@ export function SessionUsageTab({
               {formatDiffCoverageNote(
                 codeImpact?.diffCoveredCalls ?? null,
                 codeImpact?.diffTotalCalls ?? null,
+                codeImpact?.shell ?? null,
               )}
             </p>
           </CardContent>

@@ -20,28 +20,8 @@ import { ActiveSessionsView } from './ActiveSessionsView';
 import { ProductivityCountersView } from './ProductivityCountersView';
 import { TokenBreakdownView } from './TokenBreakdownView';
 import { ToolAnalyticsView } from './ToolAnalyticsView';
-import type { AnalyticsState } from './analytics-state';
+import type { UsageAnalyticsView } from './analytics-state';
 import type { TagFilter } from '../../../lib/session-tags';
-
-/** The `AnalyticsState['view']` values this panel owns. */
-export type UsageAnalyticsView =
-  | 'tools'
-  | 'tokens'
-  | 'productivity-counters'
-  | 'active-sessions';
-
-const USAGE_VIEWS: readonly string[] = [
-  'tools',
-  'tokens',
-  'productivity-counters',
-  'active-sessions',
-];
-
-export function isUsageAnalyticsView(
-  view: AnalyticsState['view'],
-): view is UsageAnalyticsView {
-  return USAGE_VIEWS.includes(view);
-}
 
 interface Props {
   repoId: number;

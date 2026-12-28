@@ -54,6 +54,7 @@ format where the two differ).
 | [session-time-span](session-time-span.md) | `server/src/logs/artisyn-extractor.ts` | jest |
 | [session-list-flags](session-list-flags.md) | `server/src/logs/session-list-flags.ts` (`computeSessionListFlags`); twin backfill SQL `server/src/database/backfill-session-list-flags.ts` | jest |
 | [session-logs-delta](session-logs-delta.md) | `server/src/logs/session-logs-delta.ts` (`encodeDeltaCursor`, `decodeDeltaCursor`, `classifyDeltaRows`, `checkGrowth`) | jest |
+| [shell-file-changes](shell-file-changes.md) | `packages/tool-monitor/src/shell-changes.ts` (`readShellChanges`, `parseShellChanges`; server and hook), `server/src/logs/tool-stats.ts` (`movesGitWorkingTree`) | jest |
 | [change-surface-concentration](change-surface-concentration.md) | `server/src/logs/change-surface/change-surface-metrics.ts` | jest |
 | [repo-url-normalization](repo-url-normalization.md) | `server/src/logs/repo-url-normalizer.ts` | jest |
 | [ndjson-tolerance](ndjson-tolerance.md) | hook `ndjson-sanitize.js`, `server/src/logs/ndjson-parser.ts` | `node --test`, jest |
@@ -108,6 +109,8 @@ format where the two differ).
 | [session-map-state](session-map-state.md) | `client/.../session-log/session-map/session-map-state.ts` (`buildSessionMapState`, `toParseInputs`) | vitest |
 | [session-map-model](session-map-model.md) | `client/.../session-log/session-map/session-map-model.ts` | vitest |
 | [nav-filter-match](nav-filter-match.md) | `client/.../pages/map/nav-tree.ts` (`matchNavFilter`) | vitest |
+| [view-selector-filter](view-selector-filter.md) | `client/.../repository/analytics/view-tree-filter.ts` (`filterViewTree`) | vitest |
+| [usage-activity-buckets](usage-activity-buckets.md) | `server/src/logs/analytics/usage-activity-buckets.ts`, `tool-analytics.service.ts` (`buildToolAnalytics`, `buildFileCategories`) | jest |
 | [bash-command-view](bash-command-view.md) | `packages/bash-view/src/*` (`@loghub/bash-view`; client loader `client/src/viewer/lib/bash-view/`) | vitest |
 | [powershell-command-view](powershell-command-view.md) | `packages/bash-view/src/ps-*.ts`, `shell.ts` (`@loghub/bash-view`; client loader `client/src/viewer/lib/bash-view/powershell-browser-parser.ts`, server `server/src/logs/okf/server-powershell-parser.ts`) | vitest |
 | [okf-access-extraction](okf-access-extraction.md) | `server/src/logs/okf/okf-access-extractor.ts` | jest |

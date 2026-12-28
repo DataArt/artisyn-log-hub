@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE } from '../../database/database.constants';
 import type { DrizzleDb } from '../../database/database.module';
 import { descendantSessionsCte } from '../session-tree.sql';
@@ -16,8 +16,16 @@ import {
   num,
   sessionIdsArray,
   type AnalyticsScope,
+  type ScopedRootSession,
 } from './scoped-sessions.sql';
+import {
+  activityAxis,
+  activityBucketIndex,
+  addActivity,
+} from './usage-activity-buckets';
 import type {
+  ActivityBuckets,
+  FileCategoryRow,
   McpServerRow,
   ToolAnalyticsResponse,
   ToolAnalyticsRow,
@@ -27,7 +35,7 @@ import type {
  * One `(agent side, tool)` group as aggregated by Postgres. `is_main` is `true` for the root
  * session's own calls (descendant depth 0) and `false` for sub-agent calls (depth > 0).
  */
-interface ToolGroupSqlRow {
+export interface ToolGroupSqlRow {
   is_main: boolean;
   tool_name: string;
   calls: string | number | null;
@@ -39,6 +47,28 @@ interface ToolGroupSqlRow {
   parallel_calls: string | number | null;
   histogram: number[] | null;
   by_source: Record<string, number | string> | null;
+}
+
+/** Calls of one `(agent side, tool)` group in one bucket of the activity axis. */
+export interface ToolActivitySqlRow {
+  is_main: boolean;
+  tool_name: string;
+  bucket: number;
+  calls: string | number | null;
+}
+
+/** Reads of one file category in one bucket; `bucket` is 0 when no activity is asked for. */
+export interface FileCategorySqlRow {
+  category_name: string;
+  bucket: number;
+  reads: string | number | null;
+  chars: string | number | null;
+}
+
+/** The per-bucket tool calls with the axis their `bucket` refers to. */
+export interface ToolActivity {
+  axis: ActivityBuckets;
+  rows: ToolActivitySqlRow[];
 }
 
 /** The mutable accumulator a `ToolAnalyticsRow` is folded up in. */
@@ -53,21 +83,45 @@ interface ToolAccumulator {
   parallelBatchCalls: number;
   histogram: number[];
   bySource: Record<DurationSource, number>;
+  /** Calls per bucket; `null` when no activity is asked for. */
+  activity: number[] | null;
 }
 
 @Injectable()
 export class ToolAnalyticsService {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDb) {}
 
+  /**
+   * `activity: false` (the report) skips the bucketing: no `activityBuckets`, no `activity`
+   * on any row, file categories with their totals only.
+   */
   async build(
     repoIds: number[],
     scope: AnalyticsScope,
+    opts: { activity: boolean },
   ): Promise<ToolAnalyticsResponse> {
+    const axis = opts.activity
+      ? activityAxis(scope.startDate, scope.endDate)
+      : null;
     const roots = await loadScopedRootSessions(this.db, repoIds, scope);
-    if (roots.length === 0) return emptyResponse();
+    if (roots.length === 0) return emptyResponse(axis);
 
-    const groups = await this.loadToolGroups(roots.map((r) => r.sessionRowId));
-    return buildToolAnalytics(groups);
+    const rootIds = roots.map((r) => r.sessionRowId);
+    const rootBuckets = axis === null ? null : rootBucketsCte(roots, axis);
+    const [groups, activityRows, categoryRows] = await Promise.all([
+      this.loadToolGroups(rootIds),
+      rootBuckets === null ? [] : this.loadToolActivity(rootIds, rootBuckets),
+      this.loadFileCategories(rootIds, rootBuckets, scope),
+    ]);
+
+    return {
+      ...buildToolAnalytics(
+        groups,
+        axis === null ? null : { axis, rows: activityRows },
+      ),
+      fileCategories: buildFileCategories(categoryRows, axis),
+      ...(axis === null ? {} : { activityBuckets: axis }),
+    };
   }
 
   /**
@@ -150,11 +204,97 @@ export class ToolAnalyticsService {
 
     return result.rows as unknown as ToolGroupSqlRow[];
   }
+
+  /**
+   * Calls per `(agent side, tool, bucket)` over the same tree as {@link loadToolGroups}. A
+   * separate query, so that the jsonb sums there are not multiplied by the buckets.
+   */
+  private async loadToolActivity(
+    rootIds: number[],
+    rootBuckets: SQL,
+  ): Promise<ToolActivitySqlRow[]> {
+    const result = await this.db.execute(sql`
+      WITH RECURSIVE ${descendantSessionsCte(sessionIdsArray(rootIds))},
+      ${rootBuckets}
+      SELECT
+        (ds.depth = 0)  AS is_main,
+        sts.tool_name   AS tool_name,
+        rb.bucket       AS bucket,
+        SUM(sts.calls)  AS calls
+      FROM descendant_sessions ds
+      JOIN root_buckets rb ON rb.root_id = ds.root_id
+      JOIN session_tool_stats sts ON sts.session_id = ds.id
+      GROUP BY 1, 2, 3
+    `);
+
+    return result.rows as unknown as ToolActivitySqlRow[];
+  }
+
+  /**
+   * Reads per file category (and per bucket when `rootBuckets` is given) over the whole session
+   * tree. `session_file_stats` holds one row set per team and one per user, so exactly one of
+   * them is read, by the same rule as the timeline route: the team's in team view, else the
+   * caller's own.
+   */
+  private async loadFileCategories(
+    rootIds: number[],
+    rootBuckets: SQL | null,
+    scope: AnalyticsScope,
+  ): Promise<FileCategorySqlRow[]> {
+    const scopeFilter =
+      scope.teamId !== undefined
+        ? sql`sfs.team_id = ${scope.teamId}`
+        : sql`sfs.user_id = ${scope.requesterUserId}`;
+
+    const result = await this.db.execute(sql`
+      WITH RECURSIVE ${descendantSessionsCte(sessionIdsArray(rootIds))}
+      ${rootBuckets === null ? sql`` : sql`, ${rootBuckets}`}
+      SELECT
+        sfs.category_name    AS category_name,
+        ${rootBuckets === null ? sql`0` : sql`rb.bucket`} AS bucket,
+        SUM(sfs.file_count)  AS reads,
+        SUM(sfs.byte_count)  AS chars
+      FROM descendant_sessions ds
+      ${rootBuckets === null ? sql`` : sql`JOIN root_buckets rb ON rb.root_id = ds.root_id`}
+      JOIN session_file_stats sfs ON sfs.session_id = ds.id
+      WHERE ${scopeFilter}
+        AND sfs.file_count > 0
+      GROUP BY 1, 2
+    `);
+
+    return result.rows as unknown as FileCategorySqlRow[];
+  }
 }
 
-// --- Pure assembly (exported for unit tests) ---------------------------------------------
+/**
+ * The CTE `root_buckets(root_id, bucket)`. The buckets are computed here from Phase A's start
+ * times: `sessions` has no start time, and joining `logs` again could repeat a root. Phase A
+ * itself can return a root more than once (one row per matching log), so each root is kept once,
+ * at its earliest start; a repeated root would double its calls.
+ */
+function rootBucketsCte(
+  roots: ScopedRootSession[],
+  axis: ActivityBuckets,
+): SQL {
+  const bucketByRoot = new Map<number, number>();
+  for (const root of roots) {
+    const bucket = activityBucketIndex(axis, root.startTime);
+    const known = bucketByRoot.get(root.sessionRowId);
+    if (known === undefined || bucket < known) {
+      bucketByRoot.set(root.sessionRowId, bucket);
+    }
+  }
+  const ids = `{${[...bucketByRoot.keys()].join(',')}}`;
+  const buckets = `{${[...bucketByRoot.values()].join(',')}}`;
+  return sql`root_buckets AS (
+    SELECT root_id, bucket
+    FROM unnest(${ids}::bigint[], ${buckets}::int[]) AS rb(root_id, bucket)
+  )`;
+}
 
-function emptyResponse(): ToolAnalyticsResponse {
+// --- Pure assembly (exported for the algorithm test) -------------------------------------
+
+function emptyResponse(axis: ActivityBuckets | null): ToolAnalyticsResponse {
   return {
     tools: [],
     mainAgent: [],
@@ -162,6 +302,8 @@ function emptyResponse(): ToolAnalyticsResponse {
     mcpServers: [],
     totalCalls: 0,
     parallelBatchCalls: 0,
+    fileCategories: [],
+    ...(axis === null ? {} : { activityBuckets: axis }),
   };
 }
 
@@ -172,9 +314,13 @@ function emptyResponse(): ToolAnalyticsResponse {
  * Every median here is interpolated from a bucket histogram, so all three tables are flagged
  * `durationApproximate: true` — per-session medians cannot be averaged, and session scope
  * computes its exact median client-side instead.
+ *
+ * With `activity` every row also gets its calls per bucket, see the algorithm doc
+ * `usage-activity-buckets.md`.
  */
 export function buildToolAnalytics(
   groups: ToolGroupSqlRow[],
+  activity: ToolActivity | null,
 ): ToolAnalyticsResponse {
   const combined = new Map<string, ToolAccumulator>();
   const main = new Map<string, ToolAccumulator>();
@@ -182,8 +328,15 @@ export function buildToolAnalytics(
 
   for (const group of groups) {
     const side = group.is_main ? main : sub;
-    accumulate(combined, group);
-    accumulate(side, group);
+    accumulate(combined, group, activity);
+    accumulate(side, group, activity);
+  }
+  for (const row of activity?.rows ?? []) {
+    const calls = num(row.calls);
+    for (const table of [combined, row.is_main ? main : sub]) {
+      const buckets = table.get(row.tool_name)?.activity;
+      if (buckets) buckets[row.bucket] += calls;
+    }
   }
 
   const tools = rank(combined);
@@ -206,6 +359,7 @@ export function buildToolAnalytics(
 function accumulate(
   target: Map<string, ToolAccumulator>,
   group: ToolGroupSqlRow,
+  activity: ToolActivity | null,
 ): void {
   let acc = target.get(group.tool_name);
   if (acc === undefined) {
@@ -220,6 +374,10 @@ function accumulate(
       parallelBatchCalls: 0,
       histogram: new Array<number>(DURATION_BUCKET_COUNT).fill(0),
       bySource: emptyDurationBySource(),
+      activity:
+        activity === null
+          ? null
+          : new Array<number>(activity.axis.count).fill(0),
     };
     target.set(group.tool_name, acc);
   }
@@ -276,6 +434,7 @@ function toRow(acc: ToolAccumulator): ToolAnalyticsRow {
     durationApproximate: true,
     durationBySource: acc.bySource,
     parallelBatchCalls: acc.parallelBatchCalls,
+    ...(acc.activity === null ? {} : { activity: acc.activity }),
   };
 }
 
@@ -294,10 +453,41 @@ function rollupMcpServers(rows: ToolAnalyticsRow[]): McpServerRow[] {
     entry.calls += row.calls;
     entry.failures += row.failures;
     entry.unresolved += row.unresolved;
+    if (row.activity) {
+      entry.activity = addActivity(entry.activity, row.activity);
+    }
     byServer.set(row.mcpServer, entry);
   }
 
   return [...byServer.values()].sort(
     (a, b) => b.calls - a.calls || a.server.localeCompare(b.server),
+  );
+}
+
+/** File categories ranked by reads, then by name; their totals are the sums of the buckets. */
+export function buildFileCategories(
+  rows: FileCategorySqlRow[],
+  axis: ActivityBuckets | null,
+): FileCategoryRow[] {
+  const byCategory = new Map<string, FileCategoryRow>();
+
+  for (const row of rows) {
+    const reads = num(row.reads);
+    const entry = byCategory.get(row.category_name) ?? {
+      category: row.category_name,
+      reads: 0,
+      chars: 0,
+      ...(axis === null
+        ? {}
+        : { activity: new Array<number>(axis.count).fill(0) }),
+    };
+    entry.reads += reads;
+    entry.chars += num(row.chars);
+    if (entry.activity) entry.activity[row.bucket] += reads;
+    byCategory.set(row.category_name, entry);
+  }
+
+  return [...byCategory.values()].sort(
+    (a, b) => b.reads - a.reads || a.category.localeCompare(b.category),
   );
 }

@@ -69,8 +69,8 @@
       "pullRequests": 0,
       "subAgentsSpawned": 3,
       "lines": { "written": 36, "writtenOwn": 0, "added": 27, "removed": 3, "editWriteCalls": 4 },
-      "linesPerAutonomousHour": 720,
-      "costPerLineUsd": 0.0033,
+      "linesPerAutonomousHour": 600,
+      "costPerLineUsd": 0.0039,
       "changeSurface": {
         "changedFiles": 3,
         "foldersTouched": 2,

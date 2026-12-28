@@ -1,0 +1,116 @@
+[
+  {
+    "id": "SC-01",
+    "input": {"toolResult":{"bashEditDiff":{"files":[{"filePath":"/r/a.ts","hunks":[{"oldStart":1,"lines":[" x","-old","+new","+more"]}]}],"moreFiles":0,"changedFiles":["/r/a.ts"]}}},
+    "expected": {"files":[{"filePath":"/r/a.ts","added":2,"removed":1,"changeKind":"modified"}],"unnamedFiles":0},
+    "note": "Rule 2: hunk lines by prefix; the path in changedFiles is the same file."
+  },
+  {
+    "id": "SC-02",
+    "input": {"toolResult":{"bashEditDiff":{"files":[{"filePath":"/r/n.ts","created":true,"hunks":[{"oldStart":1,"lines":["+a","+b"]}]},{"filePath":"/r/d.ts","deleted":true,"hunks":[{"oldStart":1,"lines":["-a"]}]}],"moreFiles":0}}},
+    "expected": {"files":[{"filePath":"/r/n.ts","added":2,"removed":0,"changeKind":"added"},{"filePath":"/r/d.ts","added":0,"removed":1,"changeKind":"deleted"}],"unnamedFiles":0},
+    "note": "Rule 4: flags of the entry."
+  },
+  {
+    "id": "SC-03",
+    "input": {"toolResult":{"bashEditDiff":{"files":[{"filePath":"/r/a.ts","hunks":[{"oldStart":1,"lines":["+a"]}]}],"moreFiles":5,"changedFiles":["/r/a.ts","/r/b.ts","/r/c.ts","/r/d.ts"],"createdFiles":["/r/b.ts"],"deletedFiles":["/r/c.ts"]}}},
+    "expected": {"files":[{"filePath":"/r/a.ts","added":1,"removed":0,"changeKind":"modified"},{"filePath":"/r/b.ts","added":null,"removed":null,"changeKind":"added"},{"filePath":"/r/c.ts","added":null,"removed":null,"changeKind":"deleted"},{"filePath":"/r/d.ts","added":null,"removed":null,"changeKind":"modified"}],"unnamedFiles":2},
+    "note": "Rules 3-5: three named files without a diff, 5 - 3 = 2 unnamed."
+  },
+  {
+    "id": "SC-04",
+    "input": {"toolResult":{"bashEditDiff":{"files":[],"moreFiles":7}}},
+    "expected": {"files":[],"unnamedFiles":7},
+    "note": "Rule 5: files known only by number."
+  },
+  {
+    "id": "SC-05",
+    "input": {"toolResult":{"bashEditDiff":{"files":[{"filePath":"/r/x.png","hunks":[]}],"moreFiles":0}}},
+    "expected": {"files":[{"filePath":"/r/x.png","added":null,"removed":null,"changeKind":"modified"}],"unnamedFiles":0},
+    "note": "Rule 2: no readable hunk (binary file) gives unknown lines, not zero."
+  },
+  {
+    "id": "SC-06",
+    "input": {"toolResult":{"stdout":"ok","stderr":""}},
+    "expected": null,
+    "note": "Rule 1: no record."
+  },
+  {
+    "id": "SC-07",
+    "input": {"toolResult":{"bashEditDiff":{"files":[{"filePath":"/r/a.ts","hunks":[{"oldStart":1,"lines":["+a"]}]}],"moreFiles":0,"skipped":true}}},
+    "expected": null,
+    "note": "Rule 1: skipped by Claude Code."
+  },
+  {
+    "id": "SC-08",
+    "input": {"toolResult":{"bashEditDiff":{"files":[],"moreFiles":0,"unavailable":true}}},
+    "expected": null,
+    "note": "Rule 6: the diff could not be taken."
+  },
+  {
+    "id": "SC-09",
+    "input": {"toolResult":{"bashEditDiff":{"files":"soon","changedFiles":{"a":1},"moreFiles":"3"}}},
+    "expected": null,
+    "note": "Rule 6: an unknown shape is no error."
+  },
+  {
+    "id": "SC-10",
+    "input": {"toolResult":"plain text"},
+    "expected": null,
+    "note": "Rule 1: a workflow-agent transcript has a plain string."
+  },
+  {
+    "id": "SC-11",
+    "input": {"toolResult":{"bashEditDiff":{"files":[{"filePath":"/r/a.ts","hunks":[{"oldStart":1,"lines":["+a"]}]},{"filePath":"/r/a.ts","hunks":[{"oldStart":1,"lines":["+b","+c"]}]},{"hunks":[{"oldStart":1,"lines":["+d"]}]}],"moreFiles":0}}},
+    "expected": {"files":[{"filePath":"/r/a.ts","added":1,"removed":0,"changeKind":"modified"}],"unnamedFiles":0},
+    "note": "Rule 2: a repeated path counts once, an entry without a path does not count."
+  },
+  {
+    "id": "SC-20",
+    "input": {"command":"git checkout main -- src/a.ts"},
+    "expected": true,
+    "note": "Rule 7."
+  },
+  {
+    "id": "SC-21",
+    "input": {"command":"npm run build && git -C sub pull --rebase"},
+    "expected": true,
+    "note": "Rule 7: git options before the subcommand, compound command."
+  },
+  {
+    "id": "SC-22",
+    "input": {"command":"git stash pop"},
+    "expected": true,
+    "note": "Rule 7."
+  },
+  {
+    "id": "SC-23",
+    "input": {"command":"git status; sed -i s/a/b/ a.ts"},
+    "expected": false,
+    "note": "git status moves nothing."
+  },
+  {
+    "id": "SC-24",
+    "input": {"command":"git apply fix.patch"},
+    "expected": false,
+    "note": "Rule 7: git apply writes a change of the agent."
+  },
+  {
+    "id": "SC-25",
+    "input": {"command":"git merge-base main HEAD"},
+    "expected": false,
+    "note": "A longer subcommand name is another command."
+  },
+  {
+    "id": "SC-26",
+    "input": {"command":"node scripts/reset.js"},
+    "expected": false,
+    "note": "No git command."
+  },
+  {
+    "id": "SC-27",
+    "input": {"command":"git restore a.ts","shell":"powershell"},
+    "expected": true,
+    "note": "Rule 7 in PowerShell."
+  }
+]

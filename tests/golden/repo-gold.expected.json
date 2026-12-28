@@ -7,6 +7,7 @@
   "costByBranch": { "main": 1.5998, "feature/billing": 1.261, "fix/windows": 0.0861 },
   "sessionsByBranch": { "main": 3, "feature/billing": 4, "fix/windows": 3 },
   "workTimeMsByBranch": { "main": 470000, "feature/billing": 630000, "fix/windows": 360000 },
+  "linesChangedByBranch": { "main": 48, "feature/billing": 1, "fix/windows": 879 },
   "linesWrittenByBranch": { "main": 55, "feature/billing": 4, "fix/windows": 475 },
   "costByWeek": { "W1": 2.7348, "W2": 0.2121 },
   "sessionsByWeek": { "W1": 5, "W2": 5 },
@@ -66,6 +67,6 @@
   },
   "toolCalls": 447,
   "avgCostPerSessionUsd": 0.29469,
-  "avgCostPerLineUsd": 0.005519,
-  "avgLinesPerHour": 1316.712329
+  "avgCostPerLineUsd": 0.003176,
+  "avgLinesPerHour": 2288.219178
 }

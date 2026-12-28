@@ -20,6 +20,8 @@ export const EXECUTIVE_SUMMARY_EXAMPLE: ExecutiveSummaryReport = {
   teamSize: 5,
   avgCostPerSession: 2.41,
   totalLinesChanged: 4820,
+  totalLinesAdded: 3650,
+  totalLinesRemoved: 1170,
   avgCostPerLine: 0.01,
   avgLinesPerHour: 602.5,
   avgSessionLengthMs: 1440000,

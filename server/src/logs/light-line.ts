@@ -27,6 +27,7 @@ export function lightTranscriptLine(line: object): object {
       type: full['type'],
       content: full['type'] === 'create' ? full['content'] : undefined,
       structuredPatch: full['structuredPatch'],
+      bashEditDiff: full['bashEditDiff'],
       workflowName: full['workflowName'],
     },
   };
