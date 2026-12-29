@@ -10,6 +10,7 @@ import { sql, type SQL } from 'drizzle-orm';
 import { RebuildGovernor } from '../../common/load-governor/rebuild-governor';
 import { DRIZZLE } from '../../database/database.constants';
 import type { DrizzleDb } from '../../database/database.module';
+import { profilingBridge } from '../../profiling/profiling-bridge';
 import { descendantSessionsCte, topAncestorIdsSql } from '../session-tree.sql';
 import { isTransientDbError } from '../upload-error';
 import {
@@ -610,6 +611,7 @@ export class OtelProjectionService implements OnModuleInit, OnModuleDestroy {
            SELECT 1 FROM otel_reclass_queue q WHERE q.session_id = st.session_id
          )
     `;
+    await this.reportIdleRoots(candidates);
     const result = await this.db.execute(sql`
       WITH RECURSIVE ${descendantSessionsCte(sql`ARRAY(${candidates})::bigint[]`)}
       INSERT INTO otel_reclass_queue (session_id)
@@ -625,6 +627,26 @@ export class OtelProjectionService implements OnModuleInit, OnModuleDestroy {
       ON CONFLICT (session_id) DO NOTHING
     `);
     return result.rowCount ?? 0;
+  }
+
+  /**
+   * Idle-work marker of the profiling mode: the candidates never leave the database, so from outside
+   * a stuck run looks like one with nothing to do. Without the mode nothing is read.
+   */
+  private async reportIdleRoots(candidates: SQL): Promise<void> {
+    const profiling = profilingBridge();
+    if (profiling === undefined) return;
+    try {
+      const { rows } = await this.db.execute<{ session_id: number | string }>(
+        candidates,
+      );
+      profiling.picked(
+        'idle-otel-roots',
+        rows.map((row) => row.session_id),
+      );
+    } catch (err: unknown) {
+      this.logFailure('Reporting the idle OTEL roots failed', err);
+    }
   }
 
   // -------------------------------------------------------------------------

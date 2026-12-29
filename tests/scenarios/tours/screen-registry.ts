@@ -117,6 +117,11 @@ export interface ScreenRow {
   emptyText?: string;
   /** Key screen for the doc audit's screenshots (06 §2.2 p.6). */
   screenshot?: boolean;
+  /**
+   * The screen exists only on a server in the profiling mode, which the stands of the tours are
+   * not: no story walks the row. S-PROF-01 opens the screen on a stand of its own.
+   */
+  needsProfilingMode?: boolean;
 }
 
 const HELP = 'user-docs';
@@ -343,6 +348,13 @@ const ADMIN_ROWS: ScreenRow[] = (
       // Shown because every stand is started with an M2M token (modes.ts).
       expectText: 'What the token can do',
       docRef: { file: `${HELP}/m2m-api.md`, heading: 'The M2M page' },
+    },
+    {
+      id: 'admin.profiling',
+      tab: { group: 'admin', id: 'profiling' },
+      title: 'Admin: Profiling',
+      expectText: 'Last seen',
+      needsProfilingMode: true,
     },
   ] satisfies Array<Omit<ScreenRow, 'story' | 'route' | 'role' | 'modes'>>
 ).map((r): ScreenRow => ({
@@ -1294,9 +1306,9 @@ export const SCREEN_REGISTRY: readonly ScreenRow[] = [
   ...GATE_ROWS,
 ];
 
-/** The rows one story walks in one stand mode, in registry order. */
+/** The rows one story walks in one stand mode, in registry order; never those of the profiling mode. */
 export function rowsFor(story: TourId, mode: RegistryMode): ScreenRow[] {
-  return SCREEN_REGISTRY.filter((r) => r.story === story && r.modes.includes(mode));
+  return SCREEN_REGISTRY.filter((r) => r.story === story && r.modes.includes(mode) && !r.needsProfilingMode);
 }
 
 /** A row by id; throws on an unknown id (a tour referring to a removed row). */

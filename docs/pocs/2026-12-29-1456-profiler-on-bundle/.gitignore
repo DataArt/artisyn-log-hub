@@ -1,0 +1,7 @@
+# dependencies
+node_modules/
+# runtime garbage
+work/
+*.log
+*.jsonl
+.env

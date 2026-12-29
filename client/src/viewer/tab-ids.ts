@@ -90,6 +90,8 @@ export const ADMIN_TABS = [
   'access-tokens',
   // The M2M API: switch, tokens and log; only on a server started with an M2M token.
   'm2m',
+  // Heavy operations found by the server's profiling mode; only while the mode is on.
+  'profiling',
 ] as const;
 
 /** Repository settings tabs, mirrored into the `stab` URL param (group `settings`). */
@@ -195,6 +197,8 @@ export interface TabVisibilityContext {
   isAdmin?: boolean;
   /** The server was started with an M2M token (the admin M2M tab). */
   m2mConfigured?: boolean;
+  /** The server runs in the profiling mode (the admin Profiling tab). */
+  profilingEnabled?: boolean;
   /** The viewer owns the session (the session Secrets tab). */
   isSessionOwner?: boolean;
 }
@@ -228,6 +232,8 @@ const canSeeOtel = (ctx: TabVisibilityContext): boolean =>
 const isAdmin = (ctx: TabVisibilityContext): boolean => ctx.isAdmin === true;
 const canSeeM2m = (ctx: TabVisibilityContext): boolean =>
   isAdmin(ctx) && ctx.m2mConfigured === true;
+const canSeeProfiling = (ctx: TabVisibilityContext): boolean =>
+  isAdmin(ctx) && ctx.profilingEnabled === true;
 const isSessionOwner = (ctx: TabVisibilityContext): boolean =>
   ctx.isSessionOwner === true;
 
@@ -634,6 +640,16 @@ export const TAB_REGISTRY: readonly TabRow[] = [
       'The API an external platform configures this server with: switch, token and log.',
     synonyms: ['machine', 'platform', 'integration', 'token', 'api', 'audit'],
     visible: canSeeM2m,
+    gate: 'data',
+  },
+  {
+    scope: 'admin',
+    id: 'profiling',
+    label: 'Profiling',
+    description:
+      'Heavy operations the profiling mode found: repeated queries, reads, requests and idle work.',
+    synonyms: ['performance', 'slow', 'n+1', 'sql', 'findings'],
+    visible: canSeeProfiling,
     gate: 'data',
   },
 

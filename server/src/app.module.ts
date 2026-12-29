@@ -27,6 +27,8 @@ import {
   HOOK_API_ROUTES,
   LOG_INGEST_ROUTES,
   OTEL_REALTIME_ROUTE,
+  TAB_SUMMARY_BODY_LIMIT,
+  TAB_SUMMARY_ROUTE,
 } from './common/body-limits';
 import { LoadGovernorModule } from './common/load-governor/load-governor.module';
 import { apiGzipMinBytes, createJsonGzipMiddleware } from './common/json-gzip';
@@ -62,6 +64,9 @@ import { M2M_ROUTES, M2mAuthMiddleware } from './m2m/m2m-auth.middleware';
 import { M2mModule } from './m2m/m2m.module';
 import { PatMiddleware } from './pat/pat.middleware';
 import { PatModule } from './pat/pat.module';
+import { profilingBridge } from './profiling/profiling-bridge';
+import { ProfilingModule } from './profiling/profiling.module';
+import { createTabProbeMiddleware } from './profiling/tab-probe.middleware';
 import { RequestMetricsMiddleware } from './system-info/request-metrics.middleware';
 import { SecretAuditModule } from './secrets/secret-audit.module';
 import { SecretScanModule } from './secrets/secret-scan.module';
@@ -159,6 +164,7 @@ function requireSessionSecret(): string {
     LogRetentionModule,
     M2mModule,
     PatModule,
+    ProfilingModule,
   ],
 })
 export class AppModule implements NestModule, BeforeApplicationShutdown {
@@ -206,6 +212,14 @@ export class AppModule implements NestModule, BeforeApplicationShutdown {
     // First position: headers must be attached even when a later middleware or
     // guard short-circuits the request (401s, body-parser errors).
     consumer.apply(securityHeaders, noStoreApiResponses).forRoutes('*');
+
+    // Profiling mode only: the browser probe and its script tag in index.html.
+    const profiling = profilingBridge();
+    if (profiling) {
+      consumer
+        .apply(createTabProbeMiddleware(profiling, join(__dirname, 'public')))
+        .forRoutes('*');
+    }
 
     // Gzip of /api JSON answers at or above API_GZIP_MIN_BYTES (wraps res.json). Registered
     // here, not in main.ts, so the contract and e2e test apps get it too.
@@ -340,6 +354,12 @@ export class AppModule implements NestModule, BeforeApplicationShutdown {
 
     consumer
       .apply(
+        throwMiddlewareErrors(express.json({ limit: TAB_SUMMARY_BODY_LIMIT })),
+      )
+      .forRoutes(TAB_SUMMARY_ROUTE);
+
+    consumer
+      .apply(
         throwMiddlewareErrors(express.json({ limit: GLOBAL_BODY_LIMIT })),
         throwMiddlewareErrors(
           express.urlencoded({ extended: true, limit: GLOBAL_BODY_LIMIT }),
@@ -351,7 +371,7 @@ export class AppModule implements NestModule, BeforeApplicationShutdown {
           }),
         ),
       )
-      .exclude(...LOG_INGEST_ROUTES, ...HOOK_API_ROUTES)
+      .exclude(...LOG_INGEST_ROUTES, ...HOOK_API_ROUTES, TAB_SUMMARY_ROUTE)
       .forRoutes('*');
   }
 }

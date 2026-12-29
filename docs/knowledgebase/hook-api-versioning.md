@@ -124,14 +124,15 @@ hook that only ever sends plain or honest gzip bodies gets every answer it had b
 
 ### Per-route body limits
 
-`server/src/common/body-limits.ts` splits the body-size limits three ways (an oversize body → `413`
+`server/src/common/body-limits.ts` splits the body-size limits four ways (an oversize body → `413`
 from body-parser):
 
 | Routes | Limit | Registered in |
 |---|---|---|
 | Log ingest — `LOG_INGEST_ROUTES` (`POST api/v2/logs`, `POST api/v2/logs/append`; v1 was removed) | `getLogsBodyLimit()` (`LOGS_MAX_BODY_MB`, default 2500 MB) on the wire; the declared inflated size is checked by the controller | `LogsModule.configure()` — `raw({type:['application/x-ndjson','text/plain']})` (2026-12-10; json / text / urlencoded before) |
 | Hook JSON APIs — `HOOK_API_ROUTES` (`POST api/v2/turn-end-cost-advisor`, `POST api/v2/session-attribution`, `POST api/v1/log-echo`, `POST api/v2/otel-realtime`) | `HOOK_API_BODY_LIMIT` = 1,048,576 bytes | `AppModule.configure()` |
-| Everything else | `GLOBAL_BODY_LIMIT` = 512,000 bytes | `AppModule.configure()` — the global json/urlencoded/text parsers `.exclude()` both lists above |
+| Browser probe of the profiling mode — `TAB_SUMMARY_ROUTE` (`POST api/v1/perf/tab-summary`, not called by the hook) | `TAB_SUMMARY_BODY_LIMIT` = 16,384 bytes, JSON only | `AppModule.configure()` |
+| Everything else | `GLOBAL_BODY_LIMIT` = 512,000 bytes | `AppModule.configure()` — the global json/urlencoded/text parsers `.exclude()` the routes above |
 
 `PostTurnAnalysisController` exposes only `GET config`, so it has no entry. A hook that sends a
 larger body to one of the hook JSON APIs gets a `413`. Before this split every route used

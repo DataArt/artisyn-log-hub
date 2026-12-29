@@ -180,6 +180,34 @@ export const f01Infra: ContractFamily = {
       expect: { status: 403 },
     },
     {
+      // The contract app runs without the profiling probe; the mode itself is covered by its scenario.
+      id: 'F01-admin-profiling-off',
+      route: 'GET /api/v1/admin/profiling',
+      actor: 'admin',
+      expect: { status: 200, bodyMatches: { enabled: false, findings: [] } },
+      noDb: true,
+    },
+    {
+      id: 'F01-admin-profiling-member',
+      route: 'GET /api/v1/admin/profiling',
+      actor: 'member',
+      expect: { status: 403 },
+    },
+    {
+      id: 'F01-perf-tab-summary-off',
+      route: 'POST /api/v1/perf/tab-summary',
+      actor: 'member',
+      body: { records: [] },
+      expect: { status: 404 },
+    },
+    {
+      id: 'F01-perf-tab-summary-anon',
+      route: 'POST /api/v1/perf/tab-summary',
+      actor: 'anon',
+      body: { records: [] },
+      expect: { status: 401 },
+    },
+    {
       id: 'F01-admin-auth',
       route: 'GET /api/v1/admin/auth',
       actor: 'admin',

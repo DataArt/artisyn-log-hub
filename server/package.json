@@ -13,6 +13,7 @@
     "start:dev": "node ../scripts/build-hooks-installer.js && nest start --watch",
     "start:debug": "node ../scripts/build-hooks-installer.js && nest start --debug --watch",
     "start:prod": "node dist/main",
+    "start:profiling": "node ../scripts/build-hooks-installer.js && nest build && node --env-file=profiling.env --require ./profiling/probe.cjs dist/main",
     "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix --cache --cache-location ../tmp/.eslintcache-server",
     "typecheck": "tsc -p tsconfig.json --noEmit --tsBuildInfoFile ../tmp/.tsbuildinfo-server",
     "test": "jest --runInBand",

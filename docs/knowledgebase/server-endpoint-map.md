@@ -6,7 +6,7 @@ tags:
   - server
   - api
   - auth
-generated: { by: "claude-code", at: "2026-12-28T18:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-29T18:00:00+04:00" }
 ---
 
 # Server HTTP API map
@@ -258,7 +258,8 @@ Most repository routes are only `session`-guarded; the real check is in the hand
   `POST /api/v2/logs` and `POST /api/v2/logs/append` (`LOG_INGEST_ROUTES`) use
   `LOGS_MAX_BODY_MB` (counted inflated, while streaming) and `LOGS_MAX_GZIP_RATIO` (checked once
   past 16 MiB inflated); the hook JSON POSTs listed in `HOOK_API_ROUTES` get
-  `HOOK_API_BODY_LIMIT`; everything else `GLOBAL_BODY_LIMIT`. A new hook-called POST must be
+  `HOOK_API_BODY_LIMIT`; `POST /api/v1/perf/tab-summary` takes JSON up to `TAB_SUMMARY_BODY_LIMIT`
+  (16 KB); everything else `GLOBAL_BODY_LIMIT`. A new hook-called POST must be
   added to `HOOK_API_ROUTES`. Parsers are wrapped in `throwMiddlewareErrors()` so a 413/400 is not
   rewritten to 404 by serve-static. Details: [hook-api-versioning.md](hook-api-versioning.md) § "Per-route body limits".
 - **Pagination / caps** — lists are mostly unpaginated. The explicit caps are constants:
@@ -413,6 +414,8 @@ controller itself. Several controllers share the `api/v1/repositories` prefix �
 | `m2m/m2m-admin.controller.ts` | `/api/v1/admin/m2m` | `admin`: M2M state, on/off switch, paged log | `M2mAdminState` in the controller, `M2mLogPage` in `m2m/m2m-log.service.ts` · `f28` |
 | `model-pricing/model-pricing-admin.controller.ts` | `/api/v1/admin/model-pricing` | Admin price table, overrides, fetch/import | `model-pricing/model-pricing.types.ts`, `dto/` · `f22` |
 | `log-hub-release/log-hub-release.controller.ts` | `/api/v1/admin/log-hub-release` | `admin`: new Log Hub release badge state (read-only; GitHub fetch runs in the scheduler) | `log-hub-release/log-hub-release.types.ts`, client `models/admin.ts` · `f01` |
+| `profiling/profiling.controller.ts` (`TabSummaryController`) | `/api/v1/perf` | Profiling mode: `POST tab-summary`, the browser probe's records | `profiling/dto/tab-summary.dto.ts` · `f01` |
+| `profiling/profiling.controller.ts` (`ProfilingAdminController`) | `/api/v1/admin/profiling` | `admin`: whether the profiling mode is on, and its findings | `ProfilingState` in the controller, `profiling/profiling-bridge.ts` · `f01` |
 
 Feature articles own the semantics behind each area: [upload-queue.md](upload-queue.md),
 [turn-end-cost-advisor.md](turn-end-cost-advisor.md), [okf-usage.md](okf-usage.md),
@@ -763,6 +766,19 @@ grep the controller.
 - Model pricing: model ids contain `/`, so `PUT …/model-pricing/price` and `…/override` carry the
   id in the body; `fetch-anthropic` never answers an HTTP error (`{ result }`), while
   `import-openrouter` answers 502 on a fetch failure; an override over a future row → 409.
+
+**Profiling mode** (`profiling/`; on when the preload `server/profiling/probe.cjs` has published
+`globalThis.__loghubProfiling` — the server reads the mode nowhere else)
+
+- `POST /api/v1/perf/tab-summary` — any logged-in user; 204. With the mode off 404 for any body that
+  fits the limit. Unknown fields are dropped, and so is a request whose `route` is not an
+  `<METHOD> /api/…` template or has a UUID or all-digit segment; other malformed bodies → 400.
+- `GET /api/v1/admin/profiling` answers 200 also with the mode off: `{ enabled: false, findings: [] }`.
+- With the mode on, `profiling/tab-probe.middleware.ts` serves `/profiling/tab-probe.js` and adds its
+  script tag to `index.html` on `/`, `/index.html` and the SPA fallback (which with the installed
+  `@nestjs/serve-static` answers only paths that start with `//`), uncompressed and `no-store`.
+  With the mode off the middleware is not registered, so `/profiling/tab-probe.js` is 404 like any
+  unknown path. API answers carry `X-Loghub-Route: <route template>` (set by the probe).
 
 ## Removed routes
 

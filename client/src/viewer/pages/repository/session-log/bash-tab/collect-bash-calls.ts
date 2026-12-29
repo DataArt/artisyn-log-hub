@@ -6,6 +6,7 @@
  * Pure — no React, no DOM, no WASM (the tab bar counts these rows without loading the parser).
  */
 import { type ShellKind, shellOfTool } from '@loghub/bash-view';
+import { markLogWalk } from '../../../../lib/mark-log-walk';
 import {
   collectAgentTypes,
   collectSpawnedAgentTypes,
@@ -72,6 +73,7 @@ export function collectBashCalls(
   mainLogs: RawLog | null | undefined,
   subagentLogsMap: Map<string, RawLog> | null | undefined,
 ): BashCallRow[] {
+  markLogWalk(mainLogs);
   const main = mainLogs ?? [];
   const subs = subagentLogsMap ?? new Map<string, RawLog>();
 

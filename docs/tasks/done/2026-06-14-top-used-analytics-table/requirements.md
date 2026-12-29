@@ -6,7 +6,8 @@ description: "Analytics: Tool Analytics (view and report) is renamed Usage Ranki
 
 # T-4: Usage Ranking view and a tree view selector in Analytics
 
-**Status:** todo
+**Status:** done
+**Archived:** 2026-12-29
 **Priority:** medium
 **Type:** feature
 **Module(s):** server (`analytics/tools`, Tool Analytics report route), client (Analytics toolbar, Usage Ranking view, Reports → Usage Ranking report), user docs

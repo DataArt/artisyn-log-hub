@@ -4,6 +4,7 @@ import type { WorkflowRun } from '../../../../models/workflows';
 import type { ModelPricingMap } from '../../../../models/pricing';
 import type { HarnessSnapshot } from '../../../api';
 import { computeCost, formatLocalTimestamp } from '../../../lib/format';
+import { markLogWalk } from '../../../lib/mark-log-walk';
 import type {
   AgentActivation,
   AssistantEvent,
@@ -1828,6 +1829,7 @@ export function parseSessionLogs(
     knownSubagentIds?: ReadonlySet<string>;
   },
 ): ParsedSession {
+  markLogWalk(raw);
   const isSubagent = options?.isSubagent ?? false;
   const repoRoot = options?.repoRoot ?? '';
   const repoConfig = options?.repoConfig ?? null;

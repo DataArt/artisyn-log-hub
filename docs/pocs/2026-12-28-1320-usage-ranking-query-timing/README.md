@@ -6,8 +6,8 @@ description: "Measures the two new SQL queries of the Usage Ranking task on a re
 
 # Usage Ranking query timing
 
-Task: [Usage Ranking view and a tree view selector in Analytics](../../tasks/todo/2026-06-14-top-used-analytics-table/requirements.md)
-(plan: [impl-plan.md](../../tasks/todo/2026-06-14-top-used-analytics-table/impl-plan.md)).
+Task: [Usage Ranking view and a tree view selector in Analytics](../../tasks/done/2026-06-14-top-used-analytics-table/requirements.md)
+(plan: [impl-plan.md](../../tasks/done/2026-06-14-top-used-analytics-table/impl-plan.md)).
 
 ## Question
 

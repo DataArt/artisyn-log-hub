@@ -272,4 +272,18 @@ test('@S-PLAT-01 health, build version and security headers everywhere @mode-a @
       await context.close();
     }
   });
+
+  await test.step('12. The profiling mode is off: no browser probe in index.html, its routes are 404 or empty, no route header, no logs/perf', async () => {
+    const index = await api.get('/');
+    expect(await index.text()).not.toContain('tab-probe');
+    expect((await api.get('/profiling/tab-probe.js')).status()).toBe(404);
+    const user = await users.user('user', { label: 'plat01-prof' });
+    const summary = await user.api.post('/api/v1/perf/tab-summary', { data: { records: [{ tab: 'logs', requests: [], walks: 1 }] } });
+    expect(summary.status()).toBe(404);
+    const admin = await users.user('admin', { label: 'plat01-prof-admin' });
+    const state = await admin.api.get('/api/v1/admin/profiling');
+    expect(await state.json()).toEqual({ enabled: false, findings: [] });
+    expect(state.headers()['x-loghub-route']).toBeUndefined();
+    expect(fs.existsSync(path.join(stand.runDir, 'logs', 'perf')), 'logs/perf').toBe(false);
+  });
 });

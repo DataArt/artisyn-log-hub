@@ -129,6 +129,7 @@ import type {
   HookStateDetail,
 } from '../models/hook-state';
 import type { M2mAdminState, M2mLogPage } from '../models/m2m';
+import type { ProfilingState } from '../models/profiling';
 import type {
   BootstrapImportJobStatus,
   ExportImportJobStatus,
@@ -2835,6 +2836,10 @@ export async function fetchLogHubRelease(): Promise<LogHubReleaseState> {
   const res = await apiFetch('/api/v1/admin/log-hub-release');
   if (!res.ok) throw new ApiError(res.status);
   return res.json() as Promise<LogHubReleaseState>;
+}
+
+export function fetchProfilingState(): Promise<ProfilingState> {
+  return getJson('/api/v1/admin/profiling');
 }
 
 export function fetchM2mAdminState(): Promise<M2mAdminState> {

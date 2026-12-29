@@ -23,6 +23,12 @@ When a change is finished and ready to push, or the user says "push" — follow 
 skill: write (or re-check, if one already exists for the task) a one-line summary in
 `docs/changelog/<YYYY-MM-DD-HHmm>-<task-slug>.md` before the push.
 
+# profiling probe check
+
+Before every push, next to the `changelog` skill, follow the `profiling-probe-check` skill: a subagent
+runs scenario S-PROF-01 on the built stand and names the parts of the server that the profiling probe no
+longer finds. Do not push while a unit is missing.
+
 # task tracking
 
 ALWAYS use the `adlc-lh:tracker` skill for any task/issue/bug tracking. `adlc-lh:tracker` also documents

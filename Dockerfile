@@ -56,11 +56,14 @@ RUN ncc build src/main.ts -o /app/dist \
  && cp /tmp/extract-worker/index.js /app/dist/extract-worker.js
 WORKDIR /app
 # dist/wasm: the tree-sitter WASM the server's Bash/PowerShell analysis loads (scripts/copy-wasm.js).
+# dist/profiling: the profiling mode and the launcher the image starts with (scripts/build-assets.js).
 RUN mkdir -p /app/dist/drizzle /app/dist/prebuilds /app/dist/wasm \
  && cp -r server/drizzle/migrations /app/dist/drizzle/migrations \
  && cp -r server/node_modules/argon2/prebuilds/* /app/dist/prebuilds/ \
  && cp server/node_modules/web-tree-sitter/web-tree-sitter.wasm server/node_modules/tree-sitter-bash/tree-sitter-bash.wasm server/node_modules/tree-sitter-powershell/tree-sitter-powershell.wasm /app/dist/wasm/ \
- && cp server/node_modules/connect-pg-simple/table.sql /app/dist/table.sql
+ && cp server/node_modules/connect-pg-simple/table.sql /app/dist/table.sql \
+ && cp -r server/profiling /app/dist/profiling \
+ && rm -f /app/dist/profiling/*.d.cts
 
 # Stage 4 — runtime
 # Alpine, not Debian slim: the Debian base carries util-linux/glibc/zlib/ncurses CVEs that Debian
@@ -97,4 +100,5 @@ EXPOSE 3000
 ENV PORT=3000
 ENV CLUSTER_MODE=primary
 WORKDIR /app/dist
-CMD ["node", "index.js"]
+# node index.js, with the profiling probe when LOGHUB_PROFILING=1.
+CMD ["sh", "profiling/start.sh"]
