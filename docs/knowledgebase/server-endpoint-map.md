@@ -6,7 +6,7 @@ tags:
   - server
   - api
   - auth
-generated: { by: "claude-code", at: "2026-12-25T15:30:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-28T18:00:00+04:00" }
 ---
 
 # Server HTTP API map
@@ -270,7 +270,8 @@ Most repository routes are only `session`-guarded; the real check is in the hand
   routes `groupBy` (`none`|`branch`|`user`|`attr:<key>`). Parsed by
   `logs/analytics/analytics-query.ts` and `logs/attribute-filter.sql.ts`; unknown key or
   type mismatch → 400. Each `reports/X` twin returns a body byte-identical to its `analytics/X`
-  route (same service).
+  route (same service), except `reports/tool-analytics`: it has no `activity` and no
+  `activityBuckets`.
 - **Costs** shown by any route are Log Hub's own computed tree cost, never the OTEL total; see
   [algorithms/otel-cost-selection.md](algorithms/otel-cost-selection.md) and
   [session-metrics-scope.md](session-metrics-scope.md). **One exception — budgets:** the
@@ -581,7 +582,8 @@ grep the controller.
   and never stored — the save keeps the `okf` the stored row already has (or none), and answers
   200 either way. The settings responses no longer carry `okfDefaults` / `okfFixedLimits`.
 - `GET …/hook-state` answers 404 when the repo never reported hook state.
-- Each `reports/X` that mirrors an `analytics/X` returns a byte-identical body (same service).
+- Each `reports/X` that mirrors an `analytics/X` returns a byte-identical body (same service), except
+  `reports/tool-analytics` (`analytics/tools` without `activity` and `activityBuckets`).
 - `GET …/reports/okf-usage` (repo OKF tab) shares the scope and the 403 of `harness-usage`
   (`resolveUsageScope`); `GET …/sessions/:sessionId/okf-usage` (session OKF tab) the scope and
   403 of the change-surface session routes, and answers the empty response for a session outside

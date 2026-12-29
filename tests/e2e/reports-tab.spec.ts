@@ -264,7 +264,7 @@ test.describe('Reports tab — usage reports + Change Surface', () => {
     pdfText?: RegExp[];
   }[] = [
     {
-      title: 'Tool Analytics',
+      title: 'Usage Ranking',
       expectText: 'Tools by call count',
       pdfPrefix: 'tool-analytics',
     },
@@ -335,24 +335,4 @@ test.describe('Reports tab — usage reports + Change Surface', () => {
       }
     });
   }
-
-  test('Productivity Counters never shows the written-lines figure alongside the diff-based ones', async ({
-    page,
-  }) => {
-    await navigateToReports(page);
-    const reportItem = page
-      .getByRole('navigation', { name: 'Reports' })
-      .getByText('Productivity Counters', { exact: true });
-    await reportItem.click();
-    await expect(reportItem).toHaveAttribute('aria-current', 'true');
-    await page.getByRole('button', { name: 'Generate' }).click();
-    await expect(page.getByText('Lines added (diff-based)').first()).toBeVisible(
-      { timeout: 15_000 },
-    );
-
-    // The no-same-page rule: the two line measures differ ~3x and must not be
-    // presentable side by side.
-    await expect(page.getByText('Lines changed (written)')).toHaveCount(0);
-    await expect(page.getByText('Total Lines Changed')).toHaveCount(0);
-  });
 });

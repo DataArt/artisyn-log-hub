@@ -19,11 +19,13 @@ answers" description, and it opens the branches that hold a match.
 
 ## Code
 
-- Implementation: `client/src/viewer/pages/map/nav-tree.ts` (`matchNavFilter`, `fieldMatches`,
+- Implementation: `client/src/viewer/pages/map/nav-tree.ts` (`matchNavFilter`, `queryWords`, `fieldMatches`,
   `WORD_SPLIT`, `SUBSTRING_MIN_CHARS`).
 - Callers (not part of the rule): `MapPage.tsx` / `MapTree.tsx` highlight `matches`, expand
   `expand` without touching the stored expand state, show a synonym chip from `synonymHit`, and the
   counter "N of M views" from `matches.length` and `total`.
+- Reuse: `queryWords` and `fieldMatches` (rules 1–3) are shared with
+  [view-selector-filter](view-selector-filter.md).
 - Twins: none.
 - Test: `client/src/viewer/pages/map/nav-tree.algo.test.ts`.
 

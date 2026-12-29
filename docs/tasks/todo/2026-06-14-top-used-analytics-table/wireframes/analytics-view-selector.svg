@@ -1,0 +1,120 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='1200' height='868' viewBox='0 0 1200 868'>
+<title>Analytics view selector: tree popup</title>
+<rect width='1200' height='868' fill='#ffffff'/>
+<rect x='0' y='0' width='1200' height='44' rx='0' fill='#fafafa' stroke='none'/>
+<line x1='0' y1='44' x2='1200' y2='44' stroke='#e5e7eb'/>
+<text x='20' y='27' font-family='Segoe UI, Arial, sans-serif' font-size='13' font-weight='600' fill='#111827' text-anchor='start'>Artisyn Log Hub</text>
+<text x='1180' y='27' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#6b7280' text-anchor='end'>All views   ?   user@example.test</text>
+<text x='20' y='74' font-family='Consolas, Menlo, monospace' font-size='13' font-weight='400' fill='#111827' text-anchor='start'>https://git.example.test/acme/sample-app</text>
+<line x1='0' y1='92' x2='1200' y2='92' stroke='#e5e7eb'/>
+<text x='20' y='117' font-family='Segoe UI, Arial, sans-serif' font-size='13' font-weight='400' fill='#6b7280' text-anchor='start'>Sessions</text>
+<text x='110.8' y='117' font-family='Segoe UI, Arial, sans-serif' font-size='13' font-weight='600' fill='#111827' text-anchor='start'>Analytics</text>
+<rect x='106.8' y='127' width='76.39999999999999' height='2' rx='0' fill='#111827' stroke='none'/>
+<text x='209.2' y='117' font-family='Segoe UI, Arial, sans-serif' font-size='13' font-weight='400' fill='#6b7280' text-anchor='start'>Spend</text>
+<text x='277.2' y='117' font-family='Segoe UI, Arial, sans-serif' font-size='13' font-weight='400' fill='#6b7280' text-anchor='start'>Reports</text>
+<text x='360.4' y='117' font-family='Segoe UI, Arial, sans-serif' font-size='13' font-weight='400' fill='#6b7280' text-anchor='start'>Tools/MCP</text>
+<text x='458.79999999999995' y='117' font-family='Segoe UI, Arial, sans-serif' font-size='13' font-weight='400' fill='#6b7280' text-anchor='start'>Settings</text>
+<line x1='0' y1='129' x2='1200' y2='129' stroke='#e5e7eb'/>
+<rect x='20' y='148' width='258' height='32' rx='6' fill='#ffffff' stroke='#e5e7eb'/>
+<text x='41.5' y='169' font-family='Segoe UI, Arial, sans-serif' font-size='13' font-weight='500' fill='#111827' text-anchor='middle'>1d</text>
+<text x='84.5' y='169' font-family='Segoe UI, Arial, sans-serif' font-size='13' font-weight='500' fill='#111827' text-anchor='middle'>2d</text>
+<line x1='63' y1='148' x2='63' y2='180' stroke='#e5e7eb'/>
+<text x='127.5' y='169' font-family='Segoe UI, Arial, sans-serif' font-size='13' font-weight='500' fill='#111827' text-anchor='middle'>3d</text>
+<line x1='106' y1='148' x2='106' y2='180' stroke='#e5e7eb'/>
+<rect x='149' y='148' width='43' height='32' rx='0' fill='#111827' stroke='none'/>
+<text x='170.5' y='169' font-family='Segoe UI, Arial, sans-serif' font-size='13' font-weight='500' fill='#fff' text-anchor='middle'>1w</text>
+<line x1='149' y1='148' x2='149' y2='180' stroke='#e5e7eb'/>
+<text x='213.5' y='169' font-family='Segoe UI, Arial, sans-serif' font-size='13' font-weight='500' fill='#111827' text-anchor='middle'>2w</text>
+<line x1='192' y1='148' x2='192' y2='180' stroke='#e5e7eb'/>
+<text x='256.5' y='169' font-family='Segoe UI, Arial, sans-serif' font-size='13' font-weight='500' fill='#111827' text-anchor='middle'>1m</text>
+<line x1='235' y1='148' x2='235' y2='180' stroke='#e5e7eb'/>
+<rect x='290' y='148' width='63.8' height='32' rx='6' fill='#ffffff' stroke='#e5e7eb'/>
+<text x='321.9' y='169' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='middle'>Custom</text>
+<rect x='361.8' y='148' width='114.89999999999999' height='32' rx='6' fill='#ffffff' stroke='#e5e7eb'/>
+<text x='419.25' y='169' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='middle'>No grouping ▾</text>
+<rect x='484.7' y='148' width='93' height='32' rx='6' fill='#ffffff' stroke='#e5e7eb'/>
+<text x='531.2' y='169' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='middle'>Branches ▾</text>
+<rect x='585.7' y='148' width='71.1' height='32' rx='6' fill='#ffffff' stroke='#e5e7eb'/>
+<text x='621.25' y='169' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='middle'>Users ▾</text>
+<rect x='664.8000000000001' y='148' width='63.8' height='32' rx='6' fill='#ffffff' stroke='#e5e7eb'/>
+<text x='696.7' y='169' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='middle'>Tags ▾</text>
+<rect x='736.6' y='148' width='41.9' height='32' rx='6' fill='#ffffff' stroke='#e5e7eb'/>
+<text x='757.5500000000001' y='169' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='middle'>⇕ ⇔</text>
+<rect x='790.5' y='148' width='300' height='32' rx='6' fill='#ffffff' stroke='#111827'/>
+<text x='802.5' y='169' font-family='Segoe UI, Arial, sans-serif' font-size='13' font-weight='600' fill='#111827' text-anchor='start'>Files &amp; Tools</text>
+<text x='892.5' y='169' font-family='Segoe UI, Arial, sans-serif' font-size='13' font-weight='400' fill='#374151' text-anchor='start'>›  Reads: source</text>
+<rect x='1006.5' y='153' width='74' height='22' rx='4' fill='#f3f4f6' stroke='none'/>
+<text x='1043.5' y='168' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='500' fill='#111827' text-anchor='middle'>Select… ▾</text>
+<text x='1100.5' y='169' font-family='Segoe UI, Arial, sans-serif' font-size='14' font-weight='400' fill='#6b7280' text-anchor='start'>☆</text>
+<text x='790.5' y='196' font-family='Segoe UI, Arial, sans-serif' font-size='11' font-weight='400' fill='#9ca3af' text-anchor='start'>replaces the View dropdown + the metric dropdown</text>
+<rect x='273.5' y='210' width='820' height='560' rx='10' fill='#e5e7eb' stroke='none'/>
+<rect x='270.5' y='206' width='820' height='560' rx='10' fill='#ffffff' stroke='#d1d5db'/>
+<rect x='284.5' y='220' width='792' height='32' rx='6' fill='#ffffff' stroke='#e5e7eb'/>
+<text x='298.5' y='241' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#9ca3af' text-anchor='start'>⌕  Filter views and metrics…  (e.g. "mcp", "cost per line", "images")</text>
+<line x1='270.5' y1='266' x2='1090.5' y2='266' stroke='#e5e7eb'/>
+<line x1='600.5' y1='266' x2='600.5' y2='730' stroke='#e5e7eb'/>
+<text x='286.5' y='288' font-family='Segoe UI, Arial, sans-serif' font-size='10' font-weight='700' fill='#6b7280' text-anchor='start'>TIME &amp; MONEY</text>
+<text x='304.5' y='305' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='start'>  Work Time</text>
+<text x='304.5' y='324' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='start'>  Cost</text>
+<text x='304.5' y='343' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='start'>  Token Breakdown</text>
+<text x='304.5' y='362' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='start'>  Cache Read Ratio</text>
+<text x='304.5' y='381' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='start'>  Budget Burn</text>
+<text x='286.5' y='402' font-family='Segoe UI, Arial, sans-serif' font-size='10' font-weight='700' fill='#6b7280' text-anchor='start'>CODE CHANGES</text>
+<text x='304.5' y='419' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='start'>▾ Files &amp; Tools</text>
+<text x='322.5' y='438' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='start'>Edit/write calls</text>
+<text x='322.5' y='457' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='start'>Lines changed (written)</text>
+<rect x='278.5' y='462' width='314' height='20' rx='4' fill='#eef2ff' stroke='none'/>
+<rect x='278.5' y='462' width='3' height='20' rx='0' fill='#6366f1' stroke='none'/>
+<text x='322.5' y='476' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='600' fill='#111827' text-anchor='start'>Reads: source</text>
+<text x='322.5' y='495' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='start'>Reads: tests</text>
+<text x='322.5' y='514' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='start'>Size: source</text>
+<text x='322.5' y='533' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#9ca3af' text-anchor='start' font-style='italic'>… one Reads / Size pair per category</text>
+<text x='304.5' y='552' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='start'>▸ Change Surface</text>
+<text x='304.5' y='571' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='start'>▸ Productivity</text>
+<text x='304.5' y='590' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='start'>  Productivity Counters</text>
+<text x='286.5' y='611' font-family='Segoe UI, Arial, sans-serif' font-size='10' font-weight='700' fill='#6b7280' text-anchor='start'>TOOLS, MCP &amp; VISION</text>
+<text x='304.5' y='628' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='start'>  Usage Ranking</text>
+<rect x='412.5' y='617' width='92' height='15' rx='7' fill='#ecfdf5' stroke='#10b981'/>
+<text x='458.5' y='628' font-family='Segoe UI, Arial, sans-serif' font-size='9' font-weight='400' fill='#047857' text-anchor='middle'>was Tool Analytics</text>
+<text x='304.5' y='647' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='start'>  MCP Invocations</text>
+<text x='304.5' y='666' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='start'>▸ Vision</text>
+<text x='286.5' y='687' font-family='Segoe UI, Arial, sans-serif' font-size='10' font-weight='700' fill='#6b7280' text-anchor='start'>ACTIVITY</text>
+<text x='304.5' y='704' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='start'>  Active Sessions</text>
+<text x='304.5' y='723' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#111827' text-anchor='start'>  Log Lines</text>
+<text x='620.5' y='292' font-family='Segoe UI, Arial, sans-serif' font-size='14' font-weight='600' fill='#111827' text-anchor='start'>Files &amp; Tools  ›  Reads: source</text>
+<text x='620.5' y='314' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#374151' text-anchor='start'>Read calls on files of the "source" category, per session, over time.</text>
+<text x='620.5' y='332' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#374151' text-anchor='start'>Categories come from repository settings → File categories.</text>
+<text x='620.5' y='360' font-family='Segoe UI, Arial, sans-serif' font-size='10' font-weight='700' fill='#6b7280' text-anchor='start'>ANSWERS</text>
+<text x='626.5' y='378' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#374151' text-anchor='start'>• When did the agent read the most source code?</text>
+<text x='626.5' y='396' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#374151' text-anchor='start'>• Which sessions read the most source?</text>
+<text x='620.5' y='424' font-family='Segoe UI, Arial, sans-serif' font-size='10' font-weight='700' fill='#6b7280' text-anchor='start'>HOW TO READ IT</text>
+<text x='626.5' y='442' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#374151' text-anchor='start'>• Vertical layout: bars per hour; Horizontal: sessions ranked.</text>
+<text x='626.5' y='460' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#374151' text-anchor='start'>• Counts Read calls (a file read twice counts twice).</text>
+<text x='626.5' y='478' font-family='Segoe UI, Arial, sans-serif' font-size='12' font-weight='400' fill='#374151' text-anchor='start'>• Only the root session — sub-agent reads are in Usage Ranking.</text>
+<text x='620.5' y='506' font-family='Segoe UI, Arial, sans-serif' font-size='10' font-weight='700' fill='#6b7280' text-anchor='start'>WORKS WITH</text>
+<rect x='620.5' y='512' width='88.6' height='18' rx='9' fill='#f3f4f6' stroke='none'/>
+<text x='664.8' y='525' font-family='Segoe UI, Arial, sans-serif' font-size='11' font-weight='400' fill='#374151' text-anchor='middle'>time window</text>
+<rect x='715.1' y='512' width='68.8' height='18' rx='9' fill='#f3f4f6' stroke='none'/>
+<text x='749.5' y='525' font-family='Segoe UI, Arial, sans-serif' font-size='11' font-weight='400' fill='#374151' text-anchor='middle'>Group by</text>
+<rect x='789.9' y='512' width='68.8' height='18' rx='9' fill='#f3f4f6' stroke='none'/>
+<text x='824.3' y='525' font-family='Segoe UI, Arial, sans-serif' font-size='11' font-weight='400' fill='#374151' text-anchor='middle'>branches</text>
+<rect x='864.6999999999999' y='512' width='49' height='18' rx='9' fill='#f3f4f6' stroke='none'/>
+<text x='889.1999999999999' y='525' font-family='Segoe UI, Arial, sans-serif' font-size='11' font-weight='400' fill='#374151' text-anchor='middle'>users</text>
+<rect x='919.6999999999999' y='512' width='42.4' height='18' rx='9' fill='#f3f4f6' stroke='none'/>
+<text x='940.9' y='525' font-family='Segoe UI, Arial, sans-serif' font-size='11' font-weight='400' fill='#374151' text-anchor='middle'>tags</text>
+<rect x='968.0999999999999' y='512' width='55.599999999999994' height='18' rx='9' fill='#f3f4f6' stroke='none'/>
+<text x='995.8999999999999' y='525' font-family='Segoe UI, Arial, sans-serif' font-size='11' font-weight='400' fill='#374151' text-anchor='middle'>effort</text>
+<rect x='1029.6999999999998' y='512' width='55.599999999999994' height='18' rx='9' fill='#f3f4f6' stroke='none'/>
+<text x='1057.4999999999998' y='525' font-family='Segoe UI, Arial, sans-serif' font-size='11' font-weight='400' fill='#374151' text-anchor='middle'>layout</text>
+<rect x='620.5' y='554' width='450' height='64' rx='6' fill='#f9fafb' stroke='#e5e7eb'/>
+<text x='632.5' y='574' font-family='Segoe UI, Arial, sans-serif' font-size='11' font-weight='400' fill='#6b7280' text-anchor='start'>Hovering or arrowing to an item shows its explanation here;</text>
+<text x='632.5' y='591' font-family='Segoe UI, Arial, sans-serif' font-size='11' font-weight='400' fill='#6b7280' text-anchor='start'>clicking a metric (or a view without metrics) applies it and closes;</text>
+<text x='632.5' y='608' font-family='Segoe UI, Arial, sans-serif' font-size='11' font-weight='400' fill='#6b7280' text-anchor='start'>clicking a view with metrics expands it and applies its current metric.</text>
+<line x1='270.5' y1='730' x2='1090.5' y2='730' stroke='#e5e7eb'/>
+<text x='286.5' y='753' font-family='Segoe UI, Arial, sans-serif' font-size='11' font-weight='400' fill='#6b7280' text-anchor='start'>↑ ↓ move  ·  → ← expand / collapse  ·  Enter select  ·  Esc close</text>
+<text x='1074.5' y='753' font-family='Segoe UI, Arial, sans-serif' font-size='11' font-weight='400' fill='#4f46e5' text-anchor='end'>All views (Ctrl+K) →</text>
+<rect x='20' y='786' width='1160' height='62' rx='6' fill='#fffbeb' stroke='#f59e0b'/>
+<text x='30' y='805' font-family='Segoe UI, Arial, sans-serif' font-size='11' font-weight='400' fill='#92400e' text-anchor='start'>Groups come from a new `group` field in VIEW_OPTIONS; metrics are children of their view (Files &amp; Tools, Change Surface, Productivity, Vision). Search matches label, description and synonyms (nav-filter-match).</text>
+<text x='30' y='821' font-family='Segoe UI, Arial, sans-serif' font-size='11' font-weight='400' fill='#92400e' text-anchor='start'>URL keeps av=&lt;view>; the metric gets an optional am=&lt;metric> param (absent = the default metric, so old links and pins keep working). The pin toggle (☆) stays next to the button.</text>
+<text x='30' y='837' font-family='Segoe UI, Arial, sans-serif' font-size='11' font-weight='400' fill='#92400e' text-anchor='start'>The explanation pane text comes from VIEW_OPTIONS / metric definitions (description + "answers" + "how to read it" + which toolbar controls apply). The All views page (#/map) keeps its flat list.</text>
+</svg>

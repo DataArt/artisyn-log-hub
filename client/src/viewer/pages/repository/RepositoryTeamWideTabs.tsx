@@ -1,4 +1,4 @@
-import { Suspense } from 'react';
+import { type RefObject, Suspense } from 'react';
 import { lazyWithRetry } from '../../lib/lazy-retry';
 import { useAuth } from '../../context/AuthContext';
 import { PageTabsContent } from '../../ui/page-tabs';
@@ -34,6 +34,7 @@ interface RepositoryTeamWideTabsProps {
   teamId?: number;
   searchParams: URLSearchParams;
   onAnalyticsStateChange: (s: AnalyticsState) => void;
+  analyticsReturnFocusRef: RefObject<boolean>;
   onAnalyticsSessionClick: (sessionId: string) => void;
   onOtelReasonFilter: (reason: OtelReasonKey) => void;
   hideHookSessions: boolean;
@@ -50,6 +51,7 @@ export function RepositoryTeamWideTabs({
   teamId,
   searchParams,
   onAnalyticsStateChange,
+  analyticsReturnFocusRef,
   onAnalyticsSessionClick,
   onOtelReasonFilter,
   hideHookSessions,
@@ -78,6 +80,7 @@ export function RepositoryTeamWideTabs({
               }
               return fromParams;
             })()}
+            returnFocusRef={analyticsReturnFocusRef}
             onStateChange={onAnalyticsStateChange}
             onSessionClick={onAnalyticsSessionClick}
           />

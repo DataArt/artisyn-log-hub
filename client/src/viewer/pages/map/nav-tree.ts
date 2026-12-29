@@ -505,7 +505,16 @@ export interface NavFilterResult {
 const WORD_SPLIT = /[^\p{L}\p{N}]+/u;
 const SUBSTRING_MIN_CHARS = 3;
 
-function fieldMatches(word: string, field: string): boolean {
+/** Lower-cased whitespace-separated words of a filter text. */
+export function queryWords(query: string): string[] {
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((w) => w.length > 0);
+}
+
+/** Whether a lower-cased query word matches a label, synonym or description. */
+export function fieldMatches(word: string, field: string): boolean {
   const lower = field.toLowerCase();
   if (lower.split(WORD_SPLIT).some((w) => w.startsWith(word))) return true;
   return word.length >= SUBSTRING_MIN_CHARS && lower.includes(word);
@@ -520,10 +529,7 @@ export function matchNavFilter(
   nodes: readonly NavNode[],
   query: string,
 ): NavFilterResult {
-  const words = query
-    .toLowerCase()
-    .split(/\s+/)
-    .filter((w) => w.length > 0);
+  const words = queryWords(query);
   const matches: string[] = [];
   const expand = new Set<string>();
   const synonymHit: Record<string, string> = {};

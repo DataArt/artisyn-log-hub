@@ -55,13 +55,13 @@ export interface SessionSummaryDerived {
   assistantSteps: number;
   toolCalls: number;
   /**
-   * Lines written across the whole session tree (root + every descendant sub-agent)
-   * when a `codeImpact` is supplied, root-only otherwise. The Code-impact tile's headline.
+   * Added plus removed lines across the whole session tree (root + every descendant sub-agent).
+   * The Code-impact tile's headline. `null` without line counts from the server.
    */
-  linesChanged: number;
+  linesChanged: number | null;
   linesAdded: number | null;
   linesRemoved: number | null;
-  /** `Edit`/`Write`/`MultiEdit` calls, same scope as {@link linesChanged}. */
+  /** `Edit`/`Write`/`MultiEdit` calls; root-only when no `codeImpact` is supplied. */
   filesTouched: number | null;
   /**
    * Of {@link diffTotalCalls}, how many edit calls carried a usable `structuredPatch`
@@ -72,6 +72,8 @@ export interface SessionSummaryDerived {
   diffCoveredCalls: number | null;
   /** Total edit calls the diff-coverage figure is measured against. */
   diffTotalCalls: number | null;
+  /** What the tree's shell commands changed; see `TreeCodeImpact.shell`. */
+  shell: TreeCodeImpact['shell'];
   subAgentCount: number;
   workflowCount: number;
   delegationCostShare: number | null;
@@ -109,12 +111,13 @@ const EMPTY_RESULT: SessionSummaryDerived = {
   promptCount: 0,
   assistantSteps: 0,
   toolCalls: 0,
-  linesChanged: 0,
+  linesChanged: null,
   linesAdded: null,
   linesRemoved: null,
   filesTouched: null,
   diffCoveredCalls: null,
   diffTotalCalls: null,
+  shell: null,
   subAgentCount: 0,
   workflowCount: 0,
   delegationCostShare: null,
@@ -295,7 +298,7 @@ export function computeSessionSummaryDerived(input: {
   // is already tree-scoped whenever the same `codeImpact` was threaded into
   // `computeSessionInfoDerived`, so preferring `codeImpact.filesTree` here only matters for a
   // caller that threaded it into one and not the other — and keeps the two in step regardless.
-  const linesChanged = codeImpact?.linesTree ?? summary.linesChanged;
+  const linesChanged = codeImpact?.linesTree ?? null;
   // D1 — the diff pair comes from `codeImpact` only (`rootStats` + `subagentStats`).
   const linesAdded = codeImpact?.linesAdded ?? null;
   const linesRemoved = codeImpact?.linesRemoved ?? null;
@@ -303,6 +306,7 @@ export function computeSessionSummaryDerived(input: {
     codeImpact?.filesTree ?? info.derived?.filesEditedWritten ?? null;
   const diffCoveredCalls = codeImpact?.diffCoveredCalls ?? null;
   const diffTotalCalls = codeImpact?.diffTotalCalls ?? null;
+  const shell = codeImpact?.shell ?? null;
   // Tree-scoped on purpose: the Delegation tile sits beside the Code-impact tile, whose
   // secondary already counts every descendant, so the narrow `Task`-activation count read
   // `0 agents` next to `… in 11 sub-agents` on any workflow-driven session.
@@ -383,6 +387,7 @@ export function computeSessionSummaryDerived(input: {
     filesTouched,
     diffCoveredCalls,
     diffTotalCalls,
+    shell,
     subAgentCount,
     workflowCount,
     delegationCostShare,

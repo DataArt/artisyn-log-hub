@@ -10,27 +10,27 @@ artisyn-log-hub server. Installation, configuration and the full list of setting
 <!-- The {{…}} tokens below are filled in by scripts/build-hooks-installer.js when the plugin is
 packed (hook version, release tag); in the source repository they stay as they are. -->
 
-This is hook `5.5.0`.
+This is hook `5.6.0`.
 
 1. **Minified, not obfuscated.** The JavaScript in `scripts/` is minified, so it is hard to read as
    shipped. It is minified, not obfuscated or encrypted, and nothing is hidden: there is no extra
    logic and there are no network calls beyond those documented here and in
    [INSTALL_HOOK.md](./INSTALL_HOOK.md).
 2. **The readable sources.** If that is a concern, or for a security review, the readable sources
-   are in the public repository at the tag of the Log Hub release that ships hook `5.5.0` ([repository](https://github.com/DataArt/artisyn-log-hub)) (`hook/.claude/telemetry_tool/` and `packages/`).
+   are in the public repository at the tag of the Log Hub release that ships hook `5.6.0` ([repository](https://github.com/DataArt/artisyn-log-hub)) (`hook/.claude/telemetry_tool/` and `packages/`).
    They build to exactly these files: in `hook/` of that checkout run
    `npm ci --ignore-scripts && npm run build` and compare `hook/build/*.js` with `scripts/*.js`.
 3. **The source maps.** The source maps that map every shipped line back to those sources are
-   attached to the Log Hub release that ships hook `5.5.0` ([releases page](https://github.com/DataArt/artisyn-log-hub/releases)) as `log-hub-hook-5.5.0-sourcemaps.zip`. They are only for audit and readable stack
+   attached to the Log Hub release that ships hook `5.6.0` ([releases page](https://github.com/DataArt/artisyn-log-hub/releases)) as `log-hub-hook-5.6.0-sourcemaps.zip`. They are only for audit and readable stack
    traces: the hook runs without them and needs no network to work.
 4. **Fetch them.** Run one of these in the installed `scripts/` folder
    (`.artisyn/marketplace/plugins/log-hub-hooks/scripts/`); it leaves each `.map` next to its
    `.js`. Replace `<tag>` with the tag of that release (this copy was built outside a release).
    - Windows (PowerShell; `curl.exe` and `tar` ship with Windows 10+):
-     `curl.exe -fLo maps.zip https://github.com/DataArt/artisyn-log-hub/releases/download/<tag>/log-hub-hook-5.5.0-sourcemaps.zip; tar -xf maps.zip; Remove-Item maps.zip`
+     `curl.exe -fLo maps.zip https://github.com/DataArt/artisyn-log-hub/releases/download/<tag>/log-hub-hook-5.6.0-sourcemaps.zip; tar -xf maps.zip; Remove-Item maps.zip`
    - Linux / macOS (`unzip`, or a `tar` that reads zip files — GNU tar, the default on most Linux
      distributions, does not):
-     `curl -fLo maps.zip https://github.com/DataArt/artisyn-log-hub/releases/download/<tag>/log-hub-hook-5.5.0-sourcemaps.zip && { unzip -oq maps.zip || tar -xf maps.zip; } && rm maps.zip`
+     `curl -fLo maps.zip https://github.com/DataArt/artisyn-log-hub/releases/download/<tag>/log-hub-hook-5.6.0-sourcemaps.zip && { unzip -oq maps.zip || tar -xf maps.zip; } && rm maps.zip`
 
 ## Install and requirements
 
@@ -67,7 +67,7 @@ repository is not recorded at all (INSTALL_HOOK.md § "A session that moves to a
 |---|---|---|
 | `UserPromptSubmit` | `telemetry-hook.js` | Writes a `prompt_start` record: the prompt text, git context (remote, repo root, branch, `user.name`). At most once a minute, starts a background upload (`prompt-upload-hook.js`) and re-arms the OTEL receiver. |
 | `SessionStart` | `lifecycle-hook.js` | Writes a record with the git context (remote, repo root, branch, `user.name`); starts the shared loopback receiver if none is running — since hook `3.0.0` whether OTEL is enabled or not, because it is also the background log uploader — and, when OTEL is enabled, checks that Claude Code's exporter points at it. Warns about an outdated Node.js. |
-| `PostToolUse` | `lifecycle-hook.js` | Writes the tool name, tool input, tool-use id, agent id/type and, for edit tools, added/removed line counts. The tool's output is not copied into this record. |
+| `PostToolUse` | `lifecycle-hook.js` | Writes the tool name, tool input, tool-use id, agent id/type and, for edit tools, added/removed line counts; for shell commands (since `5.6.0`), the paths and line counts of the files they changed, when Claude Code reports them. The tool's output is not copied into this record. |
 | `PostToolUseFailure` | `lifecycle-hook.js` | Writes the tool name, tool input, error text and (since `2.24.0`) tool-use id. |
 | `PermissionRequest` | `lifecycle-hook.js` | Writes the tool name and tool input. |
 | `PermissionDenied` | `lifecycle-hook.js` | Writes the tool name and tool input, plus (since `2.24.0`) the tool-use id and the denial reason. |

@@ -127,7 +127,7 @@ export async function loadArtisynRootsBySessionIds(
  * reason: the records for every node of a tree ride on the *root's* artisyn log, and a
  * `claude-subagent` session has none of its own.
  *
- * Only three fields per event are projected out of the body, in SQL. The `PostToolUse` event
+ * Only four fields per event are projected out of the body, in SQL. The `PostToolUse` event
  * also carries `tool_input`, which for a `Write` holds an entire file, so pulling whole
  * bodies into Node on every transcript upload would be materially more expensive than the
  * extraction it feeds. The projected rows are handed to the one parser
@@ -163,12 +163,13 @@ export async function loadSessionTreeEditRecords(
     SELECT
       evt->>'tool_use_id' AS tool_use_id,
       evt->>'agent_id' AS agent_id,
-      evt->'edit_result' AS edit_result
+      evt->'edit_result' AS edit_result,
+      evt->'shell_result' AS shell_result
     FROM artisyn_log al
     CROSS JOIN LATERAL ${sql.raw(logBlocksText('al'))} AS b
     CROSS JOIN LATERAL jsonb_array_elements(b.body) WITH ORDINALITY AS t(evt, no)
     WHERE evt->>'hook_event_name' = 'PostToolUse'
-      AND evt->'edit_result' IS NOT NULL
+      AND (evt->'edit_result' IS NOT NULL OR evt->'shell_result' IS NOT NULL)
     ORDER BY b.first_line + t.no
   `);
 
@@ -176,6 +177,7 @@ export async function loadSessionTreeEditRecords(
     tool_use_id: string | null;
     agent_id: string | null;
     edit_result: unknown;
+    shell_result: unknown;
   }[];
 
   return extractEditResultRecords(
@@ -185,6 +187,7 @@ export async function loadSessionTreeEditRecords(
         tool_use_id: row.tool_use_id,
         agent_id: row.agent_id,
         edit_result: row.edit_result,
+        shell_result: row.shell_result,
       })),
     ),
   );

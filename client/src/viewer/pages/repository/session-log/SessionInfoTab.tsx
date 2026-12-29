@@ -82,10 +82,9 @@ export function SessionInfoTab({
   // Tokens & Cost table is unknown rather than zero. `pricing === undefined` means the
   // rates are still loading and must not be mistaken for "unpriced".
   // The headline is the tree figure (root + every descendant); the own/tree split
-  // moves to the row's secondary line. Falls back to the root-only parse when no
-  // `codeImpact` was threaded in.
-  const linesChangedDisplay =
-    codeImpact?.linesTree ?? parsedLogs?.summary.linesChanged ?? 0;
+  // moves to the row's secondary line. Null = the server has no line counts for the session.
+  const linesTree = codeImpact?.linesTree ?? null;
+  const linesOwn = codeImpact?.linesOwn ?? null;
 
   const sessionModel = parsedLogs?.summary.model ?? null;
   const unpricedModel =
@@ -248,16 +247,12 @@ export function SessionInfoTab({
           <InfoRow
             label="Lines changed"
             secondary={
-              parsedLogs
-                ? scopeSecondary(
-                    codeImpact,
-                    codeImpact?.linesOwn ?? linesChangedDisplay,
-                    linesChangedDisplay,
-                  )
+              linesTree !== null && linesOwn !== null
+                ? scopeSecondary(codeImpact, linesOwn, linesTree)
                 : undefined
             }
           >
-            {val(parsedLogs ? formatInt(linesChangedDisplay) : null)}
+            {val(linesTree !== null ? formatInt(linesTree) : null)}
           </InfoRow>
           <InfoRow label="Log size (events)">
             {val(

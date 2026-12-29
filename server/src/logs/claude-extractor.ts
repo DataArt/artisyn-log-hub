@@ -1,4 +1,5 @@
 import { shellOfTool } from '@loghub/bash-view';
+import { readShellChanges, type ShellChanges } from '@loghub/tool-monitor';
 import { readBinaryInfo } from '@loghub/binary-stub';
 import type { FileCategory, ServiceTierTokens } from '../database/schema/index';
 import type { RawChangedPath } from './change-surface/change-surface.types';
@@ -23,6 +24,7 @@ import {
   countCommits,
   countEditInputPatchLines,
   countPatchLines,
+  movesGitWorkingTree,
   countPullRequests,
   createToolStatRow,
   mcpServerOfTool,
@@ -61,6 +63,15 @@ export function shellInvocationsOf(
     commits: countCommits(command, shell),
     prs: countPullRequests(command, shell),
   };
+}
+
+/** Whether the call is a shell command that moves the working tree with git. */
+function isWorkingTreeMove(name: string, input: AnyRecord | null): boolean {
+  const shell = shellOfTool(name);
+  const command = shell === null ? null : asString(input?.['command']);
+  return (
+    shell !== null && command !== null && movesGitWorkingTree(command, shell)
+  );
 }
 
 /**
@@ -367,9 +378,9 @@ export interface ClaudeStats {
   mcpCallsTotal: number;
   mcpCallsByServer: Record<string, number>;
   /**
-   * Diff-based productivity counters. Deliberately additive to `linesChanged` above,
-   * which counts lines *written* by Edit/Write with no delta and no removals and keeps its
-   * existing semantics and consumers untouched.
+   * Diff-based lines of the Edit/Write calls and of the shell commands. `linesChanged` above
+   * counts lines *written* by Edit/Write, with no delta and no removals; it is kept for the API
+   * only.
    */
   linesAdded: number;
   linesRemoved: number;
@@ -384,8 +395,17 @@ export interface ClaudeStats {
    */
   diffLinesCoveredCalls: number;
   diffLinesTotalCalls: number;
+  /** `Bash` / `PowerShell` calls. */
+  shellCalls: number;
+  /** The shell calls with recorded file changes. */
+  shellChangeCalls: number;
+  /** The part of `linesAdded` / `linesRemoved` that shell commands made. */
+  shellLinesAdded: number;
+  shellLinesRemoved: number;
+  /** Files changed by shell commands without a recorded diff, counted once per call. */
+  shellFilesWithoutLines: number;
   /**
-   * Change surface: one entry per raw `file_path` this session's Edit/Write calls
+   * Change surface: one entry per raw path this session's Edit/Write calls and shell commands
    * touched, with the same `{added, removed}` precedence chain the session-level
    * `linesAdded`/`linesRemoved` above are fed by — the two are
    * accumulated in the same loop precisely so they cannot disagree.
@@ -485,6 +505,8 @@ interface PendingToolCall {
    * only available at join time, so they are applied there, not here.
    */
   createsFile: boolean;
+  /** A shell command that runs git to move the working tree: its file diff is not counted. */
+  movesWorkingTree: boolean;
 }
 
 /**
@@ -508,6 +530,8 @@ export interface HookEditRecord {
   removed: number | null;
   changeKind: 'added' | 'modified' | null;
   filePath: string | null;
+  /** File changes of a shell call. Set only when the hook sent them. */
+  shellChanges?: ShellChanges;
 }
 
 /**
@@ -527,6 +551,8 @@ interface ToolResultRecord {
   patchCounts: PatchLineCounts | null;
   /** `toolUseResult.type === 'create'`. */
   createdFile: boolean;
+  /** `readShellChanges` of `toolUseResult`. */
+  shellChanges: ShellChanges | null;
   /** The result line's top-level `toolDenialKind`, when Claude Code recorded one. */
   denialKind: string | null;
   /**
@@ -1235,6 +1261,7 @@ export function extractClaudeStats(
                 name === 'Edit' && input !== null
                   ? asString(input['old_string']) === ''
                   : false,
+              movesWorkingTree: isWorkingTreeMove(name, input),
             });
             if (messageKey !== null) {
               toolUseBlocksByMessage.set(
@@ -1310,6 +1337,7 @@ export function extractClaudeStats(
                     },
               patchCounts: countPatchLines(toolUseResult),
               createdFile: toolUseResult?.['type'] === 'create',
+              shellChanges: readShellChanges(toolUseResult),
               denialKind,
               backgroundTaskId: matchBackgroundAckInContent(b['content']),
             });
@@ -1433,11 +1461,32 @@ export function extractClaudeStats(
   let linesRemoved = 0;
   let diffLinesCoveredCalls = 0;
   let diffLinesTotalCalls = 0;
+  let shellCalls = 0;
+  let shellChangeCalls = 0;
+  let shellLinesAdded = 0;
+  let shellLinesRemoved = 0;
+  let shellFilesWithoutLines = 0;
   // Raw `file_path` → its accumulated facts. Keyed on the verbatim spelling; two
   // spellings of one logical file are collapsed later, by `path_key`, once a repo root is
   // known. Aggregating here as well would need normalisation the
   // extractor deliberately cannot do.
   const changedPathAcc = new Map<string, RawChangedPath>();
+  const changedPathOf = (rawPath: string): RawChangedPath => {
+    let entry = changedPathAcc.get(rawPath);
+    if (entry === undefined) {
+      entry = {
+        rawPath,
+        editCalls: 0,
+        diffCoveredCalls: 0,
+        linesAdded: 0,
+        linesRemoved: 0,
+        createdByAnyCall: false,
+        deletedByAnyCall: false,
+      };
+      changedPathAcc.set(rawPath, entry);
+    }
+    return entry;
+  };
 
   for (const call of toolCalls) {
     const result = call.id !== null ? (toolResults.get(call.id) ?? null) : null;
@@ -1522,18 +1571,7 @@ export function extractClaudeStats(
       // disagree with the session total, and a call is credited to exactly one source.
       const filePath = call.filePath ?? hookRecord?.filePath ?? null;
       if (filePath !== null && filePath !== '') {
-        let entry = changedPathAcc.get(filePath);
-        if (entry === undefined) {
-          entry = {
-            rawPath: filePath,
-            editCalls: 0,
-            diffCoveredCalls: 0,
-            linesAdded: 0,
-            linesRemoved: 0,
-            createdByAnyCall: false,
-          };
-          changedPathAcc.set(filePath, entry);
-        }
+        const entry = changedPathOf(filePath);
         entry.editCalls += 1;
         if (counts !== null) {
           entry.diffCoveredCalls += 1;
@@ -1552,7 +1590,39 @@ export function extractClaudeStats(
         }
       }
     }
+
+    if (shellOfTool(call.name) !== null) {
+      shellCalls += 1;
+      const changes = call.movesWorkingTree
+        ? null
+        : (result?.shellChanges ??
+          (call.id !== null
+            ? hookEditRecords?.get(call.id)?.shellChanges
+            : undefined) ??
+          null);
+      if (changes !== null) {
+        shellChangeCalls += 1;
+        shellFilesWithoutLines += changes.unnamedFiles;
+        for (const file of changes.files) {
+          const entry = changedPathOf(file.filePath);
+          entry.editCalls += 1;
+          if (file.changeKind === 'added') entry.createdByAnyCall = true;
+          if (file.changeKind === 'deleted') entry.deletedByAnyCall = true;
+          if (file.added === null || file.removed === null) {
+            shellFilesWithoutLines += 1;
+            continue;
+          }
+          entry.diffCoveredCalls += 1;
+          entry.linesAdded += file.added;
+          entry.linesRemoved += file.removed;
+          shellLinesAdded += file.added;
+          shellLinesRemoved += file.removed;
+        }
+      }
+    }
   }
+  linesAdded += shellLinesAdded;
+  linesRemoved += shellLinesRemoved;
 
   const requestCalls = new Map<string, RequestCallFacts>();
   for (const [requestId, entry] of requestLines) {
@@ -1604,6 +1674,11 @@ export function extractClaudeStats(
     turnCount: promptMap.size,
     diffLinesCoveredCalls,
     diffLinesTotalCalls,
+    shellCalls,
+    shellChangeCalls,
+    shellLinesAdded,
+    shellLinesRemoved,
+    shellFilesWithoutLines,
     changedPaths: [...changedPathAcc.values()],
     tokenByServiceTier,
     toolStats: [...toolStatRows.values()],

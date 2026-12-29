@@ -13,8 +13,11 @@
  *
  * WHAT IT MUST NOT DO. It never persists the payload it reads. `tool_response` contains the file's
  * new content, the patch text and — for other tools — command output; only four derived values
- * leave this function. `Read`, `Bash`, `Glob` and every other tool return `null` before
- * anything is inspected, so their results are not so much as looked at.
+ * leave this function. `Read`, `Glob` and every other tool return `null` before anything is
+ * inspected, so their results are not so much as looked at. For a shell call only the file diff
+ * that Claude Code adds to the result (`bashEditDiff`) is read, never the command's output:
+ * `deriveShellChanges` returns paths and line counts, by the rule the server uses too
+ * (`@loghub/tool-monitor`, docs/knowledgebase/algorithms/shell-file-changes.md).
  *
  * ONE DEFINITION. The counting rule below is a **verbatim port** of
  * `server/src/logs/tool-stats.ts` → `countPatchLines()`, which is the source of truth. Two
@@ -25,6 +28,8 @@
  * `tool-stats.spec.ts` run through their own implementation. If you change one, change the other
  * and the fixture together.
  */
+
+const { readShellChanges } = require('@loghub/tool-monitor');
 
 /**
  * The tools whose results are inspected at all. Mirrors `server/src/logs/edit-tools.ts`'s
@@ -113,7 +118,7 @@ function countPatchLines(toolResponse) {
  * call has nothing to report.
  *
  * `null` for:
- * - every non-edit tool (`Read`, `Bash`, `Glob`, …) — their results are never inspected;
+ * - every non-edit tool (`Read`, `Bash`, `Glob`, …);
  * - an edit call whose payload carries no countable diff (absent, string-form, or over the CLI's
  *   own patch cap), which leaves the call **uncovered**. The server joins on `tool_use_id`, so an
  *   absent record simply means this source contributed nothing, never an error.
@@ -145,9 +150,22 @@ function deriveEditResultCounts(toolName, toolResponse) {
   };
 }
 
+/**
+ * The files a `Bash` / `PowerShell` call changed, from the `bashEditDiff` Claude Code adds to the
+ * result; `null` when it recorded none. The server decides which commands count.
+ *
+ * @param {string|null|undefined} toolName
+ * @param {*} toolResponse the raw `tool_response` — read, never stored
+ * @returns {import('@loghub/tool-monitor').ShellChanges|null}
+ */
+function deriveShellChanges(toolName, toolResponse) {
+  return toolName === 'Bash' || toolName === 'PowerShell' ? readShellChanges(toolResponse) : null;
+}
+
 module.exports = {
   EDIT_WRITE_TOOL_NAMES,
   countContentLines,
   countPatchLines,
   deriveEditResultCounts,
+  deriveShellChanges,
 };

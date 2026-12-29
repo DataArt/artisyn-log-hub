@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { DateRange } from 'react-day-picker';
 import {
@@ -15,16 +21,9 @@ import {
   type TagFilter,
 } from '../../../lib/session-tags';
 import { useScopedTagValues } from '../useScopedTagValues';
-import {
-  type FilesMetricKey,
-  type VisionMetricKey,
-  type ProductivityMetricKey,
-  buildFilesMetrics,
-} from './metrics';
-import {
-  DEFAULT_CHANGE_SURFACE_METRIC,
-  type ChangeSurfaceMetricKey,
-} from './change-surface-metrics';
+import { buildFilesMetrics, categoryOfMetricKey } from './metrics';
+import { isMetricOfView, isMetricView, resolveMetrics } from './view-metrics';
+import { isEffortTimelineView } from './toolbar-controls';
 import {
   Dialog,
   DialogContent,
@@ -36,23 +35,15 @@ import { Button } from '@/ui/button';
 import { DateRangePicker } from './DateRangePicker';
 import { AnalyticsControls } from './AnalyticsControls';
 import { AnalyticsChartArea } from './AnalyticsChartArea';
-import { isUsageAnalyticsView } from './UsageAnalyticsPanel';
 import { EFFORT_LEVELS } from '@loghub/pricing';
 import { EFFORT_NOT_REPORTED_LABEL } from '../../../lib/effort-split';
 import { EffortSessionCountFootnote } from '../../../components/EffortSplitToggle';
 
-/** The views fed by `analytics/timeline` — the only ones that can group / filter by effort. */
-function isEffortTimelineView(view: AnalyticsState['view']): boolean {
-  return (
-    !isUsageAnalyticsView(view) &&
-    view !== 'change-surface' &&
-    view !== 'budget-burn'
-  );
-}
 import {
   type AnalyticsState,
   DEFAULT_STATE,
   deriveStartEnd,
+  isUsageAnalyticsView,
 } from './analytics-state';
 
 export type { AnalyticsState };
@@ -61,6 +52,8 @@ interface Props {
   repoId: number;
   teamId?: number;
   initialState?: Partial<AnalyticsState>;
+  /** Of the view selector; outlives this component, which is remounted on every view change. */
+  returnFocusRef: RefObject<boolean>;
   onStateChange: (s: AnalyticsState) => void;
   onSessionClick: (sessionId: string) => void;
 }
@@ -69,11 +62,10 @@ export function RepositoryAnalytics({
   repoId,
   teamId,
   initialState,
+  returnFocusRef,
   onStateChange,
   onSessionClick,
 }: Props) {
-  const initialised = useRef(false);
-
   const [state, setState] = useState<AnalyticsState>(() => ({
     ...DEFAULT_STATE,
     ...initialState,
@@ -81,35 +73,16 @@ export function RepositoryAnalytics({
 
   const [errorDismissed, setErrorDismissed] = useState(false);
   const [customPickerOpen, setCustomPickerOpen] = useState(false);
-  const [filesMetric, setFilesMetric] =
-    useState<FilesMetricKey>('linesChanged');
-  const [visionMetric, setVisionMetric] =
-    useState<VisionMetricKey>('imageCount');
-  const [productivityMetric, setProductivityMetric] =
-    useState<ProductivityMetricKey>('linesPerHour');
-  // The Change Surface view's sub-metric, same fixed-default pattern as the three
-  // selectors above.
-  const [changeSurfaceMetric, setChangeSurfaceMetric] =
-    useState<ChangeSurfaceMetricKey>(DEFAULT_CHANGE_SURFACE_METRIC);
 
+  // `onStateChange` writes the URL, so it must not run inside a state updater.
   const mutate = useCallback(
     (patch: Partial<AnalyticsState>) => {
-      setState((prev) => {
-        const next = { ...prev, ...patch };
-        onStateChange(next);
-        return next;
-      });
+      const next = { ...state, ...patch };
+      setState(next);
+      onStateChange(next);
     },
-    [onStateChange],
+    [state, onStateChange],
   );
-
-  // Fire onStateChange only after first render (not during initialisation)
-  useEffect(() => {
-    if (!initialised.current) {
-      initialised.current = true;
-      return;
-    }
-  });
 
   // Memoized so new Date() doesn't create a new query key on every render.
   // Only range/customFrom/customTo drive startDate changes — other state fields don't affect the window.
@@ -255,16 +228,42 @@ export function RepositoryAnalytics({
     return Array.from(set).sort();
   }, [timelineQuery.data]);
 
-  // File categories derived from sessions — drives sub-metric list for "files" view
-  const filesMetrics = useMemo(() => {
+  // File categories derived from sessions; undefined until the timeline data has loaded.
+  const fileCategories = useMemo<string[] | undefined>(() => {
+    if (!timelineQuery.data) return undefined;
     const catSet = new Set<string>();
-    for (const s of timelineQuery.data ?? []) {
+    for (const s of timelineQuery.data) {
       for (const cat of Object.keys(s.fileStatsByCategory ?? {})) {
         catSet.add(cat);
       }
     }
-    return buildFilesMetrics(Array.from(catSet).sort());
+    return Array.from(catSet).sort();
   }, [timelineQuery.data]);
+
+  // The metrics of the "files" view. While the categories load, the category of the chosen metric
+  // is listed alone, so the selector can already name it.
+  const pendingCategory = categoryOfMetricKey(state.metric ?? '');
+  const filesMetrics = useMemo(
+    () =>
+      buildFilesMetrics(
+        fileCategories ??
+          (pendingCategory === undefined ? [] : [pendingCategory]),
+      ),
+    [fileCategories, pendingCategory],
+  );
+
+  const metrics = resolveMetrics(state.view, state.metric, fileCategories);
+  const metric = isMetricView(state.view) ? metrics[state.view] : undefined;
+
+  // A per-category metric (URL `am`) can be checked only against the loaded categories. An unknown
+  // one already renders as the default; this drops it from the state and the URL.
+  const isUnknownMetric =
+    state.metric !== undefined &&
+    isMetricView(state.view) &&
+    !isMetricOfView(state.view, state.metric, fileCategories);
+  useEffect(() => {
+    if (isUnknownMetric) mutate({ metric: undefined });
+  }, [isUnknownMetric, mutate]);
 
   // Team member email list from the query
   const teamMemberEmails = useMemo<string[]>(
@@ -272,9 +271,9 @@ export function RepositoryAnalytics({
     [teamMembersQuery.data],
   );
 
-  // Show user filter only when teamId set, members list is non-empty, and
+  // The user filter is offered only when teamId is set, members list is non-empty, and
   // at least one team member has a session in range
-  const showUserFilter = useMemo(
+  const hasTeamUsers = useMemo(
     () =>
       teamId != null &&
       teamMemberEmails.length > 0 &&
@@ -361,9 +360,11 @@ export function RepositoryAnalytics({
     mutate({ efforts: next });
   }
 
-  function handleViewToggle(value: string) {
-    if (!value) return;
-    mutate({ view: value as AnalyticsState['view'] });
+  function handleViewSelect(
+    view: AnalyticsState['view'],
+    chosenMetric?: string,
+  ) {
+    mutate({ view, metric: chosenMetric });
   }
 
   function handleLayoutToggle(layout: 'vertical' | 'horizontal') {
@@ -383,11 +384,6 @@ export function RepositoryAnalytics({
       : [...state.users, user];
     mutate({ users: next });
   }
-
-  // Budget burn has no Group by, so a groupBy left over from another view never hides its filter.
-  const showBranchFilter =
-    branchList.length > 0 &&
-    (state.groupBy !== 'branch' || state.view === 'budget-burn');
 
   return (
     <div className="flex flex-col h-full gap-4 p-4">
@@ -413,18 +409,14 @@ export function RepositoryAnalytics({
         repoId={repoId}
         teamId={teamId}
         branchList={branchList}
-        showBranchFilter={showBranchFilter}
-        showUserFilter={showUserFilter}
+        hasTeamUsers={hasTeamUsers}
         teamMemberEmails={teamMemberEmails}
-        filesMetric={filesMetric}
+        metric={metric}
         filesMetrics={filesMetrics}
-        visionMetric={visionMetric}
-        productivityMetric={productivityMetric}
-        changeSurfaceMetric={changeSurfaceMetric}
+        returnFocusRef={returnFocusRef}
         attributeDefinitions={attributeDefinitions}
         tagValues={tagValuesQuery.data}
         onTagsChange={handleTagsChange}
-        effortAvailable={effortAvailable}
         extraEffortLevels={extraEffortLevels}
         onEffortsChange={handleEffortsChange}
         onRangeToggle={handleRangeToggle}
@@ -434,11 +426,7 @@ export function RepositoryAnalytics({
         onToggleBranch={toggleBranch}
         onToggleUser={toggleUser}
         onLayoutToggle={handleLayoutToggle}
-        onViewToggle={handleViewToggle}
-        onFilesMetricChange={setFilesMetric}
-        onVisionMetricChange={setVisionMetric}
-        onProductivityMetricChange={setProductivityMetric}
-        onChangeSurfaceMetricChange={setChangeSurfaceMetric}
+        onViewSelect={handleViewSelect}
       />
 
       {/* Custom date range picker dialog */}
@@ -462,10 +450,10 @@ export function RepositoryAnalytics({
         isFetching={timelineQuery.isFetching}
         isEmpty={isEmpty}
         sessions={timelineQuery.data ?? []}
-        filesMetric={filesMetric}
-        visionMetric={visionMetric}
-        productivityMetric={productivityMetric}
-        changeSurfaceMetric={changeSurfaceMetric}
+        filesMetric={metrics.files}
+        visionMetric={metrics.vision}
+        productivityMetric={metrics.productivity}
+        changeSurfaceMetric={metrics['change-surface']}
         changeSurfaceTimeline={changeSurfaceQuery.data}
         changeSurfaceFetching={changeSurfaceQuery.isFetching}
         changeSurfaceError={changeSurfaceQuery.isError}

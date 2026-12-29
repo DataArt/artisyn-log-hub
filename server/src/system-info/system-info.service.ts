@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -256,7 +256,7 @@ export class SystemInfoService implements OnModuleDestroy {
 
     await new Promise<void>((resolve, reject) => {
       const output = fs.createWriteStream(filePath);
-      const archive = archiver('zip', { zlib: { level: 9 } });
+      const archive = new ZipArchive({ zlib: { level: 9 } });
 
       output.on('close', () => resolve());
       output.on('error', (err) => reject(err));

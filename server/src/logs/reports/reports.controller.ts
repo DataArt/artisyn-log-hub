@@ -490,11 +490,12 @@ export class ReportsController {
   // the chart incapable of disagreeing.
   /**
    * Returns how many files, folders and lines the sessions of a period changed, how concentrated
-   * the changes were, and what share of the repository they touched. Only edits made with the file
-   * tools of Claude Code are known. Counts the sessions that started in the period, sub-agents
-   * included; deleted sessions and those without a prompt or a transcript are left out. In a team
-   * with restricted access only the owner and the managers may call it with `teamId`; anyone else
-   * gets a 403.
+   * the changes were, and what share of the repository they touched. Counts edits by the file
+   * tools (Edit, Write, MultiEdit) and the file changes that Claude Code recorded for shell
+   * commands; `git checkout`, `git pull` and similar commands do not count. Counts the sessions
+   * that started in the period, sub-agents included; deleted sessions and those without a prompt
+   * or a transcript are left out. In a team with restricted access only the owner and the
+   * managers may call it with `teamId`; anyone else gets a 403.
    */
   @Get(':repoId/reports/change-surface')
   @PatReadable({
@@ -749,11 +750,12 @@ export class ReportsController {
   // shared through `parseAnalyticsQuery()` / `resolveUsageScope()`.
 
   /**
-   * Returns how often each tool was called, how often it failed and how long it took. Counts the
-   * sessions that started in the period, sub-agents included; deleted sessions and those without a
-   * prompt or a transcript are left out. In a team with restricted access only the owner and the
-   * managers may call it with `teamId`; anyone else gets a 403. The same data as `GET
-   * /api/v1/repositories/{repoId}/analytics/tools`.
+   * Returns how often each tool was called, how often it failed and how long it took, and which
+   * categories of files were read. Counts the sessions that started in the period, sub-agents
+   * included; deleted sessions and those without a prompt or a transcript are left out. In a team
+   * with restricted access only the owner and the managers may call it with `teamId`; anyone else
+   * gets a 403. The same data as `GET /api/v1/repositories/{repoId}/analytics/tools`, without
+   * `activityBuckets` and the `activity` of the rows.
    */
   @Get(':repoId/reports/tool-analytics')
   @PatReadable({
@@ -782,7 +784,7 @@ export class ReportsController {
       attr,
       tag,
     });
-    return this.toolAnalyticsService.build(repoIds, scope);
+    return this.toolAnalyticsService.build(repoIds, scope, { activity: false });
   }
 
   /**

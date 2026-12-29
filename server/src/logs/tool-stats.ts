@@ -571,6 +571,15 @@ function isFlagToken(token: string): boolean {
  *   only right after a flag, otherwise it is the (non-commit) subcommand and the scan stops.
  */
 function isCommitInvocation(segment: string, shell: ShellKind): boolean {
+  return isGitInvocation(segment, shell, isCommitToken);
+}
+
+/** The same check for any git subcommand that `isSubcommand` accepts. */
+function isGitInvocation(
+  segment: string,
+  shell: ShellKind,
+  isSubcommand: (token: string) => boolean,
+): boolean {
   let rest = segment.replace(/^\s+/, '');
   if (shell === 'powershell') {
     rest = rest.replace(/^&\s*/, '').replace(/^['"]/, '');
@@ -584,7 +593,7 @@ function isCommitInvocation(segment: string, shell: ShellKind): boolean {
   let previousWasFlag = false;
   for (const token of rest.split(/\s+/)) {
     if (token === '') continue;
-    if (isCommitToken(token)) return true;
+    if (isSubcommand(token)) return true;
     if (isFlagToken(token)) {
       previousWasFlag = true;
       continue;
@@ -651,6 +660,30 @@ export function countCommits(
     if (isCommitInvocation(segment, shell)) count += 1;
   }
   return count;
+}
+
+/** Git subcommands that rewrite tracked files from the history or undo local changes. */
+const TREE_MOVING_SUBCOMMAND =
+  /^(?:am|checkout|cherry-pick|merge|pull|rebase|reset|restore|revert|stash|switch)(?![-\w])/;
+
+/**
+ * Whether a `Bash` / `PowerShell` command runs git in a way that moves the working tree. The files
+ * such a command changes are not the agent's own edits, so its file diff is not counted. The scan
+ * is the one of `countCommits`.
+ */
+export function movesGitWorkingTree(
+  command: string,
+  shell: ShellKind = 'bash',
+): boolean {
+  const separators = shell === 'powershell' ? PS_SEPARATORS : BASH_SEPARATORS;
+  return command
+    .slice(0, COMMIT_SCAN_MAX_CHARS)
+    .split(separators)
+    .some((segment) =>
+      isGitInvocation(segment, shell, (token) =>
+        TREE_MOVING_SUBCOMMAND.test(token),
+      ),
+    );
 }
 
 /**

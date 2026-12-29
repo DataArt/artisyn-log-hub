@@ -9,6 +9,7 @@ import {
   PRODUCTIVITY_METRICS,
   buildFilesMetrics,
   computeProductivityValue,
+  diffLines,
 } from './metrics';
 import { SessionTooltip } from './SessionTooltip';
 import { cacheReadRatio, formatCacheReadRatio } from '@/lib/format';
@@ -63,7 +64,7 @@ function resolveFilesMetricValue(
   key: FilesMetricKey,
 ): number {
   if (key === 'filesEditedWritten') return session.filesEditedWritten ?? 0;
-  if (key === 'linesChanged') return session.linesChanged ?? 0;
+  if (key === 'linesChanged') return diffLines(session);
   const catMatch = /^cat:(.+):(files|bytes)$/.exec(key);
   if (catMatch) {
     const [, cat, field] = catMatch;

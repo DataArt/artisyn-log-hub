@@ -1,5 +1,5 @@
 /**
- * Column sorting for the Tool Analytics table: click a header to sort by it (descending
+ * Column sorting for the Tools table of Usage Ranking: click a header to sort by it (descending
  * first), click again to flip. Rows without a value (no resolved calls, no measured
  * duration) always sink to the bottom, whichever the direction.
  */

@@ -138,7 +138,7 @@ export function EngineerBreakdownTable({ data }: Props) {
               ).toFixed(1)}
             </td>
             <td className="px-3 py-2 text-right">
-              {data.totalLinesChanged > 0
+              {data.avgCostPerLine > 0
                 ? COST_PER_LINE_FORMAT(data.avgCostPerLine)
                 : '–'}
             </td>

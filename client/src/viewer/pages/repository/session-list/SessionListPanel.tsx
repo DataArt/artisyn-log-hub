@@ -326,7 +326,7 @@ export function SessionListPanel({
                   sessionCount={b.sessionCount}
                   latestEndTime={b.latestEndTime}
                   totalWorkTimeMs={b.totalWorkTimeMs}
-                  totalLinesChanged={b.totalLinesChanged}
+                  totalLinesChanged={b.totalLinesAdded + b.totalLinesRemoved}
                   totalCost={b.totalCost}
                   repoId={repoId}
                   teamId={teamId}

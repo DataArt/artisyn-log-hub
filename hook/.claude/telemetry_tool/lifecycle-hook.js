@@ -18,7 +18,7 @@ const {writeTelemetry} = require('./write-telemetry');
 const {hookLog} = require('./hook-log');
 const {resolveSessionCwd, logSessionMove, logSessionContext} = require('./hook-guards');
 const {announceOtelSession, isReceiverWanted, maybeReArmOtelSession} = require('./otel-register');
-const {deriveEditResultCounts} = require('./edit-result-counts');
+const {deriveEditResultCounts, deriveShellChanges} = require('./edit-result-counts');
 const {checkOtelEndpoints, snapshotUserSettingsEnv} = require('./otel-endpoint-check');
 const {resolveClaudeVersion} = require('./otel-status');
 const {checkNodeVersion} = require('./node-version-check');
@@ -181,6 +181,8 @@ async function runUserStateBootstrap(cwd, sessionId, config) {
           // being recorded as a zero-line change.
           const editResult = deriveEditResultCounts(input.tool_name, input.tool_response);
           if (editResult) event.edit_result = editResult;
+          const shellResult = deriveShellChanges(input.tool_name, input.tool_response);
+          if (shellResult) event.shell_result = shellResult;
         }
         break;
 

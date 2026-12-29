@@ -240,7 +240,7 @@ Events: `/clear` (the `<command-name>` line comes first, it does **not** qualify
 | Tools (tree), calls | Bash 8 (success 5 / failure 2 / unresolved 1; failureRate **28.6 %**), Read 14 (13 / 0 / 1), Edit 411, Write 5, Agent 3, Skill 2, Workflow 1, mcp 3 (postgres 2, playwright 1); **total 447** |
 | avgCostPerSession | 2.9469 / 10 = **$0.2947** |
 | avgCostPerLine | 2.9469 / 534 = **$0.0055** |
-| avgLinesPerHour | 534·3600/1460 = **1316.7** |
+| avgLinesPerHour | (518 + 410)·3600/1460 = **2288.2** |
 | Change surface (union over the period) | depends on GS-09 (400 files) and shared paths, so for the report it is fixed in `expected.json`, assembled when GS-09 is built; for scenarios S-SESS-09/10/11 the numbers of the individual sessions matter |
 
 ### 2.5 Which features each golden session checks and which old groups it replaces
@@ -298,7 +298,7 @@ Events: `/clear` (the `<command-name>` line comes first, it does **not** qualify
 | S-ANLT-03 | Analytics: productivity, files, cache ratio, the horizontal view and state in the URL | UI | P1 | 60 |
 | S-REPT-01 | Executive Summary: totals, filters, period, PDF | UI+API | P0 | 45 |
 | S-REPT-02 | Cache Read Ratio: ratio of sums, the "root / with descendants" pair, causes, threshold | UI+API | P0 | 45 |
-| S-REPT-03 | The Tool Analytics / Token Usage / Productivity Counters / Active Sessions reports equal the Analytics views | UI+API | P1 | 15 |
+| S-REPT-03 | The Usage Ranking / Token Usage / Productivity Counters / Active Sessions reports equal the Analytics views | UI+API | P1 | 15 |
 | S-REPT-04 | Harness Usage report: inventory versus usage | UI+API | P1 | 40 |
 | S-REPT-05 | Change Surface: the Analytics chart and the report give the same numbers | UI+API | P1 | 45 |
 | S-REPT-06 | Claude Code versions: outdated sessions | UI+API | P2 | 25 |
@@ -332,7 +332,7 @@ Common setup for every scenario unless stated otherwise: user U1 is logged in (s
 - **Checks:**
   - API: `totalCost = 0.0825`, branch `main`, `firstPrompt` of the first prompt line.
   - Summary: Cost `$0.0825`, Turns 3, Change surface 100 (focused).
-  - Info: Prompts 3 (the `isMeta` line does not count), Autonomous work time 0:02:45, Duration 0:10:30, Edit/write calls 3, Lines changed **19** (written), Lines / autonomous hr 19/(165/3600) = **414.5**, Cost / autonomous hr 0.0825/(165/3600) = **$1.80**, Cost / line 0.0825/19 = **$0.0043**, Cache read ratio **66.7 %**, Calculated approx. total `$0.0825`.
+  - Info: Prompts 3 (the `isMeta` line does not count), Autonomous work time 0:02:45, Duration 0:10:30, Edit/write calls 3, Lines changed **18** (17 + 1), Lines / autonomous hr 18/(165/3600) = **392.7**, Cost / autonomous hr 0.0825/(165/3600) = **$1.80**, Cost / line 0.0825/18 = **$0.0046**, Cache read ratio **66.7 %**, Calculated approx. total `$0.0825`.
   - Statistics: Input 3 000, Output 2 000, Cache read 20 000, Cache write 10 000 (5m 10 000 / 1h 0); Read 3, Edit 2, Write 1, Bash 2, failures 0.
   - Logs: turn costs `$0.0429 / $0.0267 / $0.0129`, cache_ratio pills 57.1 % / 73.5 % / 78.1 %.
   - The number in the list, in Summary, in Info and in the API is one and the same (one source of truth, set by `expected.json`, not by a formula in the test).
@@ -425,7 +425,7 @@ Common setup for every scenario unless stated otherwise: user U1 is logged in (s
 - **Checks:**
   - API: `totalCost = 0.1173` (including the grandchild B 0.0228), 3 `subagents`, B's `parentSessionId = A`.
   - Logs: P1 `$0.0228 + $0.0608 = $0.0836`, P2 `$0.0162 + $0.0175 = $0.0337`; sum 0.1173; a sub-agent is not counted twice (neither "in main" nor separately).
-  - Info: Sub-agents spawned **3**, Lines changed **36** (not 0), Cost / line **$0.0033**, Lines / autonomous hr **720**, Autonomous work time 0:03:00 (not extended by background agents).
+  - Info: Sub-agents spawned **3**, Lines changed **30** (27 + 3, not 0), Cost / line **$0.0039**, Lines / autonomous hr **600**, Autonomous work time 0:03:00 (not extended by background agents).
   - Summary: Delegation **66.8 %**, Code impact 36 lines.
   - Statistics: Agent 3, Read 5, Edit 3, Write 1, Bash 1.
   - The session list has no separate rows for A, B, D.
@@ -815,13 +815,13 @@ Common setup for every scenario unless stated otherwise: user U1 is logged in (s
 - **Data/roles:** REPO-GOLD, U1
 - **Steps:**
   1. For the range A..A+13d: `GET .../analytics/tokens`, `.../tools`, `.../productivity`, `.../active-sessions`.
-  2. UI: Analytics → Tokens (Token Breakdown), Tools (Tool analytics), Productivity Counters, Active Sessions.
+  2. UI: Analytics → Tokens (Token Breakdown), Usage Ranking (`tools`), Productivity Counters, Active Sessions.
   3. Turn on the Active Sessions sorting, the limit.
   4. An empty range.
 - **Checks:**
   - Tokens: input **61 400**, output **28 270**, cacheRead **590 000**, cacheCreation **965 600** = 5m **882 600** + 1h **83 000** (labels "Cache creation 5m TTL" / "1h TTL"; the two numbers are not merged).
   - Tools: total calls **447**; Bash 8 (success 5, failures 2, unresolved 1, failureRate **28.6 %**), Read 14 (13 / 0 / 1), Edit 411, Write 5, Agent 3, Skill 2, Workflow 1; mcp postgres 2 and playwright 1, the MCP servers are grouped, "mainAgent" versus "subAgent" split the tree's calls.
-  - Productivity Counters: lines added **518**, removed **410**, commits **3**, pull requests **1**, "over 416 of 416 Edit/Write calls"; no "Lines changed (written)" label in the same form.
+  - Productivity Counters: lines added **518**, removed **410**, commits **3**, pull requests **1**, "over 416 of 416 Edit/Write calls".
   - Active Sessions: 10 rows, ordered by last activity descending, GS-06b `totalCost = null` (the "no pricing" badge), GS-04 `1.4000`, GS-02 toolCalls 13 (across the tree).
   - The empty range: zeros/"No data for the selected period".
 - **Replaces:** `API/usage-analytics.e2e-spec.ts` (28), `E2E/usage-analytics.spec.ts` (12), `CU/usage-analytics-format.test.ts` (13, part), `CU/productivity-metrics.test.ts` (11, part), `SRV/logs/analytics/*` unit (parts). Closes F.3 #30. ≈ 50.
@@ -832,14 +832,14 @@ Common setup for every scenario unless stated otherwise: user U1 is logged in (s
 - **Priority:** P1
 - **Data/roles:** REPO-GOLD, U1
 - **Steps:**
-  1. Open Analytics with the range A..A+13d, the Files view ("Lines changed (written)" and "Edit/write calls").
+  1. Open Analytics with the range A..A+13d, the Files view ("Lines changed" and "Edit/write calls").
   2. The Productivity view: lines/hr, cost/line.
   3. The Cache Read Ratio view: paired "root / with descendants" columns.
   4. Switch the layout to horizontal (`al=horizontal`), grouping by branch (`ag=branch`).
   5. Reload the page (F5), open the same link in a new tab.
   6. Click a row of the horizontal view: the session modal.
 - **Checks:**
-  - Files: GS-02 **36** lines written and **4** calls (the tree, not 0 for the delegator); GS-05 **4**; GS-08 **75** (written); GS-09 **400**.
+  - Files: GS-02 **30** lines changed and **4** calls (the tree, not 0 for the delegator); GS-05 **1**; GS-08 **79**; GS-09 **800**.
   - Productivity: GS-02 lines/hr **720**, cost/line **$0.0033** (both tree-scoped); division by 0 for sessions without edits gives "–"/n/a, not NaN.
   - Cache Read Ratio: GS-02 root **71.4 %**, with descendants **76.3 %**; GS-03 **24.3 %**; the sessions without a denominator (GS-06b, GS-09) are marked **n/a** and excluded from averages; not 0.0 %.
   - `av`, `al`, `ag`, `ar` survive a reload and opening by link (the same view, the same numbers).
@@ -862,7 +862,7 @@ Common setup for every scenario unless stated otherwise: user U1 is logged in (s
   6. `GET .../reports/executive-summary` with the same parameters; `branches=main` and `users=all`.
   7. An empty range (2020-01-01..02).
 - **Checks:**
-  - Tiles: Total Sessions **10**, Total AI Cost **$2.9469**, Avg Cost / Session **$0.2947**, Total Lines Changed **534**, Avg Cost / Line **$0.0055**, Avg Lines / Hour **≈ 1 316.7**, Avg Session Length **2:26**, Active Users **1**.
+  - Tiles: Total Sessions **10**, Total AI Cost **$2.9469**, Avg Cost / Session **$0.2947**, Total Lines Changed **928**, Avg Cost / Line **$0.0032**, Avg Lines / Hour **≈ 2 288.2**, Avg Session Length **2:26**, Active Users **1**.
   - "1 sessions excluded from cost" (GS-06b, `excludedModels = ['claude-unreleased-9']`).
   - Weeks: W1 **$2.7348** (5 sessions), W2 **$0.2121** (5); the sum of the weeks = the total.
   - Model mix by session count: sonnet-4-6 **7** (70 %), haiku-4-5 1, opus-5 1, unknown 1; by cost sonnet-4-6 **0.4979**, haiku-4-5 **1.0490**, opus-5 **1.4000**; the sub-agents (haiku, opus-5 under GS-02) do not count as sessions, their cost is inside the sonnet row.
@@ -899,7 +899,7 @@ Common setup for every scenario unless stated otherwise: user U1 is logged in (s
 - **Replaces:** `API/cache-read-ratio-report.e2e-spec.ts` (16), `SRV/logs/reports/cache-read-ratio.service.spec.ts` (29, part ≈ 20), `CU/cache-cause-parity.test.ts` (6), `CU/cache-ratio-aggregate.test.ts` (14, remainder), `SRV/logs/turn-walk.spec.ts` (24, the causes part). ≈ 45.
 - **What we lose:** the team threshold versus the personal one (only the personal one remains), `staleSessionCount`/`sessionsWithoutCauseData` (recomputing causes after a threshold change), a 3-level sub-agent chain (GS-02 has two levels of descendants, which is enough for "with descendants"), the `attr:` fan-out.
 
-### S-REPT-03. The Tool Analytics, Token Usage, Productivity Counters, Active Sessions reports equal the Analytics views
+### S-REPT-03. The Usage Ranking, Token Usage, Productivity Counters, Active Sessions reports equal the Analytics views
 - **Layer:** UI+API
 - **Priority:** P1
 - **Data/roles:** REPO-GOLD, U1
@@ -907,7 +907,7 @@ Common setup for every scenario unless stated otherwise: user U1 is logged in (s
   1. For each pair call `GET .../analytics/<x>` and `GET .../reports/<x-report>` with the same parameters: tools↔tool-analytics, tokens↔token-usage, productivity↔productivity-counters, active-sessions↔active-sessions.
   2. Compare the bodies.
   3. Open each report in Reports, read the KPIs, download the PDF.
-- **Checks:** the report and view bodies are **byte-for-byte equal** for all 4 pairs; the numbers in the reports are the same as in S-ANLT-02 (Tools total 447, Tokens 965 600 = 882 600 + 83 000, lines +518/−410, commits 3, PR 1, Active Sessions 10); each report's PDF is not empty and contains the title and the first KPI number (three of the four previously checked only the file name).
+- **Checks:** the report and view bodies are **byte-for-byte equal** for tokens, productivity and active sessions; the `tool-analytics` report has the same numbers as `analytics/tools` but no `activity` and no `activityBuckets`; the numbers in the reports are the same as in S-ANLT-02 (Tools total 447, Tokens 965 600 = 882 600 + 83 000, lines +518/−410, commits 3, PR 1, Active Sessions 10); each report's PDF is not empty and contains the title and the first KPI number (three of the four previously checked only the file name).
 - **Replaces:** part of `API/usage-analytics.e2e-spec.ts` (byte-identical, ≈ 4), `E2E/reports-tab.spec.ts` (19, part), `CU/usage-report-rows` (1). Closes F.3 #31. ≈ 15.
 - **What we lose:** the report column labels and sort orders; the PDF layout.
 
@@ -1032,7 +1032,7 @@ Common setup for every scenario unless stated otherwise: user U1 is logged in (s
 
 1. Do we accept the golden-session format (JSONL + `expected.json` + the time template + an independent arithmetic-check script `tests/golden/check-arithmetic.mjs`, which recomputes tokens and cost from the fixture lines without product code)? A person runs the script when a fixture changes.
 2. Should we add `GS-10 vision-glob-multiedit` (images, Glob, MultiEdit, `web_fetch`), or treat these paths as lost?
-3. The "Lines changed (written)" metric and the diff-based `+/−` now live side by side in the product (different values: GS-02 36 versus +27/−3). Is this left in the UI like this on purpose, or should they be merged?
+3. The "Lines changed (written)" metric and the diff-based `+/−` now live side by side in the product (different values: GS-02 36 versus +27/−3). Is this left in the UI like this on purpose, or should they be merged? **Answered 2026-12-28:** merged; the UI shows only the diff-based count, shell commands included.
 4. Should the Change surface tab count the lines of a file outside the repository (GS-08: +12) in the total `+/−`? The table assumes "no" (+61/−6); confirm against the product behaviour before fixing `expected.json`.
 5. Attributes: is the public settings API enough for the definitions (`sessionAttribution` in the team settings), so that S-REPT-07 does not need a DB insert? Otherwise an allowed exception is needed (a direct seed of one table).
 6. Claude Code versions: is there a way to set `stable` in e2e (env, seed) without calling npm? Without it S-REPT-06 checks only the "stable = null" branch and the session data.

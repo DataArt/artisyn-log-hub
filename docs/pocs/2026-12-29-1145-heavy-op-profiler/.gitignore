@@ -1,0 +1,9 @@
+# dependencies
+node_modules/
+# runtime garbage
+*.log
+*.jsonl
+.env
+work/
+browser.png
+perf-*.txt

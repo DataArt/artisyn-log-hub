@@ -2,7 +2,7 @@ import { View, Text } from '@react-pdf/renderer';
 import { useQuery } from '@tanstack/react-query';
 import { formatCost } from '@/lib/format';
 import { fetchAnalyticsTimeline } from '../../../api';
-import { PRODUCTIVITY_METRICS } from '../analytics/metrics';
+import { diffLines, PRODUCTIVITY_METRICS } from '../analytics/metrics';
 import { ReportDocumentHeader } from './ReportDocumentHeader';
 import { ReportKpiTable } from './ReportKpiTable';
 import { ReportDocumentShell } from './ReportDocumentShell';
@@ -75,10 +75,7 @@ export function ProductivityReport({
   });
 
   const sessions = query.data ?? [];
-  const totalLinesChanged = sessions.reduce(
-    (sum, s) => sum + s.linesChanged,
-    0,
-  );
+  const totalLinesChanged = sessions.reduce((sum, s) => sum + diffLines(s), 0);
   const totalWorkTimeMs = sessions.reduce((sum, s) => sum + s.workTimeMs, 0);
   const hasCost = sessions.some((s) => s.totalCost != null);
   const totalCost = hasCost
@@ -98,7 +95,7 @@ export function ProductivityReport({
     const day = dayKey(s.startTime);
     const entry = byDay.get(day) ?? { cost: 0, lines: 0 };
     entry.cost += s.totalCost ?? 0;
-    entry.lines += s.linesChanged;
+    entry.lines += diffLines(s);
     byDay.set(day, entry);
   }
   const chartData = Array.from(byDay.entries())

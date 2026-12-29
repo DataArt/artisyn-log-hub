@@ -176,6 +176,11 @@ function repoReadScenarios(
       `${r}/analytics/change-surface?${dates}`,
     ],
     [
+      'repos:analytics-tools',
+      'GET /api/v1/repositories/:repoId/analytics/tools — 90-day range (Usage Ranking view)',
+      `${r}/analytics/tools?${dates}`,
+    ],
+    [
       'otel:repo-facts-week',
       'GET /api/v1/repositories/:repoId/otel/facts — 1-week OTEL snapshot',
       `${r}/otel/facts?${week}`,

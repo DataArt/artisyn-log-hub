@@ -170,6 +170,8 @@ test('GOLDEN-LOAD analytics timeline: work time, lines and cache tokens of every
     totalCost: number | null;
     linesChanged: number;
     linesChangedOwn: number;
+    linesAdded: number;
+    linesRemoved: number;
     cacheReadTokens: number;
     cacheWriteTokens: number;
     descendantCacheReadTokens: number;
@@ -189,6 +191,8 @@ test('GOLDEN-LOAD analytics timeline: work time, lines and cache tokens of every
     close(row.totalCost, e.costUsd, `${e.key}.totalCost`);
     expect.soft(row.linesChanged, `${e.key}.linesChanged (tree, written)`).toBe(e.lines.written);
     expect.soft(row.linesChangedOwn, `${e.key}.linesChangedOwn`).toBe(e.lines.writtenOwn);
+    expect.soft(row.linesAdded, `${e.key}.linesAdded (tree)`).toBe(e.lines.added);
+    expect.soft(row.linesRemoved, `${e.key}.linesRemoved (tree)`).toBe(e.lines.removed);
     expect.soft(row.cacheReadTokens, `${e.key}.cacheReadTokens`).toBe(own.cacheRead);
     expect.soft(row.cacheWriteTokens, `${e.key}.cacheWriteTokens`).toBe(cacheWrite(own));
     expect.soft(row.descendantCacheReadTokens, `${e.key}.descendantCacheReadTokens`).toBe(tree.cacheRead - own.cacheRead);
@@ -317,12 +321,13 @@ test('GOLDEN-LOAD REPO-GOLD totals: executive summary, tokens, cache ratio, tool
   });
 
   await test.step('branch summary: sessions, work time, lines', async () => {
-    interface Branch { branch: string; sessionCount: number; totalWorkTimeMs: number; totalLinesChanged: number }
+    interface Branch { branch: string; sessionCount: number; totalWorkTimeMs: number; totalLinesChanged: number; totalLinesAdded: number; totalLinesRemoved: number }
     const rows = await getJson<Branch[]>(golden, '/sessions/branches', golden.range);
     expect.soft(rows.map((r) => r.branch).sort(), 'branches').toEqual(Object.keys(t.sessionsByBranch).sort());
     for (const r of rows) {
       expect.soft(r.sessionCount, `branch ${r.branch} sessions`).toBe(t.sessionsByBranch[r.branch]);
       expect.soft(r.totalWorkTimeMs, `branch ${r.branch} work time`).toBe(t.workTimeMsByBranch[r.branch]);
+      expect.soft(r.totalLinesAdded + r.totalLinesRemoved, `branch ${r.branch} diff lines (tree)`).toBe(t.linesChangedByBranch[r.branch]);
       expect.soft(r.totalLinesChanged, `branch ${r.branch} lines (tree)`).toBe(t.linesWrittenByBranch[r.branch]);
     }
   });
@@ -363,8 +368,17 @@ test('GOLDEN-LOAD REPO-GOLD totals: executive summary, tokens, cache ratio, tool
   });
 
   await test.step('tool analytics', async () => {
-    interface Tool { tool: string; calls: number; successes: number; failures: number; unresolved: number; failureRate: number }
-    const tools = await getJson<{ tools: Tool[]; totalCalls: number }>(golden, '/analytics/tools', golden.range);
+    interface Tool { tool: string; mcpServer: string | null; calls: number; successes: number; failures: number; unresolved: number; failureRate: number; activity: number[] }
+    interface ToolAnalytics {
+      tools: Tool[];
+      mainAgent: Tool[];
+      subAgent: Tool[];
+      mcpServers: { server: string; calls: number; activity: number[] }[];
+      fileCategories: { category: string; reads: number; chars: number; activity: number[] }[];
+      activityBuckets: { start: string; bucketMs: number; count: number };
+      totalCalls: number;
+    }
+    const tools = await getJson<ToolAnalytics>(golden, '/analytics/tools', golden.range);
     expect.soft(tools.totalCalls, 'tools.totalCalls').toBe(t.toolCalls);
     expect.soft(tools.tools.map((x) => x.tool).sort(), 'tools list').toEqual(Object.keys(t.tools).sort());
     for (const row of tools.tools) {
@@ -378,10 +392,44 @@ test('GOLDEN-LOAD REPO-GOLD totals: executive summary, tokens, cache ratio, tool
       });
       close(row.failureRate, exp.failureRate, `tools.${row.tool}.failureRate`);
     }
+
+    // 14 days = 336 h: buckets of ceil(3.36) = 4 h, 84 of them.
+    expect.soft(tools.activityBuckets, 'activity axis').toEqual({ start: golden.range.startDate, bucketMs: 4 * 3_600_000, count: 84 });
+    const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
+    /** Bucket-by-bucket sum of the rows' activity; all zeros without rows. */
+    const sumActivity = (rows: { activity: number[] }[]) =>
+      Array.from({ length: tools.activityBuckets.count }, (_, i) => sum(rows.map((r) => r.activity[i])));
+    const charts = [
+      ...tools.tools.map((r) => ({ what: `tools.${r.tool}`, total: r.calls, activity: r.activity })),
+      ...tools.mainAgent.map((r) => ({ what: `mainAgent.${r.tool}`, total: r.calls, activity: r.activity })),
+      ...tools.subAgent.map((r) => ({ what: `subAgent.${r.tool}`, total: r.calls, activity: r.activity })),
+      ...tools.mcpServers.map((r) => ({ what: `mcpServers.${r.server}`, total: r.calls, activity: r.activity })),
+      ...tools.fileCategories.map((r) => ({ what: `fileCategories.${r.category}`, total: r.reads, activity: r.activity })),
+    ];
+    for (const { what, total, activity } of charts) {
+      expect.soft(activity, `${what}: one value per bucket`).toHaveLength(tools.activityBuckets.count);
+      expect.soft(sum(activity), `${what}: activity adds up to the row's total`).toBe(total);
+    }
+    for (const row of tools.tools) {
+      const parts = [...tools.mainAgent, ...tools.subAgent].filter((r) => r.tool === row.tool);
+      expect.soft(row.activity, `tools.${row.tool}: activity = main agent + sub-agents`).toEqual(sumActivity(parts));
+    }
+    expect.soft(tools.mcpServers.map((r) => r.server).sort(), 'MCP servers').toEqual(['playwright', 'postgres']);
+    for (const row of tools.mcpServers) {
+      const parts = tools.tools.filter((r) => r.mcpServer === row.server);
+      expect.soft(row.activity, `mcpServers.${row.server}: activity = sum of its tools`).toEqual(sumActivity(parts));
+    }
+    // Every Read call of the trees belongs to one category; the most read category comes first.
+    expect.soft(sum(tools.fileCategories.map((r) => r.reads)), 'file reads = Read calls').toBe(t.tools.Read.calls);
+    expect.soft(sumActivity(tools.fileCategories), 'file reads over time = Read calls over time').toEqual(
+      tools.tools.find((r) => r.tool === 'Read')?.activity,
+    );
+    const ranked = [...tools.fileCategories].sort((a, b) => b.reads - a.reads || (a.category < b.category ? -1 : 1));
+    expect.soft(tools.fileCategories.map((r) => r.category), 'file categories ranking').toEqual(ranked.map((r) => r.category));
   });
 
   await test.step('productivity analytics', async () => {
-    interface Prod { totals: { linesAdded: number; linesRemoved: number; commits: number; pullRequests: number; diffCoveredCalls: number; diffTotalCalls: number } }
+    interface Prod { totals: Record<string, number> }
     const { totals } = await getJson<Prod>(golden, '/analytics/productivity', golden.range);
     expect.soft(totals, 'productivity.totals').toEqual({
       linesAdded: t.lines.added,
@@ -390,6 +438,12 @@ test('GOLDEN-LOAD REPO-GOLD totals: executive summary, tokens, cache ratio, tool
       pullRequests: t.pullRequests,
       diffCoveredCalls: t.lines.diffCoveredCalls,
       diffTotalCalls: t.lines.editWriteCalls,
+      // The golden shell calls have no recorded file changes.
+      shellCalls: t.tools.Bash.calls,
+      shellChangeCalls: 0,
+      shellLinesAdded: 0,
+      shellLinesRemoved: 0,
+      shellFilesWithoutLines: 0,
     });
   });
 });

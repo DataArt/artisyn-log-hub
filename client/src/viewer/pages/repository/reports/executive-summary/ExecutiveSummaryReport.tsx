@@ -127,12 +127,14 @@ export function ExecutiveSummaryReport({
     ? [
         {
           label: 'Total Lines Changed',
-          value: data.totalLinesChanged.toLocaleString(),
+          value: (
+            data.totalLinesAdded + data.totalLinesRemoved
+          ).toLocaleString(),
         },
         {
           label: 'Avg Cost / Line',
           value:
-            data.totalLinesChanged > 0
+            data.avgCostPerLine > 0
               ? COST_PER_LINE_FORMAT(data.avgCostPerLine)
               : '–',
         },

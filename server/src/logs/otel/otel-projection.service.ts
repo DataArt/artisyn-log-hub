@@ -11,6 +11,7 @@ import { RebuildGovernor } from '../../common/load-governor/rebuild-governor';
 import { DRIZZLE } from '../../database/database.constants';
 import type { DrizzleDb } from '../../database/database.module';
 import { descendantSessionsCte, topAncestorIdsSql } from '../session-tree.sql';
+import { isTransientDbError } from '../upload-error';
 import {
   OTEL_CLEANUP_BATCH,
   OTEL_PROJECTION_BATCH,
@@ -542,6 +543,16 @@ export class OtelProjectionService implements OnModuleInit, OnModuleDestroy {
         if (!done) break;
         stats.reclassified++;
       } catch (err: unknown) {
+        if (isTransientDbError(err)) {
+          // The rollback restored the queue row and nothing is wrong with it: the next tick
+          // takes it again.
+          this.logger.warn(
+            `OTEL reclassification hit a temporary error, retrying on the next tick: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+          break;
+        }
         const failed = claimed as {
           sessionId: number;
           queuedAt: string;
@@ -578,13 +589,16 @@ export class OtelProjectionService implements OnModuleInit, OnModuleDestroy {
    * projected after the final transcript — so no session stays provisional forever. Returns the
    * number of roots queued.
    *
-   * The candidates are read first, on their own: most ticks have none, and one joined statement
-   * made the planner scan `session_request_ids` on every tick. A root whose tree has no request
-   * ids stays a candidate, so the second statement probes the primary key once per tree session
-   * (`LATERAL … LIMIT 1`) instead of joining the whole table.
+   * A root whose tree has no request ids stays a candidate for good, because they can still
+   * arrive, so there may be thousands of candidates on every tick and the check has to be cheap:
+   * - the candidates are a subquery, not an array parameter: for thousands of ids in a parameter
+   *   PostgreSQL overestimates the tree so much that it JIT-compiles the statement on every run,
+   *   about 200 ms instead of 7;
+   * - `LATERAL … LIMIT 1` probes the primary key of `session_request_ids` once per tree session
+   *   instead of joining the whole table.
    */
   private async enqueueIdleRoots(): Promise<number> {
-    const candidates = await this.db.execute(sql`
+    const candidates = sql`
       SELECT st.session_id
         FROM otel_session_state st
         JOIN sessions s ON s.id = st.session_id
@@ -595,14 +609,9 @@ export class OtelProjectionService implements OnModuleInit, OnModuleDestroy {
          AND NOT EXISTS (
            SELECT 1 FROM otel_reclass_queue q WHERE q.session_id = st.session_id
          )
-    `);
-    const rootIds = (
-      candidates.rows as unknown as { session_id: number | string }[]
-    ).map((r) => Number(r.session_id));
-    if (rootIds.length === 0) return 0;
-
+    `;
     const result = await this.db.execute(sql`
-      WITH RECURSIVE ${descendantSessionsCte(bigintArray(rootIds))}
+      WITH RECURSIVE ${descendantSessionsCte(sql`ARRAY(${candidates})::bigint[]`)}
       INSERT INTO otel_reclass_queue (session_id)
       SELECT root_id FROM (
         SELECT DISTINCT d.root_id

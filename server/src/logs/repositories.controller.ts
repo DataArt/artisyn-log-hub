@@ -446,8 +446,18 @@ interface TimelineSession {
    * Number of edits of files (calls of the file tools, not distinct files), sub-agents included.
    */
   filesEditedWritten: number;
-  /** Lines written by these edits, sub-agents included. */
+  /**
+   * Lines written by these edits, sub-agents included: the length of the new text, not a
+   * difference. For the size of a change use `linesAdded` and `linesRemoved`.
+   */
   linesChanged: number;
+  /**
+   * Lines added by the file tools and by shell commands, by the recorded differences. Sub-agents
+   * included.
+   */
+  linesAdded: number;
+  /** Lines removed, by the same differences. Sub-agents included. */
+  linesRemoved: number;
   /** The part of `filesEditedWritten` made by the session itself, without sub-agents. */
   filesEditedWrittenOwn: number;
   /** The part of `linesChanged` written by the session itself, without sub-agents. */
@@ -523,7 +533,7 @@ interface TimelineSession {
   /**
    * Only with `groupBy=effort`: a reminder that a session has one row for each level it ran at, so
    * counting rows does not count sessions. The figures that cannot be split by level, such as
-   * `workTimeMs`, the files and the images, are on one row of the session and 0 on its others.
+   * `workTimeMs`, the files, the lines and the images, are on one row of the session and 0 on its others.
    */
   sessionCountNonAdditive?: true;
   /**
@@ -1717,6 +1727,8 @@ export class RepositoriesController {
       const rootIds = row.session_row_ids ?? [];
       const ownLines = row.session_lines_changed_own ?? [];
       let totalLinesChanged = 0;
+      let totalLinesAdded = 0;
+      let totalLinesRemoved = 0;
       // Null only when every root's tree is unpriced (`$???`), as SQL SUM was; an
       // unpriced root adds nothing. Log Hub's price only — the OTEL total never stands in.
       let totalCost: number | null = null;
@@ -1726,10 +1738,13 @@ export class RepositoriesController {
         // withOwnFallback is the only sanctioned tree+own combination: the rollup already
         // contains the root, so the own value is added back only for a root the rollup
         // never counted (no session_stats row, or excluded by the OTEL-only-row guard).
-        totalLinesChanged += withOwnFallback(
-          branchTreeMetrics.get(Number(rawId)),
-          { linesChanged: Number(ownLines[i] ?? 0), filesEditedWritten: 0 },
-        ).linesChanged;
+        const tree = branchTreeMetrics.get(Number(rawId));
+        totalLinesAdded += tree?.linesAdded ?? 0;
+        totalLinesRemoved += tree?.linesRemoved ?? 0;
+        totalLinesChanged += withOwnFallback(tree, {
+          linesChanged: Number(ownLines[i] ?? 0),
+          filesEditedWritten: 0,
+        }).linesChanged;
       });
       return {
         /** Name of the branch. Null for the sessions without one. */
@@ -1747,10 +1762,17 @@ export class RepositoriesController {
          */
         totalWorkTimeMs: Number(row.total_work_time_ms),
         /**
-         * Lines written by edits of files, sub-agents included. It already contains
-         * `totalLinesChangedOwn`.
+         * Lines written by edits of files, sub-agents included: the length of the new text, not a
+         * difference. It already contains `totalLinesChangedOwn`.
          */
         totalLinesChanged,
+        /**
+         * Lines added by the file tools and by shell commands, by the recorded differences.
+         * Sub-agents included.
+         */
+        totalLinesAdded,
+        /** Lines removed, by the same differences. Sub-agents included. */
+        totalLinesRemoved,
         /** Lines written by edits of files in the sessions themselves, without sub-agents. */
         totalLinesChangedOwn: Number(row.total_lines_changed_own),
         /**
@@ -2134,10 +2156,12 @@ export class RepositoriesController {
   // both the honest answer for a session whose extractor never ran and a non-answer for a
   // session the caller may not see.
   /**
-   * Returns which files a session changed and how far apart they are: files, folders, lines and a
-   * concentration score, sub-agents included. Only edits made with the file tools of Claude Code
-   * are known; files changed by a shell command are not. When nothing is known about the session,
-   * `computed` is false: do not read the zeros as "no changes".
+   * Returns which files a session changed and how far apart they are: files, folders, lines and
+   * a concentration score, sub-agents included. Counts edits by the file tools (Edit, Write,
+   * MultiEdit) and the file changes that Claude Code recorded for shell commands, which it does
+   * only in some permission modes or when a setting asks for it. Changes by git commands that
+   * move the working tree, such as `git checkout` or `git pull`, are not counted. When nothing
+   * is known about the session, `computed` is false: do not read the zeros as "no changes".
    */
   @Get(':repoId/sessions/:sessionId/change-surface')
   @PatReadable({
@@ -2172,8 +2196,10 @@ export class RepositoriesController {
   // no headline number and no `sum(leaf +) === root +` identity may depend on this limit.
   /**
    * Returns the files a session changed, sub-agents included. Files inside the repository come
-   * first, each part ordered by path. At most 5,000 files are returned. Only edits made with the
-   * file tools of Claude Code are known. An unknown session gives an empty list.
+   * first, each part ordered by path. At most 5,000 files are returned. Counts edits by the file
+   * tools (Edit, Write, MultiEdit) and the file changes that Claude Code recorded for shell
+   * commands; `git checkout`, `git pull` and similar commands do not count. An unknown session
+   * gives an empty list.
    */
   @Get(':repoId/sessions/:sessionId/change-surface/files')
   @PatReadable({
@@ -2834,6 +2860,11 @@ export class RepositoriesController {
           linesRemoved: schema.sessionStats.linesRemoved,
           diffLinesCoveredCalls: schema.sessionStats.diffLinesCoveredCalls,
           diffLinesTotalCalls: schema.sessionStats.diffLinesTotalCalls,
+          shellCalls: schema.sessionStats.shellCalls,
+          shellChangeCalls: schema.sessionStats.shellChangeCalls,
+          shellLinesAdded: schema.sessionStats.shellLinesAdded,
+          shellLinesRemoved: schema.sessionStats.shellLinesRemoved,
+          shellFilesWithoutLines: schema.sessionStats.shellFilesWithoutLines,
         })
         .from(schema.sessionStats)
         .where(
@@ -3009,6 +3040,11 @@ export class RepositoriesController {
           linesRemoved: r.linesRemoved,
           diffLinesCoveredCalls: r.diffLinesCoveredCalls,
           diffLinesTotalCalls: r.diffLinesTotalCalls,
+          shellCalls: r.shellCalls,
+          shellChangeCalls: r.shellChangeCalls,
+          shellLinesAdded: r.shellLinesAdded,
+          shellLinesRemoved: r.shellLinesRemoved,
+          shellFilesWithoutLines: r.shellFilesWithoutLines,
           // FR-6: OTEL cost of an old-CC sub-agent when above its transcript cost.
           otelCostUsd: r.otelCostUsd,
           // The TTL split of cacheWriteTokens (2026-11-23 session-logs-streaming); last,
@@ -3027,6 +3063,11 @@ export class RepositoriesController {
           linesRemoved: rootStatsRow.linesRemoved,
           diffLinesCoveredCalls: rootStatsRow.diffLinesCoveredCalls,
           diffLinesTotalCalls: rootStatsRow.diffLinesTotalCalls,
+          shellCalls: rootStatsRow.shellCalls,
+          shellChangeCalls: rootStatsRow.shellChangeCalls,
+          shellLinesAdded: rootStatsRow.shellLinesAdded,
+          shellLinesRemoved: rootStatsRow.shellLinesRemoved,
+          shellFilesWithoutLines: rootStatsRow.shellFilesWithoutLines,
         }
       : null;
 
@@ -3452,6 +3493,8 @@ export class RepositoriesController {
         totalCost: number | null;
         filesEditedWritten: number;
         linesChanged: number;
+        linesAdded: number;
+        linesRemoved: number;
         filesEditedWrittenOwn: number;
         linesChangedOwn: number;
         imageCount: number;
@@ -3484,6 +3527,8 @@ export class RepositoriesController {
         // Tree-scoped (root + all descendants); the `*_own` pair is root-only.
         files_edited_written: string;
         lines_changed: string;
+        lines_added: string;
+        lines_removed: string;
         files_edited_written_own: string;
         lines_changed_own: string;
         image_count: string;
@@ -3708,6 +3753,8 @@ export class RepositoriesController {
             + CASE WHEN COALESCE(tm.root_counted, false) THEN 0
                    ELSE COALESCE(ss.lines_changed, fs.lines_changed, 0) END
             AS lines_changed,
+          COALESCE(tm.lines_added, 0) AS lines_added,
+          COALESCE(tm.lines_removed, 0) AS lines_removed,
           COALESCE(ss.files_edited_written, fs.files_edited_written, 0) AS files_edited_written_own,
           COALESCE(ss.lines_changed, fs.lines_changed, 0) AS lines_changed_own,
           COALESCE(ss.image_count, vs.image_count, 0) AS image_count,
@@ -3766,6 +3813,8 @@ export class RepositoriesController {
               : 0,
           linesChanged:
             row.lines_changed != null ? parseInt(row.lines_changed, 10) : 0,
+          linesAdded: Number(row.lines_added),
+          linesRemoved: Number(row.lines_removed),
           filesEditedWrittenOwn:
             row.files_edited_written_own != null
               ? parseInt(row.files_edited_written_own, 10)
@@ -3899,6 +3948,8 @@ export class RepositoriesController {
             totalCost: l.cost,
             filesEditedWritten: whole ? (stats?.filesEditedWritten ?? 0) : 0,
             linesChanged: whole ? (stats?.linesChanged ?? 0) : 0,
+            linesAdded: whole ? (stats?.linesAdded ?? 0) : 0,
+            linesRemoved: whole ? (stats?.linesRemoved ?? 0) : 0,
             filesEditedWrittenOwn: whole
               ? (stats?.filesEditedWrittenOwn ?? 0)
               : 0,
@@ -3956,6 +4007,8 @@ export class RepositoriesController {
         totalCost: stats?.totalCost ?? null,
         filesEditedWritten: stats?.filesEditedWritten ?? 0,
         linesChanged: stats?.linesChanged ?? 0,
+        linesAdded: stats?.linesAdded ?? 0,
+        linesRemoved: stats?.linesRemoved ?? 0,
         filesEditedWrittenOwn: stats?.filesEditedWrittenOwn ?? 0,
         linesChangedOwn: stats?.linesChangedOwn ?? 0,
         imageCount: stats?.imageCount ?? 0,
@@ -3992,21 +4045,21 @@ export class RepositoriesController {
   // addition is `bucket`, which overrides the range-derived default
   // (`CHANGE_SURFACE_BUCKET_THRESHOLDS`) and 400s on anything outside `hour|day|week`.
   /**
-   * Returns how many files, folders and lines the sessions of a repository changed over time, and
-   * how concentrated the changes were, sub-agents included. Only edits made with the file tools of
-   * Claude Code are known. A period with more than 400,000 records of a file changed by a session
-   * or sub-agent is counted only in part, and the answer does not tell: choose a shorter period. In
-   * a team with restricted access only the owner and the managers may call it with `teamId`; anyone
-   * else gets a 403.
-   *
-   * @param startDateParam Start of the period, ISO 8601, inclusive. A session belongs to the period
-   *   in which it started. The same value as in `endDate` selects that whole day in UTC.
-   * @param endDateParam End of the period, ISO 8601, inclusive. The same value as in `startDate`
-   *   selects that whole day in UTC. Otherwise a date without a time means midnight UTC.
-   * @param groupBy Splits the result into groups: `none` (the default), `branch`, `user`,
-   *   `attr:<key>` (by the values of a session attribute) or `tag:<key>` (by the values of a
-   *   session tag). A session with several values of an attribute or tag is counted in each of
-   *   their groups. Grouping by a branch, user, attribute or tag that is also filtered is a 400.
+   * Returns how many files, folders and lines the sessions of a repository changed over time,
+   * and how concentrated the changes were, sub-agents included. Counts edits by the file tools
+   * (Edit, Write, MultiEdit) and the file changes that Claude Code recorded for shell commands;
+   * `git checkout`, `git pull` and similar commands do not count. A period with more than
+   * 400,000 records of a file changed by a session or sub-agent is counted only in part, and the
+   * answer does not tell: choose a shorter period. In a team with restricted access only the
+   * owner and the managers may call it with `teamId`; anyone else gets a 403.  @param
+   * startDateParam Start of the period, ISO 8601, inclusive. A session belongs to the period
+   * in which it started. The same value as in `endDate` selects that whole day in UTC. @param
+   * endDateParam End of the period, ISO 8601, inclusive. The same value as in `startDate`
+   * selects that whole day in UTC. Otherwise a date without a time means midnight UTC. @param
+   * groupBy Splits the result into groups: `none` (the default), `branch`, `user`,
+   * `attr:<key>` (by the values of a session attribute) or `tag:<key>` (by the values of a
+   * session tag). A session with several values of an attribute or tag is counted in each of
+   * their groups. Grouping by a branch, user, attribute or tag that is also filtered is a 400.
    */
   @Get(':repoId/analytics/change-surface')
   @PatReadable({

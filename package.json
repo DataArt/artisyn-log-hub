@@ -18,15 +18,11 @@
     "db:state": "node scripts/db-state.mjs",
     "build:client": "cd client && bun run build",
     "build:server": "ncc build server/src/main.ts -o dist && node scripts/build-extract-worker.js",
-    "build:copy:client": "copyfiles -u 2 \"client/dist/**/*\" dist/public",
-    "build:copy:static": "copyfiles -u 2 \"server/src/public/**/*\" dist/public",
-    "build:copy:env": "node -e \"require('fs').copyFileSync('.env.defaults', 'dist/.env')\"",
     "build:postclean": "node -e \"['src','test','server','packages','drizzle.config.d.ts'].forEach(p=>{try{require('fs').rmSync('dist/'+p,{recursive:true,force:true})}catch(_){}})\"",
     "build:copy:native": "node scripts/copy-native.js",
-    "build:copy:migrations": "copyfiles -u 3 \"server/drizzle/migrations/**/*\" dist/drizzle/migrations",
     "build:assets": "node scripts/build-assets.js",
     "build": "node scripts/build.js",
-    "build:serial": "npm run build:clean && npm run install:hooks-installer && npm run build:hooks-installer && npm run build:help && npm run build:openapi && npm run build:client && npm run build:server && npm run build:copy:client && npm run build:copy:static && npm run build:copy:env && npm run build:copy:native && npm run build:copy:migrations && npm run build:origin && npm run build:postclean",
+    "build:serial": "npm run build:clean && npm run install:hooks-installer && npm run build:hooks-installer && npm run build:help && npm run build:openapi && npm run build:client && npm run build:server && npm run build:assets && npm run build:origin && npm run build:postclean",
     "build:origin": "node scripts/build-origin.js",
     "build:perf": "tsc --project server/perf-tests/tsconfig.json",
     "perf": "npm run build:perf && node server/perf-tests/dist/run.js",
@@ -50,7 +46,6 @@
     "@vercel/ncc": "^0.38.3",
     "@vscode/test-electron": "4.0.0",
     "c8": "^12.0.0",
-    "copyfiles": "^2.4.1",
     "gifenc": "^1.0.3",
     "pg": "^8.22.0",
     "pngjs": "^7.0.0",
@@ -63,6 +58,10 @@
     "unified": "^11.0.5"
   },
   "overrides": {
-    "cross-spawn": "^7.1.2"
+    "cross-spawn": "^7.1.2",
+    "glob": "^14.0.6",
+    "test-exclude": {
+      "minimatch": "^11.0.8"
+    }
   }
 }

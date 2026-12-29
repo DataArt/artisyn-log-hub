@@ -138,9 +138,13 @@ export interface ExecutiveSummaryEngineerEntry {
    * next prompt.
    */
   avgSessionLengthMs: number;
-  /** Cost in US dollars per line written by edits of files. 0 when no line was written. */
+  /**
+   * Cost in US dollars per changed line, sub-agents included. Added and removed lines count
+   * together, by the recorded differences of the file tools and of shell commands. 0 when there
+   * are none.
+   */
   costPerLine: number;
-  /** Lines written per hour of work time. 0 without work time. */
+  /** The same changed lines per hour of work time. 0 without work time. */
   linesPerHour: number;
   /** Average number of sub-agents in a session. */
   subAgentsPerSession: number;
@@ -217,12 +221,19 @@ export interface ExecutiveSummaryReport {
   avgCostPerSession: number;
   /**
    * Lines written by edits of files, sub-agents included: the length of the new text, not a
-   * difference.
+   * difference. No other field uses it.
    */
   totalLinesChanged: number;
-  /** `totalCost` divided by `totalLinesChanged`. 0 when no line was written. */
+  /**
+   * Lines added by the file tools and by shell commands, by the recorded differences. Sub-agents
+   * included.
+   */
+  totalLinesAdded: number;
+  /** Lines removed, by the same differences. Sub-agents included. */
+  totalLinesRemoved: number;
+  /** `totalCost` divided by the added and removed lines together. 0 when there are none. */
   avgCostPerLine: number;
-  /** Lines written per hour of work time. 0 without work time. */
+  /** Added and removed lines together per hour of work time. 0 without work time. */
   avgLinesPerHour: number;
   /**
    * Average work time of a session in milliseconds, without the pauses between an answer and the
@@ -340,6 +351,9 @@ interface SessionAggRow {
   // Tree-scoped (root + every sub-agent at any depth), resolved once in the merge
   // below via `withOwnFallback`, hence a plain number — never re-parse it.
   lines_changed: number;
+  // Diff-based, tree-scoped. No own fallback: a root outside the rollup has no diff data.
+  lines_added: number;
+  lines_removed: number;
   work_time_ms: string | null;
   total_cost: number;
   cost_unavailable_reason: 'unknown-model' | null;
@@ -585,7 +599,7 @@ function buildEngineerBreakdown(
     {
       sessionCount: number;
       totalCost: number;
-      linesChanged: number;
+      diffLines: number;
       workTimeMs: number;
       subagentCount: number;
     }
@@ -595,13 +609,13 @@ function buildEngineerBreakdown(
     const entry = groups.get(row.user_email) ?? {
       sessionCount: 0,
       totalCost: 0,
-      linesChanged: 0,
+      diffLines: 0,
       workTimeMs: 0,
       subagentCount: 0,
     };
     entry.sessionCount += 1;
     entry.totalCost += row.total_cost;
-    entry.linesChanged += row.lines_changed;
+    entry.diffLines += row.lines_added + row.lines_removed;
     entry.workTimeMs +=
       row.work_time_ms != null ? parseFloat(row.work_time_ms) : 0;
     entry.subagentCount += row.subagentCount;
@@ -617,9 +631,9 @@ function buildEngineerBreakdown(
       avgCostPerSession: g.sessionCount > 0 ? g.totalCost / g.sessionCount : 0,
       avgSessionLengthMs:
         g.sessionCount > 0 ? g.workTimeMs / g.sessionCount : 0,
-      costPerLine: g.linesChanged > 0 ? g.totalCost / g.linesChanged : 0,
+      costPerLine: g.diffLines > 0 ? g.totalCost / g.diffLines : 0,
       linesPerHour:
-        g.workTimeMs > 0 ? g.linesChanged / (g.workTimeMs / 3_600_000) : 0,
+        g.workTimeMs > 0 ? g.diffLines / (g.workTimeMs / 3_600_000) : 0,
       subAgentsPerSession:
         g.sessionCount > 0 ? g.subagentCount / g.sessionCount : 0,
     }))
@@ -718,6 +732,11 @@ export class ExecutiveSummaryService {
           tm.lines_removed,
           tm.diff_lines_covered_calls,
           tm.diff_lines_total_calls,
+          tm.shell_calls,
+          tm.shell_change_calls,
+          tm.shell_lines_added,
+          tm.shell_lines_removed,
+          tm.shell_files_without_lines,
           tm.image_count,
           tm.mcp_calls_total,
           tm.root_counted,
@@ -781,6 +800,8 @@ export class ExecutiveSummaryService {
         model: r.model,
         branch: r.branch,
         lines_changed: treeLinesChanged,
+        lines_added: treeMetricsByRow.get(rowId)?.linesAdded ?? 0,
+        lines_removed: treeMetricsByRow.get(rowId)?.linesRemoved ?? 0,
         work_time_ms: r.work_time_ms,
         total_cost: tree?.total ?? 0,
         // 'unknown-model' only when some model of the tree has no price. A session with
@@ -981,17 +1002,20 @@ export class ExecutiveSummaryService {
       (sum, r) => sum + r.lines_changed,
       0,
     );
+    const totalLinesAdded = aggRows.reduce((sum, r) => sum + r.lines_added, 0);
+    const totalLinesRemoved = aggRows.reduce(
+      (sum, r) => sum + r.lines_removed,
+      0,
+    );
+    const diffLines = totalLinesAdded + totalLinesRemoved;
     const totalWorkTimeMs = aggRows.reduce(
       (sum, r) =>
         sum + (r.work_time_ms != null ? parseFloat(r.work_time_ms) : 0),
       0,
     );
-    const avgCostPerLine =
-      totalLinesChanged > 0 ? totalCost / totalLinesChanged : 0;
+    const avgCostPerLine = diffLines > 0 ? totalCost / diffLines : 0;
     const avgLinesPerHour =
-      totalWorkTimeMs > 0
-        ? totalLinesChanged / (totalWorkTimeMs / 3_600_000)
-        : 0;
+      totalWorkTimeMs > 0 ? diffLines / (totalWorkTimeMs / 3_600_000) : 0;
     const avgSessionLengthMs =
       totalSessions > 0 ? totalWorkTimeMs / totalSessions : 0;
 
@@ -1076,6 +1100,8 @@ export class ExecutiveSummaryService {
       teamSize,
       avgCostPerSession,
       totalLinesChanged,
+      totalLinesAdded,
+      totalLinesRemoved,
       avgCostPerLine,
       avgLinesPerHour,
       avgSessionLengthMs,

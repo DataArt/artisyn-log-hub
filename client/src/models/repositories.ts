@@ -324,10 +324,12 @@ export interface TimelineSession {
    */
   filesEditedWritten: number;
   /**
-   * **Tree-scoped**: lines written by `Edit`/`Write`/`MultiEdit` in this session **and
-   * every recursive descendant sub-agent session**.
+   * **Tree-scoped**: lines added by the recorded diffs of the file tools and of shell commands,
+   * in this session **and every recursive descendant sub-agent session**.
    */
-  linesChanged: number;
+  linesAdded: number;
+  /** Lines removed, same scope and source as {@link TimelineSession.linesAdded}. */
+  linesRemoved: number;
   /**
    * Root-only counterpart of {@link TimelineSession.filesEditedWritten} — the root
    * transcript's own `Edit`/`Write`/`MultiEdit` calls, excluding every descendant sub-agent.
@@ -335,13 +337,6 @@ export interface TimelineSession {
    * rather than to a wrong `0`.
    */
   filesEditedWrittenOwn?: number;
-  /**
-   * Root-only counterpart of {@link TimelineSession.linesChanged} — lines written by the root
-   * transcript itself, excluding every descendant sub-agent. `0` for a purely
-   * delegating session. Optional for the same forward-compatibility reason as
-   * {@link TimelineSession.filesEditedWrittenOwn}.
-   */
-  linesChangedOwn?: number;
   imageCount: number;
   imageTotalBytes: number;
   mcpCallsTotal: number;
@@ -391,16 +386,12 @@ export interface BranchSummary {
    */
   totalWorkTimeMs: number;
   /**
-   * **Tree-scoped**: lines written by `Edit`/`Write`/`MultiEdit` across the branch's
-   * sessions **and every recursive descendant sub-agent session** of each.
+   * **Tree-scoped**: lines added by the recorded diffs across the branch's sessions **and every
+   * recursive descendant sub-agent session** of each.
    */
-  totalLinesChanged: number;
-  /**
-   * Root-only counterpart of {@link BranchSummary.totalLinesChanged} — the branch's root
-   * transcripts only, excluding every descendant sub-agent. Optional so a client build
-   * served against an older server degrades to "unknown" rather than to a wrong `0`.
-   */
-  totalLinesChangedOwn?: number;
+  totalLinesAdded: number;
+  /** Lines removed, same scope and source as {@link BranchSummary.totalLinesAdded}. */
+  totalLinesRemoved: number;
   totalCost: number | null;
 }
 
@@ -495,7 +486,8 @@ export interface ExecutiveSummaryReportData {
   activeUsers: number;
   teamSize: number | null;
   avgCostPerSession: number;
-  totalLinesChanged: number;
+  totalLinesAdded: number;
+  totalLinesRemoved: number;
   avgCostPerLine: number;
   avgLinesPerHour: number;
   avgSessionLengthMs: number;
@@ -694,6 +686,8 @@ export interface ToolAnalyticsRow {
   durationBySource: Record<DurationSource, number>;
   /** Calls that ran in a wall-clock-overlapping batch. No summed tool time exists. */
   parallelBatchCalls: number;
+  /** Calls per bucket of `activityBuckets`. Absent from older servers and from the report route. */
+  activity?: number[];
 }
 
 export interface McpServerRow {
@@ -701,6 +695,26 @@ export interface McpServerRow {
   calls: number;
   failures: number;
   unresolved: number;
+  /** Calls per bucket of `activityBuckets`. Absent from older servers and from the report route. */
+  activity?: number[];
+}
+
+export interface FileCategoryRow {
+  category: string;
+  /** `Read` calls over the session tree; a file read twice counts twice. */
+  reads: number;
+  /** Characters of the text the reads returned. */
+  chars: number;
+  /** Reads per bucket of `activityBuckets`. Absent from the report route. */
+  activity?: number[];
+}
+
+/** The time axis shared by every `activity` array of one response. */
+export interface ActivityBuckets {
+  /** ISO 8601 start of the first bucket. */
+  start: string;
+  bucketMs: number;
+  count: number;
 }
 
 export interface ToolAnalyticsResponse {
@@ -712,6 +726,10 @@ export interface ToolAnalyticsResponse {
   mcpServers: McpServerRow[];
   totalCalls: number;
   parallelBatchCalls: number;
+  /** Ranked by reads. Absent from older servers. */
+  fileCategories?: FileCategoryRow[];
+  /** Absent from older servers and from the report route. */
+  activityBuckets?: ActivityBuckets;
 }
 
 export interface TokenTotals {
@@ -731,13 +749,26 @@ export interface TokenAnalyticsResponse {
   buckets: ({ bucket: string } & TokenTotals)[];
 }
 
-export interface ProductivityTotals {
-  /** Diff-based — NOT `lines_changed`, which counts lines written. */
+/** File changes made by shell commands, next to those of the file tools. */
+export interface ShellChangeCounts {
+  /** `Bash` / `PowerShell` calls. */
+  shellCalls: number;
+  /** Those of them with recorded file changes. */
+  shellChangeCalls: number;
+  /** The part of the added / removed lines that shell commands made. */
+  shellLinesAdded: number;
+  shellLinesRemoved: number;
+  /** Files changed by shell commands whose lines are unknown. */
+  shellFilesWithoutLines: number;
+}
+
+export interface ProductivityTotals extends ShellChangeCounts {
+  /** By the recorded diffs of the file tools and of shell commands. */
   linesAdded: number;
   linesRemoved: number;
   commits: number;
   pullRequests: number;
-  /** "over N of M Edit/Write calls" for the two line figures above. */
+  /** Diff coverage of the file tools only ("N of M Edit/Write calls"). */
   diffCoveredCalls: number;
   diffTotalCalls: number;
 }

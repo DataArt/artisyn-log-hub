@@ -19,6 +19,8 @@ adding a sixth surface for the metric.
 *how much* did it write (that is the line family: `lines_added` / `lines_removed`, see
 [`session-metrics-scope.md`](session-metrics-scope.md)). It is built from **distinct changed
 paths**, not from edit/write call counts: ten `Edit` calls against one file are one changed file.
+Files changed by shell commands belong to it when Claude Code recorded the change
+([algorithms/shell-file-changes.md](algorithms/shell-file-changes.md)).
 The pre-existing `files_edited_written` counter is a *call* counter and was relabelled
 **"Edit/write calls"** in the UI precisely so the two can never be read as the same thing.
 
@@ -269,17 +271,18 @@ That is what makes a claude-before-artisyn upload order self-heal from "no data"
 
 ## 7. Change kind and diff coverage
 
-`changeKind` is `added` when any covered result for that path was a creation, otherwise `modified`.
-Precedence:
+`changeKind` is `added` when any covered result for that path was a creation, else `deleted` when a
+shell command deleted the file, otherwise `modified`. Precedence for `added`:
 
 1. `toolUseResult.type === 'create'` in the transcript (object results only) — roots and `Task`
    sub-agents.
 2. The hook-supplied `edit_result.changeKind` — the **only** source for workflow-agent transcripts,
    whose `toolUseResult` is never usable (absent, or a plain string).
 3. An `Edit` whose `old_string` was `''`.
+4. A shell call whose recorded file changes say the file was created.
 
-**`deleted` is never emitted:** deletions happen through `Bash rm`, not through the edit/write
-tools. The column and the breakdown accept it for forward compatibility and it reads `0`.
+**`deleted` comes only from shell calls** with recorded file changes: the edit/write tools cannot
+delete. Without a record a deleted file is missing here.
 
 `changeKind` must never be presented as diff *coverage*. A path can be confidently
 `modified`-by-default (an un-updated hook install has neither source 1 nor 2 for delegated work)
@@ -314,7 +317,7 @@ derived from telemetry:
 | Indicator | Numerator | Denominator |
 |---|---|---|
 | Share of tracked **files** touched | `changedFiles` (in-repo distinct) | `tracked_files` |
-| Share of tracked **lines** touched | `linesAdded` (diff-based only) | `tracked_lines` |
+| Share of tracked **lines** touched | `linesAdded` | `tracked_lines` |
 
 The hook measures the snapshot with **one** git call —
 `git diff --numstat 4b825dc642cb6eb9a060e54bf8d69288fbee4904 HEAD` (git's well-known empty-tree

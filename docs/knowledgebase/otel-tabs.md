@@ -84,8 +84,12 @@ and spans attach to the root and are told apart by `agent_id`.
 
   OTEL writers never lock `sessions` or `logs_otel` rows. The realtime path's only `sessions`
   write is an insert-if-missing after the advisory lock (the same order as the upload path). The
-  upload path (advisory lock → `sessions FOR UPDATE` → `logs_otel`) never touches the state row,
-  so no cycle exists. `purgeSessionChildData` deletes the state row first, so it waits for a
+  upload path (advisory lock → `sessions` row → `logs_otel` → `otel_reclass_queue` row) never
+  touches the state row. Its `sessions` upsert must assign non-key columns only
+  (`KEEP_SESSION_ROW`, `session-tree.sql.ts`): the foreign-key checks of the OTEL writers take the
+  `sessions` row `FOR KEY SHARE`, which waits for `FOR UPDATE` but not for `FOR NO KEY UPDATE`.
+  Assigning `session_id` there made a cycle: the reclassification holds the queue row and waits for
+  `sessions`, the upload holds `sessions` and waits for the queue row. `purgeSessionChildData` deletes the state row first, so it waits for a
   running writer and a later writer sees `deleted`.
 - Writers of one session are serialised, so commit order = seq order.
 - **Reader rule:** the session route runs one `REPEATABLE READ READ ONLY` transaction: read
@@ -136,14 +140,17 @@ tick claims one row per transaction (`DELETE … WHERE session_id = (SELECT … 
 LOCKED) RETURNING`), resolves the root, takes the state lock **without** creating a row (no state
 row = no OTEL data → just commit the dequeue), recomputes `structure` / `provisional` in TS,
 updates changed rows (`reclass`), rebuilds the buckets, and sets `transcript_seq` and
-`has_provisional`. The new `transcript_seq` is `reclassCoveredSeq` (algorithms/otel-facts.md
+`has_provisional`. After a temporary database error (deadlock, lost connection) the row stays
+queued for the next tick; after any other error it is dropped, so a bad row cannot loop.
+The new `transcript_seq` is `reclassCoveredSeq` (algorithms/otel-facts.md
 rule 2a): the queued `otel_seq`, never backwards, never past `seq` — so realtime data that lands
 between the transcript commit and the tick stays provisional instead of being taken as seen by
 that transcript. Each tick also enqueues idle roots that are still provisional (with
 `otel_seq` `NULL`: everything written so far is covered)
 (`GREATEST(rt_last_at, chunk_last_at) < now() − OTEL_SESSION_ENDED_MS` and the tree has request
-ids), so backfilled history never stays provisional. The candidates are a separate cheap query:
-with none, the tick does not touch `session_request_ids`.
+ids), so backfilled history never stays provisional. Roots without request ids stay candidates
+(the ids can still arrive), so the candidates are a subquery of the one statement: passed as an
+array parameter, thousands of them made PostgreSQL JIT-compile it on every tick (200 ms, not 7).
 
 ## Spans, cost and rollups (DD-10, DD-11)
 

@@ -258,6 +258,8 @@ rules you would not guess:
   tool result stay local and are never uploaded. `PostToolUse` carries the call identity plus this
   `edit_result`, never the tool's output. It is the only source of `+`/`−` for workflow-agent
   transcripts; when absent the call stays *uncovered* server-side, never a confident zero.
+  Hook `5.6.0`+ does the same for shell calls: `shell_result` (paths and line counts, never the
+  command's output), by [algorithms/shell-file-changes.md](algorithms/shell-file-changes.md).
 - **`otel-status.js`** — effective OTEL scope and the `otel-status` event rules:
   [algorithms/otel-status-reason.md](algorithms/otel-status-reason.md).
 
