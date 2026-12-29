@@ -321,7 +321,7 @@ ship inside each package. The full licence text of every package under another l
 | `fast-deep-equal` | 3.1.3 | MIT | client | https://github.com/epoberezkin/fast-deep-equal |
 | `fast-fifo` | 1.3.2 | MIT | server | https://github.com/mafintosh/fast-fifo |
 | `fast-safe-stringify` | 2.1.1 | MIT | server | https://github.com/davidmarkclements/fast-safe-stringify |
-| `fflate` | 0.8.3 | MIT | client | https://github.com/101arrowz/fflate |
+| `fflate` | 0.8.4 | MIT | client | https://github.com/101arrowz/fflate |
 | `file-type` | 21.3.4 | MIT | server | https://github.com/sindresorhus/file-type |
 | `finalhandler` | 2.1.1 | MIT | server | https://github.com/pillarjs/finalhandler |
 | `fontkit` | 2.0.4 | MIT | client | https://github.com/foliojs/fontkit |
