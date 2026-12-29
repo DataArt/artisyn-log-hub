@@ -72,7 +72,8 @@ unlinks named files, and the admin disk-usage figure sizes only `logs/`. A new s
    (`session-tree.sql.ts`, keyed by the tree's top-ancestor `session_id`). The tree lock serialises
    uploads of one session tree across cluster workers: an `artisyn` upload re-normalises the
    changed paths of every node while a sub-agent upload writes the same node's rows, and without
-   the lock the two deadlocked (`40P01`).
+   the lock the two deadlocked (`40P01`). The `sessions` upsert that follows assigns non-key columns
+   only, or it deadlocks with the OTEL reclassification ([otel-tabs.md](otel-tabs.md) § lock order).
 5. **Fail or retry.** A read, parse or DB error is classified by `classifyUploadError`
    (`upload-error.ts`, rules in
    [algorithms/upload-error-classify.md](algorithms/upload-error-classify.md)). A **temporary**

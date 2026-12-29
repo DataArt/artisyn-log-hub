@@ -28,6 +28,7 @@ import {
 import { storeAndBindOkfExternalSnapshots } from './okf/okf-external-snapshot';
 import { storeAndBindOkfSnapshot } from './okf/okf-snapshot';
 import {
+  KEEP_SESSION_ROW,
   lockSessionTreeForIngest,
   topAncestorIdsSql,
 } from './session-tree.sql';
@@ -436,7 +437,7 @@ export class LogsService {
       .onConflictDoUpdate({
         target: sessions.sessionId,
         set: {
-          sessionId: sql`excluded.session_id`,
+          ...KEEP_SESSION_ROW,
           ...(isSubagent
             ? { parentSessionId: sql`excluded.parent_session_id` }
             : {}),
@@ -1363,7 +1364,7 @@ export class LogsService {
           .onConflictDoUpdate({
             target: sessions.sessionId,
             set: {
-              sessionId: sql`excluded.session_id`,
+              ...KEEP_SESSION_ROW,
               ...(parentSessionId
                 ? { parentSessionId: sql`excluded.parent_session_id` }
                 : {}),

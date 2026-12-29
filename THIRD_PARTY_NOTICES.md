@@ -16,15 +16,15 @@ ship inside each package. The full licence text of every package under another l
 
 ## Summary
 
-607 packages.
+589 packages.
 
 | Licence | Packages |
 |---|---:|
-| MIT | 513 |
-| ISC | 57 |
+| MIT | 505 |
+| ISC | 49 |
 | Apache-2.0 | 16 |
 | BSD-3-Clause | 6 |
-| BlueOak-1.0.0 | 4 |
+| BlueOak-1.0.0 | 2 |
 | BSD-2-Clause | 4 |
 | (MIT AND Zlib) | 1 |
 | (MIT OR CC0-1.0) | 1 |
@@ -48,7 +48,7 @@ ship inside each package. The full licence text of every package under another l
 | `@floating-ui/dom` | 1.8.0 | MIT | client | https://github.com/floating-ui/floating-ui |
 | `@floating-ui/react-dom` | 2.1.9 | MIT | client | https://github.com/floating-ui/floating-ui |
 | `@floating-ui/utils` | 0.2.12 | MIT | client | https://github.com/floating-ui/floating-ui |
-| `@isaacs/cliui` | 8.0.2 | ISC | server | https://github.com/yargs/cliui |
+| `@isaacs/nonrecursive-glob-match` | 1.1.13 | BlueOak-1.0.0 | server | https://github.com/isaacs/nonrecursive-glob-match |
 | `@lukeed/csprng` | 1.1.0 | MIT | server | https://github.com/lukeed/csprng |
 | `@nestjs/common` | 11.1.22 | MIT | server | https://github.com/nestjs/nest |
 | `@nestjs/config` | 4.0.4 | MIT | server | https://github.com/nestjs/config |
@@ -64,7 +64,6 @@ ship inside each package. The full licence text of every package under another l
 | `@nuxt/opencollective` | 0.4.1 | MIT | server | https://github.com/nuxt-contrib/opencollective |
 | `@phc/format` | 1.0.0 | MIT | server | https://github.com/simonepri/phc-format |
 | `@pinojs/redact` | 0.4.0 | MIT | server | https://github.com/pinojs/redact |
-| `@pkgjs/parseargs` | 0.11.0 | MIT | server | https://github.com/pkgjs/parseargs |
 | `@radix-ui/number` | 1.1.3 | MIT | client | https://github.com/radix-ui/primitives |
 | `@radix-ui/primitive` | 1.2.0 | MIT | client | https://github.com/radix-ui/primitives |
 | `@radix-ui/react-accessible-icon` | 1.2.0 | MIT | client | https://github.com/radix-ui/primitives |
@@ -179,19 +178,16 @@ ship inside each package. The full licence text of every package under another l
 | `accepts` | 2.0.0 | MIT | server | https://github.com/jshttp/accepts |
 | `ansi-align` | 3.0.1 | ISC | server | https://github.com/nexdrew/ansi-align |
 | `ansi-regex` | 5.0.1 | MIT | server | https://github.com/chalk/ansi-regex |
-| `ansi-regex` | 6.2.2 | MIT | server | https://github.com/chalk/ansi-regex |
 | `ansi-styles` | 4.3.0 | MIT | server | https://github.com/chalk/ansi-styles |
-| `ansi-styles` | 6.2.3 | MIT | server | https://github.com/chalk/ansi-styles |
 | `append-field` | 1.0.0 | MIT | server | https://github.com/LinusU/node-append-field |
-| `archiver` | 7.0.1 | MIT | server | https://github.com/archiverjs/node-archiver |
-| `archiver-utils` | 5.0.2 | MIT | server | https://github.com/archiverjs/archiver-utils |
+| `archiver` | 8.0.0 | MIT | server | https://github.com/archiverjs/node-archiver |
 | `argon2` | 0.44.0 | MIT | server | https://github.com/ranisalt/node-argon2 |
 | `aria-hidden` | 1.2.6 | MIT | client | https://github.com/theKashey/aria-hidden |
 | `async` | 3.2.6 | MIT | server | https://github.com/caolan/async |
 | `atomic-sleep` | 1.0.0 | MIT | server | https://github.com/davidmarkclements/atomic-sleep |
 | `b4a` | 1.8.1 | Apache-2.0 | server | https://github.com/holepunchto/b4a |
 | `bail` | 2.0.2 | MIT | client | https://github.com/wooorm/bail |
-| `balanced-match` | 1.0.2 | MIT | server | https://github.com/juliangruber/balanced-match |
+| `balanced-match` | 4.0.4 | MIT | server | https://github.com/juliangruber/balanced-match |
 | `bare-events` | 2.9.1 | Apache-2.0 | server | https://github.com/holepunchto/bare-events |
 | `bare-fs` | 4.7.4 | Apache-2.0 | server | https://github.com/holepunchto/bare-fs |
 | `bare-path` | 3.1.1 | Apache-2.0 | server | https://github.com/holepunchto/bare-path |
@@ -202,7 +198,7 @@ ship inside each package. The full licence text of every package under another l
 | `bidi-js` | 1.1.0 | MIT | client | https://github.com/lojjic/bidi-js |
 | `body-parser` | 2.3.0 | MIT | server | https://github.com/expressjs/body-parser |
 | `boxen` | 5.1.2 | MIT | server | https://github.com/sindresorhus/boxen |
-| `brace-expansion` | 2.1.7 | MIT | server | https://github.com/juliangruber/brace-expansion |
+| `brace-expansion` | 5.1.6 | MIT | server | https://github.com/juliangruber/brace-expansion |
 | `brotli` | 1.3.3 | MIT | client | https://github.com/devongovett/brotli.js |
 | `buffer` | 6.0.3 | MIT | server | https://github.com/feross/buffer |
 | `buffer-crc32` | 1.0.0 | MIT | server | https://github.com/brianloveswords/buffer-crc32 |
@@ -232,7 +228,7 @@ ship inside each package. The full licence text of every package under another l
 | `colorette` | 2.0.20 | MIT | server | https://github.com/jorgebucaran/colorette |
 | `comma-separated-tokens` | 2.0.3 | MIT | client | https://github.com/wooorm/comma-separated-tokens |
 | `commander` | 7.2.0 | MIT | client | https://github.com/tj/commander.js |
-| `compress-commons` | 6.0.2 | MIT | server | https://github.com/archiverjs/node-compress-commons |
+| `compress-commons` | 7.0.1 | MIT | server | https://github.com/archiverjs/node-compress-commons |
 | `connect-pg-simple` | 10.0.0 | MIT | server | https://github.com/voxpelli/node-connect-pg-simple |
 | `consola` | 3.4.2 | MIT | server | https://github.com/unjs/consola |
 | `content-disposition` | 1.1.0 | MIT | server | https://github.com/jshttp/content-disposition |
@@ -246,7 +242,7 @@ ship inside each package. The full licence text of every package under another l
 | `core-util-is` | 1.0.3 | MIT | client, server | https://github.com/isaacs/core-util-is |
 | `cors` | 2.8.6 | MIT | server | https://github.com/expressjs/cors |
 | `crc-32` | 1.2.2 | Apache-2.0 | server | https://github.com/SheetJS/js-crc32 |
-| `crc32-stream` | 6.0.0 | MIT | server | https://github.com/archiverjs/node-crc32-stream |
+| `crc32-stream` | 7.0.1 | MIT | server | https://github.com/archiverjs/node-crc32-stream |
 | `cron` | 4.4.0 | MIT | server | https://github.com/kelektiv/node-cron |
 | `cross-env` | 10.1.0 | MIT | server | https://github.com/kentcdodds/cross-env |
 | `cross-spawn` | 7.0.6 | MIT | server | https://github.com/moxystudio/node-cross-spawn |
@@ -300,11 +296,9 @@ ship inside each package. The full licence text of every package under another l
 | `dotenv-expand` | 12.0.3 | BSD-2-Clause | server | https://github.com/motdotla/dotenv-expand |
 | `drizzle-orm` | 0.45.2 | Apache-2.0 | server | https://github.com/drizzle-team/drizzle-orm |
 | `dunder-proto` | 1.0.1 | MIT | server | https://github.com/es-shims/dunder-proto |
-| `eastasianwidth` | 0.2.0 | MIT | server | https://github.com/komagata/eastasianwidth |
 | `ecdsa-sig-formatter` | 1.0.11 | Apache-2.0 | server | https://github.com/Brightspace/node-ecdsa-sig-formatter |
 | `ee-first` | 1.1.1 | MIT | server | https://github.com/jonathanong/ee-first |
 | `emoji-regex` | 8.0.0 | MIT | server | https://github.com/mathiasbynens/emoji-regex |
-| `emoji-regex` | 9.2.2 | MIT | server | https://github.com/mathiasbynens/emoji-regex |
 | `emoji-regex-xs` | 1.0.0 | MIT | client | https://github.com/slevithan/emoji-regex-xs |
 | `encodeurl` | 2.0.0 | MIT | server | https://github.com/pillarjs/encodeurl |
 | `end-of-stream` | 1.4.5 | MIT | server | https://github.com/mafintosh/end-of-stream |
@@ -331,16 +325,13 @@ ship inside each package. The full licence text of every package under another l
 | `file-type` | 21.3.4 | MIT | server | https://github.com/sindresorhus/file-type |
 | `finalhandler` | 2.1.1 | MIT | server | https://github.com/pillarjs/finalhandler |
 | `fontkit` | 2.0.4 | MIT | client | https://github.com/foliojs/fontkit |
-| `foreground-child` | 3.3.1 | ISC | server | https://github.com/tapjs/foreground-child |
 | `forwarded` | 0.2.0 | MIT | server | https://github.com/jshttp/forwarded |
 | `fresh` | 2.0.0 | MIT | server | https://github.com/jshttp/fresh |
 | `function-bind` | 1.1.2 | MIT | server | https://github.com/Raynos/function-bind |
 | `get-intrinsic` | 1.3.0 | MIT | server | https://github.com/ljharb/get-intrinsic |
 | `get-nonce` | 1.0.1 | MIT | client | https://github.com/theKashey/get-nonce |
 | `get-proto` | 1.0.1 | MIT | server | https://github.com/ljharb/get-proto |
-| `glob` | 10.5.0 | ISC | server | https://github.com/isaacs/node-glob |
 | `gopd` | 1.2.0 | MIT | server | https://github.com/ljharb/gopd |
-| `graceful-fs` | 4.2.11 | ISC | server | https://github.com/isaacs/node-graceful-fs |
 | `has-flag` | 4.0.0 | MIT | server | https://github.com/sindresorhus/has-flag |
 | `has-symbols` | 1.1.0 | MIT | server | https://github.com/inspect-js/has-symbols |
 | `hasown` | 2.0.4 | MIT | server | https://github.com/inspect-js/hasOwn |
@@ -370,12 +361,11 @@ ship inside each package. The full licence text of every package under another l
 | `is-hexadecimal` | 2.0.1 | MIT | client | https://github.com/wooorm/is-hexadecimal |
 | `is-plain-obj` | 4.1.0 | MIT | client | https://github.com/sindresorhus/is-plain-obj |
 | `is-promise` | 4.0.0 | MIT | server | https://github.com/then/is-promise |
-| `is-stream` | 2.0.1 | MIT | server | https://github.com/sindresorhus/is-stream |
+| `is-stream` | 4.0.1 | MIT | server | https://github.com/sindresorhus/is-stream |
 | `is-url` | 1.2.4 | MIT | client | https://github.com/segmentio/is-url |
 | `isarray` | 1.0.0 | MIT | client, server | https://github.com/juliangruber/isarray |
 | `isexe` | 2.0.0 | ISC | server | https://github.com/isaacs/isexe |
 | `iterare` | 1.2.1 | ISC | server | https://github.com/felixfbecker/iterare |
-| `jackspeak` | 3.4.3 | BlueOak-1.0.0 | server | https://github.com/isaacs/jackspeak |
 | `jay-peg` | 1.1.1 | MIT | client | https://www.npmjs.com/package/jay-peg |
 | `joycon` | 3.1.1 | MIT | server | https://github.com/egoist/joycon |
 | `js-tokens` | 4.0.0 | MIT | client | https://github.com/lydell/js-tokens |
@@ -398,7 +388,6 @@ ship inside each package. The full licence text of every package under another l
 | `lodash.once` | 4.1.1 | MIT | server | https://github.com/lodash/lodash |
 | `longest-streak` | 3.1.0 | MIT | client | https://github.com/wooorm/longest-streak |
 | `loose-envify` | 1.4.0 | MIT | client | https://github.com/zertosh/loose-envify |
-| `lru-cache` | 10.4.3 | ISC | server | https://github.com/isaacs/node-lru-cache |
 | `lucide-react` | 0.577.0 | ISC | client | https://github.com/lucide-icons/lucide |
 | `luxon` | 3.7.2 | MIT | server | https://github.com/moment/luxon |
 | `markdown-table` | 3.0.4 | MIT | client | https://github.com/wooorm/markdown-table |
@@ -455,17 +444,15 @@ ship inside each package. The full licence text of every package under another l
 | `mime-db` | 1.54.0 | MIT | server | https://github.com/jshttp/mime-db |
 | `mime-types` | 2.1.35 | MIT | server | https://github.com/jshttp/mime-types |
 | `mime-types` | 3.0.2 | MIT | server | https://github.com/jshttp/mime-types |
-| `minimatch` | 5.1.9 | ISC | server | https://github.com/isaacs/minimatch |
-| `minimatch` | 9.0.9 | ISC | server | https://github.com/isaacs/minimatch |
+| `minimatch` | 11.0.28 | BlueOak-1.0.0 | server | https://github.com/isaacs/minimatch |
 | `minimist` | 1.2.8 | MIT | server | https://github.com/minimistjs/minimist |
-| `minipass` | 7.1.3 | BlueOak-1.0.0 | server | https://github.com/isaacs/minipass |
 | `ms` | 2.0.0 | MIT | server | https://github.com/zeit/ms |
 | `ms` | 2.1.3 | MIT | client, server | https://github.com/vercel/ms |
 | `multer` | 2.4.0 | MIT | server | https://github.com/expressjs/multer |
 | `negotiator` | 1.0.0 | MIT | server | https://github.com/jshttp/negotiator |
 | `node-addon-api` | 8.8.0 | MIT | server | https://github.com/nodejs/node-addon-api |
 | `node-gyp-build` | 4.8.4 | MIT | server | https://github.com/prebuild/node-gyp-build |
-| `nodemailer` | 10.1.1 | MIT-0 | server | https://github.com/nodemailer/nodemailer |
+| `nodemailer` | 11.4.1 | MIT-0 | server | https://github.com/nodemailer/nodemailer |
 | `normalize-path` | 3.0.0 | MIT | server | https://github.com/jonschlinkert/normalize-path |
 | `normalize-svg-path` | 1.1.0 | MIT | client | https://github.com/jkroso/normalize-svg-path |
 | `object-assign` | 4.1.1 | MIT | client, server | https://github.com/sindresorhus/object-assign |
@@ -474,7 +461,6 @@ ship inside each package. The full licence text of every package under another l
 | `on-finished` | 2.4.1 | MIT | server | https://github.com/jshttp/on-finished |
 | `on-headers` | 1.1.0 | MIT | server | https://github.com/jshttp/on-headers |
 | `once` | 1.4.0 | ISC | server | https://github.com/isaacs/once |
-| `package-json-from-dist` | 1.0.1 | BlueOak-1.0.0 | server | https://github.com/isaacs/package-json-from-dist |
 | `pako` | 0.2.9 | MIT | client | https://github.com/nodeca/pako |
 | `pako` | 1.0.11 | (MIT AND Zlib) | client | https://github.com/nodeca/pako |
 | `parse-entities` | 4.0.2 | MIT | client | https://github.com/wooorm/parse-entities |
@@ -484,7 +470,6 @@ ship inside each package. The full licence text of every package under another l
 | `passport-local` | 1.0.0 | MIT | server | https://github.com/jaredhanson/passport-local |
 | `passport-strategy` | 1.0.0 | MIT | server | https://github.com/jaredhanson/passport-strategy |
 | `path-key` | 3.1.1 | MIT | server | https://github.com/sindresorhus/path-key |
-| `path-scurry` | 1.11.1 | BlueOak-1.0.0 | server | https://github.com/isaacs/path-scurry |
 | `path-to-regexp` | 8.4.2 | MIT | server | https://github.com/pillarjs/path-to-regexp |
 | `pause` | 0.0.1 | MIT | server | https://www.npmjs.com/package/pause |
 | `pdfkit` | 0.20.1 | MIT | client | https://github.com/foliojs/pdfkit |
@@ -537,7 +522,8 @@ ship inside each package. The full licence text of every package under another l
 | `react-style-singleton` | 2.2.3 | MIT | client | https://github.com/theKashey/react-style-singleton |
 | `readable-stream` | 2.3.8 | MIT | client, server | https://github.com/nodejs/readable-stream |
 | `readable-stream` | 4.7.0 | MIT | server | https://github.com/nodejs/readable-stream |
-| `readdir-glob` | 1.1.3 | Apache-2.0 | server | https://github.com/Yqnn/node-readdir-glob |
+| `readable-stream` | 4.8.0 | MIT | server | https://github.com/nodejs/readable-stream |
+| `readdir-glob` | 4.0.1 | Apache-2.0 | server | https://github.com/Yqnn/node-readdir-glob |
 | `real-require` | 0.2.0 | MIT | server | https://github.com/pinojs/real-require |
 | `real-require` | 1.0.0 | MIT | server | https://github.com/pinojs/real-require |
 | `recharts` | 3.10.1 | MIT | client | https://github.com/recharts/recharts |
@@ -576,7 +562,6 @@ ship inside each package. The full licence text of every package under another l
 | `side-channel-list` | 1.0.1 | MIT | server | https://github.com/ljharb/side-channel-list |
 | `side-channel-map` | 1.0.1 | MIT | server | https://github.com/ljharb/side-channel-map |
 | `side-channel-weakmap` | 1.0.2 | MIT | server | https://github.com/ljharb/side-channel-weakmap |
-| `signal-exit` | 4.1.0 | ISC | server | https://github.com/tapjs/signal-exit |
 | `sonic-boom` | 4.2.1 | MIT | server | https://github.com/pinojs/sonic-boom |
 | `space-separated-tokens` | 2.0.2 | MIT | client | https://github.com/wooorm/space-separated-tokens |
 | `split2` | 4.2.0 | ISC | server | https://github.com/mcollina/split2 |
@@ -586,10 +571,8 @@ ship inside each package. The full licence text of every package under another l
 | `string_decoder` | 1.1.1 | MIT | client, server | https://github.com/nodejs/string_decoder |
 | `string_decoder` | 1.3.0 | MIT | server | https://github.com/nodejs/string_decoder |
 | `string-width` | 4.2.3 | MIT | server | https://github.com/sindresorhus/string-width |
-| `string-width` | 5.1.2 | MIT | server | https://github.com/sindresorhus/string-width |
 | `stringify-entities` | 4.0.4 | MIT | client | https://github.com/wooorm/stringify-entities |
 | `strip-ansi` | 6.0.1 | MIT | server | https://github.com/chalk/strip-ansi |
-| `strip-ansi` | 7.2.0 | MIT | server | https://github.com/chalk/strip-ansi |
 | `strip-json-comments` | 5.0.3 | MIT | server | https://github.com/sindresorhus/strip-json-comments |
 | `strtok3` | 10.3.5 | MIT | server | https://github.com/Borewit/strtok3 |
 | `style-to-js` | 1.1.21 | MIT | client | https://github.com/remarkablemark/style-to-js |
@@ -638,12 +621,11 @@ ship inside each package. The full licence text of every package under another l
 | `which` | 2.0.2 | ISC | server | https://github.com/isaacs/node-which |
 | `widest-line` | 3.1.0 | MIT | server | https://github.com/sindresorhus/widest-line |
 | `wrap-ansi` | 7.0.0 | MIT | server | https://github.com/chalk/wrap-ansi |
-| `wrap-ansi` | 8.1.0 | MIT | server | https://github.com/chalk/wrap-ansi |
 | `wrappy` | 1.0.2 | ISC | server | https://github.com/npm/wrappy |
 | `xtend` | 4.0.2 | MIT | server | https://github.com/Raynos/xtend |
 | `yauzl` | 3.4.0 | MIT | server | https://github.com/thejoshwolfe/yauzl |
 | `yoga-layout` | 3.2.1 | MIT | client | https://github.com/facebook/yoga |
-| `zip-stream` | 6.0.1 | MIT | server | https://github.com/archiverjs/node-zip-stream |
+| `zip-stream` | 7.0.5 | MIT | server | https://github.com/archiverjs/node-zip-stream |
 | `zwitch` | 2.0.4 | MIT | client | https://github.com/wooorm/zwitch |
 
 ## Build-time native binaries
@@ -1735,7 +1717,7 @@ Apache License
    limitations under the License.
 ```
 
-### `readdir-glob@1.1.3` — Apache-2.0
+### `readdir-glob@4.0.1` — Apache-2.0
 
 ```text
 Apache License
@@ -2207,137 +2189,9 @@ Apache License
  limitations under the License.
 ```
 
-### `jackspeak@3.4.3` — BlueOak-1.0.0
+### `@isaacs/nonrecursive-glob-match@1.1.13`, `minimatch@11.0.28` — BlueOak-1.0.0
 
 ```text
-# Blue Oak Model License
-
-Version 1.0.0
-
-## Purpose
-
-This license gives everyone as much permission to work with
-this software as possible, while protecting contributors
-from liability.
-
-## Acceptance
-
-In order to receive this license, you must agree to its
-rules. The rules of this license are both obligations
-under that agreement and conditions to your license.
-You must not do anything with this software that triggers
-a rule that you cannot or will not follow.
-
-## Copyright
-
-Each contributor licenses you to do everything with this
-software that would otherwise infringe that contributor's
-copyright in it.
-
-## Notices
-
-You must ensure that everyone who gets a copy of
-any part of this software from you, with or without
-changes, also gets the text of this license or a link to
-<https://blueoakcouncil.org/license/1.0.0>.
-
-## Excuse
-
-If anyone notifies you in writing that you have not
-complied with [Notices](#notices), you can keep your
-license by taking all practical steps to comply within 30
-days after the notice. If you do not do so, your license
-ends immediately.
-
-## Patent
-
-Each contributor licenses you to do everything with this
-software that would otherwise infringe any patent claims
-they can license or become able to license.
-
-## Reliability
-
-No contributor can revoke this license.
-
-## No Liability
-
-**_As far as the law allows, this software comes as is,
-without any warranty or condition, and no contributor
-will be liable to anyone for any damages related to this
-software or this license, under any kind of legal claim._**
-```
-
-### `minipass@7.1.3`, `path-scurry@1.11.1` — BlueOak-1.0.0
-
-```text
-# Blue Oak Model License
-
-Version 1.0.0
-
-## Purpose
-
-This license gives everyone as much permission to work with
-this software as possible, while protecting contributors
-from liability.
-
-## Acceptance
-
-In order to receive this license, you must agree to its
-rules.  The rules of this license are both obligations
-under that agreement and conditions to your license.
-You must not do anything with this software that triggers
-a rule that you cannot or will not follow.
-
-## Copyright
-
-Each contributor licenses you to do everything with this
-software that would otherwise infringe that contributor's
-copyright in it.
-
-## Notices
-
-You must ensure that everyone who gets a copy of
-any part of this software from you, with or without
-changes, also gets the text of this license or a link to
-<https://blueoakcouncil.org/license/1.0.0>.
-
-## Excuse
-
-If anyone notifies you in writing that you have not
-complied with [Notices](#notices), you can keep your
-license by taking all practical steps to comply within 30
-days after the notice.  If you do not do so, your license
-ends immediately.
-
-## Patent
-
-Each contributor licenses you to do everything with this
-software that would otherwise infringe any patent claims
-they can license or become able to license.
-
-## Reliability
-
-No contributor can revoke this license.
-
-## No Liability
-
-***As far as the law allows, this software comes as is,
-without any warranty or condition, and no contributor
-will be liable to anyone for any damages related to this
-software or this license, under any kind of legal claim.***
-```
-
-### `package-json-from-dist@1.0.1` — BlueOak-1.0.0
-
-```text
-All packages under `src/` are licensed according to the terms in
-their respective `LICENSE` or `LICENSE.md` files.
-
-The remainder of this project is licensed under the Blue Oak
-Model License, as follows:
-
------
-
 # Blue Oak Model License
 
 Version 1.0.0
@@ -2604,25 +2458,6 @@ Redistribution and use in source and binary forms, with or without modification,
 3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
 
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
-
-### `@isaacs/cliui@8.0.2` — ISC
-
-```text
-Copyright (c) 2015, Contributors
-
-Permission to use, copy, modify, and/or distribute this software
-for any purpose with or without fee is hereby granted, provided
-that the above copyright notice and this permission notice
-appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES
-OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE
-LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES
-OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
-WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
-ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
 ### `@ungap/structured-clone@1.4.0` — ISC
@@ -2918,66 +2753,6 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-### `foreground-child@3.3.1` — ISC
-
-```text
-The ISC License
-
-Copyright (c) 2015-2023 Isaac Z. Schlueter and Contributors
-
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
-IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-```
-
-### `glob@10.5.0` — ISC
-
-```text
-The ISC License
-
-Copyright (c) 2009-2023 Isaac Z. Schlueter and Contributors
-
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
-IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-```
-
-### `graceful-fs@4.2.11` — ISC
-
-```text
-The ISC License
-
-Copyright (c) 2011-2022 Isaac Z. Schlueter, Ben Noordhuis, and Contributors
-
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
-IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-```
-
 ### `hyphen@1.6.6` — ISC
 
 ```text
@@ -3076,26 +2851,6 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### `lru-cache@10.4.3` — ISC
-
-```text
-The ISC License
-
-Copyright (c) 2010-2023 Isaac Z. Schlueter and Contributors
-
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
-IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-```
-
 ### `lucide-react@0.577.0` — ISC
 
 ```text
@@ -3138,26 +2893,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-```
-
-### `minimatch@5.1.9`, `minimatch@9.0.9` — ISC
-
-```text
-The ISC License
-
-Copyright (c) 2011-2023 Isaac Z. Schlueter and Contributors
-
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
-IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
 ### `pg-int8@1.0.1` — ISC
@@ -3208,27 +2943,6 @@ OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### `signal-exit@4.1.0` — ISC
-
-```text
-The ISC License
-
-Copyright (c) 2015-2023 Benjamin Coe, Isaac Z. Schlueter, and Contributors
-
-Permission to use, copy, modify, and/or distribute this software
-for any purpose with or without fee is hereby granted, provided
-that the above copyright notice and this permission notice
-appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES
-OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE
-LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES
-OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
-WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
-ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-```
-
 ### `split2@4.2.0` — ISC
 
 ```text
@@ -3268,7 +2982,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-### `nodemailer@10.1.1` — MIT-0
+### `nodemailer@11.4.1` — MIT-0
 
 ```text
 Copyright (c) 2011-2023 Andris Reinman

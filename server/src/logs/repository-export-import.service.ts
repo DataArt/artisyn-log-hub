@@ -1,6 +1,6 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import archiver from 'archiver';
+import { ZipArchive, type Archiver, type EntryData } from 'archiver';
 import {
   and,
   eq,
@@ -814,7 +814,7 @@ export class RepositoryExportImportService {
     total: number,
     exportingUserId: number,
   ): Promise<void> {
-    const archive = archiver('zip', { zlib: { level: 9 } });
+    const archive = new ZipArchive({ zlib: { level: 9 } });
     const failure = new AbortController();
     const written = pipeline(archive, fs.createWriteStream(filePath));
     // Ends the entry that is being read when the file cannot be written, e.g. on a full disk.
@@ -868,7 +868,7 @@ export class RepositoryExportImportService {
    */
   private async appendSession(
     tx: DrizzleTx,
-    archive: archiver.Archiver,
+    archive: Archiver,
     session: MatchingSessionRow,
     exportingUserId: number,
     signal: AbortSignal,
@@ -1057,7 +1057,7 @@ export class RepositoryExportImportService {
    */
   private async appendLog(
     tx: DrizzleTx,
-    archive: archiver.Archiver,
+    archive: Archiver,
     name: string,
     log: ExportedLog,
     signal: AbortSignal,
@@ -1075,7 +1075,7 @@ export class RepositoryExportImportService {
       signal,
     });
     await new Promise<void>((resolve, reject) => {
-      const onEntry = (entry: archiver.EntryData): void => {
+      const onEntry = (entry: EntryData): void => {
         if (entry.name !== name) return;
         archive.off('entry', onEntry);
         resolve();

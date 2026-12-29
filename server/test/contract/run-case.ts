@@ -13,8 +13,6 @@
 // that derives the world's `session_costs` after a reload (setup, never an oracle).
 import { isDeepStrictEqual, inspect } from 'util';
 import * as argon2 from 'argon2';
-import request from 'supertest';
-import type TestAgent from 'supertest/lib/agent';
 import {
   WORLD_V1,
   WORLD_V1_PASSWORD,
@@ -32,6 +30,7 @@ import {
   schemaTables,
   tableRows,
 } from './oracle';
+import { HttpClient } from './http-client';
 import { findCallCase } from './registry';
 import { recomputeWorldSessionCosts } from './setup/world-session-costs';
 import type {
@@ -80,11 +79,11 @@ const KEY_ACTORS: Partial<Record<Actor, string>> = {
 };
 
 /**
- * Per-spec-file state: one logged-in supertest agent per cookie actor, created on first use with
+ * Per-spec-file state: one logged-in HTTP client per cookie actor, created on first use with
  * a REAL `POST /api/v1/auth/login` (05 §2.3), never a forged `auth_sessions` row.
  */
 export class ContractContext {
-  private readonly agents = new Map<Actor, TestAgent>();
+  private readonly agents = new Map<Actor, HttpClient>();
   /**
    * Set after a write row: the world no longer is world-v1 (a promoted role, a deleted user), so
    * the next row reloads it first, whatever kind of row it is. Starts out `true`: the spec file
@@ -94,15 +93,17 @@ export class ContractContext {
 
   constructor(readonly baseUrl: string = contractBaseUrl()) {}
 
-  async agentFor(actor: Actor): Promise<TestAgent> {
+  async agentFor(actor: Actor): Promise<HttpClient> {
     const cached = this.agents.get(actor);
     if (cached) return cached;
-    const agent = request.agent(this.baseUrl);
+    const agent = new HttpClient(this.baseUrl);
     const email = COOKIE_ACTORS[actor];
     if (email) {
-      const res = await agent
-        .post('/api/v1/auth/login')
-        .send({ email, password: WORLD_V1_PASSWORD });
+      const res = await agent.request({
+        method: 'POST',
+        path: '/api/v1/auth/login',
+        body: { email, password: WORLD_V1_PASSWORD },
+      });
       if (res.status !== 200) {
         throw new Error(
           `Contract login as ${actor} (${email}) returned ${res.status}: ${res.text}`,
@@ -222,53 +223,18 @@ async function callRoute(
 ): Promise<CallResult> {
   const { method, path } = routePath(c);
   const agent = await ctx.agentFor(c.actor);
-  let req: request.Test;
-  switch (method) {
-    case 'GET':
-      req = agent.get(path);
-      break;
-    case 'POST':
-      req = agent.post(path);
-      break;
-    case 'PUT':
-      req = agent.put(path);
-      break;
-    case 'PATCH':
-      req = agent.patch(path);
-      break;
-    case 'DELETE':
-      req = agent.delete(path);
-      break;
-    default:
-      throw new Error(`[${c.id}] unsupported method ${method}`);
-  }
-  if (c.query) req = req.query(resolveRefs(c.query) as Record<string, unknown>);
   const key = ctx.apiKeyFor(c.actor);
-  if (key) req = req.set('X-API-Key', key);
-  for (const [name, value] of Object.entries(c.headers ?? {}))
-    req = req.set(name, value);
-  if (c.body !== undefined) {
-    const body = resolveRefs(c.body);
-    req = req.send(typeof body === 'string' ? body : (body as object));
-  }
-  if (c.expect.bodyText !== undefined) {
-    // A file download: buffer whatever the content type is, as text.
-    req = req.buffer(true).parse((stream, done) => {
-      const chunks: Buffer[] = [];
-      stream.on('data', (chunk: Buffer) => chunks.push(chunk));
-      stream.on('end', () =>
-        done(null, Buffer.concat(chunks).toString('utf8')),
-      );
-    });
-  }
-  const res = await req;
-  const raw: unknown = res.body;
-  const text =
-    typeof raw === 'string' && c.expect.bodyText !== undefined
-      ? raw
-      : (res.text ?? '');
-  const headers: Record<string, string | string[] | undefined> = res.headers;
-  return { status: res.status, body: raw, text, headers };
+  const res = await agent.request({
+    method,
+    path,
+    query: c.query
+      ? (resolveRefs(c.query) as Record<string, unknown>)
+      : undefined,
+    headers: { ...(key ? { 'X-API-Key': key } : {}), ...c.headers },
+    body: c.body === undefined ? undefined : resolveRefs(c.body),
+  });
+  // A file download is compared as text, whatever its content type is.
+  return c.expect.bodyText !== undefined ? { ...res, body: res.text } : res;
 }
 
 /**

@@ -140,6 +140,15 @@ export async function getDescendantSessionIds(
 }
 
 /**
+ * The no-op part of a `sessions` upsert: `ON CONFLICT DO UPDATE` needs at least one assignment to
+ * return the id of an existing row. It must be a non-key column. Assigning `session_id` (unique)
+ * takes the row `FOR UPDATE` instead of `FOR NO KEY UPDATE`, which blocks the foreign-key check of
+ * every other writer of the session; an upload and the OTEL reclassification then deadlocked on
+ * the `sessions` row and the `otel_reclass_queue` row.
+ */
+export const KEEP_SESSION_ROW = { deleted: sql`sessions.deleted` };
+
+/**
  * Takes the per-tree ingest lock: a transaction-scoped advisory lock keyed by the `session_id`
  * of the tree's top ancestor, released at commit/rollback.
  *

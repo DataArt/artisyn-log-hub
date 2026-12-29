@@ -11,6 +11,7 @@ import { RebuildGovernor } from '../../common/load-governor/rebuild-governor';
 import { DRIZZLE } from '../../database/database.constants';
 import type { DrizzleDb } from '../../database/database.module';
 import { descendantSessionsCte, topAncestorIdsSql } from '../session-tree.sql';
+import { isTransientDbError } from '../upload-error';
 import {
   OTEL_CLEANUP_BATCH,
   OTEL_PROJECTION_BATCH,
@@ -542,6 +543,16 @@ export class OtelProjectionService implements OnModuleInit, OnModuleDestroy {
         if (!done) break;
         stats.reclassified++;
       } catch (err: unknown) {
+        if (isTransientDbError(err)) {
+          // The rollback restored the queue row and nothing is wrong with it: the next tick
+          // takes it again.
+          this.logger.warn(
+            `OTEL reclassification hit a temporary error, retrying on the next tick: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+          break;
+        }
         const failed = claimed as {
           sessionId: number;
           queuedAt: string;
