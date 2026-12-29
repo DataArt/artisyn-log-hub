@@ -18,6 +18,7 @@
 // Texts carry absolute local paths, so every display string is masked (`maskLocalPaths`) while
 // every size is taken from the raw text, to match the anatomy rows.
 
+import { markLogWalk } from '../../../../lib/mark-log-walk';
 import {
   OUTSIDE_PATH_PREFIX,
   PROJECT_SLUG_PLACEHOLDER,
@@ -139,6 +140,7 @@ function snapshotOf(line: Obj): Obj | null {
 
 /** True when `main` has any non-sidechain `prompt_snapshot` attachment line. */
 export function hasPromptSnapshot(main: Record<string, unknown>[]): boolean {
+  markLogWalk(main);
   return main.some((l) => snapshotOf(l) !== null);
 }
 

@@ -3,6 +3,7 @@ import { TooltipProvider } from '../../ui/tooltip';
 import { PageState } from '../../components/PageState';
 import { useAuth } from '../../context/AuthContext';
 import { useM2mAdminState } from '../../hooks/useM2mAdminState';
+import { useProfilingState } from '../../hooks/useProfilingState';
 import { AdminReposTab } from './tabs/AdminReposTab';
 import { AdminTeamsTab } from './tabs/AdminTeamsTab';
 import { AdminUsersTab } from './tabs/AdminUsersTab';
@@ -14,6 +15,7 @@ import { AdminAuthTab } from './tabs/AdminAuthTab';
 import { AdminModelPricingTab } from './tabs/AdminModelPricingTab';
 import { AdminAccessTokensTab } from './tabs/access-tokens/AdminAccessTokensTab';
 import { AdminM2mTab } from './tabs/AdminM2mTab';
+import { AdminProfilingTab } from './tabs/AdminProfilingTab';
 import { visibleTabs } from '../../tab-ids';
 import { NewReleaseBanner } from './NewReleaseBanner';
 import { type AdminTab, useAdminTabState } from './useAdminTabState';
@@ -25,22 +27,28 @@ export function AdminPage() {
   const isAdmin = user?.role === 'admin';
   const { data: m2m, isLoading: m2mLoading } = useM2mAdminState(isAdmin);
   const m2mConfigured = m2m?.configured === true;
+  const { data: profiling, isLoading: profilingLoading } =
+    useProfilingState(isAdmin);
+  const profilingEnabled = profiling?.enabled === true;
   // Every non-admin — team owner or not — sees only the Data Retention tab here (the one admin
   // row without an `isAdmin` predicate in the tab registry); its endpoint is independently
   // guarded server-side (AdminOrTeamOwnerGuard), so a non-owner who reaches this page directly
   // gets a 403 error state, not extra access.
-  const shownTabs = visibleTabs('admin', { isAdmin, m2mConfigured }).map(
-    (r) => ({
-      value: r.id,
-      label: r.label,
-      description: r.description,
-    }),
-  );
+  const shownTabs = visibleTabs('admin', {
+    isAdmin,
+    m2mConfigured,
+    profilingEnabled,
+  }).map((r) => ({
+    value: r.id,
+    label: r.label,
+    description: r.description,
+  }));
 
-  // A direct link to the M2M tab waits for the answer whether that tab exists.
-  const m2mPending = tab === 'm2m' && m2mLoading;
+  // A direct link to the M2M or Profiling tab waits for the answer whether that tab exists.
+  const tabPending =
+    (tab === 'm2m' && m2mLoading) || (tab === 'profiling' && profilingLoading);
   const activeTab =
-    m2mPending || shownTabs.some((t) => t.value === tab)
+    tabPending || shownTabs.some((t) => t.value === tab)
       ? tab
       : shownTabs[0].value;
 
@@ -132,10 +140,18 @@ export function AdminPage() {
               <AdminAccessTokensTab />
             </PageTabsContent>
           )}
-          {m2mPending && <PageState message="Loading…" />}
+          {tabPending && <PageState message="Loading…" />}
           {m2m && m2mConfigured && (
             <PageTabsContent value="m2m" className="flex-1 overflow-y-auto">
               <AdminM2mTab state={m2m} />
+            </PageTabsContent>
+          )}
+          {profilingEnabled && (
+            <PageTabsContent
+              value="profiling"
+              className="flex-1 overflow-y-auto"
+            >
+              <AdminProfilingTab />
             </PageTabsContent>
           )}
         </PageTabs>

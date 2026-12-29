@@ -107,7 +107,7 @@ fails `probeStandHealth` between two of them makes the rest `stand-failed`:
   (`planInvocations`, `countTests` = `playwright --list`).
 - **`@serial`** (title tag, matched as `/@serial\b/`): admin, instance or global pricing writes;
   reads across all users; or a host-level resource that is not unique per test. Tagged today:
-  S-M2M-01 (server starts of its own and an `npx` run), S-ADM-01 (release-check singleton; its access-token test starts a server of its own), S-ADM-02 and S-AUTH-09 (demote every other admin for a
+  S-M2M-01 (server starts of its own and an `npx` run), S-PROF-01 (server starts of its own), S-ADM-01 (release-check singleton; its access-token test starts a server of its own), S-ADM-02 and S-AUTH-09 (demote every other admin for a
   moment), S-INGEST-03 and S-HOOK-09 (global `clearFailed`), S-INGEST-05 (server starts of its own, a 300 MB upload), S-REPO-11 (renames the stand's
   `export-import` dir), S-SECRETS-01 (instance-wide scan backlog, unscoped counts), plus S-HOOK-04
   and S-HOOK-01 (they spawn dozens of hook processes; in the 6-worker pass they slowed every worker until the suite went red, 2026-12-08). They restore
@@ -381,6 +381,14 @@ hook visible in the team. Then the rest of the M2M API: refused tokens, a missin
 lifecycle, rotation with two tokens, the log and the switch on Admin → M2M. The first sign-in of a
 created user is checked per auth mode in S-AUTH-07 (step 7) and S-AUTH-10 (step 18); `azure-oauth`
 has no stand. A new command or call in that document may need a change here.
+
+S-PROF-01 (`tests/scenarios/platform/s-prof-01.spec.ts`, mode A, `@serial`, on a stand of its own with
+`LOGHUB_PROFILING=1` and two cluster workers) covers the profiling mode: the units recorded in
+`logs/perf/`, findings forced from the page, Admin → Profiling, the refusals of `tab-summary` and the
+14-day retention. Step 2 also guards the probe: it fails with one list of every job or upload method the probe did
+not find and every unit of `EXPECTED_UNITS` (`server/profiling/units.cjs`) that did not run. After a
+rename of a job's class or method, change the entry there. The mode off is step 12 of S-PLAT-01; the
+registry row of the tab has `needsProfilingMode`, so no tour walks it.
 
 The hook scenarios (`tests/scenarios/hook/s-hook-0[1247].spec.ts`, `s-hook-09.spec.ts`, helper
 `helpers/hook-process.ts`) run the real hook scripts as child processes in throwaway projects under

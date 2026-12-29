@@ -23,6 +23,18 @@ When a change is finished and ready to push, or the user says "push" — follow 
 skill: write (or re-check, if one already exists for the task) a one-line summary in
 `docs/changelog/<YYYY-MM-DD-HHmm>-<task-slug>.md` before the push.
 
+# profiling probe check
+
+Before every push, next to the `changelog` skill, follow the `profiling-probe-check` skill: a subagent
+runs scenario S-PROF-01 on the built stand and names the parts of the server that the profiling probe no
+longer finds. Do not push while a unit is missing.
+
+# stale processes check
+
+Before every push also follow the `stale-processes-check` skill: it lists forgotten Claude Code sessions
+(older than 24 h), their MCP servers and leftover stands or dev servers, and offers to stop them. Stop
+nothing without the user's yes; the check never blocks the push.
+
 # task tracking
 
 ALWAYS use the `adlc-lh:tracker` skill for any task/issue/bug tracking. `adlc-lh:tracker` also documents

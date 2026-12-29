@@ -68,6 +68,7 @@ format where the two differ).
 | [log-retention](log-retention.md) | `server/src/log-retention/log-retention-plan.ts` | jest |
 | [worker-count](worker-count.md) | `server/src/common/instance-count.ts` (`computeInstanceCount`, `parseWorkerOverride`) | jest |
 | [rebuild-load-governor](rebuild-load-governor.md) | `server/src/common/load-governor/rebuild-pace.ts` (`decideRebuildPace`), driven by `rebuild-governor.ts` | jest |
+| [profiling-findings](profiling-findings.md) | `server/profiling/rules.cjs` (`sqlShape`, `fileRole`, `summarizeUnit`, `evaluateUnit`), `server/profiling/aggregate-findings.cjs` (`mergeFindings`) | jest |
 | [login-backoff](login-backoff.md) | `server/src/auth/login-backoff.service.ts`; Work Hub twin `work-hub/server/src/auth/backoff.rs` | jest, `cargo test` |
 | [password-policy](password-policy.md) | `server/src/auth/utils/password-policy.ts`; Work Hub twin `work-hub/server/src/auth/password_policy.rs` | jest, `cargo test` |
 | [cognito-claims](cognito-claims.md) | `server/src/auth/cognito/cognito-claims.ts` (`extractCognitoEmail`, `extractCognitoDisplayName`); Log Hub only | jest |

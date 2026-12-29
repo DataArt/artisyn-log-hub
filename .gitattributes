@@ -2,6 +2,8 @@ server/drizzle/migrations/*.sql text eol=lf
 .githooks/* text eol=lf
 .github/** text eol=lf
 release-template/install.sh text eol=lf
+# The image starts through it; Alpine sh cannot run a CRLF script.
+server/profiling/start.sh text eol=lf
 # The site favicon is a byte-for-byte copy of the app favicon (@S-SITE-01 compares them); keep both LF.
 site/assets/*.svg text eol=lf
 client/public/favicon.svg text eol=lf

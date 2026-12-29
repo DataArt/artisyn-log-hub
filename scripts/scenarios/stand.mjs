@@ -57,6 +57,7 @@ export const HEALTH_TIMEOUT_MS = 120_000;
 export const COVERAGE_ROOT = path.join(ROOT, 'tmp', 'coverage');
 export const COVERAGE_FLUSH_TIMEOUT_MS = 15_000;
 const COVERAGE_PRELOAD = path.join(path.dirname(fileURLToPath(import.meta.url)), 'coverage-flush.cjs');
+const PROFILING_PRELOAD = path.join(ROOT, 'server', 'profiling', 'probe.cjs');
 
 const SCHEMA_NAME_RE = /^scn_[abcde]_[0-9a-f]{8}$/;
 
@@ -367,9 +368,12 @@ const OWN_STANDS_DIR = 'own-stands';
 /** Starts the stand's process and waits for /health. `flags`: 'w' starts a new log, 'a' appends. */
 async function launchStand(stand, flags) {
   const { nodeArgs, baseEnv, extraEnv, healthTimeoutMs } = stand.launch;
-  stand.child = await spawnStand(nodeArgs, {
+  const env = mergeStandEnv(baseEnv, extraEnv);
+  // The profiling mode, as the image's launcher (server/profiling/start.sh) turns it on.
+  const preload = env.LOGHUB_PROFILING === '1' ? ['--require', PROFILING_PRELOAD] : [];
+  stand.child = await spawnStand([...preload, ...nodeArgs], {
     runDir: stand.runDir,
-    env: mergeStandEnv(baseEnv, extraEnv),
+    env,
     logFile: stand.logFile,
     flags,
   });

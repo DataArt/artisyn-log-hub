@@ -16,6 +16,7 @@
  * A finding none of these places stays in the strip only (it has no marker).
  */
 import type { SessionSecretFinding } from '../../../../models/secrets';
+import { markLogWalk } from '../../../lib/mark-log-walk';
 import { findTurnIndexForToolUse } from '../session-log/tool-use-turn';
 import type { PromptTurn } from '../session-log/types';
 
@@ -78,6 +79,7 @@ export function resolveFindingTurns(
   subagentLogs: Map<string, Record<string, unknown>[]>,
   agentParentMap: Map<string, string | null>,
 ): Map<string, number> {
+  markLogWalk(mainLogs);
   const out = new Map<string, number>();
   if (turns.length === 0) return out;
   const starts = turnStarts(turns, mainLogs);

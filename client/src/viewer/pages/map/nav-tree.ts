@@ -122,6 +122,8 @@ export interface NavTreeInput {
   isAdmin: boolean;
   /** The server has an M2M token: the admin M2M tab exists. */
   m2mConfigured: boolean;
+  /** The server runs in the profiling mode: the admin Profiling tab exists. */
+  profilingEnabled: boolean;
   helpNav: readonly NavHelpSection[];
   reports: readonly NavReportCategory[];
   analyticsViews: readonly NavAnalyticsView[];

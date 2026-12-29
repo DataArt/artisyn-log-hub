@@ -23,6 +23,7 @@ import {
 } from '../log-parser';
 import { isSystemOnlyTurn } from '../PromptTurnList';
 import { computeCost, truncate } from '../../../../lib/format';
+import { markLogWalk } from '../../../../lib/mark-log-walk';
 import { PROMPT_COST_TEXT_MAX_CHARS } from './constants';
 
 export interface PromptCostRow {
@@ -151,6 +152,7 @@ function asRecord(v: unknown): Record<string, unknown> | null {
 function computeModelUsage(
   mainLogs: Record<string, unknown>[] | null,
 ): Array<{ model: string; steps: number }> {
+  markLogWalk(mainLogs);
   if (!mainLogs) return [];
   const counts = new Map<string, number>();
   for (const raw of mainLogs) {

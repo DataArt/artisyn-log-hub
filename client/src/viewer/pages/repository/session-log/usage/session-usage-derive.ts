@@ -30,6 +30,7 @@ import { isEditWriteTool } from '../edit-tools';
 import { classifyToolOutcome, MAX_RESULT_TEXT_SCAN } from '../tool-outcome';
 import { callEffort } from '../effort';
 import { type ShellKind, shellOfTool } from '@loghub/bash-view';
+import { markLogWalk } from '../../../../lib/mark-log-walk';
 
 type AnyRecord = Record<string, unknown>;
 
@@ -689,6 +690,7 @@ export function deriveSessionUsage(
   main: AnyRecord[] | null | undefined,
   subagentLogs: AnyRecord[][] = [],
 ): SessionUsage {
+  markLogWalk(main);
   const combined = new Map<string, ToolAccumulator>();
   const mainSide = new Map<string, ToolAccumulator>();
   const subSide = new Map<string, ToolAccumulator>();

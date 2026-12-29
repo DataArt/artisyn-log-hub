@@ -6,7 +6,8 @@ description: "Allow/deny rules on a team-repository link, built from session-tag
 
 # 2026-12-22: Team Repository Link Limited to Sessions by Tag
 
-**Status:** todo
+**Status:** done
+**Archived:** 2026-12-29
 **Priority:** medium
 **Type:** feature
 **Module(s):** server | client

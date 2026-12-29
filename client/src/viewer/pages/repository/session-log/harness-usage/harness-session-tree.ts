@@ -12,6 +12,7 @@
 import type { WorkflowRun } from '../../../../../models/workflows';
 import { stripAgentPrefix } from '../log-parser';
 import { formatLocalTimestamp } from '../../../../lib/format';
+import { markLogWalk } from '../../../../lib/mark-log-walk';
 import {
   compareHarnessElements,
   extractHarnessElements,
@@ -213,6 +214,7 @@ function emptyModel(): HarnessUsageModel {
 export function buildHarnessUsageModel(
   input: BuildHarnessUsageModelInput,
 ): HarnessUsageModel {
+  markLogWalk(input.mainLogs);
   const mainLogs = input.mainLogs ?? [];
   const subagentLogsMap = input.subagentLogsMap ?? new Map();
   const agentParentMap = input.agentParentMap ?? new Map();

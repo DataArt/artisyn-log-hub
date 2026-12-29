@@ -5,7 +5,7 @@ description: "Native node:cluster launch (server/src/cluster/), the System Info 
 tags:
   - server
   - cluster
-generated: { by: "claude-code", at: "2026-11-24T22:55:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-29T19:00:00+04:00" }
 ---
 
 # System Info & Cluster Parallel Launch
@@ -194,8 +194,11 @@ export function computeWorkerPoolMax(instances: number): number {
   cached); `GET /health/version` adds it as an optional `origin` key (omitted when `null`), and it gates the
   `log-hub-release` scheduler below.
 - **Cluster launch**: the runtime stage installs no process manager. It sets `ENV CLUSTER_MODE=primary`
-  beside `ENV PORT=3000` and the container `CMD` is plain `["node", "index.js"]` — the bundle's own mode
-  switch turns that one process into the primary, and the primary forks the workers.
+  beside `ENV PORT=3000` and the container `CMD` is `["sh", "profiling/start.sh"]`: a small launcher that
+  ends in `exec node index.js`, so node is still PID 1 and gets the stop signal. With `LOGHUB_PROFILING=1`
+  it adds `--require ./profiling/probe.cjs` ([Profiling Mode](profiling-mode.md)). The bundle's own mode
+  switch turns that one process into the primary, and the primary forks the workers. A deployment that
+  overrides the command with `node index.js` works as before, without the profiling mode.
 - **`WORKDIR /app/dist`** is set **after** the `COPY … ./dist` steps and the build-info `RUN` (both of
   which are relative to `/app`), immediately before `CMD`. It is what makes every CWD-relative resolver
   land where it used to under `ecosystem.config.js`'s `cwd: __dirname` (also `/app/dist`).
