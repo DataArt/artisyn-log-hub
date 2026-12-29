@@ -148,8 +148,9 @@ between the transcript commit and the tick stays provisional instead of being ta
 that transcript. Each tick also enqueues idle roots that are still provisional (with
 `otel_seq` `NULL`: everything written so far is covered)
 (`GREATEST(rt_last_at, chunk_last_at) < now() − OTEL_SESSION_ENDED_MS` and the tree has request
-ids), so backfilled history never stays provisional. The candidates are a separate cheap query:
-with none, the tick does not touch `session_request_ids`.
+ids), so backfilled history never stays provisional. Roots without request ids stay candidates
+(the ids can still arrive), so the candidates are a subquery of the one statement: passed as an
+array parameter, thousands of them made PostgreSQL JIT-compile it on every tick (200 ms, not 7).
 
 ## Spans, cost and rollups (DD-10, DD-11)
 

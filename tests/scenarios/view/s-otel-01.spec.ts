@@ -1440,6 +1440,26 @@ test('@S-OTEL-01 live session tab: realtime batches, highlight, delta polls, pau
       })
       .toEqual([false]);
     expect((await sessionOtel(owner, repoId, noIds)).calls.map((c) => c.provisional)).toEqual([true]);
+
+    // The waiting session is not given up: its request ids arrive, then one more late OTEL call.
+    const late = otelTurn(`idlenoids${run}`, base);
+    await uploadTranscript(
+      api,
+      key.key,
+      { sessionId: noIds, prompt: `idlenoids session ${run}`, repoUrls: [repoUrl], branch: 'main', at: base, requestIds: late.transcriptRequestIds },
+      queue,
+    );
+    const provisionalOfNoIds = async (): Promise<boolean[]> => (await sessionOtel(owner, repoId, noIds)).calls.map((c) => c.provisional).sort();
+    await expect.poll(provisionalOfNoIds, { message: 'the transcript with request ids finalises the waiting session', timeout: 20_000 }).toEqual([false]);
+    await sendRealtime(api, key.key, { sessionId: noIds, receiverId: `rcv-idlenoids-${run}`, batchSeq: 2, lines: [apiRequestLine(noIds, late.calls.main2)] });
+    await waitForOtelProjected(db, noIds);
+    expect(await provisionalOfNoIds(), 'the late call is provisional').toEqual([false, true]);
+    await db.query(
+      `UPDATE otel_session_state SET rt_last_at = now() - interval '11 minutes'
+        WHERE session_id = (SELECT id FROM sessions WHERE session_id = $1)`,
+      [noIds],
+    );
+    await expect.poll(provisionalOfNoIds, { message: 'the tick finalises the late call too', timeout: 20_000 }).toEqual([false, false]);
   });
 
   await test.step('FR-10b. with a mocked clock, OTEL_IDLE_STOP_MS (10 min) without input pauses the indicator («idle»)', async () => {
