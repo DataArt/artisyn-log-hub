@@ -39,6 +39,7 @@ const TAB_LABELS: Record<(typeof ADMIN_TABS)[number], string> = {
   'model-pricing': 'Model Pricing',
   'access-tokens': 'Access Tokens',
   m2m: 'M2M',
+  profiling: 'Profiling',
 };
 
 const tab = (page: Page, id: string) => page.getByTestId(`tab-admin-${id}`);
@@ -269,7 +270,9 @@ test('@S-ADM-01 admin panel only for admins, tabs and deep links work @mode-a @m
   await test.step('5. UI: all tabs activate; no NaN / undefined / null on screen, no page errors', async () => {
     // The M2M tab exists only on a stand started with an M2M token.
     const m2m = (await (await admin.api.get('/api/v1/admin/m2m')).json()) as { configured: boolean };
-    const shown = ADMIN_TABS.filter((id) => id !== 'm2m' || m2m.configured);
+    // The Profiling tab exists only on a stand in the profiling mode (S-PROF-01).
+    const profiling = (await (await admin.api.get('/api/v1/admin/profiling')).json()) as { enabled: boolean };
+    const shown = ADMIN_TABS.filter((id) => (id !== 'm2m' || m2m.configured) && (id !== 'profiling' || profiling.enabled));
     await expect(page.getByRole('tab')).toHaveText(shown.map((id) => TAB_LABELS[id]));
     for (const id of shown) {
       await tab(page, id).click();

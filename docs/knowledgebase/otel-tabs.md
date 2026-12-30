@@ -8,7 +8,7 @@ tags:
   - session-view
   - reports
   - teams
-generated: { by: "claude-code", at: "2026-12-25T15:30:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-30T04:30:00+04:00" }
 ---
 
 # OTEL Tabs
@@ -25,8 +25,10 @@ Log Hub price (`llm-call-math.md`). User help: `user-docs/otel-tab.md` (in-app, 
 | **Realtime** | the hook's OTEL receiver POSTs at most one batch per session every `max(otelRealtimeIntervalMs, minIntervalMs)` (≥ 5 s) to `POST /api/v2/otel-realtime`; written synchronously | best-effort, memory-only on the hook side ([otel-receiver.md](otel-receiver.md) § "Realtime sender") |
 | **Durable** | the unchanged `claude-otel` chunk upload (`logs_otel`, `ingestOtelChunk`, `telemetry_cost`); a background **projection drain** copies every chunk into the same tables | idempotent upserts; fills any realtime gap, and backfills all history after deploy |
 
-Both channels end in the same writer, `applyOtelLines(tx, rootId, userId, lines, source)` in
-`server/src/logs/otel/otel-facts-writer.ts`. Realtime and chunk lines are the same objects the
+Both channels end in the same writer, `applyOtelLines(tx, rootId, userId, lines, source, state)` in
+`server/src/logs/otel/otel-facts-writer.ts`. `state` is the row read by `lockOtelState`; the call
+returns the state it left, and the caller passes that one to its next chunk (never an older one: the
+row is not read again). Realtime and chunk lines are the same objects the
 receiver writes, so both produce the same keys (`otelCallKey`: `request_id`, else `rec:` + sha1 of
 `{timeUnixNano, attributes}`), and the projection merges instead of duplicating.
 
@@ -84,8 +86,12 @@ and spans attach to the root and are told apart by `agent_id`.
 
   OTEL writers never lock `sessions` or `logs_otel` rows. The realtime path's only `sessions`
   write is an insert-if-missing after the advisory lock (the same order as the upload path). The
-  upload path (advisory lock → `sessions FOR UPDATE` → `logs_otel`) never touches the state row,
-  so no cycle exists. `purgeSessionChildData` deletes the state row first, so it waits for a
+  upload path (advisory lock → `sessions` row → `logs_otel` → `otel_reclass_queue` row) never
+  touches the state row. Its `sessions` upsert must assign non-key columns only
+  (`KEEP_SESSION_ROW`, `session-tree.sql.ts`): the foreign-key checks of the OTEL writers take the
+  `sessions` row `FOR KEY SHARE`, which waits for `FOR UPDATE` but not for `FOR NO KEY UPDATE`.
+  Assigning `session_id` there made a cycle: the reclassification holds the queue row and waits for
+  `sessions`, the upload holds `sessions` and waits for the queue row. `purgeSessionChildData` deletes the state row first, so it waits for a
   running writer and a later writer sees `deleted`.
 - Writers of one session are serialised, so commit order = seq order.
 - **Reader rule:** the session route runs one `REPEATABLE READ READ ONLY` transaction: read
@@ -136,14 +142,19 @@ tick claims one row per transaction (`DELETE … WHERE session_id = (SELECT … 
 LOCKED) RETURNING`), resolves the root, takes the state lock **without** creating a row (no state
 row = no OTEL data → just commit the dequeue), recomputes `structure` / `provisional` in TS,
 updates changed rows (`reclass`), rebuilds the buckets, and sets `transcript_seq` and
-`has_provisional`. The new `transcript_seq` is `reclassCoveredSeq` (algorithms/otel-facts.md
+`has_provisional`. After a temporary database error (deadlock, lost connection) the row stays
+queued for the next tick; after any other error it is dropped, so a bad row cannot loop.
+The new `transcript_seq` is `reclassCoveredSeq` (algorithms/otel-facts.md
 rule 2a): the queued `otel_seq`, never backwards, never past `seq` — so realtime data that lands
 between the transcript commit and the tick stays provisional instead of being taken as seen by
-that transcript. Each tick also enqueues idle roots that are still provisional (with
+that transcript. On the first and then every 12th tick (`OTEL_IDLE_ROOTS_EVERY_TICKS`, one minute by
+default) the projection also enqueues idle roots that are still provisional (with
 `otel_seq` `NULL`: everything written so far is covered)
 (`GREATEST(rt_last_at, chunk_last_at) < now() − OTEL_SESSION_ENDED_MS` and the tree has request
-ids), so backfilled history never stays provisional. The candidates are a separate cheap query:
-with none, the tick does not touch `session_request_ids`.
+ids), so backfilled history never stays provisional. Roots without request ids stay candidates
+(the ids can still arrive), so the candidates are a subquery of the one statement: passed as an
+array parameter, thousands of them made PostgreSQL JIT-compile it on every run (200 ms, not 7). Never record a root as
+examined: a late parent link of a sub-agent makes its root finalisable without changing the root's rows.
 
 ## Spans, cost and rollups (DD-10, DD-11)
 
@@ -261,7 +272,8 @@ it equals the TS rule; `now` is taken once per request in TS). Change the rule i
    only, under the state lock); every other chunk costs one SQL check. A failure marks the chunks
    `-1` (full re-projection after the next start).
 3. **Reclassification queue**, up to `OTEL_RECLASS_BATCH` (50) roots.
-4. **Idle-root finalising** (above).
+4. **Idle-root finalising** (above): on the first and every 12th tick, and on the next tick after a full
+   batch (`OTEL_RECLASS_BATCH`) or an error. The counter is per server process.
 5. **Deleted-session cleanup**: OTEL rows of up to `OTEL_CLEANUP_BATCH` (50) roots with
    `sessions.deleted = true` (sessions soft-deleted while an old server build ran).
 
@@ -486,7 +498,7 @@ ids at the first two `:`. An unqualified key resolves to its first placement (te
 No team).
 
 **Placement and access (DD-4, DD-11).** Teams = the caller's `team_members` rows (`loadOtelLiveTeams`,
-by name). Each team's row filter comes from `resolveTeamScope`: `visibleUserIds` when
+by name). Each team's row filter comes from `resolveTeamScopes` (all teams in one query): `visibleUserIds` when
 `analyticsAllowed`, else only the caller's own rows and the team node gets `restricted: true` (🔒).
 A root is placed under team T when its `artisyn` log (not deleted) links a repository whose URL is
 linked to T and the log owner passes T's filter; a root in two repos of a team sits under both repo
@@ -539,7 +551,9 @@ holds the `otel_session_state` lock, so no new lock:
   `rebuildOtelTotals(tx, rootId, seq)` recomputes both tables from `otel_calls` with one
   `GROUP BY`. This covers new sessions, sessions older than `0089` and buckets written by an older
   server process; there is no backfill. `reclassifyOtelSession` also calls the rebuild after
-  `rebuildOtelBuckets`;
+  `rebuildOtelBuckets`. Within one transaction the check is skipped once a write found the totals fresh
+  or rebuilt them (`totalsFresh` of the returned state); a write that changed no call on stale totals does
+  not count;
 - **read path** — the reader takes the rows by primary key; a missing or stale row is computed
   inline with the rebuild `GROUP BY` (read-only) and repaired by the next write;
 - the delta path can leave `first_call_at` / `last_call_at` slightly wide after an `event_time`

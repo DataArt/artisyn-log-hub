@@ -1,8 +1,13 @@
-// F21 — reports (docs/qaa-overview/scenarios/05 §F21). Five reports are twins of F20 analytics
+// F21 — reports (docs/qaa-overview/scenarios/05 §F21). Four reports are twins of F20 analytics
 // on the same services: they carry `sameExpectedAs` and are compared answer-to-answer, the SQL is
-// not repeated. Owner on R1, January 2026 (see F20 for the session set).
+// not repeated. `tool-analytics` answers without the activity of its F20 route, so it has reads. Owner on R1, January 2026 (see F20 for the session set).
 import type { ContractFamily } from '../types';
-import { MONTH, ROOTS_AND_TREES } from './f20-analytics';
+import {
+  MONTH,
+  ROOTS_AND_TREES,
+  TOOLS_READ,
+  fileCategoriesSql,
+} from './f20-analytics';
 import {
   OKF_EXT_VERSIONS_SQL,
   OKF_FILE_FIELDS,
@@ -79,12 +84,19 @@ export const f21Reports: ContractFamily = {
               per AS (SELECT r.id, r.user_id, ss.work_time_ms, ${treeCostSql('r.id')} AS cost,
                              (SELECT sum(k.lines_changed) FROM tree t
                                 JOIN session_stats k ON k.session_id = t.id
-                               WHERE t.root_id = r.id) AS lines
+                               WHERE t.root_id = r.id) AS lines,
+                             (SELECT sum(k.lines_added) FROM tree t
+                                JOIN session_stats k ON k.session_id = t.id
+                               WHERE t.root_id = r.id) AS added,
+                             (SELECT sum(k.lines_removed) FROM tree t
+                                JOIN session_stats k ON k.session_id = t.id
+                               WHERE t.root_id = r.id) AS removed
                         FROM roots r JOIN session_stats ss ON ss.session_id = r.id)
               SELECT sum(cost) AS total_cost, count(*) AS sessions,
                      count(DISTINCT user_id) AS users, sum(cost) / count(*) AS avg_cost,
-                     sum(lines) AS lines, sum(cost) / sum(lines) AS cost_per_line,
-                     sum(lines) / (sum(work_time_ms) / 3600000.0) AS lines_per_hour,
+                     sum(lines) AS lines, sum(added) AS added, sum(removed) AS removed,
+                     sum(cost) / sum(added + removed) AS cost_per_line,
+                     sum(added + removed) / (sum(work_time_ms) / 3600000.0) AS lines_per_hour,
                      avg(work_time_ms) AS avg_length, 0 AS excluded
                 FROM per`,
         args: ['@R1.id'],
@@ -95,6 +107,8 @@ export const f21Reports: ContractFamily = {
           activeUsers: { col: 'users', as: 'number' },
           avgCostPerSession: { col: 'avg_cost', as: 'numeric' },
           totalLinesChanged: { col: 'lines', as: 'number' },
+          totalLinesAdded: { col: 'added', as: 'number' },
+          totalLinesRemoved: { col: 'removed', as: 'number' },
           avgCostPerLine: { col: 'cost_per_line', as: 'numeric' },
           avgLinesPerHour: { col: 'lines_per_hour', as: 'numeric' },
           avgSessionLengthMs: { col: 'avg_length', as: 'numeric' },
@@ -807,8 +821,54 @@ export const f21Reports: ContractFamily = {
       actor: 'owner',
       params: { repoId: '@R1.id' },
       query: MONTH,
-      expect: { status: 200 },
-      sameExpectedAs: 'F20-tools',
+      expect: {
+        status: 200,
+        minRows: 3,
+        // `undefined`: the key must be absent.
+        bodyMatches: {
+          totalCalls: 4,
+          parallelBatchCalls: 0,
+          activityBuckets: undefined,
+        },
+      },
+      read: {
+        ...TOOLS_READ,
+        // Strict: no `activity`. The ignored keys come from the duration histogram or the name.
+        strict: true,
+        ignore: [
+          'mcpServer',
+          'failureRate',
+          'durationP50Ms',
+          'durationMeanMs',
+          'durationApproximate',
+          'durationBySource',
+        ],
+      },
+    },
+    {
+      // Totals only: strict, so no `activity`.
+      id: 'F21-tool-analytics-file-categories',
+      route: 'GET /api/v1/repositories/:repoId/reports/tool-analytics',
+      actor: 'owner',
+      params: { repoId: '@R1.id' },
+      query: MONTH,
+      expect: {
+        status: 200,
+        minRows: 2,
+        bodyMatches: { activityBuckets: undefined },
+      },
+      read: {
+        sql: fileCategoriesSql('f.user_id = $2 AND f.team_id IS NULL'),
+        args: ['@R1.id', '@owner.id'],
+        shape: 'array',
+        path: 'fileCategories',
+        fields: {
+          category: 'category_name',
+          reads: { col: 'reads', as: 'number' },
+          chars: { col: 'chars', as: 'number' },
+        },
+        strict: true,
+      },
     },
     {
       id: 'F21-token-usage',

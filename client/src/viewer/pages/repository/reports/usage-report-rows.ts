@@ -16,6 +16,7 @@ import {
 } from '@/lib/usage-analytics-format';
 import type {
   ActiveSessionsResponse,
+  FileCategoryRow,
   ProductivityAnalyticsResponse,
   TokenAnalyticsResponse,
   ToolAnalyticsResponse,
@@ -46,6 +47,12 @@ export const MCP_TABLE_COLUMNS = [
   'Calls',
   'Failures',
   'Unresolved',
+];
+
+export const FILE_CATEGORY_TABLE_COLUMNS = [
+  'Category',
+  'Reads',
+  'Size (chars)',
 ];
 
 export function buildToolKpiRows(data: ToolAnalyticsResponse): ReportKpiRow[] {
@@ -103,6 +110,10 @@ export function buildMcpTableRow(
     count(row.failures),
     count(row.unresolved),
   ];
+}
+
+export function buildFileCategoryTableRow(row: FileCategoryRow): string[] {
+  return [row.category, count(row.reads), formatTokens(row.chars)];
 }
 
 export const TOOL_DURATION_FOOTNOTE =
@@ -193,6 +204,10 @@ export function buildProductivityKpiRows(
       value: count(totals.linesRemoved),
       emphasize: true,
     },
+    {
+      label: 'Of these, added / removed by shell commands',
+      value: `${count(totals.shellLinesAdded)} / ${count(totals.shellLinesRemoved)}`,
+    },
     { label: 'Commits', value: count(totals.commits) },
     { label: 'Pull requests', value: count(totals.pullRequests) },
     {
@@ -214,18 +229,15 @@ export function buildProductivityTableRow(
   ];
 }
 
-/**
- * Coverage note plus the explicit statement that these are NOT the written-lines metric.
- * The requirement forbids showing both measures on one page, so this report names only the
- * diff-based figures and explains the distinction in prose instead.
- */
+/** What the line figures cover and what they miss. */
 export function buildProductivityFootnote(
   data: ProductivityAnalyticsResponse,
 ): string {
   return `${formatDiffCoverageNote(
     data.totals.diffCoveredCalls,
     data.totals.diffTotalCalls,
-  )} These are diff-based counts and are a different measure from the written-lines metric used by the Productivity and Executive Summary reports, which counts lines written by Edit/Write with no delta and no removals. Commits and pull requests are counted per invocation inside Bash commands.`;
+    data.totals,
+  )} Commits and pull requests are counted per invocation inside Bash commands.`;
 }
 
 // --- Active sessions ----------------------------------------------------------------------

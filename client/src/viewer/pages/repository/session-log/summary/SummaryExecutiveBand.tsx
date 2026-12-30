@@ -60,6 +60,8 @@ const TILE_ACCENT = {
  * - zero coverage over N calls → `no diff data (0 of N calls) · N files`
  * - full coverage → `+A / −B · N files`
  * - partial coverage → `+A / −B over C of N calls · N files`
+ * - shell commands changed files → the delta is shown whatever the edit calls carried; files they
+ *   changed without a recorded diff add `+M files without lines`
  *
  * The `title` is `formatDiffCoverageNote` — reused, never reimplemented, so this tile and the
  * Statistics tab's productivity counters explain coverage in the same words.
@@ -71,14 +73,22 @@ function CodeImpactSecondary({ derived }: { derived: SessionSummaryDerived }) {
       : null;
   const covered = derived.diffCoveredCalls;
   const total = derived.diffTotalCalls;
+  const shell = derived.shell;
+  const shellChanged = shell !== null && shell.shellChangeCalls > 0;
+  const missingLabel =
+    shell !== null && shell.shellFilesWithoutLines > 0
+      ? `+${formatInt(shell.shellFilesWithoutLines)} ${shell.shellFilesWithoutLines === 1 ? 'file' : 'files'} without lines`
+      : null;
 
   const join = (head: string | null) =>
-    [head, filesLabel].filter((part) => part != null).join(' · ') || 'n/a';
+    [head, filesLabel, missingLabel]
+      .filter((part) => part != null)
+      .join(' · ') || 'n/a';
 
   let text: string;
-  if (covered == null || total == null || total <= 0) {
+  if (covered == null || total == null || (total <= 0 && !shellChanged)) {
     text = join(null);
-  } else if (covered <= 0) {
+  } else if (covered <= 0 && !shellChanged) {
     text = join(`no diff data (0 of ${formatInt(total)} calls)`);
   } else {
     const delta = `+${formatInt(derived.linesAdded ?? 0)} / −${formatInt(
@@ -96,7 +106,7 @@ function CodeImpactSecondary({ derived }: { derived: SessionSummaryDerived }) {
     <span
       title={
         covered != null && total != null
-          ? formatDiffCoverageNote(covered, total)
+          ? formatDiffCoverageNote(covered, total, shell)
           : undefined
       }
     >
@@ -228,7 +238,10 @@ export function SummaryExecutiveBand({
   // a `structuredPatch`, so partial and zero coverage say so instead of printing a silent
   // `+0 / −0`. The full sentence is the tile's native tooltip, from the same shared formatter
   // the Statistics tab uses.
-  const codeImpactValue = `${formatInt(derived.linesChanged)} lines`;
+  const codeImpactValue =
+    derived.linesChanged === null
+      ? 'n/a'
+      : `${formatInt(derived.linesChanged)} lines`;
   const codeImpactSecondary = <CodeImpactSecondary derived={derived} />;
 
   // --- Delegation tile ---------------------------------------------------------------------
@@ -308,7 +321,7 @@ export function SummaryExecutiveBand({
         />
         <SummaryStatTile
           label="Code impact"
-          hint="Lines changed across this session's tree (root + every descendant sub-agent), from edit calls that carried diff data — see the secondary line for coverage."
+          hint="Lines added plus lines removed across this session's tree (root + every descendant sub-agent), by the recorded diffs of edit calls and shell commands — see the secondary line for coverage."
           value={codeImpactValue}
           secondary={codeImpactSecondary}
           incomplete={incomplete}

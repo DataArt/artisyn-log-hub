@@ -10,6 +10,7 @@ import {
 } from '../../../api';
 import { routes } from '../../../hooks/useHashRoute';
 import { cn } from '../../../lib/cn';
+import { LATE_LIST_STALE_MS } from '../../../lib/list-stale-time';
 import { SecretFindingsView } from './SecretFindingsView';
 import { SecretKeyFileBanner } from './SecretKeyFileBanner';
 import { SecretKeyFilesView } from './SecretKeyFilesView';
@@ -60,6 +61,7 @@ export function RepoSecretsTab({ repoId, teamId }: Props) {
   const { data: teams = [] } = useQuery({
     queryKey: ['teams'],
     queryFn: fetchTeams,
+    staleTime: LATE_LIST_STALE_MS,
     enabled: teamId !== undefined,
   });
   const team =

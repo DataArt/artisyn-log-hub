@@ -30,7 +30,8 @@ interface BranchSectionProps {
   sessionCount: BranchSummary['sessionCount'];
   latestEndTime: BranchSummary['latestEndTime'];
   totalWorkTimeMs: BranchSummary['totalWorkTimeMs'];
-  totalLinesChanged: BranchSummary['totalLinesChanged'];
+  /** Added plus removed lines. */
+  totalLinesChanged: number;
   totalCost: BranchSummary['totalCost'];
   repoId: number;
   teamId?: number;

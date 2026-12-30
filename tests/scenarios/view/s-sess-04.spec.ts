@@ -178,11 +178,11 @@ test('@S-SESS-04 delegator three levels deep: nesting and the cost of the tree @
     await page.unroute(isD);
   });
 
-  await test.step('6. Info: Sub-agents spawned 3, Lines changed 36 (not 0), Cost / line, Lines / autonomous hr, work time not stretched', async () => {
+  await test.step('6. Info: Sub-agents spawned 3, Lines changed 30 (not 0), Cost / line, Lines / autonomous hr, work time not stretched', async () => {
     await selectSessionTab(page, 'info');
     await expect(infoValue(page, 'Sub-agents spawned')).toHaveText(String(E.subAgentsSpawned));
-    await expect(infoValue(page, 'Lines changed')).toContainText(String(E.lines.written));
-    await expect(infoValue(page, 'Lines changed')).toContainText(`${E.lines.writtenOwn} own · ${E.lines.written} in 3 sub-agents`);
+    await expect(infoValue(page, 'Lines changed')).toContainText(String(E.lines.added + E.lines.removed));
+    await expect(infoValue(page, 'Lines changed')).toContainText(`${E.lines.writtenOwn} own · ${E.lines.added + E.lines.removed} in 3 sub-agents`);
     await expect(infoValue(page, 'Cost / line')).toHaveText(usd4(E.costPerLineUsd as number));
     await expect(infoValue(page, 'Lines / autonomous hr')).toHaveText(`${E.linesPerAutonomousHour as number} lines/hr`);
     await expect(infoValue(page, 'Autonomous work time')).toHaveText(hms(E.workTimeMs));
@@ -195,7 +195,7 @@ test('@S-SESS-04 delegator three levels deep: nesting and the cost of the tree @
     const delegation = summaryTile(page, 'Delegation');
     await expect(delegation).toContainText('3 agents');
     await expect(delegation).toContainText(`${Math.round((E.delegationShare as number) * 100)}% of cost`);
-    await expect(summaryTile(page, 'Code impact')).toContainText(`${E.lines.written} lines`);
+    await expect(summaryTile(page, 'Code impact')).toContainText(`${E.lines.added + E.lines.removed} lines`);
     const cost = summaryTile(page, 'Cost');
     await expect(cost).toContainText(usd4(E.costUsd!));
     await expect(cost).toContainText('+sub-agents');

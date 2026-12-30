@@ -21,7 +21,11 @@ import type {
   ToolCallStatus,
   ToolUsageChannel,
 } from '../../database/schema/index';
-import { RepositoriesService, type AuthUser } from '../repositories.service';
+import {
+  RepositoriesService,
+  type AuthUser,
+  type RepositoryRow,
+} from '../repositories.service';
 import { ToolMonitorConfigService } from './tool-monitor-config.service';
 import type {
   ToolCallDetailResponse,
@@ -201,7 +205,7 @@ export class ToolMonitoringController {
     repoId: number,
     teamId: number | undefined,
     rootSessionId?: string,
-  ): Promise<{ scope: ToolUsageReadScope; repoUrl: string }> {
+  ): Promise<{ scope: ToolUsageReadScope; repo: RepositoryRow }> {
     const repo = await this.repositoriesService.assertRepoAccess(
       user,
       repoId,
@@ -211,10 +215,7 @@ export class ToolMonitoringController {
       this.repositoriesService.resolveTeamScope(user, teamId),
       this.repositoriesService.resolveRepoIds(repoId, repo.repoUrl, teamId),
     ]);
-    return {
-      scope: { repoIds, teamScope, rootSessionId },
-      repoUrl: repo.repoUrl,
-    };
+    return { scope: { repoIds, teamScope, rootSessionId }, repo };
   }
 
   /**
@@ -239,8 +240,12 @@ export class ToolMonitoringController {
   ): Promise<ToolMonitorConfigView> {
     assertTeamId(teamId);
     const user = req.user as AuthUser;
-    await this.repositoriesService.assertRepoAccess(user, repoId, teamId);
-    return this.configService.buildConfigView(user, repoId, teamId);
+    const repo = await this.repositoriesService.assertRepoAccess(
+      user,
+      repoId,
+      teamId,
+    );
+    return this.configService.buildConfigView(user, repoId, teamId, repo);
   }
 
   /**
@@ -257,8 +262,12 @@ export class ToolMonitoringController {
   ): Promise<ToolMonitorConfigView> {
     assertTeamId(teamId);
     const user = req.user as AuthUser;
-    await this.repositoriesService.assertRepoAccess(user, repoId, teamId);
-    return this.configService.saveLevelConfig(user, repoId, teamId, body);
+    const repo = await this.repositoriesService.assertRepoAccess(
+      user,
+      repoId,
+      teamId,
+    );
+    return this.configService.saveLevelConfig(user, repoId, teamId, body, repo);
   }
 
   /**
@@ -306,7 +315,7 @@ export class ToolMonitoringController {
     );
     const range = resolveRange(sessionId, from, to);
     const user = req.user as AuthUser;
-    const { scope, repoUrl } = await this.resolveReadScope(
+    const { scope, repo } = await this.resolveReadScope(
       user,
       repoId,
       teamId,
@@ -315,7 +324,7 @@ export class ToolMonitoringController {
 
     const [rows, monitoredCliTools] = await Promise.all([
       loadSummary(this.db, scope, range),
-      this.loadMonitoredCliTools(user, repoId, repoUrl, teamId),
+      this.loadMonitoredCliTools(user, repo, teamId),
     ]);
     return assembleToolUsageSummary({
       range,
@@ -332,17 +341,20 @@ export class ToolMonitoringController {
    */
   private async loadMonitoredCliTools(
     user: AuthUser,
-    repoId: number,
-    repoUrl: string,
+    repo: RepositoryRow,
     teamId: number | undefined,
   ): Promise<string[]> {
     if (teamId !== undefined) {
-      const config = await this.configService.getLevelConfig(repoId, teamId);
+      const config = await this.configService.getLevelConfig(
+        repo.id,
+        teamId,
+        repo,
+      );
       return config.tools.filter((t) => t.enabled).map((t) => t.name);
     }
     const resolved = await this.configService.resolveMonitoredTools(
       user.id,
-      repoUrl,
+      repo.repoUrl,
     );
     return resolved.tools.map((t) => t.name);
   }

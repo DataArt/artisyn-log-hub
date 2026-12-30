@@ -13,6 +13,7 @@
  * headline and the split as secondary text.
  */
 
+import type { ShellChangeCounts } from '../../../../models/repositories';
 import type { SessionRootStats, SubagentStats } from '../../../api';
 import type { SessionUsage } from './usage/session-usage-derive';
 
@@ -20,16 +21,15 @@ import type { SessionUsage } from './usage/session-usage-derive';
  * Own- and tree-scoped code impact for one session, plus the diff pair (`+added / −removed`
  * and its coverage) the Summary band and Usage tab need to describe it honestly.
  *
- * `linesOwn`/`filesOwn` always come from the transcript walk — the browser
- * never receives the root's own `session_stats` row, so the walk's own-scope accumulators are
- * the only root-only figures available, and they use the same formula as
- * `server/src/logs/claude-extractor.ts`.
+ * Every line figure comes from `session_stats` (`rootStats` + `subagentStats`), so it is the same
+ * number the analytics pages show. `filesOwn` comes from the transcript walk, which uses the same
+ * formula as `server/src/logs/claude-extractor.ts`.
  */
 export interface TreeCodeImpact {
-  /** Lines written by `Edit`/`Write`/`MultiEdit` across the root **and every descendant**. */
-  linesTree: number;
-  /** The `linesTree` subset written by the root transcript itself. `0` when purely delegating. */
-  linesOwn: number;
+  /** `linesAdded + linesRemoved`: the "lines changed" figure. Same `null` rule. */
+  linesTree: number | null;
+  /** The `linesTree` subset of the root session itself. `0` when purely delegating. */
+  linesOwn: number | null;
   /** `Edit`/`Write`/`MultiEdit` **calls** across the root and every descendant. */
   filesTree: number;
   /** The `filesTree` subset made by the root transcript itself. */
@@ -58,8 +58,10 @@ export interface TreeCodeImpact {
   diffCoveredCalls: number | null;
   /** D1 — the tree's total `Edit`/`Write`/`MultiEdit` call count, the coverage denominator. */
   diffTotalCalls: number | null;
+  /** What the tree's shell commands changed. Same source and `null` rule as {@link linesAdded}. */
+  shell: ShellChangeCounts | null;
   /**
-   * Which rule produced `linesTree`/`filesTree` — see {@link computeTreeCodeImpact}. Exposed
+   * Which rule produced `filesTree` — see {@link computeTreeCodeImpact}. Exposed
    * so tests can assert the precedence and so a surface can explain a figure if it ever needs
    * to; no current surface branches on it.
    */
@@ -73,8 +75,8 @@ export interface TreeCodeImpact {
  * `source: 'walk'` because zero descendants were summed — nothing came out of `subagentStats`.
  */
 export const EMPTY_TREE_CODE_IMPACT: TreeCodeImpact = Object.freeze({
-  linesTree: 0,
-  linesOwn: 0,
+  linesTree: null,
+  linesOwn: null,
   filesTree: 0,
   filesOwn: 0,
   descendants: 0,
@@ -82,6 +84,7 @@ export const EMPTY_TREE_CODE_IMPACT: TreeCodeImpact = Object.freeze({
   linesRemoved: null,
   diffCoveredCalls: null,
   diffTotalCalls: null,
+  shell: null,
   source: 'walk',
 });
 
@@ -98,17 +101,23 @@ export interface TreeCodeImpactInput {
 }
 
 interface DiffPair {
+  linesTree: number | null;
+  linesOwn: number | null;
   linesAdded: number | null;
   linesRemoved: number | null;
   diffCoveredCalls: number | null;
   diffTotalCalls: number | null;
+  shell: ShellChangeCounts | null;
 }
 
 const NO_DIFF_DATA: DiffPair = Object.freeze({
+  linesTree: null,
+  linesOwn: null,
   linesAdded: null,
   linesRemoved: null,
   diffCoveredCalls: null,
   diffTotalCalls: null,
+  shell: null,
 });
 
 /**
@@ -125,20 +134,40 @@ function computeDiffPair(
   let linesRemoved = rootStats.linesRemoved;
   let diffCoveredCalls = rootStats.diffLinesCoveredCalls;
   let diffTotalCalls = rootStats.diffLinesTotalCalls;
+  const shell: ShellChangeCounts = {
+    shellCalls: rootStats.shellCalls,
+    shellChangeCalls: rootStats.shellChangeCalls,
+    shellLinesAdded: rootStats.shellLinesAdded,
+    shellLinesRemoved: rootStats.shellLinesRemoved,
+    shellFilesWithoutLines: rootStats.shellFilesWithoutLines,
+  };
   for (const entry of statsEntries) {
     linesAdded += entry.linesAdded ?? 0;
     linesRemoved += entry.linesRemoved ?? 0;
     diffCoveredCalls += entry.diffLinesCoveredCalls ?? 0;
     diffTotalCalls += entry.diffLinesTotalCalls ?? 0;
+    shell.shellCalls += entry.shellCalls ?? 0;
+    shell.shellChangeCalls += entry.shellChangeCalls ?? 0;
+    shell.shellLinesAdded += entry.shellLinesAdded ?? 0;
+    shell.shellLinesRemoved += entry.shellLinesRemoved ?? 0;
+    shell.shellFilesWithoutLines += entry.shellFilesWithoutLines ?? 0;
   }
-  return { linesAdded, linesRemoved, diffCoveredCalls, diffTotalCalls };
+  return {
+    linesTree: linesAdded + linesRemoved,
+    linesOwn: rootStats.linesAdded + rootStats.linesRemoved,
+    linesAdded,
+    linesRemoved,
+    diffCoveredCalls,
+    diffTotalCalls,
+    shell,
+  };
 }
 
 /**
  * Computes the own/tree code-impact pair for one session.
  *
  * **Source precedence.** When `subagentStats` carries at least one entry,
- * the tree figures are `own + Σ subagentStats[*]` (`source: 'stats'`); otherwise they fall back
+ * the file-call figures are `own + Σ subagentStats[*]` (`source: 'stats'`); otherwise they fall back
  * to the walk's tree-wide accumulators (`source: 'walk'`). Stats mode wins because it is the
  * very same `session_stats` data the analytics timeline sums server-side, so the Info tab and
  * the analytics pages cannot disagree — and because it also covers a descendant whose
@@ -153,9 +182,8 @@ function computeDiffPair(
  * partially-ingested session rather than a steady state; the alternative (taking the max of the
  * two sources) would hide real server/client divergence instead of surfacing it.
  *
- * **The diff pair** (`linesAdded`/`linesRemoved` and its coverage) never comes from the walk:
- * it is `rootStats` + `Σ subagentStats[*]`, and `null` when
- * `rootStats` is absent. The written-lines fields stay walk-based as described above.
+ * **The line figures** never come from the walk: they are `rootStats` + `Σ subagentStats[*]`, and
+ * `null` when `rootStats` is absent.
  */
 export function computeTreeCodeImpact({
   usage,
@@ -165,15 +193,12 @@ export function computeTreeCodeImpact({
   if (!usage) return EMPTY_TREE_CODE_IMPACT;
 
   const p = usage.productivity;
-  const linesOwn = p.linesWrittenOwn;
   const filesOwn = p.filesEditedWrittenOwn;
 
   const statsEntries = subagentStats ? Object.values(subagentStats) : [];
   const diff = computeDiffPair(rootStats, statsEntries);
   if (statsEntries.length === 0) {
     return {
-      linesTree: p.linesWritten,
-      linesOwn,
       filesTree: p.filesEditedWritten,
       filesOwn,
       descendants: 0,
@@ -182,16 +207,12 @@ export function computeTreeCodeImpact({
     };
   }
 
-  let linesDescendants = 0;
   let filesDescendants = 0;
   for (const entry of statsEntries) {
-    linesDescendants += entry.linesChanged ?? 0;
     filesDescendants += entry.filesEditedWritten ?? 0;
   }
 
   return {
-    linesTree: linesOwn + linesDescendants,
-    linesOwn,
     filesTree: filesOwn + filesDescendants,
     filesOwn,
     descendants: statsEntries.length,

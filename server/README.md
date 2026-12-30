@@ -131,7 +131,8 @@ open-source release; see the changelog in the in-app help for the upgrade steps.
 | `AUTH_RATE_LIMIT_POINTS` | `5` | **New.** Requests allowed per IP and per email address on sign-up, forgot password, resend confirmation and reset password. `0` disables the limit. Counted per worker process. |
 | `AUTH_RATE_LIMIT_WINDOW_SEC` | `900` | **New.** Window for the limit above, in seconds. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` | — | Required in Mode 3, optional in Mode 2 (password reset by email then never succeeds). |
-| `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SECURE` | —, —, `false` | SMTP authentication and TLS. |
+| `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SECURE` | —, —, `false` | SMTP authentication and TLS from the start of the connection. |
+| `SMTP_REQUIRE_TLS` | `false` | Without `SMTP_SECURE`: refuse a relay that does not upgrade to TLS (STARTTLS). A login with neither flag logs a warning at startup. |
 | `AZURE_TENANT_ID` | — | Mode 4. **Must be your tenant GUID**: multi-tenant values (`common`, `organizations`, `consumers`, a domain) stop the server at startup, and sign-ins whose token `tid` is a different tenant are refused. |
 | `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_REDIRECT_URI` | — | Mode 4 app registration. |
 | `AZURE_AUTHORITY`, `AZURE_SCOPES` | derived, `openid profile email` | Optional. `AZURE_AUTHORITY` must point at the same tenant GUID. |

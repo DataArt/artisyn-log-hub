@@ -73,7 +73,7 @@ Session metadata in collapsible sections, plus the token and cost table:
 | Tokens & Cost | Tokens by kind and the cost of each, with the **"Calculated approx. total"** row. |
 | By effort level / By model × effort | Calls, tokens and cost per [effort level](cost-and-context.md#effort-level), for the lead and the sub-agents, and per model and level; the costs add up to the session cost. A hint above them shows when the session ran above its model's default. |
 | Workflows | Each workflow run with its agents, tokens and cost (only when workflows ran). |
-| Files & Tools | Reads and bytes per file category, edit/write calls, lines changed and log size. |
+| Files & Tools | Reads and bytes per file category, edit/write calls, [lines changed](analytics-reports.md#lines-changed) and log size. |
 | MCP Usage | MCP calls by server (only when MCP servers were called). |
 | Vision | Images examined (only when the session read images). |
 | Productivity | Lines per autonomous hour, cost per autonomous hour and cost per line. |

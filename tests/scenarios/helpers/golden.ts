@@ -206,6 +206,8 @@ export interface RepoGoldExpected {
   costByBranch: Record<string, number>;
   sessionsByBranch: Record<string, number>;
   workTimeMsByBranch: Record<string, number>;
+  /** Added plus removed lines of the trees. */
+  linesChangedByBranch: Record<string, number>;
   linesWrittenByBranch: Record<string, number>;
   costByWeek: { W1: number; W2: number };
   sessionsByWeek: { W1: number; W2: number };

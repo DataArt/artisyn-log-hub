@@ -23,7 +23,10 @@ export function DeleteRepositorySection({ repoId }: { repoId: number }) {
     try {
       await removeMyRepository(repoId);
       setOpen(false);
-      await queryClient.invalidateQueries({ queryKey: ['my-repos'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['my-repos'] }),
+        queryClient.invalidateQueries({ queryKey: ['team-repos'] }),
+      ]);
       void navigate(routes.main);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to delete repository');

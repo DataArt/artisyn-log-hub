@@ -7,11 +7,13 @@ import {
 } from '@nestjs/common';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import { sql } from 'drizzle-orm';
+import { lazyByKey } from '../../common/lazy-by-key';
 import { RebuildGovernor } from '../../common/load-governor/rebuild-governor';
 import { DRIZZLE } from '../../database/database.constants';
 import type { DrizzleDb } from '../../database/database.module';
 import { LogBodyReader } from '../body-blocks/log-body-reader';
 import { ExtractionThread } from '../extraction/extraction-thread.service';
+import { normalizeRepoUrl } from '../repo-url-normalizer';
 import { descendantSessionsCte, topAncestorIdsSql } from '../session-tree.sql';
 import { ToolMonitorConfigService } from './tool-monitor-config.service';
 import {
@@ -39,7 +41,9 @@ const TICK_INTERVAL_NAME = 'tool-usage-rebuild-tick';
  *    claim never waits on an ingest) — BEFORE reading anything, so an upload that commits during
  *    the rebuild sets NULL again and the tree is re-run;
  * 2. rebuilds each tree in its own transaction, serialised per tree by an advisory lock; one
- *    transcript of the tree is read at a time and scanned in the extraction thread. A tree
+ *    transcript of the tree is read at a time and scanned in the extraction thread. The trees of
+ *    one batch share the monitored tools of an owner and URL: they are read after the claim, so a
+ *    later configuration change marks the trees stale again. A tree
  *    that fails is logged and keeps its version, so a poison tree cannot loop forever.
  *
  * Safe across a cluster: the claim uses `SKIP LOCKED` and the rebuild the per-tree lock.
@@ -123,6 +127,9 @@ export class ToolUsageRebuildService implements OnModuleInit, OnModuleDestroy {
       this.governor.reportIdle();
       return 0;
     }
+    const monitoredTools = lazyByKey((userId: number, repoUrl: string) =>
+      this.configService.resolveMonitoredTools(userId, repoUrl),
+    );
     let rebuilt = 0;
     for (const rootId of roots) {
       if (this.stopped) break;
@@ -140,7 +147,7 @@ export class ToolUsageRebuildService implements OnModuleInit, OnModuleDestroy {
             },
             rootId,
             (userId, repoUrl) =>
-              this.configService.resolveMonitoredTools(userId, repoUrl),
+              monitoredTools.get(userId, normalizeRepoUrl(repoUrl)),
           );
         });
         rebuilt++;

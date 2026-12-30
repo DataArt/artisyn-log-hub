@@ -23,6 +23,8 @@ import { test, expect } from '../fixtures';
 import { SCENARIO_EMAIL_DOMAIN } from '../modes';
 import { createApiKey } from '../helpers/api-key';
 import { uploadGolden } from '../helpers/golden';
+import { ownRepoId, uploadPromptSession } from '../helpers/prompt-session';
+import { createTeam } from '../helpers/teams';
 import { loginViaUi, navigateInApp, openUserMenu, submitLoginForm } from '../helpers/ui-auth';
 
 const INVALID = 'Invalid email or password.';
@@ -160,5 +162,55 @@ test('@S-AUTH-03 login, logout, live and dead session, form errors, password pol
     await expect(page.getByText('Repository not found', { exact: true })).toBeVisible({ timeout: 15_000 });
     await expect(page).toHaveURL(new RegExp(`#/repos/${repos[0].id}`));
     expect((await page.request.get('/api/v1/auth/me')).status()).toBe(200);
+  });
+
+  await test.step('12. UI: another user who logs in in the same tab sees no repository or team of the previous one, also while their own lists are loading', async () => {
+    const repoUrl = `https://git.arrakis.test/scn/${runId}/auth03-first`;
+    const teamName = `First-${runId}`;
+    const key = await createApiKey(p.api);
+    await uploadPromptSession(p.api, key.key, { sessionId: `auth03-${runId}`, prompt: `first ${runId}`, repoUrl }, { db, userId: p.id });
+    await createTeam(p, teamName);
+    const firstRepo = page.getByTestId(`home-repo-${await ownRepoId(p.api, repoUrl)}`);
+    const [otherRepo] = (await (await p2.api.get('/api/v1/repositories')).json()) as Array<{ id: number }>;
+    const nav = page.locator('nav').filter({ hasText: 'Add Team' });
+
+    await page.goto('/#/main');
+    await page.reload();
+    await expect(firstRepo).toBeVisible();
+    await expect(nav.getByRole('button', { name: teamName })).toBeVisible();
+    // Set on the document and lost on a reload.
+    await page.evaluate((id) => document.documentElement.setAttribute('data-scn-document', id), runId);
+
+    const menu = await openUserMenu(page, p.email);
+    await menu.getByRole('menuitem', { name: 'Log out' }).click();
+    await expect(page).toHaveURL(/#\/login/);
+
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const lists = /\/api\/v1\/(repositories|teams)$/;
+    await page.route(lists, async (route) => {
+      await held;
+      await route.continue();
+    });
+    const expectNothingOfFirst = async () => {
+      await expect(firstRepo).toHaveCount(0);
+      await expect(page.getByText(repoUrl)).toHaveCount(0);
+      await expect(page.getByText(teamName)).toHaveCount(0);
+    };
+    try {
+      await loginViaUi(page, p2.email, p2.password);
+      await expect(page.getByRole('button', { name: p2.email })).toBeVisible();
+      await expect(nav).toBeVisible();
+      await expectNothingOfFirst();
+    } finally {
+      release();
+    }
+    await navigateInApp(page, '#/main');
+    await expect(page.getByTestId(`home-repo-${otherRepo.id}`)).toBeVisible();
+    await expectNothingOfFirst();
+    await page.unroute(lists);
+    await expect(page.locator('html')).toHaveAttribute('data-scn-document', runId);
   });
 });

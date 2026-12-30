@@ -6,11 +6,13 @@ import {
   OnModuleDestroy,
 } from '@nestjs/common';
 import { SchedulerRegistry } from '@nestjs/schedule';
+import { lazyByKey } from '../../common/lazy-by-key';
 import { DRIZZLE } from '../../database/database.constants';
 import type { DrizzleDb } from '../../database/database.module';
 import { BUDGET_CHECK_DEFAULT_INTERVAL_MS } from './budget.constants';
 import { BudgetNoticesService } from './budget-notices.service';
-import { loadAllBudgets } from './spend-read.sql';
+import type { BudgetScope } from './budget-scope';
+import { loadAllBudgets, resolveScopeRows } from './spend-read.sql';
 import { SpendService } from './spend.service';
 
 const TICK_INTERVAL_NAME = 'budget-threshold-tick';
@@ -24,8 +26,8 @@ export function isBudgetCheckEnabled(): boolean {
  * The budget threshold job (2026-11-05 budgets-threshold-alerts, DD-14). Every
  * `BUDGET_CHECK_INTERVAL_MS` (default 5 minutes) it computes each budget's current-period spend
  * (`SpendService.computeBudgetSpend`, caller-independent) and records newly crossed thresholds
- * (`BudgetNoticesService.recordCrossings`). An error on one budget is logged and never aborts the
- * tick. It is never called from ingest.
+ * (`BudgetNoticesService.recordCrossings`). Budgets of the same scope share its rows within one
+ * tick. An error on one budget is logged and never aborts the tick. It is never called from ingest.
  *
  * Mechanics follow `ExportImportJobCleanupScheduler`: env read at `onApplicationBootstrap()`,
  * a `SchedulerRegistry` interval, an `isTickRunning` guard and the in-flight tick awaited on
@@ -78,10 +80,15 @@ export class BudgetThresholdScheduler
     this.isTickRunning = true;
     try {
       const all = await loadAllBudgets(this.db);
+      const scopeRows = lazyByKey((scope: BudgetScope) =>
+        resolveScopeRows(this.db, scope),
+      );
       for (const budget of all) {
         try {
           const { spendMicros, bounds } =
-            await this.spendService.computeBudgetSpend(budget);
+            await this.spendService.computeBudgetSpend(budget, (scope) =>
+              scopeRows.get(scope),
+            );
           await this.budgetNotices.recordCrossings(budget, spendMicros, bounds);
         } catch (err) {
           this.logger.error(

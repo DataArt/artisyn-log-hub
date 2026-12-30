@@ -1850,7 +1850,7 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
     //   • any slug that starts with root-slug + '-' (subdirectory projects, e.g. root/dist) —
     //     `prefixOnly`, so each transcript in it is kept only when its recorded cwd is inside the
     //     git root (or it records none); an unrelated sibling such as root-other is skipped
-    // Fallback: locate by current session ID when the slug match finds nothing.
+    // Fallback: locate by current session ID when no folder has the exact slug.
     const gitRoot = getGitRoot(cwd || process.cwd());
     let projectSlugDirs = [];
     try {
@@ -1977,6 +1977,16 @@ async function runUpload(cwd, hookSessionId, serverUrl, apiKey, timeoutMs, telem
         }
       }
     }
+
+    // A session whose transcript is not found never shows up in Log Hub while every upload counter
+    // stays clean, so each run says what it resolved. `current=missing` is normal only for a session
+    // that keeps no transcript (the hook's own LLM calls).
+    const transcripts = filesToProcess.filter((f) => f.namespace === 'claude');
+    hookLog(HOOK_FILE, hookSessionId, 'result',
+      `claude transcripts: folders=${projectSlugDirs.length}`
+      + ` exact=${projectSlugDirs.filter((d) => !d.prefixOnly).length} files=${transcripts.length}`
+      + ` current=${transcripts.some((f) => f.isCurrentSession) ? 'found' : 'missing'}`,
+      cwd);
   }
 
   // -------------------------------------------------------------------------

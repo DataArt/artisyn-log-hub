@@ -1,15 +1,11 @@
 /**
  * Repository-scope productivity counters.
  *
- * Every line figure here is **diff-based**: parsed from `toolUseResult.structuredPatch` at
- * ingest, so it has a real added/removed split. It is a different measure from the existing
- * "Lines changed (written)" metric in the Files & Tools view / ProductivityChart, which counts
- * lines *written* by Edit/Write with no delta and no removals — measured at ~3.1x the
- * diff-based added count. The requirement forbids showing both on one view, so this view never
- * mentions the written-lines figure and that metric never appears here.
+ * Every line figure here is diff-based: parsed at ingest from the recorded diffs of the file tools
+ * and of shell commands. "Lines changed" in the other views is the sum of the two.
  *
- * Coverage is published rather than guessed: sub-agent transcripts omit `toolUseResult` on most
- * of their Edit/Write calls, so the footnote always states "over N of M Edit/Write calls".
+ * Coverage is published rather than guessed: not every edit has a recorded diff, so the footnote
+ * always states "over N of M Edit/Write calls" and what is missing from the shell commands.
  */
 import {
   Table,
@@ -28,6 +24,7 @@ import {
 import {
   formatCount,
   formatDiffCoverageNote,
+  formatLinesBySource,
 } from '@/lib/usage-analytics-format';
 import type { ProductivityAnalyticsResponse } from '../../../../models/repositories';
 
@@ -35,10 +32,12 @@ function StatTile({
   label,
   value,
   hint,
+  detail,
 }: {
   label: string;
   value: string;
   hint?: string;
+  detail?: string;
 }) {
   return (
     <div className="rounded-md border px-4 py-3 min-w-[160px]">
@@ -55,6 +54,9 @@ function StatTile({
         )}
       </div>
       <div className="mt-1 font-mono text-lg font-bold">{value}</div>
+      {detail && (
+        <div className="mt-0.5 text-xs text-muted-foreground">{detail}</div>
+      )}
     </div>
   );
 }
@@ -70,7 +72,8 @@ export function ProductivityCountersView({
     totals.linesRemoved === 0 &&
     totals.commits === 0 &&
     totals.pullRequests === 0 &&
-    totals.diffTotalCalls === 0;
+    totals.diffTotalCalls === 0 &&
+    totals.shellCalls === 0;
 
   if (nothingAtAll) {
     return (
@@ -90,12 +93,20 @@ export function ProductivityCountersView({
           <StatTile
             label="Lines added (diff-based)"
             value={formatCount(totals.linesAdded)}
-            hint="Lines prefixed + in the structured diff of each Edit/Write result. A different measure from the written-lines metric in the Files & Tools view, which counts lines written with no delta and no removals."
+            hint="Lines prefixed + in the recorded diffs of Edit, Write and MultiEdit calls and of shell commands. Git commands that move the working tree, such as git checkout or git pull, are not counted."
+            detail={formatLinesBySource(
+              totals.linesAdded,
+              totals.shellLinesAdded,
+            )}
           />
           <StatTile
             label="Lines removed (diff-based)"
             value={formatCount(totals.linesRemoved)}
-            hint="Lines prefixed - in the structured diff of each Edit/Write result. The written-lines metric has no removal counterpart at all."
+            hint="Lines prefixed - in the same diffs."
+            detail={formatLinesBySource(
+              totals.linesRemoved,
+              totals.shellLinesRemoved,
+            )}
           />
           <StatTile
             label="Commits"
@@ -113,6 +124,7 @@ export function ProductivityCountersView({
           {formatDiffCoverageNote(
             totals.diffCoveredCalls,
             totals.diffTotalCalls,
+            totals,
           )}
         </p>
 

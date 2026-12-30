@@ -1,3 +1,4 @@
+import type { RefObject } from 'react';
 import { Select } from 'radix-ui';
 import { BarChart2, BarChartHorizontal, ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/cn';
@@ -17,34 +18,17 @@ import { groupByTagKey, type TagFilter } from '../../../lib/session-tags';
 import { TagFilterControl } from '../TagFilterControl';
 import { TagGroupByItems } from '../TagGroupByItems';
 import type { AnalyticsState } from './analytics-state';
-import { VIEW_OPTIONS } from './analytics-state';
-import { isUsageAnalyticsView } from './UsageAnalyticsPanel';
+import { toolbarControlsFor } from './toolbar-controls';
 import { SESSION_ATTRIBUTION_TYPE_LABELS } from '../../../lib/session-attribution-ui';
-import {
-  type FilesMetricKey,
-  type VisionMetricKey,
-  type ProductivityMetricKey,
-  VISION_METRICS,
-  PRODUCTIVITY_METRICS,
-} from './metrics';
-import {
-  CHANGE_SURFACE_METRICS,
-  type ChangeSurfaceMetricKey,
-} from './change-surface-metrics';
-import { MetricSelect } from './MetricSelect';
+import type { FilesMetricDef } from './metrics';
+import { AnalyticsViewSelector } from './AnalyticsViewSelector';
 import { EffortFilterControl } from './EffortFilterControl';
 import { PinToggle } from '../../../components/PinToggle';
 
 // Header toolbar for RepositoryAnalytics — date range, groupBy, branch/user filters,
-// layout toggle, view selector and per-view sub-metric selectors. Split out of
+// layout toggle and the view selector. Split out of
 // RepositoryAnalytics.tsx (component-size split); purely presentational, all
 // state and derived values are owned by the parent.
-
-interface FilesMetricOption {
-  key: FilesMetricKey;
-  label: string;
-  description: string;
-}
 
 interface Props {
   state: AnalyticsState;
@@ -52,16 +36,15 @@ interface Props {
   repoId: number;
   teamId?: number;
   branchList: string[];
-  showBranchFilter: boolean;
-  showUserFilter: boolean;
+  /** Team view with at least one member who has a session in the selected range. */
+  hasTeamUsers: boolean;
   teamMemberEmails: string[];
-  filesMetric: FilesMetricKey;
-  filesMetrics: FilesMetricOption[];
-  visionMetric: VisionMetricKey;
-  productivityMetric: ProductivityMetricKey;
-  /** The Change Surface view's sub-metric (concentration or one of the three
-   * volume counts). */
-  changeSurfaceMetric: ChangeSurfaceMetricKey;
+  /** The metric on screen; undefined for a view without metrics. */
+  metric: string | undefined;
+  /** Metrics of the Files & Tools view, per file category of the loaded data. */
+  filesMetrics: FilesMetricDef[];
+  /** See `AnalyticsViewSelector`. */
+  returnFocusRef: RefObject<boolean>;
   /** Resolved AI Session Attribution definitions for this repo, feeding
    * the "Group by" dropdown's ATTRIBUTES section; empty when the feature isn't configured,
    * in which case that section renders nothing. */
@@ -69,11 +52,6 @@ interface Props {
   /** Tag discovery over the window (otel-session-tags): the tag filter and the TAGS section. */
   tagValues: SessionTagValues | undefined;
   onTagsChange: (next: TagFilter[]) => void;
-  /**
-   * Group by / filter by effort level (2026-12-11 effort-level-per-call): offered on the
-   * timeline views only — the other views' routes have no level split.
-   */
-  effortAvailable: boolean;
   /** Unknown level strings seen in the data (extra filter options). */
   extraEffortLevels: string[];
   onEffortsChange: (next: (string | null)[]) => void;
@@ -84,11 +62,8 @@ interface Props {
   onToggleBranch: (branch: string) => void;
   onToggleUser: (user: string) => void;
   onLayoutToggle: (layout: 'vertical' | 'horizontal') => void;
-  onViewToggle: (value: string) => void;
-  onFilesMetricChange: (value: FilesMetricKey) => void;
-  onVisionMetricChange: (value: VisionMetricKey) => void;
-  onProductivityMetricChange: (value: ProductivityMetricKey) => void;
-  onChangeSurfaceMetricChange: (value: ChangeSurfaceMetricKey) => void;
+  /** Without `metric` the view opens with its current metric. */
+  onViewSelect: (view: AnalyticsState['view'], metric?: string) => void;
 }
 
 export function AnalyticsControls({
@@ -96,18 +71,14 @@ export function AnalyticsControls({
   repoId,
   teamId,
   branchList,
-  showBranchFilter,
-  showUserFilter,
+  hasTeamUsers,
   teamMemberEmails,
-  filesMetric,
+  metric,
   filesMetrics,
-  visionMetric,
-  productivityMetric,
-  changeSurfaceMetric,
+  returnFocusRef,
   attributeDefinitions,
   tagValues,
   onTagsChange,
-  effortAvailable,
   extraEffortLevels,
   onEffortsChange,
   onRangeToggle,
@@ -117,19 +88,16 @@ export function AnalyticsControls({
   onToggleBranch,
   onToggleUser,
   onLayoutToggle,
-  onViewToggle,
-  onFilesMetricChange,
-  onVisionMetricChange,
-  onProductivityMetricChange,
-  onChangeSurfaceMetricChange,
+  onViewSelect,
 }: Props) {
-  // Budget burn always spans the budget period (no time window) and draws one cumulative line
-  // (no Group by, no layout toggle); only the Branches / Users filters apply.
-  const isBudgetBurn = state.view === 'budget-burn';
-  const showGroupBy = !isUsageAnalyticsView(state.view) && !isBudgetBurn;
+  const controls = toolbarControlsFor(state.view, {
+    groupBy: state.groupBy,
+    hasBranches: branchList.length > 0,
+    hasTeamUsers,
+  });
   return (
     <div className="flex flex-wrap items-center gap-3">
-      {!isBudgetBurn && (
+      {controls.includes('time-window') && (
         <>
           {/* Date range selector */}
           <ToggleGroup
@@ -164,7 +132,7 @@ export function AnalyticsControls({
 
       {/* Group by — not applicable to the usage table views, which aggregate over the whole
           filtered set and carry their own in-view grouping/selector controls where relevant. */}
-      {showGroupBy && (
+      {controls.includes('group-by') && (
         <Select.Root value={state.groupBy} onValueChange={onGroupByChange}>
           <Select.Trigger className="flex h-9 items-center gap-1 rounded-md border border-input bg-background px-3 text-sm shadow-xs focus:outline-none focus:ring-2 focus:ring-ring">
             <Select.Value />
@@ -195,7 +163,7 @@ export function AnalyticsControls({
                     <Select.ItemText>Group by user</Select.ItemText>
                   </Select.Item>
                 )}
-                {effortAvailable && (
+                {controls.includes('effort') && (
                   <Select.Item
                     value="effort"
                     className="flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-accent hover:text-accent-foreground data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
@@ -237,7 +205,7 @@ export function AnalyticsControls({
       )}
 
       {/* Branch filter */}
-      {showBranchFilter && (
+      {controls.includes('branches') && (
         <Popover>
           <PopoverTrigger asChild>
             <button className="flex h-9 items-center gap-1 rounded-md border border-input bg-background px-3 text-sm shadow-xs hover:bg-accent/50">
@@ -272,7 +240,7 @@ export function AnalyticsControls({
       )}
 
       {/* Effort-level filter (dominant level per session) — timeline views only. */}
-      {effortAvailable && (
+      {controls.includes('effort') && (
         <EffortFilterControl
           value={state.efforts}
           extraLevels={extraEffortLevels}
@@ -281,7 +249,7 @@ export function AnalyticsControls({
       )}
 
       {/* User filter */}
-      {showUserFilter && (state.groupBy !== 'user' || isBudgetBurn) && (
+      {controls.includes('users') && (
         <Popover>
           <PopoverTrigger asChild>
             <button className="flex h-9 items-center gap-1 rounded-md border border-input bg-background px-3 text-sm shadow-xs hover:bg-accent/50">
@@ -316,7 +284,7 @@ export function AnalyticsControls({
       )}
 
       {/* Tag filter (otel-session-tags) — every view but Budget burn, whose route has no tag=. */}
-      {!isBudgetBurn && (
+      {controls.includes('tags') && (
         <TagFilterControl
           tagValues={tagValues}
           value={state.tags}
@@ -327,7 +295,7 @@ export function AnalyticsControls({
 
       {/* Layout toggle — vertical/horizontal applies to the D3 bar charts only; the usage
           views are tables and Budget burn is one line chart, so they have no second layout. */}
-      {showGroupBy && (
+      {controls.includes('layout') && (
         <TooltipProvider>
           <div className="flex items-center border border-input rounded-md">
             <Tooltip>
@@ -365,71 +333,24 @@ export function AnalyticsControls({
       )}
 
       {/* View selector */}
-      <Select.Root value={state.view} onValueChange={onViewToggle}>
-        <Select.Trigger className="flex h-9 items-center gap-1 rounded-md border border-input bg-background px-3 text-sm shadow-xs focus:outline-none focus:ring-2 focus:ring-ring">
-          <Select.Value />
-          <Select.Icon>
-            <ChevronDown className="size-4 opacity-50" />
-          </Select.Icon>
-        </Select.Trigger>
-        <Select.Portal>
-          <Select.Content className="z-50 max-w-[min(28rem,calc(100vw-2rem))] rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
-            <Select.Viewport>
-              {VIEW_OPTIONS.map((opt) => (
-                <Select.Item
-                  key={opt.value}
-                  value={opt.value}
-                  className="flex cursor-default select-none flex-col rounded-sm px-2 py-1.5 outline-none hover:bg-accent hover:text-accent-foreground data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
-                >
-                  <Select.ItemText>{opt.label}</Select.ItemText>
-                  <span className="text-xs text-muted-foreground">
-                    {opt.description}
-                  </span>
-                </Select.Item>
-              ))}
-            </Select.Viewport>
-          </Select.Content>
-        </Select.Portal>
-      </Select.Root>
-      <PinToggle
-        pin={{ kind: 'view', repoId, teamId, view: `analytics:${state.view}` }}
-        className="-ml-2"
-      />
-
-      {/* Sub-metric selector — only for views that have multiple metrics */}
-      {state.view === 'files' && (
-        <MetricSelect
-          value={filesMetric}
-          options={filesMetrics}
-          onChange={onFilesMetricChange}
-          scrollable
+      <div className="flex min-w-0 items-center gap-1">
+        <AnalyticsViewSelector
+          view={state.view}
+          metric={metric}
+          filesMetrics={filesMetrics}
+          isTeamView={teamId != null}
+          returnFocusRef={returnFocusRef}
+          onSelect={onViewSelect}
         />
-      )}
-
-      {state.view === 'vision' && (
-        <MetricSelect
-          value={visionMetric}
-          options={VISION_METRICS}
-          onChange={onVisionMetricChange}
+        <PinToggle
+          pin={{
+            kind: 'view',
+            repoId,
+            teamId,
+            view: `analytics:${state.view}`,
+          }}
         />
-      )}
-
-      {state.view === 'productivity' && (
-        <MetricSelect
-          value={productivityMetric}
-          options={PRODUCTIVITY_METRICS}
-          onChange={onProductivityMetricChange}
-        />
-      )}
-
-      {/* The Change Surface view's sub-metric selector. */}
-      {state.view === 'change-surface' && (
-        <MetricSelect
-          value={changeSurfaceMetric}
-          options={CHANGE_SURFACE_METRICS}
-          onChange={onChangeSurfaceMetricChange}
-        />
-      )}
+      </div>
     </div>
   );
 }

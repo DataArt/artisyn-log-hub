@@ -1,6 +1,6 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { TestingModule } from '@nestjs/testing';
-import type { App } from 'supertest/types';
+import type { Server } from 'http';
 import { HttpExceptionFilter } from '../../src/common/http-exception.filter';
 
 // Set env vars before any module is imported
@@ -11,8 +11,8 @@ process.env.NODE_ENV = 'test';
 
 export async function createTestApp(
   moduleFixture: TestingModule,
-): Promise<INestApplication<App>> {
-  const app = moduleFixture.createNestApplication<INestApplication<App>>({
+): Promise<INestApplication<Server>> {
+  const app = moduleFixture.createNestApplication<INestApplication<Server>>({
     bodyParser: false,
   });
 

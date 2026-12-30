@@ -26,6 +26,12 @@ export function resolveOtelProjectionIntervalMs(): number {
   return Number.isInteger(raw) && raw > 0 ? raw : OTEL_PROJECTION_INTERVAL_MS;
 }
 
+/**
+ * The projection looks for idle provisional roots on every n-th tick (one minute with the default
+ * interval): most candidates stay candidates, so a check on every tick repeats the same work.
+ */
+export const OTEL_IDLE_ROOTS_EVERY_TICKS = 12;
+
 /** `logs_otel` rows claimed per projection tick (DD-16). */
 export const OTEL_PROJECTION_BATCH = 50;
 

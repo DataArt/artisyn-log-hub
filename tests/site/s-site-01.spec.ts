@@ -458,12 +458,21 @@ test('@S-SITE-01 static site and deck: built, served under a base path, navigabl
       await page.emulateMedia({ colorScheme: 'light' });
     });
 
-    await test.step('7. 375 px: no horizontal scroll, body ≥ 16 px, the Menu button opens the nav', async () => {
+    // A table that needs sideways scrolling looks cut off: its columns must fit or turn into records.
+    const cutTables = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll('.doc table')]
+          .filter((t) => t.scrollWidth > t.clientWidth + 1)
+          .map((t) => (t.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 60)),
+      );
+
+    await test.step('7. 375 px: no horizontal scroll, no cut table, body ≥ 16 px, the Menu button opens the nav', async () => {
       await page.setViewportSize({ width: 375, height: 812 });
       for (const url of pages) {
         await page.goto(url);
         const m = await layoutMetrics(page);
         expect(m.scrollWidth, `${url}: horizontal scroll at 375 px`).toBeLessThanOrEqual(m.clientWidth);
+        expect(await cutTables(), `${url}: cut tables at 375 px`).toEqual([]);
         expect(m.fontSize, `${url}: body font size`).toBeGreaterThanOrEqual(16);
       }
       await page.goto(`${server.base}index.html`);
@@ -472,12 +481,14 @@ test('@S-SITE-01 static site and deck: built, served under a base path, navigabl
       await expect(page.locator('nav.site-nav')).toBeVisible();
     });
 
-    await test.step('8. 1280×720: no horizontal scroll on any page', async () => {
+    await test.step('8. 1280×720: no horizontal scroll and no cut table on any page, every diagram is drawn', async () => {
       await page.setViewportSize({ width: 1280, height: 720 });
       for (const url of pages) {
         await page.goto(url);
         const m = await layoutMetrics(page);
         expect(m.scrollWidth, `${url}: horizontal scroll at 1280 px`).toBeLessThanOrEqual(m.clientWidth);
+        expect(await cutTables(), `${url}: cut tables at 1280 px`).toEqual([]);
+        await expect(page.locator('figure.diagram:not(.diagram-ready)'), `${url}: diagrams that Mermaid could not draw`).toHaveCount(0);
       }
     });
 

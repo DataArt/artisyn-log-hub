@@ -112,6 +112,7 @@ export function RepositoryView() {
     closeSession,
     handleAnalyticsSessionClick,
     handleAnalyticsStateChange,
+    analyticsReturnFocusRef,
     targetToolUseId,
     clearTargetToolUse,
   } = useRepositoryViewState({
@@ -505,6 +506,7 @@ export function RepositoryView() {
             teamId={teamId}
             searchParams={searchParams}
             onAnalyticsStateChange={handleAnalyticsStateChange}
+            analyticsReturnFocusRef={analyticsReturnFocusRef}
             onAnalyticsSessionClick={handleAnalyticsSessionClick}
             onOtelReasonFilter={setOtelReasonFilter}
             hideHookSessions={hideHookSessions}

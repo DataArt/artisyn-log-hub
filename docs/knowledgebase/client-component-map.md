@@ -5,7 +5,7 @@ description: "Folder-level index of client/src: what each folder holds, its entr
 tags:
   - client
   - ui
-generated: { by: "ai:claude", at: "2026-12-23T19:50:00+04:00" }
+generated: { by: "ai:claude", at: "2026-12-28T18:00:00+04:00" }
 ---
 
 # Client Components Structure
@@ -81,7 +81,7 @@ preferences, and `RepositoryTeamWideTabs.tsx` renders every main tab but Session
 | Main tab | Where |
 |---|---|
 | Sessions | `RepositorySessionsPanel.tsx`: the list in `session-list/` (`SessionListPanel.tsx`, branch / date / user / plain views) + the detail pane `SessionDetailPane.tsx` |
-| Analytics | `analytics/` (`RepositoryAnalytics.tsx`, D3 charts, URL state in `analytics-url.ts`; the Recharts `BudgetBurnView.tsx` for the `budget-burn` view) |
+| Analytics | `analytics/` (`RepositoryAnalytics.tsx`, D3 charts, URL state in `analytics-url.ts`; the view selector `AnalyticsViewSelector.tsx` over `VIEW_OPTIONS` in `analytics-state.ts` and the metrics in `view-metrics.ts` — [`algorithms/view-selector-filter.md`](algorithms/view-selector-filter.md); the Recharts `BudgetBurnView.tsx` for the `budget-burn` view) |
 | Spend | `../spend/SpendTab.tsx`, mounted outside `RepositoryTeamWideTabs` so every member reaches it — [`budgets.md`](budgets.md) |
 | Reports | `reports/` (`ReportsPanel.tsx`, `report-catalog.ts` = the report tree; every report has an on-page document and a react-pdf export, shared PDF primitives in `reports/pdf/`, the Executive Summary in `reports/executive-summary/`, the Budget report in `BudgetReport.tsx`) — [`executive-summary-report.md`](executive-summary-report.md) |
 | Tools/MCP | `tools/` (`RepoToolsTab.tsx`, also the session Tools/MCP tab) — [`tool-monitoring.md`](tool-monitoring.md) |

@@ -1,0 +1,311 @@
+[
+  {
+    "id": "PF-01",
+    "input": {"sql": "select *\n  from users /* who /* asked */ */ where id = $1 -- the user"},
+    "expected": {"shape": "select * from users where id = ?", "transactionControl": false},
+    "note": "S1 drops both comments (the block comment is nested) and S2 turns $1 into ?; S4 leaves one space between words and none at the end."
+  },
+  {
+    "id": "PF-02",
+    "input": {"sql": "SELECT 'it''s', E'a\\'b', $x$ se'cret $x$, -1.5e3, 0xFF, body_sha256, metadata->>'key' FROM t2"},
+    "expected": {"shape": "SELECT ?, ?, ?, ?, ?, body_sha256, metadata->>? FROM t2", "transactionControl": false},
+    "note": "S2: a doubled quote, an escaped quote in E'' and a quote inside $x$ do not end a literal; the sign after ', ' goes with its number. The digits of body_sha256 and t2 belong to names."
+  },
+  {
+    "id": "PF-03",
+    "input": {"sql": "SELECT * FROM t WHERE name = 'secret and the rest"},
+    "expected": {"shape": "SELECT * FROM t WHERE name = ?", "transactionControl": false},
+    "note": "S2: a literal without its end takes the rest of the text, so nothing of it is kept."
+  },
+  {
+    "id": "PF-04",
+    "input": {"sql": "SELECT * FROM t WHERE id IN ($1, $2,$3) AND kind = ANY(ARRAY['a'::text, 'b'::text]::text[])"},
+    "expected": {"shape": "SELECT * FROM t WHERE id IN (?…) AND kind = ANY(ARRAY[?…]::text[])", "transactionControl": false},
+    "note": "S5: both lists hold only values, with or without a cast. The cast behind the array is outside the list and stays."
+  },
+  {
+    "id": "PF-05",
+    "input": {"sql": "SELECT * FROM t WHERE id IN ($1)"},
+    "expected": {"shape": "SELECT * FROM t WHERE id IN (?…)", "transactionControl": false},
+    "note": "S5: IN with one value has the same shape as IN with several."
+  },
+  {
+    "id": "PF-06",
+    "input": {"sql": "SELECT * FROM t WHERE (a, b) IN (($1, $2), ($3, $4))"},
+    "expected": {"shape": "SELECT * FROM t WHERE (a, b) IN (?…)", "transactionControl": false},
+    "note": "S5 from the inside out: each pair becomes (?…), then the list of pairs does. (a, b) holds names, not values."
+  },
+  {
+    "id": "PF-07",
+    "input": {"sql": "insert into t (a, b, c) values (default, $1, now()), ($2, $3, now()) returning id"},
+    "expected": {"shape": "insert into t (a, b, c) VALUES (…) returning id", "transactionControl": false},
+    "note": "S5: every row of VALUES becomes (…) whatever its expressions are, and equal rows are kept once."
+  },
+  {
+    "id": "PF-08",
+    "input": {"sql": "FETCH FORWARD 500 FROM log_body_17"},
+    "expected": {"shape": "FETCH FORWARD ? FROM log_body_?", "transactionControl": false},
+    "note": "S3: the number behind the last underscore of a name is generated (a cursor), so it is dropped like a value."
+  },
+  {
+    "id": "PF-09",
+    "input": {"sql": "/* tx */ begin isolation level serializable;"},
+    "expected": {"shape": "begin isolation level serializable;", "transactionControl": true},
+    "note": "T1: after the comment the statement starts with BEGIN, in any case, and nothing follows its semicolon."
+  },
+  {
+    "id": "PF-10",
+    "input": {"sql": "ROLLBACK TO SAVEPOINT sp1"},
+    "expected": {"shape": "ROLLBACK TO SAVEPOINT sp1", "transactionControl": true},
+    "note": "T1: starts with ROLLBACK."
+  },
+  {
+    "id": "PF-11",
+    "input": {"sql": "BEGIN; UPDATE t SET a = 1"},
+    "expected": {"shape": "BEGIN; UPDATE t SET a = ?", "transactionControl": false},
+    "note": "T1: a second statement follows, so the text is a query."
+  },
+  {
+    "id": "PF-12",
+    "input": {"file": "/app/upload-queue/7/0b1c-session.jsonl", "env": {}},
+    "expected": "staged-upload",
+    "note": "R1: the default upload folder is upload-queue in the working directory /app."
+  },
+  {
+    "id": "PF-13",
+    "input": {"file": "/data/queue/ingest-tmp/spool-1.jsonl", "env": {"UPLOAD_QUEUE_DIR": "/data/queue"}},
+    "expected": "transcript",
+    "note": "R1: inside both the upload folder and its ingest-tmp; the deeper one wins."
+  },
+  {
+    "id": "PF-14",
+    "input": {"file": "/app/upload-queue/part-cache/42/3.json.gz", "env": {}},
+    "expected": "part-cache",
+    "note": "R1: the default part cache is upload-queue/part-cache, deeper than the upload folder."
+  },
+  {
+    "id": "PF-15",
+    "input": {"file": "/cache/42/3.json.gz", "env": {"SESSION_PART_CACHE_DIR": "/cache"}},
+    "expected": "part-cache",
+    "note": "R1: the folder named by the variable."
+  },
+  {
+    "id": "PF-16",
+    "input": {"file": "/app/export-import/job.zip", "env": {}},
+    "expected": "export-import",
+    "note": "R1: the default export folder."
+  },
+  {
+    "id": "PF-17",
+    "input": {"file": "/app/upload-queue-old/alice/notes.JSON", "env": {}},
+    "expected": "other:json",
+    "note": "R1: a folder that only starts with the same letters is not the upload folder. R2: the extension in lower case, nothing else of the path."
+  },
+  {
+    "id": "PF-18",
+    "input": {"file": "/home/alice/report.alice smith", "env": {}},
+    "expected": "other:none",
+    "note": "R2: an extension with a space is not one, so nothing of it is kept."
+  },
+  {
+    "id": "PF-19",
+    "input": {"runs": [{
+      "kind": "api", "name": "GET /api/v1/users/:id",
+      "sql": [
+        {"text": "BEGIN", "count": 2},
+        {"text": "select * from users where id = $1", "count": 1},
+        {"text": "select * from users where id = 'u-77'", "count": 2},
+        {"text": "select now()", "count": 1}
+      ],
+      "dbMs": 0.42, "poolWaitMs": 0, "cpuMs": 1.26
+    }]},
+    "expected": [[{
+      "fingerprint": "n-plus-one|api GET /api/v1/users/:id|94237023eee8e902",
+      "rule": "n-plus-one", "unit": "api GET /api/v1/users/:id", "detail": "94237023eee8e902",
+      "example": {"sql": [{"shape": "select * from users where id = ?", "count": 3}], "dbMs": 0.4, "poolWaitMs": 0, "cpuMs": 1.3}
+    }]],
+    "note": "F1: two texts have one shape, 1 + 2 = 3 > 1. BEGIN twice is transaction control and now() ran once. The detail is the start of `printf 'select * from users where id = ?' | sha256sum`. Timings are rounded to a tenth."
+  },
+  {
+    "id": "PF-20",
+    "input": {"runs": [{
+      "kind": "api", "name": "GET /api/v1/users/:id",
+      "sql": [{"text": "COMMIT", "count": 3}, {"text": "select 1", "count": 1}, {"text": "select a from t", "count": 1}],
+      "files": [{"role": "other:json", "bytes": 100, "size": 100}],
+      "requests": [], "walks": 0
+    }]},
+    "expected": [[]],
+    "note": "Clean: every shape ran once (F1), exactly one pass is not more than the size (F2)."
+  },
+  {
+    "id": "PF-21",
+    "input": {"runs": [{
+      "kind": "upload", "name": "claude",
+      "files": [
+        {"role": "staged-upload", "bytes": 1001, "size": 1000},
+        {"role": "transcript", "bytes": 6300, "size": 1000},
+        {"role": "transcript", "bytes": 2000, "size": 1000},
+        {"role": "transcript", "bytes": 700, "size": 1000}
+      ]
+    }]},
+    "expected": [[
+      {
+        "fingerprint": "repeated-read|upload claude|transcript",
+        "rule": "repeated-read", "unit": "upload claude", "detail": "transcript",
+        "example": {"files": [{"role": "transcript", "passes": 6.3}, {"role": "transcript", "passes": 2}]}
+      },
+      {
+        "fingerprint": "repeated-read|upload claude|staged-upload",
+        "rule": "repeated-read", "unit": "upload claude", "detail": "staged-upload",
+        "example": {"files": [{"role": "staged-upload", "passes": 1.1}]}
+      }
+    ]],
+    "note": "F2: 6300 / 1000 = 6.3 and 2 passes give one finding of the role; the partial read (0.7) is left out. 1001 / 1000 = 1.001 is more than one pass and is rounded up to 1.1."
+  },
+  {
+    "id": "PF-22",
+    "input": {"runs": [{"kind": "job", "name": "sweep", "files": [{"role": "other:log", "bytes": 500, "size": 0}]}]},
+    "expected": [[]],
+    "note": "F2: without a known size a repeat cannot be shown."
+  },
+  {
+    "id": "PF-23",
+    "input": {"runs": [{
+      "kind": "tab", "name": "timeline",
+      "requests": [
+        {"route": "GET /api/v1/sessions/:id/logs", "count": 5, "repeats": 1},
+        {"route": "GET /api/v1/auth/me", "count": 3, "repeats": 2}
+      ],
+      "walks": 2
+    }]},
+    "expected": [[
+      {
+        "fingerprint": "repeated-request|tab timeline|GET /api/v1/auth/me",
+        "rule": "repeated-request", "unit": "tab timeline", "detail": "GET /api/v1/auth/me",
+        "example": {"requests": [{"route": "GET /api/v1/auth/me", "count": 3, "repeats": 2}]}
+      },
+      {
+        "fingerprint": "repeated-walk|tab timeline|log-lines",
+        "rule": "repeated-walk", "unit": "tab timeline", "detail": "log-lines",
+        "example": {"walks": 2}
+      }
+    ]],
+    "note": "F3: five different requests of one route are clean, two identical ones are not. F4: 2 > 1 walks."
+  },
+  {
+    "id": "PF-24",
+    "input": {"runs": [{
+      "kind": "tab", "name": "page-load",
+      "requests": [{"route": "GET /api/v1/auth/me", "count": 1, "repeats": 1}], "walks": 1
+    }]},
+    "expected": [[]],
+    "note": "Clean: one request (F3), one walk (F4)."
+  },
+  {
+    "id": "PF-25",
+    "input": {"runs": [
+      {"kind": "job", "name": "otel-tick", "picked": [{"name": "idle-roots", "ids": [1, 2]}], "changed": 0},
+      {"kind": "job", "name": "otel-tick", "picked": [{"name": "idle-roots", "ids": ["2", "1"]}], "changed": 0,
+       "sql": [{"text": "select id from t where a = $1", "count": 1}]}
+    ]},
+    "expected": [[], [{
+      "fingerprint": "idle-work|job otel-tick|idle-roots",
+      "rule": "idle-work", "unit": "job otel-tick", "detail": "idle-roots",
+      "example": {"sql": [{"shape": "select id from t where a = ?", "count": 1}]}
+    }]],
+    "note": "F5: the first run has nothing to compare with; the second picks the same set (order and number type do not matter) and neither changed a row. The ids are not in the example."
+  },
+  {
+    "id": "PF-26",
+    "input": {"runs": [
+      {"kind": "job", "name": "otel-tick", "picked": [{"name": "idle-roots", "ids": [1]}], "changed": 1},
+      {"kind": "job", "name": "otel-tick", "picked": [{"name": "idle-roots", "ids": [1]}], "changed": 0},
+      {"kind": "job", "name": "otel-tick", "picked": [{"name": "idle-roots", "ids": [1]}], "changed": 1},
+      {"kind": "job", "name": "otel-tick", "picked": [{"name": "idle-roots", "ids": [1, 2]}], "changed": 0},
+      {"kind": "job", "name": "otel-tick", "picked": [{"name": "idle-roots", "ids": [1]}], "changed": 0}
+    ]},
+    "expected": [[], [], [], [], []],
+    "note": "F5, clean: run 2 follows a run that changed a row, run 3 changed one itself, run 4 follows such a run, run 5 picked another set than run 4."
+  },
+  {
+    "id": "PF-27",
+    "input": {"runs": [
+      {"kind": "job", "name": "otel-tick", "picked": [{"name": "idle-roots", "ids": [1]}], "changed": 0},
+      {"kind": "job", "name": "other-tick", "picked": [{"name": "idle-roots", "ids": [1]}], "changed": 0},
+      {"kind": "job", "name": "otel-tick", "picked": [{"name": "idle-roots", "ids": []}], "changed": 0},
+      {"kind": "job", "name": "otel-tick", "picked": [{"name": "idle-roots", "ids": []}], "changed": 0},
+      {"kind": "job", "name": "otel-tick", "picked": [{"name": "idle-roots", "ids": [1]}], "changed": 0}
+    ]},
+    "expected": [[], [], [], [], []],
+    "note": "F5, clean: another job has its own memory; an empty set is a healthy idle run; run 5 repeats run 1, but not in a row."
+  },
+  {
+    "id": "PF-28",
+    "input": {"unit": {
+      "kind": "api", "name": "GET /api/v1/sessions/6f1c2a34-0000-4000-8000-1234567890ab/logs",
+      "sql": [{"text": "update t set a = 'x' where id = 5", "count": 1}],
+      "files": [{"role": "/home/alice/a.json", "bytes": 1, "size": 1}],
+      "cpuMs": 2
+    }},
+    "expected": {
+      "unit": "api GET unmatched",
+      "sql": [{"shape": "update t set a = ? where id = ?", "count": 1}],
+      "files": [{"role": "other:none", "passes": 1}],
+      "cpuMs": 2
+    },
+    "note": "N1: a UUID segment makes the name a raw URL, so only the method is kept. N3: a role that is not one of the known forms is not stored."
+  },
+  {
+    "id": "PF-29",
+    "input": {"unit": {
+      "kind": "tab", "name": "a/b?c=1",
+      "requests": [
+        {"route": "GET /api/v1/logs/123", "count": 1, "repeats": 1},
+        {"route": "GET /api/v1/logs?user=alice", "count": 1, "repeats": 1},
+        {"route": "GET /api/v2/logs/:id", "count": 2, "repeats": 1}
+      ],
+      "walks": 1
+    }},
+    "expected": {
+      "unit": "tab unknown", "sql": [], "files": [],
+      "requests": [{"route": "GET /api/v2/logs/:id", "count": 2, "repeats": 1}], "walks": 1
+    },
+    "note": "N2: a name with other characters is replaced. N1: an all-digit segment and a query string are dropped; the digit in v2 is part of a word."
+  },
+  {
+    "id": "PF-30",
+    "input": {"lines": [
+      {"fingerprint": "f1", "rule": "n-plus-one", "unit": "job a", "detail": "d1", "time": "2026-01-02T10:00:00.000Z", "count": 1000, "example": {"dbMs": 2}},
+      {"fingerprint": "f1", "rule": "n-plus-one", "unit": "job a", "detail": "d1", "time": "2026-01-02T10:01:00.000Z", "count": 5},
+      {"fingerprint": "f1", "rule": "n-plus-one", "unit": "job a", "detail": "d1", "time": "2026-01-01T09:00:00.000Z", "count": 1, "example": {"dbMs": 1}},
+      {"fingerprint": "f2", "rule": "repeated-walk", "unit": "tab b", "detail": "log-lines", "time": "2026-01-03T00:00:00.000Z", "count": 2, "later": true}
+    ]},
+    "expected": [
+      {"fingerprint": "f2", "rule": "repeated-walk", "unit": "tab b", "detail": "log-lines", "firstSeen": "2026-01-03T00:00:00.000Z", "lastSeen": "2026-01-03T00:00:00.000Z", "count": 2, "example": null},
+      {"fingerprint": "f1", "rule": "n-plus-one", "unit": "job a", "detail": "d1", "firstSeen": "2026-01-01T09:00:00.000Z", "lastSeen": "2026-01-02T10:01:00.000Z", "count": 1006, "example": {"dbMs": 2}}
+    ],
+    "note": "M2: 1000 + 5 + 1 = 1006, earliest and latest time in any line order, example of the newest line that has one. M3: f2 was seen last, so it is first. An unknown field is ignored."
+  },
+  {
+    "id": "PF-31",
+    "input": {"lines": [
+      {"fingerprint": "f1", "rule": "idle-work", "unit": "job a", "detail": "m", "time": "2026-01-01T00:00:00.000Z", "count": 1},
+      {"fingerprint": "f1", "rule": "idle-work", "unit": "job a", "detail": "m", "time": "no time", "count": 1},
+      {"fingerprint": "f1", "rule": "idle-work", "unit": "job a", "detail": "m", "time": "2026-01-02T00:00:00.000Z", "count": 0},
+      {"fingerprint": "f1", "time": "2026-01-02T00:00:00.000Z", "count": 1},
+      "null",
+      "",
+      "{\"fingerprint\":\"f1\",\"rule\":\"idle-wo"
+    ]},
+    "expected": [
+      {"fingerprint": "f1", "rule": "idle-work", "unit": "job a", "detail": "m", "firstSeen": "2026-01-01T00:00:00.000Z", "lastSeen": "2026-01-01T00:00:00.000Z", "count": 1, "example": null}
+    ],
+    "note": "M1: only the first line is usable; the others have no time, no occurrence, no rule, no object, or were cut."
+  },
+  {
+    "id": "PF-32",
+    "input": {"lines": []},
+    "expected": [],
+    "note": "Nothing to merge."
+  }
+]

@@ -54,6 +54,7 @@ format where the two differ).
 | [session-time-span](session-time-span.md) | `server/src/logs/artisyn-extractor.ts` | jest |
 | [session-list-flags](session-list-flags.md) | `server/src/logs/session-list-flags.ts` (`computeSessionListFlags`); twin backfill SQL `server/src/database/backfill-session-list-flags.ts` | jest |
 | [session-logs-delta](session-logs-delta.md) | `server/src/logs/session-logs-delta.ts` (`encodeDeltaCursor`, `decodeDeltaCursor`, `classifyDeltaRows`, `checkGrowth`) | jest |
+| [shell-file-changes](shell-file-changes.md) | `packages/tool-monitor/src/shell-changes.ts` (`readShellChanges`, `parseShellChanges`; server and hook), `server/src/logs/tool-stats.ts` (`movesGitWorkingTree`) | jest |
 | [change-surface-concentration](change-surface-concentration.md) | `server/src/logs/change-surface/change-surface-metrics.ts` | jest |
 | [repo-url-normalization](repo-url-normalization.md) | `server/src/logs/repo-url-normalizer.ts` | jest |
 | [ndjson-tolerance](ndjson-tolerance.md) | hook `ndjson-sanitize.js`, `server/src/logs/ndjson-parser.ts` | `node --test`, jest |
@@ -64,9 +65,11 @@ format where the two differ).
 | [ingest-append](ingest-append.md) | `server/src/logs/ingest-append.ts` (`decideIngestAppend`); caller `LogsService.upsert` (append mode, `UpsertIngestMeta.appendStartLine`) | jest |
 | [log-body-blocks](log-body-blocks.md) | `server/src/logs/body-blocks/`: `canonical-json.ts` (`canonicalJson`), `split-blocks.ts` (`splitBlocks`), `join-gzip.ts` (`compressBlockText`, `joinGzip`), `line-reader.ts` (`readLines`) | jest |
 | [hook-upload-skip](hook-upload-skip.md) | hook `upload-skip.js` (`decideUploadSkip`, `canResumePending`, `paramsSha256`), `append-upload.js` (`planAppend`, `stateAfterFull`, `chooseAppendEncoding`), `upload-logs.js` (`isLogHubError`, `encodingRetry`, encoding ladder, `server-encodings.json`; twins in `otel-receiver.js`); callers `send-logs-hook.js`, `prompt-upload-hook.js`, `upload-logs.js` | `node --test` |
+| [transcript-folder-match](transcript-folder-match.md) | hook `session-files.js` (`selectProjectFolders`); callers `findProjectSlugDirs`, `send-logs-hook.js`, `prompt-upload-hook.js` | `node --test` |
 | [log-retention](log-retention.md) | `server/src/log-retention/log-retention-plan.ts` | jest |
 | [worker-count](worker-count.md) | `server/src/common/instance-count.ts` (`computeInstanceCount`, `parseWorkerOverride`) | jest |
 | [rebuild-load-governor](rebuild-load-governor.md) | `server/src/common/load-governor/rebuild-pace.ts` (`decideRebuildPace`), driven by `rebuild-governor.ts` | jest |
+| [profiling-findings](profiling-findings.md) | `server/profiling/rules.cjs` (`sqlShape`, `fileRole`, `summarizeUnit`, `evaluateUnit`), `server/profiling/aggregate-findings.cjs` (`mergeFindings`) | jest |
 | [login-backoff](login-backoff.md) | `server/src/auth/login-backoff.service.ts`; Work Hub twin `work-hub/server/src/auth/backoff.rs` | jest, `cargo test` |
 | [password-policy](password-policy.md) | `server/src/auth/utils/password-policy.ts`; Work Hub twin `work-hub/server/src/auth/password_policy.rs` | jest, `cargo test` |
 | [cognito-claims](cognito-claims.md) | `server/src/auth/cognito/cognito-claims.ts` (`extractCognitoEmail`, `extractCognitoDisplayName`); Log Hub only | jest |
@@ -108,6 +111,8 @@ format where the two differ).
 | [session-map-state](session-map-state.md) | `client/.../session-log/session-map/session-map-state.ts` (`buildSessionMapState`, `toParseInputs`) | vitest |
 | [session-map-model](session-map-model.md) | `client/.../session-log/session-map/session-map-model.ts` | vitest |
 | [nav-filter-match](nav-filter-match.md) | `client/.../pages/map/nav-tree.ts` (`matchNavFilter`) | vitest |
+| [view-selector-filter](view-selector-filter.md) | `client/.../repository/analytics/view-tree-filter.ts` (`filterViewTree`) | vitest |
+| [usage-activity-buckets](usage-activity-buckets.md) | `server/src/logs/analytics/usage-activity-buckets.ts`, `tool-analytics.service.ts` (`buildToolAnalytics`, `buildFileCategories`) | jest |
 | [bash-command-view](bash-command-view.md) | `packages/bash-view/src/*` (`@loghub/bash-view`; client loader `client/src/viewer/lib/bash-view/`) | vitest |
 | [powershell-command-view](powershell-command-view.md) | `packages/bash-view/src/ps-*.ts`, `shell.ts` (`@loghub/bash-view`; client loader `client/src/viewer/lib/bash-view/powershell-browser-parser.ts`, server `server/src/logs/okf/server-powershell-parser.ts`) | vitest |
 | [okf-access-extraction](okf-access-extraction.md) | `server/src/logs/okf/okf-access-extractor.ts` | jest |

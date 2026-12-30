@@ -43,6 +43,10 @@
 // Task 2026-12-22-team-repo-tag-subset adds the last step of test 3: the session rules of a team's
 // repository follow tags as they arrive (AC-10, AC-11, AC-13 with Live, AC-14).
 //
+// Task 2026-12-29-profiling-findings-fix adds to test 2 what its changes to the projection must
+// keep: idle roots (a late parent link of a sub-agent, more roots than one batch), a chunk with a
+// record without `request_id` sent twice, and several chunks of one root in one tick.
+//
 // Code facts that differ from the design text:
 //   - the team detail tabs are component state (no URL), so «a direct link shows No access» is
 //     the team-repository link `#/teams/:t/repos/:r?mtab=otel`: for a plain member or an ADLC
@@ -53,7 +57,7 @@
 //   - Claude Code exports a span when it ends, so a running turn is «turn 1 in progress — root span
 //     not received yet» (its `interaction` root arrives last), not an open root span.
 import type { Page } from '@playwright/test';
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import { test, expect, type ScenarioUser } from '../fixtures';
 import {
   apiRequestLine,
@@ -78,6 +82,7 @@ import { insertRow } from '../helpers/db-seed';
 import {
   advancePoll,
   lastDays,
+  otelChunkIds,
   otelUsd,
   pageNow,
   repoFacts,
@@ -88,6 +93,7 @@ import {
   sumMicros,
   teamFacts,
   teamFactsStatus,
+  unprojectOtelChunks,
   uploadOtelChunk,
   uploadTranscript,
   waitForOtelProjected,
@@ -96,6 +102,7 @@ import {
   type PollRequests,
   type RepoFacts,
 } from '../helpers/otel';
+import { measurementOutcomes, postLogs } from '../helpers/ingest';
 import { ownRepoId } from '../helpers/prompt-session';
 import { waitForQueueIdle } from '../helpers/queue';
 import { expectJsonGzipPair } from '../helpers/raw-http';
@@ -1411,6 +1418,15 @@ test('@S-OTEL-01 live session tab: realtime batches, highlight, delta polls, pau
     expect(Number(snap.kpis!.totalCostUsdMicros)).toBe(await telemetryCost(db, gapSid));
   });
 
+  /** Puts the last OTEL data of these roots 11 minutes back, past OTEL_SESSION_ENDED_MS. */
+  const ageRoots = async (sids: string[]): Promise<void> => {
+    await db.query(
+      `UPDATE otel_session_state SET rt_last_at = now() - interval '11 minutes'
+        WHERE session_id IN (SELECT id FROM sessions WHERE session_id = ANY($1::text[]))`,
+      [sids],
+    );
+  };
+
   await test.step('DD-5 (idle root). OTEL data that came after the last transcript is finalised once the session has been quiet for 10 minutes; a session whose transcript has no request ids stays provisional', async () => {
     const send = async (name: string, withRequestIds: boolean): Promise<string> => {
       const sid = `otel01-${run}-${name}`;
@@ -1428,11 +1444,7 @@ test('@S-OTEL-01 live session tab: realtime batches, highlight, delta polls, pau
     };
     const noIds = await send('idlenoids', false);
     const withIds = await send('idleids', true);
-    await db.query(
-      `UPDATE otel_session_state SET rt_last_at = now() - interval '11 minutes'
-        WHERE session_id IN (SELECT id FROM sessions WHERE session_id = ANY($1::text[]))`,
-      [[noIds, withIds]],
-    );
+    await ageRoots([noIds, withIds]);
     await expect
       .poll(async () => (await sessionOtel(owner, repoId, withIds)).calls.map((c) => c.provisional), {
         message: 'the projection tick finalises the idle root',
@@ -1440,6 +1452,222 @@ test('@S-OTEL-01 live session tab: realtime batches, highlight, delta polls, pau
       })
       .toEqual([false]);
     expect((await sessionOtel(owner, repoId, noIds)).calls.map((c) => c.provisional)).toEqual([true]);
+
+    // The waiting session is not given up: its request ids arrive, then one more late OTEL call.
+    const late = otelTurn(`idlenoids${run}`, base);
+    await uploadTranscript(
+      api,
+      key.key,
+      { sessionId: noIds, prompt: `idlenoids session ${run}`, repoUrls: [repoUrl], branch: 'main', at: base, requestIds: late.transcriptRequestIds },
+      queue,
+    );
+    const provisionalOfNoIds = async (): Promise<boolean[]> => (await sessionOtel(owner, repoId, noIds)).calls.map((c) => c.provisional).sort();
+    await expect.poll(provisionalOfNoIds, { message: 'the transcript with request ids finalises the waiting session', timeout: 20_000 }).toEqual([false]);
+    await sendRealtime(api, key.key, { sessionId: noIds, receiverId: `rcv-idlenoids-${run}`, batchSeq: 2, lines: [apiRequestLine(noIds, late.calls.main2)] });
+    await waitForOtelProjected(db, noIds);
+    expect(await provisionalOfNoIds(), 'the late call is provisional').toEqual([false, true]);
+    await ageRoots([noIds]);
+    await expect.poll(provisionalOfNoIds, { message: 'the tick finalises the late call too', timeout: 20_000 }).toEqual([false, false]);
+  });
+
+  await test.step('FR-2 (2026-12-29 profiling-findings-fix). an idle root without request ids of its own waits; a sub-agent that has them joins its tree later by an upload with an unchanged body (skipped), and the root is finalised', async () => {
+    const parent = `otel01-${run}-idleparent`;
+    const agent = `otel01-${run}-idleagent`;
+    const control = `otel01-${run}-idlecontrol`;
+    const t = otelTurn(`idlepar${run}`, base);
+    const c = otelTurn(`idlectl${run}`, base);
+    // Without an artisyn log: the edit revision of the tree stays the same, so the second upload of
+    // the sub-agent is skipped and queues no reclassification — only the idle step can finalise.
+    const spec = (sessionId: string, requestIds: string[]): TranscriptSpec => ({ sessionId, prompt: `${sessionId} prompt`, repoUrls: [], branch: null, at: base, requestIds });
+    await uploadTranscript(api, key.key, spec(parent, []), queue, 'claude');
+    await uploadTranscript(api, key.key, spec(control, c.transcriptRequestIds), queue, 'claude');
+    // The sub-agent's transcript records the request of the root's OTEL call; no parent link yet.
+    const agentBody = transcriptBodies(spec(agent, t.transcriptRequestIds)).claude;
+    const uploadAgent = async (link: Record<string, string>): Promise<void> => {
+      const res = await postLogs(api, key.key, { sessionId: agent, type: 'claude-subagent', ...link }, agentBody);
+      expect(res.status(), await res.text()).toBe(201);
+      await waitForQueueIdle(db, owner.id);
+    };
+    await uploadAgent({});
+    await sendRealtime(api, key.key, { sessionId: parent, receiverId: `rcv-idlepar-${run}`, batchSeq: 1, lines: [apiRequestLine(parent, t.calls.main1)] });
+    await sendRealtime(api, key.key, { sessionId: control, receiverId: `rcv-idlectl-${run}`, batchSeq: 1, lines: [apiRequestLine(control, c.calls.main1)] });
+    for (const s of [parent, control, agent]) await waitForOtelProjected(db, s);
+    const callsOf = async (s: string) =>
+      (
+        await db.query<{ provisional: boolean; structure: string }>(
+          'SELECT c.provisional, c.structure FROM otel_calls c JOIN sessions s ON s.id = c.session_id WHERE s.session_id = $1',
+          [s],
+        )
+      ).rows;
+
+    await ageRoots([parent, control]);
+    await expect
+      .poll(() => callsOf(control), { message: 'the idle step ran: it finalised the control root', timeout: 20_000 })
+      .toEqual([{ provisional: false, structure: 'main' }]);
+    expect(await callsOf(parent), 'no request id in the tree yet').toEqual([{ provisional: true, structure: 'main' }]);
+
+    await uploadAgent({ parentSessionId: parent });
+    await expect.poll(() => measurementOutcomes(db, agent), 'the second upload has the same body').toEqual(['success', 'skipped']);
+    await expect
+      .poll(() => callsOf(parent), { message: 'the idle step finds the root again after the late link', timeout: 20_000 })
+      .toEqual([{ provisional: false, structure: 'subagent' }]);
+  });
+
+  await test.step('FR-2 (2026-12-29 profiling-findings-fix). 55 idle roots, more than one batch of the idle step (OTEL_RECLASS_BATCH = 50): all of them are finalised', async () => {
+    const many = Array.from({ length: 55 }, (_, n) => ({ sid: `otel01-${run}-many${n}`, turn: otelTurn(`m${n}${run}`, base) }));
+    for (let from = 0; from < many.length; from += 11) {
+      const part = many.slice(from, from + 11);
+      await Promise.all(
+        part.map(async ({ sid, turn: t }) => {
+          const { claude } = transcriptBodies({ sessionId: sid, prompt: `many ${run}`, repoUrls: [repoUrl], branch: 'main', at: base, requestIds: t.transcriptRequestIds });
+          expect((await postLogs(api, key.key, { sessionId: sid, type: 'claude' }, claude)).status()).toBe(201);
+        }),
+      );
+      await waitForQueueIdle(db, owner.id);
+      // Batch 1 of each root after its transcript: the call is newer than the transcript covers.
+      await Promise.all(
+        part.map(({ sid, turn: t }) => sendRealtime(api, key.key, { sessionId: sid, receiverId: `rcv-${sid}`, batchSeq: 1, lines: [apiRequestLine(sid, t.calls.main1)] })),
+      );
+    }
+    const sids = many.map((m) => m.sid);
+    const count = async (sql: string): Promise<number> => Number((await db.query<{ n: string }>(sql, [sids])).rows[0].n);
+    const queued = () =>
+      count('SELECT count(*) AS n FROM otel_reclass_queue q JOIN sessions s ON s.id = q.session_id WHERE s.session_id = ANY($1::text[])');
+    const provisional = () =>
+      count(
+        `SELECT count(*) AS n FROM otel_calls c JOIN otel_session_state st ON st.session_id = c.session_id JOIN sessions s ON s.id = c.session_id
+          WHERE s.session_id = ANY($1::text[]) AND c.provisional AND st.has_provisional`,
+      );
+    await expect.poll(queued, { message: 'the reclassifications of the transcripts are drained', timeout: 30_000 }).toBe(0);
+    expect(await provisional(), 'every root waits for the idle step').toBe(many.length);
+    await ageRoots(sids);
+    await expect.poll(provisional, { message: 'all roots are finalised', timeout: 30_000 }).toBe(0);
+  });
+
+  await test.step('FR-3 (2026-12-29 profiling-findings-fix). a chunk with a record without request_id sent twice counts once: one chunk row, the same call keys (sha256 of the chunk + line number), the same cost', async () => {
+    const sid = `otel01-${run}-twice`;
+    const t = otelTurn(`tw${run}`, base);
+    const lines = [apiRequestLine(sid, t.calls.main1), apiRequestLine(sid, t.calls.title), apiRequestLine(sid, t.calls.main2)];
+    const cost = micros(t.calls.main1.costUsd) + micros(t.calls.title.costUsd) + micros(t.calls.main2.costUsd);
+    const chunkKey = createHash('sha256').update(JSON.stringify(lines)).digest('hex');
+    await uploadTranscript(api, key.key, { sessionId: sid, prompt: `twice ${run}`, repoUrls: [repoUrl], branch: 'main', at: base, requestIds: t.transcriptRequestIds }, queue);
+    const stored = async () => {
+      const { rows } = await db.query<{ chunks: string[]; keys: string[]; calls: string[] }>(
+        `SELECT (SELECT array_agg(chunk_key::text) FROM logs_otel WHERE session_id = s.id) AS chunks,
+                (SELECT array_agg(call_key::text ORDER BY id) FROM otel_api_calls WHERE session_id = s.id) AS keys,
+                (SELECT array_agg(call_key::text ORDER BY event_time) FROM otel_calls WHERE session_id = s.id) AS calls
+           FROM sessions s WHERE s.session_id = $1`,
+        [sid],
+      );
+      return rows[0];
+    };
+    let first: Awaited<ReturnType<typeof stored>> | undefined;
+    for (const round of ['first upload', 'second upload']) {
+      await uploadOtelChunk(api, key.key, sid, lines, queue);
+      await waitForOtelProjected(db, sid);
+      const now = await stored();
+      expect(now.chunks, round).toEqual([chunkKey]);
+      expect([...now.keys].sort(), `${round}: line 2 has no request id`).toEqual([`${chunkKey}:2`, ...t.transcriptRequestIds].sort());
+      expect(now.calls, round).toHaveLength(3);
+      if (first) expect(now, 'the second upload changes no key').toEqual(first);
+      first = now;
+      expect(await telemetryCost(db, sid), round).toBe(cost);
+      const snap = await sessionOtel(owner, repoId, sid);
+      expect(snap.calls, round).toHaveLength(3);
+      expect(Number(snap.kpis!.totalCostUsdMicros), round).toBe(cost);
+    }
+  });
+
+  await test.step('FR-10 (2026-12-29 profiling-findings-fix). two chunks of one root in one tick: an overlapping call counts once, the newer account value of the first chunk stays, the tag of the second arrives, seq grows per chunk and since= returns the new calls; then with the totals row missing and an unchanged first chunk the totals are rebuilt', async () => {
+    const sid = `otel01-${run}-onetick`;
+    const calls = [1, 2, 3, 4, 5].map((n) => ({
+      requestId: `ot${run}-req-${n}`,
+      querySource: 'repl_main_thread',
+      model: MODEL_A,
+      at: plus(base, n * 10),
+      costUsd: n / 100,
+      input: n * 100,
+      output: n * 10,
+    }));
+    const req = (n: number) => calls[n - 1].requestId;
+    const line = (n: number, resourceAttributes: Record<string, string> = {}, at = calls[n - 1].at) =>
+      apiRequestLine(sid, { ...calls[n - 1], at, resourceAttributes });
+    const c1 = line(1, { 'anthropic.plan': 'pro' });
+    // Call 2 carries the newest account value; call 4, applied after it, an older one than that but
+    // newer than call 1's: a chunk applied on a stale state would let it win.
+    const c2 = line(2, { 'anthropic.plan': 'max' }, plus(base, 60));
+    const c3 = line(3);
+    const c4 = line(4, { 'anthropic.plan': 'team', feature: 'one-tick' });
+    await uploadTranscript(api, key.key, { sessionId: sid, prompt: `one tick ${run}`, repoUrls: [repoUrl], branch: 'main', at: base, requestIds: calls.map((c) => c.requestId) }, queue);
+    for (const chunk of [[c1], [c2, c3], [c3, c4], [c1, c2], [line(5)]]) await uploadOtelChunk(api, key.key, sid, chunk, queue);
+    await waitForOtelProjected(db, sid);
+    const chunks = await otelChunkIds(db, sid);
+    expect(chunks).toHaveLength(5);
+
+    const totals = async () => {
+      const { rows } = await db.query<Record<string, unknown>>(
+        `SELECT t.calls, t.cost_usd_micros::text AS cost, t.input_tokens::text AS input, t.output_tokens::text AS output,
+                a.agent_key AS agent, a.calls AS "agentCalls", a.cost_usd_micros::text AS "agentCost"
+           FROM sessions s JOIN otel_session_totals t ON t.session_id = s.id JOIN otel_agent_totals a ON a.session_id = s.id
+          WHERE s.session_id = $1`,
+        [sid],
+      );
+      return rows;
+    };
+    const totalsOf = (ns: number[]) => {
+      const n = ns.reduce((a, b) => a + b, 0);
+      const cost = String(micros(n / 100));
+      return [{ calls: ns.length, cost, input: String(n * 100), output: String(n * 10), agent: 'main', agentCalls: ns.length, agentCost: cost }];
+    };
+    const seqs = async () => {
+      const { rows } = await db.query<{ request_id: string; seq: string; state_seq: string }>(
+        `SELECT c.request_id, c.seq, st.seq AS state_seq
+           FROM otel_calls c JOIN otel_session_state st ON st.session_id = c.session_id JOIN sessions s ON s.id = c.session_id
+          WHERE s.session_id = $1`,
+        [sid],
+      );
+      return { of: new Map(rows.map((r) => [r.request_id, Number(r.seq)])), state: Number(rows[0].state_seq) };
+    };
+    const ids = (snap: { calls: Array<{ requestId: string | null }> }) => snap.calls.map((c) => c.requestId).sort();
+
+    // The root as it was after its first chunk only.
+    await resetOtelProjection(db, sid, [chunks[0]]);
+    await waitForOtelProjected(db, sid);
+    const before = await sessionOtel(owner, repoId, sid);
+    expect(ids(before)).toEqual([req(1)]);
+    expect(before.plan?.plan).toBe('pro');
+    expect(await totals()).toEqual(totalsOf([1]));
+
+    await unprojectOtelChunks(db, sid, [chunks[1], chunks[2]]);
+    await waitForOtelProjected(db, sid);
+    const after = await sessionOtel(owner, repoId, sid);
+    expect(ids(after)).toEqual([1, 2, 3, 4].map(req));
+    expect(Number(after.kpis!.totalCostUsdMicros)).toBe(micros(0.1));
+    expect(sumMicros(after.buckets)).toBe(micros(0.1));
+    expect(await totals()).toEqual(totalsOf([1, 2, 3, 4]));
+    expect(after.plan?.plan, 'the newest event time wins').toBe('max');
+    expect((await sessionTagDetail(owner, repoId, sid)).tags).toEqual([{ key: 'feature', value: 'one-tick', source: 'otel' }]);
+    const delta = await sessionOtel(owner, repoId, sid, { since: before.cursor });
+    expect(delta.full).toBe(false);
+    expect(ids(delta), 'since= has every new call of both chunks once').toEqual([2, 3, 4].map(req));
+    const s1 = await seqs();
+    expect(s1.of.get(req(3)), 'calls 2 and 3 come from one chunk').toBe(s1.of.get(req(2)));
+    expect(s1.of.get(req(4))! > s1.of.get(req(3))!, 'the next chunk has the next seq').toBe(true);
+    expect(s1.state).toBe(s1.of.get(req(4)));
+
+    // The first chunk (calls 1 and 2 again) changes nothing and rebuilds nothing; the second one
+    // must still notice that the totals are missing.
+    await unprojectOtelChunks(db, sid, [chunks[3], chunks[4]], { dropTotals: true });
+    await waitForOtelProjected(db, sid);
+    const last = await sessionOtel(owner, repoId, sid);
+    expect(ids(last)).toEqual([1, 2, 3, 4, 5].map(req));
+    expect(Number(last.kpis!.totalCostUsdMicros)).toBe(micros(0.15));
+    expect(await totals(), 'rebuilt from all calls, not only the new one').toEqual(totalsOf([1, 2, 3, 4, 5]));
+    expect(last.plan?.plan).toBe('max');
+    expect(ids(await sessionOtel(owner, repoId, sid, { since: after.cursor }))).toEqual([req(5)]);
+    const s2 = await seqs();
+    expect(s2.of.get(req(5))).toBe(s2.state);
+    expect(s2.state > s1.state, 'seq grew').toBe(true);
   });
 
   await test.step('FR-10b. with a mocked clock, OTEL_IDLE_STOP_MS (10 min) without input pauses the indicator («idle»)', async () => {

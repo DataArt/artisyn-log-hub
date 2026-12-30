@@ -1,4 +1,4 @@
-flowchart LR
+flowchart TB
   hook["Hook at Stop / SessionEnd"] -->|"session-status (authenticated)"| rcv["Receiver: records received<br/>logs · metrics · traces"]
   hook --> why["Why: managed settings,<br/>effective config, Claude Code version"]
   rcv --> ev["otel-status event<br/>state ok · partial · none + reason"]

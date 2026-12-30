@@ -99,7 +99,7 @@ test('@S-SESS-01 plain session: Summary, Info and Statistics show the same numbe
   await test.step('4. Summary tiles: Cost, Turns, Code impact, Session shape, Change surface', async () => {
     await expect(summaryTile(page, 'Cost')).toContainText(usd4(E.costUsd!));
     await expect(summaryTile(page, 'Turns')).toContainText(`${E.prompts} prompts`);
-    await expect(summaryTile(page, 'Code impact')).toContainText(`${E.lines.written} lines`);
+    await expect(summaryTile(page, 'Code impact')).toContainText(`${E.lines.added + E.lines.removed} lines`);
     await expect(summaryTile(page, 'Code impact')).toContainText(
       `+${E.lines.added} / −${E.lines.removed} · ${E.changeSurface.changedFiles} files`,
     );
@@ -117,13 +117,13 @@ test('@S-SESS-01 plain session: Summary, Info and Statistics show the same numbe
     await expect(infoValue(page, 'Autonomous work time')).toHaveText(hms(E.workTimeMs));
     await expect(infoValue(page, 'Duration')).toHaveText(hms(E.durationMs));
     await expect(infoValue(page, 'Edit/write calls')).toContainText(String(E.lines.editWriteCalls));
-    await expect(infoValue(page, 'Lines changed')).toContainText(String(E.lines.written));
-    // 19 lines / (165 s / 3600) = 414.5 → printed as a whole line count.
-    await expect(infoValue(page, 'Lines / autonomous hr')).toHaveText('415 lines/hr');
+    await expect(infoValue(page, 'Lines changed')).toContainText(String(E.lines.added + E.lines.removed));
+    // (17 + 1) lines / (165 s / 3600) = 392.7 → printed as a whole line count.
+    await expect(infoValue(page, 'Lines / autonomous hr')).toHaveText('393 lines/hr');
     // 0.0825 / (165 s / 3600) = 1.8.
     await expect(infoValue(page, 'Cost / autonomous hr')).toHaveText('$1.8000 /hr');
-    // 0.0825 / 19 = 0.00434.
-    await expect(infoValue(page, 'Cost / line')).toHaveText('$0.0043');
+    // 0.0825 / 18 = 0.00458.
+    await expect(infoValue(page, 'Cost / line')).toHaveText('$0.0046');
     await expect(infoValue(page, 'Cache read ratio')).toHaveText(pct1(E.cacheRatio.own!));
     await expect(infoTableValue(page, 'Calculated total')).toHaveText(usd4(E.costUsd!));
   });
@@ -155,6 +155,11 @@ test('@S-SESS-01 plain session: Summary, Info and Statistics show the same numbe
     ]);
     await expect(usageCounter(page, 'Lines added (diff-based)')).toHaveText(String(E.lines.added));
     await expect(usageCounter(page, 'Lines removed (diff-based)')).toHaveText(String(E.lines.removed));
+    // The lines by source, and why shell commands may be missing from them.
+    const usageTab = page.getByTestId('session-usage-tab');
+    await expect(usageTab).toContainText(`${E.lines.added} via Edit/Write · 0 via shell`);
+    await expect(usageTab).toContainText('No file change is recorded for the');
+    await expect(usageTab).toContainText('bashEditDiffEnabled');
     await expect(usageCounter(page, 'Commits')).toHaveText(String(E.commits));
     await expect(usageCounter(page, 'Pull requests')).toHaveText(String(E.pullRequests));
   });

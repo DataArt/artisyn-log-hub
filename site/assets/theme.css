@@ -843,10 +843,10 @@ hr {
 
 .docs-layout {
   display: grid;
-  grid-template-columns: 240px minmax(0, var(--content-max)) 220px;
-  gap: 32px;
+  grid-template-columns: 220px minmax(0, 960px) 200px;
+  gap: 28px;
   justify-content: center;
-  max-width: var(--wide-max);
+  max-width: 1480px;
   margin: 0 auto;
   padding: 24px;
 }
@@ -901,6 +901,35 @@ hr {
 
 .docs-content {
   min-width: 0;
+  container: docs / inline-size;
+}
+
+/* Prose keeps a readable line; tables, code and figures use the whole column. */
+.doc > :is(p:not(:has(img)), ul, ol, blockquote) {
+  max-width: 800px;
+}
+
+.doc table {
+  font-size: 0.94rem;
+}
+
+.doc td code.nowrap {
+  white-space: nowrap;
+}
+
+.doc pre:not(.mermaid) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Text drawings never wrap: the font shrinks until the longest line (--cols) fits. */
+.doc pre.drawing {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.doc pre.drawing code {
+  font-size: clamp(0.6rem, calc((100cqw - 64px) / var(--cols) / 0.61), 0.875rem);
 }
 
 .doc > :first-child {
@@ -941,6 +970,370 @@ hr {
   margin-left: auto;
 }
 
+/* Tables as records: build-site.mjs (rehypeTables) gives each table the width below which its
+ * columns get too narrow to read. Then a row shows its short columns on top (--top) and the long ones
+ * under them over the full width. A container query cannot read that width from a variable, hence one
+ * block per step (RECORD_WIDTHS). */
+
+@container docs (max-width: 359px) {
+  .doc table.records-360,
+  .doc table.records-360 tbody {
+    display: block;
+  }
+
+  .doc table.records-360 thead {
+    display: none;
+  }
+
+  .doc table.records-360 tr {
+    display: grid;
+    grid-template-columns: var(--top);
+    gap: 4px 16px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-top-width: 0;
+  }
+
+  .doc table.records-360 tr:first-child {
+    border-top-width: 1px;
+  }
+
+  .doc table.records-360 td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .doc table.records-360 td:empty {
+    display: none;
+  }
+
+  .doc table.records-360 td:is(.record-name, .long) {
+    grid-column: 1 / -1;
+  }
+
+  .doc table.records-360 td.long {
+    order: 1;
+  }
+
+  .doc table.records-360 td[data-label]::before {
+    content: attr(data-label) ": ";
+    color: var(--text-3);
+    font: 600 0.75rem var(--mono);
+  }
+}
+
+@container docs (max-width: 479px) {
+  .doc table.records-480,
+  .doc table.records-480 tbody {
+    display: block;
+  }
+
+  .doc table.records-480 thead {
+    display: none;
+  }
+
+  .doc table.records-480 tr {
+    display: grid;
+    grid-template-columns: var(--top);
+    gap: 4px 16px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-top-width: 0;
+  }
+
+  .doc table.records-480 tr:first-child {
+    border-top-width: 1px;
+  }
+
+  .doc table.records-480 td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .doc table.records-480 td:empty {
+    display: none;
+  }
+
+  .doc table.records-480 td:is(.record-name, .long) {
+    grid-column: 1 / -1;
+  }
+
+  .doc table.records-480 td.long {
+    order: 1;
+  }
+
+  .doc table.records-480 td[data-label]::before {
+    content: attr(data-label) ": ";
+    color: var(--text-3);
+    font: 600 0.75rem var(--mono);
+  }
+}
+
+@container docs (max-width: 599px) {
+  .doc table.records-600,
+  .doc table.records-600 tbody {
+    display: block;
+  }
+
+  .doc table.records-600 thead {
+    display: none;
+  }
+
+  .doc table.records-600 tr {
+    display: grid;
+    grid-template-columns: var(--top);
+    gap: 4px 16px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-top-width: 0;
+  }
+
+  .doc table.records-600 tr:first-child {
+    border-top-width: 1px;
+  }
+
+  .doc table.records-600 td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .doc table.records-600 td:empty {
+    display: none;
+  }
+
+  .doc table.records-600 td:is(.record-name, .long) {
+    grid-column: 1 / -1;
+  }
+
+  .doc table.records-600 td.long {
+    order: 1;
+  }
+
+  .doc table.records-600 td[data-label]::before {
+    content: attr(data-label) ": ";
+    color: var(--text-3);
+    font: 600 0.75rem var(--mono);
+  }
+}
+
+@container docs (max-width: 679px) {
+  .doc table.records-680,
+  .doc table.records-680 tbody {
+    display: block;
+  }
+
+  .doc table.records-680 thead {
+    display: none;
+  }
+
+  .doc table.records-680 tr {
+    display: grid;
+    grid-template-columns: var(--top);
+    gap: 4px 16px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-top-width: 0;
+  }
+
+  .doc table.records-680 tr:first-child {
+    border-top-width: 1px;
+  }
+
+  .doc table.records-680 td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .doc table.records-680 td:empty {
+    display: none;
+  }
+
+  .doc table.records-680 td:is(.record-name, .long) {
+    grid-column: 1 / -1;
+  }
+
+  .doc table.records-680 td.long {
+    order: 1;
+  }
+
+  .doc table.records-680 td[data-label]::before {
+    content: attr(data-label) ": ";
+    color: var(--text-3);
+    font: 600 0.75rem var(--mono);
+  }
+}
+
+@container docs (max-width: 749px) {
+  .doc table.records-750,
+  .doc table.records-750 tbody {
+    display: block;
+  }
+
+  .doc table.records-750 thead {
+    display: none;
+  }
+
+  .doc table.records-750 tr {
+    display: grid;
+    grid-template-columns: var(--top);
+    gap: 4px 16px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-top-width: 0;
+  }
+
+  .doc table.records-750 tr:first-child {
+    border-top-width: 1px;
+  }
+
+  .doc table.records-750 td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .doc table.records-750 td:empty {
+    display: none;
+  }
+
+  .doc table.records-750 td:is(.record-name, .long) {
+    grid-column: 1 / -1;
+  }
+
+  .doc table.records-750 td.long {
+    order: 1;
+  }
+
+  .doc table.records-750 td[data-label]::before {
+    content: attr(data-label) ": ";
+    color: var(--text-3);
+    font: 600 0.75rem var(--mono);
+  }
+}
+
+@container docs (max-width: 839px) {
+  .doc table.records-840,
+  .doc table.records-840 tbody {
+    display: block;
+  }
+
+  .doc table.records-840 thead {
+    display: none;
+  }
+
+  .doc table.records-840 tr {
+    display: grid;
+    grid-template-columns: var(--top);
+    gap: 4px 16px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-top-width: 0;
+  }
+
+  .doc table.records-840 tr:first-child {
+    border-top-width: 1px;
+  }
+
+  .doc table.records-840 td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .doc table.records-840 td:empty {
+    display: none;
+  }
+
+  .doc table.records-840 td:is(.record-name, .long) {
+    grid-column: 1 / -1;
+  }
+
+  .doc table.records-840 td.long {
+    order: 1;
+  }
+
+  .doc table.records-840 td[data-label]::before {
+    content: attr(data-label) ": ";
+    color: var(--text-3);
+    font: 600 0.75rem var(--mono);
+  }
+}
+
+@container docs (max-width: 959px) {
+  .doc table.records-960,
+  .doc table.records-960 tbody {
+    display: block;
+  }
+
+  .doc table.records-960 thead {
+    display: none;
+  }
+
+  .doc table.records-960 tr {
+    display: grid;
+    grid-template-columns: var(--top);
+    gap: 4px 16px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-top-width: 0;
+  }
+
+  .doc table.records-960 tr:first-child {
+    border-top-width: 1px;
+  }
+
+  .doc table.records-960 td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .doc table.records-960 td:empty {
+    display: none;
+  }
+
+  .doc table.records-960 td:is(.record-name, .long) {
+    grid-column: 1 / -1;
+  }
+
+  .doc table.records-960 td.long {
+    order: 1;
+  }
+
+  .doc table.records-960 td[data-label]::before {
+    content: attr(data-label) ": ";
+    color: var(--text-3);
+    font: 600 0.75rem var(--mono);
+  }
+}
+
+/* More than three short columns: the name above its value, so that the values line up. */
+.doc table.records-many td[data-label]:not(.long)::before {
+  display: block;
+}
+
+/* A phone has no room for two columns. */
+@container docs (max-width: 479px) {
+  .doc table[class] tr {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .doc table.records-many tr {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 /* ---------- Footer ---------- */
 
 .site-footer {
@@ -959,7 +1352,7 @@ hr {
 
 /* ---------- Responsive ---------- */
 
-@media (max-width: 1023px) {
+@media (max-width: 1199px) {
   .docs-layout {
     grid-template-columns: 220px minmax(0, 1fr);
   }
@@ -1003,6 +1396,10 @@ hr {
 }
 
 @media (max-width: 479px) {
+  .figure-block table {
+    font-size: 0.85rem;
+  }
+
   .dimensions ol {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1012,10 +1409,14 @@ hr {
   }
 }
 
-@media (max-width: 767px) {
+@media (max-width: 899px) {
   .figure-block table {
     display: block;
     overflow-x: auto;
+  }
+
+  .figure-block :is(th, td) {
+    padding: 6px;
   }
 
   .readout li b {

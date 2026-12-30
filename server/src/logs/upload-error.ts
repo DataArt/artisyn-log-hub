@@ -56,6 +56,12 @@ function isTransientCode(code: string): boolean {
   );
 }
 
+/** A database error that a plain retry can clear (see {@link isTransientCode}). */
+export function isTransientDbError(err: unknown): boolean {
+  const pg = findPgError(causeChain(err));
+  return pg !== null && isTransientCode(pg.code);
+}
+
 interface PgLikeError {
   code: string;
   message: string;

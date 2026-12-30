@@ -31,6 +31,7 @@ const SHIPPED = [
   'user-docs',
   'server/src',
   'server/drizzle',
+  'server/profiling',
   'client/src',
   'client/public',
   'client/index.html',

@@ -191,7 +191,7 @@ The ids are made unique (impl-plan of the task `2026-10-14-qaa-test-suite-cleanu
 | S-ANLT-03 | Analytics: productivity, files, cache ratio, the horizontal view and state in the URL | UI | P1 |
 | S-REPT-01 | Executive Summary: totals, filters, period, PDF | UI+API | P0 |
 | S-REPT-02 | Cache Read Ratio: a ratio of sums, the "root / with descendants" pair, reasons, threshold | UI+API | P0 |
-| S-REPT-03 | The Tool Analytics, Token Usage, Productivity Counters and Active Sessions reports equal the Analytics views | UI+API | P1 |
+| S-REPT-03 | The Usage Ranking, Token Usage, Productivity Counters and Active Sessions reports equal the Analytics views | UI+API | P1 |
 | S-REPT-04 | Harness Usage report: inventory vs usage | UI+API | P1 |
 | S-REPT-05 | Change Surface: the Analytics chart and the report give the same numbers | UI+API | P1 |
 | S-REPT-06 | Claude Code versions: outdated sessions | UI+API | P2 |

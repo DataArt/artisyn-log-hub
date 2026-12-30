@@ -26,10 +26,11 @@ import {
   matchBackgroundAckInContent,
   type BackgroundTaskNotification,
 } from '../background-mcp';
-import { isEditWriteTool, type EditWriteToolName } from '../edit-tools';
+import { isEditWriteTool } from '../edit-tools';
 import { classifyToolOutcome, MAX_RESULT_TEXT_SCAN } from '../tool-outcome';
 import { callEffort } from '../effort';
 import { type ShellKind, shellOfTool } from '@loghub/bash-view';
+import { markLogWalk } from '../../../../lib/mark-log-walk';
 
 type AnyRecord = Record<string, unknown>;
 
@@ -267,21 +268,6 @@ export interface SessionUsage {
   productivity: {
     commits: number;
     pullRequests: number;
-    /**
-     * Lines written by `Edit`/`Write`/`MultiEdit` across every transcript this walk
-     * visited: the root **and** every descendant sub-agent transcript passed to
-     * `deriveSessionUsage`. Counted from the tool **input** (`new_string` / `content` /
-     * `edits[].new_string`), mirroring `server/src/logs/claude-extractor.ts`, so it does not
-     * depend on a `structuredPatch` being present in the result.
-     */
-    linesWritten: number;
-    /**
-     * The {@link SessionUsage.productivity.linesWritten} subset contributed by the
-     * **root transcript only**, excluding every descendant sub-agent. `0` for a purely
-     * delegating session. This is the client's equivalent of the root's own `session_stats`
-     * row, which the browser never receives.
-     */
-    linesWrittenOwn: number;
     /**
      * `Edit`/`Write`/`MultiEdit` **calls** across every transcript this walk visited
      * (root + descendants). A count of calls, not of distinct files.
@@ -621,63 +607,17 @@ function walkTranscript(
     // The gate now includes `MultiEdit`, matching `claude-extractor.ts` — before the
     // fix a MultiEdit-heavy session under-reported its diff-coverage denominator here while
     // `session_stats` counted every one of those calls.
-    const editTool: EditWriteToolName | null = isEditWriteTool(call.name)
-      ? call.name
-      : null;
-    if (editTool !== null) {
-      // D1 — the diff pair (`+added / −removed` and its coverage) is no longer derived here;
-      // it comes from `session_stats` via `/logs` `rootStats` + `subagentStats` (see
-      // `tree-code-impact.ts`). Written lines/calls come from the tool INPUT. `own` is the
-      // root transcript's share: `isSubagentLog` is false exactly once per `deriveSessionUsage`
+    if (isEditWriteTool(call.name)) {
+      // Line counts are not derived here: they come from `session_stats` via `/logs`
+      // `rootStats` + `subagentStats` (see `tree-code-impact.ts`). `own` is the root transcript's share: `isSubagentLog` is false exactly once per `deriveSessionUsage`
       // (the root walk), and that walk already skips `isSidechain` assistant events, so a
       // sub-agent's proxied calls never leak into the own figures.
-      const written = countWrittenLines(editTool, call.input);
-      shared.productivity.linesWritten += written;
       shared.productivity.filesEditedWritten += 1;
       if (!isSubagentLog) {
-        shared.productivity.linesWrittenOwn += written;
         shared.productivity.filesEditedWrittenOwn += 1;
       }
     }
   }
-}
-
-/**
- * Lines written by one `Edit`/`Write`/`MultiEdit` call, read off the tool input.
- *
- * Deliberately identical to `server/src/logs/claude-extractor.ts`'s `linesChanged`
- * accumulation: a non-empty `new_string` / `content` contributes
- * `split('\n').length`, an empty or missing one contributes nothing, and a `MultiEdit` sums
- * over `edits[]`. Any divergence here would make the Info tab disagree with the analytics
- * timeline for the very same session, which is the bug the tree-scoped counter exists to fix.
- */
-function countWrittenLines(
-  name: EditWriteToolName,
-  input: AnyRecord | null,
-): number {
-  if (input === null) return 0;
-  if (name === 'Edit') {
-    const newString = asString(input['new_string']);
-    return newString !== null && newString !== ''
-      ? newString.split('\n').length
-      : 0;
-  }
-  if (name === 'Write') {
-    const content = asString(input['content']);
-    return content !== null && content !== '' ? content.split('\n').length : 0;
-  }
-  const edits = asArray(input['edits']);
-  if (edits === null) return 0;
-  let total = 0;
-  for (const edit of edits) {
-    const e = asRecord(edit);
-    if (e === null) continue;
-    const newString = asString(e['new_string']);
-    if (newString !== null && newString !== '') {
-      total += newString.split('\n').length;
-    }
-  }
-  return total;
 }
 
 export function readServiceTier(usage: unknown): string {
@@ -750,6 +690,7 @@ export function deriveSessionUsage(
   main: AnyRecord[] | null | undefined,
   subagentLogs: AnyRecord[][] = [],
 ): SessionUsage {
+  markLogWalk(main);
   const combined = new Map<string, ToolAccumulator>();
   const mainSide = new Map<string, ToolAccumulator>();
   const subSide = new Map<string, ToolAccumulator>();
@@ -759,8 +700,6 @@ export function deriveSessionUsage(
     productivity: {
       commits: 0,
       pullRequests: 0,
-      linesWritten: 0,
-      linesWrittenOwn: 0,
       filesEditedWritten: 0,
       filesEditedWrittenOwn: 0,
     },

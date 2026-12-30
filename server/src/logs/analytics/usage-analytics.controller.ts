@@ -78,10 +78,11 @@ export class UsageAnalyticsController {
   ) {}
 
   /**
-   * Returns how often each tool was called, how often it failed and how long it took. Counts the
-   * sessions that started in the period, sub-agents included; deleted sessions and those without a
-   * prompt or a transcript are left out. In a team with restricted access only the owner and the
-   * managers may call it with `teamId`; anyone else gets a 403.
+   * Returns how often each tool was called, how often it failed and how long it took, and which
+   * categories of files were read, each with its activity over the period. Counts the sessions that
+   * started in the period, sub-agents included; deleted sessions and those without a prompt or a
+   * transcript are left out. In a team with restricted access only the owner and the managers may
+   * call it with `teamId`; anyone else gets a 403.
    */
   @Get(':repoId/analytics/tools')
   @PatReadable({
@@ -110,7 +111,7 @@ export class UsageAnalyticsController {
       attr,
       tag,
     });
-    return this.toolAnalyticsService.build(repoIds, scope);
+    return this.toolAnalyticsService.build(repoIds, scope, { activity: true });
   }
 
   /**

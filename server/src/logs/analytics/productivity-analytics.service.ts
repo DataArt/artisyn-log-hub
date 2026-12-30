@@ -26,11 +26,8 @@ import type {
 /**
  * Productivity counters at repository scope.
  *
- * Every figure here is **diff-based** — parsed from `toolUseResult.structuredPatch` at ingest —
- * and is deliberately a different measure from `session_stats.lines_changed`, which counts
- * lines *written* by Edit/Write with no delta and no removals. `lines_changed` keeps its
- * semantics, its values and every one of its consumers (including `costPerLine`); this service
- * never reads it, and no view may show both figures at once.
+ * The line figures are diff-based: the recorded diffs of the file tools and of shell commands, read
+ * at ingest. `session_stats.lines_changed` (lines *written*) is another measure and not read here.
  */
 
 /**
@@ -68,6 +65,11 @@ export class ProductivityAnalyticsService {
         pullRequests: num(row.pull_requests),
         diffCoveredCalls: tree.diffLinesCoveredCalls,
         diffTotalCalls: tree.diffLinesTotalCalls,
+        shellCalls: tree.shellCalls,
+        shellChangeCalls: tree.shellChangeCalls,
+        shellLinesAdded: tree.shellLinesAdded,
+        shellLinesRemoved: tree.shellLinesRemoved,
+        shellFilesWithoutLines: tree.shellFilesWithoutLines,
       });
     }
 
@@ -111,6 +113,11 @@ export function emptyProductivityTotals(): ProductivityTotals {
     pullRequests: 0,
     diffCoveredCalls: 0,
     diffTotalCalls: 0,
+    shellCalls: 0,
+    shellChangeCalls: 0,
+    shellLinesAdded: 0,
+    shellLinesRemoved: 0,
+    shellFilesWithoutLines: 0,
   };
 }
 
@@ -125,6 +132,12 @@ export function sumProductivity(
       pullRequests: acc.pullRequests + t.pullRequests,
       diffCoveredCalls: acc.diffCoveredCalls + t.diffCoveredCalls,
       diffTotalCalls: acc.diffTotalCalls + t.diffTotalCalls,
+      shellCalls: acc.shellCalls + t.shellCalls,
+      shellChangeCalls: acc.shellChangeCalls + t.shellChangeCalls,
+      shellLinesAdded: acc.shellLinesAdded + t.shellLinesAdded,
+      shellLinesRemoved: acc.shellLinesRemoved + t.shellLinesRemoved,
+      shellFilesWithoutLines:
+        acc.shellFilesWithoutLines + t.shellFilesWithoutLines,
     }),
     emptyProductivityTotals(),
   );

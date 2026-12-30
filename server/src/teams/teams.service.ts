@@ -392,8 +392,14 @@ export class TeamsService {
    * acknowledge the access-mode disclosure (the app admin role grants nothing here),
    * so a plain member cannot read another member's acknowledgement state. Omitting
    * `caller` takes the safe branch and nulls every timestamp.
+   *
+   * `loadedTeam` is the row the access guard loaded; without it the row is loaded here.
    */
-  async getMembers(teamId: number, caller?: { id: number }) {
+  async getMembers(
+    teamId: number,
+    caller?: { id: number },
+    loadedTeam?: TeamRow,
+  ) {
     const rows = await this.db
       .select({
         /** Id of the member. */
@@ -416,7 +422,7 @@ export class TeamsService {
       .innerJoin(schema.users, eq(schema.teamMembers.userId, schema.users.id))
       .where(eq(schema.teamMembers.teamId, teamId));
 
-    const team = await this.getTeam(teamId);
+    const team = loadedTeam ?? (await this.getTeam(teamId));
 
     const canSeeAcknowledgement =
       caller !== undefined &&

@@ -4,7 +4,7 @@
 //
 // Token and line totals cover the session TREE (root + sub-agent children); work time and
 // turns are the root's own (sub-agents run inside the root's wall-clock span).
-import type { ContractFamily } from '../types';
+import type { ContractFamily, ReadSpec } from '../types';
 import {
   listedRootsSql,
   treeCostSql,
@@ -24,6 +24,59 @@ export const ROOTS_AND_TREES = `
                 UNION ALL
                 SELECT t.root_id, c.id, c.session_id
                   FROM sessions c JOIN tree t ON c.parent_session_id = t.session_id)`;
+
+/** `tools` of repo `$1` in January, per tool over the trees. */
+export const TOOLS_READ: ReadSpec = {
+  sql: `${ROOTS_AND_TREES}
+        SELECT ts.tool_name, sum(ts.calls) AS calls, sum(ts.failures) AS failures,
+               sum(ts.unresolved) AS unresolved,
+               sum(ts.calls - ts.failures - ts.unresolved) AS successes,
+               sum(ts.duration_covered_calls) AS covered, max(ts.duration_ms_max) AS max_ms,
+               sum(ts.parallel_batch_calls) AS parallel
+          FROM tree t JOIN session_tool_stats ts ON ts.session_id = t.id
+         GROUP BY ts.tool_name`,
+  args: ['@R1.id'],
+  shape: 'array',
+  path: 'tools',
+  sortBy: 'tool',
+  fields: {
+    tool: 'tool_name',
+    calls: { col: 'calls', as: 'number' },
+    successes: { col: 'successes', as: 'number' },
+    failures: { col: 'failures', as: 'number' },
+    unresolved: { col: 'unresolved', as: 'number' },
+    durationCoveredCalls: { col: 'covered', as: 'number' },
+    durationMaxMs: { col: 'max_ms', as: 'number' },
+    parallelBatchCalls: { col: 'parallel', as: 'number' },
+  },
+};
+
+/** Zero-based 8 h bucket of January in which the root `r` started. */
+const ACTIVITY_BUCKET =
+  "floor(extract(epoch FROM r.start_time - timestamptz '2026-01-01 00:00Z') / 28800)";
+
+/** The 90 sums of `value` per bucket as a JSON array; `rows` has the columns `bucket`, `value`. */
+function activitySql(rows: string): string {
+  return `(SELECT jsonb_agg(coalesce((SELECT sum(x.value) FROM (${rows}) x WHERE x.bucket = b), 0)
+                           ORDER BY b)
+            FROM generate_series(0, 89) b)`;
+}
+
+/** File reads per category over the trees, from the rows of one owner (`scope`: a filter on `f`). */
+export function fileCategoriesSql(scope: string): string {
+  return `${ROOTS_AND_TREES}
+        SELECT f.category_name, sum(f.file_count) AS reads, sum(f.byte_count) AS chars,
+               ${activitySql(`SELECT ${ACTIVITY_BUCKET} AS bucket, f2.file_count AS value
+                                FROM roots r JOIN tree t2 ON t2.root_id = r.id
+                                JOIN session_file_stats f2 ON f2.session_id = t2.id
+                               WHERE f2.category_name = f.category_name
+                                 AND f2.team_id IS NOT DISTINCT FROM f.team_id
+                                 AND f2.user_id IS NOT DISTINCT FROM f.user_id`)} AS activity
+          FROM tree t JOIN session_file_stats f ON f.session_id = t.id
+         WHERE ${scope}
+         GROUP BY f.category_name, f.team_id, f.user_id
+         ORDER BY reads DESC, f.category_name`;
+}
 
 export const f20Analytics: ContractFamily = {
   id: 'F20',
@@ -46,6 +99,10 @@ export const f20Analytics: ContractFamily = {
                      ss.files_edited_written, ss.cache_read_tokens, ss.cache_write_tokens,
                      (SELECT sum(k.lines_changed) FROM tree t JOIN session_stats k ON k.session_id = t.id
                        WHERE t.root_id = r.id) AS lines_changed,
+                     (SELECT sum(k.lines_added) FROM tree t JOIN session_stats k ON k.session_id = t.id
+                       WHERE t.root_id = r.id) AS lines_added,
+                     (SELECT sum(k.lines_removed) FROM tree t JOIN session_stats k ON k.session_id = t.id
+                       WHERE t.root_id = r.id) AS lines_removed,
                      (SELECT jsonb_array_length(c.body) FROM logs c
                        WHERE c.session_id = r.id AND c.log_type = 'claude') AS log_lines,
                      coalesce((SELECT jsonb_object_agg(f.category_name,
@@ -72,6 +129,8 @@ export const f20Analytics: ContractFamily = {
           unpricedModels: { col: 'unpriced_models', as: 'json' },
           filesEditedWritten: 'files_edited_written',
           linesChanged: { col: 'lines_changed', as: 'number' },
+          linesAdded: { col: 'lines_added', as: 'number' },
+          linesRemoved: { col: 'lines_removed', as: 'number' },
           logLineCount: 'log_lines',
           fileStatsByCategory: { col: 'file_stats', as: 'json' },
           cacheReadTokens: { col: 'cache_read_tokens', as: 'number' },
@@ -329,13 +388,34 @@ export const f20Analytics: ContractFamily = {
         minRows: 3,
         bodyMatches: { totalCalls: 4, parallelBatchCalls: 0 },
       },
+      read: TOOLS_READ,
+    },
+    {
+      // 30 days = 720 h: buckets of ceil(7.2) = 8 h, 90 of them. A tree counts in the bucket of
+      // its root's start.
+      id: 'F20-tools-activity',
+      route: 'GET /api/v1/repositories/:repoId/analytics/tools',
+      actor: 'owner',
+      params: { repoId: '@R1.id' },
+      query: MONTH,
+      expect: {
+        status: 200,
+        minRows: 3,
+        bodyMatches: {
+          activityBuckets: {
+            start: '2026-01-01T00:00:00.000Z',
+            bucketMs: 28_800_000,
+            count: 90,
+          },
+        },
+      },
       read: {
         sql: `${ROOTS_AND_TREES}
-              SELECT ts.tool_name, sum(ts.calls) AS calls, sum(ts.failures) AS failures,
-                     sum(ts.unresolved) AS unresolved,
-                     sum(ts.calls - ts.failures - ts.unresolved) AS successes,
-                     sum(ts.duration_covered_calls) AS covered, max(ts.duration_ms_max) AS max_ms,
-                     sum(ts.parallel_batch_calls) AS parallel
+              SELECT ts.tool_name,
+                     ${activitySql(`SELECT ${ACTIVITY_BUCKET} AS bucket, ts2.calls AS value
+                                      FROM roots r JOIN tree t2 ON t2.root_id = r.id
+                                      JOIN session_tool_stats ts2 ON ts2.session_id = t2.id
+                                     WHERE ts2.tool_name = ts.tool_name`)} AS activity
                 FROM tree t JOIN session_tool_stats ts ON ts.session_id = t.id
                GROUP BY ts.tool_name`,
         args: ['@R1.id'],
@@ -344,15 +424,75 @@ export const f20Analytics: ContractFamily = {
         sortBy: 'tool',
         fields: {
           tool: 'tool_name',
-          calls: { col: 'calls', as: 'number' },
-          successes: { col: 'successes', as: 'number' },
-          failures: { col: 'failures', as: 'number' },
-          unresolved: { col: 'unresolved', as: 'number' },
-          durationCoveredCalls: { col: 'covered', as: 'number' },
-          durationMaxMs: { col: 'max_ms', as: 'number' },
-          parallelBatchCalls: { col: 'parallel', as: 'number' },
+          activity: { col: 'activity', as: 'json' },
         },
       },
+    },
+    {
+      // Personal view: the caller's own rows, the most read category first. Source was read by
+      // the sub-agent s03 only.
+      id: 'F20-tools-file-categories',
+      route: 'GET /api/v1/repositories/:repoId/analytics/tools',
+      actor: 'owner',
+      params: { repoId: '@R1.id' },
+      query: MONTH,
+      expect: { status: 200, minRows: 2 },
+      read: {
+        sql: fileCategoriesSql('f.user_id = $2 AND f.team_id IS NULL'),
+        args: ['@R1.id', '@owner.id'],
+        shape: 'array',
+        path: 'fileCategories',
+        fields: {
+          category: 'category_name',
+          reads: { col: 'reads', as: 'number' },
+          chars: { col: 'chars', as: 'number' },
+          activity: { col: 'activity', as: 'json' },
+        },
+        strict: true,
+      },
+    },
+    {
+      // Team view: the rows of the team's own categories, none of the caller's.
+      id: 'F20-tools-file-categories-team',
+      route: 'GET /api/v1/repositories/:repoId/analytics/tools',
+      actor: 'owner',
+      params: { repoId: '@R1.id' },
+      query: { ...MONTH, teamId: '@T1.id' },
+      expect: { status: 200, minRows: 1 },
+      read: {
+        sql: fileCategoriesSql('f.team_id = $2'),
+        args: ['@R1.id', '@T1.id'],
+        shape: 'array',
+        path: 'fileCategories',
+        fields: {
+          category: 'category_name',
+          reads: { col: 'reads', as: 'number' },
+          chars: { col: 'chars', as: 'number' },
+          activity: { col: 'activity', as: 'json' },
+        },
+        strict: true,
+      },
+    },
+    {
+      // No session in the period: empty tables, the axis is still there.
+      id: 'F20-tools-empty',
+      route: 'GET /api/v1/repositories/:repoId/analytics/tools',
+      actor: 'owner',
+      params: { repoId: '@R1.id' },
+      query: { startDate: '2020-01-01', endDate: '2020-01-31' },
+      expect: {
+        status: 200,
+        bodyMatches: {
+          tools: [],
+          fileCategories: [],
+          activityBuckets: {
+            start: '2020-01-01T00:00:00.000Z',
+            bucketMs: 28_800_000,
+            count: 90,
+          },
+        },
+      },
+      noDb: true,
     },
     {
       id: 'F20-tokens-totals',
@@ -424,7 +564,12 @@ export const f20Analytics: ContractFamily = {
               SELECT sum(k.lines_added) AS added, sum(k.lines_removed) AS removed,
                      sum(k.commit_count) AS commits, sum(k.pr_count) AS prs,
                      sum(k.diff_lines_covered_calls) AS covered,
-                     sum(k.diff_lines_total_calls) AS total
+                     sum(k.diff_lines_total_calls) AS total,
+                     sum(k.shell_calls) AS shell_calls,
+                     sum(k.shell_change_calls) AS shell_change_calls,
+                     sum(k.shell_lines_added) AS shell_added,
+                     sum(k.shell_lines_removed) AS shell_removed,
+                     sum(k.shell_files_without_lines) AS shell_files
                 FROM tree t JOIN session_stats k ON k.session_id = t.id`,
         args: ['@R1.id'],
         shape: 'object',
@@ -435,6 +580,11 @@ export const f20Analytics: ContractFamily = {
           commits: { col: 'commits', as: 'number' },
           pullRequests: { col: 'prs', as: 'number' },
           diffCoveredCalls: { col: 'covered', as: 'number' },
+          shellCalls: { col: 'shell_calls', as: 'number' },
+          shellChangeCalls: { col: 'shell_change_calls', as: 'number' },
+          shellLinesAdded: { col: 'shell_added', as: 'number' },
+          shellLinesRemoved: { col: 'shell_removed', as: 'number' },
+          shellFilesWithoutLines: { col: 'shell_files', as: 'number' },
           diffTotalCalls: { col: 'total', as: 'number' },
         },
         strict: true,

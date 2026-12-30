@@ -10,9 +10,12 @@ import { sql, type SQL } from 'drizzle-orm';
 import { RebuildGovernor } from '../../common/load-governor/rebuild-governor';
 import { DRIZZLE } from '../../database/database.constants';
 import type { DrizzleDb } from '../../database/database.module';
+import { profilingBridge } from '../../profiling/profiling-bridge';
 import { descendantSessionsCte, topAncestorIdsSql } from '../session-tree.sql';
+import { isTransientDbError } from '../upload-error';
 import {
   OTEL_CLEANUP_BATCH,
+  OTEL_IDLE_ROOTS_EVERY_TICKS,
   OTEL_PROJECTION_BATCH,
   OTEL_PROJECTION_FAILED,
   OTEL_PROJECTION_FULL_REQUEUE_BELOW,
@@ -96,7 +99,8 @@ function intArray(ids: readonly number[]): SQL {
  *    (`upgradeTagsOnly`, 2026-11-24 otel-session-tags) instead of a full re-projection;
  * 3. drains the **reclassification queue** (DD-5), one `DELETE … RETURNING` claim per
  *    transaction, up to `OTEL_RECLASS_BATCH` roots;
- * 4. queues **idle provisional roots** for finalising (DD-5);
+ * 4. queues **idle provisional roots** for finalising (DD-5), on the first and then every
+ *    `OTEL_IDLE_ROOTS_EVERY_TICKS`-th tick, and again on the next one after a full batch or an error;
  * 5. **cleans up** the OTEL rows of up to `OTEL_CLEANUP_BATCH` deleted roots, found through
  *    `otel_session_state` (sessions soft-deleted while an old server build ran).
  *
@@ -108,6 +112,8 @@ export class OtelProjectionService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(OtelProjectionService.name);
   private inFlight: Promise<void> | null = null;
   private stopped = false;
+  /** Ticks since the last completed idle-root step; the step runs at 0. In memory: a restart runs it. */
+  private idleRootsTick = 0;
 
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDb,
@@ -167,10 +173,7 @@ export class OtelProjectionService implements OnModuleInit, OnModuleDestroy {
       await this.upgradeTagsOnly(stats);
     }
     if (!this.stopped) await this.drainReclassQueue(stats);
-    if (!this.stopped) {
-      await this.governor.admit();
-      stats.finalised = await this.enqueueIdleRoots();
-    }
+    if (!this.stopped) stats.finalised = await this.runIdleRootsStep();
     if (!this.stopped) stats.cleaned = await this.cleanupDeletedRoots();
     const worked =
       stats.chunks +
@@ -316,16 +319,19 @@ export class OtelProjectionService implements OnModuleInit, OnModuleDestroy {
         body: unknown;
       }[];
       // One apply per chunk: two chunks may carry the same call, and one upsert statement
-      // must never touch a row twice.
+      // must never touch a row twice. Each one starts from the state the previous one left.
+      let state = lock.state;
       for (const { body } of bodies) {
         if (!Array.isArray(body) || body.length === 0) continue;
-        await applyOtelLines(
+        const applied = await applyOtelLines(
           tx,
           group.rootId,
           group.userId,
           body as unknown[],
           'chunk',
+          state,
         );
+        state = applied.state;
       }
 
       // chunk_last_at = upload time of the newest projected chunk (server clock), and the
@@ -542,6 +548,16 @@ export class OtelProjectionService implements OnModuleInit, OnModuleDestroy {
         if (!done) break;
         stats.reclassified++;
       } catch (err: unknown) {
+        if (isTransientDbError(err)) {
+          // The rollback restored the queue row and nothing is wrong with it: the next tick
+          // takes it again.
+          this.logger.warn(
+            `OTEL reclassification hit a temporary error, retrying on the next tick: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+          break;
+        }
         const failed = claimed as {
           sessionId: number;
           queuedAt: string;
@@ -573,18 +589,39 @@ export class OtelProjectionService implements OnModuleInit, OnModuleDestroy {
   // -------------------------------------------------------------------------
 
   /**
+   * Runs {@link enqueueIdleRoots} when it is due and returns the number of roots queued. The counter
+   * leaves zero only after a run that did not fill its batch, so an error or more waiting roots
+   * repeat the step on the next tick. Which roots were examined is not recorded: a late parent link
+   * or late request ids can make any of them finalisable without touching its own rows.
+   */
+  private async runIdleRootsStep(): Promise<number> {
+    if (this.idleRootsTick > 0) {
+      this.idleRootsTick =
+        (this.idleRootsTick + 1) % OTEL_IDLE_ROOTS_EVERY_TICKS;
+      return 0;
+    }
+    await this.governor.admit();
+    const queued = await this.enqueueIdleRoots();
+    if (queued < OTEL_RECLASS_BATCH) this.idleRootsTick = 1;
+    return queued;
+  }
+
+  /**
    * Queues roots that still hold provisional calls, have had no OTEL data for
    * `OTEL_SESSION_ENDED_MS` and whose tree records request ids — backfilled history and chunks
    * projected after the final transcript — so no session stays provisional forever. Returns the
    * number of roots queued.
    *
-   * The candidates are read first, on their own: most ticks have none, and one joined statement
-   * made the planner scan `session_request_ids` on every tick. A root whose tree has no request
-   * ids stays a candidate, so the second statement probes the primary key once per tree session
-   * (`LATERAL … LIMIT 1`) instead of joining the whole table.
+   * A root whose tree has no request ids stays a candidate for good, because they can still
+   * arrive, so there may be thousands of candidates on every run and the check has to be cheap:
+   * - the candidates are a subquery, not an array parameter: for thousands of ids in a parameter
+   *   PostgreSQL overestimates the tree so much that it JIT-compiles the statement on every run,
+   *   about 200 ms instead of 7;
+   * - `LATERAL … LIMIT 1` probes the primary key of `session_request_ids` once per tree session
+   *   instead of joining the whole table.
    */
   private async enqueueIdleRoots(): Promise<number> {
-    const candidates = await this.db.execute(sql`
+    const candidates = sql`
       SELECT st.session_id
         FROM otel_session_state st
         JOIN sessions s ON s.id = st.session_id
@@ -595,14 +632,10 @@ export class OtelProjectionService implements OnModuleInit, OnModuleDestroy {
          AND NOT EXISTS (
            SELECT 1 FROM otel_reclass_queue q WHERE q.session_id = st.session_id
          )
-    `);
-    const rootIds = (
-      candidates.rows as unknown as { session_id: number | string }[]
-    ).map((r) => Number(r.session_id));
-    if (rootIds.length === 0) return 0;
-
+    `;
+    await this.reportIdleRoots(candidates);
     const result = await this.db.execute(sql`
-      WITH RECURSIVE ${descendantSessionsCte(bigintArray(rootIds))}
+      WITH RECURSIVE ${descendantSessionsCte(sql`ARRAY(${candidates})::bigint[]`)}
       INSERT INTO otel_reclass_queue (session_id)
       SELECT root_id FROM (
         SELECT DISTINCT d.root_id
@@ -616,6 +649,26 @@ export class OtelProjectionService implements OnModuleInit, OnModuleDestroy {
       ON CONFLICT (session_id) DO NOTHING
     `);
     return result.rowCount ?? 0;
+  }
+
+  /**
+   * Idle-work marker of the profiling mode: the candidates never leave the database, so from outside
+   * a stuck run looks like one with nothing to do. Without the mode nothing is read.
+   */
+  private async reportIdleRoots(candidates: SQL): Promise<void> {
+    const profiling = profilingBridge();
+    if (profiling === undefined) return;
+    try {
+      const { rows } = await this.db.execute<{ session_id: number | string }>(
+        candidates,
+      );
+      profiling.picked(
+        'idle-otel-roots',
+        rows.map((row) => row.session_id),
+      );
+    } catch (err: unknown) {
+      this.logFailure('Reporting the idle OTEL roots failed', err);
+    }
   }
 
   // -------------------------------------------------------------------------

@@ -134,6 +134,7 @@ Convention for the text below: a "UI step" is what a person clicks by hand; an "
   9. API: `POST /auth/signup` with the passwords: `short1234` (weak), 129 characters, empty, without an e-mail; `POST /auth/signup` with `password != passwordConfirm`.
   10. UI: log in as P in two tabs; in the second tab `POST /auth/logout` through the UI; in the first click "Teams".
   11. UI: as P open the page of a repository without access (`/#/repos/<someone else's id>`), make sure the logged-in user stays logged in (403 does not log out).
+  12. UI: give P a repository and a team, open Home, log out and log in as P2 in the same tab, with P2's lists held back: nothing of P is shown, before and after P2's lists arrive.
 - **Checks:**
   - Steps 1-2: the banner reads exactly "Invalid email or password." in both cases ("no such user" cannot be told apart from "wrong password"), statuses 401.
   - Step 3: the URL left `/login`, `GET /auth/me` = 200, the response contains `email`, `role: 'user'`, `env_name` (a string), and **does not contain** `passwordHash`/`password_hash`.
@@ -419,6 +420,8 @@ Convention for the text below: a "UI step" is what a person clicks by hand; an "
   9. UI (M2): the bell, "Decline".
   10. UI (OWNER): Members and Invitations; then invite M2 again.
   11. UI (M1): the left menu, expand the team, open the team repository.
+  12. UI (OWNER): create a second team from the left menu: it is in the menu and on Home without a reload.
+  13. UI (OWNER): delete a repository that is linked to the team: it leaves "My Repos", the team in the menu and Home without a reload.
 - **Checks:**
   - Steps 1-2: the team is in the `/#/teams` list with the label "Owner"; the default access mode is `restricted` (the "Restricted" badge on team routes; `GET /teams/<id>`.`accessMode = 'restricted'`).
   - Step 3: 409 (duplicate name).

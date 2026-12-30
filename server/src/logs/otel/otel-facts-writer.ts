@@ -73,7 +73,10 @@ export class OtelSessionDeletedError extends Error {
   }
 }
 
-/** One `otel_session_state` row. */
+/**
+ * One `otel_session_state` row, as read under the lock or as left by {@link applyOtelLines} in the
+ * same transaction. Use it only inside that transaction.
+ */
 export interface OtelSessionState {
   sessionId: number;
   userId: number | null;
@@ -94,6 +97,11 @@ export interface OtelSessionState {
   provider: string | null;
   customBaseUrl: string | null;
   accountEventAt: Date | null;
+  /**
+   * Not a column: a write of this transaction found the stored live totals current or rebuilt
+   * them, so later writes of the transaction skip the check (otel-live-view DD-22).
+   */
+  totalsFresh: boolean;
 }
 
 /** The state lock of one root (DD-2). */
@@ -159,6 +167,7 @@ function toState(row: StateDbRow): OtelSessionState {
     provider: row.provider,
     customBaseUrl: row.custom_base_url,
     accountEventAt: dateOrNull(row.account_event_at),
+    totalsFresh: false,
   };
 }
 
@@ -726,6 +735,28 @@ function otelTotalsAreFresh(
   return totalsSeq !== null && totalsSeq >= bucketSeq;
 }
 
+/** Reads the two seqs of {@link otelTotalsAreFresh} for a root and applies the rule. */
+async function readOtelTotalsFresh(
+  tx: DrizzleDb,
+  rootId: number,
+): Promise<boolean> {
+  const result = await tx.execute(sql`
+    SELECT (SELECT t.seq FROM otel_session_totals t WHERE t.session_id = ${rootId})
+             AS totals_seq,
+           (SELECT b.seq FROM otel_cost_buckets b
+             WHERE b.session_id = ${rootId}
+             ORDER BY b.seq DESC LIMIT 1) AS bucket_seq
+  `);
+  const [row] = result.rows as unknown as {
+    totals_seq: DbNumber;
+    bucket_seq: DbNumber;
+  }[];
+  return otelTotalsAreFresh(
+    numOrNull(row.totals_seq),
+    numOrNull(row.bucket_seq),
+  );
+}
+
 function isoOrNull(value: Date | null): string | null {
   return value === null ? null : value.toISOString();
 }
@@ -922,6 +953,8 @@ export interface OtelCallsUpsertResult {
   bucketsChanged: number;
   /** Any written call is provisional (feeds `has_provisional`). */
   anyProvisional: boolean;
+  /** The stored live totals are known to be current after this write. */
+  totalsFresh: boolean;
 }
 
 /**
@@ -936,9 +969,10 @@ export interface OtelCallsUpsertResult {
  * - subtracts each changed row's old bucket contribution and adds its new one;
  * - the same −old / +new contributions update the stored live totals
  *   ({@link applyOtelTotalsDeltas}), or {@link rebuildOtelTotals} runs when the totals row is
- *   not current (otel-live-view DD-22).
+ *   not current (otel-live-view DD-22). The check is skipped when `state.totalsFresh` says that
+ *   an earlier write of the transaction left them current.
  *
- * `seq` is the value this write stamps; the caller persists it in the state row.
+ * `state` is the root's state before this write. `seq` is the value this write stamps; the caller persists it in the state row.
  */
 export async function upsertOtelCalls(
   tx: DrizzleDb,
@@ -946,41 +980,20 @@ export async function upsertOtelCalls(
   calls: readonly ExtractedOtelCall[],
   source: OtelSource,
   seq: number,
+  state: OtelSessionState,
 ): Promise<OtelCallsUpsertResult> {
   const result: OtelCallsUpsertResult = {
     changed: 0,
     bucketsChanged: 0,
     anyProvisional: false,
+    totalsFresh: state.totalsFresh,
   };
   if (calls.length === 0) return result;
 
   // The totals / bucket seqs are read before this write stamps any bucket (DD-22 freshness).
-  const stateRes = await tx.execute(sql`
-    SELECT transcript_seq, (rt_last_at IS NOT NULL) AS has_realtime,
-           (SELECT t.seq FROM otel_session_totals t WHERE t.session_id = ${rootId})
-             AS totals_seq,
-           (SELECT b.seq FROM otel_cost_buckets b
-             WHERE b.session_id = ${rootId}
-             ORDER BY b.seq DESC LIMIT 1) AS bucket_seq
-      FROM otel_session_state WHERE session_id = ${rootId}
-  `);
-  const stateRow = (
-    stateRes.rows as unknown as {
-      transcript_seq: DbNumber;
-      has_realtime: boolean;
-      totals_seq: DbNumber;
-      bucket_seq: DbNumber;
-    }[]
-  )[0];
-  const transcriptSeq = numOrNull(stateRow?.transcript_seq ?? null);
-  const sessionHasRealtime = stateRow?.has_realtime === true;
-  // No state row (never the case under the lock) → not fresh → rebuild.
-  const totalsFresh =
-    stateRow !== undefined &&
-    otelTotalsAreFresh(
-      numOrNull(stateRow.totals_seq),
-      numOrNull(stateRow.bucket_seq),
-    );
+  if (!result.totalsFresh) {
+    result.totalsFresh = await readOtelTotalsFresh(tx, rootId);
+  }
 
   const keys = calls.map((c) => c.callKey);
   const oldRes = await tx.execute(sql`
@@ -1016,7 +1029,7 @@ export async function upsertOtelCalls(
   for (const call of calls) {
     const old = oldByKey.get(call.callKey);
     const firstSeq = old ? Number(old.first_seq) : seq;
-    const provisional = isOtelCallProvisional(firstSeq, transcriptSeq);
+    const provisional = isOtelCallProvisional(firstSeq, state.transcriptSeq);
     const structure = structureOf(
       membership,
       call.requestId,
@@ -1028,7 +1041,7 @@ export async function upsertOtelCalls(
 
     let kind: OtelChangeKind;
     if (!old) {
-      kind = insertKind(source, sessionHasRealtime);
+      kind = insertKind(source, state.rtLastAt !== null);
     } else if (callDataChanged(old, call)) {
       kind = 'update';
     } else if (sourceMask !== old.source_mask) {
@@ -1164,7 +1177,7 @@ export async function upsertOtelCalls(
     deltas.values(),
     seq,
   );
-  if (totalsFresh) {
+  if (result.totalsFresh) {
     await applyOtelTotalsDeltas(
       tx,
       rootId,
@@ -1174,6 +1187,7 @@ export async function upsertOtelCalls(
     );
   } else {
     await rebuildOtelTotals(tx, rootId, seq);
+    result.totalsFresh = true;
   }
   return result;
 }
@@ -1220,7 +1234,8 @@ function rowOf(prefix: string): SQL {
  *   stamped `seq`), so the cost arrives in either order. A span already stamped by this write
  *   keeps its kind.
  *
- * Run it after {@link upsertOtelCalls} of the same write.
+ * Run it after {@link upsertOtelCalls} of the same write, with the same `state` (the root's
+ * state before the write).
  */
 export async function upsertOtelSpans(
   tx: DrizzleDb,
@@ -1228,19 +1243,13 @@ export async function upsertOtelSpans(
   spans: readonly ExtractedOtelSpan[],
   source: OtelSource,
   seq: number,
+  state: OtelSessionState,
 ): Promise<OtelSpansUpsertResult> {
   const traceIds = new Set<string>();
   let changed = 0;
 
   if (spans.length > 0) {
-    const stateRes = await tx.execute(sql`
-      SELECT (rt_last_at IS NOT NULL) AS has_realtime
-        FROM otel_session_state WHERE session_id = ${rootId}
-    `);
-    const hasRealtime =
-      (stateRes.rows as unknown as { has_realtime: boolean }[])[0]
-        ?.has_realtime === true;
-    const kind = insertKind(source, hasRealtime);
+    const kind = insertKind(source, state.rtLastAt !== null);
 
     const rows = spans.map((s) => ({
       trace_id: s.traceId,
@@ -1512,6 +1521,8 @@ export interface OtelApplyResult {
   skippedSpans: number;
   /** `session_tags` rows inserted (they do not count as a change: tags do not bump `seq`). */
   tagsAdded: number;
+  /** The root's state after this write: pass it to the next write of the same transaction. */
+  state: OtelSessionState;
 }
 
 /**
@@ -1525,6 +1536,9 @@ export interface OtelApplyResult {
  * changed account value counts as a change. It also upserts the lines' user tags into
  * `session_tags` ({@link upsertOtelTags}; not a change, no `seq` bump). `chunk_last_at` and the
  * `rt_*` gap fields are the callers' (DD-14, DD-16, DD-17).
+ *
+ * `state` is the row as read under the lock, or the one returned by the previous call of the same
+ * transaction — never an older one: the row is not read again here.
  */
 export async function applyOtelLines(
   tx: DrizzleDb,
@@ -1532,13 +1546,8 @@ export async function applyOtelLines(
   userId: number | null,
   lines: readonly unknown[],
   source: OtelSource,
+  state: OtelSessionState,
 ): Promise<OtelApplyResult> {
-  const state = await selectStateForUpdate(tx, rootId);
-  if (!state) {
-    throw new Error(
-      `applyOtelLines: no otel_session_state row for session ${rootId} (lockOtelState first)`,
-    );
-  }
   if (state.userId === null && userId !== null) {
     await tx.execute(sql`
       UPDATE otel_session_state SET user_id = ${userId}
@@ -1551,8 +1560,8 @@ export async function applyOtelLines(
   const calls = extractOtelCalls(lineList);
   const { spans, skipped } = extractOtelSpans(lineList);
 
-  const callRes = await upsertOtelCalls(tx, rootId, calls, source, seq);
-  const spanRes = await upsertOtelSpans(tx, rootId, spans, source, seq);
+  const callRes = await upsertOtelCalls(tx, rootId, calls, source, seq, state);
+  const spanRes = await upsertOtelSpans(tx, rootId, spans, source, seq, state);
   const rolled = await recomputeSpanRollups(tx, rootId, spanRes.traceIds, seq);
   const account = mergeOtelAccount(state, extractOtelAccount(lineList));
   const tagsAdded = await upsertOtelTags(tx, rootId, extractOtelTags(lineList));
@@ -1568,11 +1577,25 @@ export async function applyOtelLines(
   const realtime = source === 'realtime';
   const accountEventAt =
     account.eventAt === null ? null : account.eventAt.toISOString();
-  await tx.execute(sql`
+  const next: OtelSessionState = {
+    ...state,
+    userId: state.userId ?? userId,
+    seq: changed ? seq : state.seq,
+    hasSpans: state.hasSpans || spans.length > 0,
+    hasProvisional: state.hasProvisional || callRes.anyProvisional,
+    otelHookVersion: hookVersion,
+    plan: account.plan,
+    seatType: account.seatType,
+    provider: account.provider,
+    customBaseUrl: account.customBaseUrl,
+    accountEventAt: account.eventAt,
+    totalsFresh: callRes.totalsFresh,
+  };
+  const updated = await tx.execute(sql`
     UPDATE otel_session_state SET
-      seq = ${changed ? seq : state.seq},
-      has_spans = has_spans OR ${spans.length > 0},
-      has_provisional = has_provisional OR ${callRes.anyProvisional},
+      seq = ${next.seq},
+      has_spans = ${next.hasSpans},
+      has_provisional = ${next.hasProvisional},
       otel_hook_version = ${hookVersion},
       rt_last_at = CASE WHEN ${realtime} THEN now() ELSE rt_last_at END,
       plan = ${account.plan},
@@ -1581,15 +1604,25 @@ export async function applyOtelLines(
       custom_base_url = ${account.customBaseUrl},
       account_event_at = ${accountEventAt}::timestamptz
      WHERE session_id = ${rootId}
+    RETURNING rt_last_at
   `);
+  const [row] = updated.rows as unknown as Pick<StateDbRow, 'rt_last_at'>[];
+  if (!row) {
+    throw new Error(
+      `applyOtelLines: no otel_session_state row for session ${rootId} (lockOtelState first)`,
+    );
+  }
+  // The database clock sets it for a realtime batch.
+  next.rtLastAt = dateOrNull(row.rt_last_at);
 
   return {
-    seq: changed ? seq : state.seq,
+    seq: next.seq,
     changed,
     calls: calls.length,
     spans: spans.length,
     skippedSpans: skipped,
     tagsAdded,
+    state: next,
   };
 }
 

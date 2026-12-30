@@ -87,6 +87,7 @@ import * as zlib from 'zlib';
 import { test, expect } from '../fixtures';
 import {
   claudeProjectDir,
+  projectSlugFor,
   copyToolDir,
   copyToolDirTo,
   pathWith,
@@ -472,6 +473,41 @@ test('@S-HOOK-01 a Stop run uploads the right files in the right order and never
       expect(manifest.get('claude-otel/s9/0001.jsonl')).toBe(42);
       expect(manifest.has('claude/cur.jsonl')).toBe(true);
       expect(readHookLog(repo, 'send-logs-hook.js').some((l) => /manifest prune: removed=1 /.test(l))).toBe(true);
+    });
+
+    await test.step('8b. the transcript folder is not named exactly like the repo (another letter case) and a session of a subfolder has its own folder → the transcript still goes out, a foreign one does not (hook 5.6.1)', async () => {
+      // Folder names are changed here on purpose instead of taken from the helper: it uses the hook's
+      // own formula, so a mismatch between Claude Code's name and the hook's could never show up.
+      const caseHub = await startFakeLogHub();
+      try {
+        const caseRepo = makeFakeGitRepo(dirs, { remote: 'git@git.arrakis.test:scn/hook01/case.git' });
+        const caseHome = makeFakeHome(dirs);
+        writeConfig(caseRepo, {
+          base: { ...QUIET_HOOK_CONFIG, serverUrl: caseHub.url, sendLogsTimeoutMs: 5000 },
+          local: { apiKey: API_KEY },
+        });
+        const slug = projectSlugFor(caseRepo);
+        const swapped = slug.replace(/[a-zA-Z]/g, (c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase()));
+        expect(swapped).not.toBe(slug);
+        const projects = path.join(caseHome, '.claude', 'projects');
+        const put = (folder: string, id: string, cwd: string) => {
+          fs.mkdirSync(path.join(projects, folder), { recursive: true });
+          fs.writeFileSync(path.join(projects, folder, `${id}.jsonl`), line({ type: 'user', sessionId: id, cwd }));
+        };
+        put(swapped, 'main', caseRepo);
+        put(`${slug}-docs-poc`, 'sub', path.join(caseRepo, 'docs', 'poc'));
+        put(`${slug}-docs-poc`, 'foreign', dirs.make('hook-foreign'));
+
+        const stop = { hook_event_name: 'Stop', session_id: 'main', cwd: caseRepo };
+        const res = await runHook(toolDir, stop, { home: caseHome });
+        expect(res.code, res.stderr).toBe(0);
+        const claude = caseHub.uploads().filter((u) => u.startsWith('claude/')).sort();
+        expect(claude).toEqual(['claude/main', 'claude/sub']);
+        const log = readHookLog(caseRepo, 'send-logs-hook.js');
+        expect(log.some((l) => /claude transcripts: folders=2 exact=\d files=2 current=found$/.test(l)), log.join('\n')).toBe(true);
+      } finally {
+        await caseHub.close();
+      }
     });
 
     await test.step('9. a fresh .upload.lock → Stop logs «skipped: upload lock held», sends nothing, exits 0; a stale one is taken over', async () => {

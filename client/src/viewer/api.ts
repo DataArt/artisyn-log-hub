@@ -72,6 +72,7 @@ import type {
   SessionOtelCoverageResponse,
   TokenAnalyticsResponse,
   ToolAnalyticsResponse,
+  ShellChangeCounts,
 } from '../models/repositories';
 import type {
   AdminModelPricingResponse,
@@ -128,6 +129,7 @@ import type {
   HookStateDetail,
 } from '../models/hook-state';
 import type { M2mAdminState, M2mLogPage } from '../models/m2m';
+import type { ProfilingState } from '../models/profiling';
 import type {
   BootstrapImportJobStatus,
   ExportImportJobStatus,
@@ -1769,45 +1771,41 @@ export interface SubagentStats {
   /** Fast-mode **subset** of `outputTokens`, not additional tokens. */
   outputTokensFast: number;
   /**
-   * Lines written by `Edit`/`Write`/`MultiEdit` in **this child's own transcript
-   * only**, never including its own descendants. Summing the whole `subagentStats` map plus
-   * the root's own figure therefore yields the tree total exactly once, because the map is
-   * keyed by every recursive descendant (not just depth-1 children).
+   * `Edit`/`Write`/`MultiEdit` calls in **this child's own transcript only**, never
+   * including its own descendants. A count of calls, not of distinct files. Summing the whole
+   * `subagentStats` map plus the root's own figure therefore yields the tree total exactly once,
+   * because the map is keyed by every recursive descendant (not just depth-1 children). The same
+   * holds for every counter below.
    *
    * Optional: absent when the client is served against a server predating tree-scoped code impact.
    */
-  linesChanged?: number;
-  /**
-   * `Edit`/`Write`/`MultiEdit` calls in **this child's own transcript only**, never
-   * including its own descendants. A count of calls, not of distinct files. Optional for the
-   * same reason as {@link SubagentStats.linesChanged}.
-   */
   filesEditedWritten?: number;
   /**
-   * Diff-derived added lines from **this child's own transcript only**, never
-   * including its own descendants. Only meaningful for the calls the transcript carried a
-   * `structuredPatch` for; see {@link SubagentStats.diffLinesCoveredCalls}. Optional for the
-   * same reason as {@link SubagentStats.linesChanged}.
+   * Lines added by this child's own recorded diffs: the file tools (see
+   * {@link SubagentStats.diffLinesCoveredCalls}) and shell commands. Optional for the same reason
+   * as {@link SubagentStats.filesEditedWritten}.
    */
   linesAdded?: number;
-  /**
-   * Diff-derived removed lines from **this child's own transcript only**, never
-   * including its own descendants. Optional for the same reason as
-   * {@link SubagentStats.linesChanged}.
-   */
+  /** Lines removed, same source and scope as {@link SubagentStats.linesAdded}. */
   linesRemoved?: number;
   /**
    * Of this child's own `Edit`/`Write`/`MultiEdit` calls, how many carried a
    * `structuredPatch` and so contributed to `linesAdded`/`linesRemoved`. Own transcript only.
-   * Optional for the same reason as {@link SubagentStats.linesChanged}.
+   * Optional for the same reason as {@link SubagentStats.filesEditedWritten}.
    */
   diffLinesCoveredCalls?: number;
   /**
    * This child's own `Edit`/`Write`/`MultiEdit` call count, the denominator for
    * {@link SubagentStats.diffLinesCoveredCalls}. Own transcript only. Optional for the same
-   * reason as {@link SubagentStats.linesChanged}.
+   * reason as {@link SubagentStats.filesEditedWritten}.
    */
   diffLinesTotalCalls?: number;
+  /** Shell calls of this child and the file changes recorded for them; see `ShellChangeCounts`. */
+  shellCalls?: number;
+  shellChangeCalls?: number;
+  shellLinesAdded?: number;
+  shellLinesRemoved?: number;
+  shellFilesWithoutLines?: number;
   /**
    * OTEL-reported cost (USD) of this sub-agent, set only when the server chose it over the
    * transcript cost (old Claude Code version and OTEL reports more — FR-6). `null` otherwise;
@@ -1821,8 +1819,7 @@ export interface SubagentStats {
  * descendants'). The tree total is this plus the sum of every `subagentStats` entry, matching
  * the server's tree rollup.
  */
-export interface SessionRootStats {
-  linesChanged: number;
+export interface SessionRootStats extends ShellChangeCounts {
   filesEditedWritten: number;
   linesAdded: number;
   linesRemoved: number;
@@ -2839,6 +2836,10 @@ export async function fetchLogHubRelease(): Promise<LogHubReleaseState> {
   const res = await apiFetch('/api/v1/admin/log-hub-release');
   if (!res.ok) throw new ApiError(res.status);
   return res.json() as Promise<LogHubReleaseState>;
+}
+
+export function fetchProfilingState(): Promise<ProfilingState> {
+  return getJson('/api/v1/admin/profiling');
 }
 
 export function fetchM2mAdminState(): Promise<M2mAdminState> {

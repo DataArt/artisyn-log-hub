@@ -7,7 +7,7 @@ tags:
   - client
   - build
   - site
-generated: { by: "claude-code", at: "2026-12-25T15:30:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-26T14:00:00+04:00" }
 ---
 
 # User Docs and Site
@@ -43,7 +43,7 @@ the order of the help menu and of the site sidebar.
 | Section | Pages (slug) |
 |---|---|
 | Get started | `install-server`, `small-team-setup` ("Quick setup for a small team": VM in a company network, Modes 2/3, copy-paste `.env`, http vs https), `admin-managed-setup` ("Setup where only the admin creates accounts": a `strict-managed` install step by step, first-start log lines and errors, switching an existing server), `cognito-setup` ("Setup with AWS Cognito sign-in": a `cognito-oauth` install step by step — the app client in the console or AWS CLI, `.env`, first-start log lines and errors, switching an existing server), `install-hook` (source `../hook/INSTALL_HOOK.md`), `getting-started` ("Your first session"), `connect-repository`, `vscode-extension` ("VS Code extension": what the extension does, the email step, install / update / stop with Docker, Connect with Node.js, the Live and Sessions views, several Log Hubs, remote sign-in) |
-| Configuration | `authentication-modes`, `server-configuration`, `tuning-your-setup`, `otel-admin-guide`, `access-tokens-admin` (personal access tokens for admins: switches, env vars, usage, retention), `security-hardening` |
+| Configuration | `authentication-modes`, `server-configuration`, `internal-variables` (test-only and internal env vars, for information: a new one gets a row there), `tuning-your-setup`, `otel-admin-guide`, `access-tokens-admin` (personal access tokens for admins: switches, env vars, usage, retention), `security-hardening` |
 | Part of a larger solution (top nav: "Integration") | `larger-solution` (the overview: who does what, the steps, what people notice), `m2m-api` ("Connect a larger platform (M2M API)": the admin's side — env vars, the M2M page, switch, log), `m2m-guide` (source `../m2m/README.md`: the integrator guide and API reference, the same file as in the release zip) |
 | Using Log Hub | `all-views`, `session-list`, `team-roles` ("Team roles and access modes": the four team roles, the owner-exclusive actions, the two access modes — the one place that text lives; other pages link to it), `session-rules` ("Show a team only some sessions": the session rules of a team repository, their syntax and examples), `session-log`, `cost-and-context`, `analytics-reports`, `budgets`, `access-tokens` (create and use a personal access token, the API reference, the hook's skill), `okf-tab`, `otel-tab`, `otel-architecture` |
 | Data and security | `data-collection-notice`, `data-collection`, `trust-model`, `component-reference`, `responsibility-matrix`, `third-party-components`, `how-hook-works` (source `../hook/HOW_HOOK_WORKS.md`) |
@@ -139,6 +139,14 @@ gitignored via `tmp`). ESM `.mjs` because unified/remark are ESM-only; otherwise
 explicit exit codes (0 written, 1 validation/build failure, 2 bad arguments or refused `--out`).
 `--out` must be inside the repository and not its root; an existing folder is emptied only when it
 carries the script's marker file `.loghub-site-output` (or is empty).
+
+**Tables and code blocks.** `rehypeTables` (`build-site.mjs`) estimates the width a table needs and
+gives it the class `records-<width>`; below that container width `theme.css` shows each row as a
+record: short columns side by side on top, long ones (`td.long`) under them over the full width. The
+steps `RECORD_WIDTHS` and the `@container docs` blocks of `theme.css` must match. Code names in cells
+break only after a separator. `rehypeCodeBlocks` shrinks text drawings to the column (`--cols`); other
+code blocks wrap. S-SITE-01 fails on a table that is
+cut at 375 or 1280 px and on a diagram that Mermaid cannot draw (a `;` in a sequence message breaks it).
 
 Pipeline: `unified` + `remark-parse` + `remark-gfm` + `remark-rehype` + `rehype-slug` +
 `rehype-stringify` (root devDependencies; no `rehype-raw`, raw HTML is not rendered). Steps:

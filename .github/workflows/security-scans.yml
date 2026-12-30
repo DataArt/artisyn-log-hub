@@ -210,6 +210,13 @@ jobs:
         working-directory: client
         run: bun install --frozen-lockfile --ignore-scripts
 
+      # Same for the Work Hub web UI: without node_modules Snyk skips it silently.
+      - name: Install Work Hub web dependencies
+        if: steps.gate.outputs.run == 'true'
+        continue-on-error: true
+        working-directory: work-hub/web
+        run: bun install --frozen-lockfile --ignore-scripts
+
       - name: Download installer-kit
         id: kit_download
         if: steps.gate.outputs.run == 'true'

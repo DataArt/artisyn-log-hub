@@ -139,6 +139,7 @@ export function ImportRepoSessionsDialog({
       navigatedRef.current = true;
       void queryClient.invalidateQueries({ queryKey: ['my-repos'] });
       void queryClient.invalidateQueries({ queryKey: ['teams'] });
+      void queryClient.invalidateQueries({ queryKey: ['team-repos'] });
       void queryClient.invalidateQueries({
         queryKey: ['repo-sessions', targetRepoId],
       });

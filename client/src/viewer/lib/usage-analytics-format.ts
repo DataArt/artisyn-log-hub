@@ -11,6 +11,7 @@
  * - coverage always reads "over N of M calls", so a median over 14 of 61 calls can never be
  *   mistaken for a median over all of them.
  */
+import type { ShellChangeCounts } from '../../models/repositories';
 import { formatDuration } from './format';
 
 /** Em dash used wherever a value is genuinely absent rather than zero. */
@@ -102,15 +103,54 @@ export function formatDurationSources(
  *
  * D1 — either count may be `null` when the session has no `session_stats` diff data at all
  * (`/logs` `rootStats` is null); that renders as "No diff data" rather than a misleading zero.
+ *
+ * `shell` adds what shell commands changed: {@link formatShellChangesNote}.
  */
 export function formatDiffCoverageNote(
   covered: number | null,
   total: number | null,
+  shell: ShellChangeCounts | null,
 ): string {
   if (covered === null || total === null) return 'No diff data';
+  return [
+    formatFileToolCoverage(covered, total),
+    shell === null ? '' : formatShellChangesNote(shell),
+  ]
+    .filter((part) => part !== '')
+    .join(' ');
+}
+
+/**
+ * What the lines figure takes from shell commands and what it misses. Claude Code records the file
+ * changes of a shell command only in some permission modes or with a setting, so "none recorded"
+ * names that setting instead of claiming that nothing was changed. `''` without shell calls.
+ */
+export function formatShellChangesNote(shell: ShellChangeCounts): string {
+  if (shell.shellCalls === 0) return '';
+  const calls = shell.shellCalls.toLocaleString();
+  if (shell.shellChangeCalls === 0) {
+    return `No file change is recorded for the ${calls} shell commands. Claude Code records them only in the auto and bypassPermissions modes, or with "bashEditDiffEnabled": true in the user settings.`;
+  }
+  const missing =
+    shell.shellFilesWithoutLines > 0
+      ? ` ${shell.shellFilesWithoutLines.toLocaleString()} more ${shell.shellFilesWithoutLines === 1 ? 'file was' : 'files were'} changed by shell commands without a recorded diff, so those lines are missing.`
+      : '';
+  return `${shell.shellChangeCalls.toLocaleString()} of ${calls} shell commands changed files.${missing}`;
+}
+
+/** Added / removed lines by source, for the line under a lines figure. */
+export function formatLinesBySource(all: number, shell: number): string {
+  return `${(all - shell).toLocaleString()} via Edit/Write · ${shell.toLocaleString()} via shell`;
+}
+
+function formatFileToolCoverage(covered: number, total: number): string {
   if (total <= 0) return 'No Edit, Write or MultiEdit calls in this range.';
   if (covered <= 0) {
     return `No usable diff payload on any of the ${total.toLocaleString()} Edit/Write/MultiEdit calls in this range (sub-agents included), so no lines could be counted.`;
   }
-  return `Diff-based, over ${covered.toLocaleString()} of ${total.toLocaleString()} Edit/Write/MultiEdit calls in this range (sub-agents included) — the rest carried no diff payload and are not counted.`;
+  const rest =
+    covered < total
+      ? ' — the rest carried no diff payload and are not counted.'
+      : '.';
+  return `Diff-based, over ${covered.toLocaleString()} of ${total.toLocaleString()} Edit/Write/MultiEdit calls in this range (sub-agents included)${rest}`;
 }

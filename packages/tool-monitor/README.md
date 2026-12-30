@@ -1,7 +1,8 @@
 # @loghub/tool-monitor
 
 Repo-local package with the CLI tool monitoring rules shared by the Log Hub server, client and hook:
-which tool names may be monitored (wrapped by the hook) and the capture limits. It is never
+which tool names may be monitored (wrapped by the hook) and the capture limits, plus the reader of
+the files a shell command changed. It is never
 published; the server and the client consume its TypeScript sources directly, the hook through
 its bundle.
 
@@ -11,6 +12,7 @@ its bundle.
 | `validateToolName` | `{ ok: true }` or `{ ok: false, code: 'empty' \| 'too_long' \| 'bad_chars' \| 'denylisted', message }`. Name rule `^[A-Za-z0-9._-]{1,64}$`, not `.` / `..`. The message is shown as is in the Monitored tools dialog and in the config PUT's 400 |
 | `normalizeToolName` | The comparison key: trimmed, lower case, trailing `.exe` / `.cmd` / `.bat` / `.ps1` removed (denylist matching, case-insensitive uniqueness) |
 | `denylistRole` | The denylist role of a name, or `null` |
+| `readShellChanges`, `parseShellChanges` | The files and lines a shell call changed, from Claude Code's `bashEditDiff`, and the check of the same value sent by the hook. Rules: `docs/knowledgebase/algorithms/shell-file-changes.md` |
 | `TOOL_NAME_MAX`, `CAPTURE_LIMIT_BYTES`, `STDIN_CAPTURE_LIMIT_BYTES`, `MAX_MONITORED_TOOLS` | 64, 102400, 102400, 100 |
 
 ## The hook

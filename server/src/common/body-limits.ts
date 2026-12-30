@@ -9,6 +9,8 @@ import { RequestMethod } from '@nestjs/common';
  *   (`logs/logs.module.ts`).
  * - The hook's small JSON APIs ({@link HOOK_API_ROUTES}) get {@link HOOK_API_BODY_LIMIT}
  *   (`app.module.ts`).
+ * - {@link TAB_SUMMARY_ROUTE} takes JSON only, up to {@link TAB_SUMMARY_BODY_LIMIT}
+ *   (`app.module.ts`).
  *
  * An oversize body is rejected by body-parser with 413.
  */
@@ -56,6 +58,15 @@ export const OTEL_REALTIME_ROUTE: {
 export const GZIP_ONLY_HOOK_API_ROUTES = HOOK_API_ROUTES.filter(
   (route) => route !== OTEL_REALTIME_ROUTE,
 );
+
+/** Body limit of {@link TAB_SUMMARY_ROUTE}: 16 KB. */
+export const TAB_SUMMARY_BODY_LIMIT = 16_384;
+
+/** Where the browser probe of the profiling mode sends its records. */
+export const TAB_SUMMARY_ROUTE: {
+  path: string;
+  method: RequestMethod;
+} = { path: 'api/v1/perf/tab-summary', method: RequestMethod.POST };
 
 /**
  * Log-ingest POST routes. These parse at `getLogsBodyLimit()` in `LogsModule` and are

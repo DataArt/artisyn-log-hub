@@ -117,6 +117,11 @@ export interface ScreenRow {
   emptyText?: string;
   /** Key screen for the doc audit's screenshots (06 §2.2 p.6). */
   screenshot?: boolean;
+  /**
+   * The screen exists only on a server in the profiling mode, which the stands of the tours are
+   * not: no story walks the row. S-PROF-01 opens the screen on a stand of its own.
+   */
+  needsProfilingMode?: boolean;
 }
 
 const HELP = 'user-docs';
@@ -343,6 +348,13 @@ const ADMIN_ROWS: ScreenRow[] = (
       // Shown because every stand is started with an M2M token (modes.ts).
       expectText: 'What the token can do',
       docRef: { file: `${HELP}/m2m-api.md`, heading: 'The M2M page' },
+    },
+    {
+      id: 'admin.profiling',
+      tab: { group: 'admin', id: 'profiling' },
+      title: 'Admin: Profiling',
+      expectText: 'Last seen',
+      needsProfilingMode: true,
     },
   ] satisfies Array<Omit<ScreenRow, 'story' | 'route' | 'role' | 'modes'>>
 ).map((r): ScreenRow => ({
@@ -611,7 +623,11 @@ const ANALYTICS_VIEWS: Array<[string, string, Partial<ScreenRow>]> = [
   ['log-lines', 'Log Lines', { expectSelector: CHART_BAR }],
   ['cache-read-ratio', 'Cache Read Ratio', { expectTestId: 'cache-ratio-scope-summary' }],
   ['change-surface', 'Change Surface', { expectTestId: 'change-surface-bar' }],
-  ['tools', 'Tool Analytics', { expectTestId: 'tool-analytics-view' }],
+  [
+    'tools',
+    'Usage Ranking',
+    { expectTestId: 'tool-analytics-view', expectSelector: '[data-testid="usage-ranking-file-categories"] tbody tr' },
+  ],
   ['tokens', 'Token Breakdown', { expectTestId: 'token-breakdown-view' }],
   ['productivity-counters', 'Productivity Counters', { expectTestId: 'productivity-counters-view' }],
   ['active-sessions', 'Active Sessions', { expectTestId: 'active-sessions-view' }],
@@ -636,7 +652,7 @@ const REPORTS: Array<[string, string, Partial<ScreenRow>?]> = [
   ['executive-summary', 'Executive Summary', { screenshot: true }],
   ['session-timeline', 'Session Timeline'],
   ['work-time', 'Work Time Distribution'],
-  ['tool-analytics', 'Tool Analytics'],
+  ['tool-analytics', 'Usage Ranking', { expectText: 'What the sessions and their sub-agents read, by file category' }],
   ['active-sessions', 'Active Sessions'],
   ['branch-summary', 'Branch Summary'],
   ['change-surface', 'Change Surface'],
@@ -1185,6 +1201,7 @@ const HELP_ARTICLES: Array<[string, string]> = [
   ['getting-started', 'Your first session'],
   ['authentication-modes', 'Authentication modes'],
   ['server-configuration', 'Server settings'],
+  ['internal-variables', 'Internal variables (do not change)'],
   ['larger-solution', 'Log Hub as part of a larger solution'],
   ['m2m-api', 'Connect a larger platform (M2M API)'],
   ['m2m-guide', 'Log Hub as a module of a larger platform: the M2M API'],
@@ -1289,9 +1306,9 @@ export const SCREEN_REGISTRY: readonly ScreenRow[] = [
   ...GATE_ROWS,
 ];
 
-/** The rows one story walks in one stand mode, in registry order. */
+/** The rows one story walks in one stand mode, in registry order; never those of the profiling mode. */
 export function rowsFor(story: TourId, mode: RegistryMode): ScreenRow[] {
-  return SCREEN_REGISTRY.filter((r) => r.story === story && r.modes.includes(mode));
+  return SCREEN_REGISTRY.filter((r) => r.story === story && r.modes.includes(mode) && !r.needsProfilingMode);
 }
 
 /** A row by id; throws on an unknown id (a tour referring to a removed row). */

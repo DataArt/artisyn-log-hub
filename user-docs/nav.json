@@ -66,6 +66,11 @@
         "description": "Configure the Log Hub server with environment variables in the install directory, from the database connection to the main options you may change."
       },
       {
+        "slug": "internal-variables",
+        "title": "Internal variables (do not change)",
+        "description": "For information only: environment variables that Log Hub's own tests, its server or its image use, what they do, and why you must not change them."
+      },
+      {
         "slug": "tuning-your-setup",
         "title": "Tuning your setup",
         "description": "Adjust repository settings, hook configuration and your harness based on what sessions cost and why, then compare the next sessions to close the loop."

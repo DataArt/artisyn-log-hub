@@ -21,21 +21,50 @@ export type SubagentStats = SubagentStatsRow;
  * are known.
  */
 export interface SessionRootStats {
-  /** Lines written by edits of files: the length of the new text, not a difference. */
+  /**
+   * Lines written by the Edit, Write and MultiEdit calls: the length of the new text, not a
+   * difference. Shell commands are not counted.
+   */
   linesChanged: number | null;
-  /** Number of edits of files; a file edited twice counts twice. */
+  /**
+   * Number of Edit, Write and MultiEdit calls. A file edited twice counts twice. Shell commands are
+   * not counted.
+   */
   filesEditedWritten: number | null;
-  /** Lines added according to the differences recorded in the transcript. */
+  /** Lines added by the file tools and by shell commands, by the known differences. */
   linesAdded: number | null;
   /** Lines removed according to the same differences. */
   linesRemoved: number | null;
-  /** Number of edits with a recorded difference, which `linesAdded` and `linesRemoved` count. */
+  /**
+   * Number of Edit, Write and MultiEdit calls whose added and removed lines are known, from the
+   * recorded difference or from the old and new text of the edit. `linesAdded` and `linesRemoved`
+   * count these calls and the shell commands, which are not in this number.
+   */
   diffLinesCoveredCalls: number | null;
   /**
-   * Number of edits that could have one. When `diffLinesCoveredCalls` is lower, the added and
-   * removed lines are incomplete.
+   * Number of all Edit, Write and MultiEdit calls, failed and rejected ones included. When
+   * `diffLinesCoveredCalls` is lower, added and removed lines may be missing. Files that shell commands
+   * changed without known lines are in `shellFilesWithoutLines`.
    */
   diffLinesTotalCalls: number | null;
+  /** Number of shell commands (Bash and PowerShell calls). */
+  shellCalls: number | null;
+  /**
+   * Number of these commands whose recorded file changes are counted. Commands that run git to
+   * move the working tree (`checkout`, `pull`, `merge`, `reset`, `stash` and similar) are left
+   * out. Claude Code records changes only in some permission modes or when a setting asks for it,
+   * so 0 does not prove that no file was changed.
+   */
+  shellChangeCalls: number | null;
+  /** The part of `linesAdded` that comes from shell commands. */
+  shellLinesAdded: number | null;
+  /** The part of `linesRemoved` that comes from shell commands. */
+  shellLinesRemoved: number | null;
+  /**
+   * Number of files that shell commands changed without a recorded difference, so their lines are
+   * unknown. A file counts once per command.
+   */
+  shellFilesWithoutLines: number | null;
 }
 
 // The latest submitted Turn-End Cost Advisor result (`/logs` `turnEndAdvisor`).

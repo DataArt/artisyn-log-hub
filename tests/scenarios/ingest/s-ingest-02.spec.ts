@@ -39,6 +39,9 @@
 // of several blocks that grows, by an append and by a full upload, gets only its last block and new
 // ones written, and the result equals a first upload of the same file.
 //
+// Steps 12a and 15b (2026-12-29-profiling-findings-fix): a skipped sub-agent upload still applies its
+// late label and parent link, and a re-extraction of a tree gives every session its own lines.
+//
 // Replaces:
 //   - server/test/logs.e2e-spec.ts block «artisyn log extraction» (17)
 //   - server/src/logs/artisyn-extractor.spec.ts (repository, branch and time extraction: ≈ 8)
@@ -591,6 +594,47 @@ test('@S-INGEST-02 first v2 upload: repository, branch, user, context; re-upload
     await expect.poll(async () => countOf(await outcomesOf(sidEdit), 'skipped'), 'the next identical upload is skipped').toBe(2);
   });
 
+  await test.step('12a. An identical sub-agent re-upload is skipped but still applies its late label and parent link; one more without a label keeps them', async () => {
+    const sidParent = `sess-late-parent-${run}`;
+    const sidAgent = `agent-late-${run}`;
+    const body = claudeFor(sidAgent, `Late agent ${run}`, '16:20:30');
+    const sendAgent = async (params: Record<string, string>) => {
+      const res = await postLogs(api, key.key, { sessionId: sidAgent, type: 'claude-subagent', ...params }, body);
+      expect(res.status()).toBe(201);
+      await queueA();
+    };
+    const agentRow = async () =>
+      (
+        await db.query(
+          `SELECT parent_session_id AS parent, agent_description AS label, workflow_phase AS phase, workflow_run_id AS run
+             FROM sessions WHERE session_id = $1`,
+          [sidAgent],
+        )
+      ).rows[0];
+    const agentLog = async () =>
+      (
+        await db.query<{ updated_at: Date; body_rev: string }>(
+          `SELECT l.updated_at, l.body_rev::text AS body_rev FROM logs l JOIN sessions s ON s.id = l.session_id
+            WHERE s.session_id = $1 AND l.log_type = 'claude-subagent'`,
+          [sidAgent],
+        )
+      ).rows[0];
+    await send(key.key, sidParent, 'claude', claudeFor(sidParent, `Late parent ${run}`, '16:20:00'));
+    await sendAgent({});
+    expect(await agentRow()).toEqual({ parent: null, label: null, phase: null, run: null });
+    const stored = await agentLog();
+
+    const linked = { parent: sidParent, label: `late label ${run}`, phase: 'Review', run: `wf_${run}` };
+    await sendAgent({ parentSessionId: linked.parent, agentDescription: linked.label, workflowPhase: linked.phase, workflowRunId: linked.run });
+    await expect.poll(() => outcomesOf(sidAgent)).toEqual(['success', 'skipped']);
+    expect(await agentRow()).toEqual(linked);
+    expect(await agentLog(), 'the log is not written').toEqual(stored);
+
+    await sendAgent({ parentSessionId: linked.parent });
+    await expect.poll(() => outcomesOf(sidAgent)).toEqual(['success', 'skipped', 'skipped']);
+    expect(await agentRow(), 'an upload without a label clears nothing').toEqual(linked);
+  });
+
   await test.step('13. An upload older than the stored body (body_received_at in the future) writes nothing and is measured superseded', async () => {
     const stored = await claudeRow(sidEdit);
     const bodyBefore = await storedBody(db, sidEdit, 'claude');
@@ -659,6 +703,165 @@ test('@S-INGEST-02 first v2 upload: repository, branch, user, context; re-upload
     await expect
       .poll(async () => countRows(db, 'SELECT count(*) AS n FROM session_reextract_queue q JOIN sessions s ON s.id = q.session_pk WHERE s.session_id = $1', [sidEdit]))
       .toBe(0);
+  });
+
+  await test.step('15a. Files changed by shell commands count: the transcript’s bashEditDiff, then the hook’s shell_result for a call without one; git checkout and unknown shapes do not', async () => {
+    const sidShell = `sess-shell-${run}`;
+    const id = (n: number) => `toolu_sh${n}_${run}`;
+    const commands = ['sed -i s/a/b/ src/a.ts', 'git checkout main -- src/b.ts', 'node gen.mjs', 'npm run format'];
+    const diff = (filePath: string, lines: string[], extra: object = {}) => ({
+      stdout: '',
+      stderr: '',
+      bashEditDiff: { files: [{ filePath, hunks: [{ oldStart: 1, lines }] }], changedFiles: [filePath], moreFiles: 0, ...extra },
+    });
+    const results: (object | string)[] = [
+      diff('src/a.ts', ['-old', '+new', '+more'], { changedFiles: ['src/a.ts', 'src/old.ts'], deletedFiles: ['src/old.ts'], moreFiles: 3 }),
+      diff('src/b.ts', ['-x', '+y']),
+      'plain text, as in a workflow agent',
+      { stdout: '', stderr: '', bashEditDiff: { files: 'unknown shape' } },
+    ];
+    const lines = [
+      { type: 'user', uuid: `${sidShell}-u0`, sessionId: sidShell, timestamp: at('16:10:00'), message: { role: 'user', content: 'Change files by commands' } },
+      ...commands.flatMap((command, i) => [
+        {
+          type: 'assistant', uuid: `${sidShell}-a${i}`, sessionId: sidShell, timestamp: at(`16:1${i + 1}:00`),
+          message: {
+            id: `msg-${sidShell}-${i}`, role: 'assistant', model: 'claude-sonnet-4-6', usage: { input_tokens: 10, output_tokens: 5 },
+            content: [{ type: 'tool_use', id: id(i), name: 'Bash', input: { command } }],
+          },
+        },
+        {
+          type: 'user', uuid: `${sidShell}-r${i}`, sessionId: sidShell, timestamp: at(`16:1${i + 1}:30`), toolUseResult: results[i],
+          message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id(i), content: 'ok' }] },
+        },
+      ]),
+    ];
+    const artisyn = (extra: object[] = []) =>
+      [
+        { event: 'prompt_start', timestamp: at('16:10:00'), session_id: sidShell, prompt: 'Change files by commands', git: { repo: httpsUrl, branch: 'main' } },
+        ...extra,
+      ].map((l) => JSON.stringify(l)).join('\n');
+    const stats = async () =>
+      (
+        await db.query<Record<string, number>>(
+          `SELECT ss.lines_added AS added, ss.lines_removed AS removed, ss.shell_calls AS calls, ss.shell_change_calls AS changes,
+                  ss.shell_lines_added AS "shellAdded", ss.shell_lines_removed AS "shellRemoved", ss.shell_files_without_lines AS missing
+             FROM session_stats ss JOIN sessions s ON s.id = ss.session_id WHERE s.session_id = $1`,
+          [sidShell],
+        )
+      ).rows[0];
+    await send(key.key, sidShell, 'artisyn', artisyn());
+    await send(key.key, sidShell, 'claude', lines.map((l) => JSON.stringify(l)).join('\n'));
+    await queueA();
+    // moreFiles 3 = the named src/old.ts and two unnamed files.
+    await expect
+      .poll(stats, { timeout: 30_000 })
+      .toEqual({ added: 2, removed: 1, calls: 4, changes: 1, shellAdded: 2, shellRemoved: 1, missing: 3 });
+
+    const hook = (n: number, file: string, added: number) => ({
+      hook_event_name: 'PostToolUse', timestamp: at('16:14:00'), session_id: sidShell, tool_name: 'Bash', tool_use_id: id(n),
+      shell_result: { files: [{ filePath: file, added, removed: 0, changeKind: 'added' }], unnamedFiles: 0 },
+    });
+    // The record of the first call is ignored (the transcript has one), as is that of git checkout.
+    await send(key.key, sidShell, 'artisyn', artisyn([hook(0, 'src/a.ts', 100), hook(1, 'src/b.ts', 100), hook(2, 'src/gen.ts', 7)]));
+    await queueA();
+    await expect
+      .poll(stats, { timeout: 30_000 })
+      .toEqual({ added: 9, removed: 1, calls: 4, changes: 2, shellAdded: 9, shellRemoved: 1, missing: 3 });
+    const paths = await db.query<{ path: string; kind: string; added: number }>(
+      `SELECT p.raw_path AS path, p.change_kind AS kind, p.lines_added AS added FROM session_changed_paths p JOIN sessions s ON s.id = p.session_id
+        WHERE s.session_id = $1 ORDER BY p.raw_path`,
+      [sidShell],
+    );
+    expect(paths.rows).toEqual([
+      { path: 'src/a.ts', kind: 'modified', added: 2 },
+      { path: 'src/gen.ts', kind: 'added', added: 7 },
+      { path: 'src/old.ts', kind: 'deleted', added: 0 },
+    ]);
+  });
+
+  await test.step('15b. Re-extraction of a tree: each session gets the changed lines of its own edit records — the root, a sub-agent and a sub-agent without edits; costs stay', async () => {
+    const sidRoot = `sess-tree-${run}`;
+    const agentId = `tree${run}`;
+    const sidAgent = `agent-${agentId}`;
+    const sidIdle = `agent-idle${run}`;
+    const sids = [sidRoot, sidAgent, sidIdle];
+    const rootDir = '/work/tree-repo';
+    const writeCall = (sid: string) => `toolu_${sid}`;
+    const transcriptOf = (sid: string, file: string | null) =>
+      ndjson([
+        { type: 'user', uuid: `${sid}-u1`, sessionId: sid, timestamp: at('16:30:00'), message: { role: 'user', content: [{ type: 'text', text: `Tree ${run}` }] } },
+        {
+          type: 'assistant', uuid: `${sid}-a1`, parentUuid: `${sid}-u1`, sessionId: sid, requestId: `req-${sid}`, timestamp: at('16:31:00'),
+          message: {
+            id: `msg-${sid}`, role: 'assistant', model: 'claude-sonnet-4-6', usage: { input_tokens: 1000, output_tokens: 200 },
+            content: file === null
+              ? [{ type: 'text', text: 'Nothing to change.' }]
+              : [{ type: 'tool_use', id: writeCall(sid), name: 'Write', input: { file_path: `${rootDir}/${file}`, content: 'x\n' } }],
+          },
+        },
+        ...(file === null
+          ? []
+          : [{
+              type: 'user', uuid: `${sid}-u2`, parentUuid: `${sid}-a1`, sessionId: sid, timestamp: at('16:32:00'),
+              message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: writeCall(sid), content: 'File created' }] },
+            }]),
+      ]);
+    const record = (sid: string, file: string, added: number, removed: number, agent?: string) => ({
+      hook_event_name: 'PostToolUse', timestamp: at('16:32:00'), session_id: sidRoot, tool_name: 'Write', tool_use_id: writeCall(sid),
+      ...(agent ? { agent_id: agent } : {}),
+      edit_result: { added, removed, changeKind: 'modified', filePath: `${rootDir}/${file}` },
+    });
+    const artisynTree = (records: object[]) =>
+      ndjson([
+        { event: 'prompt_start', timestamp: at('16:30:00'), session_id: sidRoot, prompt: `Tree ${run}`, git: { repo: httpsUrl, branch: 'main', root: rootDir } },
+        ...records,
+        { event: 'prompt_stop', timestamp: at('16:33:00'), session_id: sidRoot },
+      ]);
+    const statsOf = async () => {
+      const { rows } = await db.query<{ sid: string; added: number; removed: number; files: number | null; folders: number | null; paths: unknown }>(
+        `SELECT s.session_id AS sid, ss.lines_added AS added, ss.lines_removed AS removed, ss.cs_changed_files AS files, ss.cs_folders_touched AS folders,
+                (SELECT jsonb_agg(jsonb_build_array(p.rel_path, p.lines_added, p.lines_removed) ORDER BY p.rel_path)
+                   FROM session_changed_paths p WHERE p.session_id = s.id) AS paths
+           FROM sessions s JOIN session_stats ss ON ss.session_id = s.id WHERE s.session_id = ANY($1)`,
+        [sids],
+      );
+      return Object.fromEntries(rows.map(({ sid, ...rest }) => [sid, rest]));
+    };
+    const costsOf = async () =>
+      (
+        await db.query<{ sid: string; cost: { cost: number | null } }>(
+          `SELECT s.session_id AS sid, to_jsonb(c) - 'computed_at' AS cost FROM session_costs c JOIN sessions s ON s.id = c.session_id
+            WHERE s.session_id = ANY($1) ORDER BY s.session_id`,
+          [sids],
+        )
+      ).rows;
+    const nothing = { added: 0, removed: 0, files: 0, folders: 0, paths: null };
+
+    await send(key.key, sidRoot, 'artisyn', artisynTree([]));
+    await send(key.key, sidRoot, 'claude', transcriptOf(sidRoot, 'src/root.ts'));
+    for (const [sid, file] of [[sidAgent, 'lib/agent.ts'], [sidIdle, null]] as const) {
+      const res = await postLogs(api, key.key, { sessionId: sid, type: 'claude-subagent', parentSessionId: sidRoot }, transcriptOf(sid, file));
+      expect(res.status()).toBe(201);
+    }
+    await queueA();
+    expect(await statsOf(), 'no edit record yet: the paths without lines').toEqual({
+      [sidRoot]: { added: 0, removed: 0, files: 1, folders: 1, paths: [['src/root.ts', 0, 0]] },
+      [sidAgent]: { added: 0, removed: 0, files: 1, folders: 1, paths: [['lib/agent.ts', 0, 0]] },
+      [sidIdle]: nothing,
+    });
+    const costs = await costsOf();
+    expect(costs).toHaveLength(3);
+    for (const c of costs) expect(c.cost.cost, c.sid).toBeGreaterThan(0);
+
+    await send(key.key, sidRoot, 'artisyn', artisynTree([record(sidRoot, 'src/root.ts', 5, 2), record(sidAgent, 'lib/agent.ts', 3, 1, agentId)]));
+    await queueA();
+    await expect.poll(statsOf, { timeout: 30_000 }).toEqual({
+      [sidRoot]: { added: 5, removed: 2, files: 1, folders: 1, paths: [['src/root.ts', 5, 2]] },
+      [sidAgent]: { added: 3, removed: 1, files: 1, folders: 1, paths: [['lib/agent.ts', 3, 1]] },
+      [sidIdle]: nothing,
+    });
+    expect(await costsOf(), 'recomputed to the same costs').toEqual(costs);
   });
 
   await test.step('16. Rows without derived data converge: the backfill restores the workflows, the gzip drain the gzip part of the body block', async () => {

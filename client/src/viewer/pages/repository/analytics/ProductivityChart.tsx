@@ -7,6 +7,7 @@ import {
   type ProductivityMetricDef,
   PRODUCTIVITY_METRICS,
   computeProductivityValue,
+  diffLines,
 } from './metrics';
 import { ViewportPopover } from '../../../components/ViewportPopover';
 import { PROMPT_HIDDEN_LABEL } from '../../../lib/access-mode-copy';
@@ -208,7 +209,7 @@ function HourTooltip({
   bucketValue,
 }: TooltipState) {
   const totalLinesChanged = allSessions.reduce(
-    (sum, s) => sum + s.linesChanged,
+    (sum, s) => sum + diffLines(s),
     0,
   );
   const totalWorkTimeMs = allSessions.reduce((sum, s) => sum + s.workTimeMs, 0);

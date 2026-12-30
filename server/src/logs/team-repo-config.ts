@@ -174,6 +174,12 @@ export async function findPersonalRepoConfig(
   return row?.config ?? null;
 }
 
+/** A team that links a repository URL, with its config (`null` = none). */
+export interface TeamUrlScope {
+  teamId: number;
+  config: RepoConfigJson | null;
+}
+
 /**
  * Every team that links any of `repoUrls`, with its config (`null` = no config, the caller
  * applies the defaults). One entry per team: the lowest link id wins.
@@ -181,7 +187,7 @@ export async function findPersonalRepoConfig(
 export async function listTeamScopesForUrls(
   db: DrizzleDb,
   repoUrls: readonly string[],
-): Promise<{ teamId: number; config: RepoConfigJson | null }[]> {
+): Promise<TeamUrlScope[]> {
   if (repoUrls.length === 0) return [];
   const rows = await db
     .select({

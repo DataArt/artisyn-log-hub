@@ -30,6 +30,7 @@ import type {
   OtelCallRow,
   OtelSpanRow,
 } from '../../../../../models/repositories';
+import { markLogWalk } from '../../../../lib/mark-log-walk';
 
 export const OTEL_SPAN_INTERACTION = 'claude_code.interaction';
 export const OTEL_SPAN_LLM_REQUEST = 'claude_code.llm_request';
@@ -141,6 +142,7 @@ function isUserWait(span: OtelSpanRow): boolean {
 export function otelTurnStartsFromLog(
   lines: readonly Record<string, unknown>[],
 ): OtelTurnStart[] {
+  markLogWalk(lines);
   const out: OtelTurnStart[] = [];
   for (const line of lines) {
     if (line.type !== 'user') continue;

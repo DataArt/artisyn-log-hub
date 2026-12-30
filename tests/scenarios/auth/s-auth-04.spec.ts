@@ -17,6 +17,8 @@ import { test, expect } from '../fixtures';
 import { SCENARIO_EMAIL_DOMAIN } from '../modes';
 import { extractLinkFromEmailBody, extractTokenFromEmailBody, listEmailsTo } from '../helpers/mailpit';
 import { loopbackClient } from '../helpers/loopback-client';
+import { startOwnStand } from '../helpers/own-stand';
+import { startPlainSmtpRelay } from '../helpers/plain-smtp-relay';
 import { seedResetToken } from '../helpers/reset-tokens';
 
 const NEW_PASSWORD = 'New!Passw0rd#5678';
@@ -29,7 +31,7 @@ test('@S-AUTH-04 forgot password: the letter, a new password, reused and expired
   users,
   page,
 }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(240_000);
   const r = await users.user('user', { label: 'reset' });
   const runId = randomBytes(4).toString('hex');
   const resetLetters = async (opts?: { atLeast?: number }) =>
@@ -165,5 +167,37 @@ test('@S-AUTH-04 forgot password: the letter, a new password, reused and expired
       api.post('/api/v1/auth/reset-password', { data: body }),
     ]);
     expect(results.map((res) => res.status()).sort()).toEqual([200, 409]);
+  });
+
+  await test.step('11. A relay without TLS: the login is sent as before and the log warns; with SMTP_REQUIRE_TLS=true the server refuses the relay and never sends the login', async () => {
+    const WARNING = 'may be sent to the relay unencrypted';
+    const relay = await startPlainSmtpRelay();
+    const env = {
+      SMTP_HOST: relay.host,
+      SMTP_PORT: String(relay.port),
+      SMTP_USER: 'hub',
+      SMTP_PASSWORD: `relay-${runId}`,
+    };
+    const logins = () => relay.commands.filter((line) => line.startsWith('AUTH')).length;
+    try {
+      const own = await startOwnStand('b', env);
+      try {
+        expect(logins(), 'an install without the new setting still logs in').toBeGreaterThan(0);
+        expect(own.readLog()).toContain(WARNING);
+
+        const before = { logins: logins(), log: own.readLog().length };
+        // The error carries only the end of the log; the reason can be further up, so read it all.
+        await expect(own.restart({ ...env, SMTP_REQUIRE_TLS: 'true' })).rejects.toThrow(/Stand exited/);
+        const log = own.readLog().slice(before.log);
+        expect(log).toMatch(/requires a working relay: .*STARTTLS/);
+        expect(log).not.toContain(WARNING);
+        expect(relay.commands, 'the server asked for TLS').toContain('STARTTLS');
+        expect(logins(), 'no login without TLS').toBe(before.logins);
+      } finally {
+        await own.stop();
+      }
+    } finally {
+      await relay.close();
+    }
   });
 });

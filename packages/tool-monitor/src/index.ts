@@ -3,6 +3,14 @@
 // hook/.claude/telemetry_tool/tool-wrap-names.js; every side is tested from
 // docs/knowledgebase/algorithms/tool-monitor-name-validation.md.
 
+export {
+  parseShellChanges,
+  readShellChanges,
+  type ShellChangeKind,
+  type ShellChanges,
+  type ShellFileChange,
+} from './shell-changes.ts';
+
 /** Longest accepted tool name. */
 export const TOOL_NAME_MAX = 64;
 /** Per-stream cap on the stdout / stderr text the wrapper captures (and on MCP input / agentSaw). */

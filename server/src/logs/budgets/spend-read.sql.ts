@@ -208,12 +208,16 @@ export interface ScopeRows {
  * Both team kinds also leave out the sessions hidden by the session rules of the team's links.
  *
  * `userFilterOverride` replaces the user filter (the DD-9 own-spend view passes `[callerId]`).
+ * `filteredLinkIds` are the team's links with session rules when the access check has already loaded
+ * them. Never pass the caller's visible users along with them: they hold the caller even before the
+ * caller acknowledged the disclosure, and the rows of a scope are the same for every caller.
  */
 export async function resolveScopeRows(
   db: DrizzleDb,
   scope: BudgetScope,
-  userFilterOverride?: number[],
+  options: { userFilterOverride?: number[]; filteredLinkIds?: number[] } = {},
 ): Promise<ScopeRows> {
+  const { userFilterOverride } = options;
   if (scope.kind === 'repo') {
     const result = await db.execute(sql`
       SELECT r.id FROM repositories r
@@ -243,7 +247,8 @@ export async function resolveScopeRows(
   const repoIds = (repoResult.rows as { id: unknown }[]).map((r) =>
     toNumber(r.id),
   );
-  const filteredLinkIds = await loadFilteredLinkIds(db, scope.teamId);
+  const filteredLinkIds =
+    options.filteredLinkIds ?? (await loadFilteredLinkIds(db, scope.teamId));
   if (userFilterOverride) {
     return {
       repoIds,

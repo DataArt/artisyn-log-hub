@@ -5,7 +5,7 @@ description: "React SPA routing, layout, provider hierarchy, major page componen
 tags:
   - client
   - routing
-generated: { by: "claude-code", at: "2026-12-23T19:50:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-29T22:40:00+04:00" }
 ---
 
 # Client Component Hierarchy
@@ -300,7 +300,7 @@ user and calls no API: it only fetches the generated static file `/openapi/v1.js
 in the pure `openapi-schema.ts`; the tree opens one level at a time, so recursive types are safe.
 
 ### `AdminPage` (`pages/admin/AdminPage.tsx`)
-Admin-only panel; tabs from `visibleTabs('admin', { isAdmin, m2mConfigured })` (`ADMIN_TABS`), URL-backed via `useAdminTabState`. The M2M tab (`AdminM2mTab`: switch, token ids, actions, `M2mLogTable`) exists only when `GET /api/v1/admin/m2m` answers `configured: true` (`useM2mAdminState`, also read by the All views map); without a token `?tab=m2m` opens the default tab. The Access Tokens tab (`tabs/access-tokens/`) switches between two views (URL param `view`): Tokens (`PatSettingsCard`: server switch and maximum lifetime; `PatTokenList`: all users' tokens, paged by the server) and Usage (`PatUsageView`: requests per hour and totals for all, one user or one token); the per-user "PATs allowed" switch is on the Users tab. The Repos / Teams / Users tabs use `AdminDataTable` (TanStack Table): client-side sort, a debounced 300 ms filter on the name / URL / email column. System Info: [`system-info-and-cluster.md`](system-info-and-cluster.md).
+Admin-only panel; tabs from `visibleTabs('admin', { isAdmin, m2mConfigured, profilingEnabled })` (`ADMIN_TABS`), URL-backed via `useAdminTabState`. The M2M tab (`AdminM2mTab`: switch, token ids, actions, `M2mLogTable`) exists only when `GET /api/v1/admin/m2m` answers `configured: true` (`useM2mAdminState`, also read by the All views map); without a token `?tab=m2m` opens the default tab. The Profiling tab (`AdminProfilingTab`: findings with an expandable example) follows the same pattern: it exists only while `GET /api/v1/admin/profiling` answers `enabled: true` (`useProfilingState`). The Access Tokens tab (`tabs/access-tokens/`) switches between two views (URL param `view`): Tokens (`PatSettingsCard`: server switch and maximum lifetime; `PatTokenList`: all users' tokens, paged by the server) and Usage (`PatUsageView`: requests per hour and totals for all, one user or one token); the per-user "PATs allowed" switch is on the Users tab. The Repos / Teams / Users tabs use `AdminDataTable` (TanStack Table): client-side sort, a debounced 300 ms filter on the name / URL / email column. System Info: [`system-info-and-cluster.md`](system-info-and-cluster.md).
 
 **Route guard** (`AdminGuard` in `main.tsx`): redirects to `/main` if `user.role !== 'admin'`; placed inside `AppLayout` before the `*` catch-all. `AppLeftNav` shows the `ShieldCheck` "Admin Panel" link only to admins.
 
@@ -329,6 +329,8 @@ shapes, one file per area; server code never imports them.
 ## Key patterns
 
 **API fetching** — all API calls go through `src/viewer/api.ts`. The internal `apiFetch` wrapper redirects to `#/login` on 401. All data is cached via react-query (`useQuery` / `useMutation`).
+
+The lists `['my-repos']`, `['teams']` and `['team-repos', id]` are shared by the left navigation and the pages. A component that mounts after the navigation gives its query `staleTime: LATE_LIST_STALE_MS` (5 s, `viewer/lib/list-stale-time.ts`), the Teams page `TEAMS_PAGE_STALE_MS` (1 s: opening it must find out about a logout in another tab), so a page load sends each request once. `AppLeftNav`, the new-user check of the app shell and the `QueryClient` defaults have none. A mutation that changes one of these lists must invalidate its key, otherwise the change can stay hidden for 5 s.
 
 **Tab navigation** — `RepositoryView`, `AdminPage`, `ApiKeysPage` and `TeamDetailPage` (`ttab`) use URL-backed tab state via `useSearchParams()` (see `useRepositoryViewState.ts`, `useAdminTabState.ts` and `useTeamTabState` in `TeamDetailPage.tsx`) so the active tab is bookmarkable/shareable and survives refresh.
 

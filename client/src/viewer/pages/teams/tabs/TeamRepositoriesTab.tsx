@@ -8,6 +8,7 @@ import {
   fetchTeamRepositories,
   unlinkTeamRepository,
 } from '../../../api';
+import { LATE_LIST_STALE_MS } from '../../../lib/list-stale-time';
 import { Button } from '../../../ui/button';
 import { ConfirmDialog } from '../../../ui/confirm-dialog';
 import {
@@ -38,6 +39,7 @@ export function TeamRepositoriesTab({
   const { data: repos = [] } = useQuery({
     queryKey: ['team-repos', teamId],
     queryFn: () => fetchTeamRepositories(teamId),
+    staleTime: LATE_LIST_STALE_MS,
     // After a change of the session rules the session count grows until they are applied. The
     // background recompute of a new repository's statistics is not shown: it can take minutes and
     // changes nothing in this list.
@@ -50,6 +52,7 @@ export function TeamRepositoriesTab({
   const { data: myRepos = [] } = useQuery({
     queryKey: ['my-repos'],
     queryFn: fetchMyRepositories,
+    staleTime: LATE_LIST_STALE_MS,
   });
 
   const addRepoMut = useMutation({

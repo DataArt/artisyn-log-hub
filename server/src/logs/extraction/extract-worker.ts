@@ -22,8 +22,9 @@ class ReportingLineSource extends FileLineSource {
 
   override *walk(
     kinds: ReadonlySet<LineKind> | null,
+    from?: number,
   ): Generator<[number, object]> {
-    for (const entry of super.walk(kinds)) {
+    for (const entry of super.walk(kinds, from)) {
       this.count();
       yield entry;
     }

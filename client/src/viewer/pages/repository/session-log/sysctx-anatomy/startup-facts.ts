@@ -6,6 +6,7 @@
 
 import type { StartupFacts, StartupMcpServer } from '@loghub/recommendations';
 import type { HarnessSnapshot } from '../../../../api';
+import { markLogWalk } from '../../../../lib/mark-log-walk';
 import {
   mcpKey,
   type AnatomyPartition,
@@ -111,6 +112,7 @@ function buildMcpServers(
 export function buildStartupFacts(
   input: BuildStartupFactsInput,
 ): BuildStartupFactsResult {
+  markLogWalk(input.main);
   const { anatomy, snapshot, main } = input;
   const facts: StartupFacts = {
     cpt: anatomy.cpt,

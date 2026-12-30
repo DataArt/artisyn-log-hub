@@ -1,6 +1,6 @@
 /**
- * "Tool Analytics" report — every tool ranked by call count, with its outcome split,
- * duration statistics and coverage, plus the MCP-per-server rollup.
+ * "Usage Ranking" report — every tool ranked by call count, with its outcome split,
+ * duration statistics and coverage, plus the MCP-per-server rollup and the file categories read.
  *
  * Delegates to the same server service the `analytics/tools` view uses, so the report and the
  * view can never disagree.
@@ -9,9 +9,11 @@ import { useQuery } from '@tanstack/react-query';
 import { fetchToolAnalyticsReport } from '../../../api';
 import { UsageReportDocument } from './UsageReportDocument';
 import {
+  buildFileCategoryTableRow,
   buildMcpTableRow,
   buildToolKpiRows,
   buildToolTableRow,
+  FILE_CATEGORY_TABLE_COLUMNS,
   MCP_TABLE_COLUMNS,
   TOOL_DURATION_FOOTNOTE,
   TOOL_TABLE_COLUMNS,
@@ -63,7 +65,7 @@ export function ToolAnalyticsReport({
 
   return (
     <UsageReportDocument
-      title="Tool Analytics"
+      title="Usage Ranking"
       repoId={repoId}
       teamId={teamId}
       params={params}
@@ -109,6 +111,16 @@ export function ToolAnalyticsReport({
                 columns: MCP_TABLE_COLUMNS,
                 rows: data.mcpServers.map(buildMcpTableRow),
                 emptyLabel: 'No MCP tool activity in the selected range.',
+              },
+              {
+                title: 'File categories',
+                subtitle:
+                  'What the sessions and their sub-agents read, by file category',
+                columns: FILE_CATEGORY_TABLE_COLUMNS,
+                rows: (data.fileCategories ?? []).map(
+                  buildFileCategoryTableRow,
+                ),
+                emptyLabel: 'No file reads in the selected range.',
               },
             ]
           : []

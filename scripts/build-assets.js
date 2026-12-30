@@ -4,7 +4,7 @@
 // These were six separate npm scripts (build:copy:client, :static, :env, :native, :migrations and
 // build:postclean). Their actual work is milliseconds each, but every `npm run` costs ~600ms of
 // process startup on Windows — measured 3.6s total for six steps doing almost nothing. Collapsing
-// them into one process takes that to ~0.7s. The individual npm scripts are kept for manual use.
+// them into one process takes that to ~0.7s.
 //
 // Layout is reproduced EXACTLY as `copyfiles` produced it, including the doubled path in
 // dist/public/public/static (copyfiles -u 2 strips `server/src`, leaving `public/...` under the
@@ -59,6 +59,19 @@ function copyMigrations() {
   fs.cpSync(from, path.join(ROOT, 'dist', 'drizzle', 'migrations'), { recursive: true, filter: skipDotfiles });
 }
 
+// server/profiling → dist/profiling: loaded with `node --require`, so it stays outside the bundle.
+// The .d.cts files only type the server's sources.
+function copyProfiling() {
+  const from = path.join(ROOT, 'server', 'profiling');
+  if (!fs.existsSync(from)) {
+    throw new Error('server/profiling not found');
+  }
+  fs.cpSync(from, path.join(ROOT, 'dist', 'profiling'), {
+    recursive: true,
+    filter: src => skipDotfiles(src) && !src.endsWith('.d.cts'),
+  });
+}
+
 // Strips ncc's leftover source/test output from dist/. ncc emits the .d.ts files under the
 // common root of every compiled .ts: server/ alone gives src/ + test/; with the repo-local
 // packages/ (@loghub/pricing) in the graph it is the repo root, so server/ + packages/.
@@ -79,6 +92,7 @@ try {
   copyNative();
   copyWasm();
   copyMigrations();
+  copyProfiling();
   writeBuildOrigin(path.join(ROOT, 'dist'), { officialRelease: false });
   postclean();
   process.exit(0);

@@ -12,6 +12,7 @@
  * aggregates.
  */
 import type { ChangeSurfaceBucket } from '../../../../models/repositories';
+import type { ViewExplain } from './analytics-state';
 import {
   CHANGE_SURFACE_NA,
   formatConcentration,
@@ -30,6 +31,7 @@ export interface ChangeSurfaceMetricDef {
   description: string;
   format: (v: number) => string;
   yLabel: string;
+  explain: ViewExplain;
   /**
    * `true` -> fixed 0-100 axis and the three-band legend; `false` -> data-scaled axis
    * with the shared zone colours.
@@ -46,6 +48,15 @@ export const CHANGE_SURFACE_METRICS: ChangeSurfaceMetricDef[] = [
       'How tightly the changed files of the bucket sit together — 100 is one folder, 0 is everywhere at once',
     format: (v) => formatConcentration(v),
     yLabel: 'score',
+    explain: {
+      shows: 'A score of how close together the changed files are.',
+      questions: [
+        'Were the changes focused or scattered?',
+        'When did the work spread over many places?',
+      ],
+      howToRead:
+        'One bar per hour, day or week, depending on the length of the period. The score goes from 0 to 100: from 60 the changes are focused, below 40 they are scattered. "n/a" means that no file was changed. Sub-agents are included.',
+    },
     bounded: true,
   },
   {
@@ -56,6 +67,16 @@ export const CHANGE_SURFACE_METRICS: ChangeSurfaceMetricDef[] = [
       'Distinct in-repo files changed in the bucket — a file two sessions both touched counts once',
     format: (v) => v.toLocaleString(),
     yLabel: 'files',
+    explain: {
+      shows:
+        'The number of different files of the repository that were changed.',
+      questions: [
+        'When were the most files changed?',
+        'How large are the changes of a day or week?',
+      ],
+      howToRead:
+        'One bar per hour, day or week, depending on the length of the period. A file changed several times within a bar counts once, so bars cannot be added up. Sub-agents are included.',
+    },
     bounded: false,
   },
   {
@@ -66,6 +87,15 @@ export const CHANGE_SURFACE_METRICS: ChangeSurfaceMetricDef[] = [
       'Distinct folders holding at least one changed file in the bucket',
     format: (v) => v.toLocaleString(),
     yLabel: 'folders',
+    explain: {
+      shows: 'The number of different folders with at least one changed file.',
+      questions: [
+        'Over how many folders did the changes spread?',
+        'When did the work touch the most folders?',
+      ],
+      howToRead:
+        'One bar per hour, day or week, depending on the length of the period. A folder counts once per bar, so bars cannot be added up. Sub-agents are included.',
+    },
     bounded: false,
   },
   {
@@ -76,12 +106,19 @@ export const CHANGE_SURFACE_METRICS: ChangeSurfaceMetricDef[] = [
       'Distinct first path segments (top-level modules) the changed files fall under',
     format: (v) => v.toLocaleString(),
     yLabel: 'modules',
+    explain: {
+      shows:
+        'The number of different top-level folders of the repository with at least one changed file.',
+      questions: [
+        'How many parts of the repository did the work touch?',
+        'When did changes cross module borders?',
+      ],
+      howToRead:
+        'One bar per hour, day or week, depending on the length of the period. A module is the first part of the file path and counts once per bar, so bars cannot be added up. Sub-agents are included.',
+    },
     bounded: false,
   },
 ];
-
-export const DEFAULT_CHANGE_SURFACE_METRIC: ChangeSurfaceMetricKey =
-  'concentration';
 
 /**
  * The bucket's value for a metric. `null` only ever means "genuinely absent": a bucket

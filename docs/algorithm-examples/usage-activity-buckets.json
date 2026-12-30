@@ -1,0 +1,161 @@
+[
+  {
+    "id": "UAB-01",
+    "input": {"kind": "axis", "start": "2026-03-01T00:00:00.000Z", "end": "2026-03-01T06:00:00.000Z"},
+    "expected": {"start": "2026-03-01T00:00:00.000Z", "bucketMs": 3600000, "count": 6},
+    "note": "6 h window: ceil(6/100) = 1 h buckets, ceil(6/1) = 6 of them."
+  },
+  {
+    "id": "UAB-02",
+    "input": {"kind": "axis", "start": "2026-03-01T00:00:00.000Z", "end": "2026-03-01T00:30:00.000Z"},
+    "expected": {"start": "2026-03-01T00:00:00.000Z", "bucketMs": 3600000, "count": 1},
+    "note": "Half an hour: the bucket is never shorter than 1 h, so one partial bucket."
+  },
+  {
+    "id": "UAB-03",
+    "input": {"kind": "axis", "start": "2026-03-01T00:00:00.000Z", "end": "2026-03-05T04:00:00.000Z"},
+    "expected": {"start": "2026-03-01T00:00:00.000Z", "bucketMs": 3600000, "count": 100},
+    "note": "Exactly 100 h: the widest window with 1 h buckets, and the largest count."
+  },
+  {
+    "id": "UAB-04",
+    "input": {"kind": "axis", "start": "2026-03-01T00:00:00.000Z", "end": "2026-03-05T05:00:00.000Z"},
+    "expected": {"start": "2026-03-01T00:00:00.000Z", "bucketMs": 7200000, "count": 51},
+    "note": "101 h: ceil(1.01) = 2 h buckets, ceil(50.5) = 51, the last one half long."
+  },
+  {
+    "id": "UAB-05",
+    "input": {"kind": "axis", "start": "2026-03-01T00:00:00.000Z", "end": "2026-03-15T00:00:00.000Z"},
+    "expected": {"start": "2026-03-01T00:00:00.000Z", "bucketMs": 14400000, "count": 84},
+    "note": "14 days = 336 h: ceil(3.36) = 4 h buckets, 336/4 = 84."
+  },
+  {
+    "id": "UAB-06",
+    "input": {"kind": "axis", "start": "2026-03-01T00:00:00.000Z", "end": "2026-03-30T23:59:59.999Z"},
+    "expected": {"start": "2026-03-01T00:00:00.000Z", "bucketMs": 28800000, "count": 90},
+    "note": "30 days less 1 ms: ceil(7.19...) = 8 h buckets, ceil(89.99...) = 90."
+  },
+  {
+    "id": "UAB-07",
+    "input": {"kind": "axis", "start": "2026-03-01T00:00:00.000Z", "end": "2026-05-30T00:00:00.000Z"},
+    "expected": {"start": "2026-03-01T00:00:00.000Z", "bucketMs": 79200000, "count": 99},
+    "note": "90 days = 2160 h: ceil(21.6) = 22 h buckets, ceil(98.18) = 99."
+  },
+  {
+    "id": "UAB-08",
+    "input": {"kind": "axis", "start": "2026-03-01T10:17:42.500Z", "end": "2026-03-01T13:00:00.000Z"},
+    "expected": {"start": "2026-03-01T10:17:42.500Z", "bucketMs": 3600000, "count": 3},
+    "note": "The start is not floored to the hour; 2 h 42 min gives 3 buckets."
+  },
+  {
+    "id": "UAB-09",
+    "input": {"kind": "axis", "start": "2026-03-01T00:00:00.000Z", "end": "2026-03-01T00:00:00.000Z"},
+    "expected": {"start": "2026-03-01T00:00:00.000Z", "bucketMs": 3600000, "count": 1},
+    "note": "Empty window: still one bucket."
+  },
+  {
+    "id": "UAB-10",
+    "input": {"kind": "axis", "start": "2026-03-10T00:00:00.000Z", "end": "2026-03-01T00:00:00.000Z"},
+    "expected": {"start": "2026-03-10T00:00:00.000Z", "bucketMs": 3600000, "count": 1},
+    "note": "Inverted window: same as an empty one, no error."
+  },
+  {
+    "id": "UAB-11",
+    "input": {"kind": "index", "start": "2026-03-01T00:00:00.000Z", "end": "2026-03-01T06:00:00.000Z", "rootStart": "2026-03-01T00:00:00.000Z"},
+    "expected": 0,
+    "note": "A session that starts with the window is in the first bucket."
+  },
+  {
+    "id": "UAB-12",
+    "input": {"kind": "index", "start": "2026-03-01T00:00:00.000Z", "end": "2026-03-01T06:00:00.000Z", "rootStart": "2026-03-01T00:59:59.999Z"},
+    "expected": 0,
+    "note": "Last millisecond of the first bucket."
+  },
+  {
+    "id": "UAB-13",
+    "input": {"kind": "index", "start": "2026-03-01T00:00:00.000Z", "end": "2026-03-01T06:00:00.000Z", "rootStart": "2026-03-01T01:00:00.000Z"},
+    "expected": 1,
+    "note": "A bucket includes its start and excludes its end."
+  },
+  {
+    "id": "UAB-14",
+    "input": {"kind": "index", "start": "2026-03-01T00:00:00.000Z", "end": "2026-03-01T06:00:00.000Z", "rootStart": "2026-03-01T06:00:00.000Z"},
+    "expected": 5,
+    "note": "The window's end is inclusive: floor(6/1) = 6 is clamped to count - 1 = 5."
+  },
+  {
+    "id": "UAB-15",
+    "input": {"kind": "index", "start": "2026-03-01T00:00:00.000Z", "end": "2026-03-05T05:00:00.000Z", "rootStart": "2026-03-05T05:00:00.000Z"},
+    "expected": 50,
+    "note": "With a partial last bucket the end needs no clamp: floor(101/2) = 50 = count - 1."
+  },
+  {
+    "id": "UAB-16",
+    "input": {"kind": "index", "start": "2026-03-01T00:00:00.000Z", "end": "2026-03-01T00:00:00.000Z", "rootStart": "2026-03-01T00:00:00.000Z"},
+    "expected": 0,
+    "note": "Empty window: its only possible session is in the only bucket."
+  },
+  {
+    "id": "UAB-17",
+    "input": {
+      "kind": "tables",
+      "count": 4,
+      "calls": [
+        ["main", "Bash", 0, 3],
+        ["main", "Bash", 2, 1],
+        ["sub", "Bash", 2, 5],
+        ["sub", "Read", 3, 2]
+      ]
+    },
+    "expected": {
+      "tools": {"Bash": [3, 0, 6, 0], "Read": [0, 0, 0, 2]},
+      "mainAgent": {"Bash": [3, 0, 1, 0]},
+      "subAgent": {"Bash": [0, 0, 5, 0], "Read": [0, 0, 0, 2]},
+      "mcpServers": {}
+    },
+    "note": "tools = main + sub bucket by bucket; built-in tools give no server row."
+  },
+  {
+    "id": "UAB-18",
+    "input": {
+      "kind": "tables",
+      "count": 3,
+      "calls": [
+        ["main", "mcp__playwright__browser_click", 0, 2],
+        ["sub", "mcp__playwright__browser_click", 0, 1],
+        ["sub", "mcp__playwright__browser_type", 1, 4],
+        ["main", "mcp__postgres__query", 2, 7]
+      ]
+    },
+    "expected": {
+      "tools": {
+        "mcp__postgres__query": [0, 0, 7],
+        "mcp__playwright__browser_type": [0, 4, 0],
+        "mcp__playwright__browser_click": [3, 0, 0]
+      },
+      "mainAgent": {"mcp__playwright__browser_click": [2, 0, 0], "mcp__postgres__query": [0, 0, 7]},
+      "subAgent": {"mcp__playwright__browser_click": [1, 0, 0], "mcp__playwright__browser_type": [0, 4, 0]},
+      "mcpServers": {"playwright": [3, 4, 0], "postgres": [0, 0, 7]}
+    },
+    "note": "A server's array is the sum of its tools' arrays, main and sub-agent calls together."
+  },
+  {
+    "id": "UAB-19",
+    "input": {
+      "kind": "categories",
+      "count": 3,
+      "reads": [
+        ["docs", 0, 2, 500],
+        ["source", 1, 4, 9000],
+        ["source", 2, 1, 1000],
+        ["config", 2, 2, 80]
+      ]
+    },
+    "expected": [
+      {"category": "source", "reads": 5, "chars": 10000, "activity": [0, 4, 1]},
+      {"category": "config", "reads": 2, "chars": 80, "activity": [0, 0, 2]},
+      {"category": "docs", "reads": 2, "chars": 500, "activity": [2, 0, 0]}
+    ],
+    "note": "Totals are the sums of the buckets; ranked by reads, the tie of 2 by name."
+  }
+]

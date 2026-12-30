@@ -15,6 +15,7 @@ import {
   HelpCircle,
 } from 'lucide-react';
 import { getAttachmentDetail } from './attachment';
+import { markLogWalk } from '../../../../lib/mark-log-walk';
 
 export const TYPE_ICONS: Record<string, LucideIcon> = {
   'ai-title': Sparkles,
@@ -142,6 +143,7 @@ export function getCollapsedSummary(entry: Record<string, unknown>): string {
 export function sortRawLogs(
   entries: Record<string, unknown>[],
 ): Record<string, unknown>[] {
+  markLogWalk(entries);
   // Assign each entry an effective timestamp for sorting.
   // Entries without a timestamp inherit the last seen timestamp so they
   // stay inline with their neighbours rather than being pushed to the end.

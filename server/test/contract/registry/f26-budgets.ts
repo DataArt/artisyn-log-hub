@@ -839,6 +839,15 @@ const MODEL_A_MEDIUM_WHERE = `p.source = 'otel'
                WHERE c.session_id = p.id AND c.model = 'world-model-a'
                  AND coalesce(c.effort, '') = 'medium' AND c.cost_usd_micros > 0)`;
 
+/**
+ * T2's plain member, who never acknowledged the disclosure and owns s06, becomes a manager. The
+ * world cannot hold it: most rows need this member to be a plain one.
+ */
+const UNACKNOWLEDGED_MANAGER = {
+  sql: `UPDATE team_members SET is_manager = true
+         WHERE team_id = 2 AND user_id = 3 AND disclosure_acknowledged_at IS NULL`,
+};
+
 const SPEND_ROWS: ContractCase[] = [
   {
     // January 2026 on R1 for its owner: s01 (1.725) + the s02 -> s03 tree (1.8) + s04 (0.4)
@@ -1065,6 +1074,26 @@ const SPEND_ROWS: ContractCase[] = [
     },
   },
   {
+    // A manager who has not acknowledged gets the full view, and it is the same for every
+    // caller: their own s06 stays out of the team's spend (their visible users would include it).
+    id: 'F26-spend-team-repo-manager-unacknowledged',
+    route: 'GET /api/v1/repositories/:repoId/spend',
+    actor: 'member',
+    arrange: UNACKNOWLEDGED_MANAGER,
+    params: { repoId: '@R1.id' },
+    query: { ...SPEND_JAN_UTC, teamId: '@T2.id' },
+    expect: {
+      status: 200,
+      bodyMatches: { restricted: false, canManage: true, sessions: 3 },
+    },
+    read: {
+      sql: spendSql(TEAM_REPO_R1_ROOTS),
+      args: ['@T2.id', '@R1.url'],
+      shape: 'object',
+      fields: SPEND_FIELDS,
+    },
+  },
+  {
     // DD-9: the plain member sees their own spend only (s06, unpriced), no slices.
     id: 'F26-spend-team-repo-member',
     route: 'GET /api/v1/repositories/:repoId/spend',
@@ -1106,6 +1135,25 @@ const SPEND_ROWS: ContractCase[] = [
     expect: {
       status: 200,
       bodyMatches: { restricted: false, budget: null, timeZone: 'UTC' },
+    },
+    read: {
+      sql: spendSql(TEAM_T2_ROOTS),
+      args: ['@T2.id'],
+      shape: 'object',
+      fields: SPEND_FIELDS,
+    },
+  },
+  {
+    // The same manager on the whole team.
+    id: 'F26-spend-team-manager-unacknowledged',
+    route: 'GET /api/v1/teams/:teamId/spend',
+    actor: 'member',
+    arrange: UNACKNOWLEDGED_MANAGER,
+    params: { teamId: '@T2.id' },
+    query: SPEND_JAN_UTC,
+    expect: {
+      status: 200,
+      bodyMatches: { restricted: false, canManage: true },
     },
     read: {
       sql: spendSql(TEAM_T2_ROOTS),

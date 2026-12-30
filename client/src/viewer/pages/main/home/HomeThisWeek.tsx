@@ -9,6 +9,7 @@ import { useQueries } from '@tanstack/react-query';
 import { Wallet } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { fetchTeamRepositories } from '../../../api';
+import { LATE_LIST_STALE_MS } from '../../../lib/list-stale-time';
 import { useAuth } from '../../../context/AuthContext';
 import { teamWideAccess } from '../../../tab-ids';
 import { Skeleton } from '../../../ui/skeleton';
@@ -70,6 +71,7 @@ export function HomeThisWeek({ home }: { home: UseHomeRepos }) {
     queries: teams.map((team) => ({
       queryKey: ['team-repos', team.id],
       queryFn: () => fetchTeamRepositories(team.id),
+      staleTime: LATE_LIST_STALE_MS,
     })),
   });
   const teamRepoIds = teams.map((_, i) =>

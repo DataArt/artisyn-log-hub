@@ -8,6 +8,9 @@
 //   - the team list labels the caller's role «Owner» under the team name; the access-mode badge
 //     sits in the top bar on every team route (`AccessModeBadge`, «<team> — Restricted team»).
 //
+// Steps 12–13 (2026-12-29-profiling-findings-fix, FR-6): the user's own changes show in the left
+// menu and on Home in the same document, without a reload.
+//
 // Replaces:
 //   - server/test/team-invitations.e2e-spec.ts (≈4: accept without / with a wrong / with the right mode)
 //   - server/test/access-management.e2e-spec.ts («Team CRUD / membership / GET invitations», ≈14)
@@ -18,8 +21,10 @@ import type { Page } from '@playwright/test';
 import { randomBytes } from 'crypto';
 import { test, expect } from '../fixtures';
 import { createApiKey } from '../helpers/api-key';
+import { homeWidget } from '../helpers/nav';
 import { ownRepoId, uploadPromptSession } from '../helpers/prompt-session';
-import { browserAs, createTeam, invite, skipNewUserNudge, type TeamInvitation } from '../helpers/teams';
+import { addTeamRepo, browserAs, createTeam, invite, skipNewUserNudge, type TeamInvitation } from '../helpers/teams';
+import { navigateInApp } from '../helpers/ui-auth';
 import {
   DISCLOSURE_RESTRICTED_BULLETS,
   DISCLOSURE_RESTRICTED_CHECKBOX,
@@ -231,6 +236,51 @@ test('@S-TEAM-01 owner creates a team, invites, a colleague accepts through the 
       const ownerInvites = (await (await owner.api.get('/api/v1/invitations')).json()) as TeamInvitation[];
       expect(ownerInvites.filter((i) => i.inviterId === owner.id).length).toBeGreaterThanOrEqual(3);
       expect(ownerInvites.map((i) => i.id)).toContain(toOwner.id);
+    });
+
+    const nav = page.locator('nav').filter({ hasText: 'Add Team' });
+    const goneUrl = `https://git.arrakis.test/scn/${runId}/team1-gone`;
+    // Set on the document and lost on a reload.
+    const expectSameDocument = () => expect(page.locator('html')).toHaveAttribute('data-scn-document', runId);
+
+    const goneRepoId = await test.step('12. UI (OWNER): a team created from the left menu is in the menu and on Home at once, without a reload', async () => {
+      await uploadPromptSession(api, ownerKey.key, { sessionId: `team1-gone-${runId}`, prompt: `gone ${runId}`, repoUrl: goneUrl }, { db, userId: owner.id });
+      await addTeamRepo(owner, teamId, goneUrl);
+      await page.goto('/#/main');
+      await page.reload();
+      await page.evaluate((id) => document.documentElement.setAttribute('data-scn-document', id), runId);
+      await expect(homeWidget(page, 'week')).toContainText(teamName);
+
+      const newTeam = `Gamma-${runId}`;
+      await nav.getByRole('button', { name: 'Add Team' }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByPlaceholder('Team name').fill(newTeam);
+      await dialog.getByRole('button', { name: 'Create' }).click();
+      await expect(page).toHaveURL(/#\/teams\/\d+$/);
+      await expect(nav.getByRole('button', { name: newTeam })).toBeVisible();
+      await navigateInApp(page, '#/main');
+      await expect(homeWidget(page, 'week')).toContainText(newTeam);
+      await expectSameDocument();
+      return ownRepoId(owner.api, goneUrl);
+    });
+
+    await test.step('13. UI (OWNER): a deleted repository leaves «My Repos», its team in the menu and Home, without a reload', async () => {
+      await nav.getByRole('button', { name: teamName }).locator('xpath=..').getByRole('button', { name: 'Expand' }).click();
+      // Once under the team and once under «My Repos».
+      await expect(nav.getByRole('button', { name: goneUrl, exact: true })).toHaveCount(2);
+      await expect(page.getByTestId(`home-repo-${goneRepoId}`)).toBeVisible();
+
+      await navigateInApp(page, `#/repos/${goneRepoId}?mtab=settings&stab=maintenance`);
+      await page.getByRole('button', { name: 'Delete repository' }).click();
+      await page.getByPlaceholder('Type "confirm" to confirm').fill('confirm');
+      await page.getByRole('button', { name: 'Delete', exact: true }).click();
+      await expect(page).toHaveURL(/#\/main/);
+
+      await expect(page.getByTestId(`home-repo-${ownerRepoId}`)).toBeVisible();
+      await expect(page.getByTestId(`home-repo-${goneRepoId}`)).toHaveCount(0);
+      await expect(nav.getByRole('button', { name: goneUrl, exact: true })).toHaveCount(0);
+      await expect(nav.getByRole('button', { name: repoUrl, exact: true })).toHaveCount(2);
+      await expectSameDocument();
     });
   } finally {
     await m1Browser.context.close();

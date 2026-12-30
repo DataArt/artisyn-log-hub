@@ -1,0 +1,5 @@
+# raw plans and logs
+*.log
+out/
+.env
+node_modules/

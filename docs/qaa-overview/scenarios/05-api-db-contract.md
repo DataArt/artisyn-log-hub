@@ -270,7 +270,7 @@ Tables: `session_changed_paths`, `session_stats.cs_*`, `repo_code_inventory`, `s
 |---|---|---|
 | GET .../analytics/timeline | R `sessions`,`logs`,`session_stats`,`model_pricing` | sessions for the period by day, cost/tokens, filters `teamId,branches,users,attr` |
 | GET .../analytics/work-time | R `session_stats.work_time_ms` | the sum and the breakdown (`groupBy`) == `SUM(work_time_ms)`/`GROUP BY` |
-| GET .../analytics/tools | R `session_tool_stats` | tool counters == `SUM(count) GROUP BY tool_name` |
+| GET .../analytics/tools | R `session_tool_stats`, `session_file_stats` | tool counters == `SUM(count) GROUP BY tool_name`; file categories == `SUM(file_count), SUM(byte_count) GROUP BY category_name` over the tree; activity per time bucket |
 | GET .../analytics/tokens | R `session_stats` | token sums by model |
 | GET .../analytics/productivity | R `session_stats` | sums of `files_edited_written, lines_added/removed, commit_count, pr_count, turn_count` |
 | GET .../analytics/active-sessions | R | top N (`limit`) by activity |
@@ -278,7 +278,7 @@ Tables: `session_changed_paths`, `session_stats.cs_*`, `repo_code_inventory`, `s
 
 ### F21. Reports (10)
 
-Controller: `ReportsController`. Some of them are "twins" of analytics (`tool-analytics`, `token-usage`, `productivity-counters`, `active-sessions`, `claude-versions`) on the same services: in the registry the twins' `sameExpectedAs` points at the analytics row, and **the expected SQL is not duplicated**.
+Controller: `ReportsController`. Some of them are "twins" of analytics (`token-usage`, `productivity-counters`, `active-sessions`, `claude-versions`) on the same services: in the registry the twins' `sameExpectedAs` points at the analytics row, and **the expected SQL is not duplicated**.
 
 | Method+path | DB | Notes |
 |---|---|---|
@@ -287,7 +287,8 @@ Controller: `ReportsController`. Some of them are "twins" of analytics (`tool-an
 | GET .../reports/harness-usage | R `session_harness_usage`,`harness_elements` | counters per element |
 | GET .../reports/attribution-breakdown | R `session_attribution` | a breakdown by attribute value |
 | GET .../reports/attribution-usage | R `session_attribution` + usage | the same, `outcome` is repeatable |
-| GET .../reports/tool-analytics, token-usage, productivity-counters, active-sessions, claude-versions | as F20 | twins, 5 of them |
+| GET .../reports/tool-analytics | as F20 | own reads of `tools` and `fileCategories`; no `activity`, no `activityBuckets` |
+| GET .../reports/token-usage, productivity-counters, active-sessions, claude-versions | as F20 | twins, 4 of them |
 
 ### F22. Pricing and tool versions (2)
 
@@ -524,7 +525,7 @@ Unchanged (not about the DB contract): `installer` 7, `system-info` 11, `securit
 1. **External services**: Azure OAuth (`/auth/azure`, `/api/auth/callback`) needs a real Microsoft, so it is excluded (explicit `excluded`). SMTP (`MailService`) in F02/F07: mail is not checked (contract `email_delivery`), Mailpit is not required. The NPM registry is disabled with a flag.
 2. **File endpoints**: `upload-queue/:id/file`, `logs-archive`, `error-logs`, `static installer`, export/download read the file system, not the DB; for them the DB oracle gives only "no side writes" and a metadata check. They depend on the `upload-queue/`, `export-import/`, `logs/` directories in `server/` (shared with the dev server, which runs in parallel! **inference**: the staging directories must be separated with env variables).
 3. **Auth modes**: the contract runs in Mode 3; `identify` (Mode 1) and the Azure branches are checked only as 404. A positive Mode 1 needs a second boot with `AUTH_MODE=none` (a cheap second `describe` group of 3-4 rows, but it doubles the migrations, ~seconds). The owner's decision.
-4. **SSE/streams**: the code has no `@Sse`; `getSessionLogs` returns the response through `@Res` (possibly streamed/gzip) **(inference)**; supertest reads the whole buffer, but very large `body` values must not be used in the fixture.
+4. **SSE/streams**: the code has no `@Sse`; `getSessionLogs` returns the response through `@Res` (possibly streamed/gzip) **(inference)**; the contract HTTP client reads the whole answer into memory, but very large `body` values must not be used in the fixture.
 5. **PDF**: I found no endpoints with PDF (`grep` over the controllers). Reports return JSON; PDF/Excel is the client **(inference)**.
 6. **Background jobs versus the fixture**: the queue worker (50 ms), retention (50 ms, but a 30-day threshold) and schedulers can "eat" or change the world's rows. Either insert only states they will not pick up, or provide a test way to pause the worker (`SchedulerRegistry` is already used by retention to stop intervals, **inference**).
 7. **Non-deterministic fields**: `admin/system` (CPU, memory, `pingMs`), `uptime`, `now()` in responses, `CURRENT_DATE` in the `model_pricing` selection (the UTC midnight edge; the fixture uses dates with a ±1 day margin).

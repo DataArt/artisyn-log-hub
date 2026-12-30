@@ -6,7 +6,7 @@ tags:
   - server
   - hooks
   - upload
-generated: { by: "claude-code", at: "2026-12-24T02:10:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-30T04:30:00+04:00" }
 ---
 
 # Upload Queue
@@ -72,7 +72,8 @@ unlinks named files, and the admin disk-usage figure sizes only `logs/`. A new s
    (`session-tree.sql.ts`, keyed by the tree's top-ancestor `session_id`). The tree lock serialises
    uploads of one session tree across cluster workers: an `artisyn` upload re-normalises the
    changed paths of every node while a sub-agent upload writes the same node's rows, and without
-   the lock the two deadlocked (`40P01`).
+   the lock the two deadlocked (`40P01`). The `sessions` upsert that follows assigns non-key columns
+   only, or it deadlocks with the OTEL reclassification ([otel-tabs.md](otel-tabs.md) § lock order).
 5. **Fail or retry.** A read, parse or DB error is classified by `classifyUploadError`
    (`upload-error.ts`, rules in
    [algorithms/upload-error-classify.md](algorithms/upload-error-classify.md)). A **temporary**
@@ -483,8 +484,11 @@ tree root in `session_reextract_queue` and nudges `SessionReextractService`
 `SESSION_REEXTRACT_INTERVAL_MS`, default 15000; governed, one tree per unit) takes the tree's
 ingest lock before locking the queue row (ingest upserts that row under the tree lock, so the
 reverse order could deadlock), re-runs `writeClaudeDerived` for each `claude` / `claude-subagent`
-row of the tree one body at a time, sets its `stats_edit_sha256`, marks the tree stale for the
-Tools/MCP rebuild and deletes the queue row. A queued row older than 30 s makes the parts manifest
+row of the tree one body at a time, sets its `stats_edit_sha256`, registers the unpriced models and
+recomputes the costs of these sessions together, marks the tree stale for the Tools/MCP rebuild and deletes the queue row. Edit
+records, edit revision, repo roots, tree URLs and OKF options are loaded once per nearest `artisyn`
+ancestor (`loadTreeDerivedInputs`, `tree-derived-inputs.ts`); scopes and thresholds are resolved per
+transcript, because they depend on the user of the log and on the session's own repo links. A queued row older than 30 s makes the parts manifest
 report `derivedLagging`.
 
 ## Append rows

@@ -5,6 +5,7 @@
 // names, paths, sizes, statuses and role labels.
 
 import type { ModelPricingMap } from '../../../../../models/pricing';
+import { markLogWalk } from '../../../../lib/mark-log-walk';
 import type {
   HarnessSnapshot,
   HarnessSnapshotAgent,
@@ -428,6 +429,7 @@ interface DraftPartition {
 export function buildSysctxAnatomy(
   input: BuildSysctxAnatomyInput,
 ): SysctxAnatomy {
+  markLogWalk(input.main);
   const main = input.main;
   const snapshot = input.snapshot ?? null;
   const repoRoot = input.repoRoot ?? '';

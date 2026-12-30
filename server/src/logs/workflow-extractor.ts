@@ -3,6 +3,11 @@
 // ---------------------------------------------------------------------------
 
 import type { LineSource } from './body-blocks/line-source';
+import {
+  extractAlone,
+  type LineExtractor,
+  walkShared,
+} from './body-blocks/shared-walk';
 import { ownString } from './own-string';
 
 // Queue-operation line and task-notification shapes, also reused by
@@ -299,27 +304,35 @@ function readNotifiedRun(notification: TaskNotification): NotifiedRun {
   };
 }
 
-export function extractWorkflows(events: LineSource): WorkflowRun[] {
-  // Step 1: collect Workflow tool_use blocks from assistant events
-  interface WorkflowCall {
-    toolUseId: string;
-    name: string;
-    scriptName: string;
-    args: string | null;
-  }
+/** A Workflow `tool_use` block. */
+export interface WorkflowCall {
+  toolUseId: string;
+  name: string;
+  scriptName: string;
+  args: string | null;
+}
 
+export function extractWorkflows(events: LineSource): WorkflowRun[] {
+  return joinWorkflowRuns(
+    events,
+    extractAlone(events, workflowCallsExtractor()),
+  );
+}
+
+/** Step 1 of {@link extractWorkflows}, for a shared pass: the Workflow calls. */
+export function workflowCallsExtractor(): LineExtractor<WorkflowCall[]> {
   const workflowCalls: WorkflowCall[] = [];
 
-  for (const evt of events.only(['assistant'])) {
-    if (!evt || typeof evt !== 'object') continue;
+  const readLine = (evt: object): void => {
+    if (!evt || typeof evt !== 'object') return;
     const e = evt as Record<string, unknown>;
-    if (e['type'] !== 'assistant') continue;
+    if (e['type'] !== 'assistant') return;
 
     const message = e['message'] as Record<string, unknown> | undefined;
-    if (!message) continue;
+    if (!message) return;
 
     const content = message['content'];
-    if (!Array.isArray(content)) continue;
+    if (!Array.isArray(content)) return;
 
     for (const block of content) {
       if (!block || typeof block !== 'object') continue;
@@ -349,8 +362,22 @@ export function extractWorkflows(events: LineSource): WorkflowRun[] {
 
       workflowCalls.push({ toolUseId, name, scriptName, args });
     }
-  }
+  };
 
+  return {
+    consumer: { kinds: ['assistant'], line: readLine },
+    result: () => workflowCalls,
+  };
+}
+
+/**
+ * Step 2 of {@link extractWorkflows}: the runs of these calls. Reads the lines once more, and only
+ * when there are calls: it needs their ids, and a result can come before its call.
+ */
+export function joinWorkflowRuns(
+  events: LineSource,
+  workflowCalls: readonly WorkflowCall[],
+): WorkflowRun[] {
   if (workflowCalls.length === 0) return [];
 
   // Step 2a: collect the Workflow calls' own tool_result blocks. A call rejected
@@ -364,13 +391,13 @@ export function extractWorkflows(events: LineSource): WorkflowRun[] {
   const callIds = new Set(workflowCalls.map((c) => c.toolUseId));
   const launchMap = new Map<string, LaunchResult>();
 
-  for (const evt of events.only(['user'])) {
-    if (!evt || typeof evt !== 'object') continue;
+  const readResult = (evt: object): void => {
+    if (!evt || typeof evt !== 'object') return;
     const e = evt as Record<string, unknown>;
-    if (e['type'] !== 'user') continue;
+    if (e['type'] !== 'user') return;
     const message = e['message'] as Record<string, unknown> | undefined;
     const content = message?.['content'];
-    if (!Array.isArray(content)) continue;
+    if (!Array.isArray(content)) return;
 
     for (const block of content) {
       if (!block || typeof block !== 'object') continue;
@@ -396,28 +423,33 @@ export function extractWorkflows(events: LineSource): WorkflowRun[] {
             : null,
       });
     }
-  }
+  };
 
   // Step 2b: read the calls' queue-operation enqueue events, index by toolUseId
   const enqueueMap = new Map<string, NotifiedRun>();
 
-  for (const evt of events.only(['queue-operation'])) {
-    if (!evt || typeof evt !== 'object') continue;
+  const readNotification = (evt: object): void => {
+    if (!evt || typeof evt !== 'object') return;
     const e = evt as Record<string, unknown>;
     const qe = e as unknown as QueueOperationEvent;
-    if (qe.type !== 'queue-operation') continue;
-    if (qe.operation !== 'enqueue') continue;
-    if (typeof qe.content !== 'string') continue;
+    if (qe.type !== 'queue-operation') return;
+    if (qe.operation !== 'enqueue') return;
+    if (typeof qe.content !== 'string') return;
 
     const notification = parseTaskNotification(qe.content);
-    if (!notification || notification.toolUseId === null) continue;
-    if (!callIds.has(notification.toolUseId)) continue;
+    if (!notification || notification.toolUseId === null) return;
+    if (!callIds.has(notification.toolUseId)) return;
 
     enqueueMap.set(
       ownString(notification.toolUseId),
       readNotifiedRun(notification),
     );
-  }
+  };
+
+  walkShared(events, [
+    { kinds: ['user'], line: readResult },
+    { kinds: ['queue-operation'], line: readNotification },
+  ]);
 
   // Step 3: build WorkflowRun for each call
   const runs: WorkflowRun[] = [];

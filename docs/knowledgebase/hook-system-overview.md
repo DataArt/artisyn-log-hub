@@ -258,6 +258,8 @@ rules you would not guess:
   tool result stay local and are never uploaded. `PostToolUse` carries the call identity plus this
   `edit_result`, never the tool's output. It is the only source of `+`/`−` for workflow-agent
   transcripts; when absent the call stays *uncovered* server-side, never a confident zero.
+  Hook `5.6.0`+ does the same for shell calls: `shell_result` (paths and line counts, never the
+  command's output), by [algorithms/shell-file-changes.md](algorithms/shell-file-changes.md).
 - **`otel-status.js`** — effective OTEL scope and the `otel-status` event rules:
   [algorithms/otel-status-reason.md](algorithms/otel-status-reason.md).
 
@@ -336,7 +338,7 @@ fail.
 | Namespace | Source | Notes |
 |---|---|---|
 | `artisyn` | `<telemetryDir>/<session_id>.jsonl` | The hook's own events, plus lines injected at upload (below) |
-| `claude` | `<claudeConfigDir>/projects/<slug>/<session>.jsonl` | Claude Code transcripts, uploaded **as is** — never augmented, except that base64 binary payloads are replaced with stubs (hook `4.2.0`+, `binary-stub.js`) |
+| `claude` | `<claudeConfigDir>/projects/<slug>/<session>.jsonl` | Claude Code transcripts, uploaded **as is** — never augmented, except that base64 binary payloads are replaced with stubs (hook `4.2.0`+, `binary-stub.js`). Which `<slug>` folders belong to the repo: [algorithms/transcript-folder-match.md](algorithms/transcript-folder-match.md) |
 | `claude-subagent` | `…/<session>/subagents/*.jsonl` and `…/subagents/workflows/<wf-id>/agent-*.jsonl` | `parentSessionId` = `agent-<parentAgentId>` from the sibling `<agent-id>.meta.json` (any nesting depth), falling back to the main session when the meta is missing; workflow agents also send `workflowRunId` = the `<wf-id>` folder name. Since `2.31.0` the same `.meta.json` read (`readAgentMeta`, one read per agent, fail-open) also gives `agentDescription` (its `description`) and `workflowPhase`, sanitised (`sanitizeAgentMeta`: trimmed, empty dropped, cut to 255 code points) and sent as query params only when non-empty, on the plain upload and every chunk — see [hook-api-versioning.md](hook-api-versioning.md) § "agentDescription / workflowPhase" |
 | `claude-otel` | `<telemetryDir>/otel/<session_id>/<epochMs>-<seq>.jsonl` | One immutable chunk per inbound OTLP request; gated on `otelEnabled`; collected unfiltered |
 | `tool-calls` | `<workDir>/tool-wrap/upload/<session_id>.jsonl` | Assembled by `tool-wrap-records.js` just before upload; the whole cumulative set is re-sent each time (the server keeps one per session) |

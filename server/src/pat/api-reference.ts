@@ -12,7 +12,7 @@ import { REFUSAL_MESSAGES } from './pat.middleware';
  */
 export const API_INFO = {
   title: 'Log Hub API',
-  version: '1.0',
+  version: '1.1',
   description: `Read-only access to the data of this Log Hub server: repositories, Claude Code sessions and their logs, cost and usage reports, budgets, OpenTelemetry data and secret audits.
 
 ## Authentication

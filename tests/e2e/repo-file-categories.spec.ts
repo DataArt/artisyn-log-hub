@@ -140,9 +140,9 @@ test('@core adds a file category and verifies recalculation', async ({ page }) =
   await page.goto(`/#/repos/${repoId}?mtab=analytics&av=files&ar=1w`);
   await waitForSpinnerGone(page);
 
-  // The files sub-metric selector is a Select dropdown — open it to verify
+  // The metrics of the files view are in the view selector popup — open it to verify
   // the test_category_1 metrics are present in the list.
-  const subMetricTrigger = page.locator('button[role="combobox"]').last();
+  const subMetricTrigger = page.getByTestId('analytics-view-selector');
   await expect(subMetricTrigger).toBeVisible({ timeout: 10_000 });
   await subMetricTrigger.click();
 
@@ -155,7 +155,7 @@ test('@core adds a file category and verifies recalculation', async ({ page }) =
     page.getByText(/Lines changed|Files edited/i).first(),
   ).toBeVisible({ timeout: 5_000 });
 
-  // Close dropdown
+  // Close the popup
   await page.keyboard.press('Escape');
 
   // Step 6 — No console errors

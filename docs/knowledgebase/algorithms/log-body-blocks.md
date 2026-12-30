@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "Log body blocks: splitting, checksums and the joined gzip"
 description: "How a stored log body is split into blocks of about 4 MB: canonical JSON of a line, greedy block boundaries, block checksums, re-splitting after an append, one gzip stream joined from parts compressed per block, and the line reader that stops at LOGS_MAX_LINE_MB."
 tags: [algorithm, ingest, storage, gzip]
-generated: { by: "claude-code", at: "2026-12-23T22:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-30T06:15:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -38,6 +38,16 @@ All in `server/src/logs/body-blocks/`:
   (`at(index)` reads a line again), and copies short texts with `ownString` (`own-string.ts`),
   because a slice of a string keeps the whole string in memory. A pass over some kinds of lines
   uses `only([...])`, which does not parse the others.
+- A pass costs almost only JSON parsing, so extractors that do not need each other's result share one:
+  `walkShared` (`shared-walk.ts`) hands each line to every `LineConsumer` that wants its kind. An
+  extractor is a factory `…Extractor()` with `{ consumer, result() }`; its `extract…` function is a
+  pass with that one consumer. An `artisyn` log and a `claude-otel` chunk take one pass. A `claude` / `claude-subagent` log
+  takes one shared pass (`extractClaudeDerived`), the two OKF passes, and one more for the results of
+  its Workflow calls, if any.
+- What the extractors of a shared pass keep is in memory at once, and a long transcript has tens of
+  thousands of messages and calls. So they keep few, small values per message: facts go into arrays by
+  number, and `TextNumbers` (`text-numbers.ts`) numbers the message ids once for all extractors of
+  the pass. Values that repeat on every line (model, tool name) are kept once with `textInterner`.
 - Twins: none.
 - Test: `server/src/logs/body-blocks/log-body-blocks.algo.spec.ts`.
 

@@ -4,7 +4,7 @@ title: "Authorization and Authentication"
 description: "The six configurable auth modes (incl. strict-managed admin-provisioned accounts and cognito-oauth AWS Cognito OIDC sign-in), their env vars, per-mode route gating, the auth security hardening (TRUST_PROXY, brute-force login delay, self-service password change and account deletion), how Mode 1's localhost gate works inside a container, the per-team access modes and the four team roles (owner, manager as co-owner, ADLC trainer as session reader, member) that decide whose sessions and prompts a caller may read and who manages the team, and the 2026-12-04 public-deploy hardening: Cognito provider policy and subject binding, session cookie name, user disable / admin rename rules, API-key format 2 and failed-key throttle, logged security events, team reads limited to current members' repository rows and 404-for-not-yours; the Mode 1 identity hint header X-LogHub-Identify-As used by the VS Code extension's frames; the M2M token (X-LogHub-M2M-Token) of a larger platform; and personal access tokens (Authorization: Bearer lhp_…) that read as their owner."
 tags:
   - auth
-generated: { by: "claude-code", at: "2026-12-25T15:30:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-27T17:30:00+04:00" }
 ---
 
 # Authorization and Authentication
@@ -78,7 +78,10 @@ shared `validateSmtpBlock()` in `auth-startup-validation.ts`:
   `SMTP_AUTH_MODES` and `SMTP_REQUIRED_AUTH_MODES`; the fail-fast message names the active mode
   (`… AUTH_MODE=strict-managed requires a working relay: …`). The transporter itself is built by
   `createSmtpTransport()` (`server/src/mail/smtp-transport.ts`, 5 s timeouts), shared with the admin bootstrap.
-- `SMTP_USER`/`SMTP_PASSWORD` are optional in every SMTP mode; `SMTP_SECURE` is optional (unset = `false`).
+- `SMTP_USER`/`SMTP_PASSWORD` are optional in every SMTP mode; `SMTP_SECURE` (TLS from the start) and
+  `SMTP_REQUIRE_TLS` (nodemailer `requireTLS`: STARTTLS or no connection) are optional (unset = `false`). A login
+  with neither set may travel unencrypted, so `MailService.onModuleInit()` logs a warning (`isSmtpLoginExposed()`).
+  Requiring TLS is opt-in because an install with a plaintext relay would otherwise stop starting after an upgrade.
 
 **`AUTH_MODE` unset or empty defaults to Mode 2 (`password`)**, rather than failing fast — legacy compatibility for
 every install that predates `AUTH_MODE`, which all ran what is now called Mode 2 with no such env var existing at
@@ -697,7 +700,7 @@ for a request the installer made to `127.0.0.1:5003`.
   address: using it stamps `email_confirmed_at` in `password-confirm`, a handed-over link does not. (In
   `strict-managed` every link is emailed, so each one confirms.)
 - `MailService` (`server/src/mail/mail.service.ts`) sends both email types via `nodemailer`, driven entirely by
-  `SMTP_HOST`/`SMTP_PORT`/`SMTP_SECURE`/`SMTP_USER`/`SMTP_PASSWORD`/`SMTP_FROM` — no code-level defaults. The
+  `SMTP_HOST`/`SMTP_PORT`/`SMTP_SECURE`/`SMTP_REQUIRE_TLS`/`SMTP_USER`/`SMTP_PASSWORD`/`SMTP_FROM` — no code-level defaults. The
   transporter (`nodemailer.Transporter | null`) is built only when `isConfigured()` is true; otherwise it stays
   `null`, so nodemailer's `localhost:587` fallback is never reached, the startup warm-up returns silently and
   `send()` returns `'failed'` without logging (a defensive path — every caller gates on `isConfigured()`). Send failures
@@ -879,7 +882,9 @@ the team owner and the session's owner included. The resolved scope lists such l
 ### The two-state scope
 
 `RepositoriesService.resolveTeamScope(user, teamId)` (`server/src/logs/repositories.service.ts`)
-returns a `TeamScope` (`server/src/logs/team-scope.ts`) whose `visibility` is one of two states:
+returns a `TeamScope` (`server/src/logs/team-scope.ts`) whose `visibility` is one of two states.
+The decision itself is the pure `decideTeamScope()` in `team-scope.ts`; `resolveTeamScopes(user, teamIds)`
+loads the facts of several teams in one query and uses the same decision:
 
 | `visibility` | who resolves to it | `visibleUserIds` | `analyticsAllowed` |
 |---|---|---|---|

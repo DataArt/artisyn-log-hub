@@ -13,6 +13,7 @@
     "start:dev": "node ../scripts/build-hooks-installer.js && nest start --watch",
     "start:debug": "node ../scripts/build-hooks-installer.js && nest start --debug --watch",
     "start:prod": "node dist/main",
+    "start:profiling": "node ../scripts/build-hooks-installer.js && nest build && node --env-file=profiling.env --require ./profiling/probe.cjs dist/main",
     "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix --cache --cache-location ../tmp/.eslintcache-server",
     "typecheck": "tsc -p tsconfig.json --noEmit --tsBuildInfoFile ../tmp/.tsbuildinfo-server",
     "test": "jest --runInBand",
@@ -43,7 +44,7 @@
     "@nestjs/terminus": "^11.1.1",
     "@secretlint/core": "14.1.0",
     "@secretlint/secretlint-rule-preset-recommend": "13.1.0",
-    "archiver": "^7.0.1",
+    "archiver": "^8.0.0",
     "argon2": "^0.44.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
@@ -54,7 +55,7 @@
     "helmet": "^8.2.0",
     "jose": "^6.2.19",
     "multer": "^2.5.0",
-    "nodemailer": "^10.6.11",
+    "nodemailer": "^11.4.1",
     "passport": "^0.7.0",
     "passport-local": "^1.0.0",
     "pg": "^8.21.0",
@@ -76,7 +77,7 @@
     "@nestjs/testing": "^11.2.10",
     "@stryker-mutator/core": "^10.0.0",
     "@stryker-mutator/jest-runner": "^10.0.0",
-    "@types/archiver": "^6.0.4",
+    "@types/archiver": "^8.0.0",
     "@types/connect-pg-simple": "^7.0.3",
     "@types/express": "^5.0.0",
     "@types/express-session": "^1.19.0",
@@ -87,7 +88,6 @@
     "@types/passport": "^1.0.17",
     "@types/passport-local": "^1.0.38",
     "@types/pg": "^8.20.0",
-    "@types/supertest": "^7.0.0",
     "@types/yauzl": "^3.4.0",
     "drizzle-kit": "^0.31.10",
     "eslint": "^9.18.0",
@@ -96,7 +96,6 @@
     "globals": "^17.0.0",
     "jest": "^30.0.0",
     "prettier": "^3.4.2",
-    "supertest": "^7.0.0",
     "ts-jest": "^29.2.5",
     "ts-node": "^10.9.2",
     "tsconfig-paths": "^4.2.0",
@@ -109,7 +108,15 @@
       "esbuild": "^0.28.1"
     },
     "qs": "~6.16.2",
-    "cross-spawn": "^7.1.2"
+    "cross-spawn": "^7.1.2",
+    "glob": "^14.0.6",
+    "readdir-glob": "^4.0.1",
+    "test-exclude": {
+      "minimatch": "^11.0.8"
+    },
+    "@stryker-mutator/core": {
+      "minimatch": "^11.0.8"
+    }
   },
   "jest": {
     "moduleFileExtensions": [
@@ -131,7 +138,7 @@
       "^.+\\.(t|j)s$": "ts-jest"
     },
     "transformIgnorePatterns": [
-      "/node_modules/(?!(jose|@secretlint|@textlint|structured-source|boundary)/)"
+      "/node_modules/(?!(jose|archiver|zip-stream|compress-commons|crc32-stream|is-stream|@secretlint|@textlint|structured-source|boundary)/)"
     ],
     "collectCoverageFrom": [
       "src/**/*.(t|j)s"

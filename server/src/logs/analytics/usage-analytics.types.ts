@@ -6,7 +6,7 @@
  * and its analytics view can never disagree.
  *
  * Every figure here is aggregated from pre-computed columns (`session_stats`,
- * `session_tool_stats`) — no endpoint in this module parses `logs.body`.
+ * `session_tool_stats`, `session_file_stats`) — no endpoint in this module parses `logs.body`.
  */
 
 /** Which source produced a tool call's duration. Displayed, never inferred. */
@@ -60,6 +60,12 @@ export interface ToolAnalyticsRow {
   durationBySource: Record<DurationSource, number>;
   /** Number of calls that ran at the same time as others of the same answer. */
   parallelBatchCalls: number;
+  /**
+   * `calls` by bucket of `activityBuckets`: `count` numbers in order of time, 0 for a bucket without
+   * calls. All calls of a session and its sub-agents count in the bucket in which the session
+   * started. Absent in `reports/tool-analytics`.
+   */
+  activity?: number[];
 }
 
 /** Calls of all tools of one MCP server. */
@@ -75,6 +81,51 @@ export interface McpServerRow {
   failures: number;
   /** Number of calls without a known outcome. */
   unresolved: number;
+  /**
+   * `calls` by bucket of `activityBuckets`: `count` numbers in order of time, 0 for a bucket without
+   * calls. All calls of a session and its sub-agents count in the bucket in which the session
+   * started. Absent in `reports/tool-analytics`.
+   */
+  activity?: number[];
+}
+
+/** Files of one category that the sessions read. */
+export interface FileCategoryRow {
+  /**
+   * Name of the file category, from the category settings of the team when `teamId` is given, else
+   * from your own, or the default ones when nothing was set. Sessions whose statistics were not
+   * recomputed after a change of the settings are listed under the old name.
+   */
+  category: string;
+  /**
+   * Number of calls of the `Read` tool by the sessions and their sub-agents. A file that was read
+   * twice counts twice.
+   */
+  reads: number;
+  /** Length of the text these reads returned, in characters. */
+  chars: number;
+  /**
+   * `reads` by bucket of `activityBuckets`: `count` numbers in order of time, 0 for a bucket without
+   * reads. All reads of a session and its sub-agents count in the bucket in which the session
+   * started. Absent in `reports/tool-analytics`.
+   */
+  activity?: number[];
+}
+
+/** The time axis shared by all `activity` arrays of an answer. */
+export interface ActivityBuckets {
+  /** Start of the first bucket: the requested `startDate` as an ISO 8601 time in UTC, not rounded. */
+  start: string;
+  /**
+   * Length of a bucket in milliseconds: whole hours, at least one, chosen so that the period has at
+   * most 100 buckets.
+   */
+  bucketMs: number;
+  /**
+   * Number of buckets, at least 1. The last one can reach past `endDate`; a session that started
+   * exactly at `endDate` counts in it.
+   */
+  count: number;
 }
 
 /** Tool calls of the sessions of a repository. */
@@ -93,6 +144,16 @@ export interface ToolAnalyticsResponse {
   totalCalls: number;
   /** Number of calls that ran at the same time as others of the same answer. */
   parallelBatchCalls: number;
+  /**
+   * Files read by the sessions and their sub-agents, by file category, the most read first and equal
+   * ones by name. Categories without reads are left out; empty when nothing was read.
+   */
+  fileCategories?: FileCategoryRow[];
+  /**
+   * The time axis of the `activity` arrays. Also present when no session matches. Absent in
+   * `reports/tool-analytics`.
+   */
+  activityBuckets?: ActivityBuckets;
 }
 
 /** Tokens by kind. */
@@ -136,8 +197,8 @@ export interface TokenAnalyticsResponse {
 /** What the sessions produced. */
 export interface ProductivityTotals {
   /**
-   * Lines added, by the differences that the transcripts recorded for edits of files. Sub-agents
-   * included.
+   * Lines added, by the known differences of the edits. Edits by the file tools and by shell
+   * commands count. Sub-agents included.
    */
   linesAdded: number;
   /** Lines removed, by the same differences. Sub-agents included. */
@@ -153,15 +214,35 @@ export interface ProductivityTotals {
    */
   pullRequests: number;
   /**
-   * Number of edits with a recorded difference, which `linesAdded` and `linesRemoved` count.
-   * Sub-agents included.
+   * Number of Edit, Write and MultiEdit calls whose added and removed lines are known, from the
+   * recorded difference or from the old and new text of the edit. `linesAdded` and `linesRemoved`
+   * count these calls and the shell commands, which are not in this number. Sub-agents included.
    */
   diffCoveredCalls: number;
   /**
-   * Number of edits that could have one, sub-agents included. When `diffCoveredCalls` is lower, the
-   * added and removed lines are incomplete.
+   * Number of all Edit, Write and MultiEdit calls, failed and rejected ones included. When
+   * `diffCoveredCalls` is lower, added and removed lines may be missing. Files that shell commands
+   * changed without known lines are in `shellFilesWithoutLines`. Sub-agents included.
    */
   diffTotalCalls: number;
+  /** Number of shell commands (Bash and PowerShell calls), sub-agents included. */
+  shellCalls: number;
+  /**
+   * Number of these commands whose recorded file changes are counted. Commands that run git to
+   * move the working tree (`checkout`, `pull`, `merge`, `reset`, `stash` and similar) are left
+   * out. Claude Code records changes only in some permission modes or when a setting asks for it,
+   * so 0 does not prove that no file was changed.
+   */
+  shellChangeCalls: number;
+  /** The part of `linesAdded` that comes from shell commands. */
+  shellLinesAdded: number;
+  /** The part of `linesRemoved` that comes from shell commands. */
+  shellLinesRemoved: number;
+  /**
+   * Number of files that shell commands changed without a recorded difference. Their lines are
+   * missing in `linesAdded` and `linesRemoved`. A file counts once per command.
+   */
+  shellFilesWithoutLines: number;
 }
 
 /** What the sessions that started on one day produced. */
@@ -169,8 +250,8 @@ export interface ProductivityBucket {
   /** Day in UTC, as `YYYY-MM-DD`. */
   bucket: string;
   /**
-   * Lines added, by the differences that the transcripts recorded for edits of files. Sub-agents
-   * included.
+   * Lines added, by the known differences of the edits. Edits by the file tools and by shell
+   * commands count. Sub-agents included.
    */
   linesAdded: number;
   /** Lines removed, by the same differences. Sub-agents included. */
@@ -232,9 +313,9 @@ export interface ActiveSessionRow {
   costUnavailableReason: 'unknown-model' | null;
   /** Number of tool calls, sub-agents included. */
   toolCalls: number;
-  /** Lines added by edits of files, sub-agents included. */
+  /** Lines added by the file tools and by shell commands, sub-agents included. */
   linesAdded: number;
-  /** Lines removed by edits of files, sub-agents included. */
+  /** Lines removed by the file tools and by shell commands, sub-agents included. */
   linesRemoved: number;
   /** The tool called most often, sub-agents included. Null when no tool was called. */
   topTool: string | null;

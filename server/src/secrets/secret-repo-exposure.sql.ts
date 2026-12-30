@@ -19,34 +19,56 @@ export async function loadRepoExposure(
   ownerUserId: number,
   repoUrl: string,
 ): Promise<RepoExposure> {
-  const row = (
-    await db.execute(sql`
-      SELECT (SELECT s.is_public FROM repo_visibility_settings s
-               WHERE s.user_id = ${ownerUserId} AND s.repo_url = ${repoUrl}) AS manual,
-             p.visibility, p.reason, p.checked_at
-        FROM (SELECT 1) one
-        LEFT JOIN repo_visibility_probes p ON p.repo_url = ${repoUrl}
-    `)
-  ).rows[0] as
-    | {
-        manual: boolean | null;
-        visibility: string | null;
-        reason: string | null;
-        checked_at: Date | string | null;
-      }
-    | undefined;
-  const probe =
-    row?.visibility != null
-      ? {
-          visibility: row.visibility as RepoVisibility,
-          reason: (row.reason ?? 'unexpected') as ProbeReason,
-          checkedAt:
-            row.checked_at === null
-              ? null
-              : new Date(row.checked_at).toISOString(),
-        }
-      : null;
-  return repoExposureOf(repoUrl, row?.manual ?? null, probe);
+  const [exposure] = await loadRepoExposures(db, [
+    { userId: ownerUserId, repoUrl },
+  ]);
+  return exposure;
+}
+
+/**
+ * {@link loadRepoExposure} for several repositories in one query, in the order of `repos`. Two
+ * users may have set the same URL differently, so each entry names the user whose setting counts.
+ */
+export async function loadRepoExposures(
+  db: DrizzleDb,
+  repos: readonly { userId: number; repoUrl: string }[],
+): Promise<RepoExposure[]> {
+  if (repos.length === 0) return [];
+  const keys = sql.join(
+    repos.map((r) => sql`(${r.userId}::int, ${r.repoUrl}::text)`),
+    sql`, `,
+  );
+  const result = await db.execute<{
+    user_id: number;
+    repo_url: string;
+    manual: boolean | null;
+    visibility: string | null;
+    reason: string | null;
+    checked_at: Date | string | null;
+  }>(sql`
+    SELECT k.user_id, k.repo_url, s.is_public AS manual, p.visibility, p.reason, p.checked_at
+      FROM (VALUES ${keys}) k(user_id, repo_url)
+      LEFT JOIN repo_visibility_settings s ON s.user_id = k.user_id AND s.repo_url = k.repo_url
+      LEFT JOIN repo_visibility_probes p ON p.repo_url = k.repo_url
+  `);
+  const byKey = new Map(
+    result.rows.map((row) => [`${row.user_id} ${row.repo_url}`, row]),
+  );
+  return repos.map(({ userId, repoUrl }) => {
+    const row = byKey.get(`${userId} ${repoUrl}`);
+    const probe =
+      row?.visibility != null
+        ? {
+            visibility: row.visibility as RepoVisibility,
+            reason: (row.reason ?? 'unexpected') as ProbeReason,
+            checkedAt:
+              row.checked_at === null
+                ? null
+                : new Date(row.checked_at).toISOString(),
+          }
+        : null;
+    return repoExposureOf(repoUrl, row?.manual ?? null, probe);
+  });
 }
 
 /** Parses `{ isPublic: true | false | null }`; 400 otherwise. */

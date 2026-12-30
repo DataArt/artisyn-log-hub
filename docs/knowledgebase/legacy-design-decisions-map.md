@@ -6,7 +6,7 @@ tags:
   - legacy
   - task-ids
   - reference
-generated: { by: "claude-code", at: "2026-12-24T17:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-28T18:00:00+04:00" }
 ---
 
 # Legacy Design Decisions Map
@@ -32,7 +32,7 @@ KB section that describes how the system works today.
 |---|---|---|---|
 | T-1 | Session charts: Context Usage | The Context Usage chart shows the approximate context size per component (bytes plus estimated tokens) as a donut chart with per-turn cards, built on the client from the parsed session. | [client-component-map.md#pagesrepositorysession-log](client-component-map.md#pagesrepositorysession-log) |
 | T-3 | Left nav collapse and resize | The left nav collapses with a toggle and both panel borders are drag-resizable; the state persists in `localStorage`. | [client-routing-and-layout.md#appshell-layout-authenticated-app-shell](client-routing-and-layout.md#appshell-layout-authenticated-app-shell) |
-| T-4 | Top Used analytics table | Not implemented. A planned "Top Used" analytics view with ranked tables for file categories, MCP servers and vision sessions. | — |
+| T-4 | Top Used analytics table | Shipped as the Usage Ranking view of the Analytics tab (`av=tools`, before: Tool Analytics) and its report: ranked tables for tools, MCP servers and file categories, with an activity chart per row in the view. A ranking of vision sessions is not part of it; the Vision view covers images. | [session-metrics-scope.md#usage-analytics-charts](session-metrics-scope.md#usage-analytics-charts) |
 | T-5 | Session list by branch | The repository session list can group sessions by branch: a branch-summary endpoint feeds lazily expanded branch sections. | [client-component-map.md#pagesrepository](client-component-map.md#pagesrepository) |
 | T-6 | Gantt chart and agent tree | The session charts include a Gantt timeline, an agent tree and a tool heatmap, all built from the parsed session on the client; there is no trace endpoint. | [client-component-map.md#pagesrepositorysession-log](client-component-map.md#pagesrepositorysession-log) |
 | T-7 | Private repo view badge | Removed (2026-10-21-private-repo-visibility): the personal repository route is owner-only, so no badge marks it any more. | [authorization-and-authentificaiton.md](authorization-and-authentificaiton.md) |

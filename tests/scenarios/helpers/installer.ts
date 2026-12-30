@@ -18,7 +18,7 @@ import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as zlib from 'zlib';
-import { expect } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { authedRequest, fakeHomeEnv, untar, type TempDirs } from './hook-process';
 import { scaled } from '../../timeout-scale';
 
@@ -285,13 +285,115 @@ export async function shutdownSharedReceiver(home: string): Promise<void> {
  * before it answers on the port, and `shutdownSharedReceiver` swallows the refused connection.
  */
 export async function stopSharedReceiver(home: string): Promise<void> {
-  const heartbeat = path.join(home, '.artisyn', 'upload', 'heartbeat.json');
-  await expect
-    .poll(async () => {
-      if (fs.existsSync(heartbeat)) await shutdownSharedReceiver(home);
-      return fs.existsSync(heartbeat);
-    }, { timeout: 15_000, intervals: [500] })
-    .toBe(false);
+  const uploadDir = path.join(home, '.artisyn', 'upload');
+  const heartbeat = path.join(uploadDir, 'heartbeat.json');
+  const stoppedByShutdown = await pollUntil(async () => {
+    if (fs.existsSync(heartbeat)) await shutdownSharedReceiver(home);
+    return !fs.existsSync(heartbeat);
+  }, 5_000);
+  if (stoppedByShutdown) return;
+
+  // The shutdown did not reach the heartbeat's owner. Known shape: a queue-only receiver (DD-8 —
+  // the shared port was busy, so it serves the upload queue without a listener) while the port
+  // answers for someone else. Record what the state looked like, then stop that pid directly.
+  const before = receiverDiagnostics(home);
+  const pid = heartbeatOwnerPid(uploadDir);
+  const killed = pid !== null && (await killAndWait(pid));
+  if (killed && pid !== null) removeIfOwnedBy(uploadDir, pid);
+  const gone = await pollUntil(() => !fs.existsSync(heartbeat), 5_000);
+  const report = `${before}\n\n== fallback: kill pid=${pid ?? 'none'} → ${killed ? 'exited' : 'still alive / not found'}; heartbeat ${gone ? 'gone' : 'still there'}`;
+  attachDiagnostics('stop-shared-receiver.txt', report);
+  console.log(`[stopSharedReceiver] the shutdown via the shared port did not remove the heartbeat\n${report}`);
+  expect(gone, `the shared receiver of ${home} did not stop:\n${report}`).toBe(true);
+}
+
+/** Polls `check` every 500 ms until it returns true or `timeoutMs` passes. */
+async function pollUntil(check: () => boolean | Promise<boolean>, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + scaled(timeoutMs);
+  for (;;) {
+    if (await check()) return true;
+    if (Date.now() >= deadline) return false;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
+const pidOf = (file: string): number | null => {
+  try {
+    const v: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return typeof v === 'object' && v !== null && 'pid' in v && typeof v.pid === 'number' ? v.pid : null;
+  } catch {
+    return null;
+  }
+};
+
+/** The pid named by `heartbeat.json`, else by `uploader.lock`; never this test process. */
+function heartbeatOwnerPid(uploadDir: string): number | null {
+  const pid = pidOf(path.join(uploadDir, 'heartbeat.json')) ?? pidOf(path.join(uploadDir, 'uploader.lock'));
+  return pid === null || pid === process.pid ? null : pid;
+}
+
+const isAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** SIGTERM, then SIGKILL after 3 s; true once `pid` is gone. */
+async function killAndWait(pid: number): Promise<boolean> {
+  try {
+    process.kill(pid);
+  } catch {
+    return !isAlive(pid);
+  }
+  if (await pollUntil(() => !isAlive(pid), 3_000)) return true;
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch {
+    // already gone
+  }
+  return pollUntil(() => !isAlive(pid), 2_000);
+}
+
+/** A killed receiver runs no exit handler: drop its heartbeat and lock, each only while it names `pid`. */
+function removeIfOwnedBy(uploadDir: string, pid: number): void {
+  for (const name of ['heartbeat.json', 'uploader.lock']) {
+    const file = path.join(uploadDir, name);
+    if (pidOf(file) === pid) fs.rmSync(file, { force: true });
+  }
+}
+
+const readOr = (file: string, fallback: string): string => {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return fallback;
+  }
+};
+
+/** The shared-receiver state of `home`: upload heartbeat / lock, port.json, pid liveness and the receiver.log tail. */
+export function receiverDiagnostics(home: string): string {
+  const uploadDir = path.join(home, '.artisyn', 'upload');
+  const parts: string[] = [];
+  for (const file of [path.join(uploadDir, 'heartbeat.json'), path.join(uploadDir, 'uploader.lock'), stateFile(home, 'port.json')]) {
+    parts.push(`== ${path.basename(file)}\n${readOr(file, '(missing)').trim()}`);
+  }
+  const pid = heartbeatOwnerPid(uploadDir);
+  if (pid !== null) parts.push(`== pid ${pid} alive: ${isAlive(pid)}`);
+  const log = readOr(stateFile(home, 'receiver.log'), '(missing)').split(/\r?\n/);
+  parts.push(`== receiver.log (last 60 lines)\n${log.slice(-60).join('\n')}`);
+  return parts.join('\n\n');
+}
+
+/** Attaches `body` to the running test; a no-op outside a test. */
+function attachDiagnostics(name: string, body: string): void {
+  try {
+    void test.info().attach(name, { body, contentType: 'text/plain' });
+  } catch {
+    // not inside a test
+  }
 }
 
 /** Best effort: kill the receiver holding `<home>/.artisyn/upload/uploader.lock` (one a hook run spawned). */

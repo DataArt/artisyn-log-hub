@@ -123,9 +123,17 @@ export const REPORT_CATEGORIES: ReportCategory[] = [
       },
       {
         id: 'tool-analytics',
-        title: 'Tool Analytics',
-        description: 'Tool calls and their success rate.',
-        synonyms: ['tools', 'fail', 'errors'],
+        title: 'Usage Ranking',
+        description: 'Tools, MCP servers and file categories ranked.',
+        synonyms: [
+          'tools',
+          'fail',
+          'errors',
+          'tool analytics',
+          'files',
+          'categories',
+          'mcp',
+        ],
         // These four aggregate over the whole filtered set and have no per-group
         // breakdown, so the groupBy control is hidden for them.
         supportsGroupBy: false,

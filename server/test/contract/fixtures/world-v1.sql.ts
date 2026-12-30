@@ -2326,6 +2326,8 @@ function buildStatements(): WorldStatement[] {
           cacheWrite1h: t.cacheWrite1h,
         },
       }),
+      // Shell counters (migration 0120): only s01 has recorded shell changes.
+      ...(s.key === 's01' ? [6, 2, 3, 1, 4] : [0, 0, 0, 0, 0]),
       cs ? cs[0] : null,
       cs ? cs[1] : null,
       cs ? cs[2] : null,
@@ -2358,6 +2360,11 @@ function buildStatements(): WorldStatement[] {
         'pr_count',
         'turn_count',
         'token_by_service_tier',
+        'shell_calls',
+        'shell_change_calls',
+        'shell_lines_added',
+        'shell_lines_removed',
+        'shell_files_without_lines',
         'cs_changed_files',
         'cs_folders_touched',
         'cs_outside_repo_files',
@@ -2569,6 +2576,8 @@ function buildStatements(): WorldStatement[] {
       [
         [S.s01.id, 'Source', 1, 300, T.T1.id, null],
         [S.s01.id, 'Docs', 1, 120, null, U.owner.id],
+        // A sub-agent's reads: only a sum over the session tree sees them.
+        [S.s03.id, 'Source', 2, 500, null, U.owner.id],
       ],
     ),
   );

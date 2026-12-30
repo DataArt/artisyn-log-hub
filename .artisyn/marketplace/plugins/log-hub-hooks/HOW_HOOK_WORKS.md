@@ -518,6 +518,12 @@ The full run uploads three namespaces:
 | `claude` | `~/.claude/projects/<slug>/` — Claude Code session logs |
 | `claude-subagent` | `~/.claude/projects/<slug>/<session>/subagents/` — sub-agent logs |
 
+`<slug>` is the folder Claude Code named after the session's working directory. On Windows the letter case of the
+name is ignored (hook `5.6.1`+): a terminal session creates `D--repo`, a VS Code session reports the same drive as `d`. When no
+folder has the repository's exact name, the folder holding the current session's transcript is used as well. Each full
+run writes `claude transcripts: folders=N exact=N files=N current=found|missing` to `hook.log`; `missing` for a normal
+session means its transcript was not found and the session will not be listed in Log Hub.
+
 Zero-byte files are skipped. A manifest file (`<TELEMETRY_DIR>/.claude-logs.sent`) records the byte-size of each successfully uploaded file so unchanged files are not re-uploaded on subsequent sessions.
 
 **Current-session race condition (narrowed in hook `2.8.0`):** the current session's `claude`, `claude-subagent` and

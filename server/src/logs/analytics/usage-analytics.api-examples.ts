@@ -30,6 +30,7 @@ const BASH: ToolAnalyticsRow = {
     timestampDelta: 37,
   },
   parallelBatchCalls: 24,
+  activity: [35, 0, 52, 21, 0, 12],
 };
 
 const BROWSER_CLICK: ToolAnalyticsRow = {
@@ -52,15 +53,43 @@ const BROWSER_CLICK: ToolAnalyticsRow = {
     timestampDelta: 14,
   },
   parallelBatchCalls: 0,
+  activity: [0, 0, 14, 0, 0, 0],
 };
 
 export const TOOL_ANALYTICS_EXAMPLE: ToolAnalyticsResponse = {
   tools: [BASH, BROWSER_CLICK],
   mainAgent: [BASH],
   subAgent: [BROWSER_CLICK],
-  mcpServers: [{ server: 'playwright', calls: 14, failures: 1, unresolved: 0 }],
+  mcpServers: [
+    {
+      server: 'playwright',
+      calls: 14,
+      failures: 1,
+      unresolved: 0,
+      activity: [0, 0, 14, 0, 0, 0],
+    },
+  ],
   totalCalls: 134,
   parallelBatchCalls: 24,
+  fileCategories: [
+    {
+      category: 'source',
+      reads: 86,
+      chars: 412000,
+      activity: [20, 0, 41, 15, 0, 10],
+    },
+    {
+      category: 'docs',
+      reads: 9,
+      chars: 58000,
+      activity: [6, 0, 3, 0, 0, 0],
+    },
+  ],
+  activityBuckets: {
+    start: '2026-11-10T08:00:00.000Z',
+    bucketMs: 3600000,
+    count: 6,
+  },
 };
 
 const TOKENS = {
@@ -86,6 +115,11 @@ export const PRODUCTIVITY_ANALYTICS_EXAMPLE: ProductivityAnalyticsResponse = {
     pullRequests: 2,
     diffCoveredCalls: 58,
     diffTotalCalls: 60,
+    shellCalls: 140,
+    shellChangeCalls: 12,
+    shellLinesAdded: 210,
+    shellLinesRemoved: 95,
+    shellFilesWithoutLines: 3,
   },
   buckets: [
     {

@@ -1,4 +1,5 @@
 import { shellOfTool } from '@loghub/bash-view';
+import { readShellChanges, type ShellChanges } from '@loghub/tool-monitor';
 import { readBinaryInfo } from '@loghub/binary-stub';
 import type { FileCategory, ServiceTierTokens } from '../database/schema/index';
 import type { RawChangedPath } from './change-surface/change-surface.types';
@@ -14,8 +15,8 @@ import {
 import { maxVersion } from '../common/semver';
 import { isEditWriteTool } from './edit-tools';
 import {
-  computeSessionListFlags,
   type SessionListFlags,
+  sessionListFlagsExtractor,
 } from './session-list-flags';
 import {
   accumulateToolCall,
@@ -23,6 +24,7 @@ import {
   countCommits,
   countEditInputPatchLines,
   countPatchLines,
+  movesGitWorkingTree,
   countPullRequests,
   createToolStatRow,
   mcpServerOfTool,
@@ -32,14 +34,26 @@ import {
   type ToolStatRow,
 } from './tool-stats';
 import type { LineSource } from './body-blocks/line-source';
-import { ownString } from './own-string';
-import { inferToolIsInitial, walkDeferredToolsDelta } from './turn-walk';
 import {
-  collectBackgroundTaskNotifications,
+  extractAlone,
+  type LineConsumer,
+  type LineExtractor,
+  walkShared,
+} from './body-blocks/shared-walk';
+import { ownString } from './own-string';
+import { textInterner, TextNumbers } from './text-numbers';
+import { deferredToolsExtractor, inferToolIsInitial } from './turn-walk';
+import {
+  backgroundNotificationsExtractor,
+  type BackgroundTaskNotification,
   isBackgroundCandidate,
   matchBackgroundAckInContent,
 } from './background-mcp';
-import { extractWorkflows, type WorkflowRun } from './workflow-extractor';
+import {
+  joinWorkflowRuns,
+  workflowCallsExtractor,
+  type WorkflowRun,
+} from './workflow-extractor';
 
 export type { FileCategory };
 
@@ -61,6 +75,15 @@ export function shellInvocationsOf(
     commits: countCommits(command, shell),
     prs: countPullRequests(command, shell),
   };
+}
+
+/** Whether the call is a shell command that moves the working tree with git. */
+function isWorkingTreeMove(name: string, input: AnyRecord | null): boolean {
+  const shell = shellOfTool(name);
+  const command = shell === null ? null : asString(input?.['command']);
+  return (
+    shell !== null && command !== null && movesGitWorkingTree(command, shell)
+  );
 }
 
 /**
@@ -303,10 +326,23 @@ export function runLengthEffort(
   return runs;
 }
 
-/** Facts of one usage object, as stored per request id. */
-function usageCallFacts(
-  usage: AnyRecord,
-): Omit<RequestCallFacts, 'callAt' | 'model'> {
+type UsageFactKey = Exclude<keyof RequestCallFacts, 'callAt' | 'model'>;
+type UsageCallFacts = Record<UsageFactKey, number>;
+
+/** Of a request id without a usage. */
+const NO_USAGE_FACTS: Record<UsageFactKey, null> = {
+  inputTokens: null,
+  outputTokens: null,
+  cacheReadTokens: null,
+  cacheWrite5mTokens: null,
+  cacheWrite1hTokens: null,
+  inputTokensFast: null,
+  outputTokensFast: null,
+  webSearchRequests: null,
+};
+
+/** Facts of one usage object, as stored per call and per request id. */
+function usageCallFacts(usage: AnyRecord): UsageCallFacts {
   const { write5m, write1h } = splitCacheCreationTokens(usage);
   const isFast = asString(usage['speed']) === 'fast';
   const serverToolUse = asRecord(usage['server_tool_use']);
@@ -367,9 +403,9 @@ export interface ClaudeStats {
   mcpCallsTotal: number;
   mcpCallsByServer: Record<string, number>;
   /**
-   * Diff-based productivity counters. Deliberately additive to `linesChanged` above,
-   * which counts lines *written* by Edit/Write with no delta and no removals and keeps its
-   * existing semantics and consumers untouched.
+   * Diff-based lines of the Edit/Write calls and of the shell commands. `linesChanged` above
+   * counts lines *written* by Edit/Write, with no delta and no removals; it is kept for the API
+   * only.
    */
   linesAdded: number;
   linesRemoved: number;
@@ -384,8 +420,17 @@ export interface ClaudeStats {
    */
   diffLinesCoveredCalls: number;
   diffLinesTotalCalls: number;
+  /** `Bash` / `PowerShell` calls. */
+  shellCalls: number;
+  /** The shell calls with recorded file changes. */
+  shellChangeCalls: number;
+  /** The part of `linesAdded` / `linesRemoved` that shell commands made. */
+  shellLinesAdded: number;
+  shellLinesRemoved: number;
+  /** Files changed by shell commands without a recorded diff, counted once per call. */
+  shellFilesWithoutLines: number;
   /**
-   * Change surface: one entry per raw `file_path` this session's Edit/Write calls
+   * Change surface: one entry per raw path this session's Edit/Write calls and shell commands
    * touched, with the same `{added, removed}` precedence chain the session-level
    * `linesAdded`/`linesRemoved` above are fed by — the two are
    * accumulated in the same loop precisely so they cannot disagree.
@@ -430,7 +475,7 @@ export interface ClaudeStats {
   requestCalls: Map<string, RequestCallFacts>;
   /**
    * Per-call token counts (`session_call_tokens.calls`), columnar: index `i` of every
-   * array is one deduplicated usage entry (`lastUsageByMessageId`, keyed by `message.id`
+   * array is one deduplicated usage entry (keyed by `message.id`
    * with a `uuid` fallback), in first-seen order. Filled in the same loop as the totals
    * above, so each array sums exactly to its aggregate. Used to price prompt-length tiers
    * per call. `webSearchRequests` is the call's own web-search count; `effort` (run-length,
@@ -456,27 +501,34 @@ export interface ClaudeStats {
 
 /** A `tool_use` block awaiting its matching `tool_result`, collected during the walk. */
 interface PendingToolCall {
-  id: string | null;
   name: string;
+  /** `null` for a call without an id. */
+  result: ToolResultRecord | null;
+  /** The hook's record of this call. */
+  hookRecord: HookEditRecord | null;
   /**
-   * `message.id` (falling back to the line `uuid`) of the assistant response that issued
-   * this block. One API response can be split across several transcript lines, one per
-   * content block, so a parallel batch must be counted per *message*, not per line.
+   * Number of the assistant response that issued this block; `null` when its lines have neither
+   * `message.id` nor `uuid`. One API response can be split across several transcript lines, one
+   * per content block, so a parallel batch must be counted per *message*, not per line.
    */
-  messageKey: string | null;
+  message: number | null;
   assistantTs: number | null;
+  /** Of an edit tool only. */
+  edit: PendingEdit | null;
+  /** A shell command that runs git to move the working tree: its file diff is not counted. */
+  movesWorkingTree: boolean;
+}
+
+/** What an edit call's own input says about the change. */
+interface PendingEdit {
   /**
-   * Diff counts recovered from this call's own `Edit`/`MultiEdit` input, used only when
-   * the transcript carries no `toolUseResult.structuredPatch` for it (workflow-agent logs never
-   * do). `null` for every other tool, and for an input the diff cannot be taken from. Captured
-   * here rather than by retaining the raw input, so a long `new_string` is not held in memory
-   * for the whole extraction.
+   * Diff counts recovered from the `Edit`/`MultiEdit` input, used only when the transcript
+   * carries no `toolUseResult.structuredPatch` for it (workflow-agent logs never do). `null` for
+   * an input the diff cannot be taken from. Captured here rather than by retaining the raw input,
+   * so a long `new_string` is not held in memory for the whole extraction.
    */
-  editInputPatch: PatchLineCounts | null;
-  /**
-   * The Edit/Write call's own `input.file_path`, the raw spelling the tool used.
-   * `null` for every other tool and for an edit call whose input carries no path.
-   */
+  inputPatch: PatchLineCounts | null;
+  /** `input.file_path`, the raw spelling the tool used; `null` when the input carries no path. */
   filePath: string | null;
   /**
    * This call, on its own, creates the file: an `Edit` whose `old_string` was `''`
@@ -485,6 +537,14 @@ interface PendingToolCall {
    * only available at join time, so they are applied there, not here.
    */
   createsFile: boolean;
+}
+
+/** What the walk keeps per request id. */
+interface RequestRecord {
+  callAt: number | null;
+  model: string | null;
+  /** Number of the message of its last line with a usage. */
+  message: number | null;
 }
 
 /**
@@ -508,6 +568,8 @@ export interface HookEditRecord {
   removed: number | null;
   changeKind: 'added' | 'modified' | null;
   filePath: string | null;
+  /** File changes of a shell call. Set only when the hook sent them. */
+  shellChanges?: ShellChanges;
 }
 
 /**
@@ -515,10 +577,19 @@ export interface HookEditRecord {
  * `toolUseResult`. Only small values: a result can hold whole files.
  */
 interface ToolResultRecord {
+  /** `false` until the result is met: the record is made for the call or the result. */
+  resolved: boolean;
+  /** File category of the call, when it is a `Read`. */
+  readCategory: string | null;
   isError: boolean | null;
+  resultTs: number | null;
+  /** Kept only when one of its values is set: most results have none. */
+  details: ToolResultDetails | null;
+}
+
+interface ToolResultDetails {
   /** Start of an error result's text, for rejection detection; `''` for any other result. */
   errorText: string;
-  resultTs: number | null;
   /** `toolUseResult.interrupted === true`. */
   interrupted: boolean;
   /** The fields of `toolUseResult` that `resolveToolDuration` reads. */
@@ -527,6 +598,8 @@ interface ToolResultRecord {
   patchCounts: PatchLineCounts | null;
   /** `toolUseResult.type === 'create'`. */
   createdFile: boolean;
+  /** `readShellChanges` of `toolUseResult`. */
+  shellChanges: ShellChanges | null;
   /** The result line's top-level `toolDenialKind`, when Claude Code recorded one. */
   denialKind: string | null;
   /**
@@ -535,6 +608,31 @@ interface ToolResultRecord {
    * `isBackgroundCandidate` whether it applies.
    */
   backgroundTaskId: string | null;
+}
+
+/** `null` when no detail has a value that the join would act on. */
+function detailsOrNull(details: ToolResultDetails): ToolResultDetails | null {
+  return details.errorText === '' &&
+    !details.interrupted &&
+    details.durations === null &&
+    details.patchCounts === null &&
+    !details.createdFile &&
+    details.shellChanges === null &&
+    details.denialKind === null &&
+    details.backgroundTaskId === null
+    ? null
+    : details;
+}
+
+/** The two durations of a `toolUseResult`; `null` when it has neither. */
+function durationsOf(
+  toolUseResult: AnyRecord | null,
+): ToolResultDetails['durations'] {
+  const durationMs = toolUseResult?.['durationMs'];
+  const totalDurationMs = toolUseResult?.['totalDurationMs'];
+  return durationMs === undefined && totalDurationMs === undefined
+    ? null
+    : { durationMs, totalDurationMs };
 }
 
 /**
@@ -640,8 +738,13 @@ export interface HarnessToolUsageRow {
 interface PendingHarnessToolUseBlock {
   name: string;
   chars: number;
-  lineIndex: number;
 }
+
+/** Blocks of one message in transcript order; a single one, the usual case, without an array. */
+type PendingHarnessBlocks =
+  | PendingHarnessToolUseBlock
+  | PendingHarnessToolUseBlock[]
+  | undefined;
 
 /**
  * Builds `tool`-kind `session_harness_usage` rows from a `claude`/`claude-subagent`
@@ -660,18 +763,35 @@ export function extractHarnessUsage(
   lines: LineSource,
   isSubagentLog: boolean = false,
 ): HarnessToolUsageRow[] {
-  const { firstDeferredLineIndexByName } = walkDeferredToolsDelta(lines);
+  const toolUsage = harnessUsageExtractor(isSubagentLog);
+  const deferredTools = deferredToolsExtractor();
+  walkShared(lines, [toolUsage.consumer, deferredTools.consumer]);
+  return toolUsage.result(deferredTools.result().firstDeferredLineIndexByName);
+}
 
-  // messageKey -> every tool_use block issued under that message, in transcript order.
+/** {@link extractHarnessUsage} for a shared pass. */
+function harnessUsageExtractor(
+  isSubagentLog: boolean,
+  messageNumbers: TextNumbers = new TextNumbers(),
+): {
+  consumer: LineConsumer;
+  /** `firstDeferredLineIndexByName` comes from `deferredToolsExtractor` over the same lines. */
+  result(
+    firstDeferredLineIndexByName: ReadonlyMap<string, number>,
+  ): HarnessToolUsageRow[];
+} {
   // A single API response can be split across several transcript lines (one per content
   // block), all repeating the same message.usage, so blocks are grouped by message before
   // the usage split is applied — mirroring extractClaudeStats' own message-usage dedup.
-  const blocksByMessage = new Map<string, PendingHarnessToolUseBlock[]>();
-  const usageByMessage = new Map<
-    string,
-    { inputTokens: number; outputTokens: number }
-  >();
-  lines.only(['assistant']).forEach((line, lineIndex) => {
+  // The arrays have one position per message number.
+  const inputTokensOf: (number | undefined)[] = [];
+  const outputTokensOf: (number | undefined)[] = [];
+  const blocksOf: PendingHarnessBlocks[] = [];
+  // The messages with tool_use blocks, in the order of their first block.
+  const withBlocks: number[] = [];
+  const firstLineIndexByName = new Map<string, number>();
+  const intern = textInterner();
+  const readLine = (line: object, lineIndex: number): void => {
     const rec = line as AnyRecord;
     if (rec['type'] !== 'assistant') return;
     if (!isSubagentLog && rec['isSidechain'] === true) return;
@@ -679,21 +799,20 @@ export function extractHarnessUsage(
     const message = asRecord(rec['message']);
     const messageKey = asString(message?.['id']) ?? asString(rec['uuid']);
     if (messageKey === null) return;
+    const number = messageNumbers.of(messageKey);
 
     const usage = asRecord(message?.['usage']);
     // Last line wins: a sub-agent's first block line carries a partial mid-stream
-    // `output_tokens` (see extractClaudeStats' lastUsageByMessageId).
+    // `output_tokens` (see claudeTotalsExtractor's per-call arrays).
     if (usage !== null) {
-      usageByMessage.set(messageKey, {
-        inputTokens: asNumber(usage['input_tokens']),
-        outputTokens: asNumber(usage['output_tokens']),
-      });
+      inputTokensOf[number] = asNumber(usage['input_tokens']);
+      outputTokensOf[number] = asNumber(usage['output_tokens']);
     }
 
     const content = asArray(message?.['content']);
     if (content === null) return;
-    for (const block of content) {
-      const b = asRecord(block);
+    for (const item of content) {
+      const b = asRecord(item);
       if (b === null || b['type'] !== 'tool_use') continue;
       const name = asString(b['name']);
       if (name === null) continue;
@@ -702,67 +821,76 @@ export function extractHarnessUsage(
       const chars =
         typeof stringifiedInput === 'string' ? stringifiedInput.length : 0;
 
-      const entry: PendingHarnessToolUseBlock = { name, chars, lineIndex };
-      const existing = blocksByMessage.get(messageKey);
-      if (existing === undefined) blocksByMessage.set(messageKey, [entry]);
-      else existing.push(entry);
-    }
-  });
-
-  const rows = new Map<
-    string,
-    {
-      uses: number;
-      inputTokens: number;
-      outputTokens: number;
-      firstLineIndex: number;
-    }
-  >();
-
-  for (const [messageKey, blocks] of blocksByMessage) {
-    const usage = usageByMessage.get(messageKey) ?? {
-      inputTokens: 0,
-      outputTokens: 0,
-    };
-    const shares = splitTokensByCharacterShare(
-      usage.inputTokens,
-      usage.outputTokens,
-      blocks.map((b, idx) => ({ key: String(idx), chars: b.chars })),
-    );
-
-    blocks.forEach((block, idx) => {
-      const share = shares[idx];
-      let row = rows.get(block.name);
-      if (row === undefined) {
-        row = {
-          uses: 0,
-          inputTokens: 0,
-          outputTokens: 0,
-          firstLineIndex: block.lineIndex,
-        };
-        rows.set(block.name, row);
+      const block: PendingHarnessToolUseBlock = {
+        name: intern(name),
+        chars,
+      };
+      if (!firstLineIndexByName.has(name)) {
+        firstLineIndexByName.set(block.name, lineIndex);
       }
-      row.uses += 1;
-      row.inputTokens += share.inputTokens;
-      row.outputTokens += share.outputTokens;
-      if (block.lineIndex < row.firstLineIndex) {
-        row.firstLineIndex = block.lineIndex;
-      }
-    });
-  }
+      const blocks = blocksOf[number];
+      if (blocks === undefined) {
+        blocksOf[number] = block;
+        withBlocks.push(number);
+      } else if (Array.isArray(blocks)) blocks.push(block);
+      else blocksOf[number] = [blocks, block];
+    }
+  };
 
-  return [...rows.entries()].map(([name, row]) => ({
-    kind: 'tool' as const,
-    name,
-    mcpServer: mcpServerOfTool(name),
-    uses: row.uses,
-    inputTokens: row.inputTokens,
-    outputTokens: row.outputTokens,
-    isInitial: inferToolIsInitial(
-      row.firstLineIndex,
-      firstDeferredLineIndexByName.get(name),
-    ),
-  }));
+  const result = (
+    firstDeferredLineIndexByName: ReadonlyMap<string, number>,
+  ): HarnessToolUsageRow[] => {
+    const rows = new Map<
+      string,
+      {
+        uses: number;
+        inputTokens: number;
+        outputTokens: number;
+      }
+    >();
+
+    for (const number of withBlocks) {
+      const kept = blocksOf[number];
+      if (kept === undefined) continue;
+      const blocks = Array.isArray(kept) ? kept : [kept];
+      const shares = splitTokensByCharacterShare(
+        inputTokensOf[number] ?? 0,
+        outputTokensOf[number] ?? 0,
+        blocks.map((b, idx) => ({ key: String(idx), chars: b.chars })),
+      );
+
+      blocks.forEach((block, idx) => {
+        const share = shares[idx];
+        let row = rows.get(block.name);
+        if (row === undefined) {
+          row = {
+            uses: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+          };
+          rows.set(block.name, row);
+        }
+        row.uses += 1;
+        row.inputTokens += share.inputTokens;
+        row.outputTokens += share.outputTokens;
+      });
+    }
+
+    return [...rows.entries()].map(([name, row]) => ({
+      kind: 'tool' as const,
+      name,
+      mcpServer: mcpServerOfTool(name),
+      uses: row.uses,
+      inputTokens: row.inputTokens,
+      outputTokens: row.outputTokens,
+      isInitial: inferToolIsInitial(
+        firstLineIndexByName.get(name) ?? 0,
+        firstDeferredLineIndexByName.get(name),
+      ),
+    }));
+  };
+
+  return { consumer: { kinds: ['assistant'], line: readLine }, result };
 }
 
 // ---------------------------------------------------------------------------
@@ -841,15 +969,26 @@ export function extractHarnessSkillAndRuleUsage(
   lines: LineSource,
   isSubagentLog: boolean = false,
 ): HarnessSkillRuleUsageRow[] {
+  return extractAlone(lines, harnessSkillAndRuleUsageExtractor(isSubagentLog));
+}
+
+/** {@link extractHarnessSkillAndRuleUsage} for a shared pass. */
+function harnessSkillAndRuleUsageExtractor(
+  isSubagentLog: boolean,
+): LineExtractor<HarnessSkillRuleUsageRow[]> {
   const skillCalls: { name: string; toolId: string | null }[] = [];
   const ruleUses: { name: string; bytes: number }[] = [];
   // Index every tool_result's carrying-event uuid by the tool_use_id it resolves, and the
-  // text size of every event's immediate `isMeta` user children — both needed to measure a
+  // text size of every event's immediate `isMeta` user children (other children are not kept, a
+  // long transcript has one per line) — both needed to measure a
   // Skill invocation's actual injected content size (client parity:
   // `extractSkillContentBytes` in `log-parser.ts`: the content lands as a child `isMeta=true`
   // user event following the tool_result).
+  // Results of other tools are not indexed: a result nearly always follows its call, so the ids of
+  // other calls are kept only until their result.
   const toolResultUuidByCallId = new Map<string, string>();
-  const childrenByParent = new Map<string, string[]>();
+  const openOtherCalls = new Set<string>();
+  const metaChildrenByParent = new Map<string, string[]>();
   const metaBytesByUuid = new Map<string, number>();
 
   const collectSkillCalls = (rec: AnyRecord): void => {
@@ -858,10 +997,14 @@ export function extractHarnessSkillAndRuleUsage(
     for (const block of content) {
       const b = asRecord(block);
       if (b === null || b['type'] !== 'tool_use') continue;
-      if (asString(b['name']) !== 'Skill') continue;
+      const toolId = asString(b['id']);
+      if (asString(b['name']) !== 'Skill') {
+        if (toolId !== null) openOtherCalls.add(toolId);
+        continue;
+      }
       const name = asString(asRecord(b['input'])?.['skill']);
       if (name === null || name === '') continue;
-      skillCalls.push({ name, toolId: asString(b['id']) });
+      skillCalls.push({ name, toolId });
     }
   };
   const collectToolResults = (rec: AnyRecord, uuid: string): void => {
@@ -870,7 +1013,8 @@ export function extractHarnessSkillAndRuleUsage(
       const b = asRecord(block);
       if (b === null || b['type'] !== 'tool_result') continue;
       const toolUseId = asString(b['tool_use_id']);
-      if (toolUseId !== null && !toolResultUuidByCallId.has(toolUseId)) {
+      if (toolUseId === null || openOtherCalls.delete(toolUseId)) continue;
+      if (!toolResultUuidByCallId.has(toolUseId)) {
         toolResultUuidByCallId.set(toolUseId, uuid);
       }
     }
@@ -887,74 +1031,83 @@ export function extractHarnessSkillAndRuleUsage(
     ruleUses.push({ name, bytes: bytesOfUtf8(text) });
   };
 
-  const relevant = lines.only(['assistant', 'user', 'user-text', 'attachment']);
-  for (const line of relevant) {
+  const readLine = (line: object): void => {
     const rec = asRecord(line);
-    if (rec === null) continue;
+    if (rec === null) return;
     const type = rec['type'];
     const uuid = asString(rec['uuid']);
     if (uuid !== null) {
       if (type === 'user' && rec['isMeta'] === true) {
         const content = asRecord(rec['message'])?.['content'];
         metaBytesByUuid.set(uuid, contentTextBytes(content));
+        const parentUuid = asString(rec['parentUuid']);
+        if (parentUuid !== null) {
+          const list = metaChildrenByParent.get(parentUuid);
+          if (list) list.push(uuid);
+          else metaChildrenByParent.set(parentUuid, [uuid]);
+        }
       } else {
         metaBytesByUuid.delete(uuid);
-      }
-      const parentUuid = asString(rec['parentUuid']);
-      if (parentUuid !== null) {
-        const list = childrenByParent.get(parentUuid);
-        if (list) list.push(uuid);
-        else childrenByParent.set(parentUuid, [uuid]);
       }
     }
     if (type === 'assistant') collectSkillCalls(rec);
     else if (type === 'user' && uuid !== null) collectToolResults(rec, uuid);
     else if (type === 'attachment') collectRuleUse(rec);
-  }
+  };
 
   function injectedContentBytes(toolCallId: string): number {
     const toolResultUuid = toolResultUuidByCallId.get(toolCallId);
     if (toolResultUuid === undefined) return 0;
     let total = 0;
-    for (const childUuid of childrenByParent.get(toolResultUuid) ?? []) {
+    for (const childUuid of metaChildrenByParent.get(toolResultUuid) ?? []) {
       total += metaBytesByUuid.get(childUuid) ?? 0;
     }
     return total;
   }
 
-  interface PendingRow {
-    kind: 'skill' | 'rule';
-    name: string;
-    uses: number;
-    inputTokens: number;
-  }
-  const rows = new Map<string, PendingRow>();
-
-  function addUse(kind: 'skill' | 'rule', name: string, bytes: number): void {
-    const tokens =
-      bytes > 0 ? Math.round(bytes / HARNESS_CONTENT_BYTES_PER_TOKEN) : 0;
-    const key = `${kind}\0${name}`;
-    const existing = rows.get(key);
-    if (existing === undefined) {
-      rows.set(key, { kind, name, uses: 1, inputTokens: tokens });
-    } else {
-      existing.uses += 1;
-      existing.inputTokens += tokens;
+  const result = (): HarnessSkillRuleUsageRow[] => {
+    interface PendingRow {
+      kind: 'skill' | 'rule';
+      name: string;
+      uses: number;
+      inputTokens: number;
     }
-  }
+    const rows = new Map<string, PendingRow>();
 
-  for (const { name, toolId } of skillCalls) {
-    addUse('skill', name, toolId !== null ? injectedContentBytes(toolId) : 0);
-  }
-  for (const { name, bytes } of ruleUses) addUse('rule', name, bytes);
+    function addUse(kind: 'skill' | 'rule', name: string, bytes: number): void {
+      const tokens =
+        bytes > 0 ? Math.round(bytes / HARNESS_CONTENT_BYTES_PER_TOKEN) : 0;
+      const key = `${kind}\0${name}`;
+      const existing = rows.get(key);
+      if (existing === undefined) {
+        rows.set(key, { kind, name, uses: 1, inputTokens: tokens });
+      } else {
+        existing.uses += 1;
+        existing.inputTokens += tokens;
+      }
+    }
 
-  return [...rows.values()].map((row) => ({
-    kind: row.kind,
-    name: row.name,
-    uses: row.uses,
-    inputTokens: row.inputTokens,
-    outputTokens: 0,
-  }));
+    for (const { name, toolId } of skillCalls) {
+      addUse('skill', name, toolId !== null ? injectedContentBytes(toolId) : 0);
+    }
+    for (const { name, bytes } of ruleUses) addUse('rule', name, bytes);
+
+    return [...rows.values()].map((row) => ({
+      kind: row.kind,
+      name: row.name,
+      uses: row.uses,
+      inputTokens: row.inputTokens,
+      outputTokens: 0,
+    }));
+  };
+
+  return {
+    consumer: {
+      kinds: ['assistant', 'user', 'user-text', 'attachment'],
+      line: readLine,
+    },
+    result,
+  };
 }
 
 /**
@@ -994,6 +1147,103 @@ export function extractClaudeStats(
   isSubagentLog: boolean = false,
   hookEditRecords?: ReadonlyMap<string, HookEditRecord> | null,
 ): ClaudeStats {
+  const stats = claudeStatsExtractor(
+    lines,
+    repoRoot,
+    isSubagentLog,
+    hookEditRecords,
+  );
+  walkShared(lines, stats.consumers);
+  return stats.result();
+}
+
+/** Extractors that share a pass and give one result after it. */
+export interface LineExtractorGroup<R> {
+  readonly consumers: readonly LineConsumer[];
+  result(): R;
+}
+
+/**
+ * {@link extractClaudeStats} for a shared pass; `messageNumbers` numbers the message ids of the
+ * pass. `result` reads `lines` once more when the transcript has Workflow calls.
+ */
+export function claudeStatsExtractor(
+  lines: LineSource,
+  repoRoot: string,
+  isSubagentLog: boolean,
+  hookEditRecords?: ReadonlyMap<string, HookEditRecord> | null,
+  messageNumbers: TextNumbers = new TextNumbers(),
+): LineExtractorGroup<ClaudeStats> {
+  const totals = claudeTotalsExtractor(
+    repoRoot,
+    isSubagentLog,
+    hookEditRecords,
+    messageNumbers,
+  );
+  const usage = claudeUsageExtractor(lines, isSubagentLog, messageNumbers);
+  return {
+    consumers: [...totals.consumers, ...usage.consumers],
+    result: () => ({ ...totals.result(), ...usage.result() }),
+  };
+}
+
+/** The part of the stats that is about what the session used, not how much. */
+type ClaudeUsage = Pick<
+  ClaudeStats,
+  'harnessUsage' | 'listFlags' | 'workflows'
+>;
+
+function claudeUsageExtractor(
+  lines: LineSource,
+  isSubagentLog: boolean,
+  messageNumbers: TextNumbers,
+): LineExtractorGroup<ClaudeUsage> {
+  const deferredTools = deferredToolsExtractor();
+  const toolUsage = harnessUsageExtractor(isSubagentLog, messageNumbers);
+  const skillAndRuleUsage = harnessSkillAndRuleUsageExtractor(isSubagentLog);
+  // A sub-agent log has neither list flags nor workflows of its own.
+  const root = isSubagentLog
+    ? null
+    : {
+        listFlags: sessionListFlagsExtractor(lines.length, messageNumbers),
+        workflowCalls: workflowCallsExtractor(),
+      };
+
+  return {
+    consumers: [
+      deferredTools.consumer,
+      toolUsage.consumer,
+      skillAndRuleUsage.consumer,
+      ...(root === null
+        ? []
+        : [root.listFlags.consumer, root.workflowCalls.consumer]),
+    ],
+    result: () => ({
+      harnessUsage: [
+        ...toolUsage.result(
+          deferredTools.result().firstDeferredLineIndexByName,
+        ),
+        ...skillAndRuleUsage.result(),
+      ],
+      listFlags: root === null ? null : root.listFlags.result(),
+      workflows:
+        root === null
+          ? null
+          : joinWorkflowRuns(lines, root.workflowCalls.result()),
+    }),
+  };
+}
+
+/** All other stats. */
+type ClaudeTotals = Omit<ClaudeStats, keyof ClaudeUsage>;
+
+function claudeTotalsExtractor(
+  repoRoot: string,
+  isSubagentLog: boolean,
+  hookEditRecords: ReadonlyMap<string, HookEditRecord> | null | undefined,
+  messageNumbers: TextNumbers,
+): LineExtractorGroup<ClaudeTotals> {
+  const notifications = backgroundNotificationsExtractor();
   let model: string | null = null;
   // Fallback model read from a skipped sidechain (sub-agent) line, used only when
   // the root session log has no non-sidechain assistant activity of its own —
@@ -1026,16 +1276,24 @@ export function extractClaudeStats(
   // appear in either order once a transcript has been compacted, so both sides are
   // collected during the single walk and joined after it.
   const toolCalls: PendingToolCall[] = [];
-  const toolUseBlocksByMessage = new Map<string, number>();
   const toolResults = new Map<string, ToolResultRecord>();
-  // Background-MCP task notifications, keyed by task id (joined to acks after the walk).
-  const backgroundNotifications = collectBackgroundTaskNotifications(lines);
+  const toolResultOf = (toolUseId: string): ToolResultRecord => {
+    let record = toolResults.get(toolUseId);
+    if (record === undefined) {
+      record = {
+        resolved: false,
+        readCategory: null,
+        isError: null,
+        resultTs: null,
+        details: null,
+      };
+      toolResults.set(toolUseId, record);
+    }
+    return record;
+  };
 
   // promptId → earliest qualifying user event timestamp
   const promptMap = new Map<string, number>();
-
-  // tool_use_id → category name for Read calls
-  const readToolCalls = new Map<string, { category: string }>();
 
   // assistant timestamps for work time computation
   const assistantTimestamps: number[] = [];
@@ -1048,26 +1306,84 @@ export function extractClaudeStats(
   // holds the final count. Input and cache counts are identical on every line.
   // Fall back to the line's own uuid when message.id is missing, so those lines
   // still count (nothing to dedupe them against). A Map keeps first-seen order.
-  const lastUsageByMessageId = new Map<string, AnyRecord>();
-  // The effort level of the same line as each `lastUsageByMessageId` entry (same key, so the
-  // last line of the message wins for both): top-level `effort`, else `perTurnEffort`.
-  const lastEffortByMessageId = new Map<string, string | null>();
+  //
+  // `callTokens` and the `call…` arrays have one position per message with a usage, `slotOf`, so
+  // they are the per-call result and the source of the totals at once.
+  const slotOf: (number | undefined)[] = [];
+  // Number of the `tool_use` blocks per message.
+  const toolCallsOf: (number | undefined)[] = [];
+  const callTokens: Required<SessionCallTokenCounts> &
+    Pick<SessionCallTokens, 'effort'> = {
+    inputTokens: [],
+    outputTokens: [],
+    cacheReadTokens: [],
+    cacheWrite5mTokens: [],
+    cacheWrite1hTokens: [],
+    inputTokensFast: [],
+    outputTokensFast: [],
+    webSearchRequests: [],
+  };
+  const callCacheCreation: number[] = [];
+  const callTiers: string[] = [];
+  // The effort level of the same line: top-level `effort`, else `perTurnEffort`.
+  const callEfforts: (string | null)[] = [];
+  const intern = textInterner();
 
   // Every line's string `version` counts towards the session's Claude Code version.
   const versions = new Set<string>();
 
-  // Distinct transcript request ids, sidechain lines included.
-  const requestIds = new Set<string>();
-  // Per-request-id call facts (ClaudeStats.requestCalls). Usage is looked up after the walk from
-  // `lastUsageByMessageKeyAll` — like `lastUsageByMessageId`, but sidechain lines included —
-  // under the message key of the request id's last line.
-  const requestLines = new Map<
-    string,
-    { callAt: number | null; model: string | null; messageKey: string | null }
-  >();
-  const lastUsageByMessageKeyAll = new Map<string, AnyRecord>();
+  // Per-request-id call facts (ClaudeStats.requestCalls) of every distinct transcript request id,
+  // sidechain lines included. Their usage is the one of the last line, with any request id, of
+  // the message that the request id's last line belongs to.
+  const requests = new Map<string, RequestRecord>();
 
-  for (const line of lines) {
+  // The usage of the last line WITH a request id, per message number: `'counted'` when it is the
+  // one in the per-call arrays, else the facts themselves (a sidechain line, or a later line
+  // without a request id has taken that place).
+  const requestUsageOf: (UsageCallFacts | 'counted' | undefined)[] = [];
+
+  const countedUsageOf = (message: number): UsageCallFacts | null => {
+    const slot = slotOf[message];
+    if (slot === undefined) return null;
+    return {
+      inputTokens: callTokens.inputTokens[slot],
+      outputTokens: callTokens.outputTokens[slot],
+      cacheReadTokens: callTokens.cacheReadTokens[slot],
+      cacheWrite5mTokens: callTokens.cacheWrite5mTokens[slot],
+      cacheWrite1hTokens: callTokens.cacheWrite1hTokens[slot],
+      inputTokensFast: callTokens.inputTokensFast[slot],
+      outputTokensFast: callTokens.outputTokensFast[slot],
+      webSearchRequests: callTokens.webSearchRequests[slot],
+    };
+  };
+  const requestUsage = (message: number | null): UsageCallFacts | null => {
+    const usage = message === null ? undefined : requestUsageOf[message];
+    if (message === null || usage === undefined) return null;
+    return usage === 'counted' ? countedUsageOf(message) : usage;
+  };
+
+  /** Writes the usage of a line at the position of its message. */
+  const setCallUsage = (
+    message: number,
+    usage: AnyRecord,
+    effort: string | null,
+  ): void => {
+    const slot = (slotOf[message] ??= callTiers.length);
+    const facts = usageCallFacts(usage);
+    callTokens.inputTokens[slot] = facts.inputTokens;
+    callTokens.outputTokens[slot] = facts.outputTokens;
+    callTokens.cacheReadTokens[slot] = facts.cacheReadTokens;
+    callTokens.cacheWrite5mTokens[slot] = facts.cacheWrite5mTokens;
+    callTokens.cacheWrite1hTokens[slot] = facts.cacheWrite1hTokens;
+    callTokens.inputTokensFast[slot] = facts.inputTokensFast;
+    callTokens.outputTokensFast[slot] = facts.outputTokensFast;
+    callTokens.webSearchRequests[slot] = facts.webSearchRequests;
+    callCacheCreation[slot] = asNumber(usage['cache_creation_input_tokens']);
+    callTiers[slot] = intern(readServiceTier(usage));
+    callEfforts[slot] = effort === null ? null : intern(effort);
+  };
+
+  const readLine = (line: object): void => {
     const rec = line as AnyRecord;
     const lineVersion = rec['version'];
     if (typeof lineVersion === 'string') versions.add(lineVersion);
@@ -1075,51 +1391,57 @@ export function extractClaudeStats(
     const message = asRecord(rec['message']);
 
     if (type === 'assistant') {
+      const messageKey = asString(message?.['id']) ?? asString(rec['uuid']);
+      const lineUsage = asRecord(message?.['usage']);
+      // A line with neither an id nor a uuid is a message of its own.
+      const messageNumber =
+        messageKey === null
+          ? messageNumbers.unnamed()
+          : messageNumbers.of(messageKey);
+      const isCounted = isSubagentLog || rec['isSidechain'] !== true;
       const requestId = asString(rec['requestId']);
       if (requestId !== null && requestId !== '') {
-        requestIds.add(requestId);
-        const lineUsage = message !== null ? asRecord(message['usage']) : null;
-        let messageKey: string | null = null;
-        if (lineUsage !== null) {
-          messageKey =
-            asString(message?.['id']) ??
-            asString(rec['uuid']) ??
-            `#line-${lastUsageByMessageKeyAll.size}`;
-          lastUsageByMessageKeyAll.set(messageKey, lineUsage);
-        }
         const lineTs = parseTs(rec['timestamp']);
         const lineModel = message !== null ? asString(message['model']) : null;
-        const entry = requestLines.get(requestId);
-        if (entry === undefined) {
-          requestLines.set(requestId, {
-            callAt: isNaN(lineTs) ? null : lineTs,
-            model: lineModel !== null && lineModel !== '' ? lineModel : null,
-            messageKey,
-          });
-        } else {
-          if (
-            !isNaN(lineTs) &&
-            (entry.callAt === null || lineTs < entry.callAt)
-          ) {
-            entry.callAt = lineTs;
-          }
-          if (entry.model === null && lineModel !== null && lineModel !== '') {
-            entry.model = lineModel;
-          }
-          if (messageKey !== null) entry.messageKey = messageKey;
+        let request = requests.get(requestId);
+        if (request === undefined) {
+          request = { callAt: null, model: null, message: null };
+          requests.set(requestId, request);
         }
+        if (
+          !isNaN(lineTs) &&
+          (request.callAt === null || lineTs < request.callAt)
+        ) {
+          request.callAt = lineTs;
+        }
+        if (request.model === null && lineModel !== null && lineModel !== '') {
+          request.model = intern(lineModel);
+        }
+        if (lineUsage !== null) {
+          request.message = messageNumber;
+          requestUsageOf[messageNumber] = isCounted
+            ? 'counted'
+            : usageCallFacts(lineUsage);
+        }
+      } else if (
+        isCounted &&
+        lineUsage !== null &&
+        requestUsageOf[messageNumber] === 'counted'
+      ) {
+        requestUsageOf[messageNumber] =
+          countedUsageOf(messageNumber) ?? undefined;
       }
 
       // isSidechain=true marks sub-agent proxy events embedded in the main session
       // log — skip them there to avoid double-counting. In a claude-subagent log,
       // all events carry isSidechain=true (they are the real API calls for that
       // sub-agent), so skip the filter when isSubagentLog=true.
-      if (!isSubagentLog && rec['isSidechain'] === true) {
+      if (!isCounted) {
         if (sidechainModel === null && message !== null) {
           const m = asString(message['model']);
           if (m !== null && m !== '') sidechainModel = m;
         }
-        continue;
+        return;
       }
 
       // model
@@ -1133,16 +1455,8 @@ export function extractClaudeStats(
       if (!isNaN(ts)) assistantTimestamps.push(ts);
 
       // tokens
-      if (message !== null) {
-        const usage = asRecord(message['usage']);
-        if (usage !== null) {
-          const usageKey =
-            asString(message['id']) ??
-            asString(rec['uuid']) ??
-            `#line-${lastUsageByMessageId.size}`;
-          lastUsageByMessageId.set(usageKey, usage);
-          lastEffortByMessageId.set(usageKey, lineEffort(rec));
-        }
+      if (lineUsage !== null) {
+        setCallUsage(messageNumber, lineUsage, lineEffort(rec));
       }
 
       // tool calls from content[]
@@ -1162,7 +1476,7 @@ export function extractClaudeStats(
             if (filePath !== null) {
               const relative = normaliseFilePath(filePath, repoRoot);
               const category = classifyFile(relative, DEFAULT_FILE_CATEGORIES);
-              readToolCalls.set(toolId, { category });
+              toolResultOf(toolId).readCategory = category;
               const entry = fileStatsByCategory[category] ?? {
                 fileCount: 0,
                 byteCount: 0,
@@ -1214,34 +1528,28 @@ export function extractClaudeStats(
           // Read/Edit/Write/Glob/Skill/Task. `log-parser.ts`'s SKIP set tracks those
           // separately as file accesses and is deliberately NOT reused here.
           if (name !== null) {
-            const messageKey =
-              asString(message?.['id']) ?? asString(rec['uuid']);
+            toolCallsOf[messageNumber] = (toolCallsOf[messageNumber] ?? 0) + 1;
+            const filePath = asString(input?.['file_path']);
             toolCalls.push({
-              id: toolId,
-              name,
-              messageKey,
+              name: intern(name),
+              result: toolId === null ? null : toolResultOf(toolId),
+              hookRecord:
+                toolId === null ? null : (hookEditRecords?.get(toolId) ?? null),
+              message: messageKey === null ? null : messageNumber,
               assistantTs: isNaN(ts) ? null : ts,
-              editInputPatch: isEditWriteTool(name)
-                ? countEditInputPatchLines(name, input)
-                : null,
               // The changed path, captured here rather than re-walked later: the
               // join loop below needs it in the same pass that resolves the call's diff, so
               // the per-path rows and the session totals come from one accumulation.
-              filePath:
-                isEditWriteTool(name) && input !== null
-                  ? asString(input['file_path'])
-                  : null,
-              createsFile:
-                name === 'Edit' && input !== null
-                  ? asString(input['old_string']) === ''
-                  : false,
+              edit: isEditWriteTool(name)
+                ? {
+                    inputPatch: countEditInputPatchLines(name, input),
+                    filePath: filePath === null ? null : intern(filePath),
+                    createsFile:
+                      name === 'Edit' && asString(input?.['old_string']) === '',
+                  }
+                : null,
+              movesWorkingTree: isWorkingTreeMove(name, input),
             });
-            if (messageKey !== null) {
-              toolUseBlocksByMessage.set(
-                messageKey,
-                (toolUseBlocksByMessage.get(messageKey) ?? 0) + 1,
-              );
-            }
 
             if (name !== null) {
               const shellCounts = shellInvocationsOf(name, input);
@@ -1290,40 +1598,36 @@ export function extractClaudeStats(
           // Remember the result so the post-walk join can classify the call and
           // resolve its duration. First result wins — a compacted transcript can repeat a
           // block, and the earliest is the real one.
-          if (toolUseId !== null && !toolResults.has(toolUseId)) {
+          const record = toolUseId === null ? null : toolResultOf(toolUseId);
+          if (record !== null && !record.resolved) {
             const resultTs = parseTs(rec['timestamp']);
             const isError = b['is_error'];
-            toolResults.set(toolUseId, {
-              isError: typeof isError === 'boolean' ? isError : null,
+            record.resolved = true;
+            record.isError = typeof isError === 'boolean' ? isError : null;
+            record.resultTs = isNaN(resultTs) ? null : resultTs;
+            record.details = detailsOrNull({
               errorText:
                 isError === true
                   ? ownString(flattenToolResultText(b['content']))
                   : '',
-              resultTs: isNaN(resultTs) ? null : resultTs,
               interrupted: toolUseResult?.['interrupted'] === true,
-              durations:
-                toolUseResult === null
-                  ? null
-                  : {
-                      durationMs: toolUseResult['durationMs'],
-                      totalDurationMs: toolUseResult['totalDurationMs'],
-                    },
+              durations: durationsOf(toolUseResult),
               patchCounts: countPatchLines(toolUseResult),
               createdFile: toolUseResult?.['type'] === 'create',
+              shellChanges: readShellChanges(toolUseResult),
               denialKind,
               backgroundTaskId: matchBackgroundAckInContent(b['content']),
             });
           }
 
-          if (toolUseId !== null && readToolCalls.has(toolUseId)) {
-            const bytes = computeToolResultBytes(b['content']);
-            const info = readToolCalls.get(toolUseId)!;
-            const entry = fileStatsByCategory[info.category] ?? {
+          const category = record?.readCategory ?? null;
+          if (category !== null) {
+            const entry = fileStatsByCategory[category] ?? {
               fileCount: 0,
               byteCount: 0,
             };
-            entry.byteCount += bytes;
-            fileStatsByCategory[info.category] = entry;
+            entry.byteCount += computeToolResultBytes(b['content']);
+            fileStatsByCategory[category] = entry;
           }
 
           // image_count / image_total_bytes from nested content blocks
@@ -1349,274 +1653,279 @@ export function extractClaudeStats(
         }
       }
     }
-  }
-
-  // Token totals, once per message from its last line (see lastUsageByMessageId).
-  // The per-call arrays are filled from the very same values, so they sum to the totals.
-  const callTokens: Required<SessionCallTokenCounts> &
-    Pick<SessionCallTokens, 'effort'> = {
-    inputTokens: [],
-    outputTokens: [],
-    cacheReadTokens: [],
-    cacheWrite5mTokens: [],
-    cacheWrite1hTokens: [],
-    inputTokensFast: [],
-    outputTokensFast: [],
-    webSearchRequests: [],
   };
-  const callEfforts: (string | null)[] = [];
-  for (const [usageKey, usage] of lastUsageByMessageId) {
-    callEfforts.push(lastEffortByMessageId.get(usageKey) ?? null);
-    inputTokens += asNumber(usage['input_tokens']);
-    outputTokens += asNumber(usage['output_tokens']);
-    cacheReadTokens += asNumber(usage['cache_read_input_tokens']);
-    cacheWriteTokens += asNumber(usage['cache_creation_input_tokens']);
-    const { write5m, write1h } = splitCacheCreationTokens(usage);
-    cacheWrite5mTokens += write5m;
-    cacheWrite1hTokens += write1h;
 
-    const isFast = asString(usage['speed']) === 'fast';
-    callTokens.inputTokens.push(asNumber(usage['input_tokens']));
-    callTokens.outputTokens.push(asNumber(usage['output_tokens']));
-    callTokens.cacheReadTokens.push(asNumber(usage['cache_read_input_tokens']));
-    callTokens.cacheWrite5mTokens.push(write5m);
-    callTokens.cacheWrite1hTokens.push(write1h);
-    callTokens.inputTokensFast.push(
-      isFast ? asNumber(usage['input_tokens']) : 0,
-    );
-    callTokens.outputTokensFast.push(
-      isFast ? asNumber(usage['output_tokens']) : 0,
-    );
+  const result = (): ClaudeTotals => {
+    // Those of the same lines, joined to the acks.
+    const backgroundNotifications: ReadonlyMap<
+      string,
+      BackgroundTaskNotification
+    > = notifications.result();
+    // Token totals, from the same values as the per-call arrays, so those sum to the totals.
+    for (let slot = 0; slot < callTiers.length; slot++) {
+      const input = callTokens.inputTokens[slot];
+      const output = callTokens.outputTokens[slot];
+      const cacheRead = callTokens.cacheReadTokens[slot];
+      const cacheCreation = callCacheCreation[slot];
+      const write5m = callTokens.cacheWrite5mTokens[slot];
+      const write1h = callTokens.cacheWrite1hTokens[slot];
+      inputTokens += input;
+      outputTokens += output;
+      cacheReadTokens += cacheRead;
+      cacheWriteTokens += cacheCreation;
+      cacheWrite5mTokens += write5m;
+      cacheWrite1hTokens += write1h;
+      // Server-tool usage. Only web_search is billed (per request); web_fetch is not.
+      webSearchRequests += callTokens.webSearchRequests[slot];
+      // Fast mode is a *subset* of the totals above, not an addition to them:
+      // the grand totals already include these tokens and stay untouched here.
+      inputTokensFast += callTokens.inputTokensFast[slot];
+      outputTokensFast += callTokens.outputTokensFast[slot];
 
-    // Server-tool usage. Only web_search is billed (per request); web_fetch is not.
-    const serverToolUse = asRecord(usage['server_tool_use']);
-    const callWebSearch =
-      serverToolUse !== null
-        ? asNumber(serverToolUse['web_search_requests'])
-        : 0;
-    webSearchRequests += callWebSearch;
-    callTokens.webSearchRequests.push(callWebSearch);
-
-    // Fast mode is a *subset* of the totals above, not an addition to them:
-    // the grand totals already include these tokens and stay untouched here.
-    if (asString(usage['speed']) === 'fast') {
-      inputTokensFast += asNumber(usage['input_tokens']);
-      outputTokensFast += asNumber(usage['output_tokens']);
+      // Same per-message usage as the totals above, so the per-tier split always sums
+      // back to them regardless of how many content-block lines a response spans.
+      const tier = callTiers[slot];
+      const bucket = tokenByServiceTier[tier] ?? emptyServiceTierTokens();
+      bucket.input += input;
+      bucket.output += output;
+      bucket.cacheRead += cacheRead;
+      bucket.cacheCreation += cacheCreation;
+      bucket.cacheWrite5m += write5m;
+      bucket.cacheWrite1h += write1h;
+      tokenByServiceTier[tier] = bucket;
     }
+    const effortRuns = runLengthEffort(callEfforts);
+    if (effortRuns !== null) callTokens.effort = effortRuns;
 
-    // Same per-message usage as the totals above, so the per-tier split always sums
-    // back to them regardless of how many content-block lines a response spans.
-    const tier = readServiceTier(usage);
-    const bucket = tokenByServiceTier[tier] ?? emptyServiceTierTokens();
-    bucket.input += asNumber(usage['input_tokens']);
-    bucket.output += asNumber(usage['output_tokens']);
-    bucket.cacheRead += asNumber(usage['cache_read_input_tokens']);
-    bucket.cacheCreation += asNumber(usage['cache_creation_input_tokens']);
-    bucket.cacheWrite5m += write5m;
-    bucket.cacheWrite1h += write1h;
-    tokenByServiceTier[tier] = bucket;
-  }
-  const effortRuns = runLengthEffort(callEfforts);
-  if (effortRuns !== null) callTokens.effort = effortRuns;
-
-  const workTimeMs = computeWorkTime(promptMap, assistantTimestamps);
-  const mcpCallsTotal = Object.values(mcpCallsByServer).reduce(
-    (sum, n) => sum + n,
-    0,
-  );
-
-  // Join each collected tool_use to its tool_result: classify the outcome, resolve the
-  // duration, and fold both into the per-tool row. Edit/Write calls additionally contribute
-  // their diff-based line counts and their coverage.
-  const toolStatRows = new Map<string, ToolStatRow>();
-  let linesAdded = 0;
-  let linesRemoved = 0;
-  let diffLinesCoveredCalls = 0;
-  let diffLinesTotalCalls = 0;
-  // Raw `file_path` → its accumulated facts. Keyed on the verbatim spelling; two
-  // spellings of one logical file are collapsed later, by `path_key`, once a repo root is
-  // known. Aggregating here as well would need normalisation the
-  // extractor deliberately cannot do.
-  const changedPathAcc = new Map<string, RawChangedPath>();
-
-  for (const call of toolCalls) {
-    const result = call.id !== null ? (toolResults.get(call.id) ?? null) : null;
-    const batchSize =
-      call.messageKey !== null
-        ? (toolUseBlocksByMessage.get(call.messageKey) ?? 1)
-        : 1;
-
-    // Background-MCP hand-off (DD-1/DD-2): the ack names a task whose notification, if any,
-    // carries the real status and end time.
-    const backgroundTaskId =
-      result !== null &&
-      result.backgroundTaskId !== null &&
-      isBackgroundCandidate(call.name, result.isError)
-        ? result.backgroundTaskId
-        : null;
-    const notification =
-      backgroundTaskId === null
-        ? undefined
-        : backgroundNotifications.get(backgroundTaskId);
-
-    const outcome = classifyToolOutcome(
-      result === null
-        ? null
-        : {
-            isError: result.isError,
-            text: result.errorText,
-            interrupted: result.interrupted,
-            denialKind: result.denialKind ?? undefined,
-            ...(backgroundTaskId !== null
-              ? { background: { status: notification?.status ?? null } }
-              : {}),
-          },
+    const workTimeMs = computeWorkTime(promptMap, assistantTimestamps);
+    const mcpCallsTotal = Object.values(mcpCallsByServer).reduce(
+      (sum, n) => sum + n,
+      0,
     );
-    const duration = resolveToolDuration({
-      toolUseResult: result?.durations ?? null,
-      assistantTs: call.assistantTs,
-      resultTs: result?.resultTs ?? null,
-      backgroundEndTs: notification?.ts ?? null,
-    });
 
-    let row = toolStatRows.get(call.name);
-    if (row === undefined) {
-      row = createToolStatRow(call.name);
-      toolStatRows.set(call.name, row);
-    }
-    accumulateToolCall(row, outcome, duration, batchSize > 1);
-
-    if (isEditWriteTool(call.name)) {
-      diffLinesTotalCalls += 1;
-      // The transcript's own patch wins; the input-derived diff is the fallback for a
-      // log that carries no `toolUseResult` at all (workflow-agent logs never do). It is a real
-      // diff of `old_string`/`new_string`, not a line count of the new text, so it reproduces
-      // what the missing patch would have said — see `countEditInputPatchLines`. A call the
-      // fallback cannot cover (notably any `Write`) still counts as uncovered.
-      //
-      // The fallback is gated on a *successful* outcome, which the native patch does not need to
-      // be: a patch only exists because the edit applied, whereas an input is present even for a
-      // call that was rejected, interrupted or errored. Without the gate those would start
-      // contributing lines that never reached a file — and an unresolved call (no result at all)
-      // would newly count as covered, which is a silent change to the coverage columns.
-      //
-      // Inserts the hook-supplied record between those two as source 2 of the
-      // line-count precedence chain: it is the ONLY source for a workflow-agent transcript (no usable
-      // `toolUseResult`, and its string form must never be parsed as a patch), and it needs
-      // no success gate of its own — the record exists only because the tool returned. A
-      // record whose counts the hook could not derive reports the call as *uncovered*, not
-      // as `+0/−0`.
-      const hookRecord =
-        call.id !== null ? (hookEditRecords?.get(call.id) ?? null) : null;
-      const counts =
-        result?.patchCounts ??
-        hookRecordCounts(hookRecord) ??
-        (outcome === 'success' ? call.editInputPatch : null);
-      if (counts !== null) {
-        diffLinesCoveredCalls += 1;
-        linesAdded += counts.added;
-        linesRemoved += counts.removed;
+    // Join each collected tool_use to its tool_result: classify the outcome, resolve the
+    // duration, and fold both into the per-tool row. Edit/Write calls additionally contribute
+    // their diff-based line counts and their coverage.
+    const toolStatRows = new Map<string, ToolStatRow>();
+    let linesAdded = 0;
+    let linesRemoved = 0;
+    let diffLinesCoveredCalls = 0;
+    let diffLinesTotalCalls = 0;
+    let shellCalls = 0;
+    let shellChangeCalls = 0;
+    let shellLinesAdded = 0;
+    let shellLinesRemoved = 0;
+    let shellFilesWithoutLines = 0;
+    // Raw `file_path` → its accumulated facts. Keyed on the verbatim spelling; two
+    // spellings of one logical file are collapsed later, by `path_key`, once a repo root is
+    // known. Aggregating here as well would need normalisation the
+    // extractor deliberately cannot do.
+    const changedPathAcc = new Map<string, RawChangedPath>();
+    const changedPathOf = (rawPath: string): RawChangedPath => {
+      let entry = changedPathAcc.get(rawPath);
+      if (entry === undefined) {
+        entry = {
+          rawPath,
+          editCalls: 0,
+          diffCoveredCalls: 0,
+          linesAdded: 0,
+          linesRemoved: 0,
+          createdByAnyCall: false,
+          deletedByAnyCall: false,
+        };
+        changedPathAcc.set(rawPath, entry);
       }
+      return entry;
+    };
 
-      // Per-path accumulation off the SAME `counts`, so a path's `+`/`-` can never
-      // disagree with the session total, and a call is credited to exactly one source.
-      const filePath = call.filePath ?? hookRecord?.filePath ?? null;
-      if (filePath !== null && filePath !== '') {
-        let entry = changedPathAcc.get(filePath);
-        if (entry === undefined) {
-          entry = {
-            rawPath: filePath,
-            editCalls: 0,
-            diffCoveredCalls: 0,
-            linesAdded: 0,
-            linesRemoved: 0,
-            createdByAnyCall: false,
-          };
-          changedPathAcc.set(filePath, entry);
-        }
-        entry.editCalls += 1;
+    for (const call of toolCalls) {
+      const result = call.result?.resolved ? call.result : null;
+      const details = result?.details ?? null;
+      const batchSize =
+        call.message === null ? 1 : (toolCallsOf[call.message] ?? 1);
+
+      // Background-MCP hand-off (DD-1/DD-2): the ack names a task whose notification, if any,
+      // carries the real status and end time.
+      const backgroundTaskId =
+        result !== null &&
+        details !== null &&
+        details.backgroundTaskId !== null &&
+        isBackgroundCandidate(call.name, result.isError)
+          ? details.backgroundTaskId
+          : null;
+      const notification =
+        backgroundTaskId === null
+          ? undefined
+          : backgroundNotifications.get(backgroundTaskId);
+
+      const outcome = classifyToolOutcome(
+        result === null
+          ? null
+          : {
+              isError: result.isError,
+              text: details?.errorText ?? '',
+              interrupted: details?.interrupted ?? false,
+              denialKind: details?.denialKind ?? undefined,
+              ...(backgroundTaskId !== null
+                ? { background: { status: notification?.status ?? null } }
+                : {}),
+            },
+      );
+      const duration = resolveToolDuration({
+        toolUseResult: details?.durations ?? null,
+        assistantTs: call.assistantTs,
+        resultTs: result?.resultTs ?? null,
+        backgroundEndTs: notification?.ts ?? null,
+      });
+
+      let row = toolStatRows.get(call.name);
+      if (row === undefined) {
+        row = createToolStatRow(call.name);
+        toolStatRows.set(call.name, row);
+      }
+      accumulateToolCall(row, outcome, duration, batchSize > 1);
+
+      if (call.edit !== null) {
+        diffLinesTotalCalls += 1;
+        // The transcript's own patch wins; the input-derived diff is the fallback for a
+        // log that carries no `toolUseResult` at all (workflow-agent logs never do). It is a real
+        // diff of `old_string`/`new_string`, not a line count of the new text, so it reproduces
+        // what the missing patch would have said — see `countEditInputPatchLines`. A call the
+        // fallback cannot cover (notably any `Write`) still counts as uncovered.
+        //
+        // The fallback is gated on a *successful* outcome, which the native patch does not need to
+        // be: a patch only exists because the edit applied, whereas an input is present even for a
+        // call that was rejected, interrupted or errored. Without the gate those would start
+        // contributing lines that never reached a file — and an unresolved call (no result at all)
+        // would newly count as covered, which is a silent change to the coverage columns.
+        //
+        // Inserts the hook-supplied record between those two as source 2 of the
+        // line-count precedence chain: it is the ONLY source for a workflow-agent transcript (no usable
+        // `toolUseResult`, and its string form must never be parsed as a patch), and it needs
+        // no success gate of its own — the record exists only because the tool returned. A
+        // record whose counts the hook could not derive reports the call as *uncovered*, not
+        // as `+0/−0`.
+        const { hookRecord } = call;
+        const counts =
+          details?.patchCounts ??
+          hookRecordCounts(hookRecord) ??
+          (outcome === 'success' ? call.edit.inputPatch : null);
         if (counts !== null) {
-          entry.diffCoveredCalls += 1;
-          entry.linesAdded += counts.added;
-          entry.linesRemoved += counts.removed;
+          diffLinesCoveredCalls += 1;
+          linesAdded += counts.added;
+          linesRemoved += counts.removed;
         }
-        // Three change-kind sources, in precedence order. Source 1 is
-        // reachable only for an object-shaped `toolUseResult`: a string-form one goes
-        // through `asRecord()` when the result is collected and never says `create`.
-        if (
-          result?.createdFile === true ||
-          hookRecord?.changeKind === 'added' ||
-          call.createsFile
-        ) {
-          entry.createdByAnyCall = true;
+
+        // Per-path accumulation off the SAME `counts`, so a path's `+`/`-` can never
+        // disagree with the session total, and a call is credited to exactly one source.
+        const filePath = call.edit.filePath ?? hookRecord?.filePath ?? null;
+        if (filePath !== null && filePath !== '') {
+          const entry = changedPathOf(filePath);
+          entry.editCalls += 1;
+          if (counts !== null) {
+            entry.diffCoveredCalls += 1;
+            entry.linesAdded += counts.added;
+            entry.linesRemoved += counts.removed;
+          }
+          // Three change-kind sources, in precedence order. Source 1 is
+          // reachable only for an object-shaped `toolUseResult`: a string-form one goes
+          // through `asRecord()` when the result is collected and never says `create`.
+          if (
+            details?.createdFile === true ||
+            hookRecord?.changeKind === 'added' ||
+            call.edit.createsFile
+          ) {
+            entry.createdByAnyCall = true;
+          }
+        }
+      }
+
+      if (shellOfTool(call.name) !== null) {
+        shellCalls += 1;
+        const changes = call.movesWorkingTree
+          ? null
+          : (details?.shellChanges ?? call.hookRecord?.shellChanges ?? null);
+        if (changes !== null) {
+          shellChangeCalls += 1;
+          shellFilesWithoutLines += changes.unnamedFiles;
+          for (const file of changes.files) {
+            const entry = changedPathOf(file.filePath);
+            entry.editCalls += 1;
+            if (file.changeKind === 'added') entry.createdByAnyCall = true;
+            if (file.changeKind === 'deleted') entry.deletedByAnyCall = true;
+            if (file.added === null || file.removed === null) {
+              shellFilesWithoutLines += 1;
+              continue;
+            }
+            entry.diffCoveredCalls += 1;
+            entry.linesAdded += file.added;
+            entry.linesRemoved += file.removed;
+            shellLinesAdded += file.added;
+            shellLinesRemoved += file.removed;
+          }
         }
       }
     }
-  }
+    linesAdded += shellLinesAdded;
+    linesRemoved += shellLinesRemoved;
 
-  const requestCalls = new Map<string, RequestCallFacts>();
-  for (const [requestId, entry] of requestLines) {
-    const usage =
-      entry.messageKey !== null
-        ? lastUsageByMessageKeyAll.get(entry.messageKey)
-        : undefined;
-    requestCalls.set(requestId, {
-      callAt: entry.callAt,
-      model: entry.model,
-      ...(usage !== undefined
-        ? usageCallFacts(usage)
-        : {
-            inputTokens: null,
-            outputTokens: null,
-            cacheReadTokens: null,
-            cacheWrite5mTokens: null,
-            cacheWrite1hTokens: null,
-            inputTokensFast: null,
-            outputTokensFast: null,
-            webSearchRequests: null,
-          }),
-    });
-  }
+    // Joined, so free for the request facts, which the walk does not hold twice.
+    toolCalls.length = 0;
+    toolResults.clear();
+
+    const requestCalls = new Map<string, RequestCallFacts>();
+    for (const [requestId, { callAt, model, message }] of requests) {
+      requestCalls.set(requestId, {
+        callAt,
+        model,
+        ...(requestUsage(message) ?? NO_USAGE_FACTS),
+      });
+    }
+
+    return {
+      model: model ?? sidechainModel,
+      inputTokens,
+      outputTokens,
+      cacheReadTokens,
+      cacheWriteTokens,
+      cacheWrite5mTokens,
+      cacheWrite1hTokens,
+      webSearchRequests,
+      inputTokensFast,
+      outputTokensFast,
+      workTimeMs,
+      fileStatsByCategory,
+      filesEditedWritten,
+      linesChanged,
+      imageCount,
+      imageTotalBytes,
+      mcpCallsTotal,
+      mcpCallsByServer,
+      linesAdded,
+      linesRemoved,
+      commitCount,
+      prCount,
+      turnCount: promptMap.size,
+      diffLinesCoveredCalls,
+      diffLinesTotalCalls,
+      shellCalls,
+      shellChangeCalls,
+      shellLinesAdded,
+      shellLinesRemoved,
+      shellFilesWithoutLines,
+      changedPaths: [...changedPathAcc.values()],
+      tokenByServiceTier,
+      toolStats: [...toolStatRows.values()],
+      claudeVersion: maxVersion([...versions]),
+      requestIds: [...requestCalls.keys()],
+      requestCalls,
+      callTokens,
+    };
+  };
 
   return {
-    model: model ?? sidechainModel,
-    inputTokens,
-    outputTokens,
-    cacheReadTokens,
-    cacheWriteTokens,
-    cacheWrite5mTokens,
-    cacheWrite1hTokens,
-    webSearchRequests,
-    inputTokensFast,
-    outputTokensFast,
-    workTimeMs,
-    fileStatsByCategory,
-    filesEditedWritten,
-    linesChanged,
-    imageCount,
-    imageTotalBytes,
-    mcpCallsTotal,
-    mcpCallsByServer,
-    linesAdded,
-    linesRemoved,
-    commitCount,
-    prCount,
-    turnCount: promptMap.size,
-    diffLinesCoveredCalls,
-    diffLinesTotalCalls,
-    changedPaths: [...changedPathAcc.values()],
-    tokenByServiceTier,
-    toolStats: [...toolStatRows.values()],
-    harnessUsage: [
-      ...extractHarnessUsage(lines, isSubagentLog),
-      ...extractHarnessSkillAndRuleUsage(lines, isSubagentLog),
-    ],
-    claudeVersion: maxVersion([...versions]),
-    requestIds: [...requestIds],
-    requestCalls,
-    callTokens,
-    listFlags: isSubagentLog ? null : computeSessionListFlags(lines),
-    workflows: isSubagentLog ? null : extractWorkflows(lines),
+    consumers: [notifications.consumer, { kinds: null, line: readLine }],
+    result,
   };
 }
 
@@ -1635,12 +1944,20 @@ export function extractFileStatsByCategory(
   repoRoots: readonly string[],
   categories: FileCategory[],
 ): Record<string, { fileCount: number; byteCount: number }> {
+  return extractAlone(lines, fileStatsExtractor(repoRoots, categories));
+}
+
+/** {@link extractFileStatsByCategory} for a shared pass. */
+export function fileStatsExtractor(
+  repoRoots: readonly string[],
+  categories: FileCategory[],
+): LineExtractor<Record<string, { fileCount: number; byteCount: number }>> {
   const result: Record<string, { fileCount: number; byteCount: number }> = {};
 
   // tool_use_id → category name for Read calls
-  const readToolCalls = new Map<string, { category: string }>();
+  const readToolCalls = new Map<string, string>();
 
-  for (const line of lines.only(['assistant', 'user'])) {
+  const readLine = (line: object): void => {
     const rec = line as AnyRecord;
     const type = rec['type'];
     const message = asRecord(rec['message']);
@@ -1662,7 +1979,7 @@ export function extractFileStatsByCategory(
 
           const relative = normaliseReadPath(filePath, repoRoots);
           const category = classifyFile(relative, categories);
-          readToolCalls.set(toolId, { category });
+          readToolCalls.set(toolId, category);
 
           const entry = result[category] ?? { fileCount: 0, byteCount: 0 };
           entry.fileCount += 1;
@@ -1679,19 +1996,22 @@ export function extractFileStatsByCategory(
           if (b === null || b['type'] !== 'tool_result') continue;
 
           const toolUseId = asString(b['tool_use_id']);
-          if (toolUseId === null || !readToolCalls.has(toolUseId)) continue;
+          const category =
+            toolUseId === null ? undefined : readToolCalls.get(toolUseId);
+          if (category === undefined) continue;
 
-          const bytes = computeToolResultBytes(b['content']);
-          const info = readToolCalls.get(toolUseId)!;
-          const entry = result[info.category] ?? { fileCount: 0, byteCount: 0 };
-          entry.byteCount += bytes;
-          result[info.category] = entry;
+          const entry = result[category] ?? { fileCount: 0, byteCount: 0 };
+          entry.byteCount += computeToolResultBytes(b['content']);
+          result[category] = entry;
         }
       }
     }
-  }
+  };
 
-  return result;
+  return {
+    consumer: { kinds: ['assistant', 'user'], line: readLine },
+    result: () => result,
+  };
 }
 
 /**
