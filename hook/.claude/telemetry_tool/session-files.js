@@ -147,44 +147,65 @@ function isLinkedWorktreeOf(dir, gitRoot, opts = {}) {
 }
 
 /**
- * Find the `~/.claude/projects/<slug>` folders belonging to the repo at `gitRoot`. Claude Code
- * names a project folder by slugifying its cwd (every char outside `[a-zA-Z0-9-]` → `-`). A folder
- * whose name equals the root slug is this repo's. A folder that only starts with `<slug>-` may be a
- * subdirectory of the repo (`root/dist`) — or an unrelated sibling (`root-other`), since the slug is
- * lossy — so it is marked `prefixOnly` and each transcript in it goes through
- * `transcriptBelongsToRepo`. When nothing matches and `fallbackSessionId` is given, the first folder
- * holding `<fallbackSessionId>.jsonl` is used (not prefix-only: it is the current session's own).
+ * Choose, among the folder names under `~/.claude/projects`, those that hold transcripts of the repo
+ * at `gitRoot`. Rules and examples: docs/knowledgebase/algorithms/transcript-folder-match.md.
+ *
+ * Claude Code names a project folder by slugifying its cwd (every char outside `[a-zA-Z0-9-]` → `-`),
+ * so the name keeps the letter case of the cwd that created it. On win32 the same repo is `D:\repo`
+ * in a terminal and `d:\repo` in VS Code, so names are compared case-insensitively there.
+ *
+ *  - the name equals the root slug → this repo's folder;
+ *  - the name starts with `<slug>-` → a subdirectory of the repo (`root/dist`) or an unrelated
+ *    sibling (`root-other`): the slug is lossy, so the folder is `prefixOnly` and each transcript in
+ *    it goes through `transcriptBelongsToRepo`;
+ *  - no equal name → `findSessionFolder()` names the folder that holds the current session's
+ *    transcript. Prefix matches do not switch this off: one session run in a subdirectory must not
+ *    hide the repo's own folder. Next to prefix matches the found folder is `prefixOnly` too.
+ * @param {string[]} names
+ * @param {string} gitRoot
+ * @param {(() => string|null)|null} [findSessionFolder] called only when no name equals the slug
+ * @param {string} [platform] defaults to `process.platform`
+ * @returns {{ name: string, prefixOnly: boolean }[]}
+ */
+function selectProjectFolders(names, gitRoot, findSessionFolder = null, platform = process.platform) {
+  const fold = (value) => (platform === 'win32' ? value.toLowerCase() : value);
+  const rootSlug = fold(gitRoot.replace(/[^a-zA-Z0-9-]/g, '-'));
+  const result = [];
+  for (const name of names) {
+    const folded = fold(name);
+    if (folded === rootSlug) result.push({ name, prefixOnly: false });
+    else if (folded.startsWith(`${rootSlug}-`)) result.push({ name, prefixOnly: true });
+  }
+
+  if (findSessionFolder && !result.some((r) => !r.prefixOnly)) {
+    const found = findSessionFolder();
+    if (found && !result.some((r) => r.name === found)) {
+      result.push({ name: found, prefixOnly: result.length > 0 });
+    }
+  }
+  return result;
+}
+
+/**
+ * Find the `~/.claude/projects/<slug>` folders belonging to the repo at `gitRoot` (see
+ * `selectProjectFolders`). `fallbackSessionId` is the current session: when no folder is named
+ * exactly after the repo, the first folder holding `<fallbackSessionId>.jsonl` is added.
  * @param {string} claudeProjectsDir
  * @param {string} gitRoot
  * @param {string|null} [fallbackSessionId]
  * @returns {{ dir: string, prefixOnly: boolean }[]}
  */
 function findProjectSlugDirs(claudeProjectsDir, gitRoot, fallbackSessionId = null) {
-  const subdirs = fs
+  const names = fs
     .readdirSync(claudeProjectsDir, { withFileTypes: true })
-    .filter((e) => e.isDirectory());
-
-  const gitRootSlug = gitRoot.replace(/[^a-zA-Z0-9-]/g, '-');
-  const result = [];
-  for (const subdir of subdirs) {
-    const name = subdir.name;
-    if (name === gitRootSlug) {
-      result.push({ dir: path.join(claudeProjectsDir, name), prefixOnly: false });
-    } else if (name.startsWith(gitRootSlug + '-')) {
-      result.push({ dir: path.join(claudeProjectsDir, name), prefixOnly: true });
-    }
-  }
-
-  if (result.length === 0 && fallbackSessionId) {
-    for (const subdir of subdirs) {
-      const candidate = path.join(claudeProjectsDir, subdir.name, `${fallbackSessionId}.jsonl`);
-      if (fs.existsSync(candidate)) {
-        result.push({ dir: path.join(claudeProjectsDir, subdir.name), prefixOnly: false });
-        break;
-      }
-    }
-  }
-  return result;
+    .filter((e) => e.isDirectory())
+    .map((e) => e.name);
+  const findSessionFolder = fallbackSessionId
+    ? () => names.find((name) =>
+      fs.existsSync(path.join(claudeProjectsDir, name, `${fallbackSessionId}.jsonl`))) || null
+    : null;
+  return selectProjectFolders(names, gitRoot, findSessionFolder)
+    .map(({ name, prefixOnly }) => ({ dir: path.join(claudeProjectsDir, name), prefixOnly }));
 }
 
 /**
@@ -269,6 +290,7 @@ function collectScopedFiles(cwd, sessionId, telemetryDir) {
 
 module.exports = {
   collectScopedFiles,
+  selectProjectFolders,
   findProjectSlugDirs,
   transcriptBelongsToRepo,
   readTranscriptCwd,

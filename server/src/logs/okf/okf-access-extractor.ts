@@ -443,6 +443,9 @@ export interface OkfDetail {
   truncated: boolean;
 }
 
+/** The part of {@link OkfDetail} that does not depend on the node's earlier text. */
+export type OkfNodeAccess = Pick<OkfDetail, 'access' | 'truncated'>;
+
 function eventOp(op: OkfAccessOp): OkfEventOp {
   if (op === 'grep' || op === 'list') return 'search';
   return op;
@@ -610,6 +613,17 @@ export function extractOkfDetail(
   roots: readonly (string | null | undefined)[],
   parsers: ShellParsers,
   options: ExtractOkfAccessOptions = {},
+): OkfDetail {
+  return extractDetail(entries, roots, parsers, options, true);
+}
+
+/** Without `readsPriorText` pass 3 is skipped and no pointer is new. */
+function extractDetail(
+  entries: LineSource,
+  roots: readonly (string | null | undefined)[],
+  parsers: ShellParsers,
+  options: ExtractOkfAccessOptions,
+  readsPriorText: boolean,
 ): OkfDetail {
   const usableRoots = roots.filter(
     (r): r is string => typeof r === 'string' && r.trim() !== '',
@@ -899,11 +913,13 @@ export function extractOkfDetail(
   }
 
   // Pass 3: which pointers the node's earlier text already named (DD-9).
-  findNewPointers(pending, nodeTextPieces(entries, isSubagentLog)).forEach(
-    (isNew, i) => {
-      pending[i].isNew = isNew;
-    },
-  );
+  if (readsPriorText) {
+    findNewPointers(pending, nodeTextPieces(entries, isSubagentLog)).forEach(
+      (isNew, i) => {
+        pending[i].isNew = isNew;
+      },
+    );
+  }
 
   // DD-P5: choose each span's pointer and its followed flag now that every touch is known.
   const isKnown = (c: string): boolean =>
@@ -947,14 +963,31 @@ export function extractOkfDetail(
 }
 
 /**
- * Extracts the OKF access rows of one tree node from its transcript lines — the `access` part of
- * {@link extractOkfDetail}.
+ * The `access` and `truncated` parts of {@link extractOkfDetail}, without the pass over the node's
+ * earlier text that only the pointers need.
  */
+export function extractOkfAccessOnly(
+  entries: LineSource,
+  roots: readonly (string | null | undefined)[],
+  parsers: ShellParsers,
+  options: ExtractOkfAccessOptions = {},
+): OkfNodeAccess {
+  const { access, truncated } = extractDetail(
+    entries,
+    roots,
+    parsers,
+    options,
+    false,
+  );
+  return { access, truncated };
+}
+
+/** The access rows of {@link extractOkfAccessOnly}. */
 export function extractOkfAccess(
   entries: LineSource,
   roots: readonly (string | null | undefined)[],
   parsers: ShellParsers,
   options: ExtractOkfAccessOptions = {},
 ): OkfAccessRow[] {
-  return extractOkfDetail(entries, roots, parsers, options).access;
+  return extractOkfAccessOnly(entries, roots, parsers, options).access;
 }

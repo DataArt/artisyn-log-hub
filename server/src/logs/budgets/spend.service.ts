@@ -738,11 +738,10 @@ export class SpendService {
       tz,
       offset: q.offset,
     });
-    const rows = await resolveScopeRows(
-      this.db,
-      access.scope,
+    const rows = await resolveScopeRows(this.db, access.scope, {
       userFilterOverride,
-    );
+      filteredLinkIds: access.teamScope.filteredLinkIds,
+    });
     const trees = await this.pricedTrees(rows, bounds);
     return { budget, bounds, rows, trees };
   }
@@ -1018,7 +1017,9 @@ export class SpendService {
       fromOffset: -1,
       toOffset: 0,
     });
-    const rows = await resolveScopeRows(this.db, access.scope);
+    const rows = await resolveScopeRows(this.db, access.scope, {
+      filteredLinkIds: access.teamScope.filteredLinkIds,
+    });
     const hasFilters = q.branches.length > 0 || q.users.length > 0;
     const filters = hasFilters
       ? { branches: q.branches, userEmails: q.users }
@@ -1133,7 +1134,9 @@ export class SpendService {
     this.assertTimeZone(q.tz);
     void viewerId;
     const budgets = await loadScopeBudgets(this.db, access.scope);
-    const rows = await resolveScopeRows(this.db, access.scope);
+    const rows = await resolveScopeRows(this.db, access.scope, {
+      filteredLinkIds: access.teamScope.filteredLinkIds,
+    });
 
     if (budgets.length === 0) {
       const months = await this.overlappingPeriods(
@@ -1219,9 +1222,13 @@ export class SpendService {
 
   /**
    * The current-period spend of one budget, caller-independent (DD-3): the same rows the
-   * Spend tab's full view reads, so the notices agree with the bar.
+   * Spend tab's full view reads, so the notices agree with the bar. `loadScopeRows` gives the
+   * rows of the scope (`resolveScopeRows`), so that budgets of one scope can share them.
    */
-  async computeBudgetSpend(budget: BudgetRow): Promise<{
+  async computeBudgetSpend(
+    budget: BudgetRow,
+    loadScopeRows: (scope: BudgetScope) => Promise<ScopeRows>,
+  ): Promise<{
     spendMicros: number;
     bounds: PeriodBounds;
     scope: BudgetScope;
@@ -1232,7 +1239,7 @@ export class SpendService {
       tz: budget.timeZone,
       offset: 0,
     });
-    const rows = await resolveScopeRows(this.db, scope);
+    const rows = await loadScopeRows(scope);
     const trees = await this.pricedTrees(rows, bounds);
     return { spendMicros: sumMicros(trees), bounds, scope };
   }

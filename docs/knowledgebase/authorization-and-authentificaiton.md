@@ -882,7 +882,9 @@ the team owner and the session's owner included. The resolved scope lists such l
 ### The two-state scope
 
 `RepositoriesService.resolveTeamScope(user, teamId)` (`server/src/logs/repositories.service.ts`)
-returns a `TeamScope` (`server/src/logs/team-scope.ts`) whose `visibility` is one of two states:
+returns a `TeamScope` (`server/src/logs/team-scope.ts`) whose `visibility` is one of two states.
+The decision itself is the pure `decideTeamScope()` in `team-scope.ts`; `resolveTeamScopes(user, teamIds)`
+loads the facts of several teams in one query and uses the same decision:
 
 | `visibility` | who resolves to it | `visibleUserIds` | `analyticsAllowed` |
 |---|---|---|---|

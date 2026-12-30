@@ -62,23 +62,6 @@ export function claudeCodeVersionOfLine(line: unknown): unknown {
     : undefined;
 }
 
-/**
- * A chunk is immutable once the receiver renames it into place, so its content IS its identity.
- * Hashing the body gives a stable `chunk_key` with no protocol change and no new upload-queue
- * column, and makes re-ingest idempotent by construction: the same chunk uploaded twice produces
- * the same key and upserts over itself instead of double-counting cost.
- */
-export function computeChunkKey(lines: LineSource): string {
-  // The hash of `JSON.stringify` of the whole array, taken line by line.
-  const hash = createHash('sha256').update('[');
-  let separator = '';
-  for (const line of lines) {
-    hash.update(separator + JSON.stringify(line));
-    separator = ',';
-  }
-  return hash.update(']').digest('hex');
-}
-
 /** Read an OTLP attribute list into a plain map, unwrapping the typed value envelope. */
 export function attributesOf(record: unknown): Map<string, unknown> {
   const out = new Map<string, unknown>();
@@ -220,24 +203,37 @@ export interface OtelChunkSummary {
   calls: OtelApiCall[];
 }
 
+export interface IdentifiedOtelChunk {
+  /**
+   * SHA-256 of the chunk's content. A chunk is immutable once the receiver renames it into place,
+   * so its content IS its identity: the same chunk uploaded twice produces the same key and
+   * upserts over itself instead of double-counting cost.
+   */
+  chunkKey: string;
+  summary: OtelChunkSummary;
+}
+
 /**
- * Summarize one chunk. Deliberately tolerant: an unrecognised record shape contributes nothing
- * rather than throwing, because a single odd record must never fail the whole upload — the raw
- * body is stored either way, so anything missed here can be recomputed later from `logs_otel`.
+ * Hash and summarize one chunk in one pass. Deliberately tolerant: an unrecognised record shape
+ * contributes nothing rather than throwing, because a single odd record must never fail the whole
+ * upload — the raw body is stored either way, so anything missed here can be recomputed later from
+ * `logs_otel`.
  */
-export function summarizeOtelChunk(
-  lines: LineSource,
-  chunkKey: string = computeChunkKey(lines),
-): OtelChunkSummary {
+export function summarizeOtelChunk(lines: LineSource): IdentifiedOtelChunk {
+  // The hash of `JSON.stringify` of the whole array, taken line by line.
+  const hash = createHash('sha256').update('[');
   let costUsdMicros = 0n;
   let pricedRecords = 0;
   let earliest: number | null = null;
   const versions: unknown[] = [];
   const models = new Set<string>();
   const calls: OtelApiCall[] = [];
+  /** Calls without a `request_id`: their key needs the hash of the whole chunk. */
+  const unkeyed: { call: OtelApiCall; lineNo: number }[] = [];
 
   let lineNo = 0;
   for (const line of lines) {
+    hash.update((lineNo === 0 ? '' : ',') + JSON.stringify(line));
     lineNo += 1;
     const entry = line as {
       signal?: unknown;
@@ -274,9 +270,8 @@ export function summarizeOtelChunk(
     const inputTokens = tokenCountOf(attrs, 'input_tokens');
     const outputTokens = tokenCountOf(attrs, 'output_tokens');
     const fast = attrs.get('speed') === 'fast';
-    calls.push({
-      // 1-based line position, matching the backfill's WITH ORDINALITY.
-      callKey: requestId ?? `${chunkKey}:${lineNo}`,
+    const call: OtelApiCall = {
+      callKey: requestId ?? '',
       requestId,
       querySource: stringAttrOf(attrs, 'query_source'),
       model: stringAttrOf(attrs, 'model'),
@@ -287,21 +282,32 @@ export function summarizeOtelChunk(
       inputTokensFast: fast ? inputTokens : 0,
       outputTokensFast: fast ? outputTokens : 0,
       costUsdMicros: micros,
-    });
+    };
+    calls.push(call);
+    if (requestId === null) unkeyed.push({ call, lineNo });
 
     if (micros === null) continue;
     costUsdMicros += micros;
     pricedRecords++;
   }
 
+  const chunkKey = hash.update(']').digest('hex');
+  for (const { call, lineNo } of unkeyed) {
+    // 1-based line position, matching the backfill's WITH ORDINALITY.
+    call.callKey = `${chunkKey}:${lineNo}`;
+  }
+
   return {
-    costUsdMicros,
-    pricedRecords,
-    recordCount: lines.length,
-    receivedAt: earliest === null ? null : new Date(earliest),
-    claudeVersion: maxVersion(versions),
-    models: [...models],
-    calls,
+    chunkKey,
+    summary: {
+      costUsdMicros,
+      pricedRecords,
+      recordCount: lines.length,
+      receivedAt: earliest === null ? null : new Date(earliest),
+      claudeVersion: maxVersion(versions),
+      models: [...models],
+      calls,
+    },
   };
 }
 

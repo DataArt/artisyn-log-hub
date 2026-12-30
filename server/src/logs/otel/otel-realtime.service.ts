@@ -159,17 +159,12 @@ export class OtelRealtimeService {
           userId,
           body.lines,
           'realtime',
+          lock.state,
         );
-        const versionRes = await tx.execute(sql`
-          SELECT otel_hook_version FROM otel_session_state WHERE session_id = ${rootId}
-        `);
-        const storedVersion =
-          (
-            versionRes.rows as unknown as {
-              otel_hook_version: string | null;
-            }[]
-          )[0]?.otel_hook_version ?? null;
-        const hookVersion = maxVersion([storedVersion, body.hookVersion]);
+        const hookVersion = maxVersion([
+          applied.state.otelHookVersion,
+          body.hookVersion,
+        ]);
         await tx.execute(sql`
           UPDATE otel_session_state SET
             rt_receiver_id = ${body.receiverId},

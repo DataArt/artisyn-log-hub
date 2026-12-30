@@ -5,7 +5,7 @@ description: "Token counting and cost formulas: TokenBreakdown fields, computeCo
 tags:
   - tokens
   - cost
-generated: { by: "human:denistsyplakov", at: "2026-12-11T20:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-29T22:23:00+04:00" }
 ---
 
 # LLM Call Math
@@ -209,7 +209,8 @@ per-call tokens that SQL readers cannot cheaply price. Readers never re-price a 
   only runtime writer: it loads `session_stats`, `session_call_tokens`, the top ancestor's price
   date and the `model_pricing` row in force, prices with `computeSessionCostBreakdown` and upserts
   `cost` plus the eight term columns. Every `session_stats` upsert path (upload, import merge,
-  recompute-all) calls it in the same transaction.
+  recompute-all) calls it in the same transaction; the re-extraction of a tree calls it once for all
+  the sessions it processed.
 - **Invalidation.** A pricing write (`writeEffectivePrices`) marks the affected rows `stale` through
   `markModelSessionsStale()` (`model-pricing/session-cost-invalidation.ts`, no `logs/` imports);
   a new row or a changed `price_date` marks the session's descendants stale. The sweeper

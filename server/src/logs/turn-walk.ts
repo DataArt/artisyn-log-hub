@@ -1,5 +1,7 @@
 import type { LineSource } from './body-blocks/line-source';
+import { extractAlone, type LineExtractor } from './body-blocks/shared-walk';
 import { splitCacheCreationTokens } from './claude-extractor';
+import { textInterner, TextNumbers } from './text-numbers';
 
 /**
  * Server-side prompt-turn walk over a raw Claude transcript.
@@ -125,26 +127,31 @@ function isQualifyingUserEvent(
   return blocks.some((block) => asRecord(block)?.['type'] === 'text');
 }
 
+/** Children of a node: none, an only child (almost every line of a long transcript is one), or a list. */
+type Children = number | number[] | undefined;
+
 /**
- * Client parity: `log-parser.ts`'s `collectTurnUuids`. BFS over parent -> child, stopping at
- * the *other* turn roots so tokens stay attributed to a single turn (`startUuid` itself may be
- * in `stopUuids`). Note a stop uuid is itself added to the set (it just isn't traversed
- * through), exactly as on the client.
+ * Client parity: `log-parser.ts`'s `collectTurnUuids`, over the numbers of the uuids. BFS over
+ * parent -> child, stopping at the *other* turn roots so tokens stay attributed to a single turn
+ * (`start` itself may be in `stops`). Note a stop is itself added to the set (it just isn't
+ * traversed through), exactly as on the client.
  */
-function collectTurnUuids(
-  startUuid: string,
-  childrenByParent: ReadonlyMap<string, string[]>,
-  stopUuids: ReadonlySet<string>,
-): Set<string> {
-  const visited = new Set<string>();
-  const queue: string[] = [startUuid];
+function collectTurnNodes(
+  start: number,
+  childrenOf: readonly Children[],
+  stops: ReadonlySet<number>,
+): Set<number> {
+  const visited = new Set<number>();
+  const queue: number[] = [start];
   while (queue.length > 0) {
     const current = queue.shift()!;
     if (visited.has(current)) continue;
     visited.add(current);
-    if (current !== startUuid && stopUuids.has(current)) continue;
-    const children = childrenByParent.get(current);
-    if (children) {
+    if (current !== start && stops.has(current)) continue;
+    const children = childrenOf[current];
+    if (typeof children === 'number') {
+      if (!visited.has(children)) queue.push(children);
+    } else if (children !== undefined) {
       for (const child of children) {
         if (!visited.has(child)) queue.push(child);
       }
@@ -200,23 +207,36 @@ export function walkTurns(
   lines: LineSource,
   isSubagentLog: boolean = false,
 ): TurnWalkResult {
-  // File paths of the last record of each uuid; no entry when it is no assistant event or
-  // touched no file.
-  const pathsByUuid = new Map<string, string[]>();
-  const childrenByParent = new Map<string, string[]>();
+  return extractAlone(lines, turnWalkExtractor(isSubagentLog));
+}
+
+/** {@link walkTurns} for a shared pass; `messageNumbers` numbers the message ids of the pass. */
+export function turnWalkExtractor(
+  isSubagentLog: boolean,
+  messageNumbers: TextNumbers = new TextNumbers(),
+): LineExtractor<TurnWalkResult> {
+  // Each uuid is kept once, with a number; the facts of a uuid are at its number in the arrays.
+  const uuidNumbers = new TextNumbers();
+  const childrenOf: Children[] = [];
+  // File paths of the last record of each uuid; none when it is no assistant event or touched no
+  // file. A single path, the usual case, is kept without an array.
+  const pathsOf: (string | string[] | undefined)[] = [];
+  const intern = textInterner();
   // Per-event cache creation, de-duplicated by message.id across the WHOLE session (not per
   // turn), so the per-turn sums add up to the same total `extractClaudeStats()` reports.
-  const creationByUuid = new Map<string, number>();
+  const creationOf: (number | undefined)[] = [];
   let totalCreationTokens = 0;
-  const countedUsageKeys = new Set<string>();
-  const compactBoundaryUuids = new Set<string>();
+  // By message number.
+  const usageCounted: (true | undefined)[] = [];
+  const compactBoundaries = new Set<number>();
   // Qualifying user events, with the client's 1-based index over ALL user events.
   const qualifying: Array<{
     uuid: string | null;
+    node: number | null;
     index: number;
     afterBoundary: boolean;
   }> = [];
-  const qualifyingUuids = new Set<string>();
+  const qualifyingNodes = new Set<number>();
   let userEventCounter = 0;
   // Is a `compact_boundary` the last *real* transcript line so far?
   //
@@ -226,114 +246,127 @@ export function walkTurns(
   // notices between real events. They do not end the "right after a boundary" state.
   let afterBoundary = false;
 
-  const addCreation = (rec: AnyRecord, uuid: string | null): void => {
+  const addCreation = (
+    rec: AnyRecord,
+    uuid: string | null,
+    node: number | null,
+  ): void => {
     if (!isSubagentLog && rec['isSidechain'] === true) return;
-    const message = asRecord(rec['message']);
-    const usage = asRecord(message?.['usage']);
+    const response = asRecord(rec['message']);
+    const usage = asRecord(response?.['usage']);
     if (usage === null) return;
-    const usageKey = asString(message?.['id']) ?? uuid;
+    const usageKey = asString(response?.['id']) ?? uuid;
     if (usageKey !== null) {
-      if (countedUsageKeys.has(usageKey)) return;
-      countedUsageKeys.add(usageKey);
+      const message = messageNumbers.of(usageKey);
+      if (usageCounted[message]) return;
+      usageCounted[message] = true;
     }
     const { write5m, write1h } = splitCacheCreationTokens(usage);
     const created = write5m + write1h;
     if (created === 0) return;
     totalCreationTokens += created;
-    if (uuid !== null) {
-      creationByUuid.set(uuid, (creationByUuid.get(uuid) ?? 0) + created);
-    }
+    if (node !== null) creationOf[node] = (creationOf[node] ?? 0) + created;
   };
 
-  for (const line of lines) {
+  const readLine = (line: object): void => {
     const rec = asRecord(line);
-    if (rec === null) continue;
+    if (rec === null) return;
     const uuid = asString(rec['uuid']);
+    const node = uuid === null ? null : uuidNumbers.of(uuid);
     const isAssistant = rec['type'] === 'assistant';
 
-    if (uuid !== null) {
+    if (node !== null) {
       const paths = isAssistant ? filePathsOf(rec) : [];
-      if (paths.length > 0) pathsByUuid.set(uuid, paths);
-      else pathsByUuid.delete(uuid);
+      if (paths.length > 0) {
+        pathsOf[node] =
+          paths.length === 1 ? intern(paths[0]) : paths.map(intern);
+      } else if (pathsOf[node] !== undefined) pathsOf[node] = undefined;
       const parentUuid = asString(rec['parentUuid']);
       if (parentUuid !== null) {
-        const siblings = childrenByParent.get(parentUuid);
-        if (siblings) siblings.push(uuid);
-        else childrenByParent.set(parentUuid, [uuid]);
+        const parent = uuidNumbers.of(parentUuid);
+        const siblings = childrenOf[parent];
+        if (siblings === undefined) childrenOf[parent] = node;
+        else if (typeof siblings === 'number') {
+          childrenOf[parent] = [siblings, node];
+        } else siblings.push(node);
       }
     }
 
-    if (isAssistant) addCreation(rec, uuid);
+    if (isAssistant) addCreation(rec, uuid, node);
 
     if (rec['type'] === 'user') {
       userEventCounter++;
       if (isQualifyingUserEvent(rec, isSubagentLog)) {
-        qualifying.push({ uuid, index: userEventCounter, afterBoundary });
-        if (uuid !== null) qualifyingUuids.add(uuid);
+        qualifying.push({ uuid, node, index: userEventCounter, afterBoundary });
+        if (node !== null) qualifyingNodes.add(node);
       }
     }
 
     if (isCompactBoundary(rec)) {
       afterBoundary = true;
-      if (uuid !== null) compactBoundaryUuids.add(uuid);
+      if (node !== null) compactBoundaries.add(node);
     } else if (uuid !== null && rec['isMeta'] !== true) {
       afterBoundary = false;
     }
-  }
-
-  const turns: WalkedTurn[] = [];
-  const attributedUuids = new Set<string>();
-
-  for (const { uuid, index, afterBoundary } of qualifying) {
-    if (uuid === null) {
-      // Mirrors the client, which still emits a turn (with empty metrics) for a uuid-less
-      // qualifying user event — keeping the two turn lists index-for-index comparable.
-      turns.push({
-        index,
-        uuid: null,
-        creationTokens: 0,
-        paths: [],
-        hasCompactBoundary: false,
-      });
-      continue;
-    }
-
-    const uuidSet = collectTurnUuids(uuid, childrenByParent, qualifyingUuids);
-
-    let creationTokens = 0;
-    const paths: string[] = [];
-    let hasCompactBoundary = afterBoundary;
-
-    for (const memberUuid of uuidSet) {
-      if (compactBoundaryUuids.has(memberUuid)) hasCompactBoundary = true;
-
-      const created = creationByUuid.get(memberUuid);
-      if (created !== undefined && !attributedUuids.has(memberUuid)) {
-        attributedUuids.add(memberUuid);
-        creationTokens += created;
-      }
-
-      for (const filePath of pathsByUuid.get(memberUuid) ?? []) {
-        paths.push(filePath);
-      }
-    }
-
-    turns.push({ index, uuid, creationTokens, paths, hasCompactBoundary });
-  }
-
-  let attributedCreationTokens = 0;
-  for (const memberUuid of attributedUuids) {
-    attributedCreationTokens += creationByUuid.get(memberUuid) ?? 0;
-  }
-
-  return {
-    turns,
-    totalCreationTokens,
-    orphanCreationTokens: Math.max(
-      0,
-      totalCreationTokens - attributedCreationTokens,
-    ),
   };
+
+  const result = (): TurnWalkResult => {
+    const turns: WalkedTurn[] = [];
+    const attributed = new Set<number>();
+
+    for (const { uuid, node, index, afterBoundary } of qualifying) {
+      if (node === null) {
+        // Mirrors the client, which still emits a turn (with empty metrics) for a uuid-less
+        // qualifying user event — keeping the two turn lists index-for-index comparable.
+        turns.push({
+          index,
+          uuid: null,
+          creationTokens: 0,
+          paths: [],
+          hasCompactBoundary: false,
+        });
+        continue;
+      }
+
+      const members = collectTurnNodes(node, childrenOf, qualifyingNodes);
+
+      let creationTokens = 0;
+      const paths: string[] = [];
+      let hasCompactBoundary = afterBoundary;
+
+      for (const member of members) {
+        if (compactBoundaries.has(member)) hasCompactBoundary = true;
+
+        const created = creationOf[member];
+        if (created !== undefined && !attributed.has(member)) {
+          attributed.add(member);
+          creationTokens += created;
+        }
+
+        const touched = pathsOf[member];
+        if (typeof touched === 'string') paths.push(touched);
+        else if (touched !== undefined) paths.push(...touched);
+      }
+
+      turns.push({ index, uuid, creationTokens, paths, hasCompactBoundary });
+    }
+
+    let attributedCreationTokens = 0;
+    for (const member of attributed) {
+      attributedCreationTokens += creationOf[member] ?? 0;
+    }
+
+    return {
+      turns,
+      totalCreationTokens,
+      orphanCreationTokens: Math.max(
+        0,
+        totalCreationTokens - attributedCreationTokens,
+      ),
+    };
+  };
+
+  return { consumer: { kinds: null, line: readLine }, result };
 }
 
 /**
@@ -425,10 +458,15 @@ export interface DeferredToolsWalkResult {
 export function walkDeferredToolsDelta(
   lines: LineSource,
 ): DeferredToolsWalkResult {
+  return extractAlone(lines, deferredToolsExtractor());
+}
+
+/** {@link walkDeferredToolsDelta} for a shared pass. */
+export function deferredToolsExtractor(): LineExtractor<DeferredToolsWalkResult> {
   const deferredSet = new Set<string>();
   const firstDeferredLineIndexByName = new Map<string, number>();
 
-  lines.only(['attachment']).forEach((line, lineIndex) => {
+  const readLine = (line: object, lineIndex: number): void => {
     const rec = asRecord(line);
     if (rec === null || rec['type'] !== 'attachment') return;
     const attachment = asRecord(rec['attachment']);
@@ -453,11 +491,14 @@ export function walkDeferredToolsDelta(
       if (name === null) continue;
       deferredSet.delete(name);
     }
-  });
+  };
 
   return {
-    deferredToolNames: [...deferredSet],
-    firstDeferredLineIndexByName,
+    consumer: { kinds: ['attachment'], line: readLine },
+    result: () => ({
+      deferredToolNames: [...deferredSet],
+      firstDeferredLineIndexByName,
+    }),
   };
 }
 

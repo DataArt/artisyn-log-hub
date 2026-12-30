@@ -13,7 +13,8 @@ import * as fs from 'fs';
  */
 export type LineKind = string;
 
-const UNKNOWN_KIND: LineKind = '?';
+/** Kind of a line without a string `type`. */
+export const UNKNOWN_KIND: LineKind = '?';
 
 export function lineKind(line: unknown): LineKind {
   if (line === null || typeof line !== 'object') return UNKNOWN_KIND;
@@ -39,6 +40,14 @@ export interface LineSource<T extends object = object> extends Iterable<T> {
    * others. Lines of an unknown kind always stay.
    */
   only(kinds: readonly LineKind[]): LineSource<T>;
+  /**
+   * `[index, line]` of the lines from position `from` on whose kind is in `kinds` (`null` =
+   * all), in order.
+   */
+  walk(
+    kinds: ReadonlySet<LineKind> | null,
+    from?: number,
+  ): Iterable<[number, T]>;
 }
 
 type KindFilter = ReadonlySet<LineKind> | null;
@@ -46,8 +55,7 @@ type KindFilter = ReadonlySet<LineKind> | null;
 abstract class BaseLineSource<T extends object> implements LineSource<T> {
   abstract readonly length: number;
   abstract at(index: number): T | undefined;
-  /** `[index, line]` of the lines whose kind is in `kinds` (`null` = all), in order. */
-  abstract walk(kinds: KindFilter): Iterable<[number, T]>;
+  abstract walk(kinds: KindFilter, from?: number): Iterable<[number, T]>;
 
   *[Symbol.iterator](): Iterator<T> {
     for (const [, line] of this.walk(null)) yield line;
@@ -78,11 +86,12 @@ class KindView<T extends object> extends BaseLineSource<T> {
     return this.source.at(index);
   }
 
-  walk(kinds: KindFilter): Iterable<[number, T]> {
+  walk(kinds: KindFilter, from = 0): Iterable<[number, T]> {
     return this.source.walk(
       kinds === null
         ? this.kinds
         : new Set([...kinds].filter((kind) => this.kinds.has(kind))),
+      from,
     );
   }
 }
@@ -103,8 +112,8 @@ export class ArrayLineSource<
     return this.lines[index];
   }
 
-  *walk(kinds: KindFilter): Generator<[number, T]> {
-    for (let i = 0; i < this.lines.length; i++) {
+  *walk(kinds: KindFilter, from = 0): Generator<[number, T]> {
+    for (let i = from; i < this.lines.length; i++) {
       const line = this.lines[i];
       if (kinds === null || kinds.has(lineKind(line))) yield [i, line];
     }
@@ -177,9 +186,9 @@ export class FileLineSource<
     }
   }
 
-  *walk(kinds: KindFilter): Generator<[number, T]> {
+  *walk(kinds: KindFilter, start = 0): Generator<[number, T]> {
     const all = this.file.kinds;
-    let from = 0;
+    let from = start;
     while (from < this.length) {
       if (kinds !== null && !kinds.has(all[from])) {
         from += 1;

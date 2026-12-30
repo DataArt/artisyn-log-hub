@@ -4,6 +4,7 @@ import { lazyWithRetry } from '../../lib/lazy-retry';
 import { useLocation, useParams, useSearchParams } from 'react-router-dom';
 import type { TeamMember } from '../../../models/teams';
 import { fetchTeamMembers, fetchTeams } from '../../api';
+import { LATE_LIST_STALE_MS } from '../../lib/list-stale-time';
 import { useAuth } from '../../context/AuthContext';
 import {
   TEAM_TABS,
@@ -107,6 +108,7 @@ export function TeamDetailPage() {
   const { data: teams = [], isSuccess: teamsLoaded } = useQuery({
     queryKey: ['teams'],
     queryFn: fetchTeams,
+    staleTime: LATE_LIST_STALE_MS,
   });
   const team = teams.find((t) => t.id === teamId);
 

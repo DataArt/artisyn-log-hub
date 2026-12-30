@@ -5,6 +5,7 @@
  */
 import { createHash } from 'crypto';
 import { sql } from 'drizzle-orm';
+import { lazyByKey, type LazyByKey } from '../common/lazy-by-key';
 import type { DrizzleDb } from '../database/database.module';
 import { topAncestorIdsSql } from '../logs/session-tree.sql';
 import { resolveRepoSecretFiles } from './secret-file-settings';
@@ -50,9 +51,45 @@ export function computeScanConfigKey(inputs: ScanConfigInputs): string {
     .digest('hex');
 }
 
-export interface TranscriptScanConfig {
+/** The enabled patterns of the applicable teams, read together with the versions of the teams. */
+interface TeamPatternSet {
   teamVersions: [number, number][];
   teamPatterns: TeamPatternSpec[];
+}
+
+/**
+ * The patterns shared by the transcripts of one claimed batch. Create it after the claim and never
+ * keep it longer: a pattern, membership or team repository change releases the claimed rows, and
+ * that is what makes a transcript scanned with the older patterns be scanned again. The secret-file
+ * lists are not here: a new harness snapshot changes them without releasing the rows.
+ */
+export interface ScanPatterns {
+  /** By repository owner and URL. */
+  repo: LazyByKey<[userId: number, repoUrl: string], TeamPatternSpec[]>;
+  /** By transcript owner and the URLs of the transcript's repos, distinct and sorted. */
+  team: LazyByKey<[ownerId: number, urls: string[]], TeamPatternSet>;
+  /** After a pattern hit the time limit: it is disabled now. */
+  clear(): void;
+}
+
+export function createScanPatterns(db: DrizzleDb): ScanPatterns {
+  const repo = lazyByKey((userId: number, repoUrl: string) =>
+    loadRepoPatterns(db, userId, repoUrl),
+  );
+  const team = lazyByKey((ownerId: number, urls: string[]) =>
+    loadTeamPatterns(db, ownerId, urls),
+  );
+  return {
+    repo,
+    team,
+    clear: () => {
+      repo.clear();
+      team.clear();
+    },
+  };
+}
+
+export interface TranscriptScanConfig extends TeamPatternSet {
   secretFileGlobs: string[];
   /** Enabled repository patterns of the linked repos (`scope: 'repo'`). */
   repoPatterns: TeamPatternSpec[];
@@ -79,11 +116,14 @@ function isSeverity(value: string): value is SecretSeverity {
  * - its repository patterns: the enabled patterns of those repos (owner and URL);
  * - its team patterns: the enabled patterns of every team that has one of those repo URLs and
  *   whose current members include the owner.
+ *
+ * Both kinds of patterns come from `patterns`, shared by the claimed batch.
  */
 export async function loadTranscriptScanConfig(
   db: DrizzleDb,
   sessionRowId: number,
   ownerId: number,
+  patterns: ScanPatterns,
 ): Promise<TranscriptScanConfig> {
   const idArr = sql`${`{${sessionRowId}}`}::bigint[]`;
   const repoRows = (
@@ -108,16 +148,28 @@ export async function loadTranscriptScanConfig(
     for (const p of files.patterns) if (!globs.includes(p)) globs.push(p);
   }
 
-  const repoPatterns = await loadRepoPatterns(db, repoRows);
-  const urls = [...new Set(repoRows.map((r) => r.repo_url))];
-  if (urls.length === 0) {
-    return {
-      teamVersions: [],
-      teamPatterns: [],
-      secretFileGlobs: globs,
-      repoPatterns,
-    };
+  const repoPatterns: TeamPatternSpec[] = [];
+  for (const repo of repoRows) {
+    repoPatterns.push(
+      ...(await patterns.repo.get(Number(repo.user_id), repo.repo_url)),
+    );
   }
+  repoPatterns.sort((a, b) => a.id - b.id);
+
+  const urls = [...new Set(repoRows.map((r) => r.repo_url))].sort();
+  const { teamVersions, teamPatterns } =
+    urls.length === 0
+      ? { teamVersions: [], teamPatterns: [] }
+      : await patterns.team.get(ownerId, urls);
+  return { teamVersions, teamPatterns, secretFileGlobs: globs, repoPatterns };
+}
+
+/** Enabled patterns of the teams that have one of `urls` and `ownerId` as a current member. */
+async function loadTeamPatterns(
+  db: DrizzleDb,
+  ownerId: number,
+  urls: string[],
+): Promise<TeamPatternSet> {
   const teamRows = (
     await db.execute(sql`
       SELECT DISTINCT v.team_id, v.version
@@ -131,14 +183,7 @@ export async function loadTranscriptScanConfig(
   const teamVersions = teamRows.map(
     (r) => [Number(r.team_id), Number(r.version)] as [number, number],
   );
-  if (teamVersions.length === 0) {
-    return {
-      teamVersions,
-      teamPatterns: [],
-      secretFileGlobs: globs,
-      repoPatterns,
-    };
-  }
+  if (teamVersions.length === 0) return { teamVersions, teamPatterns: [] };
   const teamIds = teamVersions.map(([t]) => t);
   const patternRows = (
     await db.execute(sql`
@@ -160,24 +205,20 @@ export async function loadTranscriptScanConfig(
     regex: p.regex,
     severity: isSeverity(p.severity) ? p.severity : 'high',
   }));
-  return { teamVersions, teamPatterns, secretFileGlobs: globs, repoPatterns };
+  return { teamVersions, teamPatterns };
 }
 
-/** Enabled `repo_secret_patterns` of the given `(user_id, repo_url)` pairs, by id. */
+/** Enabled `repo_secret_patterns` of one repository, by id. */
 async function loadRepoPatterns(
   db: DrizzleDb,
-  repoRows: readonly { user_id: number | string; repo_url: string }[],
+  userId: number,
+  repoUrl: string,
 ): Promise<TeamPatternSpec[]> {
-  if (repoRows.length === 0) return [];
-  const pairs = sql.join(
-    repoRows.map((r) => sql`(${Number(r.user_id)}::int, ${r.repo_url}::text)`),
-    sql`, `,
-  );
   const rows = (
     await db.execute(sql`
       SELECT id, name, regex, severity
         FROM repo_secret_patterns
-       WHERE (user_id, repo_url) IN (${pairs})
+       WHERE user_id = ${userId} AND repo_url = ${repoUrl}
          AND disabled_reason IS NULL
        ORDER BY id
     `)

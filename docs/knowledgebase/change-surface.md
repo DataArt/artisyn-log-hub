@@ -7,7 +7,7 @@ tags:
   - change-surface
   - concentration
   - aggregation
-generated: { by: "human:denistsyplakov", at: "2026-11-03T00:00:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-29T22:23:00+04:00" }
 ---
 
 # Change Surface
@@ -260,7 +260,9 @@ artisyn log of its own, so at changed-path write time the repo root may not have
    `log_type = 'artisyn'`, walking up `sessions.parent_session_id` (bounded, `depth < 50`).
 2. The artisyn ingest branch, after writing `git_repo_root`, calls
    `renormaliseSessionChangedPaths()` over that session and its descendants, rewriting the
-   normalised columns and the `cs_*` aggregates from the stored `raw_path`s.
+   normalised columns and the `cs_*` aggregates from the stored `raw_path`s, for all nodes together
+   in statements of up to 500 rows. A node without paths gets zero counters, or `NULL` ones while the
+   root is unknown.
 3. In the same transaction it then calls `rewriteSessionTreeFileStats()`
    (`session-file-stats-writer.ts`), which reparses the tree's stored `claude` /
    `claude-subagent` bodies and rewrites `session_file_stats` with the now-known roots and the

@@ -13,7 +13,6 @@ import {
   extractOkfNodeAccess,
   extractTurnCauses,
   type FileStatsByCategory,
-  type OkfNodeAccess,
 } from '../claude-derived-extract';
 import {
   type ClaudeStats,
@@ -26,12 +25,9 @@ import {
   type OkfNodeFactsInputs,
 } from '../okf/okf-node-facts';
 import { getServerBashParser } from '../okf/server-bash-parser';
+import type { OkfNodeAccess } from '../okf/okf-access-extractor';
 import { getServerShellParsers } from '../okf/server-shell-parsers';
-import {
-  computeChunkKey,
-  type OtelChunkSummary,
-  summarizeOtelChunk,
-} from '../otel-chunk';
+import { type IdentifiedOtelChunk, summarizeOtelChunk } from '../otel-chunk';
 import {
   type ParsedToolCallsLog,
   parseToolCallsLog,
@@ -69,7 +65,7 @@ interface OpTypes {
   };
   'otel-chunk': {
     inputs: null;
-    result: { chunkKey: string; summary: OtelChunkSummary };
+    result: IdentifiedOtelChunk;
   };
   /** In the order of `fileCategories`. */
   'file-stats': {
@@ -79,6 +75,14 @@ interface OpTypes {
   'okf-access': {
     inputs: Pick<ClaudeDerivedInputs, 'isSubagentLog' | 'repoRoots' | 'okf'>;
     result: OkfNodeAccess;
+  };
+  /** What depends on the repo roots of the tree; `fileStats` in the order of `fileCategories`. */
+  'file-stats-and-okf-access': {
+    inputs: Pick<
+      ClaudeDerivedInputs,
+      'isSubagentLog' | 'repoRoots' | 'fileCategories' | 'okf'
+    >;
+    result: Pick<ClaudeDerivedValues, 'fileStats' | 'okf'>;
   };
   'okf-facts': {
     inputs: OkfNodeFactsInputs;
@@ -128,17 +132,15 @@ export const EXTRACTION_OPS: {
     ),
   'turn-causes': (lines, inputs) =>
     Promise.resolve(extractTurnCauses(lines, inputs)),
-  'otel-chunk': (lines) => {
-    const chunkKey = computeChunkKey(lines);
-    return Promise.resolve({
-      chunkKey,
-      summary: summarizeOtelChunk(lines, chunkKey),
-    });
-  },
+  'otel-chunk': (lines) => Promise.resolve(summarizeOtelChunk(lines)),
   'file-stats': (lines, { repoRoots, fileCategories }) =>
     Promise.resolve(extractFileStats(lines, repoRoots, fileCategories)),
   'okf-access': async (lines, inputs) =>
     extractOkfNodeAccess(lines, await getServerShellParsers(), inputs),
+  'file-stats-and-okf-access': async (lines, inputs) => ({
+    fileStats: extractFileStats(lines, inputs.repoRoots, inputs.fileCategories),
+    okf: extractOkfNodeAccess(lines, await getServerShellParsers(), inputs),
+  }),
   'okf-facts': async (lines, inputs) =>
     extractOkfNodeFacts(lines, await getServerShellParsers(), inputs),
   'shell-invocations': (lines, { isSubagentLog }) =>

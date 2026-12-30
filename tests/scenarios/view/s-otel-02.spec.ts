@@ -24,6 +24,10 @@
 //     «personal» in P, linked to no team (0.05), «old» in P aged past the live window (0.09);
 //   - manager: «mgr» in A (0.30); member: «mem» in A (0.40).
 //
+// Task 2026-12-29-profiling-findings-fix adds the last step: who sees whom in `/live` and
+// `/live/status` for a caller in several teams of both access modes — a member who has not
+// acknowledged the disclosure, an ADLC trainer who is no manager, a non-owner of a transparent team.
+//
 // Code facts that differ from the design text:
 //   - the modal polls every OTEL_SESSION_POLL_MS (5 s), so «a value changes within 5 s» is
 //     checked with one poll interval of slack (10 s), measured on the page clock;
@@ -54,6 +58,7 @@ import {
 } from '../helpers/otel';
 import { ownRepoId } from '../helpers/prompt-session';
 import { addTeamRepo, createTeam, inviteAndAccept, setMemberRoles, skipNewUserNudge } from '../helpers/teams';
+import { SCENARIO_EMAIL_DOMAIN } from '../modes';
 
 // ---------------------------------------------------------------------------------------------
 // The Live routes (types: server/src/logs/otel/otel-live.types.ts), the fields the steps read
@@ -753,5 +758,74 @@ test('@S-OTEL-02 Live view: header entry, user-wide tree, node view, live update
     await expect(hinted.getByText('Edit email')).toHaveCount(0);
     await expect(hinted.locator('input[type="email"]')).toHaveCount(0);
     await hintCtx.close();
+  });
+
+  await test.step('FR-1 (2026-12-29 profiling-findings-fix). two teams of both access modes, /live and /live/status: a member who has not acknowledged is seen by nobody else in the restricted team, but always by themselves; a trainer-only caller sees only their own rows there; a non-owner of the transparent team sees every member', async () => {
+    const urlR2 = `https://git.arrakis.test/scn/${run}/live-scope-r`;
+    const urlT2 = `https://git.arrakis.test/scn/${run}/live-scope-t`;
+    const lead = await person('lead');
+    const trainer = await person('trainer');
+    const guest = await person('guest');
+    const scopeR = await createTeam(lead.user, `Live scope R ${run}`);
+    const scopeT = await createTeam(lead.user, `Live scope T ${run}`);
+    expect((await lead.user.api.patch(`/api/v1/teams/${scopeT}`, { data: { accessMode: 'transparent' } })).status()).toBe(200);
+    await inviteAndAccept(lead.user, trainer.user, scopeR, 'restricted');
+    await setMemberRoles(lead.user, scopeR, trainer.user.id, { isAdlcTrainer: true });
+    for (const p of [trainer, guest]) await inviteAndAccept(lead.user, p.user, scopeT, 'transparent');
+    // «Add anyway» makes an unregistered e-mail a member at once; the disclosure is pending until
+    // that user acknowledges it.
+    const lateEmail = `otel02-late-${run}@${SCENARIO_EMAIL_DOMAIN}`;
+    const forced = await lead.user.api.post(`/api/v1/teams/${scopeR}/invitations`, { data: { email: lateEmail, force: true } });
+    expect(forced.status()).toBe(201);
+    const lateUser = await users.user('user', { email: lateEmail });
+    const late: Person = { user: lateUser, apiKey: (await createApiKey(lateUser.api)).key };
+
+    const usd = { leadR: 0.11, trainerR: 0.12, lateR: 0.13, leadT: 0.02, trainerT: 0.03, guestT: 0.04 } as const;
+    type Name = keyof typeof usd;
+    const sids = {
+      leadR: await session(lead, 'scope-lead-r', urlR2, usd.leadR),
+      trainerR: await session(trainer, 'scope-trainer-r', urlR2, usd.trainerR),
+      lateR: await session(late, 'scope-late-r', urlR2, usd.lateR),
+      leadT: await session(lead, 'scope-lead-t', urlT2, usd.leadT),
+      trainerT: await session(trainer, 'scope-trainer-t', urlT2, usd.trainerT),
+      guestT: await session(guest, 'scope-guest-t', urlT2, usd.guestT),
+    } satisfies Record<Name, string>;
+    for (const s of Object.values(sids)) liveSids.add(s);
+    await addTeamRepo(lead.user, scopeR, urlR2);
+    await addTeamRepo(lead.user, scopeT, urlT2);
+
+    /** `p` sees exactly these sessions, each under its team, in both routes. */
+    const expectSees = async (label: string, p: Person, teams: Array<{ id: number; restricted: boolean; names: Name[] }>): Promise<void> => {
+      await keepLive();
+      const res = await liveApi(p.user);
+      const seen = res.nodes.filter((n) => n.type === 'session').map((n) => `${n.teamId}:${n.sessionUuid}`).sort();
+      expect(seen, `${label}: sessions by team`).toEqual(teams.flatMap((t) => t.names.map((n) => `${t.id}:${sids[n]}`)).sort());
+      expect(res.nodes.filter((n) => n.type === 'team').map((n) => n.teamId).sort(), `${label}: teams`).toEqual(teams.map((t) => t.id).sort());
+      const cost = (names: Name[]): string => String(names.reduce((sum, n) => sum + micros(usd[n]), 0));
+      for (const t of teams) {
+        const node = nodeOf(res, `team:${t.id}`);
+        expect(node.restricted, `${label}: team ${t.id} restricted`).toBe(t.restricted);
+        expect(node.totals, `${label}: totals of team ${t.id}`).toMatchObject({ costUsdMicros: cost(t.names), liveSessions: t.names.length });
+      }
+      const all = teams.flatMap((t) => t.names);
+      const totals = { liveSessions: all.length, costUsdMicros: cost(all) };
+      expect(homeOf(res).totals, `${label}: home`).toMatchObject(totals);
+      expect(await liveStatus(p.user), `${label}: header status`).toMatchObject({ live: true, ...totals });
+    };
+    const inT = { id: scopeT, restricted: false, names: ['leadT', 'trainerT', 'guestT'] as Name[] };
+
+    await expectSees('owner', lead, [{ id: scopeR, restricted: false, names: ['leadR', 'trainerR'] }, inT]);
+    await expectSees('trainer only', trainer, [{ id: scopeR, restricted: true, names: ['trainerR'] }, inT]);
+    await expectSees('non-owner of the transparent team', guest, [inT]);
+    await expectSees('member who has not acknowledged', late, [{ id: scopeR, restricted: true, names: ['lateR'] }]);
+    // As a manager the same member gets the team view: everyone who acknowledged, and still themselves.
+    await setMemberRoles(lead.user, scopeR, lateUser.id, { isManager: true });
+    await expectSees('manager who has not acknowledged', late, [{ id: scopeR, restricted: false, names: ['leadR', 'trainerR', 'lateR'] }]);
+    await expectSees('owner, the manager still not acknowledged', lead, [{ id: scopeR, restricted: false, names: ['leadR', 'trainerR'] }, inT]);
+
+    // Nothing is remembered between requests: the next one after the acknowledgement has the member.
+    const ack = await lateUser.api.post(`/api/v1/teams/${scopeR}/acknowledge-disclosure`, { data: { acknowledgedAccessMode: 'restricted' } });
+    expect(ack.status()).toBe(200);
+    await expectSees('owner after the acknowledgement', lead, [{ id: scopeR, restricted: false, names: ['leadR', 'trainerR', 'lateR'] }, inT]);
   });
 });

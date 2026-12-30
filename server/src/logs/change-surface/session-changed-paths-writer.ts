@@ -14,7 +14,7 @@
  * Both write the `cs_*` aggregates on `session_stats` in the same call, so the counters can
  * never describe a different set of rows than the table holds.
  */
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, inArray, sql } from 'drizzle-orm';
 import type { DrizzleDb } from '../../database/database.module';
 import { logs, sessionChangedPaths } from '../../database/schema/index';
 import { getDescendantSessionIds } from '../session-tree.sql';
@@ -39,6 +39,13 @@ import { normaliseChangedPath, truncateChangedPath } from './path-normalise';
  * rather than per path.
  */
 const INSERT_CHUNK_ROWS = 500;
+
+/** The new rows and counters of one session node. */
+interface NodeChangedPaths {
+  sessionRowId: number;
+  facts: ChangedPathFact[];
+  counters: SessionChangeSurfaceCounters;
+}
 
 /**
  * Turns the extractor's raw per-`file_path` facts into stored rows: normalise against the
@@ -161,23 +168,44 @@ function hasKnownRoot(
   );
 }
 
-/** Deletes a node's rows and inserts the given facts, chunked. */
-async function replaceRows(
-  db: DrizzleDb,
+/** Normalises one node's raw paths against the candidate roots and counts them. */
+function buildNode(
   sessionRowId: number,
-  facts: readonly ChangedPathFact[],
+  rawPaths: readonly RawChangedPath[],
+  candidateRoots: readonly (string | null | undefined)[],
+): NodeChangedPaths {
+  const facts = buildChangedPathFacts(rawPaths, candidateRoots);
+  return {
+    sessionRowId,
+    facts,
+    counters: countersFor(facts, hasKnownRoot(candidateRoots)),
+  };
+}
+
+/**
+ * Replaces the rows and the counters of the given nodes, each listed once. Rows of several nodes
+ * share an `INSERT`; a node without paths still gets its counters.
+ */
+async function replaceNodes(
+  db: DrizzleDb,
+  nodes: readonly NodeChangedPaths[],
 ): Promise<void> {
+  if (nodes.length === 0) return;
   // Delete-then-insert rather than an upsert, mirroring `session-tool-stats-writer.ts`: the
   // set of paths a session touched can *shrink* when a longer body replaces a shorter one or
   // an extractor fix is recomputed, and an upsert would leave the stale rows behind. Every
   // caller runs inside the upload/recompute transaction, so the gap is never observable.
+  const ids = `{${nodes.map((node) => node.sessionRowId).join(',')}}`;
   await db
     .delete(sessionChangedPaths)
-    .where(eq(sessionChangedPaths.sessionId, sessionRowId));
+    .where(sql`${sessionChangedPaths.sessionId} = ANY(${ids}::int[])`);
 
-  for (let i = 0; i < facts.length; i += INSERT_CHUNK_ROWS) {
+  const rows = nodes.flatMap(({ sessionRowId, facts }) =>
+    facts.map((fact) => ({ sessionRowId, fact })),
+  );
+  for (let i = 0; i < rows.length; i += INSERT_CHUNK_ROWS) {
     await db.insert(sessionChangedPaths).values(
-      facts.slice(i, i + INSERT_CHUNK_ROWS).map((fact) => ({
+      rows.slice(i, i + INSERT_CHUNK_ROWS).map(({ sessionRowId, fact }) => ({
         sessionId: sessionRowId,
         pathKey: fact.pathKey,
         rawPath: fact.rawPath,
@@ -198,6 +226,13 @@ async function replaceRows(
       })),
     );
   }
+
+  for (let i = 0; i < nodes.length; i += INSERT_CHUNK_ROWS) {
+    await upsertSessionChangeSurfaceCounters(
+      db,
+      nodes.slice(i, i + INSERT_CHUNK_ROWS),
+    );
+  }
 }
 
 /**
@@ -215,14 +250,9 @@ export async function upsertSessionChangedPaths(
   rawPaths: readonly RawChangedPath[],
   candidateRoots: readonly (string | null | undefined)[],
 ): Promise<SessionChangeSurfaceCounters> {
-  const repoRootKnown = hasKnownRoot(candidateRoots);
-  const facts = buildChangedPathFacts(rawPaths, candidateRoots);
-
-  await replaceRows(db, sessionRowId, facts);
-
-  const counters = countersFor(facts, repoRootKnown);
-  await upsertSessionChangeSurfaceCounters(db, sessionRowId, counters);
-  return counters;
+  const node = buildNode(sessionRowId, rawPaths, candidateRoots);
+  await replaceNodes(db, [node]);
+  return node.counters;
 }
 
 /** The stored columns re-normalisation needs — everything except the normalised ones. */
@@ -234,6 +264,14 @@ interface StoredRawRow {
   diffCoveredCalls: number;
   linesAdded: number;
   linesRemoved: number;
+}
+
+/** What {@link renormaliseSessionChangedPaths} resolved for the tree under a session. */
+export interface NormalisedTree {
+  /** The session itself and its live descendants. */
+  treeIds: number[];
+  /** The candidate repo roots of every node ({@link resolveSessionRepoRoots}). */
+  repoRoots: string[];
 }
 
 /**
@@ -249,11 +287,13 @@ interface StoredRawRow {
  * `0 files · 0 folders` once the root is known. "The extractor ran for
  * this node" is defined as "the node has a `claude`/`claude-subagent` log", which is exactly
  * the condition under which {@link upsertSessionChangedPaths} was called for it.
+ *
+ * Returns the nodes and roots of the tree for the file-stats step of the same transaction.
  */
 export async function renormaliseSessionChangedPaths(
   db: DrizzleDb,
   rootSessionRowId: number,
-): Promise<void> {
+): Promise<NormalisedTree> {
   const descendantsByRoot = await getDescendantSessionIds(db, [
     rootSessionRowId,
   ]);
@@ -266,8 +306,7 @@ export async function renormaliseSessionChangedPaths(
 
   // One resolution for the whole tree: the walk starts at the node and climbs to the root's
   // `artisyn` log, so every node in this tree resolves to the same candidate roots anyway.
-  const candidateRoots = await resolveSessionRepoRoots(db, rootSessionRowId);
-  const repoRootKnown = hasKnownRoot(candidateRoots);
+  const repoRoots = await resolveSessionRepoRoots(db, rootSessionRowId);
 
   const storedRows = (await db
     .select({
@@ -312,16 +351,11 @@ export async function renormaliseSessionChangedPaths(
     ...extractedNodes.map((row) => row.sessionId),
   ]);
 
-  for (const sessionRowId of nodeIds) {
-    const facts = buildChangedPathFacts(
-      rawBySession.get(sessionRowId) ?? [],
-      candidateRoots,
-    );
-    await replaceRows(db, sessionRowId, facts);
-    await upsertSessionChangeSurfaceCounters(
-      db,
-      sessionRowId,
-      countersFor(facts, repoRootKnown),
-    );
-  }
+  await replaceNodes(
+    db,
+    [...nodeIds].map((sessionRowId) =>
+      buildNode(sessionRowId, rawBySession.get(sessionRowId) ?? [], repoRoots),
+    ),
+  );
+  return { treeIds, repoRoots };
 }

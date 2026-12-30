@@ -29,8 +29,9 @@ longer written) and no tab reads them: rules 13–16 now feed only the sequence 
 
 ## Code
 
-- Implementation: `server/src/logs/okf/okf-access-extractor.ts` (`extractOkfDetail`,
-  `extractOkfAccess` = its `.access`). The path-producing stage (rules 3–5: tool call → absolute
+- Implementation: `server/src/logs/okf/okf-access-extractor.ts` (`extractOkfDetail`;
+  `extractOkfAccessOnly` = its `access` and `truncated`, without the pass over the node's earlier
+  text that rule 15 needs; `extractOkfAccess` = the `access` of that). The path-producing stage (rules 3–5: tool call → absolute
   paths with op, range, pattern, folder flag) is `extractOkfAccessPaths` of the repo-local package
   `@loghub/okf-access` (`packages/okf-access/src/extract.ts`, with `toolResultBytes`, `toAbsolute`,
   `globStaticPrefix`, `resolveRepoPath`, `collapseRepoRelative`, `msysToWindows`,
@@ -60,7 +61,7 @@ longer written) and no tab reads them: rules 13–16 now feed only the sequence 
     optimising the PowerShell grammar takes about 390 MB for a moment and gets a worker of a 448 MB
     container killed.
 - Callers: `server/src/logs/okf/okf-access-writer.ts` (`writeSessionOkfAccess`,
-  `rebuildNodeOkfAccess`) from ingest, import, the file-stats heal, the
+  `rebuildNodeOkfAccess`, `writeOkfNodeAccess`) from ingest, import, the file-stats heal, the
   shell-figures backfill and `recompute-all-sessions`; `okf-node-facts.ts` for the facts route.
 - Twins: none.
 - Test: `server/src/logs/okf/okf-access-extractor.algo.spec.ts` (jest, with the real server

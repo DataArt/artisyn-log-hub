@@ -48,11 +48,15 @@ import { WORKFLOWS_VERSION } from './workflow-extractor';
  * 2026-11-23-session-logs-streaming) follow the same rule: written only when `stats.workflows`
  * is non-null (a root transcript). Rows written before 0096 keep `workflows_version` NULL until
  * `WorkflowsBackfillService` fills them.
+ *
+ * With `deferModel` the caller runs `registerUnpricedModels` for the session's model itself, in
+ * the same transaction.
  */
 export async function upsertSessionStatsRow(
   db: DrizzleDb,
   sessionRowId: number,
   stats: ClaudeStats,
+  { deferModel = false }: { deferModel?: boolean } = {},
 ): Promise<void> {
   const listFlagCols = stats.listFlags
     ? {
@@ -153,7 +157,7 @@ export async function upsertSessionStatsRow(
   // here (the single session_stats writer for transcripts) covers the upload, import and
   // recompute-all-sessions paths at once. Runs on the caller's handle, so it joins the same
   // transaction; errors are not swallowed.
-  await registerUnpricedModels(db, [stats.model]);
+  if (!deferModel) await registerUnpricedModels(db, [stats.model]);
 }
 
 /** Rows per `session_request_ids` insert — well under Postgres' 65535 bind-parameter cap. */
@@ -364,8 +368,8 @@ export interface SessionChangeSurfaceCounters {
 }
 
 /**
- * Upserts ONLY the four `cs_*` columns (+ `updated_at`) for one session — the sole writer of
- * them, exactly as `upsertSessionTelemetryCost()` is the sole writer of `telemetry_cost`.
+ * Upserts ONLY the four `cs_*` columns (+ `updated_at`) of the given sessions, each listed
+ * once — the sole writer of them, exactly as `upsertSessionTelemetryCost()` is the sole writer of `telemetry_cost`.
  *
  * Creates the `session_stats` row when there is none, so a node whose changed paths are
  * renormalised before its transcript was ever extracted still records its marker. Never
@@ -378,30 +382,36 @@ export interface SessionChangeSurfaceCounters {
  */
 export async function upsertSessionChangeSurfaceCounters(
   db: DrizzleDb,
-  sessionRowId: number,
-  counters: SessionChangeSurfaceCounters,
+  rows: readonly {
+    sessionRowId: number;
+    counters: SessionChangeSurfaceCounters;
+  }[],
 ): Promise<void> {
+  if (rows.length === 0) return;
+  const updatedAt = new Date();
   await db
     .insert(sessionStats)
-    .values({
-      sessionId: sessionRowId,
-      csChangedFiles: counters.changedFiles,
-      csFoldersTouched: counters.foldersTouched,
-      csOutsideRepoFiles: counters.outsideRepoFiles,
-      csComputedAt: counters.computedAt,
-      updatedAt: new Date(),
-    })
+    .values(
+      rows.map(({ sessionRowId, counters }) => ({
+        sessionId: sessionRowId,
+        csChangedFiles: counters.changedFiles,
+        csFoldersTouched: counters.foldersTouched,
+        csOutsideRepoFiles: counters.outsideRepoFiles,
+        csComputedAt: counters.computedAt,
+        updatedAt,
+      })),
+    )
     .onConflictDoUpdate({
       target: sessionStats.sessionId,
       set: {
         // Every column in `values()` above must also be here — a column missing from this
         // block silently keeps its old value on every re-upload and every recompute, since
         // the row already exists and only the conflict path runs.
-        csChangedFiles: counters.changedFiles,
-        csFoldersTouched: counters.foldersTouched,
-        csOutsideRepoFiles: counters.outsideRepoFiles,
-        csComputedAt: counters.computedAt,
-        updatedAt: new Date(),
+        csChangedFiles: sql`excluded.cs_changed_files`,
+        csFoldersTouched: sql`excluded.cs_folders_touched`,
+        csOutsideRepoFiles: sql`excluded.cs_outside_repo_files`,
+        csComputedAt: sql`excluded.cs_computed_at`,
+        updatedAt: sql`excluded.updated_at`,
       },
     });
 }

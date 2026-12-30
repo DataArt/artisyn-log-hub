@@ -21,7 +21,6 @@ import { OKF_PATH_MAX_CHARS } from './okf-constants';
 import {
   OKF_SNAPSHOT_ID_RE,
   OKF_SNAPSHOT_MAX_BYTES,
-  resolveRootSessionDbId,
   type OkfSnapshotBundle,
 } from './okf-snapshot';
 
@@ -328,19 +327,21 @@ function buildGuardStubBody(
  * `droppedRoots` — logged and shown, never hidden. A no-op when the upload carries no such line
  * (old hooks, old zips).
  *
+ * `loadRootId` gives the root of the session's tree; it is called at most once.
+ *
  * Returns `true` when this call bound a NEW key (the guard stub included) — only then the caller
  * rebuilds the tree's OKF access rows; a content-only change of a known key does not.
  */
 export async function storeAndBindOkfExternalSnapshots(
   tx: DrizzleDb,
   userId: number,
-  sessionRowId: number,
+  loadRootId: () => Promise<number>,
   lines: LineSource,
 ): Promise<boolean> {
   const bodies = extractOkfExternalSnapshots(lines);
   if (bodies.length === 0) return false;
 
-  const rootId = await resolveRootSessionDbId(tx, sessionRowId);
+  const rootId = await loadRootId();
   const existing = await tx
     .select({
       bundleKey: sessionOkfExternalBundles.bundleKey,

@@ -14,6 +14,7 @@
  * Pure: no DB, no Nest.
  */
 import type { LineSource } from './body-blocks/line-source';
+import { extractAlone, type LineExtractor } from './body-blocks/shared-walk';
 import { ownString } from './own-string';
 import {
   parseTaskNotification,
@@ -128,9 +129,16 @@ function notificationXml(
 export function collectBackgroundTaskNotifications(
   lines: LineSource,
 ): Map<string, BackgroundTaskNotification> {
+  return extractAlone(lines, backgroundNotificationsExtractor());
+}
+
+/** {@link collectBackgroundTaskNotifications} for a shared pass. */
+export function backgroundNotificationsExtractor(): LineExtractor<
+  Map<string, BackgroundTaskNotification>
+> {
   const fromUser = new Map<string, BackgroundTaskNotification>();
   const fromEnqueue = new Map<string, BackgroundTaskNotification>();
-  lines.only(['user-text', 'queue-operation']).forEach((line, lineIndex) => {
+  const readLine = (line: object, lineIndex: number): void => {
     const found = notificationXml(line);
     if (found === null) return;
     const parsed = parseTaskNotification(found.xml);
@@ -146,11 +154,16 @@ export function collectBackgroundTaskNotifications(
       ts: parseTs((line as Record<string, unknown>)['timestamp']),
       lineIndex,
     });
-  });
-  for (const [taskId, n] of fromEnqueue) {
-    if (!fromUser.has(taskId)) fromUser.set(taskId, n);
-  }
-  return fromUser;
+  };
+  return {
+    consumer: { kinds: ['user-text', 'queue-operation'], line: readLine },
+    result() {
+      for (const [taskId, n] of fromEnqueue) {
+        if (!fromUser.has(taskId)) fromUser.set(taskId, n);
+      }
+      return fromUser;
+    },
+  };
 }
 
 /**

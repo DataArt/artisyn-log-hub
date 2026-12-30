@@ -326,7 +326,7 @@ The budgets scenario S-BUDG-01 (`tests/scenarios/view/s-budg-01.spec.ts`, mode A
 `helpers/budgets.ts`) walks a personal-repository budget end to end: Settings › Budgets, the Spend
 tab with a session whose OTEL cost beats its hook cost (DD-5 of the budgets task), the threshold
 job (`FAST_TICK_ENV.BUDGET_CHECK_INTERVAL_MS`, 200 ms) with the bell, banner and tray, Analytics ›
-Budget burn, Reports › Budget with its PDF, the help page and the event log after a delete. Team
+Budget burn, Reports › Budget with its PDF, the help page and the event log after a delete, and a budget whose check fails next to a healthy one. Team
 budgets for a manager and a plain member are steps 15–18 of S-TEAM-02; the one threshold email
 through Mailpit is step 12 of S-AUTH-01 (mode B).
 
@@ -351,7 +351,7 @@ severities, the staged key file, the deny-rules default vs an older hook, cross-
 «others», the join warning, team patterns (save check, re-scan, the time-limit disable),
 aggregates per access mode, the session Secrets tab placement and dot, Logs markers and the red MCP
 card, the three OK scopes and Undo, an explicit secret-file list, an append scan that keeps the
-earlier finding rows, delete from an occurrence row, and no value in the secret tables, API
+earlier finding rows, a pattern added while a scan batch is running, delete from an occurrence row, and no value in the secret tables, API
 answers or the stand log. The stand polls the scan every second (`SECRET_SCAN_INTERVAL_MS`,
 `modes.ts`).
 
@@ -384,7 +384,7 @@ has no stand. A new command or call in that document may need a change here.
 
 S-PROF-01 (`tests/scenarios/platform/s-prof-01.spec.ts`, mode A, `@serial`, on a stand of its own with
 `LOGHUB_PROFILING=1` and two cluster workers) covers the profiling mode: the units recorded in
-`logs/perf/`, findings forced from the page, Admin → Profiling, the refusals of `tab-summary` and the
+`logs/perf/`, one request per list on a page load of Home (step 5), findings forced from the page, Admin → Profiling, the refusals of `tab-summary` and the
 14-day retention. Step 2 also guards the probe: it fails with one list of every job or upload method the probe did
 not find and every unit of `EXPECTED_UNITS` (`server/profiling/units.cjs`) that did not run. After a
 rename of a job's class or method, change the entry there. The mode off is step 12 of S-PLAT-01; the

@@ -16,6 +16,9 @@
 // summed size of a session's wrapper files, so a same-size rewrite is seen only by the v2
 // manifest's fingerprint, and the hook re-sends the `tool-calls` log.
 //
+// Step 10 (2026-12-29-profiling-findings-fix, FR-12) makes the trees of two owners of the same URL
+// stale in one statement, so one rebuild batch takes both: each keeps its owner's tool list.
+//
 // Replaces: none (new functionality).
 import { randomBytes } from 'crypto';
 import * as fs from 'fs';
@@ -555,5 +558,56 @@ test('@S-REPO-17 Tools/MCP tab: configured tools, MCP and wrapped CLI calls, cal
     } finally {
       dirs.cleanup();
     }
+  });
+
+  await test.step('10. two owners of one URL with different tool lists in one rebuild batch: each tree has the CLI calls of its owner’s list only', async () => {
+    const outsiderRepo = await ownRepoId(outsider.api, repoUrl);
+    const put = await outsider.api.put(`/api/v1/repositories/${outsiderRepo}/tool-monitoring/config`, {
+      data: { paused: false, tools: [{ name: 'rg', enabled: true, capture: 'full' }] },
+    });
+    expect(put.status(), await put.text()).toBe(200);
+
+    const trees = [
+      { user: owner, key: ownerKey, repo: repoId, sessionId: sid('batch-owner'), tools: ['ce', 'find'] },
+      { user: outsider, key: outsiderKey, repo: outsiderRepo, sessionId: sid('batch-outsider'), tools: ['rg'] },
+    ];
+    for (const t of trees) {
+      await uploadToolSessionTree(
+        api,
+        t.key,
+        {
+          sessionId: t.sessionId,
+          repoUrl,
+          prompt: `batch ${run}`,
+          steps: [
+            { bash: 'ce status', result: 'clean' },
+            { bash: 'find src -name a.ts', result: 'src/a.ts' },
+            { bash: 'rg todo src', result: 'src/a.ts: todo' },
+          ],
+        },
+        { db, userId: t.user.id },
+      );
+    }
+    const toolsOf = async (t: (typeof trees)[number]) => {
+      const res = await t.user.api.get(`/api/v1/repositories/${t.repo}/tool-monitoring/calls`, { params: { sessionId: t.sessionId } });
+      expect(res.status()).toBe(200);
+      return ((await res.json()) as CallsPage).items.map((c) => c.tool).sort();
+    };
+    const expectOwnLists = async (what: string) => {
+      for (const t of trees) {
+        await expect.poll(() => toolsOf(t), { message: `${what}: ${t.sessionId}`, timeout: scaled(30_000) }).toEqual(t.tools);
+      }
+    };
+    await expectOwnLists('after the upload');
+
+    // One statement: the stored rows go, and both trees become stale at the same moment.
+    const stale = await db.query(
+      `WITH ids AS (SELECT id FROM sessions WHERE session_id = ANY($1::text[])),
+            gone AS (DELETE FROM session_tool_usage WHERE session_id IN (SELECT id FROM ids))
+       UPDATE sessions SET tool_usage_version = NULL WHERE id IN (SELECT id FROM ids)`,
+      [trees.map((t) => t.sessionId)],
+    );
+    expect(stale.rowCount).toBe(2);
+    await expectOwnLists('after the common batch');
   });
 });

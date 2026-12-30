@@ -24,6 +24,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useM2mAdminState } from '../../hooks/useM2mAdminState';
 import { useProfilingState } from '../../hooks/useProfilingState';
 import { helpNav } from '../../help/articles';
+import { LATE_LIST_STALE_MS } from '../../lib/list-stale-time';
 import type { RepositorySession } from '../../../models/repositories';
 import type { Team } from '../../../models/teams';
 import type { TabVisibilityContext } from '../../tab-ids';
@@ -135,8 +136,13 @@ export function useNavTreeInput(): NavTreeInputState {
   const myReposQuery = useQuery({
     queryKey: ['my-repos'],
     queryFn: fetchMyRepositories,
+    staleTime: LATE_LIST_STALE_MS,
   });
-  const teamsQuery = useQuery({ queryKey: ['teams'], queryFn: fetchTeams });
+  const teamsQuery = useQuery({
+    queryKey: ['teams'],
+    queryFn: fetchTeams,
+    staleTime: LATE_LIST_STALE_MS,
+  });
   const teams = teamsQuery.data ?? EMPTY_TEAMS;
   // Teams the viewer belongs to (an admin's `['teams']` may list others, as in AppLeftNav).
   const myTeams = useMemo(
@@ -149,6 +155,7 @@ export function useNavTreeInput(): NavTreeInputState {
     queries: myTeams.map((team) => ({
       queryKey: ['team-repos', team.id],
       queryFn: () => fetchTeamRepositories(team.id),
+      staleTime: LATE_LIST_STALE_MS,
     })),
     combine: (results) => ({
       pending: results.some((q) => q.isPending),

@@ -59,7 +59,10 @@ import {
   type CauseStatsScope,
 } from './session-cause-stats-writer';
 import { replaceSessionFileStats } from './session-file-stats-writer';
-import { loadFilteredLinkIds } from './session-rules/session-rules.sql';
+import {
+  FILTERED_LINK_CONDITION,
+  loadFilteredLinkIds,
+} from './session-rules/session-rules.sql';
 import { getDescendantSessionIds, topAncestorIdsSql } from './session-tree.sql';
 import {
   teamSessionCondition,
@@ -79,7 +82,11 @@ import { upsertSessionToolStatsRows } from './session-tool-stats-writer';
 import { recomputeSessionCosts } from './session-cost/session-cost-writer';
 import { upsertSessionHarnessUsageRows } from './session-harness-usage-writer';
 import { rebuildNodeOkfAccess } from './okf/okf-access-writer';
-import type { TeamScope } from './team-scope';
+import {
+  decideTeamScope,
+  type TeamAccessMode,
+  type TeamScope,
+} from './team-scope';
 import {
   DEFAULT_TEAM_VIEW_CONFIG,
   deleteTeamRepoConfig,
@@ -519,68 +526,77 @@ export class RepositoriesService {
       .where(eq(teams.id, teamId));
     const filteredLinkIds = await loadFilteredLinkIds(this.db, teamId);
 
-    const isTeamOwner = row?.ownerId === user.id;
-    const isManager = row?.memberUserId != null && row.isManager === true;
-    const isAdlcTrainer =
-      row?.memberUserId != null && row.isAdlcTrainer === true;
-
-    // A missing team row behaves like the restrictive default rather than throwing:
-    // authorization itself is `assertRepoAccess`/`TeamAccessGuard`'s job, not the
-    // scope resolver's.
-    if (row?.accessMode === 'transparent') {
-      return {
-        accessMode: 'transparent',
-        visibility: 'team-with-prompts',
-        visibleUserIds: null,
-        filteredLinkIds,
-        analyticsAllowed: true,
-        isTeamOwner,
-        isManager,
-        isAdlcTrainer,
-        teamId,
-      };
+    const facts = { team: row, filteredLinkIds, acknowledgedUserIds: [] };
+    const scope = decideTeamScope(user, teamId, facts);
+    // Only a team-wide `restricted` scope depends on who has acknowledged the disclosure.
+    if (
+      scope.accessMode !== 'restricted' ||
+      scope.visibility !== 'team-with-prompts'
+    ) {
+      return scope;
     }
-
-    // Restricted. Role flags only ever matter here.
-    const seesTeam = isTeamOwner || isManager || isAdlcTrainer;
-
-    if (!seesTeam) {
-      return {
-        accessMode: 'restricted',
-        visibility: 'own-only',
-        visibleUserIds: [user.id],
-        filteredLinkIds,
-        analyticsAllowed: false,
-        isTeamOwner,
-        isManager,
-        isAdlcTrainer,
-        teamId,
-      };
-    }
-
-    return {
-      accessMode: 'restricted',
-      // A manager is a co-owner (2026-12-09): the owner's view, prompts included.
-      visibility: 'team-with-prompts',
-      visibleUserIds: await this.resolveAcknowledgedUserIds(teamId, user.id),
-      filteredLinkIds,
-      analyticsAllowed: isTeamOwner || isManager,
-      isTeamOwner,
-      isManager,
-      isAdlcTrainer,
-      teamId,
-    };
+    return decideTeamScope(user, teamId, {
+      ...facts,
+      acknowledgedUserIds: await this.loadAcknowledgedUserIds(teamId),
+    });
   }
 
   /**
-   * The user ids a team-wide `restricted` scope may read: every member who has
-   * acknowledged the disclosure, always unioned with the caller's own
-   * id — a caller never loses sight of their own sessions, acknowledged or not.
+   * {@link resolveTeamScope} for several teams in one query, whatever their number. Every asked
+   * team has an entry; one without a row gets the restrictive default. A single team stays on
+   * `resolveTeamScope`, which is faster for one.
    */
-  private async resolveAcknowledgedUserIds(
-    teamId: number,
-    callerUserId: number,
-  ): Promise<number[]> {
+  async resolveTeamScopes(
+    user: AuthUser,
+    teamIds: readonly number[],
+  ): Promise<Map<number, TeamScope>> {
+    if (teamIds.length === 0) return new Map();
+    const result = await this.db.execute<{
+      id: number;
+      access_mode: TeamAccessMode;
+      owner_id: number;
+      member_user_id: number | null;
+      is_manager: boolean | null;
+      is_adlc_trainer: boolean | null;
+      acknowledged: number[];
+      filtered_link_ids: number[];
+    }>(sql`
+      SELECT t.id, t.access_mode, t.owner_id,
+             me.user_id AS member_user_id, me.is_manager, me.is_adlc_trainer,
+             COALESCE((
+               SELECT array_agg(tm.user_id) FROM team_members tm
+                WHERE tm.team_id = t.id AND tm.disclosure_acknowledged_at IS NOT NULL
+             ), '{}'::int[]) AS acknowledged,
+             COALESCE((
+               SELECT array_agg(tr.id ORDER BY tr.id) FROM team_repositories tr
+                WHERE tr.team_id = t.id AND ${FILTERED_LINK_CONDITION}
+             ), '{}'::int[]) AS filtered_link_ids
+        FROM teams t
+        LEFT JOIN team_members me ON me.team_id = t.id AND me.user_id = ${user.id}
+       WHERE t.id = ANY(${`{${teamIds.join(',')}}`}::int[])
+    `);
+    const rows = new Map(result.rows.map((row) => [row.id, row]));
+    return new Map(
+      teamIds.map((teamId) => {
+        const row = rows.get(teamId);
+        const scope = decideTeamScope(user, teamId, {
+          team: row && {
+            accessMode: row.access_mode,
+            ownerId: row.owner_id,
+            memberUserId: row.member_user_id,
+            isManager: row.is_manager,
+            isAdlcTrainer: row.is_adlc_trainer,
+          },
+          acknowledgedUserIds: row?.acknowledged ?? [],
+          filteredLinkIds: row?.filtered_link_ids ?? [],
+        });
+        return [teamId, scope];
+      }),
+    );
+  }
+
+  /** The members of `teamId` who have acknowledged the disclosure. */
+  private async loadAcknowledgedUserIds(teamId: number): Promise<number[]> {
     const rows = await this.db
       .select({ userId: teamMembers.userId })
       .from(teamMembers)
@@ -590,8 +606,7 @@ export class RepositoriesService {
           isNotNull(teamMembers.disclosureAcknowledgedAt),
         ),
       );
-
-    return [...new Set([callerUserId, ...rows.map((r) => r.userId)])];
+    return rows.map((r) => r.userId);
   }
 
   /**
@@ -809,62 +824,61 @@ export class RepositoriesService {
    * `userConfig` is always the caller's own personal config for the URL (looked up by URL,
    * not by `repoId`, so a member opening a colleague's repository row sees their own), and
    * `teamConfig` the single config of the resolved team for the URL.
+   *
+   * `loadedRepo` is the row the access check loaded; without it the row is loaded here.
    */
   async getRepoSettings(
     userId: number,
     repoId: number,
     teamId?: number,
+    loadedRepo?: RepositoryRow,
   ): Promise<RepoSettingsResponse> {
-    const [repo] = await this.db
-      .select()
-      .from(repositories)
-      .where(eq(repositories.id, repoId));
-
-    if (!repo) {
-      throw new NotFoundException('Repository not found');
-    }
+    const { repoUrl } = loadedRepo ?? (await this.loadRepo(repoId));
 
     const resolvedTeamId =
-      teamId ?? (await resolveUserTeamForUrl(this.db, userId, repo.repoUrl));
+      teamId ?? (await resolveUserTeamForUrl(this.db, userId, repoUrl));
     const canEditTeamConfig =
       resolvedTeamId !== null
         ? await this.isTeamOwnerOrManager(resolvedTeamId, userId)
         : false;
 
-    const { config: effectiveConfig } = await this.resolveEffectiveConfig(
-      userId,
-      repo.repoUrl,
-      teamId,
-    );
-
-    // `sessionAttribution` is resolved by the dedicated team-only path, not
-    // `resolveEffectiveConfig()`'s personal-then-team walk, so the settings tab reads a
-    // `sessionAttribution` block that correctly answers "no team at all" (`null`).
-    const { config: teamOnlySessionAttribution } =
-      await this.resolveTeamOnlyConfig(userId, repo.repoUrl, teamId);
-
-    const userConfig = await findPersonalRepoConfig(
-      this.db,
-      userId,
-      repo.repoUrl,
-    );
+    const userConfig = await findPersonalRepoConfig(this.db, userId, repoUrl);
     const teamConfig =
       resolvedTeamId !== null
-        ? ((await findTeamRepoConfig(this.db, resolvedTeamId, repo.repoUrl))
+        ? ((await findTeamRepoConfig(this.db, resolvedTeamId, repoUrl))
             ?.config ?? null)
         : null;
+
+    // The rule of `resolveEffectiveConfig()` over the configs loaded above.
+    const effectiveConfig =
+      (teamId === undefined ? userConfig : null) ??
+      teamConfig ??
+      DEFAULT_TEAM_VIEW_CONFIG;
 
     return {
       effectiveConfig: {
         ...effectiveConfig,
+        // Team-only, the rule of `resolveTeamOnlyConfig()`: the team's block wins even when the
+        // personal config is in force.
         sessionAttribution:
-          teamOnlySessionAttribution ?? effectiveConfig.sessionAttribution,
+          teamConfig?.sessionAttribution ?? effectiveConfig.sessionAttribution,
       },
       teamConfig,
       userConfig,
       teamId: resolvedTeamId,
       canEditTeamConfig,
     };
+  }
+
+  private async loadRepo(repoId: number): Promise<RepositoryRow> {
+    const [repo] = await this.db
+      .select()
+      .from(repositories)
+      .where(eq(repositories.id, repoId));
+    if (!repo) {
+      throw repositoryNotFound();
+    }
+    return repo;
   }
 
   /**
@@ -1242,15 +1256,9 @@ export class RepositoriesService {
     repoId: number,
     config: RepoConfigJson | null,
     teamId?: number,
+    loadedRepo?: RepositoryRow,
   ): Promise<RepoSettingsResponse> {
-    const [repo] = await this.db
-      .select()
-      .from(repositories)
-      .where(eq(repositories.id, repoId));
-
-    if (!repo) {
-      throw new NotFoundException('Repository not found');
-    }
+    const repo = loadedRepo ?? (await this.loadRepo(repoId));
 
     let targetTeamId: number | null;
     if (teamId !== undefined) {
@@ -1276,7 +1284,7 @@ export class RepositoriesService {
         this.recomputeTeamScope(targetTeamId, repo.repoUrl),
       );
     }
-    return this.getRepoSettings(userId, repoId, teamId);
+    return this.getRepoSettings(userId, repoId, teamId, repo);
   }
 
   /**
@@ -1327,18 +1335,12 @@ export class RepositoriesService {
     userId: number,
     repoId: number,
     config: RepoConfigJson | null,
+    loadedRepo?: RepositoryRow,
   ): Promise<RepoSettingsResponse> {
-    const [repo] = await this.db
-      .select()
-      .from(repositories)
-      .where(eq(repositories.id, repoId));
-
-    if (!repo) {
-      throw new NotFoundException('Repository not found');
-    }
+    const repo = loadedRepo ?? (await this.loadRepo(repoId));
 
     await this.storeUserConfig(userId, repoId, config);
-    return this.getRepoSettings(userId, repoId);
+    return this.getRepoSettings(userId, repoId, undefined, repo);
   }
 
   /**
@@ -1486,15 +1488,9 @@ export class RepositoriesService {
     repoId: number,
     teamId: number | undefined,
     filters: { from: Date; to: Date; userId?: number },
+    loadedRepo?: RepositoryRow,
   ): Promise<ExportSessionRow[]> {
-    const [repo] = await this.db
-      .select()
-      .from(repositories)
-      .where(eq(repositories.id, repoId));
-
-    if (!repo) {
-      throw repositoryNotFound();
-    }
+    const repo = loadedRepo ?? (await this.loadRepo(repoId));
 
     // Resolve repo id(s): in team view, the team's rows for the URL owned by current
     // members — never a fallback to `repoId` (FR-1).

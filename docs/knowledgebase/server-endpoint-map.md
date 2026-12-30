@@ -63,6 +63,8 @@ Most repository routes are only `session`-guarded; the real check is in the hand
   be a member of that team, the team must link the repo's URL **and the row's owner must be a
   current member** (FR-1). Every refusal is the same 404 `Repository not found` as an unknown id
   (FR-6). A non-positive `teamId` → 400. Repos are private to their owner even for an admin.
+  It returns the row: pass it on (the optional last argument `loadedRepo`) instead of reading it
+  again; `TeamAccessGuard` leaves the team row on `request.team` for the same purpose.
 - **Team-context data = the current members' repository rows** (`logs/team-member-repos.sql.ts`,
   `teamMemberRepoRowsSelect`): linked URL ∩ rows owned by current members. `resolveRepoIds`,
   `assertSessionVisible`, `resolveSessionLogsAccess` and `buildSessionListConditions` read it,

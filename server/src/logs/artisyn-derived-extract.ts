@@ -1,20 +1,22 @@
 import { createHash } from 'crypto';
 import {
   type CodeInventoryEvent,
-  extractCodeInventory,
-  extractEditResultRecords,
-  extractFirstPrompt,
-  extractGitBranch,
-  extractGitRoots,
-  extractHookStatus,
-  extractOtelStatus,
-  extractRepoUrls,
-  extractTimestampRange,
+  codeInventoryExtractor,
+  editResultRecordsExtractor,
+  firstPromptExtractor,
+  gitBranchExtractor,
+  type GitRoots,
+  gitRootsExtractor,
   type HookEditRecordIndex,
   type HookStatusEvent,
+  hookStatusExtractor,
   type OtelStatusEvent,
+  otelStatusExtractor,
+  repoUrlsExtractor,
+  timestampRangeExtractor,
 } from './artisyn-extractor';
 import type { LineSource } from './body-blocks/line-source';
+import { walkShared } from './body-blocks/shared-walk';
 
 /** Everything the ingest of an `artisyn` log takes from its lines, apart from the snapshots. */
 export interface ArtisynDerivedValues {
@@ -22,7 +24,7 @@ export interface ArtisynDerivedValues {
   startTime: string | null;
   endTime: string | null;
   gitBranch: string | null;
-  gitRoots: ReturnType<typeof extractGitRoots>;
+  gitRoots: GitRoots;
   editRecords: { sha256: string; total: number };
   /** As the hook sent them, not normalised. */
   repoUrls: string[];
@@ -36,11 +38,10 @@ export interface ArtisynDerivedValues {
  * serialised deterministically. The index holds `Map`s, which plain `JSON.stringify` writes as
  * `{}`, so they are serialised as their entry arrays (insertion order = the order of the lines).
  */
-function editRecordsSha256(lines: LineSource): {
+function editRecordsSha256(index: HookEditRecordIndex): {
   sha256: string;
   total: number;
 } {
-  const index = extractEditResultRecords(lines);
   const json = JSON.stringify(index, (_key, value: unknown) =>
     value instanceof Map ? [...value.entries()] : value,
   );
@@ -54,31 +55,62 @@ function editRecordsSha256(lines: LineSource): {
 export interface ArtisynRecomputeValues {
   startTime: string | null;
   endTime: string | null;
-  gitRoots: ReturnType<typeof extractGitRoots>;
+  gitRoots: GitRoots;
   editRecords: HookEditRecordIndex;
 }
 
 export function extractArtisynRecompute(
   lines: LineSource,
 ): ArtisynRecomputeValues {
+  const timestampRange = timestampRangeExtractor();
+  const gitRoots = gitRootsExtractor();
+  const editRecords = editResultRecordsExtractor();
+  walkShared(lines, [
+    timestampRange.consumer,
+    gitRoots.consumer,
+    editRecords.consumer,
+  ]);
   return {
-    ...extractTimestampRange(lines),
-    gitRoots: extractGitRoots(lines),
-    editRecords: extractEditResultRecords(lines),
+    ...timestampRange.result(),
+    gitRoots: gitRoots.result(),
+    editRecords: editRecords.result(),
   };
 }
 
-/** Runs in the extraction thread: pure, and the result survives a structured clone. */
+/**
+ * Reads the lines once. Runs in the extraction thread: pure, and the result survives a structured
+ * clone.
+ */
 export function extractArtisynDerived(lines: LineSource): ArtisynDerivedValues {
+  const firstPrompt = firstPromptExtractor();
+  const timestampRange = timestampRangeExtractor();
+  const gitBranch = gitBranchExtractor();
+  const gitRoots = gitRootsExtractor();
+  const editRecords = editResultRecordsExtractor();
+  const repoUrls = repoUrlsExtractor();
+  const hookStatus = hookStatusExtractor();
+  const otelStatus = otelStatusExtractor();
+  const codeInventory = codeInventoryExtractor();
+  walkShared(lines, [
+    firstPrompt.consumer,
+    timestampRange.consumer,
+    gitBranch.consumer,
+    gitRoots.consumer,
+    editRecords.consumer,
+    repoUrls.consumer,
+    hookStatus.consumer,
+    otelStatus.consumer,
+    codeInventory.consumer,
+  ]);
   return {
-    firstPrompt: extractFirstPrompt(lines),
-    ...extractTimestampRange(lines),
-    gitBranch: extractGitBranch(lines),
-    gitRoots: extractGitRoots(lines),
-    editRecords: editRecordsSha256(lines),
-    repoUrls: extractRepoUrls(lines),
-    hookStatus: extractHookStatus(lines),
-    otelStatus: extractOtelStatus(lines),
-    codeInventory: extractCodeInventory(lines),
+    firstPrompt: firstPrompt.result(),
+    ...timestampRange.result(),
+    gitBranch: gitBranch.result(),
+    gitRoots: gitRoots.result(),
+    editRecords: editRecordsSha256(editRecords.result()),
+    repoUrls: repoUrls.result(),
+    hookStatus: hookStatus.result(),
+    otelStatus: otelStatus.result(),
+    codeInventory: codeInventory.result(),
   };
 }

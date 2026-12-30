@@ -7,8 +7,9 @@
  * for. It keeps neither inputs nor results; the visitor takes what it needs. The tree builder
  * uses it for the CLI calls (Bash / PowerShell) and the usefulness signals as well.
  *
- * {@link extractMcpCalls} turns the node's `mcp__<server>__<rest>` calls into DD-10 call records
- * plus their DD-9 outputs:
+ * {@link mcpCallCollector} turns the node's `mcp__<server>__<rest>` calls into DD-10 call records
+ * plus their DD-9 outputs, and can share a walk with another visitor; {@link extractMcpCalls} runs
+ * it alone:
  * - `tool` = `<server>` (segment 1), `operation` = the remaining segments joined with `__`;
  * - status: no `tool_result` → `no_result`; `is_error: true`
  *   (a failure or a rejection) → `error`; anything else → `ok`;
@@ -327,19 +328,24 @@ export interface ExtractedMcpCall {
   output: ToolCallOutput;
 }
 
+/** Collects a node's MCP calls from a {@link walkToolUses} walk. */
+export interface McpCallCollector {
+  /** Takes every `tool_use`; ignores the results of calls that are not MCP calls. */
+  readonly visitor: ToolUseVisitor;
+  /** The calls in transcript order, after the walk. */
+  calls(): ExtractedMcpCall[];
+}
+
 /**
- * The node's MCP calls in transcript order. `signals` are left empty: the tree builder fills
- * them with `computeSignals` (it needs the whole agent's call order). A call without its own
- * timestamp takes the last earlier one of the node (else the epoch).
+ * `signals` are left empty: the tree builder fills them with `computeSignals` (it needs the whole
+ * agent's call order). A call without its own timestamp takes the last earlier one of the node
+ * (else the epoch).
  */
-export function extractMcpCalls(
-  entries: LineSource,
-  nodeMeta: ToolUseNodeMeta,
-): ExtractedMcpCall[] {
+export function mcpCallCollector(nodeMeta: ToolUseNodeMeta): McpCallCollector {
   /** By `seq`, in transcript order; `ts` is the call's own timestamp. */
   const calls = new Map<number, ExtractedMcpCall & { ts: number | null }>();
   let lastTs = 0;
-  walkToolUses(entries, nodeMeta.isSubagentLog, {
+  const visitor: ToolUseVisitor = {
     // The call as it is without a result.
     use(use) {
       if (use.ts !== null) lastTs = use.ts;
@@ -398,6 +404,20 @@ export function extractMcpCalls(
       call.agentSawBytes = call.outBytes;
       output.agentSaw = agentSaw.text;
     },
-  });
-  return [...calls.values()].map(({ call, output }) => ({ call, output }));
+  };
+  return {
+    visitor,
+    calls: () =>
+      [...calls.values()].map(({ call, output }) => ({ call, output })),
+  };
+}
+
+/** The node's MCP calls in transcript order, from a walk of their own. */
+export function extractMcpCalls(
+  entries: LineSource,
+  nodeMeta: ToolUseNodeMeta,
+): ExtractedMcpCall[] {
+  const collector = mcpCallCollector(nodeMeta);
+  walkToolUses(entries, nodeMeta.isSubagentLog, collector.visitor);
+  return collector.calls();
 }

@@ -22,7 +22,6 @@ import { eq, sql } from 'drizzle-orm';
 import type { DrizzleDb } from '../../database/database.module';
 import { sessionOkfAccess, sessions } from '../../database/schema/index';
 import type { LineFile } from '../body-blocks/line-source';
-import type { OkfNodeAccess } from '../claude-derived-extract';
 import { topAncestorIdsSql } from '../session-tree.sql';
 import type {
   NodeTranscript,
@@ -31,6 +30,7 @@ import type {
 import type {
   ExtractOkfAccessOptions,
   OkfAccessRow,
+  OkfNodeAccess,
   OkfSnapshotFileInfo,
 } from './okf-access-extractor';
 import { OKF_EXTRACT_VERSION } from './okf-constants';

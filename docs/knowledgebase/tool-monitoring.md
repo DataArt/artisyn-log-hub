@@ -8,7 +8,7 @@ tags:
   - hook
   - reports
   - session-view
-generated: { by: "claude-code", at: "2026-12-23T23:30:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-30T04:30:00+04:00" }
 ---
 
 # Tool Monitoring (Tools/MCP tab)
@@ -228,7 +228,8 @@ Ingest never extracts inline. It only marks the uploaded node and its top ancest
 2. rebuilds each tree in its own transaction under a per-tree advisory lock
    (`rewriteTreeToolUsage`): reads the tree's `tool-calls` body, then one node's transcript
    after another (`scanToolUsageNode` in the extraction thread, so one body is held at a time), the
-   repository rows linked to the root's `artisyn` log and the owner's merged config; builds the rows
+   repository rows linked to the root's `artisyn` log and the owner's merged config (read once per
+   owner and URL of the batch, after the claim); builds the rows
    (`tool-usage-builder.ts`); deletes the tree's rows and inserts the new ones; then merges the
    `tool_wrap_status` line into those repository rows (`tool-wrap-status.ts`, newest `reportedAt`
    wins, `lastWrapperAt` per tool = the max ever seen). A failing tree is logged and keeps its version,

@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { fetchTeams } from '../../api';
 import { useAuth } from '../../context/AuthContext';
+import { LATE_LIST_STALE_MS } from '../../lib/list-stale-time';
 import { teamWideAccess } from '../../tab-ids';
 
 /**
@@ -16,6 +17,7 @@ export function useRepoTeamAccess(teamId: number | undefined): {
   const { data: teams = [] } = useQuery({
     queryKey: ['teams'],
     queryFn: fetchTeams,
+    staleTime: LATE_LIST_STALE_MS,
     enabled: teamId !== undefined,
   });
   const currentTeam =

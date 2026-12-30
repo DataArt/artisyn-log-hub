@@ -8,6 +8,7 @@ import { parseShellChanges } from '@loghub/tool-monitor';
 // themselves for this purpose any more.
 import type { HarnessSnapshotBody } from './harness-snapshot';
 import type { LineSource } from './body-blocks/line-source';
+import { extractAlone, type LineExtractor } from './body-blocks/shared-walk';
 import { OTEL_REASON_KEYS, OTEL_STATES } from './otel/otel-facts.constants';
 import type { OtelStatusDto } from './otel/otel-facts.types';
 import { ownString } from './own-string';
@@ -22,20 +23,32 @@ function asRecord(v: unknown): AnyRecord | null {
 }
 
 export function extractRepoUrls(lines: LineSource): string[] {
+  return extractAlone(lines, repoUrlsExtractor());
+}
+
+/** {@link extractRepoUrls} for a shared pass. */
+export function repoUrlsExtractor(): LineExtractor<string[]> {
   const seen = new Set<string>();
   const result: string[] = [];
-  for (const line of lines) {
+
+  const readLine = (line: object): void => {
     const rec = line as AnyRecord;
     const git = asRecord(rec.git);
     // A project with no git repo at all has `git: null`; newer hooks then send a top-level
     // `cwd`, which stands in as the (local-path) repo identity source.
     const repo = git ? git.repo : rec.git === null ? rec.cwd : undefined;
-    if (typeof repo !== 'string' || repo === '') continue;
-    if (seen.has(repo)) continue;
+    if (typeof repo !== 'string' || repo === '') return;
+    if (seen.has(repo)) return;
     seen.add(repo);
     result.push(repo);
-  }
-  return result;
+  };
+
+  return {
+    consumer: { kinds: null, line: readLine },
+    result() {
+      return result;
+    },
+  };
 }
 
 function stripIdeOpenedFiles(text: string): string {
@@ -53,7 +66,14 @@ function extractFilenameFromIdeTag(text: string): string | null {
 }
 
 export function extractFirstPrompt(lines: LineSource): string | null {
-  for (const line of lines) {
+  return extractAlone(lines, firstPromptExtractor());
+}
+
+/** {@link extractFirstPrompt} for a shared pass. */
+export function firstPromptExtractor(): LineExtractor<string | null> {
+  let prompt: string | null = null;
+
+  const readLine = (line: object): void | 'done' => {
     const rec = line as AnyRecord;
     let raw: string | null = null;
 
@@ -70,16 +90,26 @@ export function extractFirstPrompt(lines: LineSource): string | null {
         raw = rec['content'];
     }
 
-    if (raw === null) continue;
+    if (raw === null) return;
 
     const stripped = stripIdeOpenedFiles(raw);
-    if (stripped !== '') return ownString(stripped);
+    if (stripped !== '') {
+      prompt = ownString(stripped);
+      return 'done';
+    }
 
     // Prompt contained only <ide_opened_file> — fall back to the filename
     const filename = extractFilenameFromIdeTag(raw);
-    return ownString(filename ?? raw);
-  }
-  return null;
+    prompt = ownString(filename ?? raw);
+    return 'done';
+  };
+
+  return {
+    consumer: { kinds: null, line: readLine },
+    result() {
+      return prompt;
+    },
+  };
 }
 
 const NON_ACTIVITY_LINE_TYPES = new Set([
@@ -112,6 +142,11 @@ const NON_ACTIVITY_LINE_TYPES = new Set([
   'otel-status',
 ]);
 
+export interface TimestampRange {
+  startTime: string | null;
+  endTime: string | null;
+}
+
 /**
  * The session time span of one artisyn upload — the "session time span" rule documented
  * (with its worked examples, which are the test cases) in
@@ -129,21 +164,23 @@ const NON_ACTIVITY_LINE_TYPES = new Set([
  * "Smallest"/"largest" are by parsed value, not file order. Both are `null` when no activity
  * line has a usable timestamp.
  */
-export function extractTimestampRange(lines: LineSource): {
-  startTime: string | null;
-  endTime: string | null;
-} {
+export function extractTimestampRange(lines: LineSource): TimestampRange {
+  return extractAlone(lines, timestampRangeExtractor());
+}
+
+/** {@link extractTimestampRange} for a shared pass. */
+export function timestampRangeExtractor(): LineExtractor<TimestampRange> {
   let minTs: number | null = null;
   let maxTs: number | null = null;
   let minPromptTs: number | null = null;
 
-  for (const line of lines) {
+  const readLine = (line: object): void => {
     const rec = line as AnyRecord;
-    if (NON_ACTIVITY_LINE_TYPES.has(rec['type'] as string)) continue;
+    if (NON_ACTIVITY_LINE_TYPES.has(rec['type'] as string)) return;
     const ts = rec['timestamp'];
-    if (typeof ts !== 'string' || ts === '') continue;
+    if (typeof ts !== 'string' || ts === '') return;
     const ms = Date.parse(ts);
-    if (isNaN(ms)) continue;
+    if (isNaN(ms)) return;
     if (minTs === null || ms < minTs) minTs = ms;
     if (maxTs === null || ms > maxTs) maxTs = ms;
     const isPromptLine =
@@ -151,22 +188,47 @@ export function extractTimestampRange(lines: LineSource): {
     if (isPromptLine && (minPromptTs === null || ms < minPromptTs)) {
       minPromptTs = ms;
     }
-  }
+  };
 
-  const startTs = minPromptTs ?? minTs;
   return {
-    startTime: startTs !== null ? new Date(startTs).toISOString() : null,
-    endTime: maxTs !== null ? new Date(maxTs).toISOString() : null,
+    consumer: { kinds: null, line: readLine },
+    result() {
+      const startTs = minPromptTs ?? minTs;
+      return {
+        startTime: startTs !== null ? new Date(startTs).toISOString() : null,
+        endTime: maxTs !== null ? new Date(maxTs).toISOString() : null,
+      };
+    },
   };
 }
 
 export function extractGitBranch(lines: LineSource): string | null {
-  for (const line of lines) {
+  return extractAlone(lines, gitBranchExtractor());
+}
+
+/** {@link extractGitBranch} for a shared pass. */
+export function gitBranchExtractor(): LineExtractor<string | null> {
+  let gitBranch: string | null = null;
+
+  const readLine = (line: object): void | 'done' => {
     const git = asRecord((line as AnyRecord).git);
     const branch = git?.branch;
-    if (typeof branch === 'string' && branch !== '') return branch;
-  }
-  return null;
+    if (typeof branch !== 'string' || branch === '') return;
+    gitBranch = branch;
+    return 'done';
+  };
+
+  return {
+    consumer: { kinds: null, line: readLine },
+    result() {
+      return gitBranch;
+    },
+  };
+}
+
+export interface GitRoots {
+  root: string | null;
+  worktreeRoot: string | null;
 }
 
 /**
@@ -182,15 +244,18 @@ export function extractGitBranch(lines: LineSource): string | null {
  * session simply stays un-normalised until an upload from an updated hook arrives, and
  * `renormaliseSessionChangedPaths()` then heals it from the stored raw paths.
  */
-export function extractGitRoots(lines: LineSource): {
-  root: string | null;
-  worktreeRoot: string | null;
-} {
+export function extractGitRoots(lines: LineSource): GitRoots {
+  return extractAlone(lines, gitRootsExtractor());
+}
+
+/** {@link extractGitRoots} for a shared pass. */
+export function gitRootsExtractor(): LineExtractor<GitRoots> {
   let root: string | null = null;
   let worktreeRoot: string | null = null;
-  for (const line of lines) {
+
+  const readLine = (line: object): void | 'done' => {
     const git = asRecord((line as AnyRecord).git);
-    if (git === null) continue;
+    if (git === null) return;
     if (root === null) {
       const value = git['root'];
       if (typeof value === 'string' && value !== '') root = value;
@@ -199,9 +264,15 @@ export function extractGitRoots(lines: LineSource): {
       const value = git['worktreeRoot'];
       if (typeof value === 'string' && value !== '') worktreeRoot = value;
     }
-    if (root !== null && worktreeRoot !== null) break;
-  }
-  return { root, worktreeRoot };
+    if (root !== null && worktreeRoot !== null) return 'done';
+  };
+
+  return {
+    consumer: { kinds: null, line: readLine },
+    result() {
+      return { root, worktreeRoot };
+    },
+  };
 }
 
 /**
@@ -235,12 +306,17 @@ export interface CodeInventoryEvent {
 export function extractCodeInventory(
   lines: LineSource,
 ): CodeInventoryEvent | null {
+  return extractAlone(lines, codeInventoryExtractor());
+}
+
+/** {@link extractCodeInventory} for a shared pass. */
+export function codeInventoryExtractor(): LineExtractor<CodeInventoryEvent | null> {
   let best: CodeInventoryEvent | null = null;
   let bestMs = -Infinity;
 
-  for (const line of lines.only(['code-inventory'])) {
+  const readLine = (line: object): void => {
     const rec = line as AnyRecord;
-    if (rec['type'] !== 'code-inventory') continue;
+    if (rec['type'] !== 'code-inventory') return;
 
     const capturedAt =
       typeof rec['capturedAt'] === 'string'
@@ -248,18 +324,18 @@ export function extractCodeInventory(
         : typeof rec['timestamp'] === 'string'
           ? rec['timestamp']
           : null;
-    if (capturedAt === null) continue;
+    if (capturedAt === null) return;
     const capturedMs = Date.parse(capturedAt);
-    if (isNaN(capturedMs)) continue;
+    if (isNaN(capturedMs)) return;
 
     if (
       typeof rec['trackedFiles'] !== 'number' ||
       typeof rec['trackedLines'] !== 'number'
     ) {
-      continue;
+      return;
     }
 
-    if (capturedMs < bestMs) continue;
+    if (capturedMs < bestMs) return;
     bestMs = capturedMs;
     best = {
       projectRoot:
@@ -279,9 +355,14 @@ export function extractCodeInventory(
           ? rec['trackedBinaryFiles']
           : 0,
     };
-  }
+  };
 
-  return best;
+  return {
+    consumer: { kinds: ['code-inventory'], line: readLine },
+    result() {
+      return best;
+    },
+  };
 }
 
 export interface HookStatusEvent {
@@ -293,14 +374,21 @@ export interface HookStatusEvent {
 }
 
 export function extractHookStatus(lines: LineSource): HookStatusEvent | null {
-  for (const line of lines.only(['hook-status'])) {
+  return extractAlone(lines, hookStatusExtractor());
+}
+
+/** {@link extractHookStatus} for a shared pass. */
+export function hookStatusExtractor(): LineExtractor<HookStatusEvent | null> {
+  let status: HookStatusEvent | null = null;
+
+  const readLine = (line: object): void | 'done' => {
     const rec = line as AnyRecord;
-    if (rec['type'] !== 'hook-status') continue;
+    if (rec['type'] !== 'hook-status') return;
 
     const hookVersion = rec['hookVersion'];
     const timestamp = rec['timestamp'];
     if (typeof hookVersion !== 'string' || typeof timestamp !== 'string') {
-      continue;
+      return;
     }
 
     const logTail = Array.isArray(rec['logTail'])
@@ -349,16 +437,23 @@ export function extractHookStatus(lines: LineSource): HookStatusEvent | null {
           )
       : [];
 
-    // At most one hook-status line is expected per artisyn upload — return on first match.
-    return {
+    // At most one hook-status line is expected per artisyn upload — the first one wins.
+    status = {
       hookVersion,
       timestamp,
       logTail,
       nonUploadableLogs,
       recommendations,
     };
-  }
-  return null;
+    return 'done';
+  };
+
+  return {
+    consumer: { kinds: ['hook-status'], line: readLine },
+    result() {
+      return status;
+    },
+  };
 }
 
 /**
@@ -393,15 +488,21 @@ const OTEL_STATUS_TEXT_MAX = 255;
  * at SessionEnd, so the newest one wins.
  */
 export function extractOtelStatus(lines: LineSource): OtelStatusEvent | null {
+  return extractAlone(lines, otelStatusExtractor());
+}
+
+/** {@link extractOtelStatus} for a shared pass. */
+export function otelStatusExtractor(): LineExtractor<OtelStatusEvent | null> {
   let best: OtelStatusEvent | null = null;
   let bestMs = -Infinity;
-  for (const line of lines.only(['otel-status'])) {
+
+  const readLine = (line: object): void => {
     const rec = line as AnyRecord;
-    if (rec['type'] !== 'otel-status') continue;
+    if (rec['type'] !== 'otel-status') return;
     const timestamp = rec['timestamp'];
-    if (typeof timestamp !== 'string') continue;
+    if (typeof timestamp !== 'string') return;
     const ms = Date.parse(timestamp);
-    if (isNaN(ms) || ms < bestMs) continue;
+    if (isNaN(ms) || ms < bestMs) return;
 
     const rawState = rec['state'];
     const state = (OTEL_STATES as readonly unknown[]).includes(rawState)
@@ -441,8 +542,14 @@ export function extractOtelStatus(lines: LineSource): OtelStatusEvent | null {
       forward,
     };
     bestMs = ms;
-  }
-  return best;
+  };
+
+  return {
+    consumer: { kinds: ['otel-status'], line: readLine },
+    result() {
+      return best;
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -693,24 +800,29 @@ function readEditResultPayload(rec: AnyRecord): {
 export function extractEditResultRecords(
   lines: LineSource,
 ): HookEditRecordIndex {
+  return extractAlone(lines, editResultRecordsExtractor());
+}
+
+/** {@link extractEditResultRecords} for a shared pass. */
+export function editResultRecordsExtractor(): LineExtractor<HookEditRecordIndex> {
   const index: HookEditRecordIndex = {
     root: new Map(),
     byAgentId: new Map(),
     total: 0,
   };
 
-  for (const line of lines) {
+  const readLine = (line: object): void => {
     const rec = line as AnyRecord;
-    if (rec['hook_event_name'] !== 'PostToolUse') continue;
+    if (rec['hook_event_name'] !== 'PostToolUse') return;
 
     // No `tool_use_id` — an old install. The record cannot be joined on call identity, and
     // matching on `(file_path, ordinal)` instead is explicitly not acceptable.
     const toolUseId = rec['tool_use_id'];
-    if (typeof toolUseId !== 'string' || toolUseId === '') continue;
+    if (typeof toolUseId !== 'string' || toolUseId === '') return;
 
     const payload = readEditResultPayload(rec);
     const shellChanges = parseShellChanges(rec['shell_result']);
-    if (payload === null && shellChanges === null) continue;
+    if (payload === null && shellChanges === null) return;
 
     const agentIdRaw = rec['agent_id'];
     const agentId =
@@ -722,7 +834,7 @@ export function extractEditResultRecords(
         : (index.byAgentId.get(agentId) ??
           index.byAgentId.set(agentId, new Map()).get(agentId)!);
 
-    if (target.has(toolUseId)) continue;
+    if (target.has(toolUseId)) return;
     target.set(toolUseId, {
       toolUseId,
       agentId,
@@ -736,9 +848,14 @@ export function extractEditResultRecords(
       ...(shellChanges === null ? {} : { shellChanges }),
     });
     index.total += 1;
-  }
+  };
 
-  return index;
+  return {
+    consumer: { kinds: null, line: readLine },
+    result() {
+      return index;
+    },
+  };
 }
 
 /**

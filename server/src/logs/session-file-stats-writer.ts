@@ -33,13 +33,15 @@ import {
   repoConfig,
   repositories,
 } from '../database/schema/index';
-import { resolveSessionRepoRoots } from './change-surface/changed-paths.sql';
+import type { NormalisedTree } from './change-surface/session-changed-paths-writer';
 import { DEFAULT_FILE_CATEGORIES } from './claude-extractor';
 import type { FileStatsByCategory } from './claude-derived-extract';
 import type { CauseStatsScope } from './session-cause-stats-writer';
-import { rebuildNodeOkfAccess } from './okf/okf-access-writer';
-import { getDescendantSessionIds } from './session-tree.sql';
-import { listTeamScopesForUrls } from './team-repo-config';
+import {
+  loadOkfExtractOptions,
+  writeOkfNodeAccess,
+} from './okf/okf-access-writer';
+import { listTeamScopesForUrls, type TeamUrlScope } from './team-repo-config';
 import type { TranscriptExtraction } from './transcript-extraction';
 
 /** One config scope to write, with the categories that scope classifies by. */
@@ -143,10 +145,12 @@ export async function resolveSessionTreeRepoUrls(
  * `DEFAULT_FILE_CATEGORIES`), and every user with a personal config (first
  * `repo_config.repo_id` wins per user); the uploader always ends up with a personal scope,
  * falling back to `DEFAULT_FILE_CATEGORIES` when they have no personal config.
+ * `linkedTeams` is `listTeamScopesForUrls` of the same URLs.
  */
 export async function resolveFileStatsScopes(
   db: DrizzleDb,
   repoUrls: readonly string[],
+  linkedTeams: readonly TeamUrlScope[],
   uploaderUserId: number,
 ): Promise<FileStatsScopeEntry[]> {
   if (repoUrls.length === 0) {
@@ -158,12 +162,12 @@ export async function resolveFileStatsScopes(
     ];
   }
 
-  const teamScopes: FileStatsScopeEntry[] = (
-    await listTeamScopesForUrls(db, repoUrls)
-  ).map(({ teamId, config }) => ({
-    scope: { teamId },
-    categories: config?.fileCategories ?? DEFAULT_FILE_CATEGORIES,
-  }));
+  const teamScopes: FileStatsScopeEntry[] = linkedTeams.map(
+    ({ teamId, config }) => ({
+      scope: { teamId },
+      categories: config?.fileCategories ?? DEFAULT_FILE_CATEGORIES,
+    }),
+  );
 
   const configRows = await db
     .select({
@@ -200,51 +204,51 @@ export async function resolveFileStatsScopes(
 /**
  * The claude-before-artisyn heal: once the tree root's `artisyn` log
  * lands (or links a repo, or learns a root), rebuild the file stats and the OKF access rows
- * of every node of the tree from its stored `claude` / `claude-subagent` body. Roots and
- * scopes are resolved once on the tree root — equivalent for every node. One transcript is read
- * at a time; the caller holds the tree's ingest lock.
+ * of every node of the tree from its stored `claude` / `claude-subagent` body. Scopes and OKF
+ * options are resolved once on the tree root — equivalent for every node; the nodes and roots
+ * come from `renormaliseSessionChangedPaths` of the same transaction. One transcript is read at
+ * a time; the caller holds the tree's ingest lock.
  */
 export async function rewriteSessionTreeFileStats(
   db: DrizzleDb,
   extraction: TranscriptExtraction,
   rootSessionRowId: number,
+  { treeIds, repoRoots }: NormalisedTree,
   uploaderUserId: number,
 ): Promise<void> {
-  const descendantsByRoot = await getDescendantSessionIds(db, [
-    rootSessionRowId,
-  ]);
-  const treeIds = [
-    ...new Set([
-      rootSessionRowId,
-      ...(descendantsByRoot.get(rootSessionRowId) ?? []),
-    ]),
-  ];
-
   const transcripts = await extraction.transcriptsOf(db, treeIds);
   if (transcripts.length === 0) return;
 
-  const repoRoots = await resolveSessionRepoRoots(db, rootSessionRowId);
+  const repoUrls = await resolveSessionTreeRepoUrls(db, rootSessionRowId);
   const scopes = await resolveFileStatsScopes(
     db,
-    await resolveSessionTreeRepoUrls(db, rootSessionRowId),
+    repoUrls,
+    await listTeamScopesForUrls(db, repoUrls),
     uploaderUserId,
   );
+  const okfOptions = await loadOkfExtractOptions(db, rootSessionRowId);
   const fileCategories = scopes.map(({ categories }) => categories);
 
   for (const node of transcripts) {
     await extraction.withTranscript(db, node.logIds, async (file) => {
-      const stats = await extraction.run('file-stats', file, {
-        repoRoots,
-        fileCategories,
-      });
+      // The OKF access rows (FR-3) depend on the same roots: a node ingested before its tree's
+      // artisyn log stored none (no root).
+      const { fileStats, okf } = await extraction.run(
+        'file-stats-and-okf-access',
+        file,
+        {
+          isSubagentLog: node.isSubagentLog,
+          repoRoots,
+          fileCategories,
+          okf: okfOptions,
+        },
+      );
       await replaceSessionFileStats(
         db,
         node.sessionRowId,
-        scopes.map(({ scope }, i) => ({ scope, stats: stats[i] })),
+        scopes.map(({ scope }, i) => ({ scope, stats: fileStats[i] })),
       );
-      // The OKF access rows (FR-3) depend on the same roots: a node ingested before its tree's
-      // artisyn log stored none (no root).
-      await rebuildNodeOkfAccess(db, extraction, node, file, repoRoots);
+      await writeOkfNodeAccess(db, node.sessionRowId, okf);
     });
   }
 }

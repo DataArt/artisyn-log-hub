@@ -3,6 +3,7 @@ import { Users } from 'lucide-react';
 import { useState } from 'react';
 import type { Team } from '../../../models/teams';
 import { deleteTeam, fetchTeams } from '../../api';
+import { TEAMS_PAGE_STALE_MS } from '../../lib/list-stale-time';
 import { useAuth } from '../../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { routes } from '../../hooks/useHashRoute';
@@ -60,6 +61,7 @@ export function TeamsPage() {
   const { data: teams = [], isLoading } = useQuery({
     queryKey: ['teams'],
     queryFn: fetchTeams,
+    staleTime: TEAMS_PAGE_STALE_MS,
   });
 
   const remove = useMutation({

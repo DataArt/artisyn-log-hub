@@ -21,12 +21,12 @@ their stored outputs (DD-9).
 ## Code
 
 - Implementation: `server/src/logs/tool-monitoring/mcp-call-extractor.ts` (`extractMcpCalls`,
-  `walkToolUses`, `parseMcpToolName`, `transcriptCallStatus`, `toolResultFullText`).
+  its `mcpCallCollector`, `walkToolUses`, `parseMcpToolName`, `transcriptCallStatus`, `toolResultFullText`).
 - Helpers it relies on: `server/src/logs/tool-stats.ts` — `resolveToolDuration`;
   `server/src/logs/claude-extractor.ts` — `computeToolResultBytes`;
   `server/src/logs/tool-monitoring/tool-calls-log.ts` — `clampUtf8`.
-- Caller: `server/src/logs/tool-monitoring/tool-usage-builder.ts` (`buildTreeToolUsage`, the
-  per-tree rebuild of DD-8), which also fills `signals` (see
+- Caller: `server/src/logs/tool-monitoring/tool-usage-builder.ts` (`scanToolUsageNode`, for the
+  per-tree rebuild of DD-8), which feeds the collector and the shell calls from one walk and also fills `signals` (see
   [tool-usefulness-signals](tool-usefulness-signals.md)).
 - Twins: none.
 - Test: `server/src/logs/tool-monitoring/mcp-call-extractor.algo.spec.ts` (jest).

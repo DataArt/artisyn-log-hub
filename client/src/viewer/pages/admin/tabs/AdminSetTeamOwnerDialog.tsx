@@ -41,6 +41,7 @@ export function AdminSetTeamOwnerDialog({
     mutationFn: (userId: number) => setAdminTeamOwner(team.id, userId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['admin-teams'] });
+      void queryClient.invalidateQueries({ queryKey: ['teams'] });
       void queryClient.invalidateQueries({
         queryKey: ['admin-team-members', team.id],
       });

@@ -14,6 +14,9 @@
 // Step 8 covers AC-18 of 2026-12-22-team-repo-tag-subset: a team budget counts only the sessions
 // that the session rules of the team's repository let through.
 //
+// Step 9 (2026-12-29-profiling-findings-fix, FR-12): a budget whose check fails (an unknown time
+// zone, which only a direct write can store) does not stop the next budget of the same scope.
+//
 // The browser runs in UTC and every budget uses `UTC`, so the Spend tab, the burn view and the
 // report all cover the same calendar month as the API calls.
 import type { Page } from '@playwright/test';
@@ -27,6 +30,7 @@ import {
   getSpend,
   listBudgetEvents,
   listBudgets,
+  listNotices,
   recentAt,
   updateBudget,
   usd2,
@@ -446,5 +450,33 @@ test('@S-BUDG-01 a repository budget: settings, spend, threshold notices, burn, 
     await saveSessionRules(owner, teamId, linkId, 'allow', ['feature=budget-feature']);
     await expectTeamSpend(1, spend - 2 * OTEL_COST_USD * 1e6);
     expect((await getSpend(owner.api, scope)).spendMicros).toBe(spend);
+  });
+
+  await test.step('9. a budget whose check fails, next to a healthy one of the same scope: the healthy one still gives its notice', async () => {
+    const badZone = 'Mars/Olympus';
+    await expect(db.query('SELECT now() AT TIME ZONE $1', [badZone]), 'the check of the bad budget fails').rejects.toThrow(/time zone/);
+    // The job goes by id, so the bad budget comes before the healthy one.
+    const { rows } = await db.query<{ id: number }>(
+      `INSERT INTO budgets (scope_kind, user_id, repo_url, period, amount_micros, time_zone)
+       VALUES ('repo', $1, $2, 'week', 1000000, $3) RETURNING id`,
+      [owner.id, repoUrl, badZone],
+    );
+    const badId = rows[0].id;
+    try {
+      // 85 %: an amount no budget of step 3 had, so its notice is told from theirs.
+      const healthy = await createBudget(owner.api, scope, { period: 'month', amountUsd: amountForPercent(spend, 85) });
+      expect(healthy.id).toBeGreaterThan(badId);
+      await expect
+        .poll(
+          async () => (await listNotices(owner.api)).items.filter((n) => n.amountMicros === healthy.amountMicros && !n.read).map((n) => n.threshold),
+          { message: 'the notice of the healthy budget', timeout: 20_000 },
+        )
+        .toEqual([75]);
+      const crossed = await listBudgetEvents(owner.api, scope, { event: 'threshold_crossed' });
+      expect(crossed.filter((e) => e.budgetId === healthy.id)).toHaveLength(1);
+      expect(crossed.filter((e) => e.budgetId === badId), 'the bad budget gives none').toEqual([]);
+    } finally {
+      await db.query('DELETE FROM budgets WHERE id = $1', [badId]);
+    }
   });
 });

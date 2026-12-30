@@ -5,7 +5,7 @@ description: "React SPA routing, layout, provider hierarchy, major page componen
 tags:
   - client
   - routing
-generated: { by: "claude-code", at: "2026-12-23T19:50:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-29T22:40:00+04:00" }
 ---
 
 # Client Component Hierarchy
@@ -329,6 +329,8 @@ shapes, one file per area; server code never imports them.
 ## Key patterns
 
 **API fetching** — all API calls go through `src/viewer/api.ts`. The internal `apiFetch` wrapper redirects to `#/login` on 401. All data is cached via react-query (`useQuery` / `useMutation`).
+
+The lists `['my-repos']`, `['teams']` and `['team-repos', id]` are shared by the left navigation and the pages. A component that mounts after the navigation gives its query `staleTime: LATE_LIST_STALE_MS` (5 s, `viewer/lib/list-stale-time.ts`), the Teams page `TEAMS_PAGE_STALE_MS` (1 s: opening it must find out about a logout in another tab), so a page load sends each request once. `AppLeftNav`, the new-user check of the app shell and the `QueryClient` defaults have none. A mutation that changes one of these lists must invalidate its key, otherwise the change can stay hidden for 5 s.
 
 **Tab navigation** — `RepositoryView`, `AdminPage`, `ApiKeysPage` and `TeamDetailPage` (`ttab`) use URL-backed tab state via `useSearchParams()` (see `useRepositoryViewState.ts`, `useAdminTabState.ts` and `useTeamTabState` in `TeamDetailPage.tsx`) so the active tab is bookmarkable/shareable and survives refresh.
 

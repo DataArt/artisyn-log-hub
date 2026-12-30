@@ -5,7 +5,7 @@
  * Inputs: every node's transcript (`claude` / `claude-subagent` lines), the tree's parsed
  * `tool-calls` log (wrapper records, may be absent) and the owner's monitored tool names.
  *
- * - MCP calls come from `extractMcpCalls` per node.
+ * - MCP calls come from `mcpCallCollector`, on the same walk of a node as its CLI calls.
  * - CLI calls: recognised tools = monitored names ∪ tool names present in wrapper records. Every
  *   Bash / PowerShell `tool_use` is scanned with `recognizeCliCalls`; the wrapper records are then
  *   joined to those invocations with `matchWrapperRecords`:
@@ -47,7 +47,7 @@ import {
 } from './cli-command-recognition';
 import {
   type ExtractedMcpCall,
-  extractMcpCalls,
+  mcpCallCollector,
   parseMcpToolName,
   transcriptCallDurationMs,
   transcriptCallStatus,
@@ -231,22 +231,27 @@ export function scanToolUsageNode(
   /** Output facts of the MCP calls, by the index of the `tool_use`. */
   const mcpFacts = new Map<number, OutputFacts>();
   const mcpIndexById = new Map<string, number>();
+  const mcp = mcpCallCollector(node);
 
   walkToolUses(entries, node.isSubagentLog, {
     use(use) {
+      // Every use: it also follows the timestamps.
+      const isMcpResultWanted = mcp.visitor.use(use);
       const shell = shellOf(use);
       if (shell === null) {
-        const mcp = parseMcpToolName(use.name);
+        const mcpName = parseMcpToolName(use.name);
         signalUses.push({
           name: use.name,
           calls:
-            mcp === null
+            mcpName === null
               ? []
-              : [{ tool: mcp.server, operation: mcp.operation }],
+              : [{ tool: mcpName.server, operation: mcpName.operation }],
           filePath: asString(use.input['file_path']),
         });
-        if (mcp !== null && use.id !== null) mcpIndexById.set(use.id, use.seq);
-        return mcp !== null;
+        if (mcpName !== null && use.id !== null) {
+          mcpIndexById.set(use.id, use.seq);
+        }
+        return isMcpResultWanted;
       }
 
       const command = commandOf(use);
@@ -287,6 +292,7 @@ export function scanToolUsageNode(
       const use = shellUses.get(seq);
       if (use === undefined) {
         mcpFacts.set(seq, facts);
+        mcp.visitor.result(seq, result);
         return;
       }
       use.result = {
@@ -301,7 +307,7 @@ export function scanToolUsageNode(
     },
   });
 
-  const mcpCalls = extractMcpCalls(entries, node).map(({ call, output }) => {
+  const mcpCalls = mcp.calls().map(({ call, output }) => {
     const index =
       call.toolUseId !== null
         ? mcpIndexById.get(call.toolUseId)
