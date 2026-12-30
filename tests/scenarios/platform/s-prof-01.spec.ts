@@ -14,12 +14,13 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { randomBytes } from 'crypto';
+import type { Request } from '@playwright/test';
 import { expect } from '../fixtures';
 import { createApiKey } from '../helpers/api-key';
 import { ownStandTest } from '../helpers/own-stand';
 import { ownRepoId, uploadPromptSession } from '../helpers/prompt-session';
 import { openSession, selectSessionTab } from '../helpers/session-view';
-import { browserAs } from '../helpers/teams';
+import { addTeamRepo, browserAs, createTeam } from '../helpers/teams';
 import { scaled } from '../../timeout-scale';
 import type { ProfilingFinding } from '../../../client/src/models/profiling';
 import type { UnitEvidence } from '../../../server/profiling/rules.cjs';
@@ -31,6 +32,24 @@ const ADMIN_PROFILING = '/api/v1/admin/profiling';
 const FINDINGS_TIMEOUT_MS = scaled(90_000);
 
 const test = ownStandTest('a', { LOGHUB_PROFILING: '1', CLUSTER_MODE: 'primary', LOGHUB_WORKERS: '2' });
+
+/** The lists that the left menu and Home share, sorted. */
+const LIST_ROUTES = ['GET /api/v1/repositories', 'GET /api/v1/teams', 'GET /api/v1/teams/:teamId/repositories'];
+
+/** The body of `POST /api/v1/perf/tab-summary`. */
+interface TabSummary {
+  records: Array<{ tab: string; requests: Array<{ route: string; repeats: number }> }>;
+}
+
+/** Empty for the beacon of a page that is left: Playwright does not see its body. */
+const recordsOf = (request: Request): TabSummary['records'] => {
+  const body: TabSummary | null = request.postDataJSON();
+  return body?.records ?? [];
+};
+
+/** The page load of step 5, by its two identical requests. */
+const isForcedPageLoad = ({ tab, requests }: TabSummary['records'][number]) =>
+  tab === 'page-load' && requests.some(({ route, repeats }) => route === 'GET /api/v1/auth/config' && repeats === 2);
 
 /** A line of `units-<date>-<instance>.jsonl`. */
 type UnitLine = { time: string } & (({ unit: string } & UnitEvidence) | { missing: string });
@@ -194,7 +213,51 @@ test('@S-PROF-01 profiling mode: units, findings, the admin tab, refusals and re
     return res.json();
   }
 
-  await test.step('5. The forced requests and walks become findings', async () => {
+  await test.step('5. A page load of Home asks for the repositories, the teams and the repositories of a team once', async () => {
+    const teamId = await createTeam(owner, `Profiled-${run}`);
+    await addTeamRepo(owner, teamId, repoUrl);
+    const { context, page: home } = await browserAs(browser, ownStand.url, owner, '/#/main');
+    try {
+      // Home mounts after the left menu has its lists: the case that used to ask for them again.
+      let lateChunks = 0;
+      await home.route(/\/workspace-lazy-group[^/]*\.js$/, async (route) => {
+        lateChunks++;
+        await listsLoaded;
+        await route.continue();
+      });
+      // Two identical requests in the same page load. Their finding is written together with the
+      // others of this load, so once it is there, a missing one is really missing.
+      await home.addInitScript(() => {
+        addEventListener('DOMContentLoaded', () => {
+          for (let i = 0; i < 2; i++) void fetch('/api/v1/auth/config?probe=1');
+        });
+      });
+      const answered = (list: string) => home.waitForResponse((r) => new URL(r.url()).pathname === `/api/v1/${list}`);
+      const pageLoad = home.waitForRequest(
+        (r) => r.url().endsWith(TAB_SUMMARY) && recordsOf(r).some(isForcedPageLoad),
+        { timeout: scaled(30_000) },
+      );
+      const listsLoaded = Promise.all([answered('repositories'), answered('teams')]);
+      await home.reload();
+      await expect(home.getByTestId(`home-repo-${await ownRepoId(owner.api, repoUrl)}`)).toBeVisible();
+      expect(lateChunks, 'the code of Home was held back').toBeGreaterThan(0);
+
+      const record = recordsOf(await pageLoad).find(isForcedPageLoad);
+      expect(record?.requests.filter(({ route }) => LIST_ROUTES.includes(route)).map(({ route, repeats }) => `${route} ${repeats}`).sort()).toEqual(
+        LIST_ROUTES.map((route) => `${route} 1`),
+      );
+      const repeated = async () =>
+        (await profilingState()).findings.filter(({ rule }) => rule === 'repeated-request').map(({ fingerprint, detail }) => ({ fingerprint, detail }));
+      await expect
+        .poll(async () => (await repeated()).map(({ fingerprint }) => fingerprint), { timeout: FINDINGS_TIMEOUT_MS, intervals: [1_000] })
+        .toContain('repeated-request|tab page-load|GET /api/v1/auth/config');
+      expect((await repeated()).filter(({ detail }) => LIST_ROUTES.includes(detail))).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  await test.step('6. The forced requests and walks become findings', async () => {
     const forced = async () => {
       const { enabled, findings } = await profilingState();
       expect(enabled).toBe(true);
@@ -210,7 +273,7 @@ test('@S-PROF-01 profiling mode: units, findings, the admin tab, refusals and re
     expect(found.find(({ rule }) => rule === 'repeated-walk')?.example).toMatchObject({ walks: 2 });
   });
 
-  await test.step('6. UI (ADMIN): Admin → Profiling shows the table; a row expands to its example; Last seen reverses the order', async () => {
+  await test.step('7. UI (ADMIN): Admin → Profiling shows the table; a row expands to its example; Last seen reverses the order', async () => {
     const { context, page: adminPage } = await browserAs(browser, ownStand.url, admin, '/#/admin');
     try {
       await adminPage.getByTestId('tab-admin-profiling').click();
@@ -240,14 +303,14 @@ test('@S-PROF-01 profiling mode: units, findings, the admin tab, refusals and re
     }
   });
 
-  await test.step('7. Another user gets 403 and is sent away from the tab; without a login 401', async () => {
+  await test.step('8. Another user gets 403 and is sent away from the tab; without a login 401', async () => {
     expect((await owner.api.get(ADMIN_PROFILING)).status()).toBe(403);
     expect((await api.get(ADMIN_PROFILING)).status()).toBe(401);
     await page.goto('/#/admin?tab=profiling');
     await expect(page).toHaveURL(/#\/main$/);
   });
 
-  await test.step('8. A restart removes a file older than 14 days and keeps the younger one and the findings', async () => {
+  await test.step('9. A restart removes a file older than 14 days and keeps the younger one and the findings', async () => {
     const old = `findings-${dayAgo(16)}-0.jsonl`;
     const young = `findings-${dayAgo(13)}-0.jsonl`;
     for (const name of [old, young]) fs.writeFileSync(path.join(perfDir, name), '');

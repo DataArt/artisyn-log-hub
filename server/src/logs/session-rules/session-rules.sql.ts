@@ -31,7 +31,12 @@ export function linkHidesRootSql(linkId: SQL, rootId: SQL): SQL {
   )`;
 }
 
-/** The filtered repository links of a team: policy `deny` or at least one rule. */
+/** Whether the link `tr` (`team_repositories`) is filtered: policy `deny` or at least one rule. */
+export const FILTERED_LINK_CONDITION: SQL = sql`(tr.session_policy = 'deny' OR EXISTS (
+         SELECT 1 FROM team_repository_session_rules r WHERE r.team_repository_id = tr.id
+       ))`;
+
+/** The filtered repository links of a team (`FILTERED_LINK_CONDITION`). */
 export async function loadFilteredLinkIds(
   db: DrizzleDb,
   teamId: number,
@@ -40,9 +45,7 @@ export async function loadFilteredLinkIds(
     SELECT tr.id
       FROM team_repositories tr
      WHERE tr.team_id = ${teamId}
-       AND (tr.session_policy = 'deny' OR EXISTS (
-         SELECT 1 FROM team_repository_session_rules r WHERE r.team_repository_id = tr.id
-       ))
+       AND ${FILTERED_LINK_CONDITION}
      ORDER BY tr.id
   `);
   return result.rows.map((row) => row.id);

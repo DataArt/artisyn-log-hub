@@ -26,7 +26,10 @@ import {
   storeHarnessSnapshot,
 } from './harness-snapshot';
 import { storeAndBindOkfExternalSnapshots } from './okf/okf-external-snapshot';
-import { storeAndBindOkfSnapshot } from './okf/okf-snapshot';
+import {
+  lazyRootSessionDbId,
+  storeAndBindOkfSnapshot,
+} from './okf/okf-snapshot';
 import {
   KEEP_SESSION_ROW,
   lockSessionTreeForIngest,
@@ -868,6 +871,15 @@ export class LogsService {
             .returning({ repoId: logRepositories.repoId });
           linksInserted = insertedLinks.length;
         }
+        // Every repository linked to this log, not just the ones of this upload. Read at most
+        // once and only from here on: the links do not change after the insert above.
+        let linkedRepos: Promise<{ repoId: number }[]> | null = null;
+        const loadLinkedRepos = () =>
+          (linkedRepos ??= tx
+            .select({ repoId: logRepositories.repoId })
+            .from(logRepositories)
+            .where(eq(logRepositories.logId, logResult.id))
+            .execute());
         // A newly linked repository makes the tree's owner and monitored tools known (DD-7).
         if (linksInserted > 0) {
           await markTreeStale(tx, sessionRowId);
@@ -977,11 +989,6 @@ export class LogsService {
             const skillInventory = extractHarnessSkillInventory(boundSnapshot);
             const mcpInventory = extractHarnessMcpInventory(boundSnapshot);
 
-            const linkedRepoRows = await tx
-              .select({ repoId: logRepositories.repoId })
-              .from(logRepositories)
-              .where(eq(logRepositories.logId, logResult.id));
-
             const elements: HarnessElementInput[] = [
               ...ruleInventory.map((rule) => ({
                 kind: 'rule' as const,
@@ -1008,7 +1015,7 @@ export class LogsService {
             ];
 
             const reportedAt = new Date();
-            for (const { repoId } of linkedRepoRows) {
+            for (const { repoId } of await loadLinkedRepos()) {
               await upsertHarnessElements(tx, repoId, elements, reportedAt);
             }
 
@@ -1046,10 +1053,11 @@ export class LogsService {
         // verbatim for the uploading owner; the tree's ROOT session is then bound to the ref id
         // (or the full line's own id) only while its `okf_snapshot_id` is still NULL — never
         // rebound. Uploads without either line (old hooks) skip this entirely.
+        const loadRootId = lazyRootSessionDbId(tx, sessionRowId);
         const okfBound = await storeAndBindOkfSnapshot(
           tx,
           userId,
-          sessionRowId,
+          loadRootId,
           snapshots,
         );
         // Step 5d3 — external OKF snapshots (2026-12-11 okf-external-kb-bundles, FR-8): every
@@ -1059,7 +1067,7 @@ export class LogsService {
         const okfExternalKeyBound = await storeAndBindOkfExternalSnapshots(
           tx,
           userId,
-          sessionRowId,
+          loadRootId,
           snapshots,
         );
 
@@ -1076,16 +1084,12 @@ export class LogsService {
         //    and flips `cs_computed_at` on.
         const { codeInventory } = artisyn;
         if (codeInventory !== null) {
-          const inventoryRepoRows = await tx
-            .select({ repoId: logRepositories.repoId })
-            .from(logRepositories)
-            .where(eq(logRepositories.logId, logResult.id));
-          for (const { repoId } of inventoryRepoRows) {
+          for (const { repoId } of await loadLinkedRepos()) {
             await upsertRepoCodeInventory(tx, repoId, codeInventory);
           }
         }
 
-        await renormaliseSessionChangedPaths(tx, sessionRowId);
+        const tree = await renormaliseSessionChangedPaths(tx, sessionRowId);
         progress.advance();
 
         // Step 5f — file-stats heal. The tree's claude/claude-subagent transcripts usually
@@ -1119,6 +1123,7 @@ export class LogsService {
               progress,
             ),
             sessionRowId,
+            tree,
             userId,
           );
         }
@@ -1573,13 +1578,14 @@ export class LogsService {
     }
     // OKF snapshot: same store-then-bind as upsert() Step 5d2, scoped to the archive's
     // resolved author. An old zip without OKF lines leaves the session unbound.
-    await storeAndBindOkfSnapshot(tx, log.resolvedUserId, sessionRowId, source);
+    const loadRootId = lazyRootSessionDbId(tx, sessionRowId);
+    await storeAndBindOkfSnapshot(tx, log.resolvedUserId, loadRootId, source);
     // External OKF snapshots: same store-then-bind as upsert() Step 5d3. An old zip carries no
     // `okf-external-snapshot` line and imports with no external rows.
     await storeAndBindOkfExternalSnapshots(
       tx,
       log.resolvedUserId,
-      sessionRowId,
+      loadRootId,
       source,
     );
 

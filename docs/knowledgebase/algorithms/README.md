@@ -65,6 +65,7 @@ format where the two differ).
 | [ingest-append](ingest-append.md) | `server/src/logs/ingest-append.ts` (`decideIngestAppend`); caller `LogsService.upsert` (append mode, `UpsertIngestMeta.appendStartLine`) | jest |
 | [log-body-blocks](log-body-blocks.md) | `server/src/logs/body-blocks/`: `canonical-json.ts` (`canonicalJson`), `split-blocks.ts` (`splitBlocks`), `join-gzip.ts` (`compressBlockText`, `joinGzip`), `line-reader.ts` (`readLines`) | jest |
 | [hook-upload-skip](hook-upload-skip.md) | hook `upload-skip.js` (`decideUploadSkip`, `canResumePending`, `paramsSha256`), `append-upload.js` (`planAppend`, `stateAfterFull`, `chooseAppendEncoding`), `upload-logs.js` (`isLogHubError`, `encodingRetry`, encoding ladder, `server-encodings.json`; twins in `otel-receiver.js`); callers `send-logs-hook.js`, `prompt-upload-hook.js`, `upload-logs.js` | `node --test` |
+| [transcript-folder-match](transcript-folder-match.md) | hook `session-files.js` (`selectProjectFolders`); callers `findProjectSlugDirs`, `send-logs-hook.js`, `prompt-upload-hook.js` | `node --test` |
 | [log-retention](log-retention.md) | `server/src/log-retention/log-retention-plan.ts` | jest |
 | [worker-count](worker-count.md) | `server/src/common/instance-count.ts` (`computeInstanceCount`, `parseWorkerOverride`) | jest |
 | [rebuild-load-governor](rebuild-load-governor.md) | `server/src/common/load-governor/rebuild-pace.ts` (`decideRebuildPace`), driven by `rebuild-governor.ts` | jest |

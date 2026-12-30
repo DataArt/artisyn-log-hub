@@ -8,7 +8,7 @@ tags:
   - teams
   - notifications
   - reports
-generated: { by: "claude-code", at: "2026-12-25T15:30:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-30T04:30:00+04:00" }
 ---
 
 # Budgets, Spend tab and threshold notices
@@ -133,7 +133,8 @@ registry rows no `visible` predicate, so a plain member reaches it (DD-16).
 `isTickRunning` guard and the in-flight tick awaited on shutdown. Interval
 `BUDGET_CHECK_INTERVAL_MS` (default 300 000), `BUDGET_CHECK_ENABLED=false` disables it (env in
 `release-template/.env.example`). Each tick: `loadAllBudgets` → per budget
-`SpendService.computeBudgetSpend` (current period) → `BudgetNoticesService.recordCrossings`. An
+`SpendService.computeBudgetSpend` (current period) → `BudgetNoticesService.recordCrossings`. Budgets
+of the same scope share its rows (`resolveScopeRows`) within one tick; a failed load is not reused. An
 error is logged per budget and never aborts the tick. It runs in every cluster worker; the
 notices' unique key dedups. It is **never** called from ingest.
 

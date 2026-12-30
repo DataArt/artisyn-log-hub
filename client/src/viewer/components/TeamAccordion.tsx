@@ -4,6 +4,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import type { Team, TeamRepository } from '../../models/teams';
 import { fetchTeamRepositories } from '../api';
 import { routes } from '../hooks/useHashRoute';
+import { LATE_LIST_STALE_MS } from '../lib/list-stale-time';
 
 interface TeamNavItemProps {
   team: Team;
@@ -31,6 +32,8 @@ function TeamNavItem({
     queryKey: ['team-repos', team.id],
     queryFn: () => fetchTeamRepositories(team.id),
     enabled: isExpanded,
+    // Mounts only when the teams are loaded; the page may have asked for the list already.
+    staleTime: LATE_LIST_STALE_MS,
   });
 
   return (

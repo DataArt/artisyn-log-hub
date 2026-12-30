@@ -8,6 +8,11 @@
 // `docs/guide.md` and `src/app.ts`). `db` counts stats rows, and deletes the team-scoped rows once
 // to stand for the stale pre-migration state no endpoint produces (`db-seed.ts` rule).
 //
+// Step 6a (2026-12-29-profiling-findings-fix): the stored file counts per category, of a root and a
+// sub-agent, under the team's and the personal lists — equal for every upload order, a config save and
+// a re-extraction; an upload and a re-extraction give a sub-agent no team row in
+// `session_cause_stats` (it has no repository link of its own; saving the team config does write one).
+//
 // Steps 7–11 — the OKF tab, team vs personal (2026-10-27-okf-usage-tab FR-5 / FR-17, response
 // and view of 2026-11-21-okf-tab-minimal): owner and member each upload an OKF session tree
 // (helpers/okf.ts, DD-36) whose snapshot has a tracked bundle `docs/kb-<run>` with one gitignored
@@ -57,7 +62,8 @@ import {
   type OkfAction,
   type OkfSessionTreeSpec,
 } from '../helpers/okf';
-import { ownRepoId, rangeAround, uploadPromptSession } from '../helpers/prompt-session';
+import { postLogs } from '../helpers/ingest';
+import { ownRepoId, promptSessionBodies, rangeAround, uploadPromptSession, type PromptSession } from '../helpers/prompt-session';
 import { waitForQueueIdle } from '../helpers/queue';
 import { addTeamRepo, browserAs, createTeam, inviteAndAccept } from '../helpers/teams';
 
@@ -296,6 +302,109 @@ test('@S-REPO-16 team-view analytics follow the team config for every member’s
     expect(res.status()).toBe(201);
     expect(await teamRows('session_file_stats')).toBe(2);
     expect(await teamRows('session_cause_stats')).toBe(2);
+  });
+
+  await test.step('6a. File counts per category of a root and its sub-agent, by the team list and by the personal one: equal for a config save, both upload orders and a re-extraction; an upload and a re-extraction write the sub-agent cause stats of its uploader only', async () => {
+    const filesUrl = `https://git.arrakis.test/scn/${run}/team-files`;
+    const key = (await createApiKey(owner.api)).key;
+    const spec = (sessionId: string, reads: string[]): PromptSession => ({ sessionId, prompt: `files ${sessionId}`, repoUrl: filesUrl, reads });
+    const rootReads = ['docs/a.md', 'docs/b.md', 'docs/knowledgebase/k.md', 'src/app.ts'];
+    const agentReads = ['docs/c.md', 'docs/d.md', 'src/x.ts', 'src/y.ts', 'src/z.ts'];
+    const uploadTree = async (name: string, order: Array<'artisyn' | 'claude' | 'agent'>) => {
+      const root = sid(`files-${name}`);
+      const agent = `${root}-agent`;
+      const bodies = promptSessionBodies(spec(root, rootReads));
+      for (const part of order) {
+        const res = part === 'agent'
+          ? await postLogs(api, key, { sessionId: agent, type: 'claude-subagent', parentSessionId: root }, promptSessionBodies(spec(agent, agentReads)).claude)
+          : await postLogs(api, key, { sessionId: root, type: part }, bodies[part]);
+        expect(res.status(), `${part} of ${name}`).toBe(201);
+        await waitForQueueIdle(db, owner.id);
+      }
+      return { root, agent, artisyn: bodies.artisyn };
+    };
+    /** `{ '<scope> <category>': [files, bytes] }` of one session. */
+    const filesOf = async (sessionId: string) => {
+      const { rows } = await db.query<{ team_id: number | null; user_id: number | null; category_name: string; file_count: number; byte_count: string }>(
+        'SELECT f.* FROM session_file_stats f JOIN sessions s ON s.id = f.session_id WHERE s.session_id = $1',
+        [sessionId],
+      );
+      return Object.fromEntries(
+        rows.map((r) => [`${r.team_id === null ? `user ${r.user_id}` : `team ${r.team_id}`} ${r.category_name}`, [r.file_count, Number(r.byte_count)]]),
+      );
+    };
+    const causesOf = async (sessionId: string) =>
+      (
+        await db.query<{ team_id: number | null; user_id: number | null; threshold: number }>(
+          `SELECT c.* FROM session_cause_stats c JOIN sessions s ON s.id = c.session_id WHERE s.session_id = $1
+            ORDER BY c.team_id NULLS LAST, c.user_id`,
+          [sessionId],
+        )
+      ).rows;
+    // A Read result is «contents of <path>».
+    const count = (files: string[]) => [files.length, sum(files.map((f) => `contents of ${f}`.length))];
+    const team = `team ${teamId}`;
+    const user = `user ${owner.id}`;
+    const rootFiles = {
+      [`${team} team_docs`]: count(rootReads.slice(0, 3)),
+      [`${team} code`]: count(rootReads.slice(3)),
+      [`${user} docs`]: count(rootReads.slice(0, 2)),
+      [`${user} knowledgebase`]: count(rootReads.slice(2, 3)),
+      [`${user} code`]: count(rootReads.slice(3)),
+    };
+    const agentFiles = {
+      [`${team} team_docs`]: count(agentReads.slice(0, 2)),
+      [`${team} code`]: count(agentReads.slice(2)),
+      [`${user} docs`]: count(agentReads.slice(0, 2)),
+      [`${user} code`]: count(agentReads.slice(2)),
+    };
+    const expectFiles = async (tree: { root: string; agent: string }, label: string) => {
+      expect(await filesOf(tree.root), `${label}: root`).toEqual(rootFiles);
+      expect(await filesOf(tree.agent), `${label}: sub-agent`).toEqual(agentFiles);
+    };
+    const expectTree = async (tree: { root: string; agent: string }, label: string) => {
+      await expectFiles(tree, label);
+      const agentCauses = await causesOf(tree.agent);
+      expect(agentCauses.map((c) => [c.team_id, c.user_id]), `${label}: no team row of the sub-agent`).toEqual([[null, owner.id]]);
+    };
+
+    const saved = await uploadTree('saved', ['artisyn', 'claude', 'agent']);
+    await addTeamRepo(owner, teamId, filesUrl);
+    const filesRepo = await ownRepoId(owner.api, filesUrl);
+    const put = await owner.api.put(`/api/v1/repositories/${filesRepo}/settings/team?teamId=${teamId}`, { data: { config: TEAM_DOCS } });
+    expect(put.status()).toBe(200);
+    await expectFiles(saved, 'config saved after the upload');
+
+    const first = await uploadTree('first', ['artisyn', 'claude', 'agent']);
+    await expectTree(first, 'artisyn log first');
+    const rootCauses = await causesOf(first.root);
+    expect(rootCauses.map((c) => [c.team_id, c.user_id])).toEqual([[teamId, null], [null, owner.id]]);
+    expect(rootCauses[0].threshold, 'the threshold of the team config').toBe(TEAM_DOCS.highCacheCreationThreshold);
+    await expectTree(await uploadTree('last', ['claude', 'agent', 'artisyn']), 'artisyn log last');
+
+    // A new edit record queues the tree for re-extraction, which writes the same rows again.
+    const agentCauses = await causesOf(first.agent);
+    const editRecord = {
+      hook_event_name: 'PostToolUse', timestamp: new Date().toISOString(), session_id: first.root, tool_name: 'Write', tool_use_id: `toolu_${run}_files`,
+      edit_result: { added: 1, removed: 0, changeKind: 'added', filePath: 'src/new.ts' },
+    };
+    const editShas = async () =>
+      (
+        await db.query<{ sha: string | null }>(
+          `SELECT l.stats_edit_sha256 AS sha FROM logs l JOIN sessions s ON s.id = l.session_id
+            WHERE s.session_id = ANY($1) AND l.log_type IN ('claude', 'claude-subagent')`,
+          [[first.root, first.agent]],
+        )
+      ).rows.map((r) => r.sha);
+    const shaBefore = await editShas();
+    expect((await postLogs(api, key, { sessionId: first.root, type: 'artisyn' }, `${first.artisyn}${JSON.stringify(editRecord)}\n`)).status()).toBe(201);
+    await waitForQueueIdle(db, owner.id);
+    await expect
+      .poll(async () => (await editShas()).filter((sha) => sha !== null && !shaBefore.includes(sha)).length, { message: 'both transcripts are extracted again', timeout: 30_000 })
+      .toBe(2);
+    await expectTree(first, 're-extracted');
+    expect(await causesOf(first.root), 're-extracted: cause stats of the root').toEqual(rootCauses);
+    expect(await causesOf(first.agent), 're-extracted: cause stats of the sub-agent').toEqual(agentCauses);
   });
 
   // ── OKF usage tab: team vs personal, recompute, bundle filter ─────────────────────────────

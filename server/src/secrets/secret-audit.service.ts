@@ -44,14 +44,10 @@ import type {
   SessionSecretsResponse,
 } from './secret-audit.types';
 import { resolveRepoSecretFiles } from './secret-file-settings';
-import {
-  keyFileLevel,
-  matchOtherRepo,
-  type RepoExposure,
-  worstExposure,
-} from './repo-visibility';
+import { keyFileLevel, matchOtherRepo, worstExposure } from './repo-visibility';
 import {
   loadRepoExposure,
+  loadRepoExposures,
   parseVisibilityInput,
   saveRepoVisibility,
 } from './secret-repo-exposure.sql';
@@ -374,8 +370,15 @@ export class SecretAuditService {
       sql`AND f.category = 'key-file'`,
     );
     const counts = await this.ownRepoSessionCounts(userId, repo.repoUrl);
-    const exposure = await loadRepoExposure(this.db, repo.userId, repo.repoUrl);
-    const otherRepos = await this.otherRepoExposures(userId, rows);
+    const otherUrls = await this.resolveOtherRepos(userId, rows);
+    // This repository as its owner set it, the other ones as the caller did.
+    const [exposure, ...others] = await loadRepoExposures(this.db, [
+      { userId: repo.userId, repoUrl: repo.repoUrl },
+      ...[...otherUrls.values()].map((repoUrl) => ({ userId, repoUrl })),
+    ]);
+    const otherRepos = new Map(
+      [...otherUrls.keys()].map((dir, i) => [dir, others[i]]),
+    );
     return {
       sessionsWithGitStatus: counts.withGitStatus,
       totalSessions: counts.total,
@@ -386,14 +389,14 @@ export class SecretAuditService {
   }
 
   /**
-   * For key files seen in another repository's git status (`context.repoDir`): the exposure of
-   * the caller's repository that folder name maps to (`matchOtherRepo`), when exactly one does.
+   * For key files seen in another repository's git status (`context.repoDir`): the URL of the
+   * caller's repository that folder name maps to (`matchOtherRepo`), when exactly one does.
    */
-  private async otherRepoExposures(
+  private async resolveOtherRepos(
     userId: number,
     rows: readonly FindingRow[],
-  ): Promise<Map<string, RepoExposure>> {
-    const out = new Map<string, RepoExposure>();
+  ): Promise<Map<string, string>> {
+    const matched = new Map<string, string>();
     const dirs = [
       ...new Set(
         rows
@@ -401,7 +404,7 @@ export class SecretAuditService {
           .map((r) => r.context?.repoDir ?? ''),
       ),
     ];
-    if (dirs.length === 0) return out;
+    if (dirs.length === 0) return matched;
     const urls = (
       (
         await this.db.execute(
@@ -409,12 +412,9 @@ export class SecretAuditService {
         )
       ).rows as { repo_url: string }[]
     ).map((r) => r.repo_url);
-    const matched = new Map<string, string>();
     for (const dir of dirs) {
       const url = matchOtherRepo(dir, urls);
-      if (url === null) continue;
-      matched.set(dir, url);
-      out.set(dir, await loadRepoExposure(this.db, userId, url));
+      if (url !== null) matched.set(dir, url);
     }
     // A `file` OK mark is per repository: a key file of another repository that is already
     // marked OK there is OK here too (mutates `ok` / `ok_elsewhere` of those rows).
@@ -437,7 +437,7 @@ export class SecretAuditService {
         }
       }
     }
-    return out;
+    return matched;
   }
 
   /**
@@ -773,8 +773,9 @@ export class SecretAuditService {
     const fileRepoCond =
       urls.length > 0 ? sql`m.repo_url IN ${urls}` : sql`false`;
     const repo = worstExposure(
-      await Promise.all(
-        urls.map((url) => loadRepoExposure(this.db, userId, url)),
+      await loadRepoExposures(
+        this.db,
+        urls.map((repoUrl) => ({ userId, repoUrl })),
       ),
     );
 
@@ -804,7 +805,14 @@ export class SecretAuditService {
       `)
     ).rows as unknown as FindingRow[];
     rows.sort(compareFindings);
-    const otherRepos = await this.otherRepoExposures(userId, rows);
+    const otherUrls = await this.resolveOtherRepos(userId, rows);
+    const others = await loadRepoExposures(
+      this.db,
+      [...otherUrls.values()].map((repoUrl) => ({ userId, repoUrl })),
+    );
+    const otherRepos = new Map(
+      [...otherUrls.keys()].map((dir, i) => [dir, others[i]]),
+    );
 
     const okCount = rows.filter((r) => r.ok === true).length;
     return {

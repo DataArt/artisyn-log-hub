@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { createApiKey } from '../../api';
 import { useCopyToClipboard } from '../../hooks/useCopyToClipboard';
 import { useIsNewUser } from '../../hooks/useNewUserNudge';
+import { LATE_LIST_STALE_MS } from '../../lib/list-stale-time';
 import { isEmbedMode } from '../../lib/embed-mode';
 import { Button } from '../../ui/button';
 import { CopyButton } from './CopyButton';
@@ -51,7 +52,7 @@ export function InstallTab() {
 
   // A brand-new user is nudged to this tab, so draw their eye to the
   // one-liner button for a moment before it settles into a normal button.
-  const isNewUser = useIsNewUser();
+  const isNewUser = useIsNewUser(LATE_LIST_STALE_MS);
   const [shimmer, setShimmer] = useState(false);
 
   useEffect(() => {

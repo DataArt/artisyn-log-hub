@@ -104,7 +104,7 @@ when the CPU is busy.
 | `TOOL_USAGE_REBUILD_BATCH` | `20` | Sessions per pass of that rebuild (a count). |
 | `SESSION_COST_RECOMPUTE_INTERVAL_MS` | `10000` | Recalculation of stored session costs after a price change. |
 | `TEAM_REPO_RECOMPUTE_INTERVAL_MS` | `5000` | Recalculation of team figures after a repository is added to a team or its session rules change. |
-| `OTEL_PROJECTION_INTERVAL_MS` | `5000` | Processing of received OpenTelemetry data for the OTEL tabs. |
+| `OTEL_PROJECTION_INTERVAL_MS` | `5000` | Processing of received OpenTelemetry data for the OTEL tabs. Sessions that went quiet are finalised every 12 intervals. |
 | `OTEL_REALTIME_MIN_INTERVAL_MS` | `5000` | Shortest time between two live OpenTelemetry sends of one hook. Lower values count as `5000`; raise it to reduce traffic. |
 | `LOG_BODY_GZ_INTERVAL_MS` | `15000` | Creation of the compressed copies of session logs. |
 | `LOG_BLOCKS_MIGRATION_INTERVAL_MS` | `300000` | Passes of the [upgrade to block storage](#upgrade-to-block-storage), with a retry of logs that failed. |

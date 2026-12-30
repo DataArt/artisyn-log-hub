@@ -38,6 +38,7 @@ import type {
 } from '../../../../models/hook-state';
 import type { Team } from '../../../../models/teams';
 import { routes } from '../../../hooks/useHashRoute';
+import { LATE_LIST_STALE_MS } from '../../../lib/list-stale-time';
 import {
   filterRecentVisits,
   lastRepoVisit,
@@ -191,8 +192,13 @@ export function useHomeRepos(): UseHomeRepos {
   const myReposQuery = useQuery({
     queryKey: ['my-repos'],
     queryFn: fetchMyRepositories,
+    staleTime: LATE_LIST_STALE_MS,
   });
-  const teamsQuery = useQuery({ queryKey: ['teams'], queryFn: fetchTeams });
+  const teamsQuery = useQuery({
+    queryKey: ['teams'],
+    queryFn: fetchTeams,
+    staleTime: LATE_LIST_STALE_MS,
+  });
   const allTeams = teamsQuery.data ?? EMPTY_TEAMS;
   const teams = useMemo(
     () => allTeams.filter((t) => t.isMember !== false),
@@ -203,6 +209,7 @@ export function useHomeRepos(): UseHomeRepos {
     queries: teams.map((team) => ({
       queryKey: ['team-repos', team.id],
       queryFn: () => fetchTeamRepositories(team.id),
+      staleTime: LATE_LIST_STALE_MS,
     })),
     combine: (results) => ({
       pending: results.some((q) => q.isPending),

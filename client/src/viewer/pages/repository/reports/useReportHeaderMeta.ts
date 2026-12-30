@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { fetchRepositoryDetail, fetchTeams } from '../../../api';
+import { LATE_LIST_STALE_MS } from '../../../lib/list-stale-time';
 
 // Repo URL + team name for a report document's header — every report is now
 // a printable document, so this is shared rather than re-fetched per report.
@@ -11,6 +12,7 @@ export function useReportHeaderMeta(repoId: number, teamId?: number) {
   const teamsQuery = useQuery({
     queryKey: ['teams'],
     queryFn: fetchTeams,
+    staleTime: LATE_LIST_STALE_MS,
     enabled: teamId != null,
   });
 

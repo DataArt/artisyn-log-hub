@@ -14,15 +14,20 @@ const NUDGE_DONE_KEY = 'artisyn:newUserNudgeDone';
  * `AppLeftNav` already mounts, so reading them here costs no extra request.
  * Returns false while either is still loading — the nudge must not fire on an
  * empty cache.
+ *
+ * `staleTime` is for a component that mounts after the navigation (`LATE_LIST_STALE_MS`); the
+ * check of the app shell mounts together with it and passes none.
  */
-export function useIsNewUser(): boolean {
+export function useIsNewUser(staleTime?: number): boolean {
   const repos = useQuery<UserRepository[]>({
     queryKey: ['my-repos'],
     queryFn: fetchMyRepositories,
+    staleTime,
   });
   const teams = useQuery<Team[]>({
     queryKey: ['teams'],
     queryFn: fetchTeams,
+    staleTime,
   });
 
   return (

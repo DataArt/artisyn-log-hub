@@ -884,8 +884,17 @@ export class RepositoriesController {
       throw new BadRequestException('teamId must be a positive integer');
     }
     const user = req.user as AuthUser;
-    await this.repositoriesService.assertRepoAccess(user, repoId, teamId);
-    return this.repositoriesService.getRepoSettings(user.id, repoId, teamId);
+    const repo = await this.repositoriesService.assertRepoAccess(
+      user,
+      repoId,
+      teamId,
+    );
+    return this.repositoriesService.getRepoSettings(
+      user.id,
+      repoId,
+      teamId,
+      repo,
+    );
   }
 
   // With `teamId` writes exactly that team's config (its owner only); without it, the
@@ -901,12 +910,17 @@ export class RepositoriesController {
       throw new BadRequestException('teamId must be a positive integer');
     }
     const user = req.user as AuthUser;
-    await this.repositoriesService.assertRepoAccess(user, repoId, teamId);
+    const repo = await this.repositoriesService.assertRepoAccess(
+      user,
+      repoId,
+      teamId,
+    );
     return this.repositoriesService.saveTeamConfig(
       user.id,
       repoId,
       body.config,
       teamId,
+      repo,
     );
   }
 
@@ -917,11 +931,12 @@ export class RepositoriesController {
     @Body() body: { config: RepoConfigJson | null },
   ): Promise<RepoSettingsResponse> {
     const user = req.user as AuthUser;
-    await this.repositoriesService.assertRepoAccess(user, repoId);
+    const repo = await this.repositoriesService.assertRepoAccess(user, repoId);
     return this.repositoriesService.saveUserConfig(
       user.id,
       repoId,
       body.config,
+      repo,
     );
   }
 
@@ -3141,7 +3156,11 @@ export class RepositoriesController {
     // Personal view: throws unless the caller owns repoId.
     // Team view: only verifies team membership — the stronger owner-or-manager
     // check below is what actually gates this privileged, visibility-bypassing route.
-    await this.repositoriesService.assertRepoAccess(user, repoId, teamId);
+    const repo = await this.repositoriesService.assertRepoAccess(
+      user,
+      repoId,
+      teamId,
+    );
 
     if (
       teamId !== undefined &&
@@ -3150,11 +3169,12 @@ export class RepositoriesController {
       throw new ForbiddenException();
     }
 
-    return this.repositoriesService.getSessionsForExport(repoId, teamId, {
-      from: fromDate,
-      to: toDate,
-      userId,
-    });
+    return this.repositoriesService.getSessionsForExport(
+      repoId,
+      teamId,
+      { from: fromDate, to: toDate, userId },
+      repo,
+    );
   }
 
   // Recomputes session_file_stats (scoped, via recomputeForRepo) and session_stats

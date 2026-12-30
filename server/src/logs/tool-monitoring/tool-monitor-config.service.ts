@@ -308,7 +308,8 @@ function toWrapStatusView(status: ToolWrapStatusJson): ToolWrapStatusView {
  * Monitored-tools configuration (DD-1, DD-2, DD-17, DD-20): the personal and team levels'
  * CRUD, the personal ∪ team merge the hook and the rebuild use, and the stale marking a newly
  * monitored tool triggers. Access to `repoId` / `teamId` is checked by the controllers
- * (`assertRepoAccess`) before any of these run.
+ * (`assertRepoAccess`) before any of these run; the row it loaded may be passed on as
+ * `loadedRepo`, without it the row is loaded here.
  */
 @Injectable()
 export class ToolMonitorConfigService {
@@ -381,8 +382,10 @@ export class ToolMonitorConfigService {
   async getLevelConfig(
     repoId: number,
     teamId?: number,
+    loadedRepo?: RepositoryRow,
   ): Promise<ToolMonitorConfigJson> {
-    return this.readLevel(configOwner(await this.loadRepo(repoId), teamId));
+    const repo = loadedRepo ?? (await this.loadRepo(repoId));
+    return this.readLevel(configOwner(repo, teamId));
   }
 
   /**
@@ -396,9 +399,10 @@ export class ToolMonitorConfigService {
     repoId: number,
     teamId: number | undefined,
     body: unknown,
+    loadedRepo?: RepositoryRow,
   ): Promise<ToolMonitorConfigView> {
     const config = parseToolMonitorConfigBody(body);
-    const repo = await this.loadRepo(repoId);
+    const repo = loadedRepo ?? (await this.loadRepo(repoId));
     if (teamId === undefined) {
       if (repo.userId !== user.id) {
         throw new ForbiddenException();
@@ -409,7 +413,7 @@ export class ToolMonitorConfigService {
       throw new ForbiddenException('Only the team owner can edit team config');
     }
     await this.storeLevelConfig(configOwner(repo, teamId), config);
-    return this.buildConfigView(user, repo.id, teamId);
+    return this.buildConfigView(user, repo.id, teamId, repo);
   }
 
   /**
@@ -589,29 +593,29 @@ export class ToolMonitorConfigService {
     repo: RepositoryRow,
     teamId: number | undefined,
   ): Promise<ToolWrapStatusJson[]> {
-    let repoIds = [repo.id];
-    let visibleUserIds: number[] | null = null;
-    if (teamId !== undefined) {
-      repoIds = await this.repositoriesService.resolveRepoIds(
+    let rows: { status: ToolWrapStatusJson | null }[];
+    if (teamId === undefined) {
+      rows = [{ status: repo.toolWrapStatus }];
+    } else {
+      const repoIds = await this.repositoriesService.resolveRepoIds(
         repo.id,
         repo.repoUrl,
         teamId,
       );
-      visibleUserIds = (
-        await this.repositoriesService.resolveTeamScope(user, teamId)
-      ).visibleUserIds;
+      const { visibleUserIds } =
+        await this.repositoriesService.resolveTeamScope(user, teamId);
+      rows = await this.db
+        .select({ status: repositories.toolWrapStatus })
+        .from(repositories)
+        .where(
+          and(
+            inArray(repositories.id, repoIds),
+            visibleUserIds === null
+              ? undefined
+              : inArray(repositories.userId, visibleUserIds),
+          ),
+        );
     }
-    const rows = await this.db
-      .select({ status: repositories.toolWrapStatus })
-      .from(repositories)
-      .where(
-        and(
-          inArray(repositories.id, repoIds),
-          visibleUserIds === null
-            ? undefined
-            : inArray(repositories.userId, visibleUserIds),
-        ),
-      );
     return rows.flatMap((r) =>
       isRecord(r.status) && typeof r.status.reportedAt === 'string'
         ? [r.status]
@@ -654,8 +658,9 @@ export class ToolMonitorConfigService {
     user: AuthUser,
     repoId: number,
     teamId?: number,
+    loadedRepo?: RepositoryRow,
   ): Promise<ToolMonitorConfigView> {
-    const repo = await this.loadRepo(repoId);
+    const repo = loadedRepo ?? (await this.loadRepo(repoId));
     const owner = configOwner(repo, teamId);
     const canEdit =
       teamId === undefined

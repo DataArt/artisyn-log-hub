@@ -11,10 +11,15 @@ import { readPositiveIntEnv } from '../common/env-int';
 import { RebuildGovernor } from '../common/load-governor/rebuild-governor';
 import { DRIZZLE } from '../database/database.constants';
 import type { DrizzleDb } from '../database/database.module';
+import { registerUnpricedModels } from '../model-pricing/unpriced-model-registry';
 import { LogBodyReader, type StoredLog } from './body-blocks/log-body-reader';
 import { writeClaudeDerived } from './claude-derived-writer';
 import { ExtractionThread } from './extraction/extraction-thread.service';
 import { isTranscriptType } from './ingest-body';
+import {
+  recomputeSessionCosts,
+  SESSION_COST_RECOMPUTE_BATCH,
+} from './session-cost/session-cost-writer';
 import {
   getDescendantSessionIds,
   lockSessionTreeForIngest,
@@ -22,7 +27,7 @@ import {
 import { ToolUsageRebuildService } from './tool-monitoring/tool-usage-rebuild.service';
 import { markTreeStale } from './tool-monitoring/tool-usage-writer';
 import { TranscriptExtraction } from './transcript-extraction';
-import { readTreeEditSha } from './tree-edit-sha';
+import { loadTreeDerivedInputs } from './tree-derived-inputs';
 
 const TICK_INTERVAL_NAME = 'session-reextract-tick';
 
@@ -60,10 +65,13 @@ function isTranscriptLog(log: StoredLog): log is TranscriptLog {
  *    because ingest upserts that row while it holds the tree lock, so the opposite order
  *    could deadlock;
  * 3. lock the queue row `FOR UPDATE SKIP LOCKED` (another worker may have taken it);
- * 4. for each `claude` / `claude-subagent` row of the tree, one after another, copy its body
- *    block by block to a temporary file, call `writeClaudeDerived` on it and set `stats_edit_sha256` to the tree's current edit revision
- *    (the update does not touch `body`, so the `logs_body_guard` trigger does not fire);
- * 5. `markTreeStale` and delete the queue row.
+ * 4. load the inputs that come from the tree (`loadTreeDerivedInputs`), then for each `claude` /
+ *    `claude-subagent` row of the tree, one after another, copy its body block by block to a
+ *    temporary file, call `writeClaudeDerived` on it and set `stats_edit_sha256` to the tree's
+ *    current edit revision (the update does not touch `body`, so the `logs_body_guard` trigger
+ *    does not fire);
+ * 5. register their unpriced models and recompute their costs together, `markTreeStale` and delete
+ *    the queue row.
  *
  * A soft-deleted root only drops its queue row. A tree whose re-extraction fails is logged and
  * skipped for the rest of the pass (its row stays and is retried on the next pass).
@@ -226,6 +234,11 @@ export class SessionReextractService implements OnModuleInit, OnModuleDestroy {
     const transcripts = (
       await this.bodyReader.logsOf(tx, treeIds, ['claude', 'claude-subagent'])
     ).filter(isTranscriptLog);
+    const processed = [
+      ...new Set(transcripts.map(({ sessionRowId }) => sessionRowId)),
+    ];
+    const treeInputs = await loadTreeDerivedInputs(tx, processed);
+    const models: (string | null)[] = [];
     const extraction = new TranscriptExtraction(
       this.bodyReader,
       this.extractionThread,
@@ -238,18 +251,33 @@ export class SessionReextractService implements OnModuleInit, OnModuleDestroy {
       logType,
       userId,
     } of transcripts) {
-      const statsEditSha256 = await readTreeEditSha(tx, sessionRowId);
-      await extraction.withTranscript(tx, [logId], (file) =>
+      const inputs = treeInputs.get(sessionRowId);
+      if (inputs === undefined) {
+        throw new Error(`No tree inputs for session ${sessionRowId}`);
+      }
+      const model = await extraction.withTranscript(tx, [logId], (file) =>
         writeClaudeDerived(tx, this.extractionThread, {
           sessionRowId,
           sessionId,
           logType,
           file,
           userId,
+          treeInputs: inputs,
+          deferCosts: true,
         }),
       );
+      models.push(model);
       await tx.execute(
-        sql`UPDATE logs SET stats_edit_sha256 = ${statsEditSha256} WHERE id = ${logId}`,
+        sql`UPDATE logs SET stats_edit_sha256 = ${inputs.editSha256} WHERE id = ${logId}`,
+      );
+    }
+    await registerUnpricedModels(tx, models);
+    // Only the sessions above: a recompute of another session of the tree would reprice or delete
+    // a row this drain does not own.
+    for (let i = 0; i < processed.length; i += SESSION_COST_RECOMPUTE_BATCH) {
+      await recomputeSessionCosts(
+        tx,
+        processed.slice(i, i + SESSION_COST_RECOMPUTE_BATCH),
       );
     }
     await markTreeStale(tx, rootPk);

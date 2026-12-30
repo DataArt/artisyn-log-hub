@@ -30,6 +30,8 @@
  */
 
 import type { LineSource } from './body-blocks/line-source';
+import { extractAlone, type LineExtractor } from './body-blocks/shared-walk';
+import { textInterner, TextNumbers } from './text-numbers';
 
 /** Version of the rules above, stored in `session_stats.list_flags_version`. */
 export const SESSION_LIST_FLAGS_VERSION = 2;
@@ -82,14 +84,27 @@ function hasWorkflowBlock(rec: Record<string, unknown>): boolean {
 }
 
 export function computeSessionListFlags(lines: LineSource): SessionListFlags {
-  // Dedup key → index and model of the LAST main assistant line carrying it.
-  const lastByKey = new Map<
-    string | null,
-    { index: number; model: string | null }
-  >();
+  return extractAlone(lines, sessionListFlagsExtractor(lines.length));
+}
+
+/**
+ * {@link computeSessionListFlags} for a shared pass over a transcript of `lineCount` lines;
+ * `messageNumbers` numbers the message ids of the pass.
+ */
+export function sessionListFlagsExtractor(
+  lineCount: number,
+  messageNumbers: TextNumbers = new TextNumbers(),
+): LineExtractor<SessionListFlags> {
+  // The LAST main assistant line of each dedup key: its position among these lines and its model.
+  // The null key, shared by all lines without one, has a number of its own.
+  const lastLineOf: (number | undefined)[] = [];
+  const modelOf: (string | null)[] = [];
+  let nullKey: number | null = null;
+  let mainLines = 0;
+  const intern = textInterner();
   let hasWorkflow = false;
 
-  lines.only(['assistant']).forEach((line, index) => {
+  const readLine = (line: object): void => {
     const rec = asRecord(line);
     if (!rec || jsonText(rec['type']) !== 'assistant') return;
     if (!hasWorkflow && hasWorkflowBlock(rec)) {
@@ -98,15 +113,32 @@ export function computeSessionListFlags(lines: LineSource): SessionListFlags {
     if (isSidechain(rec)) return;
     const message = asRecord(rec['message']);
     const key = jsonText(message?.['id']) ?? jsonText(rec['uuid']);
-    lastByKey.set(key, { index, model: jsonText(message?.['model']) });
-  });
-
-  const kept = [...lastByKey.values()].sort((a, b) => a.index - b.index);
+    const number =
+      key === null
+        ? (nullKey ??= messageNumbers.unnamed())
+        : messageNumbers.of(key);
+    const model = jsonText(message?.['model']);
+    lastLineOf[number] = mainLines++;
+    modelOf[number] = model === null ? null : intern(model);
+  };
 
   return {
-    mainModel: kept.find(({ model }) => model !== null)?.model ?? null,
-    hasWorkflow,
-    hasMainAssistant: kept.length > 0,
-    lineCount: lines.length,
+    consumer: { kinds: ['assistant'], line: readLine },
+    result() {
+      let mainModel: string | null = null;
+      let mainModelLine = mainLines;
+      lastLineOf.forEach((line, number) => {
+        if (line === undefined || line >= mainModelLine) return;
+        if (modelOf[number] === null) return;
+        mainModel = modelOf[number];
+        mainModelLine = line;
+      });
+      return {
+        mainModel,
+        hasWorkflow,
+        hasMainAssistant: mainLines > 0,
+        lineCount,
+      };
+    },
   };
 }

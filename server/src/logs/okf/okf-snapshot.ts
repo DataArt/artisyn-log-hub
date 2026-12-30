@@ -374,6 +374,15 @@ export async function resolveRootSessionDbId(
   return row ? Number(row.top_id) : sessionDbId;
 }
 
+/** {@link resolveRootSessionDbId} on the first call, for steps of one transaction that share it. */
+export function lazyRootSessionDbId(
+  tx: DrizzleDb,
+  sessionDbId: number,
+): () => Promise<number> {
+  let rootId: Promise<number> | null = null;
+  return () => (rootId ??= resolveRootSessionDbId(tx, sessionDbId));
+}
+
 /**
  * DD-21: the OKF snapshot id a tree node sees — its TOP ancestor's `sessions.okf_snapshot_id`
  * (sub-agent nodes are never bound themselves). `null` when the root has no snapshot.
@@ -398,11 +407,12 @@ export async function resolveRootOkfSnapshotId(
  * (if any) for `userId`, then binds the tree's ROOT session to the ref id — or the full line's
  * own id when there is no separate ref — only while the root is still unbound. A no-op when the
  * upload carries neither line (old hooks, old zips). Returns `true` when this call bound the root.
+ * `loadRootId` lets a caller share the root of the tree with other steps of its transaction.
  */
 export async function storeAndBindOkfSnapshot(
   tx: DrizzleDb,
   userId: number,
-  sessionRowId: number,
+  loadRootId: () => Promise<number>,
   lines: LineSource,
 ): Promise<boolean> {
   const full = extractOkfSnapshot(lines);
@@ -411,6 +421,6 @@ export async function storeAndBindOkfSnapshot(
   }
   const ref = extractOkfSnapshotRef(lines) ?? full?.okfSnapshotId ?? null;
   if (ref === null) return false;
-  const rootId = await resolveRootSessionDbId(tx, sessionRowId);
+  const rootId = await loadRootId();
   return bindSessionOkfSnapshot(tx, rootId, ref);
 }

@@ -4,6 +4,7 @@ import { useLocation } from 'react-router-dom';
 
 import type { Team, TeamMember } from '../../../models/teams';
 import { fetchTeamMembers, fetchTeams } from '../../api';
+import { LATE_LIST_STALE_MS } from '../../lib/list-stale-time';
 import {
   ACCESS_MODE_BADGE_CLASS,
   ACCESS_MODE_LABEL,
@@ -51,6 +52,7 @@ export function AccessModeBadge() {
   const { data: teams = [] } = useQuery({
     queryKey: ['teams'],
     queryFn: fetchTeams,
+    staleTime: LATE_LIST_STALE_MS,
     enabled: teamId !== null,
   });
   const team = teams.find((t: Team) => t.id === teamId);

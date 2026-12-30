@@ -206,19 +206,68 @@ export async function advancePoll(page: Page, polls: PollRequests, intervalMs: n
 /**
  * Puts a session back into the state of data uploaded before the OTEL tables existed (or while
  * the server was an older build): its OTEL fact rows are gone and every chunk is unprojected —
- * exactly what migration 0078 leaves behind. The drain then rebuilds it.
+ * exactly what migration 0078 leaves behind. The drain then rebuilds it. With `chunkIds` only
+ * those `logs_otel` rows are unprojected; the others wait for {@link unprojectOtelChunks}.
  */
-export async function resetOtelProjection(db: Pool, sessionId: string): Promise<void> {
+export async function resetOtelProjection(db: Pool, sessionId: string, chunkIds?: readonly number[]): Promise<void> {
   const { rows } = await db.query<{ id: number }>('SELECT id FROM sessions WHERE session_id = $1', [sessionId]);
   const id = rows[0]?.id;
   if (id === undefined) throw new Error(`resetOtelProjection: no session ${sessionId}`);
-  for (const table of ['otel_session_state', 'otel_calls', 'otel_spans', 'otel_cost_buckets', 'otel_reclass_queue']) {
+  for (const table of [
+    'otel_session_state',
+    'otel_calls',
+    'otel_spans',
+    'otel_cost_buckets',
+    'otel_session_totals',
+    'otel_agent_totals',
+    'otel_reclass_queue',
+  ]) {
     await db.query(`DELETE FROM ${table} WHERE session_id = $1`, [id]);
   }
   // Session tags from OTEL resource attributes (2026-11-24 otel-session-tags) did not exist
   // before projection version 3 either; `config` pairs (migrated hook context) stay.
   await db.query(`DELETE FROM session_tags WHERE session_id = $1 AND source = 'otel'`, [id]);
-  await db.query('UPDATE logs_otel SET otel_projection_version = NULL WHERE session_id = $1', [id]);
+  await db.query(
+    'UPDATE logs_otel SET otel_projection_version = NULL WHERE session_id = $1 AND ($2::int[] IS NULL OR id = ANY($2::int[]))',
+    [id, chunkIds ?? null],
+  );
+}
+
+/** Ids of the session's `logs_otel` chunks in upload order (the order the drain applies them in). */
+export async function otelChunkIds(db: Pool, sessionId: string): Promise<number[]> {
+  const { rows } = await db.query<{ id: number }>(
+    'SELECT lo.id FROM logs_otel lo JOIN sessions s ON s.id = lo.session_id WHERE s.session_id = $1 ORDER BY lo.id',
+    [sessionId],
+  );
+  return rows.map((r) => Number(r.id));
+}
+
+/**
+ * Makes the drain project these chunks again, all in ONE tick and one transaction of their root: a
+ * single statement unprojects them, so no claim can see only some of them (two uploads cannot
+ * promise that). `dropTotals` deletes the session's `otel_session_totals` row in the same statement —
+ * the state an older server process leaves.
+ */
+export async function unprojectOtelChunks(
+  db: Pool,
+  sessionId: string,
+  chunkIds: readonly number[],
+  opts: { dropTotals?: boolean } = {},
+): Promise<void> {
+  const { rows } = await db.query<{ chunks: number; totals: number }>(
+    `WITH dropped AS (
+       DELETE FROM otel_session_totals
+        WHERE $3::boolean AND session_id = (SELECT id FROM sessions WHERE session_id = $1)
+       RETURNING 1
+     ), pending AS (
+       UPDATE logs_otel SET otel_projection_version = NULL
+        WHERE id = ANY($2::int[]) AND session_id = (SELECT id FROM sessions WHERE session_id = $1)
+       RETURNING 1
+     )
+     SELECT (SELECT count(*)::int FROM pending) AS chunks, (SELECT count(*)::int FROM dropped) AS totals`,
+    [sessionId, chunkIds, opts.dropTotals === true],
+  );
+  expect(rows[0], `unprojected chunks of ${sessionId}`).toEqual({ chunks: chunkIds.length, totals: opts.dropTotals ? 1 : 0 });
 }
 
 /** Row counts of the session's OTEL fact tables. */

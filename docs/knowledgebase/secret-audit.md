@@ -7,7 +7,7 @@ tags:
   - security
   - background-jobs
   - ingest
-generated: { by: "claude-code", at: "2026-12-25T15:30:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-30T04:30:00+04:00" }
 ---
 
 # Secret Audit
@@ -145,6 +145,12 @@ before repository patterns existed, so the upgrade re-scans nothing.
   of those repos' `(user_id, repo_url)` pairs. They run with the team patterns (`scope: 'repo'`,
   rule `repo.<id>`, category `team`); the owner's patterns apply to the owner's transcripts only,
   like the secret-file list.
+- **Shared within one claimed batch only** (`createScanPatterns`, on `common/lazy-by-key.ts`): the
+  repository patterns by owner and URL, the team patterns by transcript owner and URLs. They are read
+  after the claim, so a later change clears the lease of the claimed rows and those are scanned again;
+  a cache that outlives the batch would miss changes. A pattern that hits its time limit drops them.
+  The secret-file list is read per transcript: a new harness snapshot changes it without clearing a
+  lease.
 
 The rule-set version and key id are compared set-based by the backfill; the other inputs are
 pushed by events. Every helper is one `UPDATE secret_scan_state SET pending = true,

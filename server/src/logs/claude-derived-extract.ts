@@ -2,20 +2,28 @@ import type { ShellParsers } from '@loghub/bash-view';
 import type { FileCategory } from '../database/schema/index';
 import type { LineSource } from './body-blocks/line-source';
 import {
+  extractAlone,
+  type LineConsumer,
+  walkShared,
+} from './body-blocks/shared-walk';
+import {
   type ClaudeStats,
-  extractClaudeStats,
-  extractFileStatsByCategory,
+  claudeStatsExtractor,
+  type extractFileStatsByCategory,
+  fileStatsExtractor,
   type HookEditRecord,
 } from './claude-extractor';
 import {
   type ExtractOkfAccessOptions,
-  extractOkfDetail,
-  type OkfAccessRow,
+  extractOkfAccessOnly,
+  type OkfNodeAccess,
 } from './okf/okf-access-extractor';
+import { TextNumbers } from './text-numbers';
 import {
   classifyTurnCauses,
   type TurnCauseTotals,
-  walkTurns,
+  type TurnWalkResult,
+  turnWalkExtractor,
 } from './turn-walk';
 
 /** Everything besides the lines that the values derived from a transcript depend on. */
@@ -33,11 +41,6 @@ export interface ClaudeDerivedInputs {
 
 export type FileStatsByCategory = ReturnType<typeof extractFileStatsByCategory>;
 
-export interface OkfNodeAccess {
-  access: OkfAccessRow[];
-  truncated: boolean;
-}
-
 export interface ClaudeDerivedValues {
   stats: ClaudeStats;
   /** In the order of `fileCategories`. */
@@ -47,23 +50,37 @@ export interface ClaudeDerivedValues {
   causes: TurnCauseTotals[];
 }
 
-/** File stats per category list; each distinct list costs one pass over the lines. */
+/** File stats per category list, for a shared pass; equal lists share one consumer. */
+function fileStatsPerList(
+  repoRoots: readonly string[],
+  fileCategories: readonly FileCategory[][],
+): { consumers: LineConsumer[]; result(): FileStatsByCategory[] } {
+  // Most scopes share the default categories.
+  const byCategories = new Map<string, ReturnType<typeof fileStatsExtractor>>();
+  const perList = fileCategories.map((categories) => {
+    const key = JSON.stringify(categories);
+    let extractor = byCategories.get(key);
+    if (extractor === undefined) {
+      extractor = fileStatsExtractor(repoRoots, categories);
+      byCategories.set(key, extractor);
+    }
+    return extractor;
+  });
+  return {
+    consumers: [...byCategories.values()].map(({ consumer }) => consumer),
+    result: () => perList.map((extractor) => extractor.result()),
+  };
+}
+
+/** File stats per category list, all in one pass over the lines. */
 export function extractFileStats(
   lines: LineSource,
   repoRoots: readonly string[],
   fileCategories: readonly FileCategory[][],
 ): FileStatsByCategory[] {
-  // Most scopes share the default categories.
-  const byCategories = new Map<string, FileStatsByCategory>();
-  return fileCategories.map((categories) => {
-    const key = JSON.stringify(categories);
-    let result = byCategories.get(key);
-    if (result === undefined) {
-      result = extractFileStatsByCategory(lines, repoRoots, categories);
-      byCategories.set(key, result);
-    }
-    return result;
-  });
+  const fileStats = fileStatsPerList(repoRoots, fileCategories);
+  walkShared(lines, fileStats.consumers);
+  return fileStats.result();
 }
 
 /** The OKF accesses of one transcript, as its rows need them. */
@@ -76,11 +93,10 @@ export function extractOkfNodeAccess(
     okf,
   }: Pick<ClaudeDerivedInputs, 'isSubagentLog' | 'repoRoots' | 'okf'>,
 ): OkfNodeAccess {
-  const { access, truncated } = extractOkfDetail(lines, repoRoots, parsers, {
+  return extractOkfAccessOnly(lines, repoRoots, parsers, {
     ...okf,
     isSubagentLog,
   });
-  return { access, truncated };
 }
 
 /** Turn-cause totals per threshold; the transcript is walked once. */
@@ -91,10 +107,45 @@ export function extractTurnCauses(
     causeThresholds,
   }: Pick<ClaudeDerivedInputs, 'isSubagentLog' | 'causeThresholds'>,
 ): TurnCauseTotals[] {
-  const walk = walkTurns(lines, isSubagentLog);
+  const walk = extractAlone(lines, turnWalkExtractor(isSubagentLog));
+  return classifyPerThreshold(walk, causeThresholds);
+}
+
+function classifyPerThreshold(
+  walk: TurnWalkResult,
+  causeThresholds: readonly number[],
+): TurnCauseTotals[] {
   return causeThresholds.map((threshold) =>
     classifyTurnCauses(walk, threshold),
   );
+}
+
+/** Everything that needs no result of another pass, in one pass over the lines. */
+function extractIndependent(
+  lines: LineSource,
+  inputs: ClaudeDerivedInputs,
+): Omit<ClaudeDerivedValues, 'okf'> {
+  const { isSubagentLog } = inputs;
+  const messageNumbers = new TextNumbers();
+  const turns = turnWalkExtractor(isSubagentLog, messageNumbers);
+  const fileStats = fileStatsPerList(inputs.repoRoots, inputs.fileCategories);
+  const stats = claudeStatsExtractor(
+    lines,
+    '',
+    isSubagentLog,
+    inputs.hookEditRecords,
+    messageNumbers,
+  );
+  walkShared(lines, [
+    turns.consumer,
+    ...fileStats.consumers,
+    ...stats.consumers,
+  ]);
+  return {
+    causes: classifyPerThreshold(turns.result(), inputs.causeThresholds),
+    fileStats: fileStats.result(),
+    stats: stats.result(),
+  };
 }
 
 /**
@@ -106,21 +157,7 @@ export function extractClaudeDerived(
   parsers: ShellParsers,
   inputs: ClaudeDerivedInputs,
 ): ClaudeDerivedValues {
-  const { isSubagentLog, repoRoots } = inputs;
-  const stats = extractClaudeStats(
-    lines,
-    '',
-    isSubagentLog,
-    inputs.hookEditRecords,
-  );
-
-  const fileStats = extractFileStats(lines, repoRoots, inputs.fileCategories);
-  const okf = extractOkfNodeAccess(lines, parsers, inputs);
-
-  return {
-    stats,
-    fileStats,
-    okf,
-    causes: extractTurnCauses(lines, inputs),
-  };
+  // A call of its own, so what the pass collected is free before the OKF passes.
+  const independent = extractIndependent(lines, inputs);
+  return { ...independent, okf: extractOkfNodeAccess(lines, parsers, inputs) };
 }

@@ -15,7 +15,9 @@ import { LogBodyReader } from '../logs/body-blocks/log-body-reader';
 import { secretFindings } from '../database/schema';
 import {
   computeScanConfigKey,
+  createScanPatterns,
   loadTranscriptScanConfig,
+  type ScanPatterns,
 } from './secret-scan-config';
 import {
   scanTranscriptLines,
@@ -262,10 +264,12 @@ export class SecretScanService implements OnModuleInit, OnModuleDestroy {
         this.governor.reportIdle();
         break;
       }
+      const patterns = createScanPatterns(this.db);
       for (const row of rows) {
         if (this.stopped) break;
         try {
-          if ((await this.scanOne(row, fpKey)) === 'scanned') scanned++;
+          if ((await this.scanOne(row, fpKey, patterns)) === 'scanned')
+            scanned++;
         } catch (err: unknown) {
           await this.recordFailure(row, err);
         }
@@ -379,6 +383,7 @@ export class SecretScanService implements OnModuleInit, OnModuleDestroy {
   private async scanOne(
     row: ClaimedRow,
     fpKey: SecretFpKey,
+    patterns: ScanPatterns,
   ): Promise<ScanOutcome> {
     const ctxRow = (
       await this.db.execute(sql`
@@ -408,6 +413,7 @@ export class SecretScanService implements OnModuleInit, OnModuleDestroy {
       this.db,
       row.sessionRowId,
       userId,
+      patterns,
     );
     const configKey = computeScanConfigKey({
       ruleSetVersion: SECRET_RULE_SET_VERSION,
@@ -444,6 +450,10 @@ export class SecretScanService implements OnModuleInit, OnModuleDestroy {
         },
         meta,
       );
+      // The write below disables the pattern: the next transcript must load without it.
+      if (timedOutTeamPatterns.size > 0 || timedOutRepoPatterns.size > 0) {
+        patterns.clear();
+      }
       const scanned: ScannedPart = {
         ...part,
         result,

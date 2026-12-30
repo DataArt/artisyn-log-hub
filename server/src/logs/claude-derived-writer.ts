@@ -9,10 +9,6 @@ import {
 import { selectEditResultRecordsForSession } from './artisyn-extractor';
 import type { LineFile } from './body-blocks/line-source';
 import { DEFAULT_HIGH_CACHE_CREATION_THRESHOLD } from './cache-ratio.sql';
-import {
-  loadSessionTreeEditRecords,
-  resolveSessionRepoRoots,
-} from './change-surface/changed-paths.sql';
 import { upsertSessionChangedPaths } from './change-surface/session-changed-paths-writer';
 import type {
   ClaudeDerivedInputs,
@@ -20,10 +16,7 @@ import type {
 } from './claude-derived-extract';
 import type { ExtractionThread } from './extraction/extraction-thread.service';
 import { IngestProgress } from './ingest-progress';
-import {
-  loadOkfExtractOptions,
-  writeOkfNodeAccess,
-} from './okf/okf-access-writer';
+import { writeOkfNodeAccess } from './okf/okf-access-writer';
 import { enqueueOtelReclass } from './otel/otel-facts-writer';
 import {
   type CauseStatsScope,
@@ -34,7 +27,6 @@ import {
   type FileStatsScopeEntry,
   replaceSessionFileStats,
   resolveFileStatsScopes,
-  resolveSessionTreeRepoUrls,
 } from './session-file-stats-writer';
 import { upsertSessionHarnessUsageRows } from './session-harness-usage-writer';
 import {
@@ -43,7 +35,15 @@ import {
   upsertSessionStatsRow,
 } from './session-stats-writer';
 import { upsertSessionToolStatsRows } from './session-tool-stats-writer';
-import { listTeamScopesForUrls, readConfigThreshold } from './team-repo-config';
+import {
+  listTeamScopesForUrls,
+  readConfigThreshold,
+  type TeamUrlScope,
+} from './team-repo-config';
+import {
+  loadSessionDerivedInputs,
+  type TreeDerivedInputs,
+} from './tree-derived-inputs';
 
 /** Input of {@link writeClaudeDerived}: one stored `claude` / `claude-subagent` transcript. */
 export interface ClaudeDerivedInput {
@@ -54,6 +54,13 @@ export interface ClaudeDerivedInput {
   file: LineFile;
   userId: number;
   progress?: IngestProgress;
+  /** Already loaded tree inputs of the session; loaded here when absent. */
+  treeInputs?: TreeDerivedInputs;
+  /**
+   * The caller runs `registerUnpricedModels` for the returned model and `recomputeSessionCosts`
+   * for the session itself, in the same transaction.
+   */
+  deferCosts?: boolean;
 }
 
 interface CauseStatsScopeEntry {
@@ -75,13 +82,13 @@ interface LoadedInputs {
  *
  * Three steps: load the inputs, extract in the extraction thread, write the rows. Loading and
  * writing run on the caller's transaction handle. Any change to the values means bumping
- * `INGEST_VERSION`.
+ * `INGEST_VERSION`. Returns the model of the session, for a caller with `deferCosts`.
  */
 export async function writeClaudeDerived(
   tx: DrizzleDb,
   thread: ExtractionThread,
   input: ClaudeDerivedInput,
-): Promise<void> {
+): Promise<ClaudeDerivedValues['stats']['model']> {
   const progress = input.progress ?? new IngestProgress();
   const inputs = await loadInputs(tx, input);
   const values = await progress.track((onProgress, signal) =>
@@ -93,14 +100,19 @@ export async function writeClaudeDerived(
       signal,
     ),
   );
-  await writeRows(tx, input.sessionRowId, inputs, values, progress);
+  await writeRows(tx, input, inputs, values, progress);
+  return values.stats.model;
 }
 
 async function loadInputs(
   tx: DrizzleDb,
-  { sessionRowId, sessionId, logType, userId }: ClaudeDerivedInput,
+  { sessionRowId, sessionId, logType, userId, treeInputs }: ClaudeDerivedInput,
 ): Promise<LoadedInputs> {
   const isSubagentLog = logType === 'claude-subagent';
+  // One root rule for changed paths, file stats and OKF accesses. The root comes from the
+  // tree's artisyn log and is routinely still unknown here (separate uploads, either order).
+  const { editRecords, repoRoots, repoUrls, okf } =
+    treeInputs ?? (await loadSessionDerivedInputs(tx, sessionRowId));
   // The hook's per-call records are an INPUT to extraction, never a patch
   // applied afterwards: both this path and
   // `recomputeAllSessionStats` rebuild `session_stats` and `session_changed_paths`
@@ -108,23 +120,27 @@ async function loadInputs(
   // by the next recompute. An empty index (no artisyn log yet, or an old hook) leaves
   // every number exactly as it was before this task.
   const hookEditRecords = selectEditResultRecordsForSession(
-    await loadSessionTreeEditRecords(tx, sessionRowId),
+    editRecords,
     sessionId,
     isSubagentLog,
   );
-  // One root rule for changed paths, file stats and OKF accesses. The root comes from the
-  // tree's artisyn log and is routinely still unknown here (separate uploads, either order).
-  const repoRoots = await resolveSessionRepoRoots(tx, sessionRowId);
   // One file-stats row set per config scope of the session tree's repo URLs: every team row,
   // every user's personal row, plus the uploader's.
+  const teamScopes = await listTeamScopesForUrls(tx, repoUrls);
   const fileStatsScopes = await resolveFileStatsScopes(
     tx,
-    await resolveSessionTreeRepoUrls(tx, sessionRowId),
+    repoUrls,
+    teamScopes,
     userId,
   );
+  // A sub-agent has no links of its own, so its URLs differ from those of the tree.
+  const sessionRepoUrls = await getSessionRepoUrls(tx, sessionRowId);
   const causeStatsScopes = await resolveCauseStatsScopes(
     tx,
-    await getSessionRepoUrls(tx, sessionRowId),
+    sessionRepoUrls,
+    sameUrls(sessionRepoUrls, repoUrls)
+      ? teamScopes
+      : await listTeamScopesForUrls(tx, sessionRepoUrls),
     userId,
   );
   return {
@@ -133,7 +149,7 @@ async function loadInputs(
       hookEditRecords,
       repoRoots,
       fileCategories: fileStatsScopes.map(({ categories }) => categories),
-      okf: await loadOkfExtractOptions(tx, sessionRowId),
+      okf,
       causeThresholds: causeStatsScopes.map(({ threshold }) => threshold),
     },
     fileStatsScopes,
@@ -143,12 +159,14 @@ async function loadInputs(
 
 async function writeRows(
   tx: DrizzleDb,
-  sessionRowId: number,
+  { sessionRowId, deferCosts = false }: ClaudeDerivedInput,
   { extraction, fileStatsScopes, causeStatsScopes }: LoadedInputs,
   { stats, fileStats, okf, causes }: ClaudeDerivedValues,
   progress: IngestProgress,
 ): Promise<void> {
-  await upsertSessionStatsRow(tx, sessionRowId, stats);
+  await upsertSessionStatsRow(tx, sessionRowId, stats, {
+    deferModel: deferCosts,
+  });
   progress.advance();
   await replaceSessionRequestIds(
     tx,
@@ -161,7 +179,7 @@ async function writeRows(
   await enqueueOtelReclass(tx, sessionRowId);
   await replaceSessionCallTokens(tx, sessionRowId, stats.callTokens);
   progress.advance();
-  await recomputeSessionCosts(tx, [sessionRowId]);
+  if (!deferCosts) await recomputeSessionCosts(tx, [sessionRowId]);
   progress.advance();
 
   // The raw paths are stored also without a repo root; the artisyn branch of `upsert()`
@@ -199,7 +217,7 @@ async function writeRows(
 
 /**
  * Resolves which `session_cause_stats` scopes to write for a session, with each scope's
- * own threshold.
+ * own threshold. `teamScopes` are the teams linking `sessionRepoUrls`.
  *
  * The cause decomposition depends on the high-cache-creation threshold, a *scoped* config
  * field: a team-wide value (`team_repo_config`) and a personal override (`repo_config`) can be
@@ -212,6 +230,7 @@ async function writeRows(
 async function resolveCauseStatsScopes(
   tx: DrizzleDb,
   sessionRepoUrls: string[],
+  teamScopes: readonly TeamUrlScope[],
   userId: number,
 ): Promise<CauseStatsScopeEntry[]> {
   if (sessionRepoUrls.length === 0) {
@@ -228,13 +247,13 @@ async function resolveCauseStatsScopes(
 
   // Every team linking the URL gets its row set: its own team config's threshold, else
   // the default — team-view readers always read `team_id = T`.
-  const scopes: CauseStatsScopeEntry[] = (
-    await listTeamScopesForUrls(tx, sessionRepoUrls)
-  ).map(({ teamId, config }) => ({
-    scope: { teamId },
-    threshold:
-      readConfigThreshold(config) ?? DEFAULT_HIGH_CACHE_CREATION_THRESHOLD,
-  }));
+  const scopes: CauseStatsScopeEntry[] = teamScopes.map(
+    ({ teamId, config }) => ({
+      scope: { teamId },
+      threshold:
+        readConfigThreshold(config) ?? DEFAULT_HIGH_CACHE_CREATION_THRESHOLD,
+    }),
+  );
 
   const [personalRow] = await tx
     .select({
@@ -262,6 +281,13 @@ async function resolveCauseStatsScopes(
     threshold: personalRow?.threshold ?? DEFAULT_HIGH_CACHE_CREATION_THRESHOLD,
   });
   return scopes;
+}
+
+/** The same URLs, whatever their order and repeats. */
+function sameUrls(a: readonly string[], b: readonly string[]): boolean {
+  const left = new Set(a);
+  const right = new Set(b);
+  return left.size === right.size && [...left].every((url) => right.has(url));
 }
 
 /**

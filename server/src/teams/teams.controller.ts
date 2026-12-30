@@ -33,7 +33,7 @@ import { InviteMemberDto } from './dto/invite-member.dto';
 import { TransferOwnershipDto } from './dto/transfer-ownership.dto';
 import { UpdateMemberDto } from './dto/update-member.dto';
 import { UpdateTeamDto } from './dto/update-team.dto';
-import { TeamsService } from './teams.service';
+import { TeamsService, type TeamRow } from './teams.service';
 import { PatReadable } from '../pat/pat-readable.decorator';
 import {
   TEAMS_EXAMPLE,
@@ -141,7 +141,9 @@ export class TeamsController {
     @Param('teamId', ParseIntPipe) teamId: number,
   ) {
     const user = req.user as AuthUser;
-    return this.teamsService.getMembers(teamId, user);
+    // Set by TeamAccessGuard.
+    const { team } = req as Request & { team: TeamRow };
+    return this.teamsService.getMembers(teamId, user, team);
   }
 
   @Patch(':teamId/members/:userId')

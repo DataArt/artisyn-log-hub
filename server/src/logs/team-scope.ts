@@ -8,8 +8,8 @@
  * `restricted` team sees exactly what the owner sees, so the former middle state
  * (`team-no-prompts`) is gone.
  *
- * Resolution lives in `RepositoriesService.resolveTeamScope()`; this module only owns
- * the types.
+ * This module owns the types and the decision (`decideTeamScope`); the facts are loaded by
+ * `RepositoriesService.resolveTeamScope()` (one team) and `resolveTeamScopes()` (several).
  */
 
 /** The team's privacy contract. Mirrors the `team_access_mode` Postgres enum. */
@@ -43,4 +43,82 @@ export interface TeamScope {
   isAdlcTrainer: boolean;
   /** The team of a team view; `null` in the personal view. */
   teamId: number | null;
+}
+
+/** What `decideTeamScope` needs to know about one team and the caller's membership in it. */
+export interface TeamScopeFacts {
+  /**
+   * The team plus the caller's own membership row (`memberUserId` null for a non-member
+   * reaching in); `undefined` when the team has no row.
+   */
+  team:
+    | {
+        accessMode: TeamAccessMode;
+        ownerId: number;
+        memberUserId: number | null;
+        isManager: boolean | null;
+        isAdlcTrainer: boolean | null;
+      }
+    | undefined;
+  /** Members who have acknowledged the disclosure; read only for a team-wide `restricted` scope. */
+  acknowledgedUserIds: readonly number[];
+  filteredLinkIds: number[];
+}
+
+/**
+ * Decides what `user` may see inside `teamId`. Pure, and the only place that turns a team role
+ * into `visibility`, `visibleUserIds` and `analyticsAllowed`; the table of cases is on
+ * `RepositoriesService.resolveTeamScope()`.
+ */
+export function decideTeamScope(
+  user: { id: number },
+  teamId: number,
+  facts: TeamScopeFacts,
+): TeamScope {
+  const { team, filteredLinkIds } = facts;
+  const isTeamOwner = team?.ownerId === user.id;
+  const isManager = team?.memberUserId != null && team.isManager === true;
+  const isAdlcTrainer =
+    team?.memberUserId != null && team.isAdlcTrainer === true;
+  const common = {
+    filteredLinkIds,
+    isTeamOwner,
+    isManager,
+    isAdlcTrainer,
+    teamId,
+  };
+
+  if (team?.accessMode === 'transparent') {
+    return {
+      ...common,
+      accessMode: 'transparent',
+      visibility: 'team-with-prompts',
+      visibleUserIds: null,
+      analyticsAllowed: true,
+    };
+  }
+
+  // Restricted; role flags only ever matter here. A missing team row behaves like this
+  // restrictive default rather than throwing: authorization itself is
+  // `assertRepoAccess`/`TeamAccessGuard`'s job, not the scope's.
+  if (!isTeamOwner && !isManager && !isAdlcTrainer) {
+    return {
+      ...common,
+      accessMode: 'restricted',
+      visibility: 'own-only',
+      visibleUserIds: [user.id],
+      analyticsAllowed: false,
+    };
+  }
+
+  return {
+    ...common,
+    accessMode: 'restricted',
+    // A manager is a co-owner (2026-12-09): the owner's view, prompts included.
+    visibility: 'team-with-prompts',
+    // Always with the caller's own id: a caller never loses sight of their own sessions,
+    // acknowledged or not.
+    visibleUserIds: [...new Set([user.id, ...facts.acknowledgedUserIds])],
+    analyticsAllowed: isTeamOwner || isManager,
+  };
 }

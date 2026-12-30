@@ -8,7 +8,7 @@ tags:
   - session-view
   - reports
   - hook
-generated: { by: "ai:claude", at: "2026-12-23T23:55:00+04:00" }
+generated: { by: "claude-code", at: "2026-12-29T22:23:00+04:00" }
 ---
 
 # OKF Usage
@@ -45,7 +45,7 @@ knowledge bases" below.
    full line is stored in `okf_snapshots` (per owner, `ON CONFLICT DO NOTHING`); the root
    `sessions` row is bound with `okf_snapshot_id = $id WHERE okf_snapshot_id IS NULL` — first
    upload wins, never rebound. Both lines are non-activity lines for `artisyn-extractor.ts`.
-3. **Extraction** (`okf/okf-access-extractor.ts` `extractOkfDetail` via
+3. **Extraction** (`okf/okf-access-extractor.ts` `extractOkfAccessOnly` via
    `okf/okf-access-writer.ts`): every `claude` / `claude-subagent` body is turned into
    `session_okf_access` rows for its own tree node, delete-then-insert per node, and the node's
    extraction marker is set — rules in
@@ -113,7 +113,8 @@ written, with the same repo roots:
 - ingest — `logs.service.ts` `upsert()` Step 3b';
 - import — `logs.service.ts` import path (same writer, roots of the archive);
 - heal — `session-file-stats-writer.ts` `rewriteSessionTreeFileStats` (a log that brings the
-  roots later rebuilds the tree's rows);
+  roots later rebuilds the tree's rows; one extraction job per node gives the file stats and the
+  accesses, and the OKF snapshots are loaded once per tree);
 - recompute — `repositories.service.ts` `recomputeAllSessionStats`, once per node from
   `POST /api/v1/repositories/:repoId/recompute-all-sessions` (the only way to fill rows for
   sessions ingested before the feature);
@@ -324,7 +325,7 @@ body is stored per owner (`ON CONFLICT DO NOTHING`) and the **root** session is 
   `droppedRoots` counts every further key once (the counted keys are listed, up to 1,000), so the
   tabs show a left-out KB and "+N external KBs not tracked" exactly as for the hook's own caps;
 - only a **newly bound key** triggers the tree's OKF access rebuild (`rewriteSessionTreeFileStats`
-  → `rebuildNodeOkfAccess`); a content-only change of a known key does not.
+  → `writeOkfNodeAccess`); a content-only change of a known key does not.
 
 `okf-external-snapshot` is a non-activity line type of `artisyn-extractor.ts`. The in-repo
 `okf-snapshot` line, its id and `sessions.okf_snapshot_id` are untouched by external roots.

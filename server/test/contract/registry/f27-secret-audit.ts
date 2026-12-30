@@ -415,6 +415,27 @@ const REPO_PATTERNS_SQL = `
    WHERE user_id = $1 AND repo_url = $2
    ORDER BY id`;
 
+/** The member's repository without a remote, known by its folder name `sietch`. */
+const MEMBER_LOCAL_URL = 'member@arrakis.test/home/member/sietch';
+/**
+ * The member's s06 shows key files of R1, of the member's own `sietch` folder and of a folder no
+ * repository matches. The owner calls R1 public, the member calls the same URL private.
+ */
+const KEY_FILES_TWO_OWNERS_SQL = `
+  INSERT INTO repositories (repo_url, user_id) VALUES ('${MEMBER_LOCAL_URL}', 3);
+  INSERT INTO repo_visibility_settings (user_id, repo_url, is_public, updated_at) VALUES
+    (2, '${R1_URL}', true, '2026-01-20T12:00:00.000Z'),
+    (3, '${R1_URL}', false, '2026-01-20T12:00:00.000Z');
+  INSERT INTO secret_findings
+    (log_id, session_id, user_id, occurrence_key, rule_id, category, severity, source, line,
+     occurred_at, location, file_path, mask, context)
+  SELECT ${WORLD_V1_LOG_IDS.s06.claude}, ${WORLD_V1.sessions.s06.id}, 3, repeat(v.k, 64),
+         'key-file', 'key-file', 'high', 'attachment', 0, '2026-01-13T08:00:00.000Z', 'A',
+         v.path, '*.pem', v.context::jsonb
+    FROM (VALUES ('a', 'main.pem', NULL),
+                 ('b', 'side.pem', '{"repoDir":"sietch"}'),
+                 ('c', 'far.pem', '{"repoDir":"unknown-folder"}')) AS v(k, path, context)`;
+
 const VALID_PATTERN = {
   name: 'Dune key',
   regex: 'DUNE-[A-Z0-9]{10}',
@@ -726,6 +747,61 @@ export const f27SecretAudit: ContractFamily = {
           checkedAt: { col: 'checked_at', as: 'iso' },
         },
         strict: true,
+      },
+    },
+    {
+      // The member opens the owner's R1 through T1: the visibility of R1 is what its owner set
+      // (public), not the member's own setting for the URL; the other folder is looked up among
+      // the member's repositories (`sietch`, no remote: low).
+      id: 'F27-key-files-two-owners',
+      route: 'GET /api/v1/repositories/:repoId/secrets/key-files',
+      actor: 'member',
+      arrange: { sql: KEY_FILES_TWO_OWNERS_SQL },
+      params: { repoId: '@R1.id' },
+      query: { teamId: '@T1.id' },
+      expect: {
+        status: 200,
+        minRows: 3,
+        bodyMatches: {
+          repo: {
+            kind: 'remote',
+            display: 'github.com/arrakis/spice-harvester',
+            isPublic: true,
+            source: 'manual',
+            probe: {
+              visibility: 'unknown',
+              reason: 'timeout',
+              checkedAt: '2026-01-20T09:00:00.000Z',
+            },
+          },
+        },
+      },
+      read: {
+        sql: `SELECT f.file_path, f.context->>'repoDir' AS repo_dir, x.level,
+                     CASE x.level WHEN 'public' THEN 'critical' WHEN 'remote' THEN 'critical'
+                                  WHEN 'other-repo' THEN 'high' ELSE 'low' END AS severity
+                FROM secret_findings f
+                CROSS JOIN LATERAL (SELECT CASE
+                  WHEN f.context->>'repoDir' IS NULL THEN
+                    CASE WHEN (SELECT s.is_public FROM repo_visibility_settings s
+                                WHERE s.user_id = $2 AND s.repo_url = $3)
+                         THEN 'public' ELSE 'remote' END
+                  WHEN EXISTS (SELECT 1 FROM repositories r
+                                WHERE r.user_id = $1
+                                  AND r.repo_url LIKE '%@%/' || (f.context->>'repoDir'))
+                    THEN 'other-repo-local'
+                  ELSE 'other-repo' END AS level) x
+               WHERE f.user_id = $1 AND f.category = 'key-file'`,
+        args: ['@member.id', '@owner.id', R1_URL],
+        path: 'files',
+        shape: 'array',
+        sortBy: 'path',
+        fields: {
+          path: 'file_path',
+          repoDir: 'repo_dir',
+          level: 'level',
+          severity: 'severity',
+        },
       },
     },
     {

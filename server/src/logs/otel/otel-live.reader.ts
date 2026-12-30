@@ -113,21 +113,23 @@ export class OtelLiveReader {
    */
   async resolveScopeTeams(user: AuthUser): Promise<OtelLiveScopeTeam[]> {
     const teams = await loadOtelLiveTeams(this.db, user.id);
-    return Promise.all(
-      teams.map(async ({ teamId, teamName }): Promise<OtelLiveScopeTeam> => {
-        const scope = await this.repositoriesService.resolveTeamScope(
-          user,
-          teamId,
-        );
-        return {
+    const scopes = await this.repositoriesService.resolveTeamScopes(
+      user,
+      teams.map((t) => t.teamId),
+    );
+    return teams.flatMap(({ teamId, teamName }): OtelLiveScopeTeam[] => {
+      const scope = scopes.get(teamId);
+      if (scope === undefined) return [];
+      return [
+        {
           teamId,
           teamName,
           userIds: scope.analyticsAllowed ? scope.visibleUserIds : [user.id],
           restricted: !scope.analyticsAllowed,
           scope,
-        };
-      }),
-    );
+        },
+      ];
+    });
   }
 
   /** Header status (DD-12): the same candidate / placement path as the tree, no retention. */

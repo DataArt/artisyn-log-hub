@@ -19,6 +19,9 @@
 // The peer's session SB holds K1 (cross-user linking, AC-6), a team-format token TT (team pattern,
 // AC-2b) and a long run of `a` (the catastrophic pattern's time limit).
 //
+// Step 16b (2026-12-29-profiling-findings-fix, FR-12) adds a repository pattern while a scan batch
+// is running: S5 is held at its write by a row lock of the test, after its configuration was read.
+//
 // Not walked here, by design: the rule-set version bump (AC-8) is a code constant — the backfill
 // marks rows of another version pending, which no scenario can change at run time; the rebuild
 // governor's pause is the shared drain mechanism, capped to 2 s on the stand (modes.ts); "an older
@@ -894,6 +897,65 @@ test('@S-SECRETS-01 secret leak audit: findings, linking, OK marks, team views, 
         );
       } finally {
         await context.close();
+      }
+    });
+
+    await test.step('16b. a repository pattern added while a batch is running reaches every transcript of that batch, also the one whose configuration was already read', async () => {
+      const S5 = sid('s5');
+      const S6 = sid('s6');
+      const prefix = `y${teamPrefix}`;
+      for (const sessionId of [S5, S6]) {
+        const token = fakeTeamToken(prefix);
+        const github = fakeGithubToken();
+        VALUES.push(token, github);
+        await uploadPromptSession(api, ownerProject.key, { sessionId, prompt: `use ${github} and ${token}`, repoUrl }, { db, userId: owner.id });
+        await waitForSessionSecrets(owner.api, sessionId, (s) => s.findings.some((f) => f.ruleId === 'preset.github.GITHUB_TOKEN'));
+      }
+
+      const blockedBy = async (pid: number): Promise<number | null> => {
+        const { rows } = await db.query<{ pid: number }>('SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) LIMIT 1', [pid]);
+        return rows[0]?.pid ?? null;
+      };
+      const waitForBlocked = async (pid: number, message: string): Promise<number> => {
+        let blocked: number | null = null;
+        await expect.poll(async () => (blocked = await blockedBy(pid)), { message, timeout: 30_000 }).not.toBeNull();
+        return blocked!;
+      };
+
+      const lock = await db.connect();
+      let create: ReturnType<typeof owner.api.post> | undefined;
+      try {
+        await lock.query('BEGIN');
+        const lockPid = (await lock.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+        const held = await lock.query(
+          'SELECT f.id FROM secret_findings f JOIN sessions se ON se.id = f.session_id WHERE se.session_id = $1 FOR UPDATE OF f',
+          [S5],
+        );
+        expect(held.rowCount).toBeGreaterThan(0);
+        // Both transcripts are due for a full scan at the same moment, so one batch claims both.
+        const due = await db.query(
+          `UPDATE secret_scan_state SET pending = true, lease_until = NULL, lines_scanned = 0
+            WHERE session_id IN (SELECT id FROM sessions WHERE session_id = ANY($1::text[]))`,
+          [[S5, S6]],
+        );
+        expect(due.rowCount).toBe(2);
+        const scanPid = await waitForBlocked(lockPid, 'the scan waits to replace the findings of S5');
+
+        create = owner.api.post(`/api/v1/repositories/${repoId}/secret-patterns`, {
+          data: { name: `Late token ${run}`, regex: `${prefix}_live_[a-z0-9]{24}`, severity: 'high', examplesMatch: [fakeTeamToken(prefix)] },
+        });
+        // The pattern is stored; its re-scan mark waits for the state row that the scan holds.
+        await waitForBlocked(scanPid, 'the new pattern waits for the running scan');
+      } finally {
+        await lock.query('ROLLBACK');
+        lock.release();
+      }
+      const created = await create;
+      expect(created.status(), await created.text()).toBe(201);
+      const { id } = (await created.json()) as { id: number };
+      for (const sessionId of [S5, S6]) {
+        const found = remember(await waitForSessionSecrets(owner.api, sessionId, (s) => s.findings.some((f) => f.ruleId === `repo.${id}`)));
+        expect(found.findings.map((f) => f.ruleId).sort(), sessionId).toEqual(['preset.github.GITHUB_TOKEN', `repo.${id}`]);
       }
     });
 

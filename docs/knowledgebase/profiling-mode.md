@@ -78,7 +78,8 @@ Findings are read in three ways, all through the same merge:
 
 - Admin → Profiling, shown only while the mode is on (`GET /api/v1/admin/profiling`);
 - `node aggregate-findings.cjs <perf dir>`, which prints JSON and needs no other file;
-- the `perf-findings` skill, which reports what is new for an installation since the last look.
+- the `perf-findings` skill, which reports what is new for an installation since the last look and checks it
+  against the [Profiling Findings Register](profiling-findings-register.md): what was fixed, kept on purpose or false.
 
 ## Add a job
 
