@@ -6,7 +6,8 @@ description: "Resolve every finding of the first profiling run: per-team N+1 in 
 
 # 2026-12-29: Fix the Inefficient Operations Found by the Profiling Mode
 
-**Status:** todo
+**Status:** done
+**Archived:** 2026-12-30
 **Priority:** medium
 **Type:** feature
 **Module(s):** server, client

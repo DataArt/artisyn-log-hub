@@ -6,7 +6,7 @@
  * From the repository root (needs Docker, `npm install` in the root and `bun install` in client/):
  *
  *   node client/node_modules/esbuild/bin/esbuild \
- *     docs/tasks/todo/2026-12-29-profiling-findings-fix/research/compare-derived.ts \
+ *     docs/tasks/done/2026-12-29-profiling-findings-fix/research/compare-derived.ts \
  *     --bundle --platform=node --format=esm --packages=external --outfile=tmp/compare-derived.mjs
  *   node tmp/compare-derived.mjs <old image> <new image>
  *

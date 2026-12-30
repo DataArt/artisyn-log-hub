@@ -4,7 +4,7 @@
 // stands with LOGHUB_PROFILING=1, leaves each stand idle until the probe has written its findings, and
 // merges the findings of all stands.
 //
-//   node docs/tasks/todo/2026-12-29-profiling-findings-fix/research/profiling-run.mjs <label> <stand dir> [name,...]
+//   node docs/tasks/done/2026-12-29-profiling-findings-fix/research/profiling-run.mjs <label> <stand dir> [name,...]
 //
 // <stand dir>: tmp/scenarios/stand for the new code (npm run test:scenarios builds it), a folder with
 // the files of an image's /app/dist for the old code. [name,...]: only these stands of PLAN; the result

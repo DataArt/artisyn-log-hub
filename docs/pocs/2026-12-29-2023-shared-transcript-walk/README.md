@@ -6,7 +6,7 @@ description: "Measures time and live heap of every walk that the extraction of a
 
 # Cost of each transcript walk
 
-Task: [Fix the Inefficient Operations Found by the Profiling Mode](../../tasks/todo/2026-12-29-profiling-findings-fix/requirements.md)
+Task: [Fix the Inefficient Operations Found by the Profiling Mode](../../tasks/done/2026-12-29-profiling-findings-fix/requirements.md)
 
 ## Question
 
