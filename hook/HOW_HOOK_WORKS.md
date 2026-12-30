@@ -519,7 +519,7 @@ The full run uploads three namespaces:
 | `claude-subagent` | `~/.claude/projects/<slug>/<session>/subagents/` — sub-agent logs |
 
 `<slug>` is the folder Claude Code named after the session's working directory. On Windows the letter case of the
-name is ignored (hook `5.6.1`+): a terminal session creates `D--repo`, a VS Code session reports `d:\repo`. When no
+name is ignored (hook `5.6.1`+): a terminal session creates `D--repo`, a VS Code session reports the same drive as `d`. When no
 folder has the repository's exact name, the folder holding the current session's transcript is used as well. Each full
 run writes `claude transcripts: folders=N exact=N files=N current=found|missing` to `hook.log`; `missing` for a normal
 session means its transcript was not found and the session will not be listed in Log Hub.
