@@ -1,6 +1,63 @@
 {
   "snyk-oss/prod": [],
-  "snyk-oss/dev": [],
+  "snyk-oss/dev": [
+    {
+      "severity": "high",
+      "id": "SNYK-JS-WS-24922366",
+      "title": "NULL Pointer Dereference",
+      "package": "ws",
+      "version": "8.23.1",
+      "fixedIn": [
+        "5.2.9",
+        "6.2.8",
+        "7.5.15",
+        "8.23.2"
+      ],
+      "project": "client/package.json"
+    },
+    {
+      "severity": "high",
+      "id": "SNYK-JS-WS-24922369",
+      "title": "Improper Handling of Highly Compressed Data (Data Amplification)",
+      "package": "ws",
+      "version": "8.23.1",
+      "fixedIn": [
+        "5.2.10",
+        "6.2.9",
+        "7.5.16",
+        "8.23.4"
+      ],
+      "project": "client/package.json"
+    },
+    {
+      "severity": "high",
+      "id": "SNYK-JS-WS-24922372",
+      "title": "Inefficient Algorithmic Complexity",
+      "package": "ws",
+      "version": "8.23.1",
+      "fixedIn": [
+        "5.2.10",
+        "6.2.9",
+        "7.5.16",
+        "8.23.4"
+      ],
+      "project": "client/package.json"
+    },
+    {
+      "severity": "high",
+      "id": "SNYK-JS-WS-24922375",
+      "title": "Allocation of Resources Without Limits or Throttling",
+      "package": "ws",
+      "version": "8.23.1",
+      "fixedIn": [
+        "5.2.9",
+        "6.2.8",
+        "7.5.15",
+        "8.23.2"
+      ],
+      "project": "client/package.json"
+    }
+  ],
   "snyk-oss/kit": [],
   "snyk-container/image": []
 }
