@@ -9,12 +9,15 @@
  * 2: file changes of shell commands (`bashEditDiff`) count in the diff-based lines and the changed
  * paths.
  *
+ * 3: the time of the last answer is saved (`session_stats.last_answer_at`) and the session's end
+ * time is combined from it.
+ *
  * Not bumped for binary-payload stubs (2026-12-10-strip-transcript-images): the extractor now
  * reads a stub's `bytes` first and falls back to the base64 data, so for every body stored
  * before the change (no stubs there) its output is identical — re-deriving would gain nothing
  * and would only rewrite pre-change rows on re-upload.
  */
-export const INGEST_VERSION = 2;
+export const INGEST_VERSION = 3;
 
 /**
  * Ingest metadata `LogsService.upsert` writes next to the body (DD-18):

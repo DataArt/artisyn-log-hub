@@ -5,7 +5,7 @@ description: "Core ER diagram and the cross-table rules the DDL cannot show: ses
 tags:
   - database
   - schema
-generated: { by: "claude-code", at: "2026-12-25T15:30:00+04:00" }
+generated: { by: "claude-code", at: "2027-01-01T19:00:00+04:00" }
 ---
 
 # Database Structure — current state
@@ -218,6 +218,15 @@ or appends these events (status, harness / OKF snapshots and their `-ref` lines,
 OTEL status …), and their timestamps record when the hook reported, not when the session worked
 (a `code-inventory` snapshot can predate the session by hours).
 
+**The end is combined from two logs (migration 0121).** `end_time` of the `artisyn` row is the later
+of two saved times: `logs.activity_end_time`, the last activity line of the `artisyn` log other than
+`SessionStart` / `SessionEnd`, and `session_stats.last_answer_at`, the last main-thread answer of the
+`claude` transcript. Opening or closing a session sets the end only when there is neither, and
+`start_time` is never later than the end. Readers use `start_time` / `end_time` only. `NULL` in either
+column means "not computed yet" or "there is none"; there was no backfill, so the value is then read
+from the stored log of that one session. Rules:
+[algorithms/session-time-span.md](algorithms/session-time-span.md).
+
 **`claude-otel` rows are not raw OTLP.** The session's `claude-otel` row holds a normalised result
 derived from its raw chunks in `logs_otel`. No cost reader parses it (they read
 `session_stats.telemetry_cost` / `session_costs`); it is kept for the OTEL UI-invisibility
@@ -393,12 +402,16 @@ at its default — row presence is **not** a "has transcript" signal.
   `claude` transcript, written at ingest so session readers never parse the body;
   `workflows_version IS NULL` = not computed yet, and the partial index
   `idx_session_stats_workflows_pending` is the backfill's queue (`WorkflowsBackfillService`).
+- `last_answer_at` (migration 0121) is the time of the last main-thread answer, one of the two inputs
+  of the session's end time (see § "logs"). Every processed root transcript writes it, `NULL` when
+  it has no answer; a sub-agent transcript leaves it untouched.
 
 ### session_reextract_queue
 
 One row per session tree root (`session_pk`, cascades with the session) whose `claude` /
-`claude-subagent` stats must be re-extracted because the tree's `artisyn` edit records changed.
-Written (upsert, `requested_at = now()`) by `LogsService` on `artisyn` ingest and drained by
+`claude-subagent` stats must be re-extracted because the tree's `artisyn` edit records changed
+or a sub-agent was stored after its own sub-agents. Written (upsert, `requested_at = now()`) by
+`LogsService` at ingest and drained by
 `SessionReextractService`. A row older than `DERIVED_LAG_MS` sets the parts manifest's
 `derivedLagging` flag.
 

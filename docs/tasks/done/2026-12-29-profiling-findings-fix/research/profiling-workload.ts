@@ -3,7 +3,7 @@
  * by profiling-run.mjs as its stand `workload`:
  *
  *   node client/node_modules/esbuild/bin/esbuild \
- *     docs/tasks/todo/2026-12-29-profiling-findings-fix/research/profiling-workload.ts \
+ *     docs/tasks/done/2026-12-29-profiling-findings-fix/research/profiling-workload.ts \
  *     --bundle --platform=node --format=esm --packages=external --outfile=tmp/profiling-workload.mjs \
  *     '--define:__dirname="tests/scenarios/helpers"'
  *

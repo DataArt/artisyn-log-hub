@@ -5,7 +5,7 @@ description: "Session log view (Logs tab): the /logs payload contract (agent- pr
 tags:
   - client
   - logs
-generated: { by: "claude-code", at: "2026-12-24T08:35:00Z" }
+generated: { by: "claude-code", at: "2027-01-01T13:00:00Z" }
 ---
 
 # Session Log View
@@ -206,6 +206,15 @@ Client side of the parts API (DD-13, DD-30..DD-33), in `client/src/viewer/pages/
   parts into the legacy `SessionLogsData` (artisyn lines, then claude lines; `subagents` = loaded
   parts only), so views written against `/logs` keep their props. `subagentLogsMap` holds the
   loaded bodies; `agentParentMap`, `subagentMeta` and `knownAgentIds` cover every manifest part.
+- **Watermark of the open session** — `useRepositoryData` polls the sessions list under its own
+  key (`session-watermark-poll`, every `SESSION_POLL_INTERVAL_MS`) and compares the open session's
+  pair of `endTime` and `updatedAt` with the pair its manifest was last read at. When either value
+  changed it invalidates the manifest; when neither did, nothing is requested. Both are needed:
+  `endTime` moves when a transcript arrives alone, `updatedAt` (when Log Hub last stored the
+  `artisyn` log) moves with every upload of the hook log, which usually leaves `endTime` as it was
+  ([session-time-span](algorithms/session-time-span.md)). The reload is silent: no "Loading updated
+  session…" banner (only Refresh shows it), and the displayed session list is not refetched. With
+  an older server that sends no `updatedAt`, the end time alone decides.
 - **Loading in blocks** — a part with two or more `blocks` loads through `?block=<n>`
   (`session-parts/load-session-log-part.ts`), a root part three blocks at a time, a sub-agent part
   one by one; any other part loads whole. The `ETag` of each block must equal the `rev` in the
@@ -283,9 +292,9 @@ Plan: `docs/tasks/done/2026-10-21-workflow-agent-meta-labels/impl-plan.md` (DD-8
   when some row of the run (nested rows included) has a non-empty `workflowPhase`; the cell is
   `cutAgentLabel(phase)` or a muted `—`. Row order and nesting are unchanged. Phase is shown in no
   other view.
-- **Freshness.** The Logs and Charts tabs receive the meta when they refetch `/logs` (the root
-  `endTime` watermark moves); a sub-agent upload alone does not move it — an existing limitation
-  for all sub-agent data. The Session Map gets meta live through `/logs/delta`.
+- **Freshness.** The Logs and Charts tabs receive the meta when they refetch the manifest (the
+  root's watermark, `endTime` or `updatedAt`, moves); a sub-agent upload alone does not move it — an existing
+  limitation for all sub-agent data. The Session Map gets meta live through `/logs/delta`.
 
 ### Workflow tool lifecycle in transcripts
 

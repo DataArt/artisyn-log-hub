@@ -6,7 +6,7 @@ tags:
   - server
   - client
   - export
-generated: { by: "claude-code", at: "2026-12-25T15:30:00+04:00" }
+generated: { by: "claude-code", at: "2027-01-01T20:00:00+04:00" }
 ---
 
 # Session Export, Import and Statistics Export
@@ -203,6 +203,12 @@ Such an archive used to fail only later, as a job `error`.
 - **Keep-longer.** An existing `(sessionId, logType)` log is overwritten only when the incoming
   body has more lines; otherwise the existing body is kept. Parent session and workflow run ids are
   upserted either way.
+- **Start and end time are re-derived** from the logs that are stored after the merge, also when the
+  archive replaced only one of them (`refreshSessionSpan`, `server/src/logs/session-span-writer.ts`;
+  rule: [algorithms/session-time-span.md](algorithms/session-time-span.md)). An archive of an older
+  Log Hub with an end moved by a later reopening is therefore corrected. `startTime` / `endTime` of
+  `session.json` remain only when the `artisyn` log gives no span. The `claude` log's row keeps a
+  copy of the archive's values.
 - **Stats are re-derived** from the imported `claude` body (`extractClaudeStats`,
   `session_file_stats`); the snapshot in `session.json` is never trusted.
 - **Authors.** Each log's `userEmail` is resolved to an existing user, or a placeholder user is
@@ -249,7 +255,8 @@ Owners and emails are never named. A confirm of an upload that is no longer `sta
    otherwise it returns `foreign-session`;
 4. the `sessions` upsert, then each log via `writeImportedLog()` with an `effectiveUserId`: the
    importer for an existing own session (it never gets a second owner) or in single-user mode,
-   otherwise the log's resolved author;
+   otherwise the log's resolved author; after the last log the start and end time are computed from
+   the stored logs, and the session is priced again if its start moved to another day;
 5. in single-user mode, every `logs`/`logs_otel` row of the session is reassigned to the importer.
 
 `importOneSession` first looks the owner up lock-free (`LogsService.getSessionOwnerId`). For an

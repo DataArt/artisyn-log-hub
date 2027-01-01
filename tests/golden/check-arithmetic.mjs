@@ -673,8 +673,9 @@ export function check({ dir = GOLDEN_DIR } = {}) {
       }
 
       // Times (docs/knowledgebase/algorithms/session-time-span.md): the session starts at the first
-      // artisyn prompt_start (falling back to the earliest artisyn line) and ends at the last line,
-      // which is the same in the transcript and in artisyn; prompts and work time add up.
+      // artisyn prompt_start (falling back to the earliest artisyn line) and ends at the later of the
+      // last hook event other than SessionStart / SessionEnd and the last main-thread answer of the
+      // transcript; prompts and work time add up. Both files still close at the same moment.
       const stamps = rootLines.map((l) => l.timestamp).filter(Boolean).sort();
       const artisynStamps = artisyn.map((l) => l.timestamp).filter(Boolean).sort();
       const promptStamps = artisyn
@@ -683,8 +684,12 @@ export function check({ dir = GOLDEN_DIR } = {}) {
         .filter(Boolean)
         .sort();
       eq(`${at}.start(first artisyn prompt_start)`, promptStamps[0] ?? artisynStamps[0], exp.start);
-      eq(`${at}.end(last transcript line)`, stamps.at(-1), exp.end);
-      eq(`${at}.end(last artisyn line)`, artisynStamps.at(-1), exp.end);
+      const activityStamps = artisyn
+        .filter((l) => l.event || (l.type === 'artisyn' && !['SessionStart', 'SessionEnd'].includes(l.hook_event_name)))
+        .map((l) => l.timestamp);
+      const answerStamps = rootLines.filter((l) => l.type === 'assistant' && !l.isSidechain).map((l) => l.timestamp);
+      eq(`${at}.end(last activity or answer)`, [...activityStamps, ...answerStamps].filter(Boolean).sort().at(-1), exp.end);
+      eq(`${at}.last artisyn line = last transcript line`, artisynStamps.at(-1), stamps.at(-1));
       eq(`${at}.transcript first line <= start`, stamps[0] <= exp.start, true);
       eq(`${at}.durationMs`, Date.parse(exp.end) - Date.parse(exp.start), exp.durationMs);
       eq(`${at}.prompts(artisyn prompt_start)`, artisyn.filter((l) => l.event === 'prompt_start').length, exp.prompts);

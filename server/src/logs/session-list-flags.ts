@@ -64,7 +64,8 @@ function jsonText(v: unknown): string | null {
   return JSON.stringify(v);
 }
 
-function isSidechain(rec: Record<string, unknown>): boolean {
+/** Whether a transcript line belongs to a sub-agent: `isSidechain` is `true` or `'true'`. */
+export function isSidechain(rec: Record<string, unknown>): boolean {
   return jsonText(rec['isSidechain']) === 'true';
 }
 

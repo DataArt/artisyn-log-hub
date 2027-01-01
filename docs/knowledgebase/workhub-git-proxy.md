@@ -92,7 +92,7 @@ hand. All files are LF (`.gitattributes`).
 
 | File | In the image | Role |
 |---|---|---|
-| `Dockerfile` | — | `alpine:3.20` + `git git-daemon openssh-client openssh-keygen lighttpd curl`; `core.hooksPath`, `safe.directory '*'`; `/srv/git` owned by `lighttpd` |
+| `Dockerfile` | — | `alpine:3.25` + `git git-daemon openssh-client openssh-keygen lighttpd curl`; `core.hooksPath`, `safe.directory '*'`; `/srv/git` owned by `lighttpd` |
 | `entry.sh` | `/usr/local/bin/entry.sh` | creates `/run/wh/{conns,caps,remotes,home}` (0700, `lighttpd`), `exec lighttpd -D` |
 | `lighttpd.conf` | `/etc/lighttpd/lighttpd.conf` | port 80, `mod_alias` + `mod_cgi` only, `/git` → `wh-git-cgi` |
 | `wh-git-cgi` | `/usr/local/bin/wh-git-cgi` | capability check, mirror sync, error transport, `git http-backend` |

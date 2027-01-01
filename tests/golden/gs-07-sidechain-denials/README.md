@@ -16,6 +16,8 @@ tokens), an `isMeta` user line, a `<task-notification>` five minutes after P3, a
 split over two lines with the same `message.id` and usage.
 
 - Tokens after dedup 3000 / 1200 / 12000 / 4000 (5m) → **$0.0456**; 3 prompts; work time **60 s**.
+- The session ends at its last answer, 10:02:10 (duration 130 s). The `<task-notification>` and the
+  `SessionEnd` at 10:07:00 do not move the end.
 - Bash 4 calls = 1 success / 2 failures / 1 unresolved (failure rate 66.7 %); Read 2 = 1 / 0 / 1.
 
 Dates are written relative to `A` = Monday 2026-01-05 (W1 = 05–11 Jan, W2 = 12–18 Jan); the

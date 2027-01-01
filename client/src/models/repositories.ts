@@ -168,6 +168,8 @@ export interface RepositorySession {
   firstPrompt: string | null;
   startTime: string;
   endTime: string;
+  /** When Log Hub last stored the session's hook log. Absent from an older server. */
+  updatedAt?: string;
   gitBranch?: string;
   userEmail?: string;
   totalCost?: number | null;

@@ -491,6 +491,10 @@ ancestor (`loadTreeDerivedInputs`, `tree-derived-inputs.ts`); scopes and thresho
 transcript, because they depend on the user of the log and on the session's own repo links. A queued row older than 30 s makes the parts manifest
 report `derivedLagging`.
 
+`upsert` queues the tree the same way when the first transcript of a sub-agent is stored after its own
+sub-agents (for example its upload was retried). They were extracted without a chain to the root, so
+without the repo root, and their files counted as outside the repository.
+
 ## Append rows
 
 Hook `3.3.0`+ sends only the new complete lines of a `claude` / `claude-subagent` transcript to

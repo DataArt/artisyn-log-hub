@@ -42,6 +42,10 @@
 // Steps 12a and 15b (2026-12-29-profiling-findings-fix): a skipped sub-agent upload still applies its
 // late label and parent link, and a re-extraction of a tree gives every session its own lines.
 //
+// Steps 26–29 (2027-01-01-session-end-resume-shift, algorithm doc session-time-span.md): the start and
+// end of a session follow its activity and its last answer, not a later reopening, whatever log
+// arrives first, and a session stored by the previous version is corrected.
+//
 // Replaces:
 //   - server/test/logs.e2e-spec.ts block «artisyn log extraction» (17)
 //   - server/src/logs/artisyn-extractor.spec.ts (repository, branch and time extraction: ≈ 8)
@@ -1168,5 +1172,197 @@ test('@S-INGEST-02 first v2 upload: repository, branch, user, context; re-upload
     expect(await storedBody(db, sidGrow, 'claude')).toEqual(lines);
     expect((await settledBlocks(db, sidGrow, 'claude')).map((b) => b.lines)).toEqual((await settledBlocks(db, sidWhole, 'claude')).map((b) => b.lines));
     expect(await derived(sidGrow)).toEqual(await derived(sidWhole));
+  });
+
+  // Steps 26–29 (2027-01-01-session-end-resume-shift, algorithm doc session-time-span.md): the
+  // session's start and end come from both of its logs. Sessions of a repository of their own.
+  const spanUrl = `https://${host}/scn/${run}/span`;
+  /** Day 0 is the original day of a session, day 2 (yesterday) the day it is reopened. */
+  const onDay = (days: number, hms: string) => new Date(Date.parse(at(hms)) + (days - 2) * DAY_MS).toISOString();
+  const spanPrompt = (sessionId: string, when: string, text: string) => ({
+    event: 'prompt_start', timestamp: when, session_id: sessionId, prompt: text, git: { repo: spanUrl, branch: 'main' },
+  });
+  const lifecycle = (sessionId: string, event: 'SessionStart' | 'SessionEnd', when: string) => ({
+    type: 'artisyn', hook_event_name: event, timestamp: when, session_id: sessionId, git: { repo: spanUrl, branch: 'main' },
+  });
+  /** A transcript of one prompt and one answer without tool calls. */
+  const answered = (sessionId: string, text: string, askedAt: string, answeredAt: string) =>
+    ndjson([
+      { type: 'user', uuid: `${sessionId}-u1`, sessionId, timestamp: askedAt, message: { role: 'user', content: [{ type: 'text', text }] } },
+      {
+        type: 'assistant', uuid: `${sessionId}-a1`, parentUuid: `${sessionId}-u1`, sessionId, timestamp: answeredAt,
+        message: {
+          id: `msg-${sessionId}`, role: 'assistant', model: 'claude-sonnet-4-6', usage: { input_tokens: 120, output_tokens: 40 },
+          content: [{ type: 'text', text: `Answer ${text}` }],
+        },
+      },
+    ]);
+  const sendNow = async (sessionId: string, type: 'artisyn' | 'claude', body: string) => {
+    await send(key.key, sessionId, type, body);
+    await queueA();
+  };
+  const spanBase = async () => `/api/v1/repositories/${await ownRepoId(owner.api, spanUrl)}`;
+  const spanList = async () =>
+    (await (await owner.api.get(`${await spanBase()}/sessions`)).json()) as Array<{ sessionId: string; startTime: string; endTime: string }>;
+  const spanOf = async (sessionId: string) => {
+    const row = (await spanList()).find((s) => s.sessionId === sessionId);
+    return row && { start: row.startTime, end: row.endTime };
+  };
+  const recomputeSpans = async () => {
+    expect((await owner.api.post(`${await spanBase()}/recompute-all-sessions`)).status()).toBe(201);
+  };
+  const expectDuration = async (sessionId: string, duration: string) => {
+    // A fresh document, so the value does not come from the query cache.
+    await page.goto('about:blank');
+    await openSession(page, owner, await ownRepoId(owner.api, spanUrl), sessionId, { tab: 'info' });
+    await expect(infoValue(page, 'Duration')).toHaveText(duration);
+  };
+  const UPLOAD_ORDERS = [['artisyn', 'claude'], ['claude', 'artisyn']] as const;
+
+  await test.step('26. A session reopened two days later stays under its original day, a late SessionEnd keeps its Duration, a new prompt moves it to the new day', async () => {
+    const sid = `sess-reopen-${run}`;
+    const sidBetween = `sess-between-${run}`;
+    const text = `Reopened ${run}`;
+    const artisyn: object[] = [
+      lifecycle(sid, 'SessionStart', onDay(0, '09:59:00')),
+      spanPrompt(sid, onDay(0, '10:00:00'), text),
+      { event: 'prompt_stop', timestamp: onDay(0, '10:04:00'), session_id: sid },
+    ];
+    await sendNow(sid, 'artisyn', ndjson(artisyn));
+    await sendNow(sid, 'claude', answered(sid, text, onDay(0, '10:00:00'), onDay(0, '10:04:00')));
+    // A session of the day in between: it is above the reopened one until the new prompt.
+    await sendNow(sidBetween, 'artisyn', ndjson([spanPrompt(sidBetween, onDay(1, '10:00:00'), `Between ${run}`)]));
+    await sendNow(sidBetween, 'claude', answered(sidBetween, `Between ${run}`, onDay(1, '10:00:00'), onDay(1, '10:01:00')));
+
+    const shownAt = async (end: string, duration: string, order: string[]) => {
+      expect(await spanOf(sid)).toEqual({ start: onDay(0, '10:00:00'), end });
+      await expectDuration(sid, duration);
+      const items = page.getByTestId('session-item');
+      await expect(items).toHaveCount(2);
+      const time = await page.evaluate((iso) => new Date(iso).toLocaleString('sv-SE'), end);
+      await expect(items.filter({ hasText: text })).toContainText(time);
+      for (const [i, prompt] of order.entries()) await expect(items.nth(i)).toContainText(prompt);
+    };
+
+    artisyn.push(lifecycle(sid, 'SessionStart', onDay(2, '09:00:00')));
+    await sendNow(sid, 'artisyn', ndjson(artisyn));
+    await shownAt(onDay(0, '10:04:00'), '0:04:00', [`Between ${run}`, text]);
+
+    artisyn.push(lifecycle(sid, 'SessionEnd', onDay(2, '09:30:00')));
+    await sendNow(sid, 'artisyn', ndjson(artisyn));
+    await shownAt(onDay(0, '10:04:00'), '0:04:00', [`Between ${run}`, text]);
+
+    artisyn.push(spanPrompt(sid, onDay(2, '10:00:00'), `${text} again`));
+    await sendNow(sid, 'artisyn', ndjson(artisyn));
+    await shownAt(onDay(2, '10:00:00'), '48:00:00', [text, `Between ${run}`]);
+  });
+
+  await test.step('27. One prompt, no tool calls and a later answer: the session ends at the answer in both upload orders', async () => {
+    for (const order of UPLOAD_ORDERS) {
+      const sid = `sess-answer-${order[0]}-${run}`;
+      const bodies = {
+        artisyn: ndjson([spanPrompt(sid, onDay(0, '11:00:00'), `Answer last ${order[0]} ${run}`)]),
+        claude: answered(sid, `Answer last ${order[0]} ${run}`, onDay(0, '11:00:00'), onDay(0, '11:03:00')),
+      };
+      for (const type of order) await sendNow(sid, type, bodies[type]);
+      expect(await spanOf(sid), `${order.join(', then ')}`).toEqual({ start: onDay(0, '11:00:00'), end: onDay(0, '11:03:00') });
+    }
+  });
+
+  await test.step('28. Only a later SessionStart in the artisyn log, earlier answers in the transcript: start = end = the last answer, Duration 0, priced at that day — in both upload orders and after recompute', async () => {
+    const priceDate = async (sessionId: string) =>
+      (
+        await db.query<{ d: string }>(
+          'SELECT c.price_date::text AS d FROM session_costs c JOIN sessions s ON s.id = c.session_id WHERE s.session_id = $1',
+          [sessionId],
+        )
+      ).rows[0]?.d;
+    // The list shows only sessions with a first prompt, so the times of these two come from the row.
+    const storedSpan = async (sessionId: string) => {
+      const { rows } = await db.query<{ start: Date | null; end: Date | null }>(
+        `SELECT l.start_time AS start, l.end_time AS end FROM logs l JOIN sessions s ON s.id = l.session_id
+          WHERE s.session_id = $1 AND l.log_type = 'artisyn'`,
+        [sessionId],
+      );
+      return { start: rows[0]?.start?.toISOString(), end: rows[0]?.end?.toISOString() };
+    };
+    const lastAnswer = onDay(0, '12:05:00');
+    const sids = UPLOAD_ORDERS.map(([first]) => `sess-opened-${first}-${run}`);
+    const check = async (sessionId: string, when: string) => {
+      expect(await storedSpan(sessionId), `${sessionId} ${when}`).toEqual({ start: lastAnswer, end: lastAnswer });
+      expect(await priceDate(sessionId), `price date of ${sessionId} ${when}`).toBe(lastAnswer.slice(0, 10));
+    };
+    for (const [i, order] of UPLOAD_ORDERS.entries()) {
+      const sid = sids[i];
+      const bodies = {
+        artisyn: ndjson([lifecycle(sid, 'SessionStart', onDay(2, '12:00:00'))]),
+        claude: answered(sid, `Opened later ${run}`, onDay(0, '12:00:00'), lastAnswer),
+      };
+      for (const type of order) await sendNow(sid, type, bodies[type]);
+      await check(sid, 'after the uploads');
+    }
+
+    // A session that had its prompt before its hook log was started again keeps the prompt: it is listed.
+    const sidListed = `sess-opened-listed-${run}`;
+    const text = `Opened later, listed ${run}`;
+    await sendNow(sidListed, 'artisyn', ndjson([spanPrompt(sidListed, onDay(0, '12:00:00'), text)]));
+    await sendNow(sidListed, 'claude', answered(sidListed, text, onDay(0, '12:00:00'), lastAnswer));
+    await sendNow(sidListed, 'artisyn', ndjson([lifecycle(sidListed, 'SessionStart', onDay(2, '12:00:00'))]));
+    await check(sidListed, 'after the new hook log');
+    expect(await spanOf(sidListed)).toEqual({ start: lastAnswer, end: lastAnswer });
+    await expectDuration(sidListed, '0:00:00');
+
+    await recomputeSpans();
+    for (const sid of [...sids, sidListed]) await check(sid, 'after recompute');
+  });
+
+  await test.step('29. A session stored by the previous version (end at a later SessionStart, both new columns NULL) is corrected by an artisyn upload, by an identical claude upload and by recompute-all-sessions', async () => {
+    const inflated = onDay(2, '13:00:00');
+    const right = { start: onDay(0, '13:00:00'), end: onDay(0, '13:03:00') };
+    const old = async (name: string) => {
+      const sid = `sess-old-${name}-${run}`;
+      const artisyn: object[] = [
+        spanPrompt(sid, right.start, `Old ${name} ${run}`),
+        lifecycle(sid, 'SessionStart', inflated),
+      ];
+      const claude = answered(sid, `Old ${name} ${run}`, right.start, right.end);
+      await sendNow(sid, 'artisyn', ndjson(artisyn));
+      await sendNow(sid, 'claude', claude);
+      // No endpoint writes the state of an older server.
+      await db.query(
+        `UPDATE logs l SET activity_end_time = NULL, ingest_version = 2,
+                end_time = CASE WHEN l.log_type = 'artisyn' THEN $2::timestamptz ELSE l.end_time END
+           FROM sessions s WHERE s.id = l.session_id AND s.session_id = $1`,
+        [sid, inflated],
+      );
+      await db.query('UPDATE session_stats ss SET last_answer_at = NULL FROM sessions s WHERE s.id = ss.session_id AND s.session_id = $1', [sid]);
+      expect(await spanOf(sid), `${name}: the old state`).toEqual({ start: right.start, end: inflated });
+      return { sid, artisyn, claude };
+    };
+    const saved = async (sid: string) =>
+      (
+        await db.query<{ activity: Date | null; answer: Date | null }>(
+          `SELECT l.activity_end_time AS activity, ss.last_answer_at AS answer
+             FROM sessions s JOIN logs l ON l.session_id = s.id AND l.log_type = 'artisyn'
+             JOIN session_stats ss ON ss.session_id = s.id WHERE s.session_id = $1`,
+          [sid],
+        )
+      ).rows[0];
+    const expectCorrected = async (sid: string, by: string) => {
+      expect(await spanOf(sid), `corrected by ${by}`).toEqual(right);
+      expect(await saved(sid), `both values saved by ${by}`).toEqual({ activity: new Date(right.start), answer: new Date(right.end) });
+    };
+    const byArtisyn = await old('artisyn');
+    const byClaude = await old('claude');
+    const byRecompute = await old('recompute');
+
+    await sendNow(byArtisyn.sid, 'artisyn', ndjson([...byArtisyn.artisyn, lifecycle(byArtisyn.sid, 'SessionEnd', onDay(2, '13:30:00'))]));
+    await expectCorrected(byArtisyn.sid, 'an artisyn upload');
+    await sendNow(byClaude.sid, 'claude', byClaude.claude);
+    await expectCorrected(byClaude.sid, 'a claude upload');
+
+    expect(await spanOf(byRecompute.sid), 'the other uploads do not touch it').toEqual({ start: right.start, end: inflated });
+    await recomputeSpans();
+    await expectCorrected(byRecompute.sid, 'recompute');
   });
 });

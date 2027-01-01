@@ -302,7 +302,7 @@ The session-view scenarios (`tests/scenarios/view/s-sess-*.spec.ts`) load single
 repository of their own (`helpers/session-view.ts`) and compare the UI tabs with the same literals:
 S-SESS-01 (GS-01: Summary, Info, Statistics, Logs), S-SESS-03 (GS-07 hidden lines, turn tokens,
 cost tooltip, tool modal; GS-01 files; a log of three blocks: progress bar, failed block and retry, an
-upload while it loads), S-SESS-04 (GS-02 nesting and tree cost), S-SESS-09 (GS-08
+upload while it loads; the silent reload of an open session), S-SESS-04 (GS-02 nesting and tree cost), S-SESS-09 (GS-08
 Windows change surface and its three warnings; GS-09 path normalisation), S-SESS-12 (Raw Logs
 owner-only, a restricted-team manager refused). S-SESS-03b (same file, mode C only) checks the
 parts cache size cap on the mode-C stand's 1 MB cap. S-SESS-14 (`s-sess-14.spec.ts`, mode A)
@@ -360,7 +360,8 @@ The ingest and platform scenarios (`tests/scenarios/ingest/s-ingest-0[1-5].spec.
 upload route byte by byte: S-INGEST-01 (key created, working, expired, revoked; one 401 body for
 every reason; `POST /api/v1/logs` → 404 is S-COMPAT-01's), S-INGEST-02 (first upload: ssh/https normalised into
 one repository, branch, user, contexts, re-uploads without duplicates; the session list only shows
-sessions that have a `claude` log; an append and a re-upload write only the changed blocks), S-INGEST-03 (structural 400s, malformed NDJSON as a `failed`
+sessions that have a `claude` log; an append and a re-upload write only the changed blocks; the
+session span from both logs: reopening, upload order, the state of the previous version), S-INGEST-03 (structural 400s, malformed NDJSON as a `failed`
 queue row, NUL, the four gzip shapes, 413 for oversize and gzip bombs under `LOGS_MAX_BODY_MB=2`),
 S-INGEST-04 (6000-line Cyrillic/emoji transcript in three v2 chunks: retry, out of order, every
 parameter refusal, a foreign uploadId, byte-exact assembly, last writer wins, the Logs tab),

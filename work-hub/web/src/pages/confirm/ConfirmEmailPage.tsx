@@ -17,11 +17,7 @@ import { cn } from "../../lib/cn";
 import styles from "./ConfirmEmailPage.module.css";
 
 type Status =
-  | "loading"
-  | "success"
-  | "invalid"
-  | "expired"
-  | "already-confirmed";
+  "loading" | "success" | "invalid" | "expired" | "already-confirmed";
 
 const MESSAGES: Record<Exclude<Status, "loading" | "success">, string> = {
   invalid: "This confirmation link is invalid.",

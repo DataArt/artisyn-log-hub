@@ -7,7 +7,7 @@ tags:
   - server
   - session-view
   - realtime
-generated: { by: "claude-code", at: "2026-12-23T20:01:56Z" }
+generated: { by: "claude-code", at: "2027-01-01T13:00:00Z" }
 ---
 
 # Session Map Tab
@@ -120,8 +120,9 @@ Algorithm and examples: [`algorithms/session-logs-delta.md`](algorithms/session-
   `refetchInterval: SESSION_MAP_POLL_MS` (10 s). A part whose revision changed is re-fetched by
   `useSessionLogParts` (gzip, one part); unchanged parts are not. TanStack does not refetch on an
   interval while the page is hidden, and the poll stops once the session is no longer live.
-- **Watermark.** The silent refetch of `useRepositoryData` (the session's end-time watermark moved)
-  runs on this tab as on every other: it re-reads only the manifest.
+- **Watermark.** The silent refetch of `useRepositoryData` (the session's watermark, its
+  `endTime` or `updatedAt`, moved) runs on this tab as on every other: it re-reads only the
+  manifest. See [session-log-view.md](session-log-view.md), "Client: loading a session in parts".
 - **Errors:** a failed refetch keeps the last good state and shows "update failed" in the header.
   With no state yet the session-logs error panel is shown.
 - **Refresh button:** the pane's Refresh invalidates the manifest, as on every tab.

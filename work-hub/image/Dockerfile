@@ -38,8 +38,8 @@ RUN set -eux; \
 
 FROM fetch AS fetch-claude
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-ARG CLAUDE_VERSION=2.1.304
-ARG CLAUDE_SHA256=ea0f135784631619a7a409d07322ecec964f9cc4fd377508ed1ba3f141f27912
+ARG CLAUDE_VERSION=2.1.352
+ARG CLAUDE_SHA256=8bc94a846d365351c589c3e249b3c15de0f4fa7b17e32b903ad137d9cfdfa2fa
 RUN set -eux; \
     curl -fsSL --retry 5 -o claude \
       "https://downloads.claude.ai/claude-code-releases/${CLAUDE_VERSION}/linux-x64/claude"; \

@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import {
+  type ArtisynTimeSpan,
   type CodeInventoryEvent,
   codeInventoryExtractor,
   editResultRecordsExtractor,
@@ -21,8 +22,7 @@ import { walkShared } from './body-blocks/shared-walk';
 /** Everything the ingest of an `artisyn` log takes from its lines, apart from the snapshots. */
 export interface ArtisynDerivedValues {
   firstPrompt: string | null;
-  startTime: string | null;
-  endTime: string | null;
+  timeSpan: ArtisynTimeSpan;
   gitBranch: string | null;
   gitRoots: GitRoots;
   editRecords: { sha256: string; total: number };
@@ -53,8 +53,7 @@ function editRecordsSha256(index: HookEditRecordIndex): {
 
 /** What the recompute of a repository's session stats takes from the `artisyn` log of a tree. */
 export interface ArtisynRecomputeValues {
-  startTime: string | null;
-  endTime: string | null;
+  timeSpan: ArtisynTimeSpan;
   gitRoots: GitRoots;
   editRecords: HookEditRecordIndex;
 }
@@ -71,7 +70,7 @@ export function extractArtisynRecompute(
     editRecords.consumer,
   ]);
   return {
-    ...timestampRange.result(),
+    timeSpan: timestampRange.result(),
     gitRoots: gitRoots.result(),
     editRecords: editRecords.result(),
   };
@@ -104,7 +103,7 @@ export function extractArtisynDerived(lines: LineSource): ArtisynDerivedValues {
   ]);
   return {
     firstPrompt: firstPrompt.result(),
-    ...timestampRange.result(),
+    timeSpan: timestampRange.result(),
     gitBranch: gitBranch.result(),
     gitRoots: gitRoots.result(),
     editRecords: editRecordsSha256(editRecords.result()),

@@ -42,6 +42,11 @@ const REVIEWED = [
   },
   { name: /^argparse$/, license: 'Python-2.0', reason: 'permissive; js-yaml dependency of eslint' },
   { name: /^minimatch$/, license: 'BlueOak-1.0.0', reason: 'permissive; eslint dependency' },
+  {
+    name: /^@isaacs\/nonrecursive-glob-match$/,
+    license: 'BlueOak-1.0.0',
+    reason: 'permissive; minimatch dependency (typescript-eslint)',
+  },
   { name: /^graceful-fs$/, license: 'BlueOak-1.0.0', reason: 'permissive; build dependency' },
 ];
 

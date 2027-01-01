@@ -3,7 +3,7 @@ type: "Algorithm"
 title: "Ingest hash skip: when a staged upload is dropped unparsed"
 description: "Decides whether the upload queue may drop a staged claude / claude-subagent / tool-calls upload without parsing it, because the stored row already holds the same body, derived by the same INGEST_VERSION, for the same user and against the same tree edit records."
 tags: [algorithm, ingest, upload-queue, performance]
-generated: { by: "claude-code", at: "2026-11-23T19:15:00+04:00" }
+generated: { by: "claude-code", at: "2027-01-01T19:00:00+04:00" }
 reviewed: no
 reviewer: none
 ---
@@ -49,7 +49,7 @@ The answer is `skip` only when all of these hold, else `process`:
    always processed).
 2. A stored row exists and its `bodySha256` is not NULL.
 3. `stored.bodySha256 = incoming.bodySha256`.
-4. `stored.ingestVersion = INGEST_VERSION` (currently 2; the rows assume 2 — bumping the
+4. `stored.ingestVersion = INGEST_VERSION` (currently 3; the rows assume 3 — bumping the
    constant means updating the rows).
 5. `stored.userId = incoming.userId`.
 6. For `claude` and `claude-subagent` only: `stored.statsEditSha256 = incoming.treeEditSha256`
