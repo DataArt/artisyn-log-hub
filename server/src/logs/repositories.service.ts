@@ -49,6 +49,10 @@ import {
   selectEditResultRecordsForSession,
   type HookEditRecordIndex,
 } from './artisyn-extractor';
+import {
+  forgetOutdatedLastAnswer,
+  refreshSessionSpan,
+} from './session-span-writer';
 import { LogBodyReader } from './body-blocks/log-body-reader';
 import { loadArtisynRootsBySessionIds } from './change-surface/changed-paths.sql';
 import { upsertSessionChangedPaths } from './change-surface/session-changed-paths-writer';
@@ -63,7 +67,11 @@ import {
   FILTERED_LINK_CONDITION,
   loadFilteredLinkIds,
 } from './session-rules/session-rules.sql';
-import { getDescendantSessionIds, topAncestorIdsSql } from './session-tree.sql';
+import {
+  getDescendantSessionIds,
+  lockSessionTreeForIngest,
+  topAncestorIdsSql,
+} from './session-tree.sql';
 import {
   teamSessionCondition,
   teamSessionFilterSql,
@@ -1615,10 +1623,10 @@ export class RepositoriesService {
 
     const extraction = this.extraction();
 
-    // Backfill: extractTimestampRange's non-activity-line skip only runs at
-    // upload time, so pre-existing `artisyn` logs still carry the old (unfiltered)
-    // start/end times. Reprocess each linked session's artisyn body here too, so this
-    // one endpoint backfills the start/end times alongside the other recomputed stats.
+    // Backfill: the start and end times are computed at upload time, so a session stored
+    // before a change of their rule still carries the old ones. Reprocess each linked
+    // session's artisyn body here too, so this one endpoint corrects them alongside the
+    // other recomputed stats, before the loop below prices the sessions by their start.
     //
     // Moved this block AHEAD of the per-node extraction below, because the same
     // bodies carry two more things the extraction now depends on: the repo roots (which
@@ -1634,11 +1642,38 @@ export class RepositoriesService {
     const rootsByRootId = new Map<number, string[]>();
     const hookRecordsByRootId = new Map<number, HookEditRecordIndex>();
 
-    for (const { logId, sessionRowId } of artisynLogs) {
-      const { startTime, endTime, gitRoots, editRecords } =
-        await extraction.withLog(this.db, [logId], (file) =>
-          extraction.run('artisyn-recompute', file, null),
-        );
+    for (const { logId, sessionRowId, sessionId } of artisynLogs) {
+      // Under the tree lock, so that no upload lands between the read and the write.
+      const { gitRoots, editRecords } = await this.db.transaction(
+        async (tx) => {
+          await lockSessionTreeForIngest(tx, sessionId, undefined);
+          const values = await extraction.withLog(tx, [logId], (file) =>
+            extraction.run('artisyn-recompute', file, null),
+          );
+          // A root is written only when this body carried it, so a body with no git object
+          // cannot clear a root learned from an earlier upload of the same session.
+          const { root, worktreeRoot } = values.gitRoots;
+          if (root !== null || worktreeRoot !== null) {
+            await tx
+              .update(logs)
+              .set({
+                ...(root !== null ? { gitRepoRoot: root } : {}),
+                ...(worktreeRoot !== null
+                  ? { gitWorktreeRoot: worktreeRoot }
+                  : {}),
+              })
+              .where(eq(logs.id, logId));
+          }
+          await forgetOutdatedLastAnswer(tx, sessionRowId);
+          await refreshSessionSpan(
+            tx,
+            extraction,
+            sessionRowId,
+            values.timeSpan,
+          );
+          return values;
+        },
+      );
 
       rootsByRootId.set(
         sessionRowId,
@@ -1647,26 +1682,6 @@ export class RepositoriesService {
         ),
       );
       hookRecordsByRootId.set(sessionRowId, editRecords);
-
-      // Each group of columns is written only when this body actually carried it. The
-      // timestamp pair keeps its original all-or-nothing rule; the roots are additive on
-      // top, so a body with no git object cannot clear a root learned from an earlier
-      // upload of the same session (and vice versa).
-      const columns = {
-        ...(startTime !== null || endTime !== null
-          ? {
-              startTime: startTime ? new Date(startTime) : null,
-              endTime: endTime ? new Date(endTime) : null,
-            }
-          : {}),
-        ...(gitRoots.root !== null ? { gitRepoRoot: gitRoots.root } : {}),
-        ...(gitRoots.worktreeRoot !== null
-          ? { gitWorktreeRoot: gitRoots.worktreeRoot }
-          : {}),
-      };
-      if (Object.keys(columns).length === 0) continue;
-
-      await this.db.update(logs).set(columns).where(eq(logs.id, logId));
     }
 
     // Every node of a tree resolves its roots and its hook records from the tree ROOT's

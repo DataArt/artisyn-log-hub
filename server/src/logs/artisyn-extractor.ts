@@ -142,15 +142,22 @@ const NON_ACTIVITY_LINE_TYPES = new Set([
   'otel-status',
 ]);
 
-export interface TimestampRange {
+/** The `hook_event_name`s that say a session was opened or closed, not that it worked. */
+const LIFECYCLE_EVENTS = new Set<unknown>(['SessionStart', 'SessionEnd']);
+
+/** What one `artisyn` log says about the session's span; `combineSessionSpan` makes the span. */
+export interface ArtisynTimeSpan {
+  /** Not clamped to the end. */
   startTime: string | null;
-  endTime: string | null;
+  /** The last activity line that is not a lifecycle line. */
+  activityEndTime: string | null;
+  /** The last `SessionStart` / `SessionEnd` line. */
+  lifecycleEndTime: string | null;
 }
 
 /**
- * The session time span of one artisyn upload — the "session time span" rule documented
- * (with its worked examples, which are the test cases) in
- * `docs/knowledgebase/algorithms/session-time-span.md`.
+ * The `artisyn` part of the "session time span" rule documented (with its worked examples,
+ * which are the test cases) in `docs/knowledgebase/algorithms/session-time-span.md`.
  *
  * Only activity lines count: a line whose `type` is in {@link NON_ACTIVITY_LINE_TYPES}, or
  * whose `timestamp` is missing, empty or unparseable, is skipped.
@@ -159,19 +166,21 @@ export interface TimestampRange {
  *   (whatever their prompt text), so the idle gap between `SessionStart` (or a `/clear`) and
  *   the first submitted prompt is not part of the span. With no such line it falls back to
  *   the smallest timestamp of any activity line.
- * - `endTime` — the largest timestamp of any activity line.
+ * - `activityEndTime` / `lifecycleEndTime` — the largest timestamp of the activity lines
+ *   without the lifecycle lines, and of the lifecycle lines alone.
  *
- * "Smallest"/"largest" are by parsed value, not file order. Both are `null` when no activity
- * line has a usable timestamp.
+ * "Smallest"/"largest" are by parsed value, not file order. Each is `null` when no such line
+ * has a usable timestamp.
  */
-export function extractTimestampRange(lines: LineSource): TimestampRange {
+export function extractTimestampRange(lines: LineSource): ArtisynTimeSpan {
   return extractAlone(lines, timestampRangeExtractor());
 }
 
 /** {@link extractTimestampRange} for a shared pass. */
-export function timestampRangeExtractor(): LineExtractor<TimestampRange> {
+export function timestampRangeExtractor(): LineExtractor<ArtisynTimeSpan> {
   let minTs: number | null = null;
-  let maxTs: number | null = null;
+  let maxActivityTs: number | null = null;
+  let maxLifecycleTs: number | null = null;
   let minPromptTs: number | null = null;
 
   const readLine = (line: object): void => {
@@ -182,7 +191,14 @@ export function timestampRangeExtractor(): LineExtractor<TimestampRange> {
     const ms = Date.parse(ts);
     if (isNaN(ms)) return;
     if (minTs === null || ms < minTs) minTs = ms;
-    if (maxTs === null || ms > maxTs) maxTs = ms;
+    if (
+      rec['type'] === 'artisyn' &&
+      LIFECYCLE_EVENTS.has(rec['hook_event_name'])
+    ) {
+      maxLifecycleTs = Math.max(maxLifecycleTs ?? ms, ms);
+    } else {
+      maxActivityTs = Math.max(maxActivityTs ?? ms, ms);
+    }
     const isPromptLine =
       rec['event'] === 'prompt_start' || rec['event'] === 'prompt';
     if (isPromptLine && (minPromptTs === null || ms < minPromptTs)) {
@@ -193,13 +209,17 @@ export function timestampRangeExtractor(): LineExtractor<TimestampRange> {
   return {
     consumer: { kinds: null, line: readLine },
     result() {
-      const startTs = minPromptTs ?? minTs;
       return {
-        startTime: startTs !== null ? new Date(startTs).toISOString() : null,
-        endTime: maxTs !== null ? new Date(maxTs).toISOString() : null,
+        startTime: isoOrNull(minPromptTs ?? minTs),
+        activityEndTime: isoOrNull(maxActivityTs),
+        lifecycleEndTime: isoOrNull(maxLifecycleTs),
       };
     },
   };
+}
+
+function isoOrNull(ms: number | null): string | null {
+  return ms === null ? null : new Date(ms).toISOString();
 }
 
 export function extractGitBranch(lines: LineSource): string | null {

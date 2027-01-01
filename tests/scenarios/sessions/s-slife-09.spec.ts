@@ -196,4 +196,20 @@ test('@S-SLIFE-09 session metrics count the whole agent tree, not just the root 
       .reduce((a, b) => a + b, 0);
     expect(sum).toBeCloseTo(totalCost, 3);
   });
+
+  await test.step('6. A stored after its own sub-agent B (a retried upload): the change surface of the tree is the same as in the usual order', async () => {
+    const key = await createApiKey(owner.api);
+    const late = await uploadGolden(api, key.key, 'gs-02', { base: defaultGoldenBase(), queue: { db, userId: owner.id }, lastAgent: 'a' });
+    const repos = (await (await owner.api.get('/api/v1/repositories')).json()) as Array<{ id: number; repoUrl: string }>;
+    const repo = repos.find((x) => x.repoUrl === late.repoUrl.replace(/\.git$/, ''));
+    if (!repo) throw new Error(`repository ${late.repoUrl} not listed`);
+    const { changedFiles, foldersTouched, linesAdded, linesRemoved, outsideRepoFiles } = R.changeSurface;
+    // B is extracted again in the background.
+    await expect
+      .poll(async () => {
+        const res = await owner.api.get(`/api/v1/repositories/${repo.id}/sessions/${encodeURIComponent(late.roots[0].sessionId)}/change-surface`);
+        return (await res.json()) as unknown;
+      }, { timeout: 30_000 })
+      .toMatchObject({ changedFiles, foldersTouched, linesAdded, linesRemoved, outsideRepoFiles });
+  });
 });

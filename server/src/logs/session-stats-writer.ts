@@ -49,6 +49,10 @@ import { WORKFLOWS_VERSION } from './workflow-extractor';
  * is non-null (a root transcript). Rows written before 0096 keep `workflows_version` NULL until
  * `WorkflowsBackfillService` fills them.
  *
+ * `last_answer_at` (migration 0121) is also written only for a root transcript. A root transcript
+ * without an answer sets it to NULL; `stats.lastAnswer` is null for a sub-agent too, so
+ * `stats.listFlags` tells the two apart.
+ *
  * With `deferModel` the caller runs `registerUnpricedModels` for the session's model itself, in
  * the same transaction.
  */
@@ -66,6 +70,9 @@ export async function upsertSessionStatsRow(
         claudeLineCount: stats.listFlags.lineCount,
         listFlagsVersion: SESSION_LIST_FLAGS_VERSION,
       }
+    : {};
+  const lastAnswerCols = stats.listFlags
+    ? { lastAnswerAt: stats.lastAnswer ? new Date(stats.lastAnswer) : null }
     : {};
   const workflowCols =
     stats.workflows !== null
@@ -107,6 +114,7 @@ export async function upsertSessionStatsRow(
       tokenByServiceTier: stats.tokenByServiceTier,
       claudeVersion: stats.claudeVersion,
       ...listFlagCols,
+      ...lastAnswerCols,
       ...workflowCols,
       updatedAt: new Date(),
     })
@@ -148,6 +156,7 @@ export async function upsertSessionStatsRow(
         tokenByServiceTier: stats.tokenByServiceTier,
         claudeVersion: stats.claudeVersion,
         ...listFlagCols,
+        ...lastAnswerCols,
         ...workflowCols,
         updatedAt: new Date(),
       },

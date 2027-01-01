@@ -496,6 +496,14 @@ function artisynBody(s: SessionSpec): unknown[] {
   ];
 }
 
+/**
+ * `logs.activity_end_time` of an {@link artisynBody}: its last prompt, because the other lines are
+ * SessionStart / SessionEnd. `end` is later: it is the last answer of the `claude` body.
+ */
+function activityEnd(s: SessionSpec): string | null {
+  return s.turns.at(-1)?.at ?? null;
+}
+
 function claudeBody(s: SessionSpec): unknown[] {
   const sessionId = WORLD_V1.sessions[s.key].sessionId;
   const common = {
@@ -2037,6 +2045,7 @@ function buildStatements(): WorldStatement[] {
         s.branch,
         ROOT,
         ROOT,
+        activityEnd(s),
       ]);
       logRepoRows.push([logId, s.repoId]);
     }
@@ -2054,6 +2063,7 @@ function buildStatements(): WorldStatement[] {
       s.start,
       s.end,
       s.branch,
+      null,
       null,
       null,
     ]);
@@ -2086,6 +2096,7 @@ function buildStatements(): WorldStatement[] {
     'main',
     ROOT,
     ROOT,
+    null,
   ]);
   logRepoRows.push([orphanLogId, R.Rorphan.id]);
   // OTEL tabs (F25, DD-29): s04's logs are also linked to Rdesert, so one session sits in two
@@ -2121,6 +2132,7 @@ function buildStatements(): WorldStatement[] {
     null,
     null,
     null,
+    null,
   ]);
   logRepoRows.push([s11LogId, R.Rdesert.id]);
   // s03's own transcript as the hook uploads a sub-agent's (log_type claude-subagent), so the
@@ -2139,6 +2151,7 @@ function buildStatements(): WorldStatement[] {
     '2026-01-11T09:10:00.000Z',
     '2026-01-11T09:20:00.000Z',
     'main',
+    null,
     null,
     null,
   ]);
@@ -2164,6 +2177,7 @@ function buildStatements(): WorldStatement[] {
       'main',
       null,
       null,
+      null,
     ]);
   }
   out.push(
@@ -2183,6 +2197,7 @@ function buildStatements(): WorldStatement[] {
         'git_branch',
         'git_repo_root',
         'git_worktree_root',
+        'activity_end_time',
       ],
       logRows,
     ),

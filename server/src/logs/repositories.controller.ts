@@ -1390,6 +1390,11 @@ export class RepositoriesController {
          * last updated in Log Hub.
          */
         endTime: (r.endTime ?? r.updatedAt).toISOString(),
+        /**
+         * When Log Hub last stored the hook log of the session, ISO 8601. It changes with every
+         * upload of that log, also when `endTime` stays the same.
+         */
+        updatedAt: r.updatedAt.toISOString(),
         /** Git branch of the session. Absent when it is unknown. */
         gitBranch: r.gitBranch ?? undefined,
         /** Email address of the user who recorded the session. */

@@ -248,6 +248,8 @@ export interface GoldenOptions {
 export interface UploadGoldenOptions extends GoldenOptions {
   /** Where to wait for the upload queue: the `db` fixture's pool and the API key owner's id. */
   queue: { db: Pool; userId: number; timeoutMs?: number };
+  /** Key of a sub-agent uploaded after everything else has been processed, its own sub-agents included. */
+  lastAgent?: string;
 }
 
 /** One HTTP upload, already rewritten. */
@@ -422,7 +424,11 @@ export async function uploadGolden(
   opts: UploadGoldenOptions,
 ): Promise<UploadedGolden> {
   const { uploads, ...golden } = materializeGolden(fixtureId, opts);
-  for (const upload of uploads) {
+  const last = golden.roots.flatMap((r) => r.subagents).find((s) => s.key === opts.lastAgent);
+  if (opts.lastAgent !== undefined && last === undefined) throw new Error(`${golden.fixtureId} has no sub-agent "${opts.lastAgent}"`);
+  const isLast = (u: GoldenUpload) => u.sessionId === last?.sessionId;
+  for (const upload of [...uploads.filter((u) => !isLast(u)), ...uploads.filter(isLast)]) {
+    if (isLast(upload)) await waitForQueueIdle(opts.queue.db, opts.queue.userId, { timeoutMs: opts.queue.timeoutMs ?? 30_000 });
     const params: Record<string, string> = { sessionId: upload.sessionId, type: upload.type };
     if (upload.parentSessionId !== undefined) params.parentSessionId = upload.parentSessionId;
     if (upload.workflowRunId !== undefined) params.workflowRunId = upload.workflowRunId;

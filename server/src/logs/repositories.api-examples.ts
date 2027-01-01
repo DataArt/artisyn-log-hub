@@ -147,6 +147,7 @@ export const SESSIONS_EXAMPLE = [
     firstPrompt: FIRST_PROMPT,
     startTime: '2026-11-10T09:12:00.000Z',
     endTime: '2026-11-10T09:51:40.000Z',
+    updatedAt: '2026-11-10T09:51:43.000Z',
     gitBranch: 'feature/discounts',
     userEmail: 'alex@example.com',
     totalCost: 2.27,
