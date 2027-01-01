@@ -120,11 +120,11 @@ export function treeCostWithOtelSubagentsSql(sessionPk: string): string {
  * the repository id): not soft-deleted, not a child, with an artisyn log that carries a first
  * prompt and a claude log, both linked to the repository. Columns: `id`, `session_id`,
  * `workflow_run_id`, and from the artisyn log `first_prompt`, `start_time`, `end_time`,
- * `git_branch`, `user_id`. Use as `FROM ${listedRootsSql('$1')} r`.
+ * `updated_at`, `git_branch`, `user_id`. Use as `FROM ${listedRootsSql('$1')} r`.
  */
 export function listedRootsSql(repoParam: string): string {
   return `(SELECT s.id, s.session_id, s.workflow_run_id, a.first_prompt, a.start_time, a.end_time,
-                  a.git_branch, a.user_id
+                  a.updated_at, a.git_branch, a.user_id
              FROM sessions s
              JOIN logs a ON a.session_id = s.id AND a.log_type = 'artisyn'
                         AND a.first_prompt IS NOT NULL

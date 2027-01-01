@@ -40,12 +40,7 @@ export interface TerminalViewProps {
 }
 
 type Phase =
-  | "loading"
-  | "connecting"
-  | "live"
-  | "reconnecting"
-  | "taken_over"
-  | "ended";
+  "loading" | "connecting" | "live" | "reconnecting" | "taken_over" | "ended";
 
 /**
  * xterm with the fit, clipboard (OSC 52) and web-links addons. Its size follows the container

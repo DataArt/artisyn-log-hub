@@ -101,7 +101,7 @@ Both are delivered to you and installed into your own project.
 
 | Component | Third-party dependencies | Role |
 |---|---|---|
-| Telemetry hook (version 5.2.0) | `web-tree-sitter`, `tree-sitter-bash`, `tree-sitter-powershell`, `js-yaml` (see below) | Captures Claude Code session events in your project and uploads them. |
+| Telemetry hook (version 5.6.2) | `web-tree-sitter`, `tree-sitter-bash`, `tree-sitter-powershell`, `js-yaml` (see below) | Captures Claude Code session events in your project and uploads them. |
 | `artisyn-hooks-installer` 1.1.32 | **None** | The installer that puts the hook into a project. Ships as a single JavaScript file. |
 
 **What the hook bundles (since hook 5.0.0).** The hook is shipped as built files, not as its
@@ -117,7 +117,7 @@ third-party code in those files and next to them is:
 | `web-tree-sitter` | 0.27.1 | MIT | its JavaScript, in `scripts/core.js` (used by the upload scripts), and `scripts/wasm/web-tree-sitter.wasm` | Parser runtime used to read Bash and PowerShell commands in your transcripts, so knowledge-base files read through a shell command are recognised. Loaded only while uploading, never on the per-tool-call path. |
 | `tree-sitter-bash` | 0.25.1 | MIT | `scripts/wasm/tree-sitter-bash.wasm` only | Bash grammar for that parser. |
 | `tree-sitter-powershell` | 0.26.6 | MIT | `scripts/wasm/tree-sitter-powershell.wasm` only | PowerShell grammar for that parser. |
-| `js-yaml` | 4.3.2 | MIT | its JavaScript (since hook 5.1.0), in `scripts/core.js` (used by the upload and post-turn scripts) | Reads the YAML front matter of your skills, commands and agent definitions (name, description, argument hint) for the session's System Context. Not on the per-tool-call path. |
+| `js-yaml` | 4.3.3 | MIT | its JavaScript (since hook 5.1.0), in `scripts/core.js` (used by the upload and post-turn scripts) | Reads the YAML front matter of your skills, commands and agent definitions (name, description, argument hint) for the session's System Context. Not on the per-tool-call path. |
 
 The WebAssembly files are the packages' own prebuilt grammar files, copied unchanged; no native
 binary or `.node` addon is installed and nothing is downloaded at run time. Each package's MIT

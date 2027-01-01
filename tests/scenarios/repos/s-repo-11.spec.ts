@@ -45,6 +45,9 @@
 // export, its archive is the same when the body is still in the old column, a longer archive
 // replaces such an old body, and one malformed line fails the import.
 //
+// Step 19d (2027-01-01-session-end-resume-shift, algorithm doc session-time-span.md): the span of an
+// imported session comes from its logs, not from an inflated end in session.json.
+//
 // Step 20 (2026-11-19-export-import-staging-mount, FR4): with the staging dir replaced by a file,
 // repeated identical cleanup-sweep failures write one ERROR; the first good sweep logs one INFO.
 //
@@ -642,6 +645,32 @@ test('@S-REPO-11 import conflicts: the longer log wins; bootstrap import creates
     expect(failed.status).toBe('error');
     expect(failed.errorMessage).toContain(`Malformed NDJSON: invalid JSON line ${longer.length + 1} of `);
     expect(await storedBody(db, big.sessionId, 'claude')).toEqual(longer);
+  });
+
+  await test.step('19d. an archive whose session.json ends at a later SessionStart (an older server): the imported session ends at its last answer', async () => {
+    const at = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000);
+    const reopened = new Date(at.getTime() + 2 * 24 * 60 * 60 * 1000).toISOString();
+    const session: PromptSession = { sessionId: `r11-${run}-reopened`, prompt: `reopened ${run}`, repoUrl, at };
+    const dir = `sessions/${session.sessionId}`;
+    const entries = readZip(buildExportZip({ sourceRepoUrl: repoUrl, sessions: [{ ...session, userEmail: owner.email }] }));
+    const sessionJson = JSON.parse(entries.get(`${dir}/session.json`)!.toString('utf8')) as Record<string, unknown>;
+    entries.set(`${dir}/session.json`, Buffer.from(JSON.stringify({ ...sessionJson, endTime: reopened })));
+    // Only the prompt and the reopening: the answer, one minute after the prompt, is in the transcript alone.
+    const [promptStart] = entries.get(`${dir}/artisyn.jsonl`)!.toString('utf8').split('\n');
+    const sessionStart = { type: 'artisyn', hook_event_name: 'SessionStart', timestamp: reopened, session_id: session.sessionId };
+    entries.set(`${dir}/artisyn.jsonl`, Buffer.from(`${promptStart}\n${JSON.stringify(sessionStart)}\n`));
+
+    const zip = buildZip([...entries].map(([name, data]) => ({ name, data })));
+    expect(await importZip(owner.api, repoA, zip)).toMatchObject({ status: 'done', processed: 1, total: 1 });
+    const sessions = (await (await owner.api.get(`/api/v1/repositories/${repoA}/sessions`)).json()) as Array<{
+      sessionId: string;
+      startTime: string;
+      endTime: string;
+    }>;
+    expect(sessions.find((s) => s.sessionId === session.sessionId)).toMatchObject({
+      startTime: at.toISOString(),
+      endTime: new Date(at.getTime() + 60_000).toISOString(),
+    });
   });
 
   await test.step('20. a broken staging dir logs one cleanup-sweep ERROR, not one per sweep; recovery logs one INFO and export works again', async () => {

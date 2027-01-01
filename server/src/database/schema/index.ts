@@ -565,6 +565,10 @@ export const logs = pgTable(
     firstPrompt: text('first_prompt'),
     startTime: timestamp('start_time', { withTimezone: true }),
     endTime: timestamp('end_time', { withTimezone: true }),
+    // Migration 0121, artisyn rows only: the last activity line that is not SessionStart /
+    // SessionEnd. `endTime` is combined from it and `sessionStats.lastAnswerAt`
+    // (session-time-span.ts). NULL = not computed yet, or there is no such line.
+    activityEndTime: timestamp('activity_end_time', { withTimezone: true }),
     gitBranch: text('git_branch'),
     // The two git roots of the machine the session ran on, extracted from the
     // `artisyn` upload exactly as `gitBranch` is. `gitRepoRoot` is the hook's
@@ -1766,6 +1770,10 @@ export const sessionStats = pgTable('session_stats', {
   //   WHERE workflows_version IS NULL — the workflows backfill's queue.
   workflows: jsonb('workflows'),
   workflowsVersion: smallint('workflows_version'),
+  // Migration 0121: the last main-thread answer of the session's own claude transcript, which
+  // `logs.endTime` is combined from. Root transcripts only, like the list flags. NULL = not
+  // computed yet, or there is no answer.
+  lastAnswerAt: timestamp('last_answer_at', { withTimezone: true }),
 });
 
 /**

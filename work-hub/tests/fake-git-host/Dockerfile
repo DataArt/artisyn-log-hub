@@ -7,7 +7,7 @@
 # - Smart HTTP: http://git.test/git/<repo>.git, Basic `scenario:<PAT from /etc/pat>`;
 #   scenarios change the PAT with `docker exec ... sh -c 'echo <pat> > /etc/pat'`.
 # - lighttpd runs as `git`, so pushes over HTTP and SSH write the same files.
-FROM alpine:3.20
+FROM alpine:3.25
 RUN apk add --no-cache git git-daemon openssh-server lighttpd
 RUN adduser -D -s /bin/sh git && sed -i 's/^git:!/git:*/' /etc/shadow \
  && mkdir -p /home/git/.ssh /srv/git /var/www && touch /home/git/.ssh/authorized_keys \

@@ -22,7 +22,7 @@
     "@loghub/tool-monitor": "file:../packages/tool-monitor",
     "esbuild": "0.28.2",
     "eslint": "^9.0.0",
-    "js-yaml": "4.3.2",
+    "js-yaml": "4.3.3",
     "tree-sitter-bash": "0.25.1",
     "tree-sitter-powershell": "0.26.6",
     "web-tree-sitter": "0.27.1"

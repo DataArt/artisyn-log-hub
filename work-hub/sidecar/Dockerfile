@@ -1,6 +1,6 @@
 # Work Hub git proxy sidecar: lighttpd + git http-backend in front of per-remote bare mirrors.
 # One container per Work Hub instance; the server drives it only with `docker exec wh-git-ctl`.
-FROM alpine:3.20
+FROM alpine:3.25
 RUN apk add --no-cache git git-daemon openssh-client openssh-keygen lighttpd curl
 COPY lighttpd.conf /etc/lighttpd/lighttpd.conf
 COPY wh-git-cgi wh-git-ctl entry.sh /usr/local/bin/

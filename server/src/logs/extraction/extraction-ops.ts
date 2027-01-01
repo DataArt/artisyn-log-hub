@@ -37,6 +37,7 @@ import {
   type ToolUsageScan,
   type ToolUsageScanInputs,
 } from '../tool-monitoring/tool-usage-builder';
+import { extractLastAnswer } from '../session-time-span';
 import type { TurnCauseTotals } from '../turn-walk';
 import { extractWorkflows } from '../workflow-extractor';
 
@@ -62,6 +63,11 @@ interface OpTypes {
   'turn-causes': {
     inputs: Pick<ClaudeDerivedInputs, 'isSubagentLog' | 'causeThresholds'>;
     result: TurnCauseTotals[];
+  };
+  /** Of a root transcript. */
+  'last-answer': {
+    inputs: null;
+    result: string | null;
   };
   'otel-chunk': {
     inputs: null;
@@ -132,6 +138,7 @@ export const EXTRACTION_OPS: {
     ),
   'turn-causes': (lines, inputs) =>
     Promise.resolve(extractTurnCauses(lines, inputs)),
+  'last-answer': (lines) => Promise.resolve(extractLastAnswer(lines)),
   'otel-chunk': (lines) => Promise.resolve(summarizeOtelChunk(lines)),
   'file-stats': (lines, { repoRoots, fileCategories }) =>
     Promise.resolve(extractFileStats(lines, repoRoots, fileCategories)),

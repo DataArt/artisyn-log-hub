@@ -5,7 +5,7 @@
 #   docker build --build-arg BASE_IMAGE=artisyn-work-hub-default:<server crate version> \
 #     -t artisyn-work-hub-fake-agent:test work-hub/tests/fake-agent
 # and used as WORK_HUB_DEFAULT_IMAGE, so every workspace and workstream container runs it.
-ARG BASE_IMAGE=artisyn-work-hub-default:0.1.0-alpha.1
+ARG BASE_IMAGE=artisyn-work-hub-default:0.1.0-alpha.2
 FROM ${BASE_IMAGE}
 
 USER root

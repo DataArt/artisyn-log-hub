@@ -36,6 +36,15 @@ interface UseRepositoryDataParams {
   tagScopeUserEmail?: string;
 }
 
+/**
+ * Changes whenever new log data of the session landed: the end time covers a transcript that
+ * arrives alone, `updatedAt` covers a hook log upload that leaves the end time as it was.
+ * An older server sends no `updatedAt`, then the end time alone decides.
+ */
+function sessionWatermark(session: RepositorySession): string {
+  return `${session.endTime}|${session.updatedAt ?? ''}`;
+}
+
 export function useRepositoryData({
   repoId,
   teamId,
@@ -179,8 +188,7 @@ export function useRepositoryData({
   // Sibling poll (same pattern as useNewSessionPoll.ts): a query key
   // distinct from `repo-sessions`/`repo-sessions-branch` above, so its background refetch never
   // trips `useSessionListRefreshing` — the session list stays visually still. Only reads the
-  // open session's `endTime` watermark; the server bumps it on every re-upload of a growing
-  // session (see logs.service.ts), so a change means new log data landed.
+  // open session's watermark (see `sessionWatermark`): a change means new log data landed.
   const watermarkBranch = activeBranchSelection?.branch ?? undefined;
   const sessionWatermarkQuery = useQuery({
     queryKey: [
@@ -193,16 +201,20 @@ export function useRepositoryData({
     queryFn: () => fetchRepositorySessions(repoId, teamId, watermarkBranch),
     enabled: !isInvalidId && selectedSession !== null,
     refetchInterval: SESSION_POLL_INTERVAL_MS,
-    select: (list) =>
-      list.find((s) => s.sessionId === selectedSession?.sessionId)?.endTime ??
-      null,
+    select: (list) => {
+      const polled = list.find(
+        (s) => s.sessionId === selectedSession?.sessionId,
+      );
+      return polled ? sessionWatermark(polled) : null;
+    },
   });
   const currentWatermark =
-    sessionWatermarkQuery.data ?? selectedSession?.endTime ?? null;
+    sessionWatermarkQuery.data ??
+    (selectedSession ? sessionWatermark(selectedSession) : null);
 
-  // `seenEndTimeRef` records the watermark that was current the last time this session's logs
+  // `seenWatermarkRef` records the watermark that was current the last time this session's logs
   // were fetched, so a later mismatch means the session grew since.
-  const seenEndTimeRef = useRef<Map<string, string>>(new Map());
+  const seenWatermarkRef = useRef<Map<string, string>>(new Map());
   const prevSessionIdRef = useRef<string | undefined>(undefined);
   // Set only by `reloadSelectedSessionLogs` (an explicit user action, e.g. the Refresh button),
   // never by background watermark detection — so the "loading updated session" banner never
@@ -221,10 +233,11 @@ export function useRepositoryData({
     prevSessionIdRef.current = currentSessionId;
 
     if (currentWatermark === null) return;
-    const seenEndTime = seenEndTimeRef.current.get(currentSessionId);
+    const seenWatermark = seenWatermarkRef.current.get(currentSessionId);
     // No prior fetch to compare against (first time viewing this session) — the normal
     // loading path already handles this, nothing to reconcile here.
-    if (seenEndTime === undefined || seenEndTime === currentWatermark) return;
+    if (seenWatermark === undefined || seenWatermark === currentWatermark)
+      return;
 
     // Cached logs are older than the current watermark — refetch silently. No banner: that's
     // reserved for explicit reloads via `reloadSelectedSessionLogs`.
@@ -247,7 +260,7 @@ export function useRepositoryData({
     logsQuery.isFetching;
 
   // Once that refetch finishes, un-arm the ref so a later *silent* background refresh of the
-  // same session (endTime advancing while it stays selected) never re-lights this banner.
+  // same session (the watermark moving while it stays selected) never re-lights this banner.
   useEffect(() => {
     if (
       pendingReloadSessionIdRef.current !== null &&
@@ -264,7 +277,7 @@ export function useRepositoryData({
       manifestQuery.isSuccess &&
       currentWatermark !== null
     ) {
-      seenEndTimeRef.current.set(selectedSession.sessionId, currentWatermark);
+      seenWatermarkRef.current.set(selectedSession.sessionId, currentWatermark);
     }
   }, [
     selectedSession,

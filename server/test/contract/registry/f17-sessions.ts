@@ -796,8 +796,8 @@ const STORED_AS_BEFORE: ContractFamily = {
       // the suite runs with API_GZIP_MIN_BYTES=1.
       expect: { status: 200, minRows: 3, headers: GZIPPED },
       read: {
-        sql: `SELECT r.session_id, r.first_prompt, r.start_time, r.end_time, r.git_branch,
-                     u.email AS user_email, r.user_id,
+        sql: `SELECT r.session_id, r.first_prompt, r.start_time, r.end_time, r.updated_at,
+                     r.git_branch, u.email AS user_email, r.user_id,
                      ${treeCostSql('r.id')} AS total_cost,
                      CASE WHEN ${ownCostSql('ss')} IS NULL THEN 'unknown-model' END
                        AS cost_unavailable_reason,
@@ -851,6 +851,7 @@ const STORED_AS_BEFORE: ContractFamily = {
           firstPrompt: 'first_prompt',
           startTime: { col: 'start_time', as: 'iso' },
           endTime: { col: 'end_time', as: 'iso' },
+          updatedAt: { col: 'updated_at', as: 'iso' },
           gitBranch: 'git_branch',
           userEmail: 'user_email',
           userId: 'user_id',

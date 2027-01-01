@@ -44,6 +44,8 @@
 // Step 15a (2026-12-23-large-transcript-ingest) opens a log of three blocks: the bar and the first
 // prompts while the rest loads, other tabs waiting for the whole log, a failed block with its retry,
 // and an upload in the middle of the loading, after which only the changed block is read again.
+// Step 15b (2027-01-01-session-end-resume-shift) keeps a session open without a Refresh: an artisyn
+// upload that does not move the end time still loads the new artisyn part, without a banner.
 // Steps 16–21 (2026-11-24 session-parts-disk-cache) check the parts disk cache under
 // <runDir>/upload-queue/part-cache: a read fills it and later reads are served from it (the bytes
 // do not come from Postgres), no pre-warm on upload and the old revision's file removed on the
@@ -84,7 +86,7 @@ import { standMode } from '../helpers/auth-mode';
 import { loadExpected, materializeGolden } from '../helpers/golden';
 import { ownRepoId, promptSessionBodies, uploadPromptSession, uploadSubagent, type PromptSession } from '../helpers/prompt-session';
 import { COUNTED_IMAGES, imageTranscript, JPEG_B64, PAYLOADS, payloadsIn, PNG_B64, visionTokens } from '../fixtures/binary/binary-payloads';
-import { holdSessionTreeLock, ndjson, postLogsAppend, postLogsInSlices, storeOldBody } from '../helpers/ingest';
+import { holdSessionTreeLock, ndjson, postLogs, postLogsAppend, postLogsInSlices, storeOldBody } from '../helpers/ingest';
 import { waitForQueueIdle } from '../helpers/queue';
 import { expectJsonGzipPair, rawGet } from '../helpers/raw-http';
 import { hms, infoValue, int, logTurns, num, openSession, selectSessionTab, turnMetric, uploadGoldenRepo, usd4 } from '../helpers/session-view';
@@ -138,6 +140,8 @@ declare global {
   interface Window {
     /** Step 8a2: the text the stubbed `navigator.clipboard.writeText` received. */
     __copied?: string;
+    /** Step 15b: the «Loading updated session» banner was shown. */
+    __reloadBanner?: boolean;
   }
 }
 
@@ -1577,6 +1581,59 @@ test('@S-SESS-03 Logs: what counts as a prompt, what is hidden, how a turn reads
       release();
       await page.unrouteAll({ behavior: 'ignoreErrors' });
     }
+  });
+
+  await test.step('15b. an open session, no Refresh: an artisyn upload that leaves the end time as it was loads the new artisyn part, silently', async () => {
+    const tag = randomBytes(4).toString('hex');
+    const session: PromptSession = { sessionId: `ss03-silent-${tag}`, prompt: `Silent reload ${tag}`, repoUrl: `https://git.arrakis.test/scn/${tag}/ss03-silent` };
+    const key = await createApiKey(owner.api);
+    // One body for both uploads: `promptSessionBodies` takes the time of the call.
+    const { artisyn, claude } = promptSessionBodies(session);
+    const upload = async (type: 'artisyn' | 'claude', body: string) => {
+      const res = await postLogs(api, key.key, { sessionId: session.sessionId, type }, body);
+      expect(res.status(), type).toBe(201);
+      await waitForQueueIdle(db, owner.id);
+    };
+    await upload('artisyn', artisyn);
+    await upload('claude', claude);
+    const silentRepoId = await ownRepoId(owner.api, session.repoUrl);
+    const listed = async () => {
+      const rows = (await (await owner.api.get(`/api/v1/repositories/${silentRepoId}/sessions`)).json()) as Array<{
+        sessionId: string;
+        endTime: string;
+        updatedAt: string;
+      }>;
+      expect(rows.map((r) => r.sessionId)).toEqual([session.sessionId]);
+      return rows[0];
+    };
+    const before = await listed();
+    const partsOf = (type: string) => `/sessions/${session.sessionId}/logs/parts/${session.sessionId}/${type}`;
+
+    partRequests.length = 0;
+    await openSession(page, owner, silentRepoId, session.sessionId, { tab: 'logs' });
+    await expect(logTurns(page)).toHaveCount(1);
+    await expect.poll(() => partRequests.filter((p) => p === partsOf('artisyn')).length).toBe(1);
+    await page.evaluate(() => {
+      new MutationObserver(() => {
+        if (document.body.textContent?.includes('Loading updated session')) window.__reloadBanner = true;
+      }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    });
+
+    partRequests.length = 0;
+    const reopened = { type: 'artisyn', hook_event_name: 'SessionStart', timestamp: new Date().toISOString(), session_id: session.sessionId };
+    await upload('artisyn', artisyn + ndjson([reopened]));
+    const after = await listed();
+    expect(after.endTime, 'the end time does not move').toBe(before.endTime);
+    expect(Date.parse(after.updatedAt), 'the upload is visible in updatedAt').toBeGreaterThan(Date.parse(before.updatedAt));
+
+    // The page asks for the list every 15 s (SESSION_POLL_INTERVAL_MS).
+    await expect
+      .poll(() => partRequests.filter((p) => p === partsOf('artisyn')).length, { message: 'the new artisyn part is loaded', timeout: 45_000 })
+      .toBe(1);
+    expect(partRequests, 'the unchanged transcript is not read again').not.toContain(partsOf('claude'));
+    await expect(logTurns(page)).toHaveCount(1);
+    expect(await page.evaluate(() => window.__reloadBanner ?? false), 'no reload banner').toBe(false);
+    expect(pageErrors, pageErrors.join('\n')).toEqual([]);
   });
 
   // Steps 16–21 (2026-11-24 session-parts-disk-cache): the stand's cache is the default

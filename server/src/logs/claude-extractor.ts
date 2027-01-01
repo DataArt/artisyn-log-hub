@@ -18,6 +18,7 @@ import {
   type SessionListFlags,
   sessionListFlagsExtractor,
 } from './session-list-flags';
+import { lastAnswerExtractor } from './session-time-span';
 import {
   accumulateToolCall,
   classifyToolOutcome,
@@ -491,6 +492,12 @@ export interface ClaudeStats {
    * session's flags.
    */
   listFlags: SessionListFlags | null;
+  /**
+   * ISO time of the last main-thread answer (`extractLastAnswer`), which the session's end time
+   * is combined from. `null` when there is none, and always for sub-agent logs, which say nothing
+   * about the root session's answers.
+   */
+  lastAnswer: string | null;
   /**
    * Workflow runs of the transcript (`extractWorkflows`), stored in `session_stats.workflows`
    * with `workflows_version` (impl-plan DD-6 of 2026-11-23-session-logs-streaming) so readers
@@ -1190,7 +1197,7 @@ export function claudeStatsExtractor(
 /** The part of the stats that is about what the session used, not how much. */
 type ClaudeUsage = Pick<
   ClaudeStats,
-  'harnessUsage' | 'listFlags' | 'workflows'
+  'harnessUsage' | 'listFlags' | 'lastAnswer' | 'workflows'
 >;
 
 function claudeUsageExtractor(
@@ -1201,11 +1208,12 @@ function claudeUsageExtractor(
   const deferredTools = deferredToolsExtractor();
   const toolUsage = harnessUsageExtractor(isSubagentLog, messageNumbers);
   const skillAndRuleUsage = harnessSkillAndRuleUsageExtractor(isSubagentLog);
-  // A sub-agent log has neither list flags nor workflows of its own.
+  // A sub-agent log has no list flags, last answer or workflows of its own.
   const root = isSubagentLog
     ? null
     : {
         listFlags: sessionListFlagsExtractor(lines.length, messageNumbers),
+        lastAnswer: lastAnswerExtractor(),
         workflowCalls: workflowCallsExtractor(),
       };
 
@@ -1216,7 +1224,11 @@ function claudeUsageExtractor(
       skillAndRuleUsage.consumer,
       ...(root === null
         ? []
-        : [root.listFlags.consumer, root.workflowCalls.consumer]),
+        : [
+            root.listFlags.consumer,
+            root.lastAnswer.consumer,
+            root.workflowCalls.consumer,
+          ]),
     ],
     result: () => ({
       harnessUsage: [
@@ -1226,6 +1238,7 @@ function claudeUsageExtractor(
         ...skillAndRuleUsage.result(),
       ],
       listFlags: root === null ? null : root.listFlags.result(),
+      lastAnswer: root === null ? null : root.lastAnswer.result(),
       workflows:
         root === null
           ? null

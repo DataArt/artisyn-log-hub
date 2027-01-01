@@ -848,6 +848,13 @@
       "when": 1798113600000,
       "tag": "0120_shell_file_changes",
       "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "7",
+      "when": 1798200000000,
+      "tag": "0121_session_span_inputs",
+      "breakpoints": true
     }
   ]
 }

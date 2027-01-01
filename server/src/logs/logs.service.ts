@@ -25,12 +25,15 @@ import {
   loadHarnessSnapshot,
   storeHarnessSnapshot,
 } from './harness-snapshot';
+import { refreshSessionSpan } from './session-span-writer';
+import { combineSessionSpan } from './session-time-span';
 import { storeAndBindOkfExternalSnapshots } from './okf/okf-external-snapshot';
 import {
   lazyRootSessionDbId,
   storeAndBindOkfSnapshot,
 } from './okf/okf-snapshot';
 import {
+  getDescendantSessionIds,
   KEEP_SESSION_ROW,
   lockSessionTreeForIngest,
   topAncestorIdsSql,
@@ -539,7 +542,7 @@ export class LogsService {
     // DD-19: set when the ordering guard rejected the body write (an older upload than the
     // stored body). Whole-file types then write nothing at all.
     let superseded = false;
-    // DD-22: set when the artisyn path queued the tree root for re-extraction.
+    // DD-22: set when this upload queued the tree root for re-extraction.
     let reextractQueued = false;
     try {
       await this.db.transaction(async (tx) => {
@@ -672,6 +675,11 @@ export class LogsService {
           worktreeRoot: null,
         };
 
+        // Without the last answer yet: Step 3e adds it. No span clears the stored pair.
+        const span = artisyn
+          ? combineSessionSpan(artisyn.timeSpan, null)
+          : { startTime: null, endTime: null };
+
         // Step 2 — Log upsert (detect insert vs update). The row first, then its blocks, all in
         // this transaction: a reader sees the previous version until the commit.
         // DD-19 — newer upload wins: the DO UPDATE arm runs only when this upload is not older
@@ -683,8 +691,11 @@ export class LogsService {
             logType,
             userId,
             firstPrompt: artisyn?.firstPrompt ?? null,
-            startTime: artisyn?.startTime ? new Date(artisyn.startTime) : null,
-            endTime: artisyn?.endTime ? new Date(artisyn.endTime) : null,
+            startTime: span.startTime ? new Date(span.startTime) : null,
+            endTime: span.endTime ? new Date(span.endTime) : null,
+            activityEndTime: artisyn?.timeSpan.activityEndTime
+              ? new Date(artisyn.timeSpan.activityEndTime)
+              : null,
             gitBranch: artisyn?.gitBranch ?? null,
             gitRepoRoot: gitRoots.root,
             gitWorktreeRoot: gitRoots.worktreeRoot,
@@ -701,6 +712,7 @@ export class LogsService {
               firstPrompt: sql`COALESCE(excluded.first_prompt, ${logs.firstPrompt})`,
               startTime: sql`excluded.start_time`,
               endTime: sql`excluded.end_time`,
+              activityEndTime: sql`excluded.activity_end_time`,
               gitBranch: sql`excluded.git_branch`,
               // COALESCE, unlike the columns above: an artisyn chunk uploaded before the first
               // `prompt_start`/`SessionStart` carries no git object at all, and clearing an
@@ -792,6 +804,17 @@ export class LogsService {
           );
         }
 
+        // Step 3c2 — a sub-agent stored after its own sub-agents (a retried upload): they were
+        // extracted while their chain to the root was broken, so without the repo root, the edit
+        // records and the tree's scopes. Queue the tree, now joined, for re-extraction.
+        if (logType === 'claude-subagent' && logResult.isNewInsert) {
+          const descendants = await getDescendantSessionIds(tx, [sessionRowId]);
+          if (descendants.size > 0) {
+            await this.enqueueTreeReextract(tx, sessionRowId);
+            reextractQueued = true;
+          }
+        }
+
         // Step 3d — Tools/MCP tab (DD-7): a transcript or wrapper-records upload only marks the
         // tree stale; the background drain rebuilds its session_tool_usage rows after commit.
         if (
@@ -800,6 +823,22 @@ export class LogsService {
           logType === 'tool-calls'
         ) {
           await markTreeStale(tx, sessionRowId);
+        }
+
+        // Step 3e — the session's start and end from both of its logs. A superseded artisyn body
+        // was not stored, so it changes nothing here.
+        const extraction = new TranscriptExtraction(
+          this.bodyReader,
+          this.extractionThread,
+          progress,
+        );
+        if (writtenLog && (logType === 'artisyn' || logType === 'claude')) {
+          await refreshSessionSpan(
+            tx,
+            extraction,
+            sessionRowId,
+            artisyn?.timeSpan,
+          );
         }
 
         // Step 4 — Early exit for non-artisyn
@@ -1117,11 +1156,7 @@ export class LogsService {
         ) {
           await rewriteSessionTreeFileStats(
             tx,
-            new TranscriptExtraction(
-              this.bodyReader,
-              this.extractionThread,
-              progress,
-            ),
+            extraction,
             sessionRowId,
             tree,
             userId,
@@ -1274,9 +1309,9 @@ export class LogsService {
    * Writes one imported session (all its `claude`/`artisyn` logs) during a
    * repository import job, in ONE transaction — a fresh method rather than a
    * call into `upsert()`, since import supplies its own resolved `userId`s/
-   * `firstPrompt`/`gitBranch`/`startTime`/`endTime` from the export's
-   * `session.json` rather than deriving them from the authenticated uploader
-   * or re-running `artisyn-extractor.ts` against body content.
+   * `firstPrompt`/`gitBranch` from the export's `session.json` rather than
+   * deriving them from the authenticated uploader or the body content. Its
+   * `startTime`/`endTime` are used only when the stored logs give no span.
    *
    * Inside the transaction, in order:
    * 1. Takes the same `session-owner:` advisory xact lock as `upsert()`, so a
@@ -1293,7 +1328,8 @@ export class LogsService {
    * 5. Writes each log via `writeImportedLog` with an `effectiveUserId`:
    *    `targetUserId` when `reassignToImporter` or when the session already
    *    belongs to the importer (an existing own session never gets a second
-   *    owner), otherwise the log's own `resolvedUserId` (a new session).
+   *    owner), otherwise the log's own `resolvedUserId` (a new session). Then
+   *    `refreshSessionSpan` takes the start and end from the stored logs.
    * 6. When `reassignToImporter` (`AUTH_MODE=none`), moves every `logs` and
    *    `logs_otel` row of the session to `targetUserId`.
    * 7. When a repository was newly linked, evaluates the teams' session rules for the tree's root.
@@ -1406,6 +1442,14 @@ export class LogsService {
           repoLinked ||= linked;
         }
 
+        // Step 5b — the start and end from the logs that are stored now. The archive's values
+        // stay only when the artisyn log gives none.
+        await refreshSessionSpan(
+          tx,
+          new TranscriptExtraction(this.bodyReader, this.extractionThread),
+          sessionRowId,
+        );
+
         // Step 6 — single-user mode: the importer owns every log of the session.
         if (input.reassignToImporter) {
           await tx
@@ -1513,6 +1557,8 @@ export class LogsService {
           firstPrompt,
           startTime: startTime ? new Date(startTime) : null,
           endTime: endTime ? new Date(endTime) : null,
+          // Of the replaced body; refreshSessionSpan reads it from the new one.
+          activityEndTime: null,
           gitBranch,
           updatedAt: sql`now()`,
           // DD-19: see the insert above. The hash of the replaced body must not stay.
