@@ -1,6 +1,6 @@
 {
   "name": "artisyn-work-hub",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "description": "Artisyn AI Work Hub: orchestration scripts and test dependencies (server is Rust, web is bun)",
   "author": "Denis Tsyplakov",
   "license": "MIT",
@@ -19,10 +19,10 @@
     "image": "node scripts/image.mjs"
   },
   "devDependencies": {
-    "@playwright/test": "1.60.0",
-    "@types/node": "26.6.6",
-    "@types/pg": "8.20.3",
-    "pg": "8.22.0",
+    "@playwright/test": "1.66.1",
+    "@types/node": "26.6.12",
+    "@types/pg": "8.23.1",
+    "pg": "8.23.1",
     "typescript": "5.9.3"
   }
 }

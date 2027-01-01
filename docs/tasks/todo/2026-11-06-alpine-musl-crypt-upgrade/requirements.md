@@ -62,3 +62,11 @@ against `/etc/shadow` without PAM inherits the bug; no Log Hub image runs one to
 - **2026-11-13:** `release-template/docker-compose.yml` moved to `postgres:18.7-alpine` (Alpine
   3.24.4, Postgres 18.7 bug-fix release) after the morning check — a minor-version bump, not the
   musl fix. Task stays open.
+- **2027-01-01:** checked `postgres:18.7-alpine` (pushed 2026-12-17): Alpine 3.25.1, musl `1.2.6-r7`.
+  Alpine fixed OVE-20261229-0001 (`getifaddrs` / `if_nameindex`) and the rest of CVE-2026-107891
+  (`regcomp`) on 2026-12-30 in `1.2.6-r9` (3.25 branch); no rebuilt postgres tag exists yet, so
+  there is nothing to bump to. Not reachable in our setup: the `postgres` binary does not import
+  `regcomp`, and the `getifaddrs` bug needs `CAP_NET_ADMIN`, which the container does not have. Moving to the
+  Debian tag is not an option (an existing cluster cannot change libc, FR-3). `apk upgrade` on top
+  of the image works and gives r9, but needs an image of our own. The `crypt()` fix itself was not
+  checked this time.

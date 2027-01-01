@@ -226,7 +226,7 @@ Startup validation follows `algorithms/auth-startup-config.md` with `NODE_ENV` r
   on host port `${WORK_HUB_PORT:-5010}`), with `/var/run/docker.sock` mounted. The app runs as root
   — access to the Docker socket is host root anyway (README security note).
 - **Offline.** The first start needs the network (it builds the default image: Ubuntu packages,
-  Node, the agent CLI) and the git proxy image (`alpine:3.20` + apk packages) — each build needs
+  Node, the agent CLI) and the git proxy image (`alpine:3.25` + apk packages) — each build needs
   the network once; afterwards Work Hub itself needs none — the accepted install-time exception
   to offline-first. For a machine with no network at all, build both with `npm run image` and
   `npm run image -- --git-proxy` elsewhere and move them with `docker save` / `docker load`
@@ -261,7 +261,7 @@ installed `package.json` under `web/node_modules` and `node_modules` must have a
 permissive allowlist (MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, 0BSD, Unicode-3.0,
 Unicode-DFS-2016, CDLA-Permissive-2.0, CC0-1.0, with `OR`/`AND`). A short `REVIEWED` list in the
 script pins a few build/lint-only npm packages by name **and** licence (caniuse-lite CC-BY-4.0,
-argparse Python-2.0, minimatch and graceful-fs BlueOak-1.0.0); none of them is in the binary or
+argparse Python-2.0, minimatch, its dependency @isaacs/nonrecursive-glob-match and graceful-fs BlueOak-1.0.0); none of them is in the binary or
 the shipped SPA. **No MPL or other weak-copyleft exception is allowed** (owner, 2026-11-14):
 Tailwind was removed from the web UI because its CSS compiler (lightningcss) is MPL-2.0. A new dependency outside the
 allowlist fails `lint` — review it, do not widen the allowlist casually. The `zip` crate is built

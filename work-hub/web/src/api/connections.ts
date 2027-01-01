@@ -84,11 +84,7 @@ export interface TestRequest {
 
 export interface TestResult {
   result:
-    | "ok"
-    | "host_key_unknown"
-    | "host_key_changed"
-    | "rejected"
-    | "failed";
+    "ok" | "host_key_unknown" | "host_key_changed" | "rejected" | "failed";
   user: string | null;
   message: string | null;
   hostKey: { fingerprint: string; keyType: string } | null;
