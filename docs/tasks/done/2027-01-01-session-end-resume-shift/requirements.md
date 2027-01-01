@@ -6,7 +6,8 @@ description: "SessionStart (resume) and SessionEnd count as activity, so reopeni
 
 # 2027-01-01: Reopening an Old Session Moves Its End Time to Today
 
-**Status:** todo
+**Status:** done
+**Archived:** 2027-01-01
 **Priority:** medium
 **Type:** bug
 **Module(s):** server, client
